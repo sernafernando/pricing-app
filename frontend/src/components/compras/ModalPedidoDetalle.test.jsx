@@ -587,3 +587,17 @@ describe('ModalPedidoDetalle — sobrantes of the OC lines', () => {
     await waitFor(() => expect(api.delete).toHaveBeenCalledWith('/administracion/compras/pedidos/1/sobrantes/77'));
   });
 });
+
+describe('ModalPedidoDetalle — sell in a revisar', () => {
+  const COBRADO = {
+    kind: 'purchase', id: 3, description: 'Sell in de la factura', mode: 'monto_total', value: '900.00', amount: '900.00',
+    currency: 'ARS', tactical_name: 'Tactical cobrado', review_reason: 'collected',
+  };
+
+  it.each([['cancelado', true], ['rechazado', true], ['aprobado', false]])('order %s shows it: %s', async (estado, visible) => {
+    mockPedido({ ...PEDIDO_BASE, estado, sell_ins: [COBRADO] });
+    render(<ModalPedidoDetalle pedidoId={1} onClose={() => {}} />);
+    await screen.findByText('Proveedor Uno');
+    expect(Boolean(screen.queryByText('Sell in a revisar'))).toBe(visible);
+  });
+});

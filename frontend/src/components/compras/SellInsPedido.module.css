@@ -1,0 +1,59 @@
+/* The sell ins an order loses, or leaves to review, when it is cancelled or rejected */
+
+.contenedor {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-sm);
+  margin-bottom: var(--spacing-md);
+}
+
+.bloque {
+  padding: var(--spacing-sm) var(--spacing-md);
+  background: color-mix(in srgb, var(--cf-warning) 8%, transparent);
+  border: 1px solid color-mix(in srgb, var(--cf-warning) 30%, transparent);
+  border-radius: var(--radius-md);
+  color: var(--cf-text-primary);
+  font-size: var(--font-sm);
+}
+
+.titulo {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+  margin: 0;
+  font-weight: 600;
+}
+
+.titulo svg {
+  flex-shrink: 0;
+  color: var(--cf-warning);
+}
+
+.detalle {
+  margin: var(--spacing-xs) 0 0;
+  color: var(--cf-text-secondary);
+}
+
+.lista {
+  margin: var(--spacing-xs) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.item {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--spacing-md);
+  padding: var(--spacing-xs) 0;
+  overflow-wrap: anywhere;
+}
+
+.motivo {
+  color: var(--cf-text-secondary);
+}
+
+.monto {
+  flex-shrink: 0;
+  max-width: 50%;
+  text-align: right;
+}

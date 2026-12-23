@@ -1,7 +1,8 @@
 """A tactical's invoice lines take no cancelled or rejected Compras operation (owner 23/12: "en sellin te deja aplicar
 sellins a pedidos anulados o rechazados"): the load, the full edit and the approval are refused naming every one, with
-nothing saved, and a total that waits for its invoice stays waiting. A line whose operation is cancelled later stays
-where it is: editing the rest of the tactical still works. Invented data, the world of `test_tacticals_postgres.py`."""
+nothing saved, and a total that waits for its invoice stays waiting. A live line left on
+an operation cancelled later (written here straight to the table; Compras voids it, `test_order_sell_ins_postgres.py`)
+does not block editing the rest of the tactical. Invented data, the world of `test_tacticals_postgres.py`."""
 
 from __future__ import annotations
 

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
   Plus,
@@ -36,6 +36,7 @@ import { consumePedidoQuery, nextPedidoOpenNonce } from '../../hooks/useRecepcio
 import ModalPedidoCompra from './ModalPedidoCompra';
 import ModalPedidoDetalle from './ModalPedidoDetalle';
 import ModalConfirmarEliminacion from './ModalConfirmarEliminacion';
+import SellInsPedido from './SellInsPedido';
 import ProveedorComprasAutocomplete from './ProveedorComprasAutocomplete';
 import SearchInput from '../SearchInput';
 import DataTable from './_shared/DataTable';
@@ -260,6 +261,9 @@ export default function TabPedidosCompra() {
   const [motivoAccionRechazo, setMotivoAccionRechazo] = useState('devolver_a_borrador');
   const [motivoLoading, setMotivoLoading] = useState(false);
   const [motivoError, setMotivoError] = useState(null);
+  // The order's sell ins, shown before confirming: `items` null while loading or when they could not be read.
+  const [motivoSellIns, setMotivoSellIns] = useState({ items: null, error: false });
+  const sellInsPedidos = useRef(0);
 
   // ── Fetch ──
   const fetchPedidos = useCallback(async () => {
@@ -441,7 +445,20 @@ export default function TabPedidosCompra() {
     }
   };
 
+  const cargarSellIns = async (pedidoId) => {
+    sellInsPedidos.current += 1;
+    const turno = sellInsPedidos.current;
+    setMotivoSellIns({ items: null, error: false });
+    try {
+      const { data } = await api.get(`/administracion/compras/pedidos/${pedidoId}`);
+      if (turno === sellInsPedidos.current) setMotivoSellIns({ items: data.sell_ins ?? [], error: false });
+    } catch {
+      if (turno === sellInsPedidos.current) setMotivoSellIns({ items: null, error: true });
+    }
+  };
+
   const openMotivoModal = (pedido, accion, titulo) => {
+    cargarSellIns(pedido.id);
     setMotivoModal({ pedidoId: pedido.id, accion, titulo });
     setMotivoTexto('');
     setMotivoAccionRechazo('devolver_a_borrador');
@@ -1062,6 +1079,17 @@ export default function TabPedidosCompra() {
 
             {motivoError && <div className={styles.errorBanner}>{motivoError}</div>}
 
+            {motivoSellIns.error ? (
+              <div className={styles.errorBanner} role="alert">
+                No se pudo leer el sell in del pedido.{' '}
+                <button type="button" className={styles.btnSecondary} onClick={() => cargarSellIns(motivoModal.pedidoId)}>
+                  Reintentar
+                </button>
+              </div>
+            ) : (
+              <SellInsPedido sellIns={motivoSellIns.items ?? []} />
+            )}
+
             {motivoModal.accion === 'rechazar' && (
               <div className={styles.formGroup}>
                 <label className={styles.formLabel}>Acción</label>
@@ -1100,7 +1128,7 @@ export default function TabPedidosCompra() {
                 type="button"
                 className={styles.btnDanger}
                 onClick={handleSubmitMotivo}
-                disabled={motivoLoading}
+                disabled={motivoLoading || motivoSellIns.items === null}
               >
                 {motivoLoading ? 'Procesando...' : 'Confirmar'}
               </button>

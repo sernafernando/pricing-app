@@ -40,6 +40,7 @@ import ModalVincularFactura from './ModalVincularFactura';
 import ModalVincularOC from './ModalVincularOC';
 import ModalCorregirPedido from './ModalCorregirPedido';
 import PhoneTable from '../kit/PhoneTable';
+import SellInsPedido from './SellInsPedido';
 import styles from './ModalPedidoDetalle.module.css';
 
 // Estados desde los que se puede corregir un pedido (feature D).
@@ -672,6 +673,8 @@ export default function ModalPedidoDetalle({ pedidoId, onClose }) {
 
         {pedido && !loading && (
           <>
+            {['cancelado', 'rechazado'].includes(pedido.estado) && <SellInsPedido sellIns={pedido.sell_ins} anulado />}
+
             {/* ── Info block ── */}
             <div className={styles.infoGrid}>
               <div>

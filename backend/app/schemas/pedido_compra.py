@@ -229,12 +229,30 @@ class PedidoCompraResponse(PedidoCompraBase):
     model_config = ConfigDict(from_attributes=True)
 
 
+class OrderSellInOut(BaseModel):
+    """A live sell in of the order: what cancelling or rejecting it voids or, with a `review_reason`, leaves to review."""
+
+    kind: str  # bonus | generated | purchase | waiting_total
+    id: int
+    description: str
+    mode: str  # por_unidad | porcentaje | monto_total
+    value: Decimal | None = None
+    amount: Decimal | None = None  # None: an invoice bonus that has generated nothing yet
+    currency: str
+    tactical_id: int | None = None
+    tactical_name: str | None = None
+    review_reason: str | None = None  # collected | other_orders
+
+    model_config = ConfigDict(from_attributes=True)
+
+
 class PedidoCompraDetalle(PedidoCompraResponse):
     """Pedido con sus eventos y imputaciones (endpoint GET /pedidos/{id})."""
 
     eventos: list["CompraEventoResponse"] = Field(default_factory=list)
     imputaciones: list["ImputacionResponse"] = Field(default_factory=list)
     factura_documentos: list["PedidoFacturaDocumentoResponse"] = Field(default_factory=list)
+    sell_ins: list[OrderSellInOut] = Field(default_factory=list)
 
     model_config = ConfigDict(from_attributes=True)
 

@@ -337,9 +337,9 @@ def operaciones(db: Session, ids: list[int]) -> Optional[Operaciones]:
     return Operaciones(ordenados, ordenados[0].proveedor_id, monedas[0])
 
 
-def exigir_pedidos_vivos(db: Session, ids: list[int]) -> None:
+def exigir_pedidos_vivos(db: Session, ids: list[int], *, lock: bool = False) -> None:
     """Refuses cancelled or rejected operations, naming them (`pedidos_anulados`)."""
-    mensaje = pedidos_anulados.rechazo(db, ids)
+    mensaje = pedidos_anulados.rechazo(db, ids, lock=lock)
     if mensaje is not None:
         raise SellInError(mensaje)
 
@@ -359,7 +359,7 @@ def crear_compra(db: Session, data: SellInCompraCreate, usuario_id: int, *, esta
     is allocated to it any more (sell-in-costo-si T5 PR A). `estado`: `pendiente` for a load that waits for
     approval (the API, tacticals approval S6).
     """
-    exigir_pedidos_vivos(db, ids_pedidos(data))
+    exigir_pedidos_vivos(db, ids_pedidos(data), lock=True)
     compra = crear_compra_sin_commit(db, data, usuario_id, estado=estado)
     try:
         db.commit()

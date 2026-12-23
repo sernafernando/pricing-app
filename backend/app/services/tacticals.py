@@ -366,7 +366,7 @@ def _validar_linea(db: Session, data: TacticalIn, linea: TacticalLineaIn) -> _Al
 
 def _exigir_pedidos_vivos(db: Session, pedido_ids: Iterable[Optional[int]]) -> None:
     """Refuses cancelled or rejected operations, naming every one (`pedidos_anulados`)."""
-    mensaje = pedidos_anulados.rechazo(db, pedido_ids)
+    mensaje = pedidos_anulados.rechazo(db, pedido_ids, lock=True)
     if mensaje is not None:
         raise TacticalError(mensaje)
 
@@ -1358,8 +1358,9 @@ def reemplazar(
             if data.fecha_hasta < hoy:
                 raise TacticalError(f"La fecha hasta no puede ser anterior a hoy ({_fecha(hoy)})")
         hijos = serializar(db, [tactical])[0]["lineas"]
-        # A line whose operation was cancelled after it was loaded stays: only a new operation is checked.
-        _exigir_pedidos_vivos(db, _pedidos_de_lineas(data) - {h["pedido_compra_id"] for h in hijos})
+        # Only an operation the edit brings in is checked: a live line of a cancelled one is there to be reviewed.
+        propios = {h["pedido_compra_id"] for h in hijos if h["estado"] in aprobacion.VIVAS}
+        _exigir_pedidos_vivos(db, _pedidos_de_lineas(data) - propios)
         data = _con_listas_guardadas(data, hijos)  # before the children are voided
         dinero = _dinero(db, tactical)
         antes = {**_cabecera(tactical), "tactical_id": tactical.id, "lineas": _definicion_de(hijos)}

@@ -48,6 +48,8 @@ from app.services import (
     erp_matching_service,
     numeracion_service,
 )
+from app.services.sell_in import order_sell_ins
+from app.services.sell_in.pedidos_anulados import ESTADOS_EXCLUIDOS
 
 logger = get_logger("services.pedidos_service")
 
@@ -1198,6 +1200,8 @@ def transicionar(
         del pedido (design §6 nota).
       - `cancelar_aprobado`: inserta `ajuste` con `signo_ajuste=-1` en CC
         para compensar el debe previo (reverso contable).
+      - Las que dejan el pedido cancelado o rechazado: anulan su sell in en la
+        misma tx (`order_sell_ins`); el evento guarda qué se anuló y qué queda a revisar.
       - Todas: insertan evento en `compras_eventos`.
 
     Args:
@@ -1274,8 +1278,15 @@ def transicionar(
             signo_ajuste=-1,
         )
 
+    anula_sell_in = nuevo_estado in ESTADOS_EXCLUIDOS
+    if anula_sell_in:
+        order_sell_ins.lock(session, pedido.id)
     pedido.estado = nuevo_estado
     session.flush()
+    if anula_sell_in:
+        sell_in = order_sell_ins.void_for_order(session, pedido, user_id, motivo)
+        if sell_in:
+            payload["sell_in"] = sell_in
 
     # Evento contextualizado
     tipo_evento = _tipo_evento_para_accion(accion)
@@ -3614,6 +3625,7 @@ def corregir_pedido(
 
     # 7. Transferir facturas M:N + sell-in lines; marcar original cancelado + ref cruzada
     original_estado_anterior = original.estado
+    order_sell_ins.lock(session, original.id)
     erp_matching_service.copiar_lineas_facturadas(session, origen_id=original.id, destino_id=clon.id)
     erp_matching_service.copiar_facturas_erp(session, origen_id=original.id, destino_id=clon.id)
     erp_matching_service.asignar_factura_erp(session, original, None)
@@ -3622,6 +3634,7 @@ def corregir_pedido(
     original.estado = "cancelado"
     original.corregido_a_id = clon.id
     session.flush()
+    sell_in_movido = order_sell_ins.move_to_order(session, original, clon, user_id, motivo_correccion)
 
     # 8. Clonar adjuntos (archivos físicos reutilizados)
     n_adjuntos = _clonar_adjuntos_de_pedido(
@@ -3665,6 +3678,7 @@ def corregir_pedido(
             "ct_transaction_transferida": clon.ct_transaction_id,
             "imputaciones_pendientes_reaplicar": (ids_imputaciones_vigentes if cambios_financieros_reales else []),
             "adjuntos_clonados": n_adjuntos,
+            **({"sell_in_movido": sell_in_movido} if sell_in_movido else {}),
         },
     )
 

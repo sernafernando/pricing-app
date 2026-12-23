@@ -752,7 +752,7 @@ def _valor_nuevo(campos: Campos, item_id: int) -> dict:
 
 def _exigir_pedido_vivo(db: Session, pedido_id: Optional[int]) -> None:
     """Refuses a cancelled or rejected operation, naming it (`pedidos_anulados`)."""
-    mensaje = pedidos_anulados.rechazo(db, [pedido_id])
+    mensaje = pedidos_anulados.rechazo(db, [pedido_id], lock=True)
     if mensaje is not None:
         raise SellInBonoError(mensaje)
 

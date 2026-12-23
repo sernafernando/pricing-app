@@ -144,7 +144,7 @@ from app.models.sell_in import (
     SellInCompraItem,
     SellInCompraPedido,
 )
-from app.models.tactical import Tactical
+from app.models.tactical import Tactical, TacticalCobranza
 from app.models.tipo_cambio import TipoCambio
 from app.schemas.sell_in_bonos import BASE_FACTURA
 from app.services.costo_si import fuentes as costo_si_fuentes
@@ -809,6 +809,7 @@ def reconciliar(db: Session, *, bono_ids: Iterable[int] = (), pedido_ids: Iterab
 
     modelos, listas = _modelos_y_listas(db, bonos)
     repartir = _repartidor(db)
+    cobrados = _cobrados(db, bonos.values())
     existentes: Dict[Par, SellInCompra] = {
         (c.bono_id, c.bono_pedido_id): c
         for c in db.query(SellInCompra).filter(
@@ -844,7 +845,7 @@ def reconciliar(db: Session, *, bono_ids: Iterable[int] = (), pedido_ids: Iterab
         try:
             deseadas[par] = _deseada(
                 bonos[bono_id],
-                pedidos.get(pedido_id),
+                _como_vigente(pedidos.get(pedido_id), existentes.get(par), bonos[bono_id].tactical_id in cobrados),
                 lineas_del_par(par),
                 tasas_bna,
                 modelos[bono_id],
@@ -882,6 +883,22 @@ def reconciliar(db: Session, *, bono_ids: Iterable[int] = (), pedido_ids: Iterab
     db.flush()
     # T5 PR A: no FIFO allocation any more (costo SI replaced the lots, S14); costo SI's triggers queue the products.
     return result
+
+
+def _cobrados(db: Session, bonos: Iterable[SellInBonoMarca]) -> Set[int]:
+    """The tacticals of these bonuses the brand already paid."""
+    ids = {b.tactical_id for b in bonos if b.tactical_id is not None}
+    if not ids:
+        return set()
+    return {i for (i,) in db.query(TacticalCobranza.tactical_id).filter(TacticalCobranza.tactical_id.in_(ids))}
+
+
+def _como_vigente(pedido: Optional[_Pedido], compra: Optional[SellInCompra], cobrado: bool) -> Optional[_Pedido]:
+    """A cancelled or rejected operation keeps counting for the sell in already collected on it: that money is not
+    touched, someone reviews it (owner 23/12, `order_sell_ins`). Never a reason to generate a new one."""
+    if pedido is None or not cobrado or pedido.estado not in ESTADOS_EXCLUIDOS:
+        return pedido
+    return replace(pedido, estado="aprobado") if compra is not None and compra.estado == "activa" else pedido
 
 
 def _modelos_y_listas(

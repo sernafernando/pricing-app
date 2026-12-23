@@ -227,7 +227,8 @@ def aprobar_linea(db: Session, modelo: type, fila_id: int, usuario_id: int) -> O
         if fila.estado == ACTIVA:
             raise YaAprobada(f"{nombre} {fila_id} ya está aprobad{'o' if modelo in _MASCULINO else 'a'}")
         propia = _ids(fila)
-        mensaje = pedidos_anulados.rechazo(db, pedidos_de(db, propia.get("bono_ids", ()), propia.get("compra_ids", ())))
+        pedidos = pedidos_de(db, propia.get("bono_ids", ()), propia.get("compra_ids", ()))
+        mensaje = pedidos_anulados.rechazo(db, pedidos, lock=True)
         if mensaje is not None:
             raise PedidoAnulado(mensaje)
         cambiar_lineas(db, **propia, de=PENDIENTE, a=ACTIVA)
