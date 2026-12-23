@@ -34,6 +34,6 @@ describe('ventaFueraPedido', () => {
       valor: null,
       lineaId: null,
     });
-    expect(cantidadNueva(linea({ modo: 'markup', texto: '30', lineaId: 4 }), '6', {})).toEqual({ cantidad: '6' });
+    expect(cantidadNueva(linea({ modo: 'markup', texto: '30', lineaId: 4 }), '6', {})).toEqual({ cantidad: '6', delPedido: null });
   });
 });

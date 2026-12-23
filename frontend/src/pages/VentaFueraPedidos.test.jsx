@@ -160,6 +160,18 @@ describe('Venta por fuera', () => {
     expect(campo('Precio con IVA', MOUSE.descripcion)).toHaveValue('1105');
   });
 
+  it('there is nothing to undo once it is saved: the prices of before are not in the server any more', async () => {
+    const user = userEvent.setup();
+    render(<VentaFueraPedidos />);
+    await abrirBorrador(user);
+    await screen.findByDisplayValue('121,61');
+    await user.type(screen.getByRole('textbox', { name: 'Total del pedido con IVA' }), '2.000{Enter}');
+    await screen.findByRole('button', { name: 'Deshacer' });
+    await user.click(guardar());
+    await screen.findByText('Se guardó el borrador N° 41.');
+    expect(screen.queryByRole('button', { name: 'Deshacer' })).toBeNull();
+  });
+
   it('the markup of the order leaves out what has no cost, and says it', async () => {
     const user = userEvent.setup();
     render(<VentaFueraPedidos />);

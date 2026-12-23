@@ -89,7 +89,8 @@ export function cuerpoDeLinea(linea) {
  */
 export function cantidadNueva(linea, cantidad, calculada) {
   const vista = { importe_con_iva: VISTAS[0], importe_sin_iva: VISTAS[1] }[linea.modo];
-  if (!vista || !calculada) return { cantidad };
+  // `delPedido`: undoing the order's price would bring back the one of another quantity.
+  if (!vista || !calculada) return { cantidad, delPedido: null };
   return { cantidad, ...precioEscrito(vista.value, comoTexto(vista.value, calculada[vista.campo])) };
 }
 

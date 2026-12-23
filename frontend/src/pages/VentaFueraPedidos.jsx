@@ -347,7 +347,8 @@ export default function VentaFueraPedidos() {
       const { data } = venta.id
         ? await api.put(`${BASE_URL}/${venta.id}`, { ...cuerpo, actualizado_el: venta.actualizadoEl })
         : await api.post(BASE_URL, cuerpo);
-      // From now on each price is the saved one, with the cost it was saved with.
+      // From now on each price is the saved one, with the cost it was saved with; the lines of before are gone.
+      setAntes(null);
       setVenta((v) => ({
         ...v,
         id: data.id,
