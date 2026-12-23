@@ -847,7 +847,7 @@ file in `/var/backups/pricing-app-cron`. A problem is a warning: it never fails 
   `/etc/cron.d` by hand, with its `.last` copy (the deploy warns until then, and its jobs keep running). A file deleted
   only on the server stays deleted: to bring it back, delete its `.last` copy and deploy.
 - **`/etc/cron.d/pricing-app` is server-only.** It is a translation of `crontab_fixed.txt` (UTC hours, user column, other
-  paths, a token). Never copy `crontab_fixed.txt` over it. The deploy only reports it: a change in `crontab_fixed.txt` is
+  paths, local settings). Never copy `crontab_fixed.txt` over it. The deploy only reports it: a change in `crontab_fixed.txt` is
   installed by hand, so put new jobs in `deploy/cron.d/`.
 - **Not installed, on purpose:** the worker units of `deploy/systemd` (their paths are not the server's; only the
   `*.service.d` drop-ins are) and `deploy/nginx`.
