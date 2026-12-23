@@ -710,9 +710,11 @@ Pricing is down only between the stop of pricing-api and its first answer. Measu
   took each worker another 15 s. `deploy.sh` now generates it once before the restart, into
   `backend/.openapi-cache.json` (`app/core/openapi_cache.py`).
   - The file names its commit. If it is missing, broken or from another commit, the worker generates the document
-    itself, so a start is slower but never wrong.
+    itself: a slower start with the right document.
   - A failure to generate it only warns, and the deploy goes on.
-  - To discard it by hand: `rm backend/.openapi-cache.json`.
+  - **Known limit:** the file is matched by commit only. After editing code on the server without committing, or
+    updating dependencies, a restart by hand (without `deploy.sh`) serves the previous document, in the MCP tool list
+    and the API docs. Run `rm backend/.openapi-cache.json` before that restart; `deploy.sh` always builds it again.
 
 ### Service Memory Limits
 

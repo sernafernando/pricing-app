@@ -75,6 +75,15 @@ class TestTheOpenapiDocument:
         assert RESTART in env.calls()
         assert env.notifications()[-1].startswith("Pricing App - deploy terminado\n")
 
+    def test_a_file_that_cannot_be_deleted_never_stops_the_deploy(self, env) -> None:
+        env.cache.mkdir()  # `rm -f` fails on a directory, for root too
+
+        result = env.go("--skip-build")
+
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert RESTART in env.calls()
+        assert env.notifications()[-1].startswith("Pricing App - deploy terminado\n")
+
     def test_a_deploy_without_backend_does_not_touch_it(self, env) -> None:
         env.cache.write_text("from the last deploy")
 

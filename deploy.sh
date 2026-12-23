@@ -188,12 +188,13 @@ install_unit_dropins() {
 
 # Genera el documento OpenAPI del commit que se está por arrancar (backend/app/core/openapi_cache.py). Cada worker
 # tardaba unos 15 s en generarlo antes de atender, con la app caída; acá se hace una vez, con la app andando. Warn, no
-# fail: sin el archivo los workers lo generan al arrancar, como antes. El del deploy anterior se borra siempre primero.
+# fail: sin el archivo los workers lo generan al arrancar, como antes. El del deploy anterior se borra primero; si no se
+# puede, el deploy sigue igual (los workers ignoran el de otro commit).
 prepare_openapi_cache() {
   local cache="$BACKEND_DIR/.openapi-cache.json"
-  rm -f "$cache"
+  rm -f "$cache" || true
   if ! (cd "$BACKEND_DIR" && timeout 120 "$BACKEND_DIR/venv/bin/python" -m app.scripts.build_openapi_cache); then
-    rm -f "$cache"
+    rm -f "$cache" || true
     warn "No se pudo preparar el documento OpenAPI: los workers lo generan al arrancar (unos 15 s más de restart)"
   fi
   return 0
