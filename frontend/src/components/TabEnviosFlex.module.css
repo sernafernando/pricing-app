@@ -1036,6 +1036,7 @@
 }
 
 .logisticaItem {
+  composes: wrap from '../styles/phone.module.css';
   display: flex;
   align-items: center;
   gap: 12px;

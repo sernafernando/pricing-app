@@ -13,6 +13,7 @@ import { useDebounce } from '../hooks/useDebounce';
 import api from '../services/api';
 import ModalTesla from './ModalTesla';
 import SearchInput from './SearchInput';
+import PhoneTable from './kit/PhoneTable';
 import styles from './ModalRemitoManual.module.css';
 
 const todayStr = () => new Date().toISOString().split('T')[0];
@@ -339,57 +340,59 @@ export default function ModalRemitoManual({ isOpen, onClose, envio = null }) {
 
           {/* Tabla de items */}
           {items.length > 0 && (
-            <table className={styles.itemsTable}>
-              <thead>
-                <tr>
-                  <th>Código</th>
-                  <th>Descripción</th>
-                  <th>Cant.</th>
-                  <th>P. Unit.</th>
-                  <th>Subtotal</th>
-                  <th></th>
-                </tr>
-              </thead>
-              <tbody>
-                {items.map((item) => (
-                  <tr key={item.id}>
-                    <td className={styles.cellCodigo}>{item.codigo}</td>
-                    <td>{item.descripcion}</td>
-                    <td>
-                      <input
-                        type="number"
-                        min="1"
-                        className={styles.inputMini}
-                        value={item.cantidad}
-                        onChange={(e) => actualizarItem(item.id, 'cantidad', e.target.value)}
-                      />
-                    </td>
-                    <td>
-                      <input
-                        type="number"
-                        step="0.01"
-                        className={styles.inputMini}
-                        value={item.precio_unitario}
-                        onChange={(e) => actualizarItem(item.id, 'precio_unitario', e.target.value)}
-                      />
-                    </td>
-                    <td className={styles.cellSubtotal}>
-                      ${formatMoney((Number(item.cantidad) || 0) * (Number(item.precio_unitario) || 0))}
-                    </td>
-                    <td>
-                      <button
-                        type="button"
-                        className={styles.btnRemove}
-                        onClick={() => eliminarItem(item.id)}
-                        aria-label={`Eliminar ${item.descripcion}`}
-                      >
-                        <Trash2 size={14} />
-                      </button>
-                    </td>
+            <PhoneTable fixed={2} rowSheet={false}>
+              <table className={styles.itemsTable}>
+                <thead>
+                  <tr>
+                    <th>Código</th>
+                    <th>Descripción</th>
+                    <th>Cant.</th>
+                    <th>P. Unit.</th>
+                    <th>Subtotal</th>
+                    <th></th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {items.map((item) => (
+                    <tr key={item.id}>
+                      <td className={styles.cellCodigo}>{item.codigo}</td>
+                      <td>{item.descripcion}</td>
+                      <td>
+                        <input
+                          type="number"
+                          min="1"
+                          className={styles.inputMini}
+                          value={item.cantidad}
+                          onChange={(e) => actualizarItem(item.id, 'cantidad', e.target.value)}
+                        />
+                      </td>
+                      <td>
+                        <input
+                          type="number"
+                          step="0.01"
+                          className={styles.inputMini}
+                          value={item.precio_unitario}
+                          onChange={(e) => actualizarItem(item.id, 'precio_unitario', e.target.value)}
+                        />
+                      </td>
+                      <td className={styles.cellSubtotal}>
+                        ${formatMoney((Number(item.cantidad) || 0) * (Number(item.precio_unitario) || 0))}
+                      </td>
+                      <td>
+                        <button
+                          type="button"
+                          className={styles.btnRemove}
+                          onClick={() => eliminarItem(item.id)}
+                          aria-label={`Eliminar ${item.descripcion}`}
+                        >
+                          <Trash2 size={14} />
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </PhoneTable>
           )}
 
           {items.length === 0 && !showManualItem && (

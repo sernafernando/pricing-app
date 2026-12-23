@@ -16,6 +16,9 @@ import TabRecepcionDeposito from '../../components/compras/TabRecepcionDeposito'
 import TabPedidosExport from '../../components/TabPedidosExport';
 import ModalNCLocalDetalle from '../../components/compras/ModalNCLocalDetalle';
 import ModalNCLocal from '../../components/compras/ModalNCLocal';
+import ModalOrdenPagoNueva from '../../components/compras/ModalOrdenPagoNueva';
+import ModalCheque from '../../components/compras/ModalCheque';
+import ModalRemitoManual from '../../components/ModalRemitoManual';
 import ModalOrdenPagoDetalle from '../../components/compras/ModalOrdenPagoDetalle';
 import topbar from '../../components/TopBar.module.css';
 
@@ -24,6 +27,7 @@ vi.mock('../../hooks/useSSEChannel', () => ({ useSSEChannel: () => {} }));
 vi.mock('../../services/api', async (importOriginal) => ({
   ...(await importOriginal()),
   default: { get: vi.fn(), post: vi.fn(), put: vi.fn(), delete: vi.fn() },
+  documentTemplatesAPI: { listar: () => Promise.resolve({ data: [] }) },
 }));
 
 const SHOTS_DIR = import.meta.env.VITE_CELULAR_SHOTS_DIR;
@@ -84,6 +88,8 @@ const pantalla = async (ancho, alto, theme, children) => {
   document.body.style.background = 'var(--cf-bg-app)';
   return render(<MemoryRouter>{children}</MemoryRouter>);
 };
+/** Where the room of an element's children ends, without its padding. */
+const contenido = (el) => el.getBoundingClientRect().right - parseFloat(getComputedStyle(el).paddingRight);
 /** Every entrance animation is over (a spinner never ends: it does not count). */
 const quieto = () => Promise.all(document.getAnimations().filter((a) => a.effect.getComputedTiming().endTime !== Infinity).map((a) => a.finished.catch(() => {})));
 /** The windows on screen: what covers it whole, counted once each (a window inside another one is the same tap's). */
@@ -200,17 +206,27 @@ describe.each([
     expect(screen.getByText(/Tocá una fila/).query()).toBeNull();
   });
 
-  it('Compras, new NC: title and X over the top bar, and every field whole', async () => {
-    const screen = await pantalla(ancho, alto, theme, <><Barra /><ModalNCLocal empresas={[]} onClose={() => {}} /></>);
-    await expect.element(screen.getByRole('button', { name: /Crear NC/ })).toBeInTheDocument();
+  it.each([
+    ['nc-nueva', <ModalNCLocal key="1" empresas={[]} onClose={() => {}} />],
+    ['op-nueva', <ModalOrdenPagoNueva key="2" empresas={[]} onClose={() => {}} />],
+    ['cheque', <ModalCheque key="3" onClose={() => {}} />],
+    ['remito-manual', <ModalRemitoManual key="4" isOpen onClose={() => {}} />],
+  ])('form %s: title and X over the top bar, and every field whole and apart from the others', async (nombre, ventana) => {
+    await pantalla(ancho, alto, theme, <><Barra />{ventana}</>);
+    await expect.poll(() => ventanas()[0]?.querySelectorAll('input, select, textarea').length).toBeGreaterThan(3);
     await quieto();
     const capa = ventanas()[0];
-    seToca(capa.querySelector('[class*="modalTitle"]'));
-    seToca(capa.querySelector('[class*="modalCloseBtn"]'));
-    for (const campo of capa.querySelectorAll('input, select, textarea')) {
-      expect(campo.getBoundingClientRect().right, campo.placeholder || campo.id).toBeLessThanOrEqual(capa.querySelector('form').getBoundingClientRect().right + 1);
+    seToca([...capa.querySelectorAll('h1, h2, h3, [class*="itle"]')].at(0));
+    seToca(capa.querySelector('button[aria-label^="Cerrar"]'));
+    const campos = [...capa.querySelectorAll('input:not([type="checkbox"], [type="radio"]), select, textarea')].filter((c) => c.getClientRects().length);
+    for (const campo of campos) {
+      const r = campo.getBoundingClientRect();
+      const cual = campo.placeholder || campo.id || campo.name || campo.className;
+      expect(r.right, cual).toBeLessThanOrEqual(contenido(campo.parentElement) + 1);
+      const encima = campos.filter((o) => o !== campo && o.getBoundingClientRect().left > r.left && o.getBoundingClientRect().left < r.right - 1 && o.getBoundingClientRect().top < r.bottom - 1 && o.getBoundingClientRect().bottom > r.top + 1);
+      expect(encima, cual).toHaveLength(0);
     }
-    await shot(`nc-nueva-${ancho}-${theme}`);
+    await shot(`${nombre}-${ancho}-${theme}`);
   });
 
   it.each([
