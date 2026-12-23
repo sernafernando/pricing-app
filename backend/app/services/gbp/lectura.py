@@ -7,7 +7,13 @@ be created twice, so a row without its id makes the whole read fail. `[]` is non
 
 from __future__ import annotations
 
+import logging
+import re
+import sys
+from pathlib import Path
 from typing import Any
+
+logger = logging.getLogger(__name__)
 
 
 class LecturaGbpInvalida(ValueError):
@@ -35,7 +41,15 @@ def erp_rows(answer: Any, *, always_has_data: bool = False) -> list:
         if _es_error(answer[0]):
             raise ValueError(f"the ERP answered with an error: {str(answer[0])[:200]}")
         if "Column1" in answer[0]:
-            code = str(answer[0]["Column1"]).strip()
+            value = answer[0]["Column1"]
+            code = str(value).strip()
+            if code != "-9":
+                caller = sys._getframe(1).f_code
+                # A short code or a blank is shown; of anything else only its length, it could be someone's data.
+                shown = repr(value) if re.fullmatch(r"None|[-\d.]{0,6}", code) else f"a text of {len(code)} characters"
+                logger.warning(
+                    "GBP answered Column1 = %s, not -9 (%s, %s)", shown, Path(caller.co_filename).name, caller.co_name
+                )
             if code.startswith("-") and code != "-9":
                 raise ValueError(f"the ERP answered with error code {code[:20]}")
             rows = []

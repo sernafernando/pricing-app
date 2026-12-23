@@ -27,6 +27,7 @@ from app.scripts import (
     sync_sale_orders_all,
 )
 from app.services import clientes_gbp_sync, ct_cabeceras_faltantes, erp_sync, sync_precios_ml
+from app.services.gbp.lectura import erp_rows
 from app.scripts._single_run import record_failure, record_rows, recorded_failures, single_run
 
 
@@ -472,3 +473,29 @@ def test_one_branch_without_lines_does_not_count_as_a_bad_row(monkeypatch, scrip
     exit_code(script, lambda: run(sync_purchase_orders_all.sync_purchase_order_detail(db)))
 
     assert seen == [1]
+
+
+@pytest.mark.parametrize(
+    ("value", "logged"),
+    [
+        ("-3", "'-3'"),
+        ("0", "'0'"),
+        ("", "''"),
+        (None, "None"),
+        ("Juan Pérez", "a text of 10"),
+        ("30111222", "a text of 8"),
+    ],
+)
+def test_a_code_that_is_not_the_empty_one_is_logged_with_its_script(value, logged, caplog) -> None:
+    """The production logs never kept the value: with it, a false failure is seen at once."""
+    with nullcontext() if value != "-3" else pytest.raises(ValueError, match="-3"):
+        assert erp_rows([{"Column1": value}]) == []
+    (record,) = caplog.records
+    assert logged in record.getMessage()
+    assert "test_sync_failures_exit_nonzero.py" in record.getMessage()
+    assert "Juan" not in record.getMessage() and "30111222" not in record.getMessage()
+
+
+def test_the_known_empty_answer_is_not_logged(caplog) -> None:
+    assert erp_rows(NOTHING) == []
+    assert not caplog.records
