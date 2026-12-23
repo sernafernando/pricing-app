@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 
@@ -174,16 +175,20 @@ def test_a_refusal_with_no_shared_ticket_is_try_later(wsaa) -> None:
     assert "más tarde" in error.value.message
 
 
-def test_only_the_first_refusal_waits_for_the_other_process(wsaa, monkeypatch) -> None:
+def test_a_refusal_is_waited_on_once_a_minute_even_under_steady_queries(wsaa, monkeypatch) -> None:
     looks: list[str] = []
     monkeypatch.setattr(afip_tickets, "_read", lambda *a: looks.append("look"))
+    start = time.time()
     wsaa.granted = True
 
-    for expected in (4, 6):  # before the login and after the refusal, plus the two waits the first time only
+    # Two looks per query, before the login and after the refusal, plus the two waits when it does wait.
+    for second, expected in ((0, 4), (30, 2), (61, 4)):
+        monkeypatch.setattr(afip_service.time, "time", lambda now=start + second: now)
+        looks.clear()
         with pytest.raises(AfipTicketEnUso):
             _ask()
-        assert len(looks) == expected
-    assert wsaa.logins == 2  # WSAA is still asked every time
+        assert (second, len(looks)) == (second, expected)
+    assert wsaa.logins == 3  # WSAA is still asked every time
 
     wsaa.granted = False  # the orphan ticket expired
     assert _ask() == TICKET
