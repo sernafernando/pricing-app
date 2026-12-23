@@ -11,11 +11,26 @@ from __future__ import annotations
 from collections.abc import Iterable
 from typing import Optional
 
+from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.models.pedido_compra import PedidoCompra
 
 ESTADOS_EXCLUIDOS = frozenset({"cancelado", "rechazado"})
+LOCK_NAMESPACE = 0x5E14  # the next one after sell in's and sell out's own
+_HOLD_SHARED = text("SELECT pg_advisory_xact_lock_shared(:ns, :id)")
+_HOLD_EXCLUSIVE = text("SELECT pg_advisory_xact_lock(:ns, :id)")
+
+
+def hold(db: Session, pedido_ids: Iterable[int], *, exclusive: bool = False) -> None:
+    """Holds the sell in of these operations until the transaction ends: shared by who loads or approves one, exclusive
+    for who cancels, rejects or corrects the operation. An advisory lock and not the operation's row, which other
+    jobs write all the time: linking its invoice while a save is open neither waits for it nor makes it wait."""
+    if db.get_bind().dialect.name != "postgresql":
+        return
+    sql = _HOLD_EXCLUSIVE if exclusive else _HOLD_SHARED
+    for pedido_id in sorted(pedido_ids):
+        db.execute(sql, {"ns": LOCK_NAMESPACE, "id": pedido_id})
 
 
 def _reemplazo(db: Session, pedido_id: int) -> Optional[str]:
@@ -43,9 +58,7 @@ def rechazo(db: Session, pedido_ids: Iterable[Optional[int]], *, lock: bool = Fa
     if not ids:
         return None
     if lock:
-        db.query(PedidoCompra.id).filter(PedidoCompra.id.in_(ids)).order_by(PedidoCompra.id).with_for_update(
-            read=True
-        ).all()
+        hold(db, ids)
     anulados = (
         db.query(PedidoCompra.id, PedidoCompra.numero, PedidoCompra.estado)
         .filter(PedidoCompra.id.in_(ids), PedidoCompra.estado.in_(ESTADOS_EXCLUIDOS))

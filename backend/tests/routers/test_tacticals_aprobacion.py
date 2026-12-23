@@ -131,7 +131,7 @@ def test_an_operation_that_takes_no_sell_in_is_a_422_with_its_message(
     client, productos, aprobador, monkeypatch
 ) -> None:
     tactical_id = _crear(client, aprobador)["id"]
-    monkeypatch.setattr(service.pedidos_anulados, "rechazo", lambda *_: "El pedido P-1 está cancelado")
+    monkeypatch.setattr(service.pedidos_anulados, "rechazo", lambda *_, **__: "El pedido P-1 está cancelado")
 
     r = client.post(f"{BASE}/{tactical_id}/aprobar", headers=aprobador)
 

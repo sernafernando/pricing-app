@@ -182,6 +182,7 @@ from app.services.wipe_compras_service import wipe_compras as _wipe_compras
 
 logger = get_logger("routers.administracion_compras")
 
+SELL_IN_PERMISOS = ["administracion.gestionar_ordenes_compra", "administracion.aprobar_ordenes_compra"]
 SELL_IN_OCUPADO = "Alguien está modificando el sell in de este pedido. Reintentá en unos segundos."
 
 router = APIRouter(
@@ -1128,7 +1129,7 @@ def listar_pedidos_pendientes_pago(
 def obtener_pedido(
     pedido_id: int,
     db: Session = Depends(get_db),
-    _user: Usuario = Depends(require_permiso("administracion.ver_ordenes_compra")),
+    user: Usuario = Depends(require_permiso("administracion.ver_ordenes_compra")),
 ) -> PedidoCompraDetalle:
     """Detalle completo del pedido. REQ-PED-001, design §9.1."""
     # joinedload para poblar empresa_nombre/proveedor_nombre sin N+1.
@@ -1212,7 +1213,9 @@ def obtener_pedido(
     )
     detalle.eventos = [CompraEventoResponse.model_validate(e) for e in eventos]
     detalle.imputaciones = _enriquecer_imputaciones(db, list(imputaciones))
-    detalle.sell_ins = [OrderSellInOut.model_validate(s) for s in order_sell_ins.of_order(db, pedido.id)]
+    # Only who can cancel or reject it: its sell in is commercial data the order's readers do not get.
+    if PermisosService(db).tiene_algun_permiso(user, SELL_IN_PERMISOS):
+        detalle.sell_ins = [OrderSellInOut.model_validate(s) for s in order_sell_ins.of_order(db, pedido.id)]
     return detalle
 
 

@@ -36,9 +36,6 @@ Varían por pestaña.
 
 ## Preguntas frecuentes
 
-**¿Qué pasa con el sell in si cancelo o rechazo un pedido?**
-Se anula en el mismo momento: bonos por factura, compras de sell in, montos totales y los que esperaban la factura. Antes de confirmar, la ventana muestra **qué sell in se anulan y sus montos**. Los que ya están **cobrados**, y las compras que también cubren otro pedido vigente, no se tocan: la ventana los lista como **a revisar** y después siguen a la vista en el detalle del pedido. Si el pedido rechazado se reabre, el sell in se carga de nuevo a mano. Si el pedido se **corrige**, su sell in pasa al pedido nuevo.
-
 **¿Por qué no veo todas las pestañas?**
 Cada pestaña pide un permiso propio.
 

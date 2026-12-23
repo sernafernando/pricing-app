@@ -186,6 +186,7 @@ def _esperar_bloqueado(engine, hilo: threading.Thread) -> None:  # noqa: F811
 
 def test_a_load_running_at_the_same_time_never_ends_on_a_cancelled_operation(db, engine) -> None:  # noqa: F811
     pedido = bw.pedido(engine, {ITEM: 10}, FECHA)
+    order_sell_ins.lock(db, pedido)
     fila = db.get(PedidoCompra, pedido)
     fila.estado = "cancelado"
     db.flush()  # the cancellation is still open

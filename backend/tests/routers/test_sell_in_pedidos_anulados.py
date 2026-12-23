@@ -249,3 +249,14 @@ def test_a_deadlock_with_another_writer_asks_to_retry(client, db, compras, pedid
     monkeypatch.setattr("app.services.pedidos_service.order_sell_ins.void_for_order", abortado)
     r = client.post(f"{PEDIDOS}/{pedido.id}/cancelar", json={}, headers=compras)
     assert (r.status_code, "Reintentá" in _message(r)) == (409, True)
+
+
+def test_who_only_reads_orders_does_not_get_their_sell_in(
+    client, rol_admin, grant_permiso, gestor, productos, pedidos
+) -> None:
+    (pedido,) = pedidos("aprobado")
+    client.post(COMPRAS, json=_body(pedido_compra_ids=[pedido.id]), headers=gestor)
+    grant_permiso(rol_admin, "administracion.ver_ordenes_compra")
+
+    r = client.get(f"{PEDIDOS}/{pedido.id}", headers=gestor)
+    assert (r.status_code, r.json()["sell_ins"]) == (200, [])

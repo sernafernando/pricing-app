@@ -30,7 +30,7 @@ from app.models.sell_in import SellInBonoMarca, SellInCompra, SellInCompraItem, 
 from app.models.tactical import Tactical, TacticalCobranza, TacticalFacturaPendiente, TacticalLineaFactura
 from app.services import tacticals
 from app.services.sell_in import aprobacion, bonos, bonos_crud, compras
-from app.services.sell_in.pedidos_anulados import ESTADOS_EXCLUIDOS
+from app.services.sell_in.pedidos_anulados import ESTADOS_EXCLUIDOS, hold
 
 BONUS, GENERATED, PURCHASE, WAITING_TOTAL = "bonus", "generated", "purchase", "waiting_total"
 COLLECTED, OTHER_ORDERS = "collected", "other_orders"
@@ -152,9 +152,9 @@ def of_order(db: Session, order_id: int) -> list[OrderSellIn]:
 
 
 def lock(db: Session, order_id: int) -> None:
-    """Before the operation changes: takes the tacticals with a sell in on it, by id, then the operation itself. Every
-    tactical writer takes them in that order, so the other way round could deadlock with one. A load holds the
-    operation until it commits (`pedidos_anulados.rechazo`): this waits for it, and what it saved is then voided."""
+    """Before the operation changes: takes the tacticals with a sell in on it, by id, then its sell in. Every
+    tactical writer takes them in that order, so the other way round could deadlock with one. A load holds it
+    until it commits (`pedidos_anulados.hold`): this waits for it, and what it saved is then voided."""
     linked = db.query(SellInCompraPedido.compra_id).filter(SellInCompraPedido.pedido_compra_id == order_id)
     ids = {
         i
@@ -168,7 +168,7 @@ def lock(db: Session, order_id: int) -> None:
     }
     if ids:
         db.query(Tactical.id).filter(Tactical.id.in_(ids)).order_by(Tactical.id).with_for_update().all()
-    db.query(PedidoCompra.id).filter(PedidoCompra.id == order_id).with_for_update().all()
+    hold(db, [order_id], exclusive=True)
 
 
 def void_for_order(db: Session, order: PedidoCompra, user_id: int, reason: Optional[str]) -> dict[str, list[dict]]:
