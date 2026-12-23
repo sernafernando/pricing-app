@@ -74,10 +74,12 @@ from app.services.ml_publications.view.filters import (
     T,
     NOTEBOOK_ACCESSORY_SUBCATEGORIES,
     PublicationFilter,
+    SearchTerm,
     build_base_select,
     catalog_products_select,
     erp_categories_select,
     joined,
+    matching_products,
     product_select,
     publication_filter_in,
 )
@@ -86,6 +88,8 @@ from app.services.ml_publications.view.markup_inputs import ids_param
 from app.services.ml_publications.view.markup_service import ItemMarkup, aggregate_nodes, compute_markups
 from app.services.ml_publications.view.products import product_pairs
 from app.services.ml_publications.view.row_metrics import (
+    EVERY_FUERA_SALE,
+    FueraView,
     Period,
     SummedSales,
     fuera_metrics_by_product,
@@ -572,6 +576,9 @@ class Row:
     average: Optional["Average"] = None  # its ERP + Full + its variants' Full in base units (`add_rotation`)
     whole: Optional["Whole"] = None  # the whole product's rotation figures, whatever the filter (`add_rotation`)
     group: Optional["GroupKeys"] = None  # its base product's brand and category (`add_groups`)
+    # False: the base product itself does not pass the filter's products (`PublicationFilter.products`), only some
+    # variant does, so its own fuera sales are not the row's.
+    own_sales: bool = True
 
     @property
     def stock_now(self) -> int:
@@ -689,13 +696,52 @@ class Audit:
 def build(db: Session, f: PublicationFilter, rate: Rate, *, ocultar_sin_stock: bool = False) -> Audit:
     """Every base row the filter reaches through its publications, plus the products with stock and no publication
     (module docstring); `ocultar_sin_stock` (metricas-auditoria S6) drops the rows whose ERP + Full is 0."""
+    return _listed(db, f, rate, sin_stock=not ocultar_sin_stock)
+
+
+def _listed(db: Session, f: PublicationFilter, rate: Rate, *, valued: bool = True, sin_stock: bool = True) -> Audit:
+    """The rows `f` lists (`build`), without their value when `valued` is False."""
     pairs = _pairs(db, f)
+    passing = None if f.products is None else frozenset(f.products)
+    if passing is not None:  # a publication of several products brings only the ones that pass
+        pairs = [(mla, product) for mla, product in pairs if product in passing]
     stock_only: list[int] = []
     if publication_filter_in(f) is None:
         stock_only = [
             item for (item,) in db.execute(product_select(replace(f, sin_mla=True), T.p.item_id).where(T.p.stock > 0))
         ]
-    return _assemble(db, pairs, stock_only, rate, sin_stock=not ocultar_sin_stock)
+    audit = _assemble(db, pairs, stock_only, rate, valued=valued, sin_stock=sin_stock)
+    if passing is not None:
+        for r in audit.rows:
+            r.own_sales = r.product.item_id in passing
+    return audit
+
+
+def passing_products(
+    db: Session, f: board.BoardFilter, scope_pairs: Optional[Sequence[tuple[str, str]]]
+) -> frozenset[int]:
+    """The products that pass Métricas ML's ROW filters of `f` (Solo con ventas, Ageing, Alertas), as its own board
+    decides them (auditoria-resto-metricas): the audit lists those, and the KPIs over it sum those.
+
+    A product the board has no row for (stock and no publication, or on Por fuera no sale at all) has no sale and no
+    ageing: Solo con ventas and a chosen Ageing chip leave it out, "Sin ventas 30d" and a hidden chip keep it."""
+    with board.Board(db, replace(f, group_by="product"), scope_pairs=scope_pairs) as b:
+        known, passing = b.passing_products()
+    if f.solo_con_ventas or f.ageing or (f.alerts and "sin_ventas_30d" not in f.alerts):
+        return passing
+    return passing | {item for (item,) in db.execute(select(T.p.item_id)) if item not in known}
+
+
+def find_rows(db: Session, f: PublicationFilter, rows: Iterable[Row], term: SearchTerm) -> list[tuple[int, int]]:
+    """(position, product) of the `rows` that match `term` (buscar-en-tabla, as `/ml-metricas/board/find`): a publication
+    of the row under the audit's own filters matches it with the screen's search grammar, or the name, code or brand of
+    a product the row shows does."""
+    found = {product for _, product in _pairs(db, replace(f, q=term))}
+    if term.kind not in ("item_id", "promo"):  # those have no product side
+        found |= {item for (item,) in db.execute(matching_products(term))}
+    return [
+        (i, r.product.item_id) for i, r in enumerate(rows) if r.product.item_id in found or found & r.variants.keys()
+    ]
 
 
 def _assemble(
@@ -805,15 +851,51 @@ def _row_product(kinds: Mapping[int, ComboKind], product: int) -> int:
     return product if located is None else located[0]
 
 
-def stocked_products(db: Session, f: PublicationFilter) -> frozenset[int]:
-    """Every product "Ocultar sin stock" keeps under `f` (auditoria-kpis-metricas: the Métricas KPIs of the audit
-    follow the filter): the ones whose row has ERP + Full above 0 (`_has_stock`), with the variants and packs of those
-    rows, whose own stock is their base's. A kit has no row here: its own ERP or Full units decide."""
-    full = _full_units(db, _pairs(db, f))
+def _row_stocks(db: Session, f: PublicationFilter) -> dict[int, tuple[str, ...]]:
+    """The Stock chips (`board.STOCK_CHOICES`) every product answers to, read on the row it is listed on, so a variant
+    or a pack always follows its row: the row's ERP stock (`con_stock`, `sin_stock`, or `sin_dato` when the ERP does
+    not say it) and `anywhere`, when its ERP + Full under the publications `f` selects is above 0 (its variants' and
+    packs' Full included, as the table's Total)."""
+    pairs = _pairs(db, f)
+    stocks = {item: stock for item, stock in db.execute(select(T.p.item_id, T.p.stock))}
     kinds = _combo_kinds(db, _bom(db))
-    in_erp = {item for (item,) in db.execute(select(T.p.item_id).where(T.p.stock > 0))}
-    rows = {item for item in in_erp if _row_product(kinds, item) == item} | {_row_product(kinds, item) for item in full}
-    return frozenset(rows | {combo for combo in kinds if _row_product(kinds, combo) in rows})
+    full_rows = {_row_product(kinds, item) for item in _full_units(db, pairs)}
+
+    def chips(item: int) -> tuple[str, ...]:
+        row = _row_product(kinds, item)
+        stock = stocks.get(row)
+        erp = "sin_dato" if stock is None else "con_stock" if stock > 0 else "sin_stock"
+        return (erp, board.STOCK_ANYWHERE) if erp == "con_stock" or row in full_rows else (erp,)
+
+    return {item: chips(item) for item in stocks.keys() | kinds.keys() | {product for _, product in pairs}}
+
+
+def products_by_stock(
+    db: Session, f: PublicationFilter, include: Sequence[str], exclude: Sequence[str] = ()
+) -> frozenset[int]:
+    """The products with one of the `include` Stock chips (any, when empty) and none of `exclude` (`_row_stocks`)."""
+    return frozenset(
+        item
+        for item, chips in _row_stocks(db, f).items()
+        if (not include or any(c in include for c in chips)) and not any(c in exclude for c in chips)
+    )
+
+
+def stock_counts(db: Session, f: PublicationFilter) -> dict[str, int]:
+    """How many rows of the table (base products) each Stock chip has under `f`, whose `products` leave the Stock
+    filter itself out."""
+    found = _row_stocks(db, replace(f, products=None))
+    counts = dict.fromkeys(board.STOCK_CHOICES, 0)
+    for r in _listed(db, f, read_rate(db), valued=False).rows:
+        for chip in found[r.product.item_id]:
+            counts[chip] += 1
+    return counts
+
+
+def stocked_products(db: Session, f: PublicationFilter) -> frozenset[int]:
+    """The products with stock anywhere under `f`: the Stock option "Con stock, esté donde esté" of Métricas and of the
+    audit, and the old "Ocultar sin stock"."""
+    return products_by_stock(db, f, (board.STOCK_ANYWHERE,))
 
 
 def filtered_products(db: Session, f: PublicationFilter) -> frozenset[int]:
@@ -847,6 +929,14 @@ def summed_from_rows(
     return _summed_from(figures, splits, members)
 
 
+def _fuera_ask(periodo: Optional[Period], view: FueraView) -> dict[str, Any]:
+    """What a fuera read is asked besides its members: only what is not the default read."""
+    return {
+        **({} if periodo is None else {"periodo": periodo}),
+        **({} if view == EVERY_FUERA_SALE else {"view": view}),
+    }
+
+
 def fuera_summed_from_rows(
     db: Session,
     members: list[tuple[str, str, Decimal]],
@@ -854,12 +944,13 @@ def fuera_summed_from_rows(
     alcance: Optional[tuple[str, ...]],
     *,
     periodo: Optional[Period] = None,
+    view: FueraView = EVERY_FUERA_SALE,
 ) -> SummedSales:
     """`row_metrics.fuera_summed_sales` from each product's own fuera Board row (`fuera_metrics_by_product`), added
     one by one with `Sales.add` (no Full split por fuera): the definition the SQL sums answer the same as, and the seam
     the tests that hand-make fuera rows patch `fuera_summed_sales` with."""
     items = sorted({item for _, item, _ in members})
-    kw: dict[str, Any] = {} if periodo is None else {"periodo": periodo}
+    kw: dict[str, Any] = _fuera_ask(periodo, view)
     figures = fuera_metrics_by_product(db, items, sell_in_out=sell_in_out, alcance=alcance, **kw) if items else {}
     return _summed_from(figures, {}, members)
 
@@ -906,7 +997,8 @@ def _fuera_members(rows: Iterable[Row]) -> list[tuple[Sales, str, Decimal]]:
     units."""
     out: list[tuple[Sales, str, Decimal]] = []
     for r in rows:
-        out.append((r.sales, str(r.product.item_id), Decimal(1)))
+        if r.own_sales:
+            out.append((r.sales, str(r.product.item_id), Decimal(1)))
         for v in r.variants.values():
             out.append((v.sales, str(v.product.item_id), Decimal(1)))
             out.append((r.sales, str(v.product.item_id), v.cantidad))
@@ -955,6 +1047,7 @@ def add_sales(
     canal: str = CANAL_ML,
     alcance: Optional[tuple[str, ...]] = None,
     periodo: Optional[Period] = None,
+    fuera_view: FueraView = EVERY_FUERA_SALE,
 ) -> None:
     """Every row's and variant's sales and Rotación figures with ONE Board read per canal (pubml-lentitud): the rows'
     own publications and, when the filter left some of their products' publications out, those too, for the whole
@@ -964,12 +1057,18 @@ def add_sales(
 
     `periodo` (date_from, date_to; None = the last 30 business days): the rows' sales are the Board's over that period
     and its 7d / 30d windows end on its last day. The Rotación group (`whole`: ageing, last sale, coverage, rotation)
-    never changes meaning: when the period ends before today it is read apart, over the fixed window up to today."""
+    never changes meaning: when the period ends before today it is read apart, over the fixed window up to today.
+
+    `fuera_view`: the cost, empresas, vendedores and VAT of the rows' fuera sales. The Rotación group stays the whole
+    product's, so an empresa or a vendedor reads it apart too."""
     whole = _whole_products(db, audit)
     seen = {m for r in audit.rows for m in r.publications}
     extra = {m for w in whole.values() for m in w.publications} - seen
-    apart = periodo is not None and periodo[1] != today  # the rows' read cannot also be the Rotación's
-    own = {} if periodo is None else {"periodo": periodo}
+    # a row without its base product's own fuera sales is not the whole product either
+    partial = bool(extra) or any(not r.own_sales for r in audit.rows)
+    # the rows' read cannot also be the Rotación's
+    apart = (periodo is not None and periodo[1] != today) or (canal != CANAL_ML and fuera_view.narrows)
+    own = _fuera_ask(periodo, fuera_view)
     if canal in (CANAL_ML, CANAL_TODO):
         if apart:
             _apply_sales(db, _members(audit.rows), sell_in_out, periodo=periodo)
@@ -977,7 +1076,7 @@ def add_sales(
         else:
             _apply_sales(
                 db,
-                _members(audit.rows) + (_members(whole.values()) if extra else []),
+                _members(audit.rows) + (_members(whole.values()) if partial else []),
                 sell_in_out,
                 periodo=periodo,
             )
@@ -998,11 +1097,11 @@ def add_sales(
         else:
             _apply_sales(
                 db,
-                _fuera_members(audit.rows) + (_fuera_members(whole.values()) if extra else []),
+                _fuera_members(audit.rows) + (_fuera_members(whole.values()) if partial else []),
                 sell_in_out,
                 lambda keyed: fuera_summed_sales(db, keyed, sell_in_out, alcance, **own),
             )
-    if not extra and not apart:
+    if not partial and not apart:
         # the filter left every publication of these products in: the screen's rows are the whole products
         whole = {r.product.item_id: r for r in audit.rows}
     add_rotation(db, audit, whole, today)
@@ -1258,13 +1357,23 @@ def enrich(
     canal: str = CANAL_ML,
     alcance: Optional[tuple[str, ...]] = None,
     periodo: Optional[Period] = None,
+    fuera_view: FueraView = EVERY_FUERA_SALE,
 ) -> None:
     """The detail columns of `rows` (the page's, or every row): Tipo and Estado, sales and Rotación of `canal`
     (`add_sales`) and the current markup (`ml_metricas.ver_ganancia`), each with ONE read for all of them."""
     part = Audit(list(rows), audit.rate, audit.active, audit.costos)
     add_summaries(db, part)
     if sales:
-        add_sales(db, part, sell_in_out=margin, today=today, canal=canal, alcance=alcance, periodo=periodo)
+        add_sales(
+            db,
+            part,
+            sell_in_out=margin,
+            today=today,
+            canal=canal,
+            alcance=alcance,
+            periodo=periodo,
+            fuera_view=fuera_view,
+        )
     if margin:
         add_markups(db, pricing_db, part)
 
@@ -1586,6 +1695,7 @@ def row_out(
         "erp": r.erp.out(),
         "full": r.full.out(),
         "total": r.total.out(),
+        "erp_sin_dato": p.stock is None,
         "sin_costo": r.sin_costo,
         "publications_count": len(r.own_publications),
         "publicacion_activa": bool(r.publications & active),

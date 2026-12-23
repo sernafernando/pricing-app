@@ -189,6 +189,11 @@ CANAL_ROW = ("ml", "fuera", "ambos")
 # never folded into "sin stock": a "what to rebuy" list must not fill up with
 # rows we know nothing about (ODD "Período y stock").
 STOCK_BUCKETS = ("con_stock", "sin_stock", "sin_dato")
+# One MORE Stock option (owner 23/12: "no importa donde este el stock", "ponelo como un filtro más"), not a bucket: the
+# products with stock anywhere, ERP or Full, their variants and packs included (`stock_audit.stocked_products`, in
+# `BoardFilter.stocked`). The three buckets stay the ERP's.
+STOCK_ANYWHERE = "anywhere"
+STOCK_CHOICES = STOCK_BUCKETS + (STOCK_ANYWHERE,)
 # The row's ageing (days since its last sale, or since its oldest
 # publication started if it never sold), in the KPI's three buckets: <= 30,
 # 31-60, > 60 days. "over_60" IS the "Ageing > 60d" alert (same SQL). A row
@@ -455,6 +460,9 @@ class BoardFilter:
     # The Auditoría de stock's own filters (`AuditScope`), resolved by the router. None (the default) emits the very
     # same SQL as before the field existed.
     audit: Optional[AuditScope] = None
+    # What `stock=anywhere` keeps, resolved by the router; also given without that filter, for its chip's count. None
+    # (the default) emits the very same SQL as before the field existed.
+    stocked: Optional[FrozenSet[int]] = None
 
     def __post_init__(self) -> None:
         if isinstance(self.q, str):
@@ -517,6 +525,7 @@ NAVIGATION_FIELDS = frozenset(
         "cupones",
         "canal",
         "costo",
+        "stocked",
     }
 )
 
@@ -2250,6 +2259,26 @@ class Board:
             conditions.append(bucket.notin_(exclude))
         return conditions
 
+    def _stock_axis(self, c: Any) -> List[Any]:
+        """The Stock chips' conditions on a summed row: its ERP bucket, or its product being one of `stocked`."""
+        f = self.f
+
+        def any_of(chosen: Tuple[str, ...]) -> Any:
+            buckets = tuple(name for name in chosen if name != STOCK_ANYWHERE)
+            found = [c.stock_bucket.in_(buckets)] if buckets else []
+            if STOCK_ANYWHERE in chosen:
+                found.append(self._within(c.product, f.stocked, Integer))
+            return or_(*found)
+
+        if STOCK_ANYWHERE not in (*f.stock, *f.stock_exclude):
+            return self._row_axis(c.stock_bucket, f.stock, f.stock_exclude)
+        if f.stocked is None:
+            raise ValueError("stock=anywhere needs the products with stock (fail closed: never every product)")
+        return [
+            *([any_of(f.stock)] if f.stock else []),
+            *([not_(any_of(f.stock_exclude))] if f.stock_exclude else []),
+        ]
+
     def _axis_active(self, axis: str) -> bool:
         """Whether the filter has anything on pair axis `axis`: an unfiltered
         axis changes nothing when it is cleared."""
@@ -2431,7 +2460,7 @@ class Board:
             # group's own partial sums would drop products the group counted.
             return q.subquery("board_rows")
         if "stock" not in skips:
-            q = q.where(*self._row_axis(T.c.stock_bucket, self.f.stock, self.f.stock_exclude))
+            q = q.where(*self._stock_axis(T.c))
         if "ageing" not in skips:
             q = q.where(*self._row_axis(T.c.ageing_bucket, self.f.ageing, self.f.ageing_exclude))
         if apply_alerts and self.f.alerts and "alerts" not in skips:
@@ -2543,6 +2572,18 @@ class Board:
         rows = self.rows()
         return int(self.db.execute(select(func.count()).select_from(rows)).scalar() or 0)
 
+    def passing_products(self) -> Tuple[FrozenSet[int], FrozenSet[int]]:
+        """(every product with a row under the pair filters, the ones whose row passes the row filters too), by
+        product: what the Auditoría de stock lists for the same filters (`stock_audit.passing_products`)."""
+        if self.f.group_by != "product":
+            raise ValueError("passing_products needs group_by=product")
+        every, passing = self._row_table(""), self.rows()
+
+        def ids(rows: Any) -> FrozenSet[int]:
+            return frozenset(int(p) for (p,) in self.db.execute(select(rows.c.product)))
+
+        return ids(every), ids(passing)
+
     def ordered_keys(self, limit: Optional[int]) -> List[str]:
         """The keys of every row of the filtered board, in board order, at
         most `limit` of them (all when None): what a multi-transaction reader (the CSV export)
@@ -2578,7 +2619,9 @@ class Board:
             cast(member.c.value.op("->>")(literal(2)), Numeric).label("factor"),
         ).subquery("members")
 
-    def sums_by(self, members: Sequence[Tuple[str, str, Decimal]]) -> Dict[str, Dict[str, Any]]:
+    def sums_by(
+        self, members: Sequence[Tuple[str, str, Decimal]], *, sin_iva: bool = False
+    ) -> Dict[str, Dict[str, Any]]:
         """Per group key, the figures of its member rows added up IN SQL over `rows()` itself (pubml-lentitud: the
         Auditoría by brand sums ~10.000 publication rows; reading each as a `Row` cost seconds). A member is (group
         key, row key, units factor); a row key off the board adds nothing, a key listed twice adds twice. Each row's
@@ -2590,7 +2633,9 @@ class Board:
         period, `date_from`..`date_to`), `gross`, `tg`, `mtg`, `costo`, the
         `ConSo` sell out fields (None without `sell_in_out`), `last_sale_at`
         (the latest), `ageing_sold` (the least ageing of the rows that sold) and `ageing_unsold` (the most of the
-        ones that never did, never below 0)."""
+        ones that never did, never below 0). `sin_iva`: `gross` is the Venta without VAT (canal=fuera only)."""
+        if sin_iva and not self.net:
+            raise ValueError("sin_iva needs canal=fuera: only the PDF lines have a Venta without VAT")
         if not members:
             return {}
         m = self._keyed_members(members)
@@ -2609,7 +2654,7 @@ class Board:
             func.sum(func.trunc(func.coalesce(R.w7d, 0)) * m.c.factor).label("units_7d"),
             func.sum(func.trunc(func.coalesce(R.w30d, 0)) * m.c.factor).label("units_30d"),
             func.sum(func.trunc(func.coalesce(R.units, 0)) * m.c.factor).label("units_period"),
-            money(R.gross).label("gross"),
+            money(R.gross_net if sin_iva else R.gross).label("gross"),
             money(R.tg).label("tg"),
             money(R.mtg).label("mtg"),
             money(R.costo).label("costo"),
@@ -3961,7 +4006,7 @@ class Board:
         # BOTH axes cleared, each group counting only the rows that pass the
         # OTHER group's chips -- so each ignores its own axis and sees the rest.
         rows = self.rows(skip_row_axes=("stock", "ageing"))
-        stock_pass = and_(true(), *self._row_axis(rows.c.stock_bucket, self.f.stock, self.f.stock_exclude))
+        stock_pass = and_(true(), *self._stock_axis(rows.c))
         ageing_pass = and_(true(), *self._row_axis(rows.c.ageing_bucket, self.f.ageing, self.f.ageing_exclude))
 
         def count(bucket: Any, name: str, other_passes: Any) -> Any:
@@ -3972,12 +4017,23 @@ class Board:
                 select(
                     *(count(rows.c.stock_bucket, name, ageing_pass).label(f"s_{name}") for name in STOCK_BUCKETS),
                     *(count(rows.c.ageing_bucket, name, stock_pass).label(f"a_{name}") for name in AGEING_BUCKETS),
+                    *(
+                        [
+                            count(self._within(rows.c.product, self.f.stocked, Integer), True, ageing_pass).label(
+                                "stocked"
+                            )
+                        ]
+                        if self.f.stocked is not None
+                        else []
+                    ),
                 )
             )
             .mappings()
             .one()
         )
         stock = {name: int(row_chips[f"s_{name}"]) for name in STOCK_BUCKETS}
+        if self.f.stocked is not None:
+            stock[STOCK_ANYWHERE] = int(row_chips["stocked"])
         ageing = {name: int(row_chips[f"a_{name}"]) for name in AGEING_BUCKETS}
         return Facets(
             stores=stores,
