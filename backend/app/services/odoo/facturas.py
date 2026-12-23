@@ -1,0 +1,371 @@
+"""Electronic invoices and credit notes issued through Odoo (odoo-roadmap track C, slice P2).
+
+The caller gives each document its own `clave`, and the same `clave` never issues two:
+
+    comprobante = emitir(factura)                          # or acreditar(clave, clave_origen, motivo)
+    comprobante = consultar(clave)                         # None while it has not been issued
+    contenido = pdf(clave)
+
+Two ways to fail, and what each one means:
+- `FacturaIncierta`: Odoo or ARCA did not answer, so it MAY have been issued. Call again later with the same `clave` and
+  the same content: it is recovered if it was issued, and issued if it was not. Never use another `clave`, and never
+  invoice it elsewhere.
+- `FacturaNoEmitida`: it was not issued, and the message says why (`por_arca`: ARCA refused it). It can be corrected
+  and sent again with the same `clave`.
+
+How "never twice" holds: Odoo keeps the `clave` unique, and our addon `pricing_bridge_invoice` writes each request to
+ARCA down before sending it. When ARCA's answer is lost, the next attempt first asks ARCA for that number.
+
+Which ARCA (homologation or production) and with which certificate is Odoo's own configuration, never decided here.
+Foreign currency: `cotizacion` is pesos per unit and goes both to ARCA and to Odoo's accounting.
+"""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import json
+from dataclasses import asdict, dataclass
+from datetime import date
+from decimal import Decimal
+from typing import Any, NoReturn, Optional
+
+from app.core.config import settings
+from app.services.afip_service import (
+    CONDICION_CONSUMIDOR_FINAL,
+    CONDICION_EXENTO,
+    CONDICION_MONOTRIBUTISTA,
+    CONDICION_NO_ALCANZADO,
+    CONDICION_RESPONSABLE_INSCRIPTO,
+    canonical_condicion_iva,
+)
+from app.services.odoo.cumpleanos import identidad_sistema
+from app.services.odoo.rpc import (
+    OdooCredencialesInvalidas,
+    OdooError,
+    OdooNoResponde,
+    OdooPermiso,
+    OdooValidacion,
+    cliente,
+)
+
+
+MOVIMIENTO = "account.move"
+# Odoo asks ARCA up to three things in this call, and ARCA may be slow.
+TIMEOUT_ARCA = 90.0
+PESOS = "ARS"
+
+# ARCA's codes, as Odoo's Argentine localization has them.
+CODIGO_DOCUMENTO = {"CUIT": "80", "CUIL": "86", "DNI": "96"}
+CODIGO_CONDICION = {
+    CONDICION_RESPONSABLE_INSCRIPTO: "1",
+    CONDICION_EXENTO: "4",
+    CONDICION_CONSUMIDOR_FINAL: "5",
+    CONDICION_MONOTRIBUTISTA: "6",
+    CONDICION_NO_ALCANZADO: "15",
+}
+CODIGOS_IVA = ["4", "5", "6", "8", "9"]  # 10.5, 21, 27, 5 and 2.5 %
+
+
+class FacturaIncierta(RuntimeError):
+    """It may have been issued: call again with the same `clave`."""
+
+
+class FacturaNoEmitida(RuntimeError):
+    """It was not issued. `por_arca` tells ARCA's refusal from a missing or wrong datum."""
+
+    def __init__(self, mensaje: str, por_arca: bool = False) -> None:
+        super().__init__(mensaje)
+        self.por_arca = por_arca
+
+
+class ClaveReutilizada(ValueError):
+    """The `clave` already belongs to a document with other content, issued or maybe issued."""
+
+
+@dataclass(frozen=True)
+class Receptor:
+    pricing_cust_id: int
+    documento_tipo: str  # CUIT, CUIL or DNI
+    documento: str  # digits only
+    condicion_iva: str  # any label Pricing stores
+
+
+@dataclass(frozen=True)
+class Renglon:
+    item_id: int
+    descripcion: str
+    cantidad: Decimal
+    precio_neto: Decimal  # per unit, without VAT, in the invoice's currency
+    iva: Decimal  # the rate: 21, 10.5
+
+
+@dataclass(frozen=True)
+class Factura:
+    clave: str
+    receptor: Receptor
+    renglones: tuple[Renglon, ...]
+    total: Decimal  # with VAT: Odoo's total has to match before anything is sent
+    moneda: str = PESOS
+    cotizacion: Decimal = Decimal(1)  # pesos per unit of `moneda`
+    referencia: Optional[str] = None
+
+    def __post_init__(self) -> None:
+        if not self.clave.strip() or not self.renglones:
+            raise ValueError("an invoice needs a clave and at least one line")
+        if self.cotizacion <= 0 or (self.moneda == PESOS) != (self.cotizacion == 1):
+            raise ValueError("cotizacion is pesos per unit: 1 for ARS, the real rate for any other currency")
+        if any(r.cantidad <= 0 or r.precio_neto < 0 for r in self.renglones):
+            raise ValueError("a line needs a positive quantity and a price that is not negative")
+
+    def huella(self) -> str:
+        """Identifies the content: equal amounts written differently (10, 10.00) are the same content."""
+
+        def simple(valor: Any) -> str:
+            return f"{valor.normalize():f}" if isinstance(valor, Decimal) else str(valor)
+
+        return hashlib.sha256(json.dumps(asdict(self), sort_keys=True, default=simple).encode()).hexdigest()
+
+
+@dataclass(frozen=True)
+class Comprobante:
+    """An issued document, as ARCA approved it."""
+
+    clave: str
+    odoo_id: int
+    numero: str  # 00001-00000002
+    tipo: str  # ARCA's code: 1 invoice A, 6 invoice B, 3 and 8 their credit notes
+    letra: str
+    fecha: date
+    moneda: str
+    cotizacion: Decimal
+    neto: Decimal
+    total: Decimal
+    cae: str
+    cae_vence: date
+    qr: str
+
+
+class _Odoo:
+    """The operator's calls. Resolving them raises `OdooNoConfigurado` when Odoo or the operator is not set."""
+
+    def __init__(self) -> None:
+        self._identidad = identidad_sistema()
+        self._rpc = cliente()
+
+    def llamar(self, modelo: str, metodo: str, *args: Any, timeout: Optional[float] = None, **kwargs: Any) -> Any:
+        return self._rpc.execute_kw(self._identidad, modelo, metodo, args, kwargs, timeout=timeout)
+
+    def estado(self, clave: str) -> dict[str, Any]:
+        return self.llamar(MOVIMIENTO, "pricing_estado", clave)
+
+    def unico(self, modelo: str, dominio: list, que: str) -> int:
+        """The id of the only record that matches; `FacturaNoEmitida` when there is none or more than one."""
+        ids = self.llamar(modelo, "search", dominio, limit=2)
+        if len(ids) != 1:
+            raise FacturaNoEmitida(f"{que}: {'no está' if not ids else 'está repetido'} en Odoo")
+        return int(ids[0])
+
+    # --- The draft -------------------------------------------------------------------------------------------------
+
+    def _receptor(self, receptor: Receptor) -> int:
+        """The customer's Odoo contact, with the fiscal data ARCA needs brought up to date."""
+        documento = CODIGO_DOCUMENTO.get(receptor.documento_tipo)
+        condicion = CODIGO_CONDICION.get(canonical_condicion_iva(receptor.condicion_iva) or "")
+        if documento is None or condicion is None:
+            raise FacturaNoEmitida(
+                f"No se puede facturar con documento {receptor.documento_tipo} y condición {receptor.condicion_iva!r}"
+            )
+        partner_id = self.unico(
+            "res.partner",
+            [("pricing_cust_id", "=", receptor.pricing_cust_id)],
+            f"El cliente {receptor.pricing_cust_id}",
+        )
+        datos = {
+            "l10n_latam_identification_type_id": self.unico(
+                "l10n_latam.identification.type", [("l10n_ar_afip_code", "=", documento)], receptor.documento_tipo
+            ),
+            "vat": receptor.documento,
+            "l10n_ar_afip_responsibility_type_id": self.unico(
+                "l10n_ar.afip.responsibility.type", [("code", "=", condicion)], receptor.condicion_iva
+            ),
+        }
+        (actual,) = self.llamar("res.partner", "read", [partner_id], fields=list(datos))
+        # A many2one is read as [id, name].
+        if {c: v[0] if isinstance(v, list) else v for c, v in actual.items() if c in datos} != datos:
+            self.llamar("res.partner", "write", [partner_id], datos)
+        return partner_id
+
+    def _productos(self, item_ids: set[int]) -> dict[int, int]:
+        filas = self.llamar(
+            "product.product",
+            "search_read",
+            [("pricing_item_id", "in", sorted(item_ids))],
+            fields=["pricing_item_id"],
+            context={"active_test": False},
+        )
+        productos = {int(fila["pricing_item_id"]): int(fila["id"]) for fila in filas}
+        if faltan := sorted(item_ids - set(productos)):
+            raise FacturaNoEmitida(f"Productos que no están en Odoo: {', '.join(map(str, faltan))}")
+        return productos
+
+    def _impuesto(self, iva: Decimal) -> int:
+        dominio = [
+            ("type_tax_use", "=", "sale"),
+            ("amount_type", "=", "percent"),
+            ("tax_group_id.l10n_ar_vat_afip_code", "in", CODIGOS_IVA),
+            ("amount", "=", float(iva)),
+        ]
+        return self.unico("account.tax", dominio, f"El IVA de ventas de {iva.normalize():f} %")
+
+    def valores(self, factura: Factura) -> dict[str, Any]:
+        """The draft's fields. Also brings the customer's fiscal data in Odoo up to date."""
+        productos = self._productos({r.item_id for r in factura.renglones})
+        impuestos = {iva: self._impuesto(iva) for iva in {r.iva for r in factura.renglones}}
+        pdv = settings.ODOO_PUNTO_VENTA
+        diario = [("type", "=", "sale"), ("afip_ws", "=", "wsfe"), ("l10n_ar_afip_pos_number", "=", pdv)]
+        moneda = [("name", "=", factura.moneda)]
+        return {
+            "move_type": "out_invoice",
+            "journal_id": self.unico("account.journal", diario, f"El punto de venta {pdv}"),
+            "partner_id": self._receptor(factura.receptor),
+            "currency_id": self.unico("res.currency", moneda, f"La moneda {factura.moneda}"),
+            "invoice_currency_rate": float(1 / factura.cotizacion),
+            "pricing_cotizacion": float(factura.cotizacion),
+            "pricing_clave": factura.clave,
+            "pricing_huella": factura.huella(),
+            "ref": factura.referencia or False,
+            "invoice_line_ids": [
+                [
+                    0,
+                    0,
+                    {
+                        "product_id": productos[r.item_id],
+                        "name": r.descripcion,
+                        "quantity": float(r.cantidad),
+                        "price_unit": float(r.precio_neto),
+                        "tax_ids": [[6, 0, [impuestos[r.iva]]]],
+                    },
+                ]
+                for r in factura.renglones
+            ],
+        }
+
+
+def _comprobante(clave: str, estado: dict[str, Any]) -> Comprobante:
+    return Comprobante(
+        clave=clave,
+        odoo_id=int(estado["id"]),
+        numero=estado["numero"],
+        tipo=estado["tipo"],
+        letra=estado["letra"],
+        fecha=date.fromisoformat(estado["fecha"]),
+        moneda=estado["moneda"],
+        cotizacion=Decimal(str(estado["cotizacion"])),
+        neto=Decimal(str(estado["neto"])),
+        total=Decimal(str(estado["total"])),
+        cae=estado["cae"],
+        cae_vence=date.fromisoformat(estado["cae_vence"]),
+        qr=estado["qr"],
+    )
+
+
+# The operator's own problem: it says nothing about this document, and repeating it changes nothing.
+_DEL_OPERADOR = (OdooCredencialesInvalidas, OdooPermiso)
+
+
+def _incierta(exc: Exception) -> NoReturn:
+    raise FacturaIncierta(f"No hubo respuesta: puede haberse emitido. {exc}") from exc
+
+
+def _enviar(odoo: _Odoo, clave: str) -> Comprobante:
+    """Issue the draft (or recover it) and say what happened. After a failure Odoo is asked, never guessed."""
+    try:
+        estado = odoo.llamar(MOVIMIENTO, "pricing_emitir", clave, timeout=TIMEOUT_ARCA)
+        mensaje = estado.get("mensaje")
+    except OdooNoResponde as exc:
+        _incierta(exc)
+    except _DEL_OPERADOR:
+        raise
+    except OdooError as exc:
+        mensaje = exc.mensaje_odoo if isinstance(exc, OdooValidacion) else str(exc)
+        try:
+            estado = odoo.estado(clave)
+        except OdooError as otra:
+            _incierta(otra)
+    if estado["estado"] == "emitida":
+        return _comprobante(clave, estado)
+    if estado["estado"] == "incierta":
+        raise FacturaIncierta(mensaje or "ARCA no contestó: puede haberse emitido.")
+    raise FacturaNoEmitida(mensaje or "No se emitió.", por_arca=estado["estado"] == "rechazada")
+
+
+def _preparar(odoo: _Odoo, factura: Factura, estado: dict[str, Any]) -> dict[str, Any]:
+    """Create the draft, or put the corrected content in the one that was not issued."""
+    valores = odoo.valores(factura)
+    try:
+        if estado["estado"] == "inexistente":
+            odoo.llamar(MOVIMIENTO, "create", [valores])
+        else:
+            lineas = [[5, 0, 0], *valores.pop("invoice_line_ids")]
+            odoo.llamar(MOVIMIENTO, "write", [estado["id"]], {**valores, "invoice_line_ids": lineas})
+    except OdooValidacion as exc:
+        # Two calls at once: Odoo's unique key let one in, and its draft is as good as ours.
+        actual = odoo.estado(factura.clave)
+        if actual.get("huella") != factura.huella():
+            raise FacturaNoEmitida(exc.mensaje_odoo) from exc
+        return actual
+    return odoo.estado(factura.clave)
+
+
+def emitir(factura: Factura) -> Comprobante:
+    """Issue the invoice, or return it if this `clave` was already issued. Blocking (HTTP, up to a couple of minutes):
+    call it off the event loop. Raises `FacturaIncierta`, `FacturaNoEmitida`, `ClaveReutilizada`, `OdooNoConfigurado`,
+    `OdooPermiso` or `OdooCredencialesInvalidas`."""
+    odoo = _Odoo()
+    try:
+        estado = odoo.estado(factura.clave)
+        if estado["estado"] in ("emitida", "incierta") and estado["huella"] != factura.huella():
+            raise ClaveReutilizada(f"{factura.clave} already belongs to another document")
+        if estado["estado"] == "emitida":
+            return _comprobante(factura.clave, estado)
+        if estado.get("huella") != factura.huella():
+            estado = _preparar(odoo, factura, estado)
+    except OdooNoResponde as exc:
+        _incierta(exc)
+    diferencia = abs(Decimal(str(estado["total"])) - factura.total)
+    # A cent per line: Odoo rounds each line.
+    if diferencia > Decimal("0.01") * len(factura.renglones):
+        raise FacturaNoEmitida(f"El total en Odoo es {estado['total']} y en Pricing {factura.total}: no se envió")
+    return _enviar(odoo, factura.clave)
+
+
+def acreditar(clave: str, clave_origen: str, motivo: str) -> Comprobante:
+    """Issue the credit note for the whole of an issued invoice, at the invoice's own exchange rate, or return it if
+    this `clave` was already issued. Raises as `emitir`."""
+    odoo = _Odoo()
+    try:
+        odoo.llamar(MOVIMIENTO, "pricing_acreditar", clave, clave_origen, motivo)
+    except OdooNoResponde as exc:
+        _incierta(exc)
+    except OdooValidacion as exc:
+        raise FacturaNoEmitida(exc.mensaje_odoo) from exc
+    return _enviar(odoo, clave)
+
+
+def consultar(clave: str) -> Optional[Comprobante]:
+    """The document issued with this `clave`, or None. Raises `FacturaIncierta` while it may have been issued."""
+    odoo = _Odoo()
+    estado = odoo.estado(clave)
+    if estado["estado"] == "incierta":
+        raise FacturaIncierta("ARCA no contestó: puede haberse emitido.")
+    return _comprobante(clave, estado) if estado["estado"] == "emitida" else None
+
+
+def pdf(clave: str) -> bytes:
+    """The issued document as Odoo prints it, with its CAE and QR."""
+    odoo = _Odoo()
+    try:
+        return base64.b64decode(odoo.llamar(MOVIMIENTO, "pricing_pdf", clave, timeout=TIMEOUT_ARCA))
+    except OdooValidacion as exc:
+        raise FacturaNoEmitida(exc.mensaje_odoo) from exc

@@ -134,8 +134,10 @@ class OdooRpc:
         method: str,
         args: Sequence[Any] = (),
         kwargs: Optional[dict] = None,
+        timeout: Optional[float] = None,
     ) -> Any:
-        """`model.method(*args, **kwargs)` in Odoo as `identidad`; returns Odoo's result."""
+        """`model.method(*args, **kwargs)` in Odoo as `identidad`; returns Odoo's result. `timeout` (seconds) replaces
+        the client's own for this call."""
         operacion = f"{model}.{method}"
         payload = {
             "jsonrpc": "2.0",
@@ -153,7 +155,9 @@ class OdooRpc:
         # the except block and only the exception's type name leaves.
         fallo: Optional[str] = None
         try:
-            respuesta = self._client.post(RUTA_JSONRPC, json=payload)
+            respuesta = self._client.post(
+                RUTA_JSONRPC, json=payload, timeout=httpx.USE_CLIENT_DEFAULT if timeout is None else timeout
+            )
         except httpx.HTTPError as exc:
             fallo = type(exc).__name__
         if fallo is not None:

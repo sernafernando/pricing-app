@@ -1,0 +1,351 @@
+"""Invoices through Odoo: one per `clave`, and a clear answer when Odoo or ARCA do not give one. Odoo is faked with
+the contract of `pricing_bridge_invoice`; every customer, product and number is invented."""
+
+from __future__ import annotations
+
+import base64
+from dataclasses import replace
+from datetime import date
+from decimal import Decimal
+from typing import Any, Optional
+
+import pytest
+
+from app.services.odoo import facturas
+from app.services.odoo.facturas import ClaveReutilizada, Factura, FacturaIncierta, FacturaNoEmitida, Receptor, Renglon
+from app.services.odoo.rpc import Identidad, OdooError, OdooNoResponde, OdooPermiso, OdooValidacion
+
+M = "account.move"
+FACTURA = Factura(
+    clave="PED-1",
+    receptor=Receptor(501, "CUIT", "20000000001", "IVA Responsable Inscripto"),
+    renglones=(
+        Renglon(1, "Router demo", Decimal(2), Decimal("100.00"), Decimal(21)),
+        Renglon(2, "Switch demo", Decimal(1), Decimal("50.00"), Decimal("10.5")),
+    ),
+    total=Decimal("297.25"),
+)
+CATALOGO = {
+    ("res.partner", "pricing_cust_id", 501): 40,
+    ("l10n_latam.identification.type", "l10n_ar_afip_code", "80"): 4,
+    ("l10n_latam.identification.type", "l10n_ar_afip_code", "96"): 6,
+    ("l10n_ar.afip.responsibility.type", "code", "1"): 11,
+    ("l10n_ar.afip.responsibility.type", "code", "5"): 15,
+    ("account.journal", "l10n_ar_afip_pos_number", 1): 8,
+    ("res.currency", "name", "ARS"): 19,
+    ("res.currency", "name", "USD"): 2,
+    ("account.tax", "amount", 21.0): 71,
+    ("account.tax", "amount", 10.5): 72,
+}
+IVA = {71: Decimal(21), 72: Decimal("10.5")}
+
+
+class FakeOdoo:
+    """`antes` / `despues` map `model.method` to an error raised before or after doing the work: the second is an
+    answer that got lost. `arca` is what ARCA does with the next requests: aprueba, rechaza or calla."""
+
+    def __init__(self) -> None:
+        self.partner = {"l10n_latam_identification_type_id": False, "vat": False}
+        self.partner["l10n_ar_afip_responsibility_type_id"] = False
+        self.productos = {1: 101, 2: 102}
+        self.movimientos: dict[str, dict[str, Any]] = {}
+        self.antes: dict[str, Exception] = {}
+        self.despues: dict[str, Exception] = {}
+        self.arca = "aprueba"
+        self.emitidas = 0
+        self.llamadas: list[str] = []
+        self.timeouts: dict[str, Optional[float]] = {}
+
+    def execute_kw(self, identidad, model, method, args=(), kwargs=None, timeout=None) -> Any:
+        operacion = f"{model}.{method}"
+        self.llamadas.append(operacion)
+        self.timeouts[operacion] = timeout
+        if operacion in self.antes:
+            raise self.antes.pop(operacion)
+        if method == "search":
+            claves = [(model, campo, valor) for campo, operador, valor in args[0] if operador == "="]
+            respuesta = [CATALOGO[clave] for clave in claves if clave in CATALOGO]
+        else:
+            respuesta = getattr(self, f"_{model.replace('.', '_')}_{method}")(*args)
+        if operacion in self.despues:
+            raise self.despues.pop(operacion)
+        return respuesta
+
+    def _res_partner_read(self, ids) -> list[dict]:
+        return [{"id": 40, **{c: [v, "x"] if c != "vat" and v else v for c, v in self.partner.items()}}]
+
+    def _res_partner_write(self, ids, valores) -> bool:
+        self.partner.update(valores)
+        return True
+
+    def _product_product_search_read(self, dominio) -> list[dict]:
+        pedidos = dominio[0][2]
+        return [{"id": i, "pricing_item_id": n} for n, i in self.productos.items() if n in pedidos]
+
+    def _account_move_create(self, valores) -> list[int]:
+        (nuevo,) = valores
+        if nuevo["pricing_clave"] in self.movimientos:
+            raise OdooValidacion("account.move.create", "The operation cannot be completed: repeated key")
+        self.movimientos[nuevo["pricing_clave"]] = {**nuevo, "id": len(self.movimientos) + 1, "estado": "borrador"}
+        return [len(self.movimientos)]
+
+    def _account_move_write(self, ids, valores) -> bool:
+        (movimiento,) = [m for m in self.movimientos.values() if m["id"] in ids]
+        borrar, *lineas = valores["invoice_line_ids"]
+        assert borrar == [5, 0, 0]
+        movimiento.update(valores, invoice_line_ids=lineas)
+        return True
+
+    def _account_move_pricing_estado(self, clave) -> dict:
+        m = self.movimientos.get(clave)
+        if m is None:
+            return {"estado": "inexistente"}
+        lineas = [linea[2] for linea in m["invoice_line_ids"]]
+        netos = [Decimal(str(li["quantity"])) * Decimal(str(li["price_unit"])) for li in lineas]
+        total = sum(n * (1 + IVA[li["tax_ids"][0][2][0]] / 100) for n, li in zip(netos, lineas, strict=True))
+        emitida = m["estado"] == "emitida"
+        return {
+            "estado": m["estado"],
+            "id": m["id"],
+            "huella": m.get("pricing_huella"),
+            "mensaje": m.get("mensaje"),
+            "numero": m.get("numero"),
+            "tipo": "1",
+            "letra": "A",
+            "fecha": "2026-12-23",
+            "moneda": "ARS",
+            "cotizacion": m["pricing_cotizacion"],
+            "neto": float(sum(netos)),
+            "total": round(float(total), 2),
+            "cae": "86000000000001" if emitida else None,
+            "cae_vence": "2027-01-02" if emitida else None,
+            "qr": "https://www.afip.gob.ar/fe/qr/?p=e30=" if emitida else None,
+        }
+
+    def _account_move_pricing_emitir(self, clave) -> dict:
+        m = self.movimientos[clave]
+        if m["estado"] == "incierta":  # asks ARCA for the lost one
+            m.update(estado="emitida")
+        elif m["estado"] != "emitida":
+            if self.arca == "rechaza":
+                m.update(estado="rechazada", mensaje="10015: DocNro invalido")
+                raise OdooValidacion("account.move.pricing_emitir", "AFIP Validation Error. 10015: DocNro invalido")
+            self.emitidas += 1
+            m.update(numero=f"00001-{self.emitidas:08d}", estado="emitida", mensaje=None)
+            if self.arca == "calla":
+                m.update(estado="incierta")
+                raise OdooValidacion("account.move.pricing_emitir", "AFIP Validation Error. timed out")
+        return self._account_move_pricing_estado(clave)
+
+    def _account_move_pricing_acreditar(self, clave, origen, motivo) -> int:
+        if clave not in self.movimientos:
+            if self.movimientos.get(origen, {}).get("estado") != "emitida":
+                raise OdooValidacion("account.move.pricing_acreditar", "Only an issued invoice can be credited.")
+            copia = {**self.movimientos[origen], "id": len(self.movimientos) + 1, "estado": "borrador"}
+            self.movimientos[clave] = {**copia, "pricing_huella": None, "motivo": motivo}
+        return self.movimientos[clave]["id"]
+
+    def _account_move_pricing_pdf(self, clave) -> str:
+        if self.movimientos[clave]["estado"] != "emitida":
+            raise OdooValidacion("account.move.pricing_pdf", "The invoice was not issued: it has no PDF.")
+        return base64.b64encode(b"%PDF-demo").decode()
+
+
+@pytest.fixture()
+def odoo(monkeypatch: pytest.MonkeyPatch) -> FakeOdoo:
+    fake = FakeOdoo()
+    monkeypatch.setattr(facturas, "identidad_sistema", lambda: Identidad(7, "clave-de-prueba-no-real"))
+    monkeypatch.setattr(facturas, "cliente", lambda: fake)
+    return fake
+
+
+def _sin_respuesta(metodo: str) -> dict[str, Exception]:
+    return {f"{M}.{metodo}": OdooNoResponde(f"{M}.{metodo}", "connection error (ReadTimeout)")}
+
+
+def test_an_invoice_is_created_issued_and_read(odoo) -> None:
+    comprobante = facturas.emitir(FACTURA)
+
+    assert (comprobante.numero, comprobante.cae, comprobante.total) == (
+        "00001-00000001",
+        "86000000000001",
+        Decimal("297.25"),
+    )
+    assert (comprobante.fecha, comprobante.cae_vence) == (date(2026, 12, 23), date(2027, 1, 2))
+    movimiento = odoo.movimientos["PED-1"]
+    assert (movimiento["journal_id"], movimiento["partner_id"], movimiento["currency_id"]) == (8, 40, 19)
+    assert [linea[2]["product_id"] for linea in movimiento["invoice_line_ids"]] == [101, 102]
+    assert [linea[2]["tax_ids"] for linea in movimiento["invoice_line_ids"]] == [[[6, 0, [71]]], [[6, 0, [72]]]]
+    assert odoo.partner == {
+        "l10n_latam_identification_type_id": 4,
+        "vat": "20000000001",
+        "l10n_ar_afip_responsibility_type_id": 11,
+    }
+    assert odoo.timeouts[f"{M}.pricing_emitir"] == facturas.TIMEOUT_ARCA
+    assert facturas.consultar("PED-1") == comprobante
+    assert facturas.pdf("PED-1") == b"%PDF-demo"
+
+
+def test_the_same_clave_returns_the_same_invoice(odoo) -> None:
+    primera = facturas.emitir(FACTURA)
+    odoo.llamadas.clear()
+    igual = replace(FACTURA, total=Decimal("297.250"))
+
+    assert facturas.emitir(igual) == primera
+    assert odoo.llamadas == [f"{M}.pricing_estado"]
+
+
+@pytest.mark.parametrize("metodo", ["pricing_estado", "create", "pricing_emitir"])
+@pytest.mark.parametrize("cuando", ["antes", "despues"])
+def test_a_lost_answer_is_uncertain_and_the_retry_issues_only_one(odoo, metodo, cuando) -> None:
+    setattr(odoo, cuando, _sin_respuesta(metodo))
+    with pytest.raises(FacturaIncierta):
+        facturas.emitir(FACTURA)
+
+    assert facturas.emitir(FACTURA).numero == "00001-00000001"
+    assert (len(odoo.movimientos), odoo.emitidas) == (1, 1)
+
+
+def test_when_arca_does_not_answer_it_is_uncertain_until_it_is_recovered(odoo) -> None:
+    odoo.arca = "calla"
+    with pytest.raises(FacturaIncierta, match="timed out"):
+        facturas.emitir(FACTURA)
+    with pytest.raises(FacturaIncierta):
+        facturas.consultar("PED-1")
+    with pytest.raises(ClaveReutilizada):
+        facturas.emitir(replace(FACTURA, referencia="otra cosa"))
+
+    assert facturas.emitir(FACTURA).numero == "00001-00000001"
+    assert odoo.emitidas == 1
+
+
+def test_a_server_failure_while_issuing_is_not_taken_for_a_refusal(odoo) -> None:
+    odoo.antes = {f"{M}.pricing_emitir": OdooError(f"{M}.pricing_emitir", "Odoo Server Error")}
+    odoo.despues = {}
+    estado = odoo._account_move_pricing_estado
+    odoo._account_move_pricing_estado = lambda clave: {
+        **estado(clave),
+        **({"estado": "incierta"} if f"{M}.pricing_emitir" in odoo.llamadas else {}),
+    }
+    with pytest.raises(FacturaIncierta):
+        facturas.emitir(FACTURA)
+
+
+def test_when_the_outcome_cannot_be_read_either_it_is_uncertain(odoo) -> None:
+    odoo.arca = "calla"
+    original = odoo._account_move_pricing_emitir
+
+    def emitir(clave):
+        odoo.antes = _sin_respuesta("pricing_estado")
+        return original(clave)
+
+    odoo._account_move_pricing_emitir = emitir
+    with pytest.raises(FacturaIncierta):
+        facturas.emitir(FACTURA)
+
+
+def test_a_rejected_invoice_is_corrected_with_the_same_clave(odoo) -> None:
+    odoo.arca = "rechaza"
+    with pytest.raises(FacturaNoEmitida, match="10015") as error:
+        facturas.emitir(FACTURA)
+    assert error.value.por_arca is True
+    assert facturas.consultar("PED-1") is None
+
+    odoo.arca = "aprueba"
+    corregida = replace(FACTURA, renglones=FACTURA.renglones[:1], total=Decimal(242))
+    assert facturas.emitir(corregida).total == Decimal(242)
+    assert (len(odoo.movimientos), odoo.emitidas) == (1, 1)
+
+
+def test_two_calls_at_once_share_one_draft(odoo) -> None:
+    """Both saw no document; the other one created it first."""
+    facturas.emitir(FACTURA)
+    odoo.movimientos["PED-1"]["estado"] = "borrador"
+    odoo.emitidas = 0
+    estado, respuestas = odoo._account_move_pricing_estado, [{"estado": "inexistente"}]
+    odoo._account_move_pricing_estado = lambda clave: respuestas.pop() if respuestas else estado(clave)
+
+    assert facturas.emitir(FACTURA).numero == "00001-00000001"
+    assert len(odoo.movimientos) == 1
+
+
+def test_a_clave_already_issued_is_refused_for_other_content(odoo) -> None:
+    facturas.emitir(FACTURA)
+    with pytest.raises(ClaveReutilizada):
+        facturas.emitir(replace(FACTURA, renglones=FACTURA.renglones[:1], total=Decimal(242)))
+
+
+def test_a_total_that_differs_from_pricing_is_never_sent(odoo) -> None:
+    with pytest.raises(FacturaNoEmitida, match="297.25"):
+        facturas.emitir(replace(FACTURA, total=Decimal("300.00")))
+    assert f"{M}.pricing_emitir" not in odoo.llamadas
+
+
+@pytest.mark.parametrize(
+    ("cambio", "mensaje"),
+    [
+        ({"receptor": Receptor(999, "CUIT", "20000000001", "IVA Responsable Inscripto")}, "cliente 999"),
+        ({"receptor": Receptor(501, "CUIT", "20000000001", "algo raro")}, "algo raro"),
+        ({"renglones": (Renglon(3, "x", Decimal(1), Decimal(1), Decimal(21)),)}, "3"),
+        ({"renglones": (Renglon(1, "x", Decimal(1), Decimal(1), Decimal(27)),)}, "27 %"),
+        ({"moneda": "EUR", "cotizacion": Decimal(1300)}, "EUR"),
+    ],
+)
+def test_missing_data_is_said_before_creating_anything(odoo, cambio, mensaje) -> None:
+    with pytest.raises(FacturaNoEmitida, match=mensaje) as error:
+        facturas.emitir(replace(FACTURA, **cambio))
+    assert (error.value.por_arca, odoo.movimientos) == (False, {})
+
+
+def test_a_dollar_invoice_carries_pesos_per_dollar_and_odoo_its_own_rate(odoo) -> None:
+    facturas.emitir(replace(FACTURA, moneda="USD", cotizacion=Decimal(1250)))
+    movimiento = odoo.movimientos["PED-1"]
+    assert (movimiento["currency_id"], movimiento["pricing_cotizacion"]) == (2, 1250.0)
+    assert movimiento["invoice_currency_rate"] == pytest.approx(0.0008)
+
+
+@pytest.mark.parametrize(
+    "cambio",
+    [
+        {"moneda": "USD"},
+        {"cotizacion": Decimal(1250)},
+        {"moneda": "USD", "cotizacion": Decimal(0)},
+        {"renglones": ()},
+        {"clave": " "},
+        {"renglones": (Renglon(1, "x", Decimal(0), Decimal(1), Decimal(21)),)},
+    ],
+)
+def test_an_impossible_invoice_cannot_be_built(cambio) -> None:
+    with pytest.raises(ValueError):
+        replace(FACTURA, **cambio)
+
+
+def test_a_credit_note_is_issued_once(odoo) -> None:
+    facturas.emitir(FACTURA)
+    odoo.despues = _sin_respuesta("pricing_acreditar")
+    with pytest.raises(FacturaIncierta):
+        facturas.acreditar("NC-1", "PED-1", "Devolución")
+
+    nota = facturas.acreditar("NC-1", "PED-1", "Devolución")
+
+    assert nota == facturas.acreditar("NC-1", "PED-1", "Devolución")
+    assert (nota.clave, nota.numero, odoo.emitidas) == ("NC-1", "00001-00000002", 2)
+
+
+def test_only_an_issued_invoice_is_credited(odoo) -> None:
+    with pytest.raises(FacturaNoEmitida, match="issued"):
+        facturas.acreditar("NC-1", "PED-1", "Devolución")
+
+
+def test_the_operators_own_problem_is_not_the_invoices(odoo) -> None:
+    odoo.antes = {f"{M}.pricing_emitir": OdooPermiso(f"{M}.pricing_emitir", "no access")}
+    with pytest.raises(OdooPermiso):
+        facturas.emitir(FACTURA)
+
+
+def test_no_pdf_before_it_is_issued(odoo) -> None:
+    odoo.arca = "rechaza"
+    with pytest.raises(FacturaNoEmitida):
+        facturas.emitir(FACTURA)
+    with pytest.raises(FacturaNoEmitida, match="PDF"):
+        facturas.pdf("PED-1")

@@ -1,0 +1,347 @@
+"""The addon `pricing_bridge_invoice`: an invoice is never issued twice, whatever ARCA answers or does not. ARCA is
+simulated with pyafipws's `WSFEv1` interface; every document and number is invented."""
+
+from __future__ import annotations
+
+import base64
+import importlib.util
+import json
+import sys
+from pathlib import Path
+from types import ModuleType, SimpleNamespace
+from typing import Any, Optional
+
+import pytest
+
+_PATH = Path(__file__).resolve().parents[4] / "odoo_addons" / "pricing_bridge_invoice" / "arca.py"
+_spec = importlib.util.spec_from_file_location("pricing_bridge_invoice_arca", _PATH)
+arca = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(arca)
+
+
+class Arca:
+    """The service: it numbers one series and refuses any number that is not the next one."""
+
+    def __init__(self) -> None:
+        self.emitidos: dict[int, dict] = {}
+        self.caida = False
+        self.perder_respuesta = False
+        self.perder_pedido = False
+        self.demorado: Optional[dict] = None  # a request that ARCA has not processed yet
+        self.rechazar: Optional[str] = None
+
+    def procesar(self, factura: dict) -> tuple[str, str, str]:
+        """(result, CAE, message)"""
+        if self.rechazar:
+            return "R", "", self.rechazar
+        if int(factura["cbt_desde"]) != len(self.emitidos) + 1:
+            return "R", "", "10016: El numero o fecha del comprobante no se corresponde con el proximo a autorizar"
+        self.emitidos[int(factura["cbt_desde"])] = dict(factura)
+        return "A", f"8600000000{len(self.emitidos):04d}", ""
+
+
+class Ws:
+    """What `connect()` returns. As pyafipws with exceptions off: a failure is left in `Excepcion`."""
+
+    def __init__(self, servicio: Arca) -> None:
+        self.servicio, self.Reprocesar = servicio, True
+        self.factura: dict[str, Any] = {}
+        self._limpiar()
+
+    def _limpiar(self) -> None:
+        self.Excepcion = self.ErrMsg = self.Obs = self.CAE = self.Vencimiento = self.Resultado = ""
+
+    def CompUltimoAutorizado(self, tipo: str, pos: int) -> Optional[str]:
+        self._limpiar()
+        if self.servicio.caida:
+            self.Excepcion = "timed out"
+            return None
+        return str(len(self.servicio.emitidos))
+
+    def CompConsultar(self, tipo: str, pos: int, numero: int) -> None:
+        self._limpiar()
+        if self.servicio.caida:
+            self.Excepcion = "timed out"
+            return
+        self.factura = dict(self.servicio.emitidos[numero], nro_doc=int(self.servicio.emitidos[numero]["nro_doc"]))
+        self.CAE, self.Vencimiento = f"8600000000{numero:04d}", "20270102"
+
+    def CAESolicitar(self) -> Optional[str]:
+        self._limpiar()
+        servicio = self.servicio
+        if servicio.perder_pedido:
+            servicio.perder_pedido, servicio.demorado = False, dict(self.factura)
+            self.Excepcion = "timed out"
+            return None
+        resultado, cae, mensaje = servicio.procesar(self.factura)
+        if servicio.perder_respuesta:
+            servicio.perder_respuesta = False
+            self.Excepcion = "timed out"
+            return None
+        self.Resultado, self.CAE, self.Obs = resultado, cae, mensaje
+        return cae
+
+
+class Odoo:
+    """The order the addon does things in: settle what is pending, then send, writing each request down."""
+
+    def __init__(self, servicio: Arca) -> None:
+        self.servicio = servicio
+        self.pedidos: list[dict] = []
+        self.caes: dict[str, str] = {}
+        self.cotizacion: Optional[float] = None
+        self.entre_medio = lambda: None  # what happens in ARCA between asking the last number and sending
+
+    def _abrir(self, clave: str):
+        def abrir(pedido: dict) -> int:
+            self.pedidos.append({**pedido, "clave": clave, "estado": arca.OPEN})
+            return len(self.pedidos) - 1
+
+        return abrir
+
+    def _cerrar(self, i: int, estado: str, mensaje: str) -> None:
+        self.pedidos[i].update(estado=estado, mensaje=mensaje)
+        if estado == arca.ISSUED:
+            for otro in self.pedidos:
+                if otro["number"] == self.pedidos[i]["number"] and otro["estado"] in arca.PENDING:
+                    otro["estado"] = arca.NOT_ISSUED
+
+    def emitir(self, clave: str, **cambios) -> Optional[str]:
+        pendientes = [p for p in self.pedidos if p["estado"] in arca.PENDING]
+        esperado = None
+        if pendientes:
+            resultados, esperado = arca.settle(Ws(self.servicio), "6", 1, pendientes)
+            for pedido, estado, comprobante in resultados:
+                pedido["estado"] = estado
+                if comprobante:
+                    self.caes[pedido["clave"]] = comprobante["cae"]
+        if clave in self.caes:
+            return self.caes[clave]
+        ws = Ws(self.servicio)
+        numero = len(self.servicio.emitidos) + 1
+        ws.factura = _factura(numero, **cambios)
+        arca.guard(ws, self.cotizacion, esperado, self._abrir(clave), self._cerrar)
+        self.entre_medio()
+        ws.CAESolicitar()
+        if ws.Resultado == "A":
+            self.caes[clave] = ws.CAE
+        return self.caes.get(clave)
+
+
+def _factura(numero: int, **cambios) -> dict:
+    return {
+        "cbt_desde": numero,
+        "tipo_doc": "80",
+        "nro_doc": "20000000001",
+        "fecha_cbte": "20261223",
+        "moneda_id": "PES",
+        "moneda_ctz": 1.0,
+        "imp_total": "121.00",
+        "imp_neto": "100.00",
+        "imp_iva": "21.00",
+        **cambios,
+    }
+
+
+@pytest.fixture()
+def servicio() -> Arca:
+    return Arca()
+
+
+@pytest.fixture()
+def odoo(servicio: Arca) -> Odoo:
+    return Odoo(servicio)
+
+
+def test_an_answered_invoice_leaves_nothing_pending(servicio, odoo) -> None:
+    assert odoo.emitir("a") and odoo.emitir("b")
+    assert [p["estado"] for p in odoo.pedidos] == [arca.ISSUED] * 2
+    assert len(servicio.emitidos) == 2
+
+
+def test_an_approval_that_got_lost_is_recovered_and_not_repeated(servicio, odoo) -> None:
+    servicio.perder_respuesta = True
+    assert odoo.emitir("a") is None
+    assert odoo.pedidos[0]["estado"] == arca.OPEN
+
+    assert odoo.emitir("a") == "86000000000001"
+    assert len(servicio.emitidos) == 1
+
+
+def test_a_request_that_never_arrived_is_sent_again(servicio, odoo) -> None:
+    servicio.perder_pedido = True
+    assert odoo.emitir("a") is None
+
+    assert odoo.emitir("a") == "86000000000001"
+    assert len(servicio.emitidos) == 1
+    assert [p["estado"] for p in odoo.pedidos] == [arca.NOT_ISSUED, arca.ISSUED]
+
+
+def test_the_next_invoice_of_the_series_recovers_the_lost_one(servicio, odoo) -> None:
+    """The same customer, day and amounts: only the number tells them apart."""
+    servicio.perder_respuesta = True
+    odoo.emitir("a")
+
+    assert odoo.emitir("b") == "86000000000002"
+    assert odoo.caes == {"a": "86000000000001", "b": "86000000000002"}
+    assert odoo.emitir("a") == "86000000000001"
+    assert len(servicio.emitidos) == 2
+
+
+@pytest.mark.parametrize("cambios", [{}, {"imp_total": "242.00", "imp_neto": "200.00", "imp_iva": "42.00"}])
+def test_a_request_that_arca_processes_late_is_never_doubled(servicio, odoo, cambios) -> None:
+    """The worst moment: after it was found missing and just before it is sent again, even with other content."""
+    servicio.perder_pedido = True
+    odoo.emitir("a")
+    odoo.entre_medio = lambda: servicio.procesar(servicio.demorado)
+
+    assert odoo.emitir("a", **cambios) is None  # refused with 10016: not taken as a rejection
+    assert odoo.pedidos[1]["estado"] == arca.OPEN
+
+    odoo.entre_medio = lambda: None
+    assert odoo.emitir("a", **cambios) == "86000000000001"
+    assert len(servicio.emitidos) == 1
+
+
+def test_nothing_is_sent_while_arca_cannot_say_what_became_of_the_last_one(servicio, odoo) -> None:
+    servicio.perder_respuesta = True
+    odoo.emitir("a")
+    servicio.caida = True
+
+    with pytest.raises(arca.NoAnswer):
+        odoo.emitir("b")
+    assert len(odoo.pedidos) == 1
+
+
+def test_a_rejection_is_final_and_keeps_the_reason(servicio, odoo) -> None:
+    servicio.rechazar = "10015: DocNro invalido"
+    assert odoo.emitir("a") is None
+    assert (odoo.pedidos[0]["estado"], odoo.pedidos[0]["mensaje"]) == (arca.REJECTED, "10015: DocNro invalido")
+
+    servicio.rechazar = None
+    assert odoo.emitir("a") == "86000000000001"
+
+
+def test_a_number_issued_outside_is_not_taken_for_ours(servicio, odoo) -> None:
+    servicio.perder_pedido = True
+    odoo.emitir("a")
+    servicio.procesar(_factura(1, nro_doc="27000000006"))
+
+    assert odoo.emitir("a") == "86000000000002"
+    assert [p["estado"] for p in odoo.pedidos] == [arca.NOT_ISSUED, arca.ISSUED]
+
+
+def test_the_number_to_send_must_be_the_one_that_was_checked(servicio) -> None:
+    ws = Ws(servicio)
+    ws.factura = _factura(2)
+    arca.guard(ws, None, 1, lambda pedido: pytest.fail("nothing may be written down"), lambda *a: None)
+    with pytest.raises(arca.NumberMoved):
+        ws.CAESolicitar()
+    assert servicio.emitidos == {}
+
+
+def test_a_foreign_invoice_goes_with_pesos_per_unit_and_pesos_are_untouched(servicio, odoo) -> None:
+    odoo.emitir("pesos")
+    odoo.cotizacion = 1234.5
+    odoo.emitir("dolares", moneda_id="DOL", moneda_ctz=0.0)
+    assert [servicio.emitidos[n]["moneda_ctz"] for n in (1, 2)] == [1.0, 1234.5]
+
+
+def test_an_identical_older_invoice_is_never_reused(servicio) -> None:
+    ws = Ws(servicio)
+    arca.guard(ws, None, None, lambda pedido: 0, lambda *a: None)
+    assert ws.Reprocesar is False
+
+
+def test_the_qr_keeps_everything_but_the_rate() -> None:
+    datos = {"ver": 1, "importe": 121.0, "moneda": "DOL", "ctz": 0.00083, "codAut": 86000000000001}
+    url = "https://www.afip.gob.ar/fe/qr/?p=" + base64.b64encode(json.dumps(datos).encode()).decode()
+
+    base, p = arca.qr_with_rate(url, 1234.5).split("?p=")
+
+    assert base == "https://www.afip.gob.ar/fe/qr/"
+    assert json.loads(base64.b64decode(p)) == {**datos, "ctz": 1234.5}
+
+
+# --- The foreign currency fix, with stand-ins for Odoo and for BCentral's `compute_taxes` ---------------------------
+
+
+class _Filas(list):
+    def filtered(self, condicion) -> "_Filas":
+        return _Filas(fila for fila in self if condicion(fila))
+
+    @property
+    def tax_id(self) -> set:
+        return {fila.tax_id for fila in self}
+
+
+@pytest.fixture()
+def factura_odoo(monkeypatch: pytest.MonkeyPatch):
+    """The addon's `account.move` over a base that fills the VAT as BCentral does: in pesos."""
+
+    class Campos:
+        def __getattr__(self, nombre: str):
+            return lambda *a, **k: None
+
+    class Base:
+        def compute_taxes(self) -> None:
+            for fila, linea in zip(self.move_tax_ids, self.line_ids, strict=True):
+                fila.tax_amount = linea.credit
+
+        def write(self, valores: dict) -> dict:
+            return valores
+
+    api = SimpleNamespace(model=lambda f: f)
+    modulos = {
+        "odoo": {"_": str, "api": api, "fields": Campos(), "models": SimpleNamespace(Model=Base)},
+        "odoo.exceptions": {"UserError": type("UserError", (Exception,), {})},
+        "qrcode": {},
+        "pbi_demo": {"__path__": [], "arca": arca},
+        "pbi_demo.models": {"__path__": []},
+    }
+    for nombre, contenido in modulos.items():
+        modulo = ModuleType(nombre)
+        modulo.__dict__.update(contenido)
+        monkeypatch.setitem(sys.modules, nombre, modulo)
+    spec = importlib.util.spec_from_file_location(
+        "pbi_demo.models.account_move", _PATH.parent / "models" / "account_move.py"
+    )
+    addon = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(addon)
+
+    def armar(moneda: str, cotizacion: float) -> Any:
+        factura = addon.AccountMove()
+        factura.ensure_one = lambda: None
+        factura.state, factura.move_type, factura.pricing_cotizacion = "draft", "out_invoice", 0.0
+        factura.currency_id, factura.company_id = moneda, SimpleNamespace(currency_id="ARS")
+        factura.invoice_currency_rate, factura.env = 1 / cotizacion, SimpleNamespace(context={})
+        factura.move_tax_ids = _Filas(SimpleNamespace(tax_id=iva, tax_amount=0.0) for iva in ("21", "10.5"))
+        factura.line_ids = _Filas(
+            SimpleNamespace(tax_line_id=iva, credit=monto * cotizacion, amount_currency=-monto)
+            for iva, monto in (("21", 21.0), ("10.5", 5.25))
+        )
+        return factura
+
+    return armar
+
+
+@pytest.mark.parametrize(("moneda", "cotizacion"), [("USD", 1200.0), ("ARS", 1.0)])
+def test_the_vat_is_in_the_invoices_own_currency(factura_odoo, moneda, cotizacion) -> None:
+    factura = factura_odoo(moneda, cotizacion)
+    factura.compute_taxes()
+    assert [fila.tax_amount for fila in factura.move_tax_ids] == [21.0, 5.25]
+
+
+def test_the_rate_for_arca_is_pesos_per_unit(factura_odoo) -> None:
+    dolares = factura_odoo("USD", 1234.5)
+    assert dolares._pricing_rate() == 1234.5
+    dolares.pricing_cotizacion = 1300.0
+    assert dolares._pricing_rate() == 1300.0
+    assert factura_odoo("ARS", 1.0)._pricing_rate() is None
+
+
+def test_asking_for_the_cae_does_not_change_the_entrys_rate(factura_odoo) -> None:
+    factura = factura_odoo("USD", 1200.0)
+    assert factura.write({"invoice_currency_rate": 0.5}) == {"invoice_currency_rate": 0.5}
+    factura.env.context["pricing_afip_move"] = 1
+    assert factura.write({"invoice_currency_rate": 0.5, "name": "x"}) == {"name": "x"}
