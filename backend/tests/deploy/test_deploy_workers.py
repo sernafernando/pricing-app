@@ -18,7 +18,7 @@ REPO = Path(__file__).resolve().parents[3]
 VERIFY_SCRIPT = REPO / "scripts" / "restart-verify-workers.sh"
 DEPLOY_SCRIPT = REPO / "deploy.sh"
 
-UNITS = {"worker": "pricing-worker", "worker-ml": "pricing-worker-ml"}
+UNITS = {"worker": "pricing-worker", "worker-ml": "pricing-worker-ml", "worker-jobs": "pricing-worker-jobs"}
 
 SUDO_STUB = """#!/usr/bin/env bash
 echo "sudo $*" >> "$STUB_DIR/calls.log"
@@ -41,7 +41,7 @@ case "$cmd" in
     touch "$S/restarted/$unit"
     # the OLD process writes one last heartbeat while it shuts down
     if [ -e "$S/late_old_beat/$unit" ]; then
-      case "$unit" in pricing-worker) n=worker ;; *) n=worker-ml ;; esac
+      n=${unit#pricing-}
       echo 2000 > "$S/hb/$n"
     fi
     if [ -e "$S/no_start/$unit" ]; then rm -f "$S/active/$unit"; else touch "$S/active/$unit"; fi
@@ -53,7 +53,7 @@ esac
 PROBE_STUB = """#!/usr/bin/env bash
 S="$STUB_DIR/state"
 name=$1
-case "$name" in worker) unit=pricing-worker ;; worker-ml) unit=pricing-worker-ml ;; *) unit=$name ;; esac
+unit=pricing-$name
 [ -e "$S/probe_fails" ] && exit 1
 if [ -e "$S/restarted/$unit" ] && [ ! -e "$S/hung/$unit" ]; then
   n=$(cat "$S/ticks/$unit" 2>/dev/null || echo 0); n=$((n + 1)); echo "$n" > "$S/ticks/$unit"
@@ -205,6 +205,29 @@ class TestBothWorkersAreRestartedAndVerified:
         result = env.verify()
 
         assert result.returncode == 0 and problems(result) == []
+
+
+class TestTheJobsWorker:
+    """`pricing-worker-jobs` is installed once by hand: until then a deploy only warns, afterwards it is verified."""
+
+    def test_a_server_without_it_deploys_fine(self, env) -> None:
+        env.healthy("pricing-worker")
+
+        result = env.verify()
+
+        assert result.returncode == 0 and problems(result) == []
+        assert "pricing-worker-jobs no está instalado" in result.stderr
+
+    def test_once_installed_it_is_restarted_and_a_hung_one_is_a_problem(self, env) -> None:
+        env.healthy("pricing-worker")
+        env.healthy("pricing-worker-jobs")
+        env.mark("hung", "pricing-worker-jobs")
+
+        result = env.verify()
+
+        assert "pricing-worker-jobs" in env.restarted()
+        (line,) = problems(result)
+        assert line.startswith("PROBLEM pricing-worker-jobs:") and "colgado" in line
 
 
 class TestTheMlWorkerIsOptional:

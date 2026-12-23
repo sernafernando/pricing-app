@@ -7,6 +7,7 @@
 #   pricing-worker-ml  : worker-ml   optional; a missing unit only warns, and an installed unit
 #                                    that is neither enabled nor active is NOT started: the deploy
 #                                    never turns the ML worker on, the operator does (design D1)
+#   pricing-worker-jobs: worker-jobs optional, same rules as pricing-worker-ml
 #
 # A worker passes when, within WORKER_VERIFY_TIMEOUT seconds of its restart, BOTH hold:
 #   - `systemctl is-active` says active, and
@@ -44,9 +45,9 @@ log() { echo -e "${GREEN}[DEPLOY]${NC} $1" >&2; }
 warn() { echo -e "${YELLOW}[WARN]${NC} $1" >&2; }
 err() { echo -e "${RED}[ERROR]${NC} $1" >&2; }
 
-UNITS=(pricing-worker pricing-worker-ml)
-HEARTBEATS=(worker worker-ml)
-REQUIRED=(yes no)
+UNITS=(pricing-worker pricing-worker-ml pricing-worker-jobs)
+HEARTBEATS=(worker worker-ml worker-jobs)
+REQUIRED=(yes no no)
 
 # Per-worker state, indexed like UNITS.
 STATE=()      # pending | ok | skipped | failed

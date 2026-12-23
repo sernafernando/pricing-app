@@ -19,14 +19,14 @@ from tests.deploy.test_deploy_workers import Env
 
 REPO = Path(__file__).resolve().parents[3]
 SYSTEMD = REPO / "deploy" / "systemd"
-UNITS = ("pricing-api", "pricing-worker", "pricing-worker-ml")
+UNITS = ("pricing-api", "pricing-worker", "pricing-worker-ml", "pricing-worker-jobs")
 
 GIB = 1024**3
 # Highest peaks systemd logged on prod (journal "memory peak" on stop, and cgroup memory.peak),
 # 18/11-24/11. pricing-api reached 6.5G after 76 h of uptime; worker-ml plateaus at 2.4-2.7G.
 MEASURED_PEAK = {"pricing-api": 6.5 * GIB, "pricing-worker": 0.35 * GIB, "pricing-worker-ml": 2.7 * GIB}
-# The apps CT is 16 GB; the other services there (journald, ml-webhook, gbs, nginx...) peaked at about 2.4G.
-CT_LIMIT = 16 * GIB
+# The apps CT is 24 GB; the other services there (journald, ml-webhook, gbs, nginx...) peaked at about 2.4G.
+CT_LIMIT = 24 * GIB
 OTHERS_PEAK = 2.4 * GIB
 
 
@@ -63,6 +63,7 @@ class TestTheLimits:
             "pricing-api": ["MALLOC_ARENA_MAX=2", "MALLOC_MMAP_THRESHOLD_=1048576"],
             "pricing-worker": ["MALLOC_ARENA_MAX=2"],
             "pricing-worker-ml": ["MALLOC_ARENA_MAX=2"],
+            "pricing-worker-jobs": ["MALLOC_ARENA_MAX=2"],
         }
 
     @pytest.mark.parametrize("unit", ["pricing-worker", "pricing-worker-ml"])
@@ -77,6 +78,11 @@ class TestTheLimits:
         # slow for hours without killing anything: losing one worker at MemoryMax is the better failure.
         assert "MemoryHigh" not in service("pricing-api")
         assert size(service("pricing-api")["MemoryMax"]) >= MEASURED_PEAK["pricing-api"] + 1.5 * GIB
+
+    def test_the_jobs_are_never_throttled_and_an_oom_kill_takes_one_job(self) -> None:
+        # Its real peak is not measured yet: a soft limit could stall every job at once.
+        assert "MemoryHigh" not in service("pricing-worker-jobs")
+        assert service("pricing-worker-jobs")["OOMPolicy"] == "continue"
 
     def test_together_the_hard_limits_leave_room_for_the_rest_of_the_ct(self) -> None:
         total = sum(size(service(unit)["MemoryMax"]) for unit in UNITS)

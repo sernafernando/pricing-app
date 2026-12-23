@@ -616,18 +616,18 @@ Les avisamos cuando esté todo arriba de nuevo."
   fi
 fi
 
-# 6b) Restart y verificación de los workers (pricing-worker y pricing-worker-ml, design D1).
+# 6b) Restart y verificación de los workers (pricing-worker, pricing-worker-ml y pricing-worker-jobs).
 # Warn, no fail: la unit de systemd la instala el owner a mano y puede no existir en todos los
 # entornos, y un worker caído nunca debe tumbar un deploy que ya dejó el backend arriba. Pero
 # tampoco se da por bueno un worker sólo porque `restart` volvió: el script espera a que cada
 # uno esté activo Y a que su heartbeat en worker_job_state avance. Un proceso vivo con el
 # heartbeat clavado (colgado) se reporta igual. Cada falla sale como una línea
 # `PROBLEM <unit>: <motivo>` y termina en el aviso final como "CON PROBLEMAS". El deploy no
-# habilita nunca pricing-worker-ml: sólo lo reinicia si el owner ya lo habilitó.
+# habilita nunca pricing-worker-ml ni pricing-worker-jobs: sólo los reinicia si ya están habilitados.
 WORKERS_PROBLEMS=""
 CURRENT_STEP="restart y verificación de los workers"
 if [ "$SKIP_BACKEND" = false ]; then
-  log "Reiniciando y verificando los workers (pricing-worker, pricing-worker-ml)..."
+  log "Reiniciando y verificando los workers (pricing-worker, pricing-worker-ml, pricing-worker-jobs)..."
   if [ -r "$WORKERS_SCRIPT" ]; then
     # En contexto de condición a propósito: el script sale 1 cuando hay problemas y, bajo
     # `set -eE`, eso dispararía el trap ERR y cortaría el deploy.

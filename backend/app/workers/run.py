@@ -6,7 +6,8 @@ NEVER cron. PR2 ships the registry empty -- this process idles, LISTENing
 With no arguments this is exactly the original worker: default registry, worker name
 `worker`. The ML publications store runs as a SECOND process of the same code
 (`pricing-worker-ml.service`): `--registry ml_publications --worker-name worker-ml`,
-so its paced ML calls never delay the sales drain.
+so its paced ML calls never delay the sales drain. A THIRD one (`pricing-worker-jobs.service`)
+runs the scheduled jobs, the old cron lines: `--registry scheduled_jobs --worker-name worker-jobs`.
 """
 
 from __future__ import annotations
@@ -31,8 +32,10 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_REGISTRY = "default"
 ML_PUBLICATIONS_REGISTRY = "ml_publications"
+SCHEDULED_JOBS_REGISTRY = "scheduled_jobs"
 DEFAULT_WORKER_NAME = "worker"
 ML_PUBLICATIONS_WORKER_NAME = "worker-ml"
+SCHEDULED_JOBS_WORKER_NAME = "worker-jobs"
 
 
 def _worker_name(value: str) -> str:
@@ -45,7 +48,7 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(prog="python -m app.workers.run", description="Pricing App job worker")
     parser.add_argument(
         "--registry",
-        choices=[DEFAULT_REGISTRY, ML_PUBLICATIONS_REGISTRY],
+        choices=[DEFAULT_REGISTRY, ML_PUBLICATIONS_REGISTRY, SCHEDULED_JOBS_REGISTRY],
         default=DEFAULT_REGISTRY,
         help="handler list to run (default: the original worker registry)",
     )
@@ -53,7 +56,7 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
         "--worker-name",
         type=_worker_name,
         default=None,
-        help="heartbeat row name (default: 'worker', or 'worker-ml' for the ml_publications registry)",
+        help="heartbeat row name (default: 'worker', 'worker-ml' or 'worker-jobs', by registry)",
     )
     return parser.parse_args(argv)
 
@@ -65,6 +68,9 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
     if args.registry == ML_PUBLICATIONS_REGISTRY:
         handlers = registry_module.ML_PUBLICATIONS_REGISTRY
         default_name = ML_PUBLICATIONS_WORKER_NAME
+    elif args.registry == SCHEDULED_JOBS_REGISTRY:
+        handlers = registry_module.SCHEDULED_JOBS_REGISTRY
+        default_name = SCHEDULED_JOBS_WORKER_NAME
     worker_name = args.worker_name or default_name
     runtime = WorkerRuntime(
         registry=handlers,

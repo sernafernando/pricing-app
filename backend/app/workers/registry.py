@@ -36,6 +36,7 @@ from app.workers.handlers.odoo_clientes import handler as _odoo_clientes
 from app.workers.handlers.odoo_cumpleanos import odoo_cumpleanos as _odoo_cumpleanos
 from app.workers.handlers.odoo_productos import handler as _odoo_productos
 from app.workers.handlers.rrhh_horas_extras import horas_extras as _rrhh_horas_extras
+from app.workers.handlers.scheduled_jobs_watch import watch as _scheduled_jobs_watch
 from app.workers.handlers.sell_drain import drain as _sell_drain
 from app.workers.handlers.sell_in_bono import bono as _sell_in_bono
 from app.workers.handlers.sell_out_drain import drain as _sell_out_drain
@@ -148,6 +149,7 @@ REGISTRY: List[JobHandler] = [
     _padron_arca,
     _odoo_productos,
     _item_taxes_sync,
+    _scheduled_jobs_watch,
 ]
 
 # The ML publications store runs in its OWN process (`pricing-worker-ml.service`,
@@ -157,6 +159,9 @@ REGISTRY: List[JobHandler] = [
 # Resolved lazily (PEP 562) so the sales worker, which imports this module, never imports the ML
 # handlers: an import failure there must not take `pricing-worker` down with it.
 _ml_publications_registry: Optional[List[JobHandler]] = None
+
+# The old cron lines run in a third process (`pricing-worker-jobs.service`, `--registry scheduled_jobs`):
+# `SCHEDULED_JOBS_REGISTRY` below, also lazy and never merged into REGISTRY.
 
 
 def __getattr__(name: str) -> List[JobHandler]:
@@ -234,4 +239,8 @@ def __getattr__(name: str) -> List[JobHandler]:
                 sku_repair,
             ]
         return _ml_publications_registry
+    if name == "SCHEDULED_JOBS_REGISTRY":
+        from app.workers.scheduled.runner import run_scheduled_jobs
+
+        return [run_scheduled_jobs]
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

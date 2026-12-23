@@ -7,6 +7,7 @@ redirections removed). A job that is missing, or whose schedule, command or prio
 from __future__ import annotations
 
 import re
+import subprocess
 import sys
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -68,6 +69,14 @@ def test_every_job_is_runnable_and_shares_its_lock_with_cron(job) -> None:
     script = re.search(r"app[./]scripts[./](\w+)", text)[1]
     source = (BACKEND_DIR / "app" / "scripts" / f"{script}.py").read_text(encoding="utf-8")
     assert "with single_run(__file__):" in source
-    assert job.env["TZ"] == "America/Argentina/Buenos_Aires"
     assert job.timeout_seconds > _single_run.WAIT_SECONDS, "it would be killed while it waits for the other copy"
     assert len(job.state_name) <= 64
+
+
+@pytest.mark.parametrize("job", SCHEDULED_JOBS, ids=lambda job: job.name)
+def test_now_and_today_are_argentine_although_the_worker_is_in_utc(job, monkeypatch) -> None:
+    """The scripts ask for `datetime.now()` and `date.today()`: in UTC, "today" would change at 21:00."""
+    monkeypatch.setenv("TZ", "UTC")
+    code = "from datetime import datetime; print(datetime.now().astimezone().utcoffset().total_seconds() / 3600)"
+    child = subprocess.run([sys.executable, "-c", code], env=dict(job.env), capture_output=True, text=True, check=True)
+    assert child.stdout.strip() == "-3.0"

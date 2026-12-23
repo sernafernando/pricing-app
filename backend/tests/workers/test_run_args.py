@@ -73,3 +73,13 @@ class TestMlPublications:
             run.main(["--registry", "ml_publications", "--worker-name", " "])
 
         assert exit_info.value.code != 0
+
+
+class TestScheduledJobs:
+    def test_selects_the_scheduled_jobs_under_their_own_worker_name(self, fake_runtime) -> None:
+        run.main(["--registry", "scheduled_jobs"])
+
+        kwargs = fake_runtime.instances[0].kwargs
+        assert kwargs["worker_name"] == "worker-jobs"
+        assert kwargs["registry"] == registry.SCHEDULED_JOBS_REGISTRY
+        assert [handler.name for handler in kwargs["registry"]] == ["scheduled_jobs.run"]
