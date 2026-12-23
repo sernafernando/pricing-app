@@ -12,7 +12,15 @@ from typing import Any, Optional
 import pytest
 
 from app.services.odoo import facturas
-from app.services.odoo.facturas import ClaveReutilizada, Factura, FacturaIncierta, FacturaNoEmitida, Receptor, Renglon
+from app.services.odoo.facturas import (
+    AmbienteInesperado,
+    ClaveReutilizada,
+    Factura,
+    FacturaIncierta,
+    FacturaNoEmitida,
+    Receptor,
+    Renglon,
+)
 from app.services.odoo.rpc import Identidad, OdooError, OdooNoResponde, OdooPermiso, OdooValidacion
 
 M = "account.move"
@@ -51,7 +59,7 @@ class FakeOdoo:
         self.movimientos: dict[str, dict[str, Any]] = {}
         self.antes: dict[str, Exception] = {}
         self.despues: dict[str, Exception] = {}
-        self.arca = "aprueba"
+        self.arca, self.ambiente = "aprueba", "homologation"
         self.emitidas = 0
         self.llamadas: list[str] = []
         self.timeouts: dict[str, Optional[float]] = {}
@@ -99,13 +107,14 @@ class FakeOdoo:
     def _account_move_pricing_estado(self, clave) -> dict:
         m = self.movimientos.get(clave)
         if m is None:
-            return {"estado": "inexistente"}
+            return {"estado": "inexistente", "ambiente": self.ambiente}
         lineas = [linea[2] for linea in m["invoice_line_ids"]]
         netos = [Decimal(str(li["quantity"])) * Decimal(str(li["price_unit"])) for li in lineas]
         total = sum(n * (1 + IVA[li["tax_ids"][0][2][0]] / 100) for n, li in zip(netos, lineas, strict=True))
         emitida = m["estado"] == "emitida"
         return {
             "estado": m["estado"],
+            "ambiente": m.get("ambiente", self.ambiente),
             "id": m["id"],
             "huella": m.get("pricing_huella"),
             "mensaje": m.get("mensaje"),
@@ -122,7 +131,9 @@ class FakeOdoo:
             "qr": "https://www.afip.gob.ar/fe/qr/?p=e30=" if emitida else None,
         }
 
-    def _account_move_pricing_emitir(self, clave) -> dict:
+    def _account_move_pricing_emitir(self, clave, ambiente) -> dict:
+        if ambiente != self.ambiente:
+            raise OdooValidacion("account.move.pricing_emitir", "Nothing was sent to ARCA")
         m = self.movimientos[clave]
         if m["estado"] == "incierta":  # asks ARCA for the lost one
             m.update(estado="emitida")
@@ -131,7 +142,7 @@ class FakeOdoo:
                 m.update(estado="rechazada", mensaje="10015: DocNro invalido")
                 raise OdooValidacion("account.move.pricing_emitir", "AFIP Validation Error. 10015: DocNro invalido")
             self.emitidas += 1
-            m.update(numero=f"00001-{self.emitidas:08d}", estado="emitida", mensaje=None)
+            m.update(numero=f"00001-{self.emitidas:08d}", estado="emitida", mensaje=None, ambiente=self.ambiente)
             if self.arca == "calla":
                 m.update(estado="incierta")
                 raise OdooValidacion("account.move.pricing_emitir", "AFIP Validation Error. timed out")
@@ -235,9 +246,9 @@ def test_when_the_outcome_cannot_be_read_either_it_is_uncertain(odoo) -> None:
     odoo.arca = "calla"
     original = odoo._account_move_pricing_emitir
 
-    def emitir(clave):
+    def emitir(clave, ambiente):
         odoo.antes = _sin_respuesta("pricing_estado")
-        return original(clave)
+        return original(clave, ambiente)
 
     odoo._account_move_pricing_emitir = emitir
     with pytest.raises(FacturaIncierta):
@@ -262,7 +273,7 @@ def test_two_calls_at_once_share_one_draft(odoo) -> None:
     facturas.emitir(FACTURA)
     odoo.movimientos["PED-1"]["estado"] = "borrador"
     odoo.emitidas = 0
-    estado, respuestas = odoo._account_move_pricing_estado, [{"estado": "inexistente"}]
+    estado, respuestas = odoo._account_move_pricing_estado, [{"estado": "inexistente", "ambiente": "homologation"}]
     odoo._account_move_pricing_estado = lambda clave: respuestas.pop() if respuestas else estado(clave)
 
     assert facturas.emitir(FACTURA).numero == "00001-00000001"
@@ -342,6 +353,58 @@ def test_two_credit_calls_at_once_share_one_note(odoo) -> None:
 def test_only_an_issued_invoice_is_credited(odoo) -> None:
     with pytest.raises(FacturaNoEmitida, match="issued"):
         facturas.acreditar("NC-1", "PED-1", "Devolución")
+
+
+@pytest.mark.parametrize("ambiente", ["production", None])
+def test_nothing_is_done_while_odoo_is_in_another_arca(odoo, ambiente) -> None:
+    facturas.emitir(FACTURA)
+    odoo.ambiente = ambiente
+    otra = replace(FACTURA, clave="PED-2")
+    odoo.llamadas.clear()
+    for llamada in (lambda: facturas.emitir(otra), lambda: facturas.acreditar("NC-1", "PED-1", "Devolución")):
+        with pytest.raises(AmbienteInesperado, match="homologation"):
+            llamada()
+    assert set(odoo.llamadas) == {f"{M}.pricing_estado"}
+    assert (list(odoo.movimientos), odoo.emitidas) == (["PED-1"], 1)
+
+
+def test_an_invoice_of_the_other_arca_is_never_taken_for_issued(odoo, monkeypatch) -> None:
+    """A test CAE, once Pricing and Odoo are in production."""
+    facturas.emitir(FACTURA)
+    odoo.ambiente = "production"
+    monkeypatch.setattr(facturas.settings, "ODOO_ARCA_AMBIENTE", "production")
+    for llamada in (
+        lambda: facturas.emitir(FACTURA),
+        lambda: facturas.consultar("PED-1"),
+        lambda: facturas.pdf("PED-1"),
+    ):
+        with pytest.raises(AmbienteInesperado):
+            llamada()
+
+
+def test_odoo_changing_of_arca_in_the_middle_sends_nothing(odoo) -> None:
+    crear = odoo._account_move_create
+
+    def create(valores):
+        odoo.ambiente = "production"
+        return crear(valores)
+
+    odoo._account_move_create = create
+    with pytest.raises(AmbienteInesperado):
+        facturas.emitir(FACTURA)
+    assert odoo.emitidas == 0
+
+
+@pytest.mark.parametrize("metodo", ["res.partner.write", f"{M}.write"])
+def test_a_datum_odoo_refuses_is_not_issued_and_says_why(odoo, metodo) -> None:
+    odoo.arca = "rechaza"
+    with pytest.raises(FacturaNoEmitida):
+        facturas.emitir(FACTURA)
+    odoo.antes = {metodo: OdooValidacion(metodo, "The CUIT is not valid")}
+    otra = replace(FACTURA, receptor=replace(FACTURA.receptor, documento="20000000002"))
+    with pytest.raises(FacturaNoEmitida, match="CUIT is not valid") as error:
+        facturas.emitir(otra)
+    assert (error.value.por_arca, odoo.emitidas) == (False, 0)
 
 
 def test_the_operators_own_problem_is_not_the_invoices(odoo) -> None:

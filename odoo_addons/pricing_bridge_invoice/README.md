@@ -2,9 +2,29 @@
 
 Lets the Pricing app issue electronic invoices and credit notes through Odoo, once each, and fixes two defects of
 BCentral's foreign currency invoices. It depends on BCentral's `l10n_ar_afipws_fe` 18.0.1.5.0 and never edits it: if
-that module is updated, read again `do_pyafipws_request_cae`, `compute_taxes` and `_compute_qrcode`.
+that module is updated, nothing is issued until somebody reads again `do_pyafipws_request_cae`, `action_post`,
+`get_connection`, `get_related_invoices_data`, `compute_taxes` and `_compute_qrcode`, runs these tests and changes
+`TESTED_VERSION`. A change without a new version number is not noticed: keep BCentral's commit pinned.
 
-No views. Which ARCA is used (homologation or production) stays in Odoo's own configuration.
+No views.
+
+## Which ARCA: homologation, until two switches say production
+
+BCentral takes **production** when its parameter `afip.ws.env.type` is missing, empty or misspelled. With this module,
+an invoice (or anything about the invoice services) only reaches ARCA when both system parameters agree, read each time:
+
+| `afip.ws.env.type` | `pricing_bridge_invoice.environment` | Invoices go to |
+|---|---|---|
+| `homologation` | does not exist, or `homologation` | homologation |
+| `production` | `production` | production |
+| anything else, or they differ | | nowhere: it is refused, before logging in |
+
+Creating the second parameter is the act that opens production. It is the owner's decision. Pricing has its own third
+one, `ODOO_ARCA_AMBIENTE`, and refuses everything unless Odoo is in that same environment. Every request keeps the
+environment it was sent to, and only those of the current one are looked up.
+
+Before production: close BCentral's certificates and connections, which every internal user can read, private key
+included; and pyafipws connects without checking the server's certificate.
 
 ## Every electronic invoice (WSFE), also the ones made by hand in Odoo
 
@@ -32,6 +52,13 @@ requests.solve("what was done, and who did it")
 env.cr.commit()
 ```
 
+## Credit notes
+
+- Always with the letter, the customer's document and VAT condition, and the number ARCA approved in the invoice. If the
+  customer's document changed in Odoo since, the credit note is refused with a message; never sent with a period.
+- All the credit notes of an invoice, partial and drafts included, never add up to more than it. The invoice's row is
+  locked and the sum is made when the note is created and again before it is sent.
+
 ## Foreign currency
 
 | Sent to ARCA for USD 100 + 21 % at 1200 | BCentral alone | With this module |
@@ -40,15 +67,15 @@ env.cr.commit()
 | VAT | 25,200.00 | 21.00 |
 | Total | 25,300.00 | 121.00 |
 
-The QR carries the same rate, and the accounting entry keeps the invoice's own.
+The QR carries the same rate and the customer document that were sent, and the accounting entry keeps the invoice's own.
 
 ## What Pricing calls, on `account.move`
 
 | Method | What it does |
 |---|---|
-| `pricing_estado(clave)` | `inexistente`, `borrador`, `incierta`, `rechazada` or `emitida`, with number, CAE and QR |
-| `pricing_emitir(clave)` | Issues the draft with that key, or recovers it. An issued one is only returned |
-| `pricing_acreditar(clave, clave_origen, motivo)` | Draft credit note for the whole invoice, one per invoice |
+| `pricing_estado(clave)` | `inexistente`, `borrador`, `incierta`, `rechazada` or `emitida`, with number, CAE, QR and `ambiente` (which ARCA) |
+| `pricing_emitir(clave, ambiente)` | Issues the draft with that key, or recovers it. An issued one is only returned |
+| `pricing_acreditar(clave, clave_origen, motivo)` | Draft credit note for the whole invoice, while nothing of it is credited |
 | `pricing_pdf(clave)` | The issued document's PDF, base64 |
 
 The draft is created with Odoo's normal `create`, giving `pricing_clave` (unique), `pricing_huella` and, in foreign
@@ -66,4 +93,4 @@ Only after the owner's OK, in homologation first, with a fresh backup. Update th
 
 Odoo `TransactionCase`, tag `/pricing_bridge_invoice`; ARCA is a stand-in. Never run them on the real database.
 `arca.py` and the foreign currency fix also run in Pricing's own CI
-(`backend/tests/services/odoo/test_odoo_arca_addon.py`).
+(`backend/tests/services/odoo/test_odoo_arca_addon*.py`), and the credit limit there on Postgres with two sessions.

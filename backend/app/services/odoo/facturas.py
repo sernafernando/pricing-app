@@ -16,7 +16,8 @@ Two ways to fail, and what each one means:
 How "never twice" holds: Odoo keeps the `clave` unique, and our addon `pricing_bridge_invoice` writes each request to
 ARCA down before sending it. When ARCA's answer is lost, the next attempt first asks ARCA for that number.
 
-Which ARCA (homologation or production) and with which certificate is Odoo's own configuration, never decided here.
+Which ARCA: `ODOO_ARCA_AMBIENTE`, homologation unless it is set. Odoo says in every answer which one it is in, and with
+any other nothing is created, sent or returned (`AmbienteInesperado`).
 Foreign currency: `cotizacion` is pesos per unit and goes both to ARCA and to Odoo's accounting.
 """
 
@@ -83,6 +84,10 @@ class ClaveReutilizada(ValueError):
     """The `clave` already belongs to a document with other content, issued or maybe issued."""
 
 
+class AmbienteInesperado(RuntimeError):
+    """Odoo is not in the ARCA environment Pricing expects, or this document was issued in the other one."""
+
+
 @dataclass(frozen=True)
 class Receptor:
     pricing_cust_id: int
@@ -146,6 +151,13 @@ class Comprobante:
     qr: str
 
 
+def _del_ambiente(clave: str, estado: dict[str, Any]) -> dict[str, Any]:
+    ambiente, esperado = estado.get("ambiente"), settings.ODOO_ARCA_AMBIENTE
+    if ambiente != esperado:
+        raise AmbienteInesperado(f"{clave}: Odoo está en {ambiente or 'ningún ambiente válido'} y se espera {esperado}")
+    return estado
+
+
 class _Odoo:
     """The operator's calls. Resolving them raises `OdooNoConfigurado` when Odoo or the operator is not set."""
 
@@ -157,7 +169,7 @@ class _Odoo:
         return self._rpc.execute_kw(self._identidad, modelo, metodo, args, kwargs, timeout=timeout)
 
     def estado(self, clave: str) -> dict[str, Any]:
-        return self.llamar(MOVIMIENTO, "pricing_estado", clave)
+        return _del_ambiente(clave, self.llamar(MOVIMIENTO, "pricing_estado", clave))
 
     def unico(self, modelo: str, dominio: list, que: str) -> int:
         """The id of the only record that matches; `FacturaNoEmitida` when there is none or more than one."""
@@ -281,7 +293,10 @@ def _incierta(exc: Exception) -> NoReturn:
 def _enviar(odoo: _Odoo, clave: str) -> Comprobante:
     """Issue the draft (or recover it) and say what happened. After a failure Odoo is asked, never guessed."""
     try:
-        estado = odoo.llamar(MOVIMIENTO, "pricing_emitir", clave, timeout=TIMEOUT_ARCA)
+        estado = _del_ambiente(
+            clave,
+            odoo.llamar(MOVIMIENTO, "pricing_emitir", clave, settings.ODOO_ARCA_AMBIENTE, timeout=TIMEOUT_ARCA),
+        )
         mensaje = estado.get("mensaje")
     except OdooNoResponde as exc:
         _incierta(exc)
@@ -320,8 +335,8 @@ def _preparar(odoo: _Odoo, factura: Factura, estado: dict[str, Any]) -> dict[str
 
 def emitir(factura: Factura) -> Comprobante:
     """Issue the invoice, or return it if this `clave` was already issued. Blocking (HTTP, up to a couple of minutes):
-    call it off the event loop. Raises `FacturaIncierta`, `FacturaNoEmitida`, `ClaveReutilizada`, `OdooNoConfigurado`,
-    `OdooPermiso` or `OdooCredencialesInvalidas`."""
+    call it off the event loop. Raises `FacturaIncierta`, `FacturaNoEmitida`, `ClaveReutilizada`,
+    `AmbienteInesperado`, `OdooNoConfigurado`, `OdooPermiso` or `OdooCredencialesInvalidas`."""
     odoo = _Odoo()
     try:
         estado = odoo.estado(factura.clave)
@@ -333,6 +348,8 @@ def emitir(factura: Factura) -> Comprobante:
             estado = _preparar(odoo, factura, estado)
     except OdooNoResponde as exc:
         _incierta(exc)
+    except OdooValidacion as exc:  # such as a CUIT that does not exist
+        raise FacturaNoEmitida(exc.mensaje_odoo) from exc
     diferencia = abs(Decimal(str(estado["total"])) - factura.total)
     # A cent per line: Odoo rounds each line.
     if diferencia > Decimal("0.01") * len(factura.renglones):
@@ -346,6 +363,7 @@ def acreditar(clave: str, clave_origen: str, motivo: str) -> Comprobante:
     odoo = _Odoo()
     pedido = (MOVIMIENTO, "pricing_acreditar", clave, clave_origen, motivo)
     try:
+        odoo.estado(clave)  # which ARCA it is in
         try:
             odoo.llamar(*pedido)
         except OdooValidacion:
@@ -370,6 +388,7 @@ def consultar(clave: str) -> Optional[Comprobante]:
 def pdf(clave: str) -> bytes:
     """The issued document as Odoo prints it, with its CAE and QR."""
     odoo = _Odoo()
+    odoo.estado(clave)
     try:
         return base64.b64decode(odoo.llamar(MOVIMIENTO, "pricing_pdf", clave, timeout=TIMEOUT_ARCA))
     except OdooValidacion as exc:

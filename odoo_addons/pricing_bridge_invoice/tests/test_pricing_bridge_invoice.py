@@ -38,16 +38,18 @@ class FakeWs:
             "concepto tipo_doc nro_doc tipo_cbte punto_vta cbt_desde cbt_hasta imp_total imp_tot_conc imp_neto imp_iva "
             "imp_trib imp_op_ex fecha_cbte fecha_venc_pago fecha_serv_desde fecha_serv_hasta moneda_id moneda_ctz"
         ).split()
-        self.factura = {**dict(zip(names, args)), "iva": [], "associated": [], "period": None}
+        self.factura = {**dict(zip(names, args)), **kwargs, "iva": [], "cbtes_asoc": [], "associated": []}
+        self.factura["period"] = None
 
     def AgregarIva(self, *args):
         self.factura["iva"].append(args)
 
     def AgregarCmpAsoc(self, *args):
         self.factura["associated"].append(args)
+        self.factura["cbtes_asoc"].append(dict(zip(("tipo", "pto_vta", "nro", "cuit", "fecha"), args)))
 
     def AgregarPeriodoComprobantesAsociados(self, *args):
-        self.factura["period"] = args
+        self.factura["period"] = self.factura["periodo_cbtes_asoc"] = args
 
     def CAESolicitar(self):
         self._clear()
@@ -67,13 +69,15 @@ class TestPricingBridgeInvoice(TestAr):
             [("company_id", "=", cls.env.company.id), ("type", "=", "sale")], limit=1
         )
         cls.journal.write({"l10n_ar_afip_pos_system": "RLI_RLM", "afip_ws": "wsfe"})
+        cls.params = cls.env["ir.config_parameter"].sudo()
+        cls.params.set_param("afip.ws.env.type", "homologation")
+        cls.params.search([("key", "=", "pricing_bridge_invoice.environment")]).unlink()
         cls.usd = cls.env.ref("base.USD")
         cls.usd.active = True
 
     def setUp(self):
         super().setUp()
         self.issued.clear()
-        connections = type(self.env["afipws.connection"])
         moves = type(self.env["account.move"])
 
         @contextmanager
@@ -81,12 +85,17 @@ class TestPricingBridgeInvoice(TestAr):
             yield move.env.cr
 
         def get_connection(company, afip_ws):
-            return company.env["afipws.connection"].new({"afip_ws": afip_ws, "company_id": company.id})
+            values = {"afip_ws": afip_ws, "company_id": company.id, "type": company._get_environment_type()}
+            return company.env["afipws.connection"].new(values)
 
-        base = next(c for c in connections.__mro__ if c.__module__.endswith("l10n_ar_afipws.models.afipws_connection"))
+        def of_bcentral(model, name):
+            return next(c for c in type(model).__mro__ if c.__module__.endswith(f"l10n_ar_afipws.models.{name}"))
+
+        base = of_bcentral(self.env["afipws.connection"], "afipws_connection")
+        company = of_bcentral(self.env["res.company"], "res_company")
         for target in (
             patch.object(base, "connect", lambda connection: FakeWs(self.issued)),
-            patch.object(type(self.env["res.company"]), "get_connection", get_connection),
+            patch.object(company, "get_connection", get_connection),
             patch.object(moves, "_pricing_cursor", same_cursor),
             patch.object(moves, "_compute_validation_type", lambda m: m.update({"validation_type": "homologation"})),
             patch.object(self.env.cr, "commit", lambda: None),
@@ -119,7 +128,7 @@ class TestPricingBridgeInvoice(TestAr):
         return self._draft(key, currency_id=self.usd.id, invoice_currency_rate=1 / 1200, pricing_cotizacion=1200.0)
 
     def _issue(self, key):
-        return self.env["account.move"].pricing_emitir(key)
+        return self.env["account.move"].pricing_emitir(key, "homologation")
 
     def test_a_dollar_invoice_reaches_arca_in_dollars_with_pesos_per_dollar(self):
         move = self._dollars("USD-1")
@@ -162,6 +171,8 @@ class TestPricingBridgeInvoice(TestAr):
             {
                 "state": state,
                 "move_id": move.id,
+                "partner_id": move.commercial_partner_id.id,
+                "environment": "homologation",
                 "journal_id": move.journal_id.id,
                 "doc_type": move.l10n_latam_document_type_id.code,
                 "number": 1,
@@ -203,6 +214,7 @@ class TestPricingBridgeInvoice(TestAr):
                 {
                     "state": "issued",
                     "move_id": 2**31 - 1,
+                    "environment": "homologation",
                     "journal_id": move.journal_id.id,
                     "doc_type": move.l10n_latam_document_type_id.code,
                     "number": 1,
@@ -242,6 +254,74 @@ class TestPricingBridgeInvoice(TestAr):
             moves.pricing_acreditar("NC-2", "USD-1", "Demo")
 
     def test_a_key_that_does_not_exist(self):
-        self.assertEqual(self.env["account.move"].pricing_estado("NADA"), {"estado": "inexistente"})
+        estado = self.env["account.move"].pricing_estado("NADA")
+        self.assertEqual(estado, {"estado": "inexistente", "ambiente": "homologation"})
+
+    def test_nothing_is_sent_unless_the_environment_is_exactly_homologation(self):
+        """The draft was made in homologation; the parameter changed afterwards."""
+        move = self._draft("ARS-1")
+        for value in (False, "homologacion", "production"):
+            self.params.set_param("afip.ws.env.type", value)
+            for call in (lambda: self._issue("ARS-1"), move.action_post, move.do_pyafipws_request_cae):
+                with self.subTest(value=value), self.assertRaises(UserError):
+                    call()
+            self.assertIsNone(self.env["account.move"].pricing_estado("ARS-1")["ambiente"])
+        self.params.set_param("afip.ws.env.type", "homologation")
+        with self.assertRaises(UserError):
+            self.env["account.move"].pricing_emitir("ARS-1", "production")
+        self.assertEqual(self.issued, [])
+        self.assertEqual(self._issue("ARS-1")["ambiente"], "homologation")
+
+    def test_a_cae_is_only_asked_by_posting(self):
+        with self.assertRaises(UserError):
+            self._draft("ARS-1").do_pyafipws_request_cae()
+        self.assertEqual(self.issued, [])
+
+    def test_a_customer_that_changed_does_not_change_the_credit_notes_letter_nor_its_invoice(self):
+        ar = "l10n_ar.it_dni", "l10n_ar.res_CF", "l10n_ar.it_cuit", "l10n_ar.res_IVARI"
+        dni, final, cuit, registered = (self.env.ref(name) for name in ar)
+        person = {
+            "l10n_latam_identification_type_id": dni.id,
+            "vat": "20000000",
+            "l10n_ar_afip_responsibility_type_id": final.id,
+        }
+        customer = self.env["res.partner"].create({"name": "Demo", "country_id": self.env.ref("base.ar").id, **person})
+        invoice = self._draft("ARS-1", partner_id=customer.id)
+        qr = self._issue("ARS-1")["qr"]
+        self.assertEqual(invoice.l10n_latam_document_type_id.code, "6")
+        customer.write(
+            {
+                "l10n_latam_identification_type_id": cuit.id,
+                "vat": "20000000001",
+                "l10n_ar_afip_responsibility_type_id": registered.id,
+            }
+        )
+        moves = self.env["account.move"]
+        invoice.invalidate_recordset()
+        self.assertEqual(moves.pricing_estado("ARS-1")["qr"], qr)
+
+        credit = moves.browse(moves.pricing_acreditar("NC-1", "ARS-1", "Demo"))
+        self.assertEqual(credit.l10n_latam_document_type_id.code, "8")
+        with self.assertRaises(UserError):  # another receiver than its invoice's
+            self._issue("NC-1")
+        self.assertEqual(len(self.issued), 1)
+
+        customer.write(person)
+        self._issue("NC-1")
+        sent = self.issued[1]
+        self.assertEqual((sent["tipo_cbte"], sent["period"], sent["associated"][0][0]), ("8", None, "6"))
+
+    def test_credit_notes_made_by_hand_never_add_up_to_more_than_the_invoice(self):
+        invoice = self._draft("ARS-1")
+        self._issue("ARS-1")
+        by_hand = invoice._reverse_moves([{"invoice_date": invoice.invoice_date}])
+        with self.assertRaises(UserError):
+            self.env["account.move"].pricing_acreditar("NC-1", "ARS-1", "Demo")
+        by_hand.copy({"reversed_entry_id": invoice.id})
+        with self.assertRaises(UserError):
+            by_hand.action_post()
+        self.assertEqual(len(self.issued), 1)
+
+    def test_an_unknown_key_is_not_issued(self):
         with self.assertRaises(UserError):
             self._issue("NADA")

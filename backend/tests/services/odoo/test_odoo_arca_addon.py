@@ -333,10 +333,106 @@ def test_the_qr_keeps_everything_but_the_rate() -> None:
     datos = {"ver": 1, "importe": 121.0, "moneda": "DOL", "ctz": 0.00083, "codAut": 86000000000001}
     url = "https://www.afip.gob.ar/fe/qr/?p=" + base64.b64encode(json.dumps(datos).encode()).decode()
 
-    base, p = arca.qr_with_rate(url, 1234.5).split("?p=")
+    base, p = arca.qr_with(url, ctz=1234.5).split("?p=")
 
     assert base == "https://www.afip.gob.ar/fe/qr/"
     assert json.loads(base64.b64decode(p)) == {**datos, "ctz": 1234.5}
+
+
+# --- Which ARCA -----------------------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("configured", "allowed"),
+    [
+        (None, None),  # BCentral takes production in these first three
+        ("", None),
+        ("homologacion", None),
+        ("production", None),
+        ("production", "homologation"),
+        ("homologation", "production"),
+        ("production", "Production"),
+        ("test", "test"),
+    ],
+)
+def test_nothing_is_sent_unless_both_switches_say_the_same_known_environment(configured, allowed) -> None:
+    with pytest.raises(arca.WrongEnvironment):
+        arca.environment(configured, allowed)
+
+
+def test_homologation_needs_no_switch_and_production_needs_both() -> None:
+    assert arca.environment("homologation", None) == arca.HOMOLOGATION
+    assert arca.environment("production", "production") == arca.PRODUCTION
+
+
+HOMO = "https://wswhomo.afip.gov.ar/wsfev1/service.asmx?WSDL"
+PROD = "https://servicios1.afip.gov.ar/wsfev1/service.asmx?WSDL"
+
+
+@pytest.mark.parametrize(
+    ("environment", "kind", "url"),
+    [
+        ("homologation", "production", PROD),
+        ("homologation", "homologation", PROD),
+        ("homologation", "homologation", None),
+        ("production", "homologation", HOMO),
+        ("production", "production", HOMO),
+    ],
+)
+def test_a_connection_to_the_other_arca_is_refused(environment, kind, url) -> None:
+    with pytest.raises(arca.WrongEnvironment):
+        arca.check_connection(environment, kind, url)
+    arca.check_connection("homologation", "homologation", HOMO)
+    arca.check_connection("production", "production", PROD)
+
+
+# --- What a credit note has to say ----------------------------------------------------------------------------------
+
+FACTURA_B = {"type": 6, "pos": 1, "number": 7}
+DNI = (96, 20000000)
+
+
+def _credito(**cambios) -> dict:
+    asociada = {"tipo": "6", "pto_vta": 1, "nro": "00000007", "cuit": "30000000007", "fecha": "20261201"}
+    base = _factura(1, tipo_cbte="8", tipo_doc="96", nro_doc="20000000", cbtes_asoc=[asociada])
+    return {**base, **cambios}
+
+
+def test_a_credit_note_with_its_invoices_letter_customer_and_link_is_sent() -> None:
+    arca.check(_credito(), DNI, FACTURA_B)
+    arca.check(_factura(1), (80, 20000000001), None)
+
+
+@pytest.mark.parametrize(
+    "cambios",
+    [
+        {"tipo_cbte": "3"},  # the customer is registered for VAT now: Odoo makes it an A
+        {"tipo_doc": "80", "nro_doc": "20200000001"},
+        {"cbtes_asoc": []},
+        {"cbtes_asoc": [], "periodo_cbtes_asoc": {"fecha_desde": "20261201", "fecha_hasta": "20261223"}},
+        {"periodo_cbtes_asoc": {"fecha_desde": "20261201", "fecha_hasta": "20261223"}},
+        {"cbtes_asoc": [{"tipo": "7", "pto_vta": 1, "nro": "00000007"}]},  # a debit note with the same number
+        {"cbtes_asoc": [{"tipo": "6", "pto_vta": 1, "nro": "00000008"}]},
+    ],
+)
+def test_a_credit_note_that_differs_from_its_invoice_is_never_sent(servicio, cambios) -> None:
+    ws = Ws(servicio)
+    ws.factura = _credito(**cambios)
+    escritos: list[dict] = []
+    arca.guard(ws, None, None, lambda p: escritos.append(p), lambda *a: None, lambda f: arca.check(f, DNI, FACTURA_B))
+    with pytest.raises(arca.Mismatch):
+        ws.CAESolicitar()
+    assert (servicio.emitidos, escritos) == ({}, [])
+
+
+def test_a_credit_note_without_an_invoice_is_never_sent() -> None:
+    with pytest.raises(arca.Mismatch):
+        arca.check(_credito(), DNI, None)
+
+
+def test_an_invoice_for_another_customer_is_never_sent() -> None:
+    with pytest.raises(arca.Mismatch):
+        arca.check(_factura(1), DNI, None)
 
 
 # --- The foreign currency fix, with stand-ins for Odoo and for BCentral's `compute_taxes` ---------------------------
@@ -371,6 +467,8 @@ def factura_odoo(monkeypatch: pytest.MonkeyPatch):
     modulos = {
         "odoo": {"_": str, "api": api, "fields": Campos(), "models": SimpleNamespace(Model=Base)},
         "odoo.exceptions": {"UserError": type("UserError", (Exception,), {})},
+        "odoo.modules": {"__path__": []},
+        "odoo.modules.module": {"get_manifest": lambda nombre: {}},
         "qrcode": {},
         "pbi_demo": {"__path__": [], "arca": arca},
         "pbi_demo.models": {"__path__": []},
@@ -421,3 +519,105 @@ def test_asking_for_the_cae_does_not_change_the_entrys_rate(factura_odoo) -> Non
     assert factura.write({"invoice_currency_rate": 0.5}) == {"invoice_currency_rate": 0.5}
     factura.env.context["pricing_afip_move"] = 1
     assert factura.write({"invoice_currency_rate": 0.5, "name": "x"}) == {"name": "x"}
+
+
+# --- The addon over a stand-in of Odoo: which ARCA, and who may ask it ------------------------------------------------
+
+
+class _Conexiones:
+    """What BCentral does, written down: `login` when it asks for a connection, `connect` when it uses it."""
+
+    def __init__(self, monkeypatch, parametros: dict[str, str], tipo: str, url: str) -> None:
+        hechos = self.hechos = []
+
+        class Company:
+            def get_connection(self, servicio):
+                hechos.append("login")
+                return "connection"
+
+        class Connection:
+            def connect(self):
+                hechos.append("connect")
+                return "ws"
+
+        class UserError(Exception):
+            pass
+
+        api = SimpleNamespace(model=lambda f: f)
+        for nombre, contenido in {
+            "odoo": {"_": lambda t, *a: t % a if a else t, "api": api, "models": SimpleNamespace(Model=object)},
+            "odoo.exceptions": {"UserError": UserError},
+            "pbi_env": {"__path__": [], "arca": arca},
+            "pbi_env.models": {"__path__": []},
+        }.items():
+            modulo = ModuleType(nombre)
+            modulo.__dict__.update(contenido)
+            monkeypatch.setitem(sys.modules, nombre, modulo)
+
+        def cargar(archivo: str) -> Any:
+            ruta = _PATH.parent / "models" / f"{archivo}.py"
+            spec = importlib.util.spec_from_file_location(f"pbi_env.models.{archivo}", ruta)
+            modulo = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(modulo)
+            return modulo
+
+        class Env(dict):
+            context: dict = {}
+
+        config = SimpleNamespace(get_param=parametros.get)
+        config.sudo = lambda: config
+        self.UserError = UserError
+        self.company = type("C", (cargar("res_company").ResCompany, Company), {})()
+        self.company.env = Env({"ir.config_parameter": config})
+        self.connection = type("A", (cargar("afipws_connection").AfipwsConnection, Connection), {})()
+        self.connection.env, self.connection.company_id = Env(), self.company
+        self.connection.afip_ws, self.connection.type, self.connection.afip_ws_url = "wsfe", tipo, url
+
+
+@pytest.mark.parametrize(
+    "parametros",
+    [
+        {},
+        {"afip.ws.env.type": ""},
+        {"afip.ws.env.type": "homologacion"},
+        {"afip.ws.env.type": "production"},
+        {"afip.ws.env.type": "homologation", "pricing_bridge_invoice.environment": "production"},
+    ],
+)
+def test_arca_is_not_even_logged_into_when_the_environment_is_not_certain(monkeypatch, parametros) -> None:
+    odoo = _Conexiones(monkeypatch, parametros, "production", PROD)
+    for servicio in ("wsfe", "wsfex", "wsbfe"):
+        with pytest.raises(odoo.UserError):
+            odoo.company.get_connection(servicio)
+    with pytest.raises(odoo.UserError):
+        odoo.connection.connect()
+    assert odoo.hechos == []
+
+
+def test_a_saved_connection_of_production_is_not_used_in_homologation(monkeypatch) -> None:
+    odoo = _Conexiones(monkeypatch, {"afip.ws.env.type": "homologation"}, "production", PROD)
+    with pytest.raises(odoo.UserError):
+        odoo.connection.connect()
+    assert odoo.hechos == []
+
+
+def test_homologation_connects_and_the_padron_is_left_as_it_is(monkeypatch) -> None:
+    odoo = _Conexiones(monkeypatch, {"afip.ws.env.type": "homologation"}, "homologation", HOMO)
+    assert (odoo.company.get_connection("wsfe"), odoo.connection.connect()) == ("connection", "ws")
+    otro = _Conexiones(monkeypatch, {}, "production", "https://aws.afip.gov.ar/sr-padron")
+    otro.connection.afip_ws = "ws_sr_constancia_inscripcion"
+    assert (otro.company.get_connection("ws_sr_constancia_inscripcion"), otro.connection.connect()) == (
+        "connection",
+        "ws",
+    )
+
+
+@pytest.mark.parametrize(("factura", "nota"), [(1, 3), (2, 3), (6, 8), (11, 13), (51, 53), (201, 203), (206, 208)])
+def test_a_credit_note_has_its_invoices_letter(factura, nota) -> None:
+    assert arca.credit_note_of(factura) == nota
+
+
+@pytest.mark.parametrize("tipo", [3, 8, 4])
+def test_what_is_not_an_invoice_is_not_credited(tipo) -> None:
+    with pytest.raises(arca.Mismatch):
+        arca.credit_note_of(tipo)
