@@ -4,7 +4,7 @@
  */
 import { afterEach, describe, it, expect, vi } from 'vitest';
 import { useState } from 'react';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { createMemoryRouter, RouterProvider, useLocation } from 'react-router-dom';
 import PanelLector from './PanelLector';
 
@@ -39,15 +39,19 @@ function Pantalla() {
   );
 }
 
-const montar = (angosto, entrada = '/mail?filtro=no_leidos') => {
-  window.matchMedia = vi.fn(() => ({ matches: angosto, addEventListener: vi.fn(), removeEventListener: vi.fn() }));
+const montar = (angosto, ...entradas) => {
+  const avisos = new Set();
+  window.matchMedia = vi.fn(() => ({ matches: angosto, addEventListener: (_, f) => avisos.add(f), removeEventListener: (_, f) => avisos.delete(f) }));
+  const pantalla = (nuevo) => {
+    angosto = nuevo;
+    act(() => avisos.forEach((f) => f()));
+  };
   const router = createMemoryRouter([{ path: '/', element: <p>Inicio</p> }, { path: '/mail', element: <Pantalla /> }], {
-    initialEntries: ['/', entrada],
-    initialIndex: 1,
+    initialEntries: ['/', '/mail?filtro=no_leidos', ...entradas],
   });
   const navegar = vi.spyOn(router, 'navigate');
   render(<RouterProvider router={router} />);
-  return { router, navegar };
+  return { router, navegar, pantalla };
 };
 const abrir = () => {
   screen.getByText('abrir').focus();
@@ -81,13 +85,42 @@ describe('narrow', () => {
     expect(await screen.findByText('Inicio')).toBeInTheDocument();
   });
 
-  it('a reload with a mail open comes back to the list, which opens mail as always', async () => {
+  it('a reload with a mail open comes back to the list, without a second entry of it', async () => {
     const { router } = montar(true, { pathname: '/mail', state: { lector: true } });
-    await screen.findByText('estado: null'); // on screen, not only in the router
+    await screen.findByText('estado: null');
+    expect(router.state.location.search).toBe('?filtro=no_leidos');
     abrir();
     await waitFor(() => expect(router.state.location.state?.lector).toBe(true));
     expect(screen.getByRole('article')).toBeInTheDocument();
   });
+
+  it('a mail opened right after closing another stays open', async () => {
+    const { router, navegar } = montar(true);
+    abrir();
+    await screen.findByText('estado: {"lector":true}');
+    fireEvent.click(screen.getByText('cerrar'));
+    abrir(); // the entry of the first one is still going away
+    await waitFor(() => expect(navegar).toHaveBeenCalledTimes(3)); // in, out, and in again for the second
+    await screen.findByText('estado: {"lector":true}');
+    expect(screen.getByRole('article')).toBeInTheDocument();
+    router.navigate(-1);
+    await waitFor(() => expect(screen.queryByRole('article')).not.toBeInTheDocument());
+  });
+});
+
+it('a window narrowed or widened with a mail open keeps it open, and closing leaves no entry behind', async () => {
+  const { router, pantalla } = montar(false);
+  abrir();
+  pantalla(true);
+  await screen.findByText('estado: {"lector":true}');
+  expect(screen.getByRole('button', { name: 'Volver a la lista' })).toBeInTheDocument();
+  pantalla(false);
+  expect(screen.queryByRole('button', { name: 'Volver a la lista' })).not.toBeInTheDocument();
+  expect(screen.getByRole('article')).toBeInTheDocument();
+  fireEvent.click(screen.getByText('cerrar'));
+  await screen.findByText('estado: null');
+  router.navigate(-1);
+  expect(await screen.findByText('Inicio')).toBeInTheDocument();
 });
 
 it('wide: no back button and the history is left alone', () => {

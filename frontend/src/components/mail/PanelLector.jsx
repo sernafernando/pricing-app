@@ -22,6 +22,7 @@ export default function PanelLector({ abierto, onVolver, children }) {
   const location = useLocation();
   const enHistorial = Boolean(location.state?.lector);
   const antes = useRef({ abierto: false, enHistorial: false });
+  const saliendo = useRef(false); // its entry is being taken away, which takes a moment
   const volver = useRef(null);
   const origen = useRef(null); // the row that opened it, to give the focus back
 
@@ -29,12 +30,16 @@ export default function PanelLector({ abierto, onVolver, children }) {
   useEffect(() => {
     const previo = antes.current;
     antes.current = { abierto, enHistorial };
-    if (abierto && !enHistorial) {
+    const agregar = () => navigate(location, { state: { ...location.state, lector: true } });
+    if (!enHistorial && saliendo.current) {
+      saliendo.current = false; // our own way back, not the user's
+      if (abierto && angosto) agregar(); // another mail was opened meanwhile
+    } else if (abierto && !enHistorial) {
       if (previo.abierto && previo.enHistorial) onVolver(); // the browser's back
-      else if (angosto) navigate(location, { state: { ...location.state, lector: true } });
-    } else if (!abierto && enHistorial) {
-      if (previo.abierto) navigate(-1); // closed from the page: its entry goes too
-      else navigate(location, { replace: true, state: null }); // a reload or "forward" onto an entry with nothing open
+      else if (angosto) agregar();
+    } else if (!abierto && enHistorial && !saliendo.current) {
+      saliendo.current = true; // closed from the page, or reloaded: its entry goes too
+      navigate(-1);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- only these three changes move the history
   }, [abierto, enHistorial, angosto]);
