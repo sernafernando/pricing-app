@@ -2,7 +2,7 @@
 Endpoints para consulta de clientes
 """
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
 from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 from sqlalchemy import func, or_, and_
@@ -14,7 +14,7 @@ from dataclasses import asdict
 from openpyxl import Workbook
 from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
 
-from app.core.database import get_db
+from app.core.database import get_db, release_connection
 from app.api.deps import require_algun_permiso, require_permiso
 from app.models.usuario import Usuario
 from app.models.tb_customer import TBCustomer
@@ -25,6 +25,7 @@ from app.models.tb_salesman import TBSalesman
 from app.schemas.cliente_contacto import VendedorClienteOut
 from app.services import cliente_contacto
 from app.services.clientes_busqueda import condicion_busqueda
+from app.services.partner_tax import refresh as partner_tax_refresh
 
 
 router = APIRouter(prefix="/clientes", tags=["Clientes"])
@@ -326,12 +327,16 @@ def _vendedor_cliente(db: Session, cust_id: int, usuario: Usuario) -> Optional[V
 @router.get("/{cust_id}", response_model=ClienteResponse)
 def obtener_cliente(
     cust_id: int,
+    background_tasks: BackgroundTasks,
     comp_id: int = Query(1, description="ID de compañía"),
     db: Session = Depends(get_db),
     current_user: Usuario = Depends(require_algun_permiso(PERMISOS_DETALLE)),
 ):
     """
-    Obtiene un cliente específico por ID
+    Obtiene un cliente específico por ID.
+
+    Opening the card counts as using the customer: when its ARCA data is older than the registry's period (and the
+    registry's switch is on), it is refreshed after the response. That never changes the customer's IVA condition.
     """
     result = (
         db.query(
@@ -375,7 +380,7 @@ def obtener_cliente(
     if not result:
         raise HTTPException(status_code=404, detail="Cliente no encontrado")
 
-    return ClienteResponse(
+    respuesta = ClienteResponse(
         comp_id=result.comp_id,
         cust_id=result.cust_id,
         cust_name=result.cust_name,
@@ -406,6 +411,11 @@ def obtener_cliente(
         prli_id=result.prli_id,
         vendedor_cliente=_vendedor_cliente(db, result.cust_id, current_user) if comp_id == 1 else None,
     )
+    cuit = partner_tax_refresh.card_cuit_due(db, result.cust_taxnumber) if comp_id == 1 else None
+    if cuit:
+        background_tasks.add_task(partner_tax_refresh.refresh_from_card, cust_id, cuit)
+        release_connection(db)  # the request's session must not stay in a transaction while ARCA answers
+    return respuesta
 
 
 @router.post("/exportar")

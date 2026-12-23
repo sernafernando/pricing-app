@@ -25,7 +25,11 @@ Guards, from earlier decisions (handoffs/afip-corrector-pricing-tarea.md, Findin
 - only a positive ARCA registration corrects (RI, Exento, Monotributista, No alcanzado). An empty Constancia
   ("Consumidor Final (ARCA: sin impuestos activos)"), an error block or no answer is unknown
   (afip-monotributo-gap.md §4-5): nothing changes;
-- ARCA is asked at most once per `VERIFICAR_CADA` per customer, and a failure never blocks the use.
+- ARCA is asked at most once per period per customer (the own tax registry's `ttl_days`, 30 by default), and a failure
+  never blocks the use.
+
+Every answer is also stored per CUIT in the own tax registry (`partner_tax.registry`), which only records what ARCA
+says: this module keeps deciding the condition Pricing uses.
 
 Uses wired today: a Tienda Nube order linked to the customer (`verificar_clientes_tn`, from the TN orders worker,
 right after the link). Any other flow that uses a customer calls `verificar_al_usar` with its own `fuente`.
@@ -47,6 +51,7 @@ from sqlalchemy.orm import Session
 from app.core.logging import get_logger
 from app.models.cliente_condicion_iva import ClienteCondicionIva, ClienteCondicionIvaHistorial
 from app.models.odoo_cliente import OdooCliente
+from app.models.partner_tax_status import DEFAULT_TTL_DAYS, SOURCE_TN_ORDER
 from app.models.tb_customer import TBCustomer
 from app.models.tb_fiscal_class import TBFiscalClass
 from app.models.tn_order import TnOrder
@@ -59,11 +64,12 @@ from app.services.afip_service import (
     validar_cuit,
 )
 from app.services.gbp.clientes import TIPO_DOCUMENTO_GBP
+from app.services.partner_tax import registry
 
 logger = get_logger(__name__)
 
-# ARCA is asked again for the same customer only after this long.
-VERIFICAR_CADA = timedelta(days=30)
+# ARCA is asked again for the same customer only after this long, unless the tax registry's period was changed.
+VERIFICAR_CADA = timedelta(days=DEFAULT_TTL_DAYS)
 # Longest wait for one ARCA round-trip (A13 + Constancia); past it the customer is retried on a later run.
 CONSULTA_TIMEOUT_SECONDS = 15.0
 
@@ -77,6 +83,8 @@ COMP_ID = 1
 
 FUENTE_TN_PEDIDO = "tn_pedido"
 FUENTES = (FUENTE_TN_PEDIDO,)
+# How the tax registry names each use.
+_REGISTRY_SOURCE = {FUENTE_TN_PEDIDO: SOURCE_TN_ORDER}
 
 # Outcomes of `verificar_al_usar`.
 CORREGIDA = "corregida"
@@ -147,6 +155,8 @@ class Candidato:
     verificada_el: Optional[datetime]
     # The condition the customer's own source holds (`odoo_clientes`, else the GBP mirror), before any correction.
     condicion_origen: Optional[str] = None
+    # How long an ARCA answer stands (the tax registry's `ttl_days`).
+    verificar_cada: timedelta = VERIFICAR_CADA
 
 
 def candidatos(db: Session, cust_ids: Iterable[int]) -> dict[int, Candidato]:
@@ -169,6 +179,7 @@ def candidatos(db: Session, cust_ids: Iterable[int]) -> dict[int, Candidato]:
             .where(TBCustomer.comp_id == COMP_ID, TBCustomer.cust_id.in_(ids))
         )
     }
+    verificar_cada = registry.read_config(db).ttl
     resultado: dict[int, Candidato] = {}
     for cust_id in ids:
         estado = estados.get(cust_id)
@@ -194,6 +205,7 @@ def candidatos(db: Session, cust_ids: Iterable[int]) -> dict[int, Candidato]:
             condicion_fiscal=efectiva,
             verificada_el=estado.verificada_el if estado is not None else None,
             condicion_origen=origen,
+            verificar_cada=verificar_cada,
         )
     return resultado
 
@@ -239,7 +251,7 @@ def _sin_consultar(candidato: Candidato, now: datetime) -> Optional[str]:
         return DNI
     if not validar_cuit(candidato.documento):
         return CUIT_INVALIDO
-    if candidato.verificada_el and como_utc(candidato.verificada_el) > now - VERIFICAR_CADA:
+    if candidato.verificada_el and como_utc(candidato.verificada_el) > now - candidato.verificar_cada:
         return RECIENTE
     if canonical_condicion_iva(candidato.condicion_fiscal) == CONDICION_CONSUMIDOR_FINAL:
         return CF_GUARDADO
@@ -318,10 +330,15 @@ def aplicar(
         return respuesta.resultado
     estado = _estado(db, cust_id)
     estado.verificada_el = now
+    if respuesta.resultado == SIN_PERSONA_ARCA:
+        registry.record_unknown_person(db, respuesta.candidato.documento, source=_REGISTRY_SOURCE[fuente], now=now)
     if respuesta.resultado is not None:  # CF_GUARDADO, CUIT_INVALIDO, SIN_PERSONA_ARCA: settled until the next period
         db.flush()
         return respuesta.resultado
 
+    registry.record_answer(
+        db, respuesta.candidato.documento, respuesta.persona or {}, source=_REGISTRY_SOURCE[fuente], now=now
+    )
     arca, motivo = AfipService.derivar_condicion_iva(respuesta.persona or {})
     if arca is None or arca == CONDICION_CONSUMIDOR_FINAL_ARCA:
         db.flush()
@@ -345,6 +362,7 @@ def aplicar(
     propio = db.get(OdooCliente, cust_id)
     if propio is not None:
         propio.condicion_fiscal = nueva
+    registry.close_for_customer(db, cust_id)
     db.add(
         ClienteCondicionIvaHistorial(
             cust_id=cust_id,
@@ -402,7 +420,7 @@ def _usados_por_tn(db: Session, now: datetime, limite: int) -> list[Candidato]:
             TnOrder.cliente_matched_at >= now - USO_TN_VENTANA,
             or_(
                 ClienteCondicionIva.verificada_el.is_(None),
-                ClienteCondicionIva.verificada_el <= now - VERIFICAR_CADA,
+                ClienteCondicionIva.verificada_el <= now - registry.read_config(db).ttl,
             ),
         )
         .group_by(TnOrder.cliente_id)
