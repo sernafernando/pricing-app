@@ -5,10 +5,14 @@
     python -m app.scripts.odoo_productos --aplicar --limite 20   # sends 20 products
     python -m app.scripts.odoo_productos --aplicar               # sends the rest
 
+`--limite 20` sends the 20 lowest item numbers (disabled ones show in Odoo only under "Archived"), but creates EVERY
+category and brand.
+
 Safe to stop and repeat: each batch is saved and a product is never created twice. A full `--aplicar` with no failures
 turns on the `odoo.productos` worker, which keeps Odoo up to date from then on. When too many products vanished from
 Odoo or lost their VAT at once it sends nothing, unless `--aceptar-cambios`. It needs the addon
 `pricing_bridge_links` 18.0.1.4.0 in Odoo and the system operator in the group "Products / Create".
+To turn the worker off: in `configuracion`, give the key `odoo.productos_sync` any value other than `activa`.
 Exit code: 0 done, 1 something failed or could not start.
 """
 

@@ -8,6 +8,8 @@ Idempotent and restartable:
 - Each run first reads the `pricing_item_id` of every Odoo product (unique there, addon `pricing_bridge_links` 1.4.0).
   That list, not our table, says what exists: a create whose answer was lost is linked, never repeated, and a product
   missing after an Odoo restore is created again.
+- A product that lost only its number (the addon reinstalled) is found by the id our table keeps, and gets it back when
+  its Internal Reference is still ours; when it is not, it is `observado` for a person, never created again.
 - Batches of `LOTE`, each saved in its own transaction. A refused batch is retried one product at a time, so a bad
   product stops nobody. When Odoo does not answer or refuses the operator, the run stops (`Interrumpida`).
 - One run at a time (advisory lock). No database transaction is open during an Odoo call, except the lock's own.
@@ -86,6 +88,7 @@ SIN_IVA = "sin_iva"
 VARIOS_IVA = "varios_iva"
 IVA_CERO = "iva_cero"
 IVA_NO_ESTA_EN_ODOO = "iva_no_esta_en_odoo"
+NUMERO_PERDIDO = "numero_perdido_en_odoo"
 
 
 class OtraCorridaEnCurso(RuntimeError):
@@ -137,6 +140,7 @@ class EnOdoo:
     template_id: int
     activo: bool
     barcode: Optional[str] = None
+    codigo: Optional[str] = None
 
 
 @dataclass(frozen=True)
@@ -154,7 +158,8 @@ class Resumen:
     a_actualizar: int = 0
     sin_cambios: int = 0
     a_archivar: int = 0  # observed products whose disabling is sent anyway
-    perdidos: int = 0  # linked here, no longer in Odoo
+    perdidos: int = 0  # linked here, and their number is no longer in Odoo
+    a_reenlazar: int = 0  # of those, still there without it: they get it back
     no_corresponde: int = 0
     creados: int = 0
     actualizados: int = 0
@@ -315,6 +320,11 @@ class Catalogo:
     marcas: Optional[dict[str, int]]  # by name; None without `product_brand`
     con_stock: bool
 
+    def impuestos_de(self, producto: Producto) -> tuple[Optional[int], Optional[int]]:
+        """The sale and purchase taxes of its only VAT rate."""
+        iva = producto.ivas[0]
+        return self.impuestos.get(("sale", iva)), self.impuestos.get(("purchase", iva))
+
 
 class _Odoo:
     """The operator's calls. Resolving them raises `OdooNoConfigurado` when Odoo or the operator is not set."""
@@ -331,16 +341,7 @@ class _Odoo:
         if "pricing_item_id" not in campos:
             raise OdooNoConfigurado("pricing_bridge_links 18.0.1.4.0 is not installed in Odoo")
         productos = {
-            int(fila["pricing_item_id"]): EnOdoo(
-                int(fila["id"]), int(fila["product_tmpl_id"][0]), bool(fila["active"]), fila["barcode"] or None
-            )
-            for fila in self.llamar(
-                PRODUCTO,
-                "search_read",
-                [("pricing_item_id", ">", 0)],
-                fields=["pricing_item_id", "product_tmpl_id", "active", "barcode"],
-                context=CON_ARCHIVADOS,
-            )
+            int(fila["pricing_item_id"]): _en_odoo(fila) for fila in self._productos([("pricing_item_id", ">", 0)])
         }
         categorias = {
             fila["pricing_clave"]: fila
@@ -358,6 +359,20 @@ class _Odoo:
             marcas = {fila["name"]: int(fila["id"]) for fila in filas}
         con_stock = "tracking" in campos and "is_storable" in campos
         return Catalogo(productos, self._impuestos(), categorias, marcas, con_stock)
+
+    def _productos(self, dominio: list[tuple[str, str, Any]]) -> list[dict[str, Any]]:
+        campos = ["pricing_item_id", "product_tmpl_id", "active", "barcode", "default_code"]
+        return self.llamar(PRODUCTO, "search_read", dominio, fields=campos, context=CON_ARCHIVADOS)
+
+    def sin_numero(self, product_ids: Sequence[int]) -> dict[int, EnOdoo]:
+        """Of these Odoo ids, the products that are there without a Pricing number."""
+        if not product_ids:
+            return {}
+        filas = self._productos([("id", "in", list(product_ids)), ("pricing_item_id", "in", [False, 0])])
+        return {int(fila["id"]): _en_odoo(fila) for fila in filas}
+
+    def devolver_numero(self, item_id: int, odoo: EnOdoo) -> None:
+        self.llamar(PRODUCTO, "write", [odoo.product_id], {"pricing_item_id": item_id}, context=SIN_MAILS)
 
     def _impuestos(self) -> dict[tuple[str, Decimal], int]:
         filas = self.llamar(
@@ -442,6 +457,16 @@ class _Odoo:
             # On the template: it carries its variant both ways, the variant alone would leave an empty template.
             self.llamar(PLANTILLA, "write", [actual.template_id], {"active": activo}, context=SIN_MAILS)
         return EnOdoo(actual.product_id, actual.template_id, activo)
+
+
+def _en_odoo(fila: dict[str, Any]) -> EnOdoo:
+    return EnOdoo(
+        product_id=int(fila["id"]),
+        template_id=int(fila["product_tmpl_id"][0]),
+        activo=bool(fila["active"]),
+        barcode=fila["barcode"] or None,
+        codigo=fila["default_code"] or None,
+    )
 
 
 def _sin_active(valores: dict[str, Any]) -> dict[str, Any]:
@@ -529,11 +554,8 @@ def _planificar(
     for producto in productos:
         if producto.item_id in resumen.observados:
             continue
-        iva = producto.ivas[0]
-        venta, compra = catalogo.impuestos.get(("sale", iva)), catalogo.impuestos.get(("purchase", iva))
-        if venta is None or compra is None:
-            resumen.observados[producto.item_id] = IVA_NO_ESTA_EN_ODOO
-            continue
+        venta, compra = catalogo.impuestos_de(producto)
+        assert venta is not None and compra is not None  # else it is observed
         clave = clave_categoria(producto, categorias)
         # A dry run does not create the missing categories: 0 stands for them.
         categ_id = int(catalogo.categorias.get(clave, {}).get("id", 0)) if clave else None
@@ -556,7 +578,7 @@ def _exigir_cambio_normal(
     maximo = max(SALTO_MINIMO, vinculados * SALTO_PORCENTAJE // 100)
     nuevos = sum(1 for item_id in resumen.observados if enviados.get(item_id, ("",))[0] == SINCRONIZADO)
     if resumen.perdidos > maximo:
-        raise CambioSospechoso(f"{resumen.perdidos} linked products are no longer in Odoo")
+        raise CambioSospechoso(f"{resumen.perdidos} linked products are no longer in Odoo, or lost their number")
     if nuevos > maximo:
         raise CambioSospechoso(f"{nuevos} synchronized products can no longer be sent (VAT or name)")
 
@@ -569,10 +591,12 @@ def _fila(db: Session, item_id: int) -> OdooProducto:
     return fila
 
 
-def _soltar_perdidos(catalogo: Catalogo) -> None:
+def _soltar_perdidos(catalogo: Catalogo, observados: dict[int, str]) -> None:
     """Forget the Odoo ids Odoo no longer confirms (a restored backup may give the same id to another product)."""
     with get_background_db() as db:
         for fila in db.query(OdooProducto).filter(OdooProducto.odoo_product_id.isnot(None)):
+            if observados.get(fila.pricing_item_id) == NUMERO_PERDIDO:
+                continue  # its id is all that tells it apart from a product to create
             odoo = catalogo.productos.get(fila.pricing_item_id)
             if odoo is None or (odoo.product_id, odoo.template_id) != (fila.odoo_product_id, fila.odoo_template_id):
                 fila.odoo_product_id = fila.odoo_template_id = fila.hash_enviado = None
@@ -681,6 +705,18 @@ def ejecutar(
                 f.pricing_item_id: (f.estado, f.hash_enviado, f.odoo_product_id, f.odoo_template_id) for f in filas
             }
         en_odoo = catalogo.productos if catalogo else {}
+        perdidos = {i: ids for i, (_, _, ids, _) in enviados.items() if ids is not None and i not in en_odoo}
+        sin_numero = odoo.sin_numero(list(perdidos.values())) if odoo else {}
+        reenlazar: dict[int, EnOdoo] = {}
+        ajenos: set[int] = set()
+        for p in leidos:
+            hallado = sin_numero.get(perdidos.get(p.item_id, 0))
+            if hallado is None:
+                continue
+            if hallado.codigo == p.codigo and hallado.template_id == enviados[p.item_id][3]:
+                reenlazar[p.item_id] = en_odoo[p.item_id] = hallado
+            else:
+                ajenos.add(p.item_id)
         productos = [p for p in leidos if not p.fuera_de_venta or p.item_id in en_odoo]
         resumen = Resumen(productos=len(productos), no_corresponde=len(leidos) - len(productos))
         resumen.observados = {p.item_id: motivo for p in productos if (motivo := observacion(p))}
@@ -688,10 +724,20 @@ def ejecutar(
             _, resumen.ean_repetidos = repartir_ean(productos)
             return resumen
 
+        resumen.observados.update((i, NUMERO_PERDIDO) for i in ajenos)
+        for p in productos:
+            if p.item_id not in resumen.observados and None in catalogo.impuestos_de(p):
+                resumen.observados[p.item_id] = IVA_NO_ESTA_EN_ODOO
+        resumen.perdidos, resumen.a_reenlazar = len(perdidos), len(reenlazar)
+        if aplicar and not aceptar_cambios:
+            _exigir_cambio_normal(enviados, resumen)  # before the first write, categories and brands included
+
         claves = {clave_categoria(p, categorias) for p in productos if p.item_id not in resumen.observados} - {None}
         claves |= {categorias[c].padre for c in claves if categorias[c].padre}
         resumen.categorias_nuevas = len(claves - set(catalogo.categorias))
         if aplicar:
+            for item_id, hallado in reenlazar.items():
+                odoo.devolver_numero(item_id, hallado)
             odoo.asegurar_categorias([categorias[c] for c in sorted(claves)], catalogo.categorias)
             if catalogo.marcas is not None:
                 marcas = {p.marca for p in productos if p.marca and p.item_id not in resumen.observados}
@@ -704,13 +750,10 @@ def ejecutar(
             if p.item_id in resumen.observados and not p.activo and p.item_id in en_odoo and en_odoo[p.item_id].activo
         ]
         resumen.a_archivar = len(archivar)
-        resumen.perdidos = sum(1 for f in enviados if enviados[f][2] is not None and f not in en_odoo)
         if not aplicar:
             return resumen
-        if not aceptar_cambios:
-            _exigir_cambio_normal(enviados, resumen)
 
-        _soltar_perdidos(catalogo)
+        _soltar_perdidos(catalogo, resumen.observados)
         _guardar_observados(resumen.observados)
         elegidas = tareas if limite is None else tareas[:limite]
         if archivar:

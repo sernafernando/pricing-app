@@ -99,11 +99,16 @@ class FakeOdoo:
         return {campo: {"type": "x"} for campo in campos}
 
     def _product_product_search_read(self, dominio, contexto) -> list[dict]:
-        assert dominio == [("pricing_item_id", ">", 0)]
+        if dominio == [("pricing_item_id", ">", 0)]:
+            elegidos = [p for p in self.productos.values() if p.get("pricing_item_id")]
+        else:
+            ((_, _, ids), sin_numero) = dominio
+            assert sin_numero == ("pricing_item_id", "in", [False, 0])
+            elegidos = [p for i, p in self.productos.items() if i in ids and not p.get("pricing_item_id")]
         return [
             {**p, "product_tmpl_id": [p["product_tmpl_id"], "x"]}
-            for p in self.productos.values()
-            if "pricing_item_id" in p and (p["active"] or contexto.get("active_test") is False)
+            for p in elegidos
+            if p["active"] or contexto.get("active_test") is False
         ]
 
     def _validar(self) -> None:
@@ -575,12 +580,47 @@ def test_a_run_stops_when_too_many_products_disappear_from_odoo(sesion, odoo, mo
     ctx = WorkerContext(deadline=datetime.now(UTC) + timedelta(minutes=5))
 
     assert servicio.ejecutar().perdidos == 3
+    odoo.categorias.clear()  # the addon was reinstalled: the categories lost their keys too
+    odoo.marcas = {}
+    odoo.escrituras.clear()
     assert "3" in (handler.run(ctx).error or "")
+    assert (odoo.escrituras, odoo.categorias, odoo.marcas) == ([], {}, {})
     assert (odoo.productos, _filas(sesion)) == ({}, antes)
 
     assert script.main(["--aplicar"]) == 1
     assert script.main(["--aplicar", "--aceptar-cambios"]) == 0
     assert len(odoo.productos) == 3
+
+
+def test_a_product_that_only_lost_its_number_gets_it_back(sesion, odoo) -> None:
+    _item(sesion, 1)
+    _item(sesion, 2, raw={"item_disabled": "1"})
+    servicio.ejecutar(aplicar=True)
+    antes = _filas(sesion)
+    for producto in odoo.productos.values():
+        producto["pricing_item_id"] = False
+
+    odoo.escrituras.clear()
+    assert (servicio.ejecutar().a_reenlazar, odoo.escrituras) == (2, [])
+    resumen = servicio.ejecutar(aplicar=True)
+
+    assert (resumen.creados, resumen.a_reenlazar, len(odoo.productos)) == (0, 2, 2)
+    assert _filas(sesion) == antes
+    assert odoo.por_numero(1)["id"] == antes[1][1] and odoo.por_numero(2)["id"] == antes[2][1]
+    assert servicio.ejecutar(aplicar=True).sin_cambios == 2
+
+
+def test_a_product_without_number_and_with_another_code_is_left_for_a_person(sesion, odoo) -> None:
+    _item(sesion, 1)
+    servicio.ejecutar(aplicar=True)
+    antes = _filas(sesion)[1]
+    odoo.por_numero(1).update(pricing_item_id=False, default_code="OTRO")
+
+    for _ in range(2):  # and it stays so: the link that tells it apart is kept
+        resumen = servicio.ejecutar(aplicar=True)
+        assert (resumen.creados, resumen.observados) == (0, {1: servicio.NUMERO_PERDIDO})
+    assert len(odoo.productos) == 1
+    assert _filas(sesion)[1][1:3] == antes[1:3]
 
 
 def test_a_run_stops_when_too_many_products_lose_their_vat(sesion, odoo, monkeypatch) -> None:
