@@ -479,3 +479,14 @@ def test_markup_masivo_with_an_unknown_markup_says_so(mcp_client, conn, fake_app
     fake_app.markup = None
     planned = plan(mcp_client, conn, "precios_markup_masivo", item_ids=[102], markup_objetivo=25)
     assert planned["filas"][0]["markup_previsto"] is None and "sin_markup" in planned["filas"][0]["aviso"]
+
+
+def test_a_tier_with_unknown_markup_names_the_other_tiers_the_sync_would_publish(mcp_client, conn, fake_app):
+    fake_app.tramos["MLA1"] = [
+        {"id": 7, "cantidad_minima": 10, "precio_unitario": 100.0},
+        {"id": 8, "cantidad_minima": 20, "precio_unitario": 90.0},
+    ]
+    fake_app.markup = None
+    tramos = [{"cantidad_minima": 10, "precio_unitario": 99}]
+    planned = plan(mcp_client, conn, "precio_mayorista_cambiar", mla="MLA1", tramos=tramos)
+    assert "tramos_sin_markup" in planned["filas"][0]["aviso"] and "20 u. a 90" in planned["filas"][0]["aviso"]

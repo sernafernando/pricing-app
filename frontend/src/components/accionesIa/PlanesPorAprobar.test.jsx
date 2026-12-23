@@ -87,6 +87,44 @@ describe('PlanesPorAprobar', () => {
     expect(screen.getAllByText(clasica.objetivo_label)).toHaveLength(1);
   });
 
+  it('shows each price in its own column, with the warnings of the plan', async () => {
+    const lista = {
+      objetivo: '1',
+      objetivo_label: 'Primera por precio',
+      accion: 'precio_lista',
+      antes: {},
+      despues: { lista: 'web', precio: 90000, costo: 100000 },
+      markup_previsto: -12,
+      estado: 'lista',
+      aviso: 'a_perdida: por debajo del costo',
+    };
+    const sugerido = {
+      objetivo: '2',
+      objetivo_label: 'Ya tiene Clásica',
+      accion: 'tienda_sugerido',
+      antes: {},
+      despues: { precio: 171000, markup_total: 37 },
+      markup_previsto: 37,
+      estado: 'lista',
+    };
+    api.get.mockResolvedValue({ data: { items: [{ ...PLAN, filas: [lista, sugerido] }] } });
+    render(<PlanesPorAprobar />);
+    const celdas = async (texto) =>
+      within((await screen.findByText(texto)).closest('tr'))
+        .getAllByRole('cell')
+        .map((c) => c.textContent);
+    const primera = await celdas('Primera por precio');
+    expect(primera[1]).toContain('100.000');
+    expect(primera[2]).toContain('90.000');
+    expect(primera[3]).toContain('-12');
+    expect(primera[5]).toContain('a_perdida: por debajo del costo');
+    const segunda = await celdas('Ya tiene Clásica');
+    expect(segunda[2]).not.toContain('171.000');
+    expect(segunda[3]).not.toContain('37');
+    expect(segunda[4]).toContain('171.000');
+    expect(segunda[4]).toContain('37');
+  });
+
   it('shows the server reason when the approval is refused', async () => {
     api.post.mockRejectedValueOnce(errorHttp(409, 'el plan venció: que la persona genere uno nuevo'));
     render(<PlanesPorAprobar />);

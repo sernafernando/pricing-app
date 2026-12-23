@@ -321,6 +321,7 @@ async def plan_precio_lista(ctx: WriteContext, item: dict[str, Any], lista: str)
     if snapshot["precio"] is not None:
         row["cambios_pct"] = [guards.pct_change(snapshot["precio"], precio)]
     elif lista == "web":
+        row["despues"]["costo"] = await in_db(tienda.costo_ars, item_id)
         await _avisar_primera_clasica(row, item_id)
     else:
         guards.warn(row, f"{guards.AVISO_PRIMERA}: no tenía precio PVP")
@@ -328,8 +329,27 @@ async def plan_precio_lista(ctx: WriteContext, item: dict[str, Any], lista: str)
     return row
 
 
+def _restores_no_clasica(row: dict[str, Any]) -> bool:
+    """The undo of a first Clásica loaded with the list price tool."""
+    datos = row["datos"]
+    # A bulk markup row shares the check and has no "precio" at all; only an undo row carries it as None.
+    return datos["lista_tipo"] == "web" and "precio" in datos and datos["precio"] is None
+
+
+def _clasica_movida(row: dict[str, Any], snapshot: dict[str, Any] | None, desde: str) -> str | None:
+    """Why the Clásica of an undo row is not the one the action left, or None. The cuotas too: `restore.clasica`
+    writes them, and must not erase one edited since."""
+    actual = snapshot or live.empty_snapshot("web")
+    movidas = [k for k, v in row["antes"].items() if k in actual and k != "lista" and not same_money(actual[k], v)]
+    if not movidas:
+        return None
+    return f"{'el precio cambió' if 'precio' in movidas else 'las cuotas cambiaron'} desde {desde}"
+
+
 async def check_precio_lista(ctx: WriteContext, row: dict[str, Any], desde: str) -> str | None:
     snapshot = await in_db(live.list_snapshot, row["datos"]["item_id"], row["datos"]["lista_tipo"])
+    if _restores_no_clasica(row):
+        return _clasica_movida(row, snapshot, desde)
     if not same_money((snapshot or {}).get("precio"), row["antes"].get("precio")):
         return f"el precio cambió desde {desde}"
     return None
@@ -337,7 +357,7 @@ async def check_precio_lista(ctx: WriteContext, row: dict[str, Any], desde: str)
 
 async def apply_precio_lista(ctx: WriteContext, row: dict[str, Any]) -> Outcome:
     datos = row["datos"]
-    if datos["precio"] is None and datos["lista_tipo"] == "web":  # undo of a first Clásica
+    if _restores_no_clasica(row):
         return await _restore_clasica(ctx, datos["item_id"], row["despues"])
     params = {
         "item_id": datos["item_id"],
@@ -494,6 +514,22 @@ async def plan_mayorista(ctx: WriteContext, mla: str, wanted: list[dict[str, Any
     row["antes"], row["despues"] = antes, despues
     row["cambios_pct"] = [p for p in pcts if p is not None] or None
     row["markup_previsto"] = await _markup_tramos(mla, tramos)
+    if row["markup_previsto"] is None:
+        # The sync takes "publish without markup" for the whole publication, not per tier.
+        pedidos = {t["tier_id"] for t in tramos}
+        otros = [
+            f"{cantidad} u. a {t['precio_unitario']:g}"
+            for cantidad, t in current.items()
+            if t["id"] not in pedidos
+            and t["precio_unitario"] is not None
+            and await in_db(live.markup_mayorista, mla, t["id"], t["precio_unitario"]) is None
+        ]
+        if otros:
+            guards.warn(
+                row,
+                f"tramos_sin_markup: al publicar también salen, como están, los otros tramos sin markup calculado "
+                f"({', '.join(otros)})",
+            )
     return row
 
 
@@ -863,12 +899,7 @@ async def check_primera_clasica(ctx: WriteContext, row: dict[str, Any], desde: s
     datos = row["datos"]
     snapshot = await in_db(live.list_snapshot, datos["item_id"], "web")
     if datos.get("restaurar"):
-        actual = snapshot or live.empty_snapshot("web")
-        # The cuotas too: the restore writes them, and must not erase one edited since.
-        movidas = [k for k, v in row["antes"].items() if k in actual and k != "lista" and not same_money(actual[k], v)]
-        if not movidas:
-            return None
-        return f"{'el precio cambió' if 'precio' in movidas else 'las cuotas cambiaron'} desde {desde}"
+        return _clasica_movida(row, snapshot, desde)
     if snapshot and snapshot.get("precio") is not None:
         return (
             f"el producto ya tiene precio Clásica ({snapshot['precio']:g}) desde {desde}: la primera carga no lo pisa"

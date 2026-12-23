@@ -510,16 +510,24 @@ def test_undo_of_the_pair_leaves_no_clasica_and_no_sugerido(mcp_client, conn, db
     assert [redone[i]["sugerido"] for i in ids] == [7, 7]
 
 
-def _primera_clasica(client, conn, db) -> dict:
+CARGAS = {
+    "clasica_primera_carga": {"items": [{"item_id": 3805, "markup": 30}]},
+    "precio_lista_cambiar": {"items": [{"item_id": 3805, "precio": 2_000_000}]},
+}
+
+
+def _primera_clasica(client, conn, db, tool: str = "clasica_primera_carga") -> dict:
     _seed(db, 3805, clasica=False)
-    planned = plan(client, conn, "clasica_primera_carga", [{"item_id": 3805, "markup": 30}])
-    _, result = apply(client, conn, "clasica_primera_carga", planned)
+    planned = plan(client, conn, tool, **CARGAS[tool])
+    assert planned["filas"][0]["despues"]["costo"] == COSTO  # shown to whoever approves it
+    _, result = apply(client, conn, tool, planned)
     assert result["resumen"] == {"ok": 1}, result
     return planned
 
 
-def test_undo_of_a_first_clasica_does_not_erase_a_cuota_edited_since(mcp_client, conn, db, puede_aprobar):
-    planned = _primera_clasica(mcp_client, conn, db)
+@pytest.mark.parametrize("tool", list(CARGAS))
+def test_undo_of_a_first_clasica_does_not_erase_a_cuota_edited_since(mcp_client, conn, db, puede_aprobar, tool):
+    planned = _primera_clasica(mcp_client, conn, db, tool)
     _pricing(db, 3805).precio_6_cuotas = 888.0
     db.commit()
     args = {"modo": "plan", "motivo": "x", "deshacer_plan_id": planned["plan_id"]}

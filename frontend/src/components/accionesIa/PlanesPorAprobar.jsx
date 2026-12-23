@@ -24,6 +24,17 @@ const filasPorProducto = (filas) => {
   return filas.filter((f) => f.accion === 'precio_primera_clasica' || !conClasica.has(f.objetivo));
 };
 
+// What each column shows: the Sugerido row of a product that already has Clásica carries only Sugerido values.
+const valores = ({ accion, despues, markup_previsto: previsto }) =>
+  accion === 'tienda_sugerido'
+    ? { sugerido: despues?.precio, sugeridoMarkup: despues?.markup_total }
+    : {
+        clasica: despues?.precio,
+        markup: despues?.markup ?? previsto,
+        sugerido: despues?.sugerido_precio,
+        sugeridoMarkup: despues?.sugerido_markup_total,
+      };
+
 /**
  * Plans an AI proposed that need an OK before they apply (first load of the
  * Clásica price asked by someone who may not approve it). Shown only to holders of mcp.aprobar_primera_clasica: a 403
@@ -122,24 +133,28 @@ export default function PlanesPorAprobar() {
                 </tr>
               </thead>
               <tbody className="table-tesla-body">
-                {filasPorProducto(plan.filas || []).map((fila) => (
-                  <tr key={fila.objetivo}>
-                    <td>{fila.objetivo_label || fila.objetivo}</td>
-                    <td>{pesos(fila.despues?.costo)}</td>
-                    <td>{pesos(fila.despues?.precio)}</td>
-                    <td>{porcentaje(fila.despues?.markup)}</td>
-                    <td>
-                      {pesos(fila.despues?.sugerido_precio)}
-                      {fila.despues?.sugerido_markup_total != null && (
-                        <span className={styles.secundario}>{porcentaje(fila.despues.sugerido_markup_total)}</span>
-                      )}
-                    </td>
-                    <td>
-                      {fila.estado === 'lista' ? 'Se carga' : 'No se carga'}
-                      {fila.detalle && <span className={styles.secundario}>{fila.detalle}</span>}
-                    </td>
-                  </tr>
-                ))}
+                {filasPorProducto(plan.filas || []).map((fila) => {
+                  const { clasica, markup, sugerido, sugeridoMarkup } = valores(fila);
+                  return (
+                    <tr key={fila.objetivo}>
+                      <td>{fila.objetivo_label || fila.objetivo}</td>
+                      <td>{pesos(fila.despues?.costo)}</td>
+                      <td>{pesos(clasica)}</td>
+                      <td>{porcentaje(markup)}</td>
+                      <td>
+                        {pesos(sugerido)}
+                        {sugeridoMarkup != null && (
+                          <span className={styles.secundario}>{porcentaje(sugeridoMarkup)}</span>
+                        )}
+                      </td>
+                      <td>
+                        {fila.estado === 'lista' ? 'Se carga' : 'No se carga'}
+                        {fila.detalle && <span className={styles.secundario}>{fila.detalle}</span>}
+                        {fila.aviso && <span className={styles.secundario}>{fila.aviso}</span>}
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>

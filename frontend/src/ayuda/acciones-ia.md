@@ -24,7 +24,7 @@ Muestra todo lo que una IA conectada (ChatGPT, Claude, Cursor o Gemini CLI) camb
 Quien tiene el permiso para aprobar la primera Clásica (mcp.aprobar_primera_clasica, lo tienen los administradores) la confirma en el chat con la IA, como cualquier otro precio, y no pasa por acá. Cuando la pide alguien **sin** ese permiso, el plan no se aplica hasta que alguien que lo tenga lo apruebe acá. La IA nunca aprueba.
 
 1. En **Por aprobar** aparece cada plan con quién lo pidió, desde qué aplicación, el motivo y hasta cuándo vale (24 horas).
-2. Por producto se ve el **costo**, la **Clásica propuesta**, el **markup** y el **Sugerido que resulta**. Los que dicen **No se carga** quedan afuera con el motivo (por ejemplo, ya tienen Clásica: esta vía nunca la pisa). Si el pedido era un Sugerido, con la aprobación se habilitan los dos precios.
+2. Por producto se ve el **costo**, la **Clásica propuesta**, el **markup** y el **Sugerido que resulta**. Los que dicen **No se carga** quedan afuera con el motivo (por ejemplo, ya tienen Clásica: esta vía nunca la pisa). Si el pedido era un Sugerido, con la aprobación se habilitan los dos precios. Debajo del estado aparecen los avisos del plan, por ejemplo si el precio queda por debajo del costo.
 3. Tocá **Aprobar**. Aprobar no cambia precios: avisale a quien lo pidió, que lo aplica desde su IA con el mismo plan.
 
 ## Filtros y columnas
