@@ -104,9 +104,11 @@ class ControlDepositoService:
             .order_by(ControlDepoItem.id)
             .all()
         )
-        # What came from the old backlog goes last. Units of one EAN look the same to the scanner, so with more than
-        # one the person says which is in hand, whatever their states: picking one could move a unit nobody scanned.
-        candidatos = [e for e in matches if not e.marcado_viejo] or matches
+        # Units of one EAN look the same to the scanner, so with more than one the person says which is in hand,
+        # whatever their states: picking one could move a unit nobody scanned. While there is a current one, only the
+        # old ones still pending stay out: a unit of the backlog already in RMA is as likely to be the one in hand.
+        hay_actual = any(not e.marcado_viejo for e in matches)
+        candidatos = [e for e in matches if not e.viejo] if hay_actual else matches
         if len(candidatos) <= 1:
             return candidatos[0] if candidatos else None
 

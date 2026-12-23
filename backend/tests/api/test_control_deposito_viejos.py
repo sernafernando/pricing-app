@@ -302,3 +302,58 @@ def test_marking_needs_the_permission_of_the_screen(client, auth_headers, entry)
 @pytest.mark.parametrize("ids", [[], list(range(1, 202))])
 def test_marking_takes_from_1_to_200(api, ids) -> None:
     assert api.marcar(ids, True).status_code == 422
+
+
+# ── Every combination of units behind one scanned code ──────────────
+# C current, V from the old backlog; P pending, R in RMA, D finished in Depósito. The answer to a scan of the code:
+# a unit ("CP": it moves on, a pending one to RMA and one in RMA by asking the PIN), "first" (the oldest entry of the
+# two), "list ..." (the units offered, nothing moves) or "done" (400, already finished).
+_BY_EAN = {
+    "CP": "CP", "CR": "CR", "VP": "VP", "VR": "VR", "CD": "done", "VD": "done",
+    "CP CP": "list CP CP", "CP CR": "list CP CR", "CP VP": "CP", "CP VR": "list CP VR", "CP CD": "CP", "CP VD": "CP",
+    "CR CR": "list CR CR", "CR VP": "CR", "CR VR": "list CR VR", "CR CD": "CR", "CR VD": "CR",
+    "VP VP": "list VP VP", "VP VR": "list VP VR", "VP CD": "VP", "VP VD": "VP",
+    "VR VR": "list VR VR", "VR CD": "VR", "VR VD": "VR",
+    "CD CD": "done", "CD VD": "done", "VD VD": "done",
+    "CP VP VP": "CP", "CR VP VP": "CR", "CP VP VR": "list CP VR", "CR VP VR": "list CR VR",
+    "CP CR VP": "list CP CR", "VP VP VR": "list VP VP VR", "CP VR CD": "list CP VR",
+}  # fmt: skip
+_BY_SERIE = {
+    "CP": "CP", "CR": "CR", "VP": "VP", "VR": "VR", "CD": "done", "VD": "done",
+    "CP CP": "first", "CP CR": "first", "CP VP": "CP", "CP VR": "first", "CP CD": "CP", "CP VD": "CP",
+    "CR CR": "first", "CR VP": "CR", "CR VR": "first", "CR CD": "CR", "CR VD": "CR",
+    "VP VP": "first", "VP VR": "VR", "VP CD": "VP", "VP VD": "VP",
+    "VR VR": "first", "VR CD": "VR", "VR VD": "VR",
+    "CD CD": "done", "CD VD": "done", "VD VD": "done",
+}  # fmt: skip
+_ESTADOS = {"P": "pendiente", "R": "rma", "D": "deposito"}
+
+
+def _cases():
+    """Each row in both orders of arrival: which unit is older must only matter where the table says "first"."""
+    for by, table in (("ean", _BY_EAN), ("serie", _BY_SERIE)):
+        for units, answer in table.items():
+            for order in dict.fromkeys((tuple(units.split()), tuple(reversed(units.split())))):
+                yield pytest.param(by, order, answer, id=f"{by}: {' '.join(order)} -> {answer}")
+
+
+@pytest.mark.parametrize(("by", "units", "answer"), _cases())
+def test_what_a_scan_does_with_every_combination_of_units(entry, api, db, by, units, answer) -> None:
+    rows = [entry(None if by == "ean" else "REPETIDA", old=u[0] == "V", estado=_ESTADOS[u[1]]) for u in units]
+
+    r = api.scan("779" if by == "ean" else "REPETIDA")
+
+    moved = None
+    if answer == "done":
+        assert r.status_code == 400
+    elif answer.startswith("list"):
+        offered = [row.id for row, u in zip(rows, units) if u in answer.split()[1:]]
+        assert _offered(r) == offered
+    else:
+        i = 0 if answer == "first" else units.index(answer)
+        assert (r.status_code, r.json()["item"]["id"]) == (200, rows[i].id)
+        assert r.json()["requires_operador"] is (units[i][1] == "R")
+        moved = i if units[i][1] == "P" else None
+    for i, (row, u) in enumerate(zip(rows, units)):
+        db.refresh(row)
+        assert row.estado == ("rma" if i == moved else _ESTADOS[u[1]])
