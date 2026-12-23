@@ -267,6 +267,39 @@ describe('ComposeWindow', () => {
     expect(subject()).toHaveValue('');
   });
 
+  it('a draft open without changes opens again with the text just read', () => {
+    render(<App />);
+    open({ buzon_id: 1, borrador_id: 3, asunto: 'Viejo' });
+    open({ buzon_id: 1, borrador_id: 3, asunto: 'Corregido por la IA' });
+    expect(subject()).toHaveValue('Corregido por la IA');
+  });
+
+  it('a draft that could not be saved is not replaced by the mail that was waiting', async () => {
+    let fail;
+    api.post.mockReturnValue(new Promise((_, reject) => { fail = reject; }));
+    render(<App />);
+    open({ buzon_id: 1, asunto: 'Re: Precio', en_respuesta_a: 9 }); // nothing written
+    click('Guardar borrador');
+    open({ buzon_id: 1, asunto: 'Otro' });
+    await act(async () => fail({ response: { data: { detail: 'No se guardó' } } }));
+    expect(subject()).toHaveValue('Re: Precio');
+    expect(screen.getByText('No se guardó')).toBeInTheDocument();
+    expect(screen.getByText('Tenés un mail sin guardar.')).toBeInTheDocument();
+  });
+
+  it('a signature changed by hand is unsaved too, but not the one it opens with', async () => {
+    const mine = { logo_url: null, contenido: '<p>Ana</p>' };
+    api.get.mockImplementation((url) =>
+      Promise.resolve({ data: url === '/mail/firmas/opciones' ? { propia: mine, buzon: null, general: false, predeterminada: 'propia' } : [] }),
+    );
+    render(<App />);
+    open({ buzon_id: 1 });
+    const text = await screen.findByLabelText('Texto de la firma');
+    expect(store().mail.unsaved).toBe(false);
+    act(() => text.editor.commands.insertContent('X'));
+    expect(store().mail.unsaved).toBe(true);
+  });
+
   it('another mail asked for while one is being sent opens when that one is sent', async () => {
     let finish;
     api.post.mockReturnValue(new Promise((resolve) => { finish = resolve; }));

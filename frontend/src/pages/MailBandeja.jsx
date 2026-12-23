@@ -354,23 +354,29 @@ export default function MailBandeja() {
 
   const loadDrafts = async () => {
     const { data } = await api.get('/mail/borradores');
-    setBorradores(data);
     return data;
   };
   // A draft saved from the floating window shows in the open list; if it cannot reload, opening one reads it again.
+  const showIfOpen = (data) => setBorradores((shown) => shown && data);
   const draftsOpen = Boolean(borradores);
   useEffect(() => {
-    if (savedDrafts > 0 && draftsOpen) loadDrafts().catch(() => {});
+    if (savedDrafts > 0 && draftsOpen) loadDrafts().then(showIfOpen).catch(() => {});
     // eslint-disable-next-line react-hooks/exhaustive-deps -- only after a save, not when the list opens
   }, [savedDrafts]);
   // With the text it has now: the window, another tab or the assistant may have changed it since the list loaded.
+  const lastClick = useRef(0);
   const openDraft = async (id) => {
+    lastClick.current += 1;
+    const click = lastClick.current;
     try {
-      const draft = (await loadDrafts()).find((b) => b.id === id);
+      const data = await loadDrafts();
+      if (click !== lastClick.current) return; // another one was chosen meanwhile
+      showIfOpen(data);
+      const draft = data.find((b) => b.id === id);
       setError(draft ? null : 'Ese borrador ya no está');
       if (draft) compose({ ...draft, borrador_id: id });
     } catch {
-      setError('No se pudo abrir el borrador');
+      if (click === lastClick.current) setError('No se pudo abrir el borrador');
     }
   };
 
@@ -380,7 +386,7 @@ export default function MailBandeja() {
       return;
     }
     try {
-      await loadDrafts();
+      setBorradores(await loadDrafts());
     } catch {
       setError('No se pudieron cargar tus borradores');
     }

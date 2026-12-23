@@ -43,8 +43,10 @@ export const useMailComposeStore = create((set) => ({
   open: (initial) =>
     set(({ mail }) => {
       if (mail && !mail.sent) {
-        if (isSame(mail, initial)) return { minimized: false, next: null, closing: false };
-        if (mail.unsaved || mail.busy) return { minimized: false, next: initial, closing: false };
+        const free = !mail.unsaved && !mail.busy;
+        // A draft without changes starts again: `initial` has its text as it is now on the server.
+        if (isSame(mail, initial) && !(free && mail.draftId)) return { minimized: false, next: null, closing: false };
+        if (!free) return { minimized: false, next: initial, closing: false };
       }
       return started(initial);
     }),

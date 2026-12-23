@@ -23,11 +23,11 @@ describe('compose window layer', () => {
   it('every fixed layer of the app is above it', () => {
     const own = Number(fixedLayers(read(OWN))[0].z);
     expect(own).toBeGreaterThan(0);
+    expect(own).toBeLessThan(1000); // where the tokens start (--z-dropdown), so a layer with a token is above
     const below = fs
       .readdirSync(SRC, { recursive: true })
       .map((file) => file.replaceAll('\\', '/'))
       .filter((file) => file.endsWith('.css') && file !== OWN && !NOT_OVER_A_PAGE.includes(file))
-      // The tokens (--z-dropdown and up) all start at 1000.
       .flatMap((file) => fixedLayers(read(file)).filter(({ z }) => !z || Number(z) <= own).map(({ selector }) => `${file} ${selector}`));
     expect(below).toEqual([]);
   });

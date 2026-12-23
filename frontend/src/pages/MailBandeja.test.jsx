@@ -188,6 +188,29 @@ describe('MailBandeja', () => {
     expect(screen.queryByRole('form', { name: 'Redactar mail' })).not.toBeInTheDocument();
   });
 
+  it('with a slow answer, the last draft clicked is the one that opens, and a closed list stays closed', async () => {
+    const draft = (id, asunto) => ({ id, buzon_id: 1, para: [], cc: [], bcc: [], asunto, cuerpo: '', origen: 'pricing', en_respuesta_a: null });
+    const data = [draft(3, 'Uno'), draft(4, 'Dos')];
+    const answers = [];
+    let slow = false;
+    api.get.mockImplementation((url) => {
+      if (url === '/mail/borradores') return slow ? new Promise((resolve) => answers.push(() => resolve({ data }))) : Promise.resolve({ data });
+      if (url === '/mail/mis-buzones') return Promise.resolve({ data: [] });
+      return Promise.resolve({ data: { total: 0, mensajes: [] } });
+    });
+    abrir();
+    fireEvent.click(screen.getByRole('button', { name: 'Borradores' }));
+    await screen.findByRole('button', { name: /Uno/ });
+    slow = true;
+    fireEvent.click(screen.getByRole('button', { name: /Uno/ }));
+    fireEvent.click(screen.getByRole('button', { name: /Dos/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Recibidos' }));
+    await act(async () => answers[1]());
+    await act(async () => answers[0]());
+    expect(screen.getByLabelText('Asunto')).toHaveValue('Dos');
+    expect(screen.queryByRole('list', { name: 'Borradores' })).not.toBeInTheDocument();
+  });
+
   it('replies from the reader and lists my drafts', async () => {
     api.get.mockImplementation((url) => {
       if (url === '/mail/carpetas') return Promise.resolve({ data: [] });

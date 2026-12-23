@@ -54,10 +54,11 @@ export default function Redactar({
   // After sending: the customer's unanswered WhatsApp chats, offered to be marked (owner 14/12: never automatic).
   const [chats, setChats] = useState([]);
   const respuesta = inicial.en_respuesta_a ?? null;
-  const written = JSON.stringify([para, cc, bcc, asunto, cuerpo]);
+  const [signatureEdits, setSignatureEdits] = useState(0); // by hand: the one that loads with the mail is not a change
+  const written = JSON.stringify([para, cc, bcc, asunto, cuerpo, signatureEdits]);
   const [saved, setSaved] = useState(written); // as it was opened, or as the draft was last saved
   const [sent, setSent] = useState(false);
-  const [failed, setFailed] = useState(false); // a send that did not go: it is still to be sent, even as it was opened
+  const [failed, setFailed] = useState(false); // a send or a save that did not go: there is something to lose, even as it was opened
   const unsaved = !sent && (failed || written !== saved || Boolean(bodyHtml) || archivos.length > 0);
   useEffect(() => onState?.({ unsaved, busy: ocupado }), [unsaved, ocupado, onState]);
   // The template and its fields (owner 17/12: as the RRHH sanctions). Some fill in by themselves: from my user, the mailbox and the first Para address,
@@ -123,6 +124,7 @@ export default function Redactar({
   }, [buzonId]);
 
   const elegirFirma = (valor) => {
+    setSignatureEdits((n) => n + 1);
     setElegida(valor);
     if (valor === 'ninguna') setFirma(null);
     else setFirma(valor === 'borrador' ? firmaBorrador : opciones[valor]);
@@ -161,6 +163,7 @@ export default function Redactar({
 
   const guardar = () =>
     conDestinatarios(async () => {
+      setFailed(true); // until it is saved
       let id = borradorId;
       if (id) {
         await api.put(`/mail/borradores/${id}`, contenido());
@@ -330,7 +333,10 @@ export default function Redactar({
                 <EditorFirma
                   key={versionFirma}
                   valor={firma}
-                  onTexto={(texto) => setFirma((f) => ({ ...f, contenido: texto }))}
+                  onTexto={(texto) => {
+                    setSignatureEdits((n) => n + 1);
+                    setFirma((f) => ({ ...f, contenido: texto }));
+                  }}
                 />
               )}
             </div>
