@@ -594,10 +594,25 @@ describe('ModalPedidoDetalle — sell in a revisar', () => {
     currency: 'ARS', tactical_name: 'Tactical cobrado', review_reason: 'collected',
   };
 
-  it.each([['cancelado', true], ['rechazado', true], ['aprobado', false]])('order %s shows it: %s', async (estado, visible) => {
+  it.each([['cancelado', true], ['aprobado', false]])('order %s shows it: %s', async (estado, visible) => {
     mockPedido({ ...PEDIDO_BASE, estado, sell_ins: [COBRADO] });
     render(<ModalPedidoDetalle pedidoId={1} onClose={() => {}} />);
     await screen.findByText('Proveedor Uno');
     expect(Boolean(screen.queryByText('Sell in a revisar'))).toBe(visible);
+  });
+
+  it('an order being corrected says what approving it does; once approved, only what is left to review', async () => {
+    const pausado = { ...COBRADO, id: 4, tactical_name: 'Tactical octubre', review_reason: null, check: 'applies' };
+    const cambiado = { ...COBRADO, check: 'review', check_reason: 'la corrección cambia lo que ya se cobró' };
+    mockPedido({ ...PEDIDO_BASE, estado: 'borrador', sell_ins: [pausado, cambiado] });
+    const { unmount } = render(<ModalPedidoDetalle pedidoId={1} onClose={() => {}} />);
+    expect(await screen.findByText('Aplica, con el monto recalculado')).toBeInTheDocument();
+    expect(screen.getByText('No se toca, queda a revisar').closest('section')).toHaveTextContent('cambia lo que ya se cobró');
+    unmount();
+
+    mockPedido({ ...PEDIDO_BASE, estado: 'aprobado', sell_ins: [{ ...pausado, check: null }, cambiado] });
+    render(<ModalPedidoDetalle pedidoId={1} onClose={() => {}} />);
+    expect((await screen.findByText('Sell in a revisar')).closest('section')).toHaveTextContent('Tactical cobrado');
+    expect(screen.queryByText(/Tactical octubre/)).not.toBeInTheDocument();
   });
 });

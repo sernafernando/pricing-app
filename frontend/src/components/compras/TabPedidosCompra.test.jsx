@@ -594,4 +594,45 @@ describe('TabPedidosCompra — sell in al cancelar o rechazar', () => {
     expect(await screen.findByText('Se van a anular 2 sell in')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Confirmar' })).toBeEnabled();
   });
+
+  const PENDIENTE = { ...PEDIDO_CON_NUMERO, estado: 'pendiente_aprobacion', eje_procesal: null };
+
+  it('sending it back to draft keeps them, cancelling for good voids them', async () => {
+    renderTab({ ...PENDIENTE, sell_ins: SELL_INS });
+    await userEvent.click(await screen.findByRole('button', { name: 'Rechazar' }));
+
+    expect(await screen.findByText('Conserva sus 2 sell in, en pausa')).toBeInTheDocument();
+    expect(screen.queryByText(/Se van a anular/)).not.toBeInTheDocument();
+    await userEvent.selectOptions(screen.getByDisplayValue('Devolver a borrador'), 'cancelar_definitivo');
+    expect(screen.getByText('Se van a anular 2 sell in')).toBeInTheDocument();
+  });
+
+  it('a corrected order says what happens to each one before it is approved', async () => {
+    api.post.mockResolvedValue({ data: {} });
+    renderTab({
+      ...PENDIENTE,
+      sell_ins: [
+        { ...SELL_INS[0], check: 'voided', check_reason: 'Ningún producto de la factura lo recibe' },
+        { ...SELL_INS[1], check: 'partial', check_reason: '1 producto ya no está en el pedido' },
+        { ...SELL_INS[2], check: 'applies' },
+      ],
+    });
+    await userEvent.click(await screen.findByRole('button', { name: 'Aprobar' }));
+
+    const seAnula = (await screen.findByText('Ya no aplica: se anula al aprobar')).closest('section');
+    expect(seAnula).toHaveTextContent('Ningún producto de la factura lo recibe');
+    expect(screen.getByText(/Aplica en parte/).closest('section')).toHaveTextContent('1 producto ya no está');
+    expect(screen.getByText('Ya cobrado: queda como está').closest('section')).toHaveTextContent('Tactical cobrado');
+    expect(api.post).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole('button', { name: 'Aprobar pedido' }));
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/administracion/compras/pedidos/1/aprobar', expect.anything()));
+  });
+
+  it('an order that was not corrected is approved in one click', async () => {
+    api.post.mockResolvedValue({ data: {} });
+    renderTab({ ...PENDIENTE, sell_ins: SELL_INS });
+    await userEvent.click(await screen.findByRole('button', { name: 'Aprobar' }));
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/administracion/compras/pedidos/1/aprobar', expect.anything()));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
 });

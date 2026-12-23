@@ -7,10 +7,15 @@ voided, and one corrected hands it to its replacement (owner: "Que anule el sell
 
 from __future__ import annotations
 
+from datetime import date
+
 import pytest
+from fastapi import HTTPException
 
 from app.models.pedido_compra import PedidoCompra
 from app.models.sell_in import SellInBonoMarca, SellInCompra
+from app.models.tactical import Tactical, TacticalCobranza
+from app.services import compras_papelera_service as papelera
 from app.services import pedidos_service
 from tests.routers.test_sell_in_operaciones import (  # noqa: F401 - fixtures
     _body,
@@ -173,7 +178,6 @@ def compras(rol_admin, grant_permiso, gestor):
     [
         ("borrador", "cancelar", {}, "cancelado"),
         ("aprobado", "cancelar", {"motivo": "no se compra"}, "cancelado"),
-        ("pendiente_aprobacion", "rechazar", {"accion": "devolver_a_borrador", "motivo": "caro"}, "rechazado"),
         ("pendiente_aprobacion", "rechazar", {"accion": "cancelar_definitivo", "motivo": "caro"}, "cancelado"),
     ],
 )
@@ -275,3 +279,136 @@ def test_who_only_reads_orders_does_not_get_their_sell_in(
         r = client.get(f"{PEDIDOS}/{pedido.id}", headers=gestor)
         assert (r.status_code, r.json()["sell_ins"]) == (200, [])
         assert "7654" not in r.text  # nor in the events, which name the sell in without its values
+
+
+def _cobrado(db, admin_user, compra_id: int) -> None:
+    dia = date(2026, 10, 10)
+    tactical = Tactical(
+        id=1,
+        tipo="sell_in",
+        nombre="Octubre",
+        marca="TP-LINK",
+        fecha_desde=dia,
+        fecha_hasta=dia,
+        moneda="ARS",
+        estado="activo",
+        usuario_id=admin_user.id,
+    )
+    db.add(tactical)
+    db.flush()
+    db.add(TacticalCobranza(id=1, tactical_id=1, fecha_cobro=date(2026, 10, 20), usuario_id=admin_user.id))
+    compra = db.get(SellInCompra, compra_id)
+    compra.tactical_id, compra.tactical_linea = 1, 1
+    db.flush()
+
+
+@pytest.mark.parametrize("caso", ["cobrado", "compartido"])
+def test_an_order_whose_sell_in_cannot_be_voided_is_not_deleted(
+    client, db, admin_user, gestor, productos, pedidos, caso
+) -> None:
+    con, sin, otro = pedidos("borrador", "borrador", "aprobado")
+    ids = [con.id] if caso == "cobrado" else [con.id, otro.id]
+    compra = client.post(COMPRAS, json=_body(pedido_compra_ids=ids), headers=gestor).json()["id"]
+    if caso == "cobrado":
+        _cobrado(db, admin_user, compra)
+
+    assert papelera._calcular_puede_eliminar_pedidos_batch(db, [con, sin]) == {con.id: False, sin.id: True}
+    with pytest.raises(HTTPException) as exc:
+        papelera.eliminar_pedido(db, pedido_id=con.id, user_id=admin_user.id, motivo="cargado por error")
+    assert (exc.value.status_code, exc.value.detail) == (
+        409,
+        "Pedido tiene sell in ya cobrado o compartido con otro pedido vigente. No se puede eliminar.",
+    )
+
+
+def test_deleting_a_draft_voids_its_sell_in(client, db, admin_user, gestor, productos, pedidos) -> None:
+    (pedido,) = pedidos("borrador")
+    compra = client.post(COMPRAS, json=_body(pedido_compra_ids=[pedido.id]), headers=gestor).json()["id"]
+    bono = client.post(BONOS, json=_bono(pedido.id), headers=gestor).json()["id"]
+
+    papelera.eliminar_pedido(db, pedido_id=pedido.id, user_id=admin_user.id, motivo="cargado por error")
+
+    db.expire_all()
+    assert (db.get(SellInCompra, compra).estado, db.get(SellInBonoMarca, bono).estado) == ("anulada", "anulada")
+
+
+# --- sent back to be corrected ------------------------------------------------------------------------------------
+
+
+def test_sent_back_to_draft_keeps_it_paused_until_approved_again(client, db, compras, productos, pedidos) -> None:
+    (pedido,) = pedidos("pendiente_aprobacion")
+    ruta = f"{PEDIDOS}/{pedido.id}"
+    compra = client.post(COMPRAS, json=_body(pedido_compra_ids=[pedido.id]), headers=compras).json()["id"]
+    db.get(SellInCompra, compra).estado = "activa"
+    db.commit()
+
+    def estado() -> str:
+        db.expire_all()
+        return db.get(SellInCompra, compra).estado
+
+    cuerpo = {"accion": "devolver_a_borrador", "motivo": "corregir"}
+    assert client.post(f"{ruta}/rechazar", json=cuerpo, headers=compras).json()["estado"] == "rechazado"
+    assert estado() == "pendiente"
+    client.post(f"{ruta}/reabrir", headers=compras)
+    client.post(f"{ruta}/enviar-aprobacion", headers=compras)
+
+    detalle = client.get(ruta, headers=compras).json()
+    assert [(s["id"], s["check"], s["amount"]) for s in detalle["sell_ins"]] == [(compra, "applies", "1000.00")]
+    assert (detalle["estado"], estado()) == ("pendiente_aprobacion", "pendiente")  # reading it changes nothing
+
+    assert client.post(f"{ruta}/aprobar", json={}, headers=compras).status_code == 200
+    assert estado() == "activa"
+    eventos = client.get(ruta, headers=compras).json()["eventos"]
+    aprobado = next(e["payload"]["sell_in"] for e in eventos if e["tipo"] == "aprobado")
+    assert ([r["id"] for r in aprobado["aplican"]], aprobado["anulados"]) == ([compra], [])
+
+
+def test_sent_back_and_then_cancelled_voids_it(client, db, compras, productos, pedidos) -> None:
+    (pedido,) = pedidos("pendiente_aprobacion")
+    ruta = f"{PEDIDOS}/{pedido.id}"
+    compra = client.post(COMPRAS, json=_body(pedido_compra_ids=[pedido.id]), headers=compras).json()["id"]
+    client.post(f"{ruta}/rechazar", json={"accion": "devolver_a_borrador", "motivo": "corregir"}, headers=compras)
+    client.post(f"{ruta}/reabrir", headers=compras)
+
+    assert client.post(f"{ruta}/cancelar", json={}, headers=compras).json()["estado"] == "cancelado"
+    db.expire_all()
+    assert db.get(SellInCompra, compra).estado == "anulada"
+
+
+def test_an_order_never_sent_back_is_approved_as_before(client, db, compras, productos, pedidos) -> None:
+    (pedido,) = pedidos("pendiente_aprobacion")
+    compra = client.post(COMPRAS, json=_body(pedido_compra_ids=[pedido.id]), headers=compras).json()["id"]
+    ruta = f"{PEDIDOS}/{pedido.id}"
+
+    assert [s["check"] for s in client.get(ruta, headers=compras).json()["sell_ins"]] == [None]
+    assert client.post(f"{ruta}/aprobar", json={}, headers=compras).status_code == 200
+    db.expire_all()
+    assert db.get(SellInCompra, compra).estado == "pendiente"  # its own approval, by who approves tacticals
+
+
+@pytest.mark.parametrize(
+    ("cambio", "antes", "check"),
+    [({"observaciones": "otra"}, "activa", None), ({"monto": "777.00"}, "pendiente", "applies")],
+)
+def test_a_correction_that_waits_for_approval_pauses_it(
+    client, db, compras, productos, pedidos, cambio, antes, check
+) -> None:
+    (original,) = pedidos("aprobado")
+    compra = client.post(COMPRAS, json=_body(pedido_compra_ids=[original.id]), headers=compras).json()["id"]
+    db.get(SellInCompra, compra).estado = "activa"
+    db.commit()
+
+    r = client.post(
+        f"{PEDIDOS}/{original.id}/corregir", json={**cambio, "motivo_correccion": "mal cargado"}, headers=compras
+    )
+    assert r.status_code in (200, 201), r.text
+    clon = r.json()["id"]
+    db.expire_all()
+    assert db.get(SellInCompra, compra).estado == antes
+    sell_ins = client.get(f"{PEDIDOS}/{clon}", headers=compras).json()["sell_ins"]
+    assert [(s["id"], s["check"]) for s in sell_ins] == [(compra, check)]
+
+    if antes == "pendiente":
+        assert client.post(f"{PEDIDOS}/{clon}/aprobar", json={}, headers=compras).status_code == 200
+        db.expire_all()
+        assert db.get(SellInCompra, compra).estado == "activa"

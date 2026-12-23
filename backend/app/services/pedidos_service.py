@@ -49,7 +49,7 @@ from app.services import (
     numeracion_service,
 )
 from app.services.sell_in import order_sell_ins
-from app.services.sell_in.pedidos_anulados import ESTADOS_EXCLUIDOS
+from app.services.sell_in.pedidos_anulados import paused
 
 logger = get_logger("services.pedidos_service")
 
@@ -1200,8 +1200,8 @@ def transicionar(
         del pedido (design §6 nota).
       - `cancelar_aprobado`: inserta `ajuste` con `signo_ajuste=-1` en CC
         para compensar el debe previo (reverso contable).
-      - Las que dejan el pedido cancelado o rechazado: anulan su sell in en la
-        misma tx (`order_sell_ins`); el evento guarda qué se anuló y qué queda a revisar.
+      - Su sell in, en la misma tx (`order_sell_ins`): cancelar lo anula, devolver a borrador lo
+        pausa y aprobar un pedido devuelto lo actualiza y revisa. El evento guarda qué pasó con cada uno.
       - Todas: insertan evento en `compras_eventos`.
 
     Args:
@@ -1278,15 +1278,20 @@ def transicionar(
             signo_ajuste=-1,
         )
 
-    anula_sell_in = nuevo_estado in ESTADOS_EXCLUIDOS
-    if anula_sell_in:
+    revisa_sell_in = accion == "aprobar" and bool(paused(session, [pedido.id]))
+    if revisa_sell_in or nuevo_estado in ("cancelado", "rechazado"):
         order_sell_ins.lock(session, pedido.id)
     pedido.estado = nuevo_estado
     session.flush()
-    if anula_sell_in:
+    sell_in = {}
+    if nuevo_estado == "cancelado":
         sell_in = order_sell_ins.void_for_order(session, pedido, user_id, motivo)
-        if sell_in:
-            payload["sell_in"] = sell_in
+    elif nuevo_estado == "rechazado":  # vuelve para corregirse: no lo pierde
+        sell_in = order_sell_ins.pause(session, pedido, user_id, motivo)
+    elif revisa_sell_in:
+        _, sell_in = order_sell_ins.recheck(session, pedido, user_id)
+    if sell_in:
+        payload["sell_in"] = sell_in
 
     # Evento contextualizado
     tipo_evento = _tipo_evento_para_accion(accion)
@@ -3683,7 +3688,7 @@ def corregir_pedido(
     )
 
     # 11. Evento en el clon (creado_por_correccion_de)
-    _registrar_evento(
+    evento_clon = _registrar_evento(
         session,
         pedido=clon,
         tipo=TiposEvento.CREADO_POR_CORRECCION_DE,
@@ -3697,6 +3702,16 @@ def corregir_pedido(
             "imputaciones_pendientes_reaplicar": (ids_imputaciones_vigentes if cambios_financieros_reales else []),
         },
     )
+
+    # 11b. Su sell in: sin aprobar, no cuenta hasta que lo aprueben; aprobado, se actualiza y se revisa ahora. No anula
+    # nada: nadie llegó a ver el motivo.
+    if estado_clon == "aprobado":
+        _, sell_in_clon = order_sell_ins.recheck(session, clon, user_id, void=False)
+    else:
+        sell_in_clon = order_sell_ins.pause(session, clon, user_id, motivo_correccion)
+    if sell_in_clon:
+        evento_clon.payload = {**evento_clon.payload, "sell_in": sell_in_clon}
+        session.flush()
 
     # 12. Side effects CC según estado del clon
     if estado_clon == "aprobado":

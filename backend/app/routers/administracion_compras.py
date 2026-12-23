@@ -177,6 +177,7 @@ from app.services.oc_match.refresh_doc_refs import refresh_doc_refs_job
 from app.services.permisos_service import PermisosService
 from app.services.sale_document_classifier import clasificar_documento_compra
 from app.services.sell_in import order_sell_ins
+from app.services.sell_in.pedidos_anulados import paused
 from app.services.sell_in.aprobacion import es_deadlock
 from app.services.wipe_compras_service import wipe_compras as _wipe_compras
 
@@ -1215,7 +1216,11 @@ def obtener_pedido(
     detalle.imputaciones = _enriquecer_imputaciones(db, list(imputaciones))
     # Only who can cancel or reject it: its sell in is commercial data the order's readers do not get.
     if PermisosService(db).tiene_algun_permiso(user, SELL_IN_PERMISOS):
-        detalle.sell_ins = [OrderSellInOut.model_validate(s) for s in order_sell_ins.of_order(db, pedido.id)]
+        en_correccion = bool(paused(db, [pedido.id]))
+        sell_ins = (
+            order_sell_ins.preview(db, pedido, user.id) if en_correccion else order_sell_ins.to_review(db, pedido.id)
+        )
+        detalle.sell_ins = [OrderSellInOut.model_validate(s) for s in sell_ins]
     return detalle
 
 

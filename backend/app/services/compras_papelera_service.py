@@ -58,6 +58,7 @@ from app.models.pedido_compra_arribo_progreso import PedidoCompraArriboProgreso
 from app.models.pedido_compra_ingresos import PedidoCompraIngreso
 from app.models.usuario import Usuario
 from app.services.oc_match.enqueue import delete_jobs_for_pedido, lock_jobs_of_pedido
+from app.services.sell_in import order_sell_ins
 
 logger = get_logger("services.compras_papelera")
 
@@ -246,6 +247,9 @@ def puede_eliminar_pedido(
     if motivo_bloqueo:
         return False, motivo_bloqueo
 
+    if order_sell_ins.blocks_delete(session, [pedido.id]):
+        return False, "Pedido tiene sell in ya cobrado o compartido con otro pedido vigente. No se puede eliminar."
+
     # Si está cancelado, exigir ventana de retención
     if pedido.estado == "cancelado":
         dias = _leer_dias_retencion(session)
@@ -349,7 +353,7 @@ def _calcular_puede_eliminar_pedidos_batch(
       Query 1: set de pedido_ids que tienen evento tipo='aprobado'.
       Query 2: set de pedido_ids con AL MENOS una imputación (cualquier tipo).
       Query 3: lectura única de `dias_retencion` para el cutoff de cancelados.
-      Una más por la cuenta corriente y por cada tabla de `_BLOQUEOS_PEDIDO`, solo si hay pedidos en estado borrable.
+      Una más por la cuenta corriente, por cada tabla de `_BLOQUEOS_PEDIDO` y las de su sell in, solo si hay pedidos en estado borrable.
 
     Luego iteramos pedidos en memoria comparando contra los sets. Cost:
     O(N) memoria + queries constantes.
@@ -390,8 +394,10 @@ def _calcular_puede_eliminar_pedidos_batch(
     cutoff = datetime.now(UTC) - timedelta(days=dias)
 
     borrables = [p.id for p in pedidos if p.estado in _ESTADOS_PEDIDO_BORRABLES]
-    bloqueados = _pedidos_con_movimientos_cc(session, borrables) | set(
-        _motivos_bloqueo(session, _BLOQUEOS_PEDIDO, borrables)
+    bloqueados = (
+        _pedidos_con_movimientos_cc(session, borrables)
+        | set(_motivos_bloqueo(session, _BLOQUEOS_PEDIDO, borrables))
+        | order_sell_ins.blocks_delete(session, borrables)
     )
 
     resultado: dict[int, bool] = {}
@@ -618,9 +624,9 @@ def eliminar_pedido(
     """Hard-delete de un pedido con papelera auditable (opción B).
 
     Flujo:
-      1. Tomar sus jobs de OC Match y el pedido (en ese orden, como el worker) o 404.
+      1. Tomar su sell in, sus jobs de OC Match y el pedido (en ese orden, como el worker) o 404.
       2. Validar puede_eliminar_pedido → 409 con razón si no.
-      3. Validar motivo no vacío → 400.
+      3. Validar motivo no vacío → 400. Anular su sell in.
       4. Snapshot con eventos embebidos.
       5. Insertar fila en compras_papelera.
       6. Borrar eventos de compras_eventos (ya copiados en snapshot).
@@ -634,6 +640,7 @@ def eliminar_pedido(
       HTTPException 409 si reglas de negocio no permiten borrar.
       HTTPException 400 si motivo vacío.
     """
+    order_sell_ins.lock(session, pedido_id)  # una carga de sell in en curso termina antes y se ve abajo
     lock_jobs_of_pedido(session, pedido_id)
     pedido = session.get(PedidoCompra, pedido_id, with_for_update=True, populate_existing=True)
     if pedido is None:
@@ -650,6 +657,7 @@ def eliminar_pedido(
         )
 
     motivo_norm = _validar_motivo(motivo)
+    order_sell_ins.void_for_order(session, pedido, user_id, motivo_norm, action="eliminado")
 
     # Opción B: snapshot con eventos DENTRO. Calculamos ANTES de borrar eventos.
     snapshot = _snapshot_pedido(pedido, session)

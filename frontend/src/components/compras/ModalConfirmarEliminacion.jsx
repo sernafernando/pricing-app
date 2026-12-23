@@ -27,6 +27,8 @@ import styles from './ModalConfirmarEliminacion.module.css';
  *     Puede ser `${proveedor} ${numero}` o similar. Fallback genérico si no hay words ≥4 chars.
  *   - loading: boolean.
  *   - error: string | null.
+ *   - children: qué más se pierde al eliminar (opcional).
+ *   - bloqueado: no deja confirmar mientras se lee lo de `children`.
  */
 export default function ModalConfirmarEliminacion({
   open,
@@ -38,6 +40,8 @@ export default function ModalConfirmarEliminacion({
   sourceText = '',
   loading = false,
   error = null,
+  bloqueado = false,
+  children = null,
 }) {
   const [motivo, setMotivo] = useState('');
   const [challengeTipeada, setChallengeTipeada] = useState('');
@@ -78,7 +82,7 @@ export default function ModalConfirmarEliminacion({
   const motivoValido = motivo.trim().length > 0;
   const challengeValida =
     challengeWord && challengeTipeada.trim().toLowerCase() === challengeWord.toLowerCase();
-  const puedeConfirmar = motivoValido && challengeValida && !loading;
+  const puedeConfirmar = motivoValido && challengeValida && !loading && !bloqueado;
 
   const handleConfirm = (e) => {
     e?.preventDefault();
@@ -116,6 +120,8 @@ export default function ModalConfirmarEliminacion({
           . Los datos quedan en la papelera como auditoría pero <strong>no</strong> pueden
           restaurarse.
         </p>
+
+        {children}
 
         {error && <div className={styles.errorBanner}>{error}</div>}
 

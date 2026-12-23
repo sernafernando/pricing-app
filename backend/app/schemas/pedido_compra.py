@@ -230,7 +230,8 @@ class PedidoCompraResponse(PedidoCompraBase):
 
 
 class OrderSellInOut(BaseModel):
-    """A live sell in of the order: what cancelling or rejecting it voids or, with a `review_reason`, leaves to review."""
+    """A live sell in of the order: what cancelling it voids or, with a `review_reason`, leaves to review. On an order
+    being corrected, `check` is what approving it now would do with it, and `amount` what it would give."""
 
     kind: str  # bonus | generated | purchase | waiting_total
     id: int
@@ -242,6 +243,8 @@ class OrderSellInOut(BaseModel):
     tactical_id: int | None = None
     tactical_name: str | None = None
     review_reason: str | None = None  # collected | other_orders
+    check: str | None = None  # applies | partial | waiting | pending_approval | voided | review
+    check_reason: str | None = None
 
     model_config = ConfigDict(from_attributes=True)
 

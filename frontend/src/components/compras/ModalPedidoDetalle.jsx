@@ -43,6 +43,13 @@ import PhoneTable from '../kit/PhoneTable';
 import SellInsPedido from './SellInsPedido';
 import styles from './ModalPedidoDetalle.module.css';
 
+// Sin aprobar, un pedido devuelto para corregir tiene su sell in en pausa: cada uno trae qué pasa al aprobarlo.
+const SIN_APROBAR = new Set(['rechazado', 'borrador', 'pendiente_aprobacion']);
+const momentoDelSellIn = (estado) => {
+  if (estado === 'cancelado') return 'anulado';
+  return SIN_APROBAR.has(estado) ? 'aprobar' : 'vigente';
+};
+
 // Estados desde los que se puede corregir un pedido (feature D).
 const ESTADOS_CORREGIBLES = new Set(['aprobado', 'pagado_parcial', 'pagado']);
 // Metadata editable via PUT /pedidos/{id} (fecha_pago_estimada included post-aprobación).
@@ -673,7 +680,7 @@ export default function ModalPedidoDetalle({ pedidoId, onClose }) {
 
         {pedido && !loading && (
           <>
-            {['cancelado', 'rechazado'].includes(pedido.estado) && <SellInsPedido sellIns={pedido.sell_ins} anulado />}
+            <SellInsPedido sellIns={pedido.sell_ins} momento={momentoDelSellIn(pedido.estado)} />
 
             {/* ── Info block ── */}
             <div className={styles.infoGrid}>

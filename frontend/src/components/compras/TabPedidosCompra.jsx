@@ -263,6 +263,12 @@ export default function TabPedidosCompra() {
   const [motivoError, setMotivoError] = useState(null);
   // The order's sell ins, shown before confirming: `items` null while loading or when they could not be read.
   const [motivoSellIns, setMotivoSellIns] = useState({ items: null, error: false });
+  const momentoDelMotivo =
+    motivoModal?.accion === 'rechazar' && motivoAccionRechazo === 'devolver_a_borrador' ? 'devolver' : 'anular';
+  // ── Aprobar un pedido corregido que tiene sell in ──
+  const [aprobarModal, setAprobarModal] = useState(null); // pedido | null
+  const [aprobarLoading, setAprobarLoading] = useState(false);
+  const [aprobarError, setAprobarError] = useState(null);
   const sellInsPedidos = useRef(0);
 
   // ── Fetch ──
@@ -437,11 +443,26 @@ export default function TabPedidosCompra() {
   };
 
   const handleAprobar = async (pedido) => {
+    // Un pedido que se devolvió para corregir trae qué pasa con cada sell in: se lee antes de aprobar.
+    const sellIns = await cargarSellIns(pedido.id);
+    if (sellIns?.length === 0 || sellIns?.every((s) => !s.check)) {
+      await confirmarAprobar(pedido);
+    } else {
+      setAprobarModal(pedido);
+    }
+  };
+
+  const confirmarAprobar = async (pedido) => {
+    setAprobarLoading(true);
+    setAprobarError(null);
     try {
       await aprobarPedido(pedido.id, null);
+      setAprobarModal(null);
       fetchPedidos();
-    } catch {
-      /* noop */
+    } catch (err) {
+      setAprobarError(err.response?.data?.detail || 'Error al aprobar el pedido.');
+    } finally {
+      setAprobarLoading(false);
     }
   };
 
@@ -451,11 +472,26 @@ export default function TabPedidosCompra() {
     setMotivoSellIns({ items: null, error: false });
     try {
       const { data } = await api.get(`/administracion/compras/pedidos/${pedidoId}`);
-      if (turno === sellInsPedidos.current) setMotivoSellIns({ items: data.sell_ins ?? [], error: false });
+      const items = data.sell_ins ?? [];
+      if (turno === sellInsPedidos.current) setMotivoSellIns({ items, error: false });
+      return items;
     } catch {
       if (turno === sellInsPedidos.current) setMotivoSellIns({ items: null, error: true });
+      return null;
     }
   };
+
+  const renderSellIns = (pedidoId, momento) =>
+    motivoSellIns.error ? (
+      <div className={styles.errorBanner} role="alert">
+        No se pudo leer el sell in del pedido.{' '}
+        <button type="button" className={styles.btnSecondary} onClick={() => cargarSellIns(pedidoId)}>
+          Reintentar
+        </button>
+      </div>
+    ) : (
+      <SellInsPedido sellIns={motivoSellIns.items ?? []} momento={momento} />
+    );
 
   const openMotivoModal = (pedido, accion, titulo) => {
     cargarSellIns(pedido.id);
@@ -576,6 +612,7 @@ export default function TabPedidosCompra() {
   };
 
   const handleOpenEliminar = (pedido) => {
+    cargarSellIns(pedido.id);
     setEliminarModal(pedido);
     setEliminarError(null);
   };
@@ -1079,16 +1116,7 @@ export default function TabPedidosCompra() {
 
             {motivoError && <div className={styles.errorBanner}>{motivoError}</div>}
 
-            {motivoSellIns.error ? (
-              <div className={styles.errorBanner} role="alert">
-                No se pudo leer el sell in del pedido.{' '}
-                <button type="button" className={styles.btnSecondary} onClick={() => cargarSellIns(motivoModal.pedidoId)}>
-                  Reintentar
-                </button>
-              </div>
-            ) : (
-              <SellInsPedido sellIns={motivoSellIns.items ?? []} />
-            )}
+            {renderSellIns(motivoModal.pedidoId, momentoDelMotivo)}
 
             {motivoModal.accion === 'rechazar' && (
               <div className={styles.formGroup}>
@@ -1131,6 +1159,40 @@ export default function TabPedidosCompra() {
                 disabled={motivoLoading || motivoSellIns.items === null}
               >
                 {motivoLoading ? 'Procesando...' : 'Confirmar'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Aprobar un pedido corregido: qué pasa con su sell in */}
+      {aprobarModal && (
+        <div className={styles.modalOverlay}>
+          <div className={styles.modalContent} role="dialog" aria-modal="true" aria-label="Aprobar pedido corregido">
+            <div className={styles.modalHeader}>
+              <span className={styles.modalTitle}>Aprobar pedido {aprobarModal.numero}</span>
+              <button className={styles.modalCloseBtn} onClick={() => setAprobarModal(null)} aria-label="Cerrar">
+                <X size={18} />
+              </button>
+            </div>
+            {aprobarError && <div className={styles.errorBanner}>{aprobarError}</div>}
+            {renderSellIns(aprobarModal.id, 'aprobar')}
+            <div className={styles.formActions}>
+              <button
+                type="button"
+                className={styles.btnSecondary}
+                onClick={() => setAprobarModal(null)}
+                disabled={aprobarLoading}
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                className={styles.btnSuccess}
+                onClick={() => confirmarAprobar(aprobarModal)}
+                disabled={aprobarLoading || motivoSellIns.items === null}
+              >
+                {aprobarLoading ? 'Aprobando...' : 'Aprobar pedido'}
               </button>
             </div>
           </div>
@@ -1255,7 +1317,10 @@ export default function TabPedidosCompra() {
         }
         loading={eliminarLoading}
         error={eliminarError}
-      />
+        bloqueado={motivoSellIns.items === null}
+      >
+        {eliminarModal && renderSellIns(eliminarModal.id, 'anular')}
+      </ModalConfirmarEliminacion>
     </div>
   );
 }

@@ -78,7 +78,7 @@ class Anulada(AprobacionError):
 
 
 class PedidoAnulado(AprobacionError):
-    """Its Compras operation is cancelled or rejected: it takes no sell in."""
+    """Its Compras operation is cancelled, rejected or being corrected: its sell in cannot start applying."""
 
 
 class Ocupada(AprobacionError):
@@ -210,7 +210,7 @@ def aprobar_linea(db: Session, modelo: type, fila_id: int, usuario_id: int) -> O
     """Approve one standalone pending row (`POST /sell-in/bonos/{id}/aprobar`, `/sell-in/compras/{id}/aprobar`,
     `/sell-out/campanas/{id}/aprobar`, `/offsets-ganancia/{id}/aprobar`) and commit: it starts applying. None when it does not exist; `DeUnTactical`
     for a tactical's line (approved with its tactical); `Anulada` / `YaAprobada` otherwise. Self-approval is allowed
-    (L31). `PedidoAnulado` when its Compras operation is cancelled or rejected."""
+    (L31). `PedidoAnulado` when its Compras operation is cancelled, rejected or being corrected."""
     try:
         fila = db.query(modelo).filter(modelo.id == fila_id).populate_existing().with_for_update().first()
         if fila is None:
@@ -228,7 +228,7 @@ def aprobar_linea(db: Session, modelo: type, fila_id: int, usuario_id: int) -> O
             raise YaAprobada(f"{nombre} {fila_id} ya está aprobad{'o' if modelo in _MASCULINO else 'a'}")
         propia = _ids(fila)
         pedidos = pedidos_de(db, propia.get("bono_ids", ()), propia.get("compra_ids", ()))
-        mensaje = pedidos_anulados.rechazo(db, pedidos, lock=True)
+        mensaje = pedidos_anulados.rechazo_al_aprobar(db, pedidos)
         if mensaje is not None:
             raise PedidoAnulado(mensaje)
         cambiar_lineas(db, **propia, de=PENDIENTE, a=ACTIVA)

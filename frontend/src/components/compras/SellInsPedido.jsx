@@ -1,4 +1,4 @@
-import { AlertTriangle } from 'lucide-react';
+import { AlertTriangle, Info } from 'lucide-react';
 import { formatMoneda } from './_shared/formatMoneda';
 import styles from './SellInsPedido.module.css';
 
@@ -6,6 +6,16 @@ const MOTIVO_REVISION = {
   collected: 'ya cobrado',
   other_orders: 'también cubre otro pedido vigente',
 };
+
+/** What approving a corrected order does with each sell in (`check` of the API), in the order it is read. */
+const REVISION = [
+  { check: 'voided', titulo: 'Ya no aplica: se anula al aprobar' },
+  { check: 'partial', titulo: 'Aplica en parte, con los productos que quedan' },
+  { check: 'applies', titulo: 'Aplica, con el monto recalculado', tranquilo: true },
+  { check: 'waiting', titulo: 'Espera la factura: aplica cuando se vincule', tranquilo: true },
+  { check: 'pending_approval', titulo: 'Falta aprobar su carga en Tacticals' },
+  { check: 'review', titulo: 'No se toca, queda a revisar' },
+];
 
 /** What a sell in gives on this order; an invoice bonus with nothing generated yet reads as it was loaded. */
 function montoDeSellIn({ amount, value, mode, currency }) {
@@ -15,11 +25,12 @@ function montoDeSellIn({ amount, value, mode, currency }) {
   return mode === 'por_unidad' ? `${formatMoneda(value, currency)} por unidad` : formatMoneda(value, currency);
 }
 
-function Lista({ titulo, detalle, sellIns }) {
+function Lista({ titulo, detalle, sellIns, tranquilo = false }) {
+  const Icono = tranquilo ? Info : AlertTriangle;
   return (
-    <section className={styles.bloque}>
+    <section className={`${styles.bloque} ${tranquilo ? styles.tranquilo : ''}`}>
       <p className={styles.titulo}>
-        <AlertTriangle size={14} aria-hidden /> {titulo}
+        <Icono size={14} aria-hidden /> {titulo}
       </p>
       {detalle && <p className={styles.detalle}>{detalle}</p>}
       <ul className={styles.lista}>
@@ -27,7 +38,9 @@ function Lista({ titulo, detalle, sellIns }) {
           <li key={`${s.kind}-${s.id}`} className={styles.item}>
             <span>
               {s.tactical_name ? `${s.tactical_name} · ${s.description}` : s.description}
-              {s.review_reason && <em className={styles.motivo}> ({MOTIVO_REVISION[s.review_reason] ?? 'a revisar'})</em>}
+              {(s.check_reason || s.review_reason) && (
+                <em className={styles.motivo}> ({s.check_reason ?? MOTIVO_REVISION[s.review_reason] ?? 'a revisar'})</em>
+              )}
             </span>
             <strong className={styles.monto}>{montoDeSellIn(s)}</strong>
           </li>
@@ -38,29 +51,56 @@ function Lista({ titulo, detalle, sellIns }) {
 }
 
 /**
- * The sell ins of a purchase order (`sell_ins` of its detail). Before cancelling or rejecting it, which ones are voided
- * and which are left to review; with `anulado`, the order is already out and only what is left to review shows.
+ * The sell ins of a purchase order (`sell_ins` of its detail) and what happens to them, by `momento`:
+ * - `anular`: about to be cancelled or deleted, which are voided and which are left to review;
+ * - `devolver`: about to be sent back to draft, they are kept without counting;
+ * - `aprobar`: being corrected, what approving it does with each one;
+ * - `anulado`: already out, only what is left to review; `vigente`: what its last approval left to review.
  */
-export default function SellInsPedido({ sellIns = [], anulado = false }) {
-  const aRevisar = anulado ? sellIns : sellIns.filter((s) => s.review_reason);
-  const seAnulan = anulado ? [] : sellIns.filter((s) => !s.review_reason);
-  if (!sellIns.length) return null;
+export default function SellInsPedido({ sellIns = [], momento = 'anular' }) {
+  const aRevisar = sellIns.filter((s) => s.review_reason);
+  const propios = sellIns.filter((s) => !s.review_reason);
+  const listas = {
+    anular: [
+      {
+        titulo: propios.length === 1 ? 'Se va a anular 1 sell in' : `Se van a anular ${propios.length} sell in`,
+        sellIns: propios,
+      },
+      { titulo: 'No se anulan, quedan a revisar', sellIns: aRevisar },
+    ],
+    devolver: [
+      {
+        titulo: propios.length === 1 ? 'Conserva su sell in, en pausa' : `Conserva sus ${propios.length} sell in, en pausa`,
+        detalle: 'No cuentan hasta que el pedido se apruebe de nuevo. En ese momento se actualizan y se revisa si aplican.',
+        sellIns: propios,
+        tranquilo: true,
+      },
+      { titulo: 'No se tocan', sellIns: aRevisar, tranquilo: true },
+    ],
+    aprobar: [
+      ...REVISION.map(({ check, ...lista }) => ({
+        ...lista,
+        sellIns: sellIns.filter((s) => s.check === check && (check === 'review' || !s.review_reason)),
+      })),
+      { titulo: 'Ya cobrado: queda como está', sellIns: aRevisar.filter((s) => s.check !== 'review'), tranquilo: true },
+    ],
+    anulado: [
+      { titulo: 'Sell in a revisar', detalle: 'El pedido no está vigente y conserva este sell in.', sellIns },
+    ],
+    vigente: [
+      {
+        titulo: 'Sell in a revisar',
+        detalle: 'El pedido se corrigió y este sell in no se actualizó.',
+        sellIns: sellIns.filter((s) => s.check === 'review'),
+      },
+    ],
+  }[momento].filter((lista) => lista.sellIns.length > 0);
+  if (!listas.length) return null;
   return (
     <div className={styles.contenedor}>
-      {seAnulan.length > 0 && (
-        <Lista
-          titulo={seAnulan.length === 1 ? 'Se va a anular 1 sell in' : `Se van a anular ${seAnulan.length} sell in`}
-          detalle="Si el pedido se reabre, hay que cargarlos de nuevo."
-          sellIns={seAnulan}
-        />
-      )}
-      {aRevisar.length > 0 && (
-        <Lista
-          titulo={anulado ? 'Sell in a revisar' : 'No se anulan, quedan a revisar'}
-          detalle={anulado ? 'El pedido no está vigente y conserva este sell in.' : null}
-          sellIns={aRevisar}
-        />
-      )}
+      {listas.map((lista) => (
+        <Lista key={lista.titulo} {...lista} />
+      ))}
     </div>
   );
 }

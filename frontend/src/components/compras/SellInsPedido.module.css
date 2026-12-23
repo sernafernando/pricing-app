@@ -1,4 +1,4 @@
-/* The sell ins an order loses, or leaves to review, when it is cancelled or rejected */
+/* What happens to the sell ins of an order when it is cancelled, sent back, approved again or deleted */
 
 .contenedor {
   display: flex;
@@ -16,6 +16,11 @@
   font-size: var(--font-sm);
 }
 
+.tranquilo {
+  background: var(--cf-bg-hover);
+  border-color: var(--cf-border-default);
+}
+
 .titulo {
   display: flex;
   align-items: center;
@@ -27,6 +32,10 @@
 .titulo svg {
   flex-shrink: 0;
   color: var(--cf-warning);
+}
+
+.tranquilo .titulo svg {
+  color: var(--cf-text-secondary);
 }
 
 .detalle {

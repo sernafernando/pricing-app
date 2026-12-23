@@ -622,7 +622,7 @@ def aplicar_facturas_pendientes(db: Session, pedido_ids: Iterable[int]) -> int:
     """Turn the waiting invoice totals of these operations into their purchases (sell in factura pendiente): each one
     whose operation now has its invoice date and invoiced units gets the purchase `_total_de_factura` would have made
     with the invoice already there, authored by whoever saved the line, and becomes `aplicada`. One still without
-    them, or cancelled or rejected (it takes no sell in), keeps waiting (a later change to the operation queues it
+    them, or cancelled, rejected or being corrected (it takes no sell in), keeps waiting (a later change to the operation queues it
     again). An all-invoice tactical's header then spans
     its invoices (`bonos._cabeceras_por_factura`). Called by the `sell_in.bono` worker; does not commit. Returns how
     many were applied."""
@@ -652,6 +652,7 @@ def aplicar_facturas_pendientes(db: Session, pedido_ids: Iterable[int]) -> int:
         .all()
     )
     tacticals_: set[int] = set()
+    en_pausa = pedidos_anulados.paused(db, {f.pedido_id for f in filas})
     aplicadas = 0
     for fila in filas:
         pedido = (
@@ -668,7 +669,9 @@ def aplicar_facturas_pendientes(db: Session, pedido_ids: Iterable[int]) -> int:
         if pedido is None or pedido.fecha_factura is None or pedido.estado in pedidos_anulados.ESTADOS_EXCLUIDOS:
             continue
         # the gate reads the line's pick like the purchase does: a picked invoice without lines yet keeps waiting
-        if not _facturado(db, pedido.id, facturas_elegidas.de_linea(db, fila.tactical_id, fila.tactical_linea)):
+        if pedido.id in en_pausa or not _facturado(
+            db, pedido.id, facturas_elegidas.de_linea(db, fila.tactical_id, fila.tactical_linea)
+        ):
             continue
         compra = _compra_de_factura(
             db,
@@ -728,7 +731,10 @@ def repartir_totales_de_factura(db: Session, pedido_ids: Iterable[int]) -> int:
     )
     repartidas = 0
     elegidas = facturas_elegidas.de_lineas(db, [(f.tactical_id, f.tactical_linea) for f in filas])
+    cobrados = pedidos_anulados.frozen(db, {(f.tactical_id, f.pedido_compra_id) for f in filas})
     for compra_id, usuario_id, pedido_id, tactical_id, numero in filas:
+        if (tactical_id, pedido_id) in cobrados:
+            continue
         cantidades = _facturado(db, pedido_id, elegidas.get((tactical_id, numero)))
         if not cantidades:
             continue
@@ -998,7 +1004,10 @@ def aprobar(db: Session, tactical_id: int, usuario_id: int) -> Optional[Tactical
             raise TacticalYaAprobado(f"El tactical {tactical_id} ya está aprobado")
         facturas = _pedidos_de_facturas(db, tactical_id)  # its invoice bonuses and waiting totals
         propias = _lineas_de(db, tactical_id)
-        _exigir_pedidos_vivos(db, {*facturas, *aprobacion.pedidos_de(db, (), propias["compra_ids"])})
+        pedidos = {*facturas, *aprobacion.pedidos_de(db, (), propias["compra_ids"])}
+        mensaje = pedidos_anulados.rechazo_al_aprobar(db, pedidos)
+        if mensaje is not None:
+            raise TacticalError(mensaje)
         tactical.estado, tactical.aprobado_por, tactical.aprobado_at = "activo", usuario_id, func.now()
         lineas = aprobacion.cambiar_lineas(db, **propias, de=aprobacion.PENDIENTE, a=aprobacion.ACTIVA)
         _audit(db, TipoAccion.TACTICAL_APROBADO, usuario_id, {"tactical_id": tactical_id, **lineas})
