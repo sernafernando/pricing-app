@@ -1,0 +1,22 @@
+{
+    "name": "Pricing bridge invoice",
+    "summary": "Issues Pricing's invoices once each, and fixes foreign currency in BCentral's electronic invoice",
+    "description": """
+Lets the Pricing app issue an electronic invoice or its credit note by its own key, never twice, and tell what
+happened when ARCA or Odoo did not answer.
+
+Every electronic invoice (WSFE), from Pricing or made by hand in Odoo, is written down before it is sent to ARCA. If
+the answer is lost, the next one in that series first asks ARCA for that number and recovers it.
+
+Fixes, without touching BCentral's code, two defects of its foreign currency invoices: the exchange rate sent to ARCA
+(and to the QR) and the VAT amount.
+""",
+    "version": "18.0.1.0.0",
+    "category": "Hidden",
+    "license": "AGPL-3",
+    "author": "Grupo Gauss",
+    "depends": ["l10n_ar_afipws_fe"],
+    "data": ["security/ir.model.access.csv"],
+    "installable": True,
+    "application": False,
+}

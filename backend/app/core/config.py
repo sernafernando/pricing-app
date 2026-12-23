@@ -147,6 +147,10 @@ class Settings(BaseSettings):
     ODOO_CA_BUNDLE: Optional[str] = None
     ODOO_CREDENTIALS_KEYS: Optional[str] = None
     ODOO_TIMEOUT_SEGUNDOS: float = 15.0
+    # The ARCA point of sale Pricing invoices with through Odoo. 1 is the homologation one.
+    ODOO_PUNTO_VENTA: int = 1
+    # Which ARCA Odoo has to be in: `homologation` or `production`. With any other nothing is invoiced.
+    ODOO_ARCA_AMBIENTE: str = "homologation"
     # Company mail (handoffs/mail-imap-plan.md): comma-separated Fernet keys, newest first, that encrypt the stored
     # mailbox passwords (`app.core.secretos.cifrador_mail`); never in the database. Unset: no mailbox can be saved.
     MAIL_CREDENTIALS_KEYS: Optional[str] = None
@@ -166,10 +170,11 @@ class Settings(BaseSettings):
     ODOO_PROVISION_UID: Optional[int] = None
     ODOO_PROVISION_KEY: Optional[str] = None
     # The Pricing SYSTEM operator in Odoo (owner L-cumple Q1: "una clave de operador de sistema, como también va a tener
-    # ml la suya y tienda nube la propia"): its res.users id and its own API key, only for system integrations (today
-    # the birthday events). Never printed or logged. Unset: those integrations are off.
+    # ml la suya y tienda nube la propia"): its res.users id and its own API key, only for system integrations (the
+    # birthday events and the invoices). Never printed or logged. Unset: those integrations are off.
     # INVARIANT: this Odoo user organizes ONLY the birthday events. Personal calendars hide every event it organizes
-    # (`calendario.dominio_eventos`) and the birthday sync deletes its tagged events, so never use it for anything else.
+    # (`calendario.dominio_eventos`) and the birthday sync deletes its tagged events, so it never organizes any
+    # other event.
     ODOO_SISTEMA_UID: Optional[int] = None
     ODOO_SISTEMA_KEY: Optional[str] = None
 
