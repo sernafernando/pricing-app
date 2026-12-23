@@ -20,10 +20,10 @@ RANGE = {"fecha_desde": (TODAY - timedelta(days=1)).date().isoformat()}
 
 
 @pytest.fixture()
-def entry(db):
+def entry(db, active_user):
     """A checklist entry made by the real service, as RMA makes it."""
 
-    def make(serial: str, *, old: bool = False, estado: str = "pendiente", ean: str = "779", days_ago: int = 0):
+    def make(serial: str | None, *, old: bool = False, estado: str = "pendiente", ean: str = "779", days_ago: int = 0):
         n = db.query(RmaCaso).count() + 1
         caso = RmaCaso(numero_caso=f"RMA-2026-{n:04d}")
         db.add(caso)
@@ -31,7 +31,7 @@ def entry(db):
         item = RmaCasoItem(caso_id=caso.id, serial_number=serial, ean=ean, producto_desc=f"Producto {serial}")
         db.add(item)
         db.flush()
-        row = ControlDepositoService(db).crear_entrada(item, caso)
+        row = ControlDepositoService(db).crear_entrada(item, caso, user_id=active_user.id)
         row.estado, row.marcado_viejo, row.created_at = estado, old, TODAY - timedelta(days=days_ago)
         db.commit()
         return row
@@ -124,6 +124,92 @@ def test_a_serie_that_is_both_old_and_current_scans_the_current_one(entry, api, 
     assert api.scan("REPETIDA").json()["item"]["id"] == current.id  # its second scan, not the old one's first
     db.refresh(old)
     assert (old.estado, old.viejo) == ("pendiente", True)
+
+
+def _send_again(client, auth_headers, row):
+    return client.put(
+        f"/api/rma-seguimiento/{row.caso_id}/items/{row.rma_caso_item_id}",
+        json={"enviado_fisicamente_deposito": True},
+        headers=auth_headers,
+    )
+
+
+def test_an_old_one_that_rma_sends_again_is_current_from_today(
+    entry, api, client, auth_headers, rol_ventas, grant_permiso, db, active_user
+) -> None:
+    grant_permiso(rol_ventas, "rma.gestionar")
+    row = entry("REENVIADO", old=True, days_ago=60)
+    sent = row.created_at.strftime("%d/%m/%Y")
+
+    assert _send_again(client, auth_headers, row).status_code == 200
+
+    assert api.listar(**RANGE) == [("REENVIADO", False)]
+    assert api.stats()["viejos"] == 0
+    [log] = db.query(RmaCasoHistorial).filter_by(campo="control_deposito_viejo").all()
+    assert (log.valor_anterior, log.valor_nuevo, log.usuario_id) == (f"sí, enviado el {sent}", "no", active_user.id)
+
+
+def test_a_current_one_sent_again_keeps_its_date(
+    entry, api, client, auth_headers, rol_ventas, grant_permiso, db
+) -> None:
+    grant_permiso(rol_ventas, "rma.gestionar")
+    row = entry("ACTUAL", days_ago=60)
+    before = row.created_at
+
+    assert _send_again(client, auth_headers, row).status_code == 200
+
+    db.refresh(row)
+    assert row.created_at == before
+    assert db.query(RmaCasoHistorial).filter_by(campo="control_deposito_viejo").count() == 0
+
+
+def test_an_ean_of_one_current_and_old_ones_scans_the_current_one(entry, api) -> None:
+    entry("V1", old=True)
+    current = entry("ACTUAL")
+    entry("V2", old=True)
+
+    assert api.scan("779").json()["item"]["id"] == current.id
+    assert api.scan("779").json()["requires_operador"] is True  # its second scan
+
+
+def test_an_ean_of_several_current_ones_still_asks_for_the_serie(entry, api) -> None:
+    entry("V1", old=True)
+    entry("A"), entry("B")
+
+    r = api.scan("779")
+
+    assert (r.status_code, r.json()["elegir_viejo"]) == (409, False)
+    assert "Escanear por serie" in r.json()["message"]
+    assert [i["serial_number"] for i in r.json()["items"]] == ["A", "B"]
+
+
+def test_an_ean_of_old_ones_only_offers_them_and_the_chosen_one_is_scanned(entry, api, db) -> None:
+    first, second = entry("V1", old=True), entry(None, old=True)
+
+    r = api.scan("779")
+    assert (r.status_code, r.json()["elegir_viejo"]) == (409, True)
+    assert [i["id"] for i in r.json()["items"]] == [first.id, second.id]
+    assert set(r.json()["items"][0]) >= {"serial_number", "numero_caso", "producto_desc", "created_at"}
+
+    r = api.scan("779", viejo_id=second.id)
+    assert (r.status_code, r.json()["item"]["id"], r.json()["item"]["estado"]) == (200, second.id, "rma")
+    db.refresh(first)
+    assert first.viejo is True
+
+
+def test_a_single_old_one_is_scanned_by_its_ean(entry, api) -> None:
+    row = entry("V1", old=True)
+
+    assert api.scan("779").json()["item"]["id"] == row.id
+
+
+def test_only_an_old_one_of_that_code_can_be_chosen(entry, api) -> None:
+    current, scanned = entry("A"), entry("B", old=True, estado="rma")
+    other = entry("C", old=True, ean="555")
+
+    for row in (current, scanned, other):
+        r = api.scan("779", viejo_id=row.id)
+        assert (r.status_code, "Volvé a escanear" in r.json()["error"]["message"]) == (409, True)
 
 
 def test_no_baja_also_takes_it_out_of_the_old_ones(entry, api, client, auth_headers, rol_ventas, grant_permiso) -> None:

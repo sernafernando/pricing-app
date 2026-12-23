@@ -148,6 +148,9 @@ function ControlDepositoInner() {
   const [pendingScanPayload, setPendingScanPayload] = useState(null);
   const pinInputRef = useRef(null);
 
+  // ── Old ones that share a scanned EAN: `{codigo, items}` ─────
+  const [viejosParaElegir, setViejosParaElegir] = useState(null);
+
   // ── No Baja challenge modal ─────────────────────────────────
   const [showNoBajaModal, setShowNoBajaModal] = useState(false);
   const [noBajaItem, setNoBajaItem] = useState(null);
@@ -267,9 +270,8 @@ function ControlDepositoInner() {
     return trimmed;
   };
 
-  const executeScan = async (codigo, operadorId = null) => {
-    const body = { codigo };
-    if (operadorId) body.operador_id = operadorId;
+  const executeScan = async (codigo, extra = {}) => {
+    const body = { codigo, ...extra };
 
     const { data } = await api.post('/rma-control-deposito/scan', body);
     return data;
@@ -279,12 +281,15 @@ function ControlDepositoInner() {
     const raw = scanInput.trim();
     if (!raw) return;
 
-    const parsed = parseScanInput(raw);
     setScanInput('');
+    await escanearCodigo(parseScanInput(raw));
+  };
+
+  const escanearCodigo = async (parsed, extra) => {
     setScanFeedback(null);
 
     try {
-      const data = await executeScan(parsed);
+      const data = await executeScan(parsed, extra);
 
       if (data.requires_operador) {
         setPendingScanPayload(parsed);
@@ -302,11 +307,27 @@ function ControlDepositoInner() {
 
       recargar();
     } catch (err) {
+      const respuesta = err.response?.data;
+      if (respuesta?.elegir_viejo) {
+        setViejosParaElegir({ codigo: parsed, items: respuesta.items });
+        return;
+      }
       setScanFeedback({
         type: 'error',
         message: scanErrorMessage(err),
       });
     }
+    scanRef.current?.focus();
+  };
+
+  const elegirViejo = (id) => {
+    const { codigo } = viejosParaElegir;
+    setViejosParaElegir(null);
+    escanearCodigo(codigo, { viejo_id: id });
+  };
+
+  const closeElegirViejo = () => {
+    setViejosParaElegir(null);
     scanRef.current?.focus();
   };
 
@@ -342,7 +363,7 @@ function ControlDepositoInner() {
       setPendingScanPayload(null);
 
       try {
-        const data = await executeScan(pendingScanPayload, pinData.operador_id);
+        const data = await executeScan(pendingScanPayload, { operador_id: pinData.operador_id });
         setScanFeedback({
           type: 'success',
           message: data.message || 'Escaneado correctamente',
@@ -835,6 +856,39 @@ function ControlDepositoInner() {
                 disabled={pinValue.length !== 4 || pinLoading}
               >
                 {pinLoading ? 'Validando...' : 'Confirmar'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ── Choose among the old ones of an EAN ──────────────── */}
+      {viejosParaElegir && (
+        <div className={styles.sheetOverlay}>
+          <div className={styles.elegirModal} role="dialog" aria-modal="true" aria-labelledby="elegir-viejo-titulo">
+            <div className={styles.modalHeader}>
+              <h3 id="elegir-viejo-titulo">¿Cuál es?</h3>
+            </div>
+            <div className={styles.modalBody}>
+              <p className={styles.pinInstructions}>
+                Hay {viejosParaElegir.items.length} viejos con el EAN {viejosParaElegir.codigo}. Elegí el que tenés en la
+                mano.
+              </p>
+              <div className={styles.elegirLista}>
+                {viejosParaElegir.items.map((v) => (
+                  <button key={v.id} type="button" className={styles.elegirItem} onClick={() => elegirViejo(v.id)}>
+                    <strong>{v.serial_number || 'Sin serie'}</strong>
+                    <span>
+                      {v.numero_caso} · enviado el {formatDateTime(v.created_at) || '—'}
+                    </span>
+                    <span>{v.producto_desc || '—'}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className={styles.modalFooter}>
+              <button type="button" className={styles.btnCancelar} onClick={closeElegirViejo}>
+                Cancelar
               </button>
             </div>
           </div>

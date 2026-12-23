@@ -310,6 +310,42 @@ describe('ControlDeposito', () => {
       expect(screen.getByRole('checkbox', { name: 'Ver viejos' })).toBeInTheDocument();
     });
 
+    describe('an EAN of old ones only', () => {
+      const ITEMS = [
+        { id: 11, serial_number: 'SN-V1', numero_caso: 'RMA-0101', producto_desc: 'Router Viejo', created_at: '2026-04-23T12:00:00+00:00' },
+        { id: 12, serial_number: null, numero_caso: 'RMA-0102', producto_desc: 'Router Viejo', created_at: '2026-05-02T12:00:00+00:00' },
+      ];
+      const VARIOS = { response: { status: 409, data: { message: 'Hay 2 viejos con ese EAN', elegir_viejo: true, items: ITEMS } } };
+
+      it('offers them, and scans the chosen one', async () => {
+        api.post.mockRejectedValueOnce(VARIOS).mockResolvedValueOnce({
+          data: { requires_operador: false, item: ITEM, action: 'rma_scan', message: 'Item escaneado → rma' },
+        });
+        render(<ControlDeposito />);
+
+        escanear('7790000000001');
+        const ventana = await screen.findByRole('dialog', { name: '¿Cuál es?' });
+        expect(within(ventana).getByText(/SN-V1/)).toBeInTheDocument();
+        fireEvent.click(within(ventana).getByRole('button', { name: /RMA-0102/ }));
+
+        expect(await screen.findByText('Item escaneado → rma')).toBeInTheDocument();
+        expect(scans()).toEqual([{ codigo: '7790000000001' }, { codigo: '7790000000001', viejo_id: 12 }]);
+        expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+      });
+
+      it('closing it scans nothing', async () => {
+        api.post.mockRejectedValueOnce(VARIOS);
+        render(<ControlDeposito />);
+
+        escanear('7790000000001');
+        const ventana = await screen.findByRole('dialog', { name: '¿Cuál es?' });
+        fireEvent.click(within(ventana).getByRole('button', { name: 'Cancelar' }));
+
+        expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+        expect(scans()).toHaveLength(1);
+      });
+    });
+
     it('shows why a mark failed and keeps the selection', async () => {
       api.put.mockRejectedValue({ response: { data: { detail: 'Sin permiso' } } });
       render(<ControlDeposito />);

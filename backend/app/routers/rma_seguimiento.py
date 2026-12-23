@@ -1123,7 +1123,7 @@ def actualizar_item(
         caso = db.query(RmaCaso).filter(RmaCaso.id == caso_id).first()
         if caso:
             svc = ControlDepositoService(db)
-            svc.crear_entrada(item, caso)
+            svc.crear_entrada(item, caso, user_id=current_user.id)
 
     db.commit()
 

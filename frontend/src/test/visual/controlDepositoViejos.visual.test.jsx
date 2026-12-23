@@ -6,7 +6,7 @@
  */
 import { describe, expect, it, vi } from 'vitest';
 import { render } from 'vitest-browser-react';
-import { page } from 'vitest/browser';
+import { page, userEvent } from 'vitest/browser';
 import { setTheme } from './visualHelpers';
 import ControlDeposito from '../../pages/ControlDeposito';
 
@@ -22,6 +22,13 @@ const FILAS = vi.hoisted(() => {
 
 vi.mock('../../services/api', () => ({
   default: {
+    post: vi.fn(() =>
+      Promise.reject({
+        response: {
+          data: { elegir_viejo: true, items: Array.from({ length: 14 }, (_, i) => ({ ...FILAS[2 + (i % 2)], id: 100 + i, created_at: '2026-04-23T12:00:00Z' })) },
+        },
+      }),
+    ),
     get: vi.fn((url) => {
       const ver = url.includes('ver_viejos=true');
       const items = FILAS.filter((f) => ver || !f.viejo);
@@ -61,6 +68,15 @@ describe('Control Depósito, old backlog (visual)', () => {
       expect(Math.abs(etiqueta.getBoundingClientRect().top - estado.top)).toBeLessThan(6);
       expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(window.innerWidth);
       if (SHOTS_DIR) await page.screenshot({ path: `${SHOTS_DIR}/deposito-${name}-viejos.png` });
+
+      await screen.getByPlaceholder('Escanear serie o EAN...').fill('7790000000001');
+      await userEvent.keyboard('{Enter}');
+      const ventana = screen.getByRole('dialog', { name: '¿Cuál es?' });
+      await expect.element(ventana).toBeVisible();
+      // A long list scrolls inside: the window and its Cancelar stay on screen.
+      expect(ventana.element().getBoundingClientRect().bottom).toBeLessThanOrEqual(window.innerHeight);
+      await expect.element(screen.getByRole('button', { name: 'Cancelar' })).toBeInViewport();
+      if (SHOTS_DIR) await page.screenshot({ path: `${SHOTS_DIR}/deposito-${name}-elegir.png` });
     });
   }
 });
