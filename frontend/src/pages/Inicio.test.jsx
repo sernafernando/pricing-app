@@ -5,12 +5,19 @@
  * Invented data.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import api from '../services/api';
 import Inicio from './Inicio';
 
 vi.mock('../services/api', () => ({ default: { get: vi.fn() } }));
+const sse = vi.hoisted(() => ({ handlers: {} }));
+vi.mock('../hooks/useSSEChannel', () => ({
+  useSSEChannel: (channel, handler, { enabled = true, onOpen } = {}) => {
+    if (enabled) sse.handlers[channel] = handler;
+    if (enabled) sse.alAbrir = onOpen;
+  },
+}));
 const perms = vi.hoisted(() => ({ granted: [] }));
 vi.mock('../contexts/PermisosContext', () => ({
   usePermisos: () => ({ tienePermiso: (code) => perms.granted.includes(code) }),
@@ -178,6 +185,42 @@ describe('Inicio — Mis pendientes', () => {
     expect(within(mail).getByRole('link', { name: /^7 mails sin leer/ })).toHaveAttribute('href', '/mail?filtro=no_leidos');
     expect(within(mail).getByRole('link', { name: /Cliente Ejemplo.*Pedido de precios/ })).toHaveAttribute('href', '/mail?mensaje=31');
     expect(within(mail).getByRole('link', { name: /otro@example.org.*\(sin asunto\)/ })).toHaveAttribute('href', '/mail?mensaje=30');
+  });
+
+  it('the Mail count follows the live channel and a tab that comes back, and a failure keeps it', async () => {
+    perms.granted = ['mail.ver'];
+    let n = 7;
+    respuestas['/mail/mensajes'] = () => Promise.resolve({ data: { total: n, no_leidos: n, mensajes: [] } });
+    pagina();
+    const mail = await parte('Mail');
+    n = 6;
+    act(() => sse.handlers['mail:nuevo']({ channel: 'mail:nuevo', data: { hint: 'leido', ids: [31] } }));
+    expect(await within(mail).findByRole('link', { name: /^6 mails sin leer/ })).toBeInTheDocument();
+    n = 5;
+    act(() => document.dispatchEvent(new Event('visibilitychange')));
+    expect(await within(mail).findByRole('link', { name: /^5 mails sin leer/ })).toBeInTheDocument();
+    n = 4;
+    act(() => sse.alAbrir()); // the stream reopened: what came meanwhile was lost
+    expect(await within(mail).findByRole('link', { name: /^4 mails sin leer/ })).toBeInTheDocument();
+    respuestas['/mail/mensajes'] = () => Promise.reject(falla(500));
+    await act(async () => sse.handlers['mail:nuevo']({ channel: 'mail:nuevo', data: { hint: 'reload' } }));
+    await new Promise((r) => setTimeout(r, 200));
+    expect(within(mail).getByRole('link', { name: /^4 mails sin leer/ })).toBeInTheDocument();
+    respuestas['/mail/mensajes'] = () => Promise.reject(falla(403)); // the permission is gone: so is the part
+    act(() => sse.handlers['mail:nuevo']({ channel: 'mail:nuevo', data: { hint: 'reload' } }));
+    await waitFor(() => expect(screen.queryByRole('region', { name: 'Mail' })).not.toBeInTheDocument());
+  });
+
+  it('several Mail events in a row are one request', async () => {
+    perms.granted = ['mail.ver'];
+    respuestas['/mail/mensajes'] = () => Promise.resolve({ data: { total: 1, no_leidos: 1, mensajes: [] } });
+    pagina();
+    await parte('Mail');
+    api.get.mockClear();
+    act(() => [1, 2, 3].forEach((id) => sse.handlers['mail:nuevo']({ channel: 'mail:nuevo', data: { hint: 'leido', ids: [id] } })));
+    await waitFor(() => expect(api.get).toHaveBeenCalled());
+    await new Promise((r) => setTimeout(r, 200));
+    expect(api.get).toHaveBeenCalledTimes(1);
   });
 
   it('with no unread mail the Mail part says so', async () => {

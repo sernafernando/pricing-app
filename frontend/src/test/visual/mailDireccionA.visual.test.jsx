@@ -71,6 +71,8 @@ beforeEach(() => {
     if (url === '/mail/mis-buzones') return Promise.resolve({ data: BUZONES.slice(0, 2) });
     if (url === '/mail/mensajes') return Promise.resolve({ data: { total: 128, no_leidos: 3, mensajes: MENSAJES } });
     if (url.startsWith('/mail/mensajes/')) return Promise.resolve({ data: ABIERTO });
+    if (url === '/mail/carpetas')
+      return Promise.resolve({ data: [1, 2].map((buzon_id) => ({ buzon_id, nombre: 'INBOX', delimitador: '.', papelera: false, enviados: false, no_leidos: 3 - buzon_id })) });
     if (url === '/mail/vincular/clientes') return Promise.resolve({ data: [{ id: 1180, nombre: 'Distribuidora Demo SA' }, { id: 1181, nombre: 'Distribuidora Demo Norte SRL' }, { id: 1420, nombre: 'Distribuciones Demo del Litoral' }] });
     if (url === '/mail/buzones') return Promise.resolve({ data: BUZONES });
     if (url === '/usuarios') return Promise.resolve({ data: [{ id: 1, nombre: 'Ana Torres' }, { id: 2, nombre: 'Bruno Díaz' }, { id: 3, nombre: 'Carla Méndez' }] });

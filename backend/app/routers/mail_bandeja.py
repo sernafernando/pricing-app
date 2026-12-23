@@ -20,6 +20,7 @@ from app.core.database import get_db
 from app.core.secretos import SecretoIlegible, SecretosNoConfigurados
 from app.models.mail_mensaje import MailMensaje
 from app.models.usuario import Usuario
+from app.services.mail import avisos
 from app.services.mail import bandeja as servicio
 from app.services.mail.sync import UIDVALIDITY_LOCAL, UIDVALIDITY_MOVIENDO
 from app.models.proveedor import Proveedor
@@ -219,9 +220,12 @@ def leer(
     mensaje_id: int, db: Session = Depends(get_db), usuario: Usuario = Depends(get_current_user)
 ) -> MensajeCompleto:
     m = _mensaje(db, usuario, mensaje_id)
+    sin_leer = m.entrante and not m.leido
     servicio.marcar_leido(db, m)  # never waits for the mail server: mail.sync flags it \Seen there
     respuesta = _completo(db, m)
-    servicio.auditar_lectura(db, usuario, m)
+    servicio.auditar_lectura(db, usuario, m)  # commits
+    if sin_leer:
+        avisos.avisar_leido(db, m)
     return respuesta
 
 

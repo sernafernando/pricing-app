@@ -142,6 +142,7 @@ describe('MailBandeja', () => {
 
   it('replies from the reader and lists my drafts', async () => {
     api.get.mockImplementation((url) => {
+      if (url === '/mail/carpetas') return Promise.resolve({ data: [] });
       if (url === '/mail/borradores')
         return Promise.resolve({ data: [{ id: 3, buzon_id: 1, para: ['x@example.org'], cc: [], asunto: 'Borrador uno', cuerpo: '', origen: 'mcp', en_respuesta_a: null }] });
       if (url === '/mail/mis-buzones') return Promise.resolve({ data: [{ id: 1, direccion: 'ventas@example.com', nombre: 'Ventas' }] });
@@ -161,6 +162,7 @@ describe('MailBandeja', () => {
 
   it('a sent mail shows its hidden recipients (CCO) to the sender', async () => {
     api.get.mockImplementation((url) => {
+      if (url === '/mail/carpetas') return Promise.resolve({ data: [] });
       if (url === '/mail/mis-buzones') return Promise.resolve({ data: [{ id: 1, direccion: 'ventas@example.com', nombre: 'Ventas' }] });
       if (url === '/mail/mensajes/11') return Promise.resolve({ data: { ...COMPLETO, entrante: false, bcc: ['jefe@example.org'] } });
       return Promise.resolve({ data: { total: 1, mensajes: [RESUMEN] } });
@@ -304,14 +306,22 @@ describe('MailBandeja', () => {
     await waitFor(() =>
       expect(api.get.mock.calls.filter(([url]) => url === '/mail/mensajes').length).toBeGreaterThan(antes),
     );
+    // The folders too, without waiting for the live channel: the first send may create Enviados.
+    await waitFor(() => expect(api.get.mock.calls.filter(([url]) => url === '/mail/carpetas')).toHaveLength(2));
   });
 
   it('tells unread mail apart and marks it read when opened', async () => {
+    let sinLeer = 1;
     api.get.mockImplementation((url) => {
       if (url === '/mail/mis-buzones') return Promise.resolve({ data: [{ id: 1, direccion: 'ventas@example.com', nombre: 'Ventas' }] });
       if (url === '/mail/mensajes')
         return Promise.resolve({ data: { total: 2, no_leidos: 1, mensajes: [RESUMEN, { ...RESUMEN, id: 12, asunto: 'Ya leído', leido: true }] } });
-      if (url === '/mail/mensajes/11') return Promise.resolve({ data: COMPLETO });
+      if (url === '/mail/carpetas')
+        return Promise.resolve({ data: [{ buzon_id: 1, nombre: 'INBOX', delimitador: '.', papelera: false, enviados: false, no_leidos: sinLeer }] });
+      if (url === '/mail/mensajes/11') {
+        sinLeer = 0;
+        return Promise.resolve({ data: COMPLETO });
+      }
       return Promise.reject(new Error(url));
     });
     abrir();
@@ -320,7 +330,7 @@ describe('MailBandeja', () => {
     expect(fila).toHaveTextContent('No leído');
     expect(filaDe('Ya leído')).toHaveAttribute('data-leido', 'true');
     // The count sits on Recibidos, in the folder list.
-    expect(within(screen.getByRole('navigation', { name: 'Carpetas' })).getByLabelText('1 sin leer')).toBeInTheDocument();
+    expect(within(screen.getByRole('navigation', { name: 'Carpetas' })).getAllByLabelText('1 sin leer')).toHaveLength(2); // Recibidos and INBOX
     fireEvent.click(fila);
     await screen.findByRole('article');
     await waitFor(() => expect(filaDe('Consulta de stock')).toHaveAttribute('data-leido', 'true'));
@@ -354,6 +364,7 @@ describe('MailBandeja', () => {
 
   it('shows drafts in place of the list and goes back to the mail with a folder', async () => {
     api.get.mockImplementation((url) => {
+      if (url === '/mail/carpetas') return Promise.resolve({ data: [] });
       if (url === '/mail/borradores') return Promise.resolve({ data: [] });
       if (url === '/mail/mis-buzones') return Promise.resolve({ data: [] });
       return Promise.resolve({ data: { total: 1, mensajes: [RESUMEN] } });
