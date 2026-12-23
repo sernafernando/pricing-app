@@ -25,7 +25,7 @@ from app.core.database import SessionLocal
 # Importar todos los modelos para evitar problemas de dependencias circulares
 import app.models  # noqa
 from app.models.commercial_transaction import CommercialTransaction
-from app.services.ct_cabecera_gbp import cabecera_desde_gbp
+from app.services.ct_cabecera_gbp import cabecera_desde_gbp, insertar_si_falta
 
 
 async def sync_transacciones_incrementales(db: Session, batch_size: int = 1000):
@@ -99,14 +99,11 @@ async def sync_transacciones_incrementales(db: Session, batch_size: int = 1000):
         transacciones_insertadas = 0
         transacciones_errores = 0
 
-        for trans_json in transacciones_nuevas:
+        for trans_json in sorted(transacciones_nuevas, key=lambda t: t["ct_transaction"]):
             try:
-                ct_transaction = trans_json.get("ct_transaction")
-
-                # Crear nueva transacción (el mapeo compartido con ct_cabeceras_faltantes)
-                trans = cabecera_desde_gbp(trans_json)
-
-                db.add(trans)
+                # Una fila con error no descarta las anteriores; una que ya trajo otro job no es un error.
+                if not insertar_si_falta(db, cabecera_desde_gbp(trans_json)):
+                    continue
                 transacciones_insertadas += 1
 
                 # Commit cada 50 transacciones
@@ -117,8 +114,6 @@ async def sync_transacciones_incrementales(db: Session, batch_size: int = 1000):
             except Exception as e:
                 print(f"   ⚠️  Error procesando transacción {trans_json.get('ct_transaction')}: {str(e)}")
                 transacciones_errores += 1
-                db.rollback()
-                continue
 
         # Commit final
         db.commit()

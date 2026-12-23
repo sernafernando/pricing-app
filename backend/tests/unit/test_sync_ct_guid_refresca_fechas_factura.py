@@ -66,6 +66,7 @@ def calls(monkeypatch) -> list[str]:
 
 def _db(calls: list[str]) -> MagicMock:
     db = MagicMock()
+    db.execute.return_value.rowcount = 1  # the document was not there
     db.commit.side_effect = lambda: calls.append("commit")
     db.rollback.side_effect = lambda: calls.append("rollback")
     return db

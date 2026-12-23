@@ -31,6 +31,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy import and_, text
 from app.core.database import SessionLocal
 from app.models.commercial_transaction import CommercialTransaction
+from app.services.ct_cabecera_gbp import cabecera_desde_gbp, insertar_si_falta
 import logging
 from uuid import UUID
 
@@ -422,7 +423,8 @@ async def sync_commercial_transactions_guid(
         cts_synced: list[int] = []  # IDs procesados para el hook de matching (F3)
 
         # 5. Procesar transacciones
-        for record in data:
+        # Ascending, as every writer of this table: two jobs never wait for each other.
+        for record in sorted(data, key=lambda r: parse_int(r.get("ct_transaction")) or 0):
             try:
                 ct_transaction = parse_int(record.get("ct_transaction"))
                 ct_guid = parse_uuid(record.get("ct_guid"))
@@ -512,10 +514,12 @@ async def sync_commercial_transactions_guid(
                     existente.borrado_en_gbp_at = None
                     actualizados += 1
                 else:
-                    # 8. INSERT - Crear nuevo
-                    nuevo = CommercialTransaction(**datos)
-                    db.add(nuevo)
-                    nuevos += 1
+                    # 8. INSERT - the whole row: nothing fills the other columns later
+                    nuevo = cabecera_desde_gbp(record)
+                    for key, value in datos.items():
+                        setattr(nuevo, key, value)
+                    if insertar_si_falta(db, nuevo):
+                        nuevos += 1
 
                 # Track para el hook de matching (F3 modulo-compras)
                 cts_synced.append(ct_transaction)

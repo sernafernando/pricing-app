@@ -27,7 +27,7 @@ from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.core.logging import get_logger
 from app.models.commercial_transaction import CommercialTransaction
-from app.services.ct_cabecera_gbp import cabecera_desde_gbp
+from app.services.ct_cabecera_gbp import cabecera_desde_gbp, insertar_si_falta
 
 logger = get_logger(__name__)
 
@@ -138,12 +138,14 @@ def guardar(db: Session, registros: Dict[int, Dict[str, Any]]) -> List[int]:
         )
     }
     insertadas = []
-    for ct, registro in registros.items():
+    for ct, registro in sorted(registros.items()):
         if ct in ya:
             continue
-        db.add(cabecera_desde_gbp(registro))
-        insertadas.append(ct)
-    db.flush()
+        try:
+            if insertar_si_falta(db, cabecera_desde_gbp(registro)):
+                insertadas.append(ct)
+        except ValueError as error:
+            logger.warning("ct_cabeceras_faltantes: document %s not saved: %s", ct, error)
     return insertadas
 
 
