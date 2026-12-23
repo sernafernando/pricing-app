@@ -133,6 +133,16 @@ def test_apply_adds_the_missing_ones_and_leaves_ours_as_they_are(
     assert tuple(fila) == (1, "20000000001", "DEMO", True, alta, alta, True)
 
 
+def test_the_range_asked_for_is_never_exceeded(engine: Engine, monkeypatch: pytest.MonkeyPatch) -> None:
+    tenemos(engine, 1, 5000)
+    servidor = Gbp(gbp(4), gbp(5), gbp(10), gbp(11), gbp(4000))
+
+    correr(engine, servidor, monkeypatch, "--apply", "--desde-id", "5", "--hasta-id", "10")
+
+    assert servidor.pedidos == [(5, 10)]
+    assert list(clientes(engine)) == [1, 5, 10, 5000]
+
+
 def test_close_holes_share_a_read_and_a_long_one_takes_several() -> None:
     assert list(reparar.tramos([(2, 3), (6, 6), (50, 51)], maximo=10)) == [(2, 6), (50, 51)]
     assert list(reparar.tramos([(1, 25)], maximo=10)) == [(1, 10), (11, 20), (21, 25)]

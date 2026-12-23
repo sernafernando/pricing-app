@@ -140,7 +140,7 @@ def huecos(db: Session, desde: int, hasta: int | None) -> list[tuple[int, int]]:
         (a, b)
         for a, b in db.execute(
             text(
-                "SELECT anterior + 1, cust_id - 1 FROM ("
+                "SELECT anterior + 1, LEAST(cust_id - 1, :hasta) FROM ("
                 " SELECT cust_id, COALESCE(lag(cust_id) OVER (ORDER BY cust_id), :desde - 1) AS anterior"
                 " FROM tb_customer WHERE comp_id = :comp AND cust_id >= :desde"
                 ") t WHERE cust_id > anterior + 1 AND anterior + 1 <= :hasta ORDER BY 1"
