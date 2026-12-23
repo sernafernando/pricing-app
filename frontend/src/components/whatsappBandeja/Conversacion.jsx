@@ -201,7 +201,7 @@ export default function Conversacion({ chatId, ahora, fila = null, onCambio, onV
     visto.current = ultimo;
     leyendo.current = api
       .put(`/whatsapp/chats/${chatId}/read`, { message_id: ultimo }, { params: { origin: TAB_ID } })
-      .then(() => onVisto(chatId))
+      .then(() => onVisto(chatId, ultimo))
       .catch(() => {
         if (visto.current === ultimo) visto.current = previo;
       });

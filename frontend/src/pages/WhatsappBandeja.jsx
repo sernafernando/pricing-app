@@ -105,6 +105,7 @@ export default function WhatsappBandeja() {
 
   // The list, with the unread marks this tab saved while the answer was on its way (it was computed before them).
   const marcas = useRef({ n: 0, porChat: new Map() });
+  const llegados = useRef(new Map()); // chat -> the newest message a live event named
   const pedirLista = async (params) => {
     const desde = marcas.current.n;
     const { data } = await api.get('/whatsapp/chats', { params });
@@ -201,8 +202,13 @@ export default function WhatsappBandeja() {
     LIVE_CHANNEL,
     ({ data }) => {
       if (data.origin === TAB_ID) return; // this tab marked it: its row has it already
-      if (data.resync) vivo.current.resync();
-      else vivo.current.changed(data.chats.filter((c) => c.new).map((c) => c.chat_id)); // ticks do not show in the list
+      if (data.resync) {
+        vivo.current.resync();
+        return;
+      }
+      const nuevos = data.chats.filter((c) => c.new); // ticks do not show in the list
+      nuevos.forEach((c) => llegados.current.set(c.chat_id, Math.max(llegados.current.get(c.chat_id) ?? 0, ...c.message_ids)));
+      vivo.current.changed(nuevos.map((c) => c.chat_id));
     },
     { onOpen: () => vivo.current.resync() },
   );
@@ -274,7 +280,11 @@ export default function WhatsappBandeja() {
             vivo.current.changed([elegido]); // its own row, wherever it is in the list
             vivo.current.resync(); // and the others: the change may reach other chats of the same customer
           }}
-          onVisto={(chatId) => sinLeer(chatId, { unread: 0, marked_unread: false })}
+          onVisto={(chatId, hasta) => {
+            // Something newer arrived while this was being saved: the server says what is left unread.
+            if (llegados.current.get(chatId) > hasta) vivo.current.changed([chatId]);
+            else sinLeer(chatId, { unread: 0, marked_unread: false });
+          }}
           onNoLeido={(chatId) => {
             sinLeer(chatId, { marked_unread: true });
             setElegido((actual) => (actual === chatId ? null : actual)); // open, it would be seen again

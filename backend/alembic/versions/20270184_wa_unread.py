@@ -7,7 +7,9 @@ Create Date: 2026-12-23
 Owner 23/12: each user has their own unread count per chat. Two new tables; no existing data changes. The tables
 start empty: each user's count starts, at 0, the first time they open the inbox (so also for whoever gets WhatsApp
 later). The index bounds the count of a chat to what the user has not seen; without it a chat already read is gone
-through whole. Runs with `lock_timeout = '5s'` (as 20270179): it fails fast instead of queueing the ingest behind it.
+through whole. Runs with `lock_timeout = '5s'` (as 20270179): it fails fast when it
+cannot get a lock. Building the index blocks writes to `whatsapp_messages` meanwhile: 0.2 s for 295,000 messages, a
+year of them (CT109).
 """
 
 from typing import Sequence, Union

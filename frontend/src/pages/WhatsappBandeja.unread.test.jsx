@@ -287,4 +287,24 @@ describe('WhatsappBandeja unread', () => {
     await user.click(screen.getByRole('button', { name: /Lucía/ }));
     expect(screen.queryByLabelText(/sin leer/)).not.toBeInTheDocument();
   });
+
+  it('a message that arrives while the read of the previous one is being saved keeps its number', async () => {
+    const { user, conv } = await abrir();
+    await waitFor(() => expect(leidos()).toEqual([12]));
+    let leido;
+    api.put.mockImplementation(() => new Promise((r) => (leido = r)));
+    await llega(mensaje(13, 'A la vista'));
+    await within(conv).findByText('A la vista');
+    await waitFor(() => expect(leido).toBeDefined());
+    pestana(true);
+    server.chats[0].unread = 1;
+    await waitFor(() => expect(pedidos('/whatsapp/chats').filter((p) => p.chat_ids)).toHaveLength(1), { timeout: 3000 });
+    await llega(mensaje(14, 'Con la pestaña oculta'));
+    await within(conv).findByText('Con la pestaña oculta', {}, { timeout: 3000 });
+    // The list has already answered with 1 when the read of 13 ends.
+    await waitFor(() => expect(pedidos('/whatsapp/chats').filter((p) => p.chat_ids)).toHaveLength(2), { timeout: 3000 });
+    await act(async () => leido({ data: null }));
+    await user.click(screen.getByRole('button', { name: /Lucía/ }));
+    expect(await screen.findByLabelText('1 mensaje sin leer', {}, { timeout: 3000 })).toBeInTheDocument();
+  });
 });
