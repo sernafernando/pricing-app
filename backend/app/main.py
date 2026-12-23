@@ -103,6 +103,7 @@ from app.routers import (
     productos_propios,
     costo_si_override,
     cliente_contacto,
+    anura_llamadas,
     crm_oportunidades,
     crm_actividad,
     mail_buzones,
@@ -482,6 +483,7 @@ app.include_router(ml_item_status.router, prefix="/api")
 app.include_router(productos_propios.router, prefix="/api")
 app.include_router(costo_si_override.router, prefix="/api")
 app.include_router(cliente_contacto.router, prefix="/api")
+app.include_router(anura_llamadas.router, prefix="/api")
 app.include_router(crm_oportunidades.router, prefix="/api")
 app.include_router(crm_actividad.router, prefix="/api")
 app.include_router(mail_buzones.router, prefix="/api")

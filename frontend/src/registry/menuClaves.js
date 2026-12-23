@@ -17,6 +17,7 @@ const MENU_CLAVES = {
   '/clientes': ['ficha', 'cuenta', 'contactos'],
   '/whatsapp': ['chats', 'mensajes', 'bandeja', 'conversaciones'],
   '/mail': ['correo', 'email', 'bandeja', 'ferozo'],
+  '/crm/llamadas': ['teléfono', 'anura', 'grabaciones', 'internos', 'perdidas'],
   '/whatsapp/numeros': ['líneas', 'familiares', 'vincular teléfono'],
   '/calendario': ['agenda', 'eventos', 'reuniones', 'cumpleaños', 'odoo'],
   '/whatsapp/estado': ['conexión', 'qr', 'línea caída'],

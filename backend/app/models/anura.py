@@ -4,7 +4,7 @@ A call is linked to a customer at query time by its outside number (`app.service
 customer later links its past calls too. Names are never stored; recordings only as the `grabada` flag (stage 2 plays
 them)."""
 
-from sqlalchemy import BigInteger, Boolean, CheckConstraint, Column, Date, DateTime, Integer, String, Text
+from sqlalchemy import BigInteger, Boolean, CheckConstraint, Column, Date, DateTime, Integer, String, Text, false, text
 from sqlalchemy.sql import func
 
 from app.core.database import Base
@@ -67,6 +67,23 @@ class AnuraCuenta(Base):
     extension = Column(String(20), nullable=True)
     tipo = Column(String(40), nullable=True)
     actualizado_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
+class AnuraControlDiario(Base):
+    """One day's calls in Anura's own report against ours (the "Llamadas" screen warns when they differ). One row per
+    finished day, by the `anura.llamadas` sync: `listo` once it is settled, after at most `CONTROL_INTENTOS` failed
+    tries (`intentos`, the last one at `controlado_at`). `anura` is NULL when its report could not be read. `internas`
+    is the part of Anura's total it reports as internal, to explain a difference."""
+
+    __tablename__ = "anura_control_diario"
+
+    dia = Column(Date, primary_key=True)
+    anura = Column(Integer, nullable=True)
+    internas = Column(Integer, nullable=True)
+    nuestras = Column(Integer, nullable=False)
+    intentos = Column(Integer, nullable=False, server_default=text("0"))
+    listo = Column(Boolean, nullable=False, server_default=false())
+    controlado_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
 
 
 class AnuraCredencial(Base):
