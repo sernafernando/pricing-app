@@ -6,11 +6,11 @@ export default function TemplateFields({ mail }) {
   if (mail.fields.length === 0) return null;
   return (
     <div className={styles.fields} role="group" aria-label="Campos de la plantilla">
-      {mail.fields.map(({ name, value }) => (
+      {mail.fields.map(({ name, value, auto }) => (
         <label key={name} className={styles.field} title={isKnownField(name) ? KNOWN_FIELDS[name] : undefined}>
           <span className={styles.fieldName}>
             <span className={styles.fieldText}>{fieldLabel(name)}</span>
-            {isKnownField(name) && <span className={styles.auto}>auto</span>}
+            {auto && isKnownField(name) && <span className={styles.auto}>auto</span>}
           </span>
           <input
             type="text"

@@ -10,7 +10,8 @@ const sameValues = (a, b) => JSON.stringify(a) === JSON.stringify(b);
  *
  * `base` is the text with its fields still in it: `{subject, doc}`, and `subject` is null while the template does not
  * touch the subject (a reply, or a template without one). What is written by hand becomes the base, so the fields
- * already filled in turn into plain text and the ones left can still be filled.
+ * already filled in turn into plain text and the ones left can still be filled. `auto`: the known fields fill in by
+ * themselves; not in a reopened draft, where the braces may be text the user meant.
  *
  * @param {object} props
  * @param {string} props.subject
@@ -23,7 +24,7 @@ const sameValues = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 export default function useMailTemplate({ subject, setSubject, body, isReply, isDraft, initialKnown }) {
   const [base, setBase] = useState(() =>
     isDraft && extractPlaceholders(`${isReply ? '' : subject} ${body}`).length > 0
-      ? { subject: isReply ? null : subject, doc: toDocument(body) }
+      ? { subject: isReply ? null : subject, doc: toDocument(body), auto: false }
       : null,
   );
   const [typed, setTyped] = useState({});
@@ -36,7 +37,7 @@ export default function useMailTemplate({ subject, setSubject, body, isReply, is
 
   const fill = (nextBase, nextTyped, nextKnown) => {
     const values = Object.fromEntries(
-      namesIn(nextBase).map((name) => [name, own(nextTyped, name) ?? own(nextKnown, name) ?? '']),
+      namesIn(nextBase).map((name) => [name, own(nextTyped, name) ?? (nextBase.auto ? own(nextKnown, name) : undefined) ?? '']),
     );
     if (nextBase.subject !== null) setSubject(interpolateText(nextBase.subject, values));
     setReplacement({ doc: fillDocument(nextBase.doc, values) });
@@ -49,13 +50,14 @@ export default function useMailTemplate({ subject, setSubject, body, isReply, is
     pending,
     fields: namesIn(base).map((name) => ({
       name,
+      auto: base.auto,
       // Still in the text (typed by hand, say): it has no value yet, whatever is known.
       value: own(typed, name) ?? (pending.includes(name) ? '' : own(known, name) ?? ''),
     })),
     wouldReplace: (template) =>
       Boolean((byHand.body && body.trim()) || (usesSubject(template) && byHand.subject && subject.trim())),
     apply: (template) => {
-      const next = { subject: usesSubject(template) ? template.subject : base?.subject ?? null, doc: toDocument(template.body) };
+      const next = { subject: usesSubject(template) ? template.subject : base?.subject ?? null, doc: toDocument(template.body), auto: true };
       setBase(next);
       setTyped({});
       setByHand({ subject: usesSubject(template) ? false : byHand.subject, body: false });

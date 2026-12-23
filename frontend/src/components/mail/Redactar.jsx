@@ -161,9 +161,10 @@ export default function Redactar({ buzones, inicial, onCerrar, onEnviado, puedeE
     return api.post('/mail/enviar-con-adjuntos', formulario);
   };
 
-  const enviar = () => {
-    if (template.pending.length > 0) {
-      setMensaje({ tipo: 'error', texto: `Completá o borrá estos campos: ${asFields(template.pending)}` });
+  const enviar = ({ withPending = false } = {}) => {
+    if (template.pending.length > 0 && !withPending) {
+      const texto = `Completá o borrá estos campos: ${asFields(template.pending)}`;
+      setMensaje({ tipo: 'error', texto, sendAnyway: true }); // the braces may be meant: the user decides
       return;
     }
     conDestinatarios(async () => {
@@ -312,6 +313,11 @@ export default function Redactar({ buzones, inicial, onCerrar, onEnviado, puedeE
           {mensaje?.tipo === 'error' && (
             <div role="alert" className={styles.error}>
               {mensaje.texto}
+              {mensaje.sendAnyway && (
+                <button type="button" className={styles.botonFantasma} disabled={ocupado} onClick={() => enviar({ withPending: true })}>
+                  Enviar igual
+                </button>
+              )}
             </div>
           )}
           {chats.length > 0 && (
@@ -337,7 +343,7 @@ export default function Redactar({ buzones, inicial, onCerrar, onEnviado, puedeE
       )}
       <div className={styles.redactarPie}>
         {puedeEnviar && (
-          <button type="button" className={styles.botonPrimario} disabled={ocupado} onClick={enviar}>
+          <button type="button" className={styles.botonPrimario} disabled={ocupado} onClick={() => enviar()}>
             <Send size={14} /> Enviar
           </button>
         )}

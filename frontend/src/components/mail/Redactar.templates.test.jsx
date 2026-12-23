@@ -27,7 +27,7 @@ const field = (name) => screen.getByLabelText(name, { selector: 'input' });
 const fill = (name, value) => fireEvent.change(field(name), { target: { value } });
 const pick = (id) => fireEvent.change(screen.getByLabelText('Plantilla'), { target: { value: String(id) } });
 const write = (text) => act(() => message().editor.chain().focus('end').insertContent(text).run());
-const send = () => fireEvent.click(screen.getByRole('button', { name: /Enviar/ }));
+const send = () => fireEvent.click(screen.getByRole('button', { name: 'Enviar' }));
 
 const compose = async (initial = {}) => {
   render(<Redactar buzones={BUZONES} inicial={{ buzon_id: 1, ...initial }} onCerrar={vi.fn()} onEnviado={vi.fn()} />);
@@ -172,6 +172,20 @@ describe('Redactar templates', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('{nombre}');
     fill('nombre', 'Laura');
     expect(lines()).toEqual(['Hola Laura']);
+  });
+
+  it('a draft that says {codigo} on purpose can still be sent, and nothing in it is filled in by itself', async () => {
+    api.put.mockResolvedValue({ data: {} });
+    await compose({ borrador_id: 5, para: ['laura@example.org'], cuerpo: 'Usá {codigo} y {fecha}, escribí a {mail}' });
+    fireEvent.click(screen.getByRole('button', { name: 'Quitar laura@example.org' }));
+    fireEvent.change(screen.getByRole('combobox', { name: 'Para' }), { target: { value: 'otra@example.org,' } });
+    expect(lines()).toEqual(['Usá {codigo} y {fecha}, escribí a {mail}']);
+    send();
+    expect(await screen.findByRole('alert')).toHaveTextContent('{codigo}, {fecha}, {mail}');
+    expect(api.post).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Enviar igual' }));
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/mail/enviar', { borrador_id: 5 }));
+    expect(api.put.mock.calls[0][1].cuerpo).toBe('Usá {codigo} y {fecha}, escribí a {mail}');
   });
 
   it('braces in a mail without a template are plain text', async () => {
