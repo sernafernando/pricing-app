@@ -60,7 +60,7 @@ const RESPUESTAS = [
   [/^\/clientes\/campos-disponibles$/, { campos: [{ key: 'cust_name', label: 'Nombre' }] }],
   [/^\/markups-tienda\/config\//, { valor: 8 }],
   [/^\/markups-tienda\/brands/, varios(MARCA, 'brand_id')],
-  [/^\/markups-tienda\/stats$/, { total_marcas: 42, marcas_con_markup: 30, marcas_sin_markup: 12, markup_promedio: 21.4 }],
+  [/^\/markups-tienda\/stats$/, { total_marcas: 42, total_con_markup: 30, total_sin_markup: 12, markup_promedio: 21.4 }],
   [/^\/markups-tienda\/productos$/, varios(PRODUCTO, 'item_id')],
 ];
 
@@ -255,6 +255,9 @@ describe.each([
 
     // A comma is a decimal, and letters never get in.
     await abrir();
+    await dialogo.getByRole('textbox').fill('12,75');
+    await dialogo.getByRole('textbox').fill('12,75x');
+    await expect.element(dialogo.getByRole('textbox')).not.toHaveValue('12,75x');
     await dialogo.getByRole('textbox').fill('12,75');
     await dialogo.getByRole('button', { name: 'Guardar' }).click();
     await expect.poll(() => api.post.mock.calls.length).toBe(1);
