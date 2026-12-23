@@ -385,11 +385,9 @@ class TestBcc:
     def test_the_audit_log_says_how_many_never_who(
         self, client, db, auth_headers, escribir, buzon, servidor, rol_ventas, grant_permiso
     ):
-        """Review of #2838: `productos.ver_auditoria` reads every audit row, whoever the mailbox belongs to."""
+        """Review of #2838: not even who has the mailbox reads the hidden recipients in the audit log."""
         r = client.post(ENVIAR, json={**CUERPO, "buzon_id": buzon.id, "bcc": self.BCC}, headers=auth_headers)
         assert r.status_code == 200, r.text
-        db.query(MailBuzonAsignacion).delete()  # the reader has no mailbox
-        db.commit()
         grant_permiso(rol_ventas, "productos.ver_auditoria")
         r = client.get("/api/auditoria", headers=auth_headers)
         assert r.status_code == 200, r.text

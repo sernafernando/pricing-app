@@ -10,18 +10,28 @@ from typing import Optional
 
 from email_reply_parser import EmailReplyParser
 from imap_tools import AND, MailBox
-from sqlalchemy import and_, func, or_
+from sqlalchemy import String, and_, cast, exists, func, or_
 from sqlalchemy.orm import Session, defer
 
 from app.core.secretos import cifrador_mail
-from app.models.auditoria import ENTIDAD_MAIL_MENSAJE, Auditoria, TipoAccion
+from app.models.auditoria import (
+    ENTIDAD_MAIL_BUZON,
+    ENTIDAD_MAIL_MENSAJE,
+    ENTIDAD_POR_TIPO,
+    Auditoria,
+    TipoAccion,
+)
 from app.models.mail_buzon import MailBuzon, MailBuzonAsignacion
 from app.models.mail_mensaje import MailAdjunto, MailMensaje, MailSyncEstado
 from app.models.usuario import Usuario
 from app.models.usuario_rol_adicional import UsuarioRolAdicional
+from app.services.permisos_service import verificar_permiso
 
 TIMEOUT_SEGUNDOS = 30
 LARGO_EXTRACTO = 200
+# The audit actions about a mailbox or a mail, and those that are only the mailbox's setup (Configuración → Mail).
+TIPOS_MAIL = frozenset(t for t, e in ENTIDAD_POR_TIPO.items() if e in (ENTIDAD_MAIL_BUZON, ENTIDAD_MAIL_MENSAJE))
+TIPOS_CONFIGURACION = (TipoAccion.MAIL_BUZON_CREADO, TipoAccion.MAIL_BUZON_EDITADO, TipoAccion.MAIL_BUZON_ASIGNADO)
 
 
 class AdjuntoNoDisponible(LookupError):
@@ -43,6 +53,30 @@ def buzon_ids(db: Session, usuario: Usuario) -> list[int]:
             .filter(condicion, MailBuzon.activo.is_(True))
         }
     )
+
+
+def auditoria_visible(db: Session, usuario: Usuario):
+    """SQL condition on a query over `Auditoria`: a mail row (To, CC, subject, who read what) only shows to who reads
+    its mailbox in Mail (`mail.ver` and `buzon_ids`). `mail.administrar` adds the setup rows of every mailbox, as in
+    Configuración → Mail, never the mail. A row whose mailbox is not known (a link or close of a deleted mail) shows to
+    nobody. Every other action passes."""
+    visibles = [Auditoria.tipo_accion.notin_(TIPOS_MAIL)]
+    if verificar_permiso(db, usuario, "mail.administrar"):
+        visibles.append(Auditoria.tipo_accion.in_(TIPOS_CONFIGURACION))
+    ids = buzon_ids(db, usuario) if verificar_permiso(db, usuario, "mail.ver") else []
+    if ids:
+        # Compared as text: Postgres may read the JSON of other actions before it applies the action filter.
+        leido_en = cast(Auditoria.valores_nuevos["buzon_id"].as_string(), String)
+        visibles += [
+            and_(Auditoria.entidad_tipo == ENTIDAD_MAIL_BUZON, Auditoria.entidad_id.in_(ids)),
+            and_(
+                Auditoria.entidad_tipo == ENTIDAD_MAIL_MENSAJE,
+                exists().where(MailMensaje.id == Auditoria.entidad_id, MailMensaje.buzon_id.in_(ids)),
+            ),
+            # a read row names its mailbox: it outlives the mail
+            and_(Auditoria.tipo_accion == TipoAccion.MAIL_LEIDO, leido_en.in_([str(i) for i in ids])),
+        ]
+    return or_(*visibles)
 
 
 def usuarios_del_buzon(db: Session, buzon_id: int) -> set[int]:
