@@ -152,6 +152,9 @@ class AccountMove(models.Model):
         with self._pricing_series():
             # Settling looks at the series this invoice has now: what it was sent as has to be the same one.
             for request in self._pricing_unresolved([environment]):
+                if request["state"] == arca.SOLVED:
+                    detail = request["message"]
+                    raise UserError(_("A person closed this invoice, it is never sent again. Their note: %s", detail))
                 self._pricing_check_unchanged(request)
             next_number = self._pricing_settle()
             if self.afip_auth_code:
@@ -220,9 +223,9 @@ class AccountMove(models.Model):
         if arca.changed(request, self._pricing_content()):
             raise UserError(
                 _(
-                    "This invoice was sent to ARCA as type %s, number %s, for %.2f, and it may have been issued. In Odoo "
-                    "it was changed since: customer, type, journal, currency or amount. Nothing more is sent until it is "
-                    "put back as it was and posted again. If that is not possible, it needs a person.",
+                    "This invoice was sent to ARCA as type %s, number %s, for %.2f, and it may have been issued. In "
+                    "Odoo it was changed since: customer, type, journal, currency or amount. Nothing more is sent until "
+                    "it is put back as it was and posted again. If that is not possible, it needs a person.",
                     request["doc_type"],
                     request["number"],
                     request["total"],
@@ -230,13 +233,14 @@ class AccountMove(models.Model):
             )
 
     def _pricing_unresolved(self, environments):
-        """This invoice's requests that ARCA may have approved, whatever their series, newest first."""
+        """This invoice's requests that ARCA may have approved, whatever their series, newest first. Those a person
+        solved too: only that person knows whether it was issued."""
         self.ensure_one()
-        states = [*arca.PENDING, arca.ISSUED]
+        states = [*arca.PENDING, arca.ISSUED, arca.SOLVED]
         domain = [("move_id", "=", self.id), ("environment", "in", environments), ("state", "in", states)]
         with self._pricing_cursor() as cr:
             requests = self.env(cr=cr)["pricing.afip.request"].sudo().search(domain, order="id desc")
-            return requests.read(["number", *FROZEN_FIELDS])
+            return requests.read(["number", "state", "message", *FROZEN_FIELDS])
 
     @api.ondelete(at_uninstall=False)
     def _pricing_unlink_unresolved(self):
@@ -265,8 +269,8 @@ class AccountMove(models.Model):
             if origin and not sent:
                 raise UserError(
                     _(
-                        "The invoice %s has no ARCA approval written down here (it is older than this module, or a person "
-                        "solved it): its credit note is made in ARCA's own page.",
+                        "The invoice %s has no ARCA approval written down here (it is older than this module, or a "
+                        "person solved it): its credit note is made in ARCA's own page.",
                         origin.document_number,
                     )
                 )

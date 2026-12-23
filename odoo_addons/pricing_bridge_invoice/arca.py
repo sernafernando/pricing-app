@@ -22,8 +22,8 @@ NOT_ISSUED = "not_issued"  # its number belongs to another voucher
 SOLVED = "solved"  # a person found out what happened and dealt with it
 PENDING = (OPEN, ABSENT)
 
-# The requests of a series (journal, document type, environment) to settle before sending: the unanswered ones, and the approved ones
-# whose CAE did not reach the invoice, because Odoo's own transaction was lost after ARCA's answer.
+# The requests of a series (journal, document type, environment) to settle before sending: the unanswered ones, and
+# the approved ones whose CAE did not reach the invoice, because Odoo's own transaction was lost after ARCA's answer.
 UNSETTLED = """
     SELECT request.id
       FROM pricing_afip_request request
@@ -191,7 +191,7 @@ def changed(sent: dict[str, Any], now: dict[str, Any]) -> list[str]:
 def outcome(saved_cae: str | None, busy: bool, last_state: str | None) -> str:
     """What is known of an invoice that had no CAE when the call began. `saved_cae` and `last_state` are read now;
     `busy`: another call is sending it."""
-    if busy or saved_cae or last_state in (OPEN, ABSENT, ISSUED):
+    if busy or saved_cae or last_state in (OPEN, ABSENT, ISSUED, SOLVED):
         return "incierta"
     return "rechazada" if last_state == REJECTED else "borrador"
 

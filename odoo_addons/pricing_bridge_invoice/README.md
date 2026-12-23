@@ -55,6 +55,9 @@ requests.solve("what was done, and who did it")
 env.cr.commit()
 ```
 
+That invoice is closed for good, whatever was found: its draft is never sent nor deleted, and Pricing keeps seeing its key
+as `incierta`, with the note. If the sale turned out not to be invoiced, it is invoiced again with another key.
+
 ## Credit notes
 
 - Always with the letter, the customer's document and VAT condition, and the number ARCA approved in the invoice. If the

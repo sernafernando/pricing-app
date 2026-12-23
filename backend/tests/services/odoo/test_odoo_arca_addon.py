@@ -211,7 +211,7 @@ def test_an_approved_number_is_never_given_up_for_lost(servicio, emitidos) -> No
     [
         (None, False, None, "borrador"),
         (None, False, arca.ABSENT, "incierta"),  # its number was free, but it may still arrive
-        (None, False, arca.SOLVED, "borrador"),
+        (None, False, arca.SOLVED, "incierta"),
         (None, False, arca.REJECTED, "rechazada"),
         (None, False, arca.OPEN, "incierta"),
         (None, False, arca.ISSUED, "incierta"),
@@ -640,7 +640,7 @@ def enviada(factura_odoo, monkeypatch: pytest.MonkeyPatch):
     """The invoice A 121.00 that was sent and whose answer was lost, and what is done about it from now on."""
     factura = factura_odoo("ARS", 1.0)
     factura.hechos = []
-    pedido = {**ENVIADA, "id": 1, "number": 5, "state": arca.OPEN}
+    pedido = factura.pedido = {**ENVIADA, "id": 1, "number": 5, "state": arca.OPEN, "message": ""}
 
     class Pedidos:
         sudo = search = lambda self, *a, **k: self
@@ -700,3 +700,12 @@ def test_the_cae_of_what_was_sent_is_not_given_to_a_changed_invoice(enviada, cam
     with pytest.raises(Exception, match="number 5"):
         enviada._pricing_recover(comprobante, {**ENVIADA, "number": 5})
     assert enviada.hechos == []
+
+
+def test_an_invoice_closed_by_a_person_is_never_sent_again(enviada) -> None:
+    """Not even unchanged: that person may have entered by hand the one ARCA had issued."""
+    enviada.pedido.update(state=arca.SOLVED, message="demo: entered by hand")
+    with pytest.raises(Exception, match="entered by hand"):
+        enviada._pricing_issue()
+    assert enviada.hechos == []
+    assert arca.outcome(None, False, arca.SOLVED) == "incierta"

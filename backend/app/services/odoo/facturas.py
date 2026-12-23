@@ -350,6 +350,9 @@ def emitir(factura: Factura) -> Comprobante:
         _incierta(exc)
     except OdooValidacion as exc:  # such as a CUIT that does not exist
         raise FacturaNoEmitida(exc.mensaje_odoo) from exc
+    if estado["estado"] == "incierta":
+        # Whatever its draft says now, it may have been issued: only the addon can tell.
+        return _enviar(odoo, factura.clave)
     diferencia = abs(Decimal(str(estado["total"])) - factura.total)
     # A cent per line: Odoo rounds each line.
     if diferencia > Decimal("0.01") * len(factura.renglones):

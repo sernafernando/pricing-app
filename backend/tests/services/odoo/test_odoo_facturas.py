@@ -230,6 +230,18 @@ def test_when_arca_does_not_answer_it_is_uncertain_until_it_is_recovered(odoo) -
     assert odoo.emitidas == 1
 
 
+def test_a_draft_changed_after_its_answer_was_lost_is_uncertain_never_not_issued(odoo) -> None:
+    """Somebody changed the amount in Odoo: the addon refuses to go on, but ARCA may have approved it."""
+    odoo.arca = "calla"
+    with pytest.raises(FacturaIncierta):
+        facturas.emitir(FACTURA)
+    odoo.movimientos["PED-1"]["invoice_line_ids"][0][2]["price_unit"] = 500.0
+    cambiada = OdooValidacion(f"{M}.pricing_emitir", "it was changed since")
+    odoo.antes = {f"{M}.pricing_emitir": cambiada}
+    with pytest.raises(FacturaIncierta, match="changed since"):
+        facturas.emitir(FACTURA)
+
+
 def test_a_server_failure_while_issuing_is_not_taken_for_a_refusal(odoo) -> None:
     odoo.antes = {f"{M}.pricing_emitir": OdooError(f"{M}.pricing_emitir", "Odoo Server Error")}
     odoo.despues = {}
