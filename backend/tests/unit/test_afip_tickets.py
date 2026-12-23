@@ -11,10 +11,12 @@ from datetime import UTC, datetime, timedelta
 
 import httpx
 import pytest
-from cryptography.fernet import Fernet
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import rsa
 from sqlalchemy.exc import OperationalError
 
 from app.core.config import settings
+from app.core.secretos import SecretosNoConfigurados, cifrador_afip
 from app.models.afip_ticket import AfipAccessTicket
 from app.models.tb_customer import TBCustomer
 from app.models.tb_fiscal_class import TBFiscalClass
@@ -57,7 +59,6 @@ def wsaa(monkeypatch, cert_and_key, db) -> Wsaa:
     monkeypatch.setattr(settings, "AFIP_ENVIRONMENT", "prod")
     monkeypatch.setattr(settings, "AFIP_CERT", cert)
     monkeypatch.setattr(settings, "AFIP_KEY", key)
-    monkeypatch.setattr(settings, "AFIP_CREDENTIALS_KEYS", Fernet.generate_key().decode())
     monkeypatch.setattr(afip_service, "_http_client", lambda: httpx.AsyncClient(transport=httpx.MockTransport(fake)))
 
     @contextmanager
@@ -80,6 +81,13 @@ def _new_process() -> None:
     """Another process starts with nothing in memory."""
     afip_service._ta_cache.clear()
     afip_service._ta_locks.clear()
+
+
+def _another_private_key() -> str:
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    return key.private_bytes(
+        serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()
+    ).decode()
 
 
 def _ask() -> dict[str, str]:
@@ -131,7 +139,7 @@ def test_a_ticket_of_another_setup_is_not_used(wsaa, monkeypatch, change) -> Non
     _ask()
     _new_process()
     if change == "key":
-        monkeypatch.setattr(settings, "AFIP_CREDENTIALS_KEYS", Fernet.generate_key().decode())
+        monkeypatch.setattr(settings, "AFIP_KEY", _another_private_key())
     elif change == "environment":
         monkeypatch.setattr(settings, "AFIP_ENVIRONMENT", "dev")
     else:
@@ -142,11 +150,22 @@ def test_a_ticket_of_another_setup_is_not_used(wsaa, monkeypatch, change) -> Non
         _ask()
 
 
-def test_without_the_key_nothing_is_stored_and_a_refusal_is_try_later(wsaa, db, monkeypatch) -> None:
-    monkeypatch.setattr(settings, "AFIP_CREDENTIALS_KEYS", None)
-    assert _ask() == TICKET
-    assert db.query(AfipAccessTicket).count() == 0
+def test_the_private_key_opens_the_ticket_however_it_was_loaded(wsaa, monkeypatch) -> None:
+    _ask()
     _new_process()
+    monkeypatch.setattr(settings, "AFIP_KEY", settings.AFIP_KEY.replace("\n", "\\n"))  # one line, as in an env file
+
+    assert _ask() == TICKET
+    assert wsaa.logins == 1
+
+
+def test_a_key_is_never_derived_from_nothing() -> None:
+    with pytest.raises(SecretosNoConfigurados):
+        cifrador_afip("")
+
+
+def test_a_refusal_with_no_shared_ticket_is_try_later(wsaa) -> None:
+    wsaa.granted = True  # its owner died before storing it
 
     with pytest.raises(AfipTicketEnUso) as error:
         _ask()
@@ -166,8 +185,7 @@ def test_a_database_failure_does_not_stop_the_login(wsaa, monkeypatch, caplog) -
     assert "dato privado" not in caplog.text
 
 
-def test_try_later_leaves_the_customer_of_the_live_corrector_untouched(wsaa, db, monkeypatch) -> None:
-    monkeypatch.setattr(settings, "AFIP_CREDENTIALS_KEYS", None)
+def test_try_later_leaves_the_customer_of_the_live_corrector_untouched(wsaa, db) -> None:
     db.add(TBFiscalClass(fc_id=3, fc_desc="Responsable Monotributo"))
     db.add(TBCustomer(comp_id=1, cust_id=1, cust_name="Cliente 1", cust_taxnumber="20999999999", tnt_id=1, fc_id=3))
     db.flush()

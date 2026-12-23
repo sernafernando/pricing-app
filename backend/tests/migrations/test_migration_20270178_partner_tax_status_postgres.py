@@ -9,12 +9,10 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
-from cryptography.fernet import Fernet
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.core.config import settings
 from app.models.partner_tax_status import PartnerTaxReview, PartnerTaxStatus
 from app.services import afip_tickets
 from app.services.partner_tax import registry, review
@@ -122,7 +120,6 @@ def test_the_upserts_work_on_postgres() -> None:
 
 @pytest.mark.postgres
 def test_the_shared_ticket_is_replaced_by_the_newest(monkeypatch) -> None:
-    monkeypatch.setattr(settings, "AFIP_CREDENTIALS_KEYS", Fernet.generate_key().decode())
     later = datetime.now(UTC) + timedelta(hours=12)
     with throwaway_schema(_build) as eng:
 
@@ -133,10 +130,10 @@ def test_the_shared_ticket_is_replaced_by_the_newest(monkeypatch) -> None:
                 db.commit()
 
         monkeypatch.setattr(afip_tickets, "get_background_db", session)
-        afip_tickets._write("prod", "ws", "cert", ("T1", "S1", later))
-        afip_tickets._write("prod", "ws", "cert", ("T2", "S2", later))
+        afip_tickets._write("prod", "ws", "cert", "key", ("T1", "S1", later))
+        afip_tickets._write("prod", "ws", "cert", "key", ("T2", "S2", later))
 
-        assert afip_tickets._read("prod", "ws", "cert") == ("T2", "S2", later)
+        assert afip_tickets._read("prod", "ws", "cert", "key") == ("T2", "S2", later)
 
 
 @pytest.mark.postgres

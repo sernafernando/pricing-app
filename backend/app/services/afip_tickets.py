@@ -1,7 +1,8 @@
-"""The shared copy of ARCA's access tickets (`afip_access_tickets`), encrypted with `AFIP_CREDENTIALS_KEYS`.
+"""The shared copy of ARCA's access tickets (`afip_access_tickets`), encrypted with a key derived from the AFIP
+private key (`app.core.secretos.cifrador_afip`).
 
 `AfipService` keeps its in-memory ticket and comes here on a miss, before asking WSAA for a new one. Best effort: with
-no key, or with the database down, each process works alone as before. Nothing here logs a ticket, and an error is
+the database down each process works alone. Nothing here logs a ticket, and an error is
 logged by its class only.
 """
 
@@ -17,7 +18,6 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.exc import SQLAlchemyError
 from starlette.concurrency import run_in_threadpool
 
-from app.core.config import settings
 from app.core.database import get_background_db
 from app.core.logging import get_logger
 from app.core.secretos import SecretoIlegible, SecretosNoConfigurados, cifrador_afip
@@ -34,8 +34,8 @@ def _cert_id(cert_pem: str) -> str:
     return hashlib.sha256(cert_pem.encode()).hexdigest()
 
 
-def _read(environment: str, wsid: str, cert_pem: str) -> Optional[Ticket]:
-    cipher = cifrador_afip()
+def _read(environment: str, wsid: str, cert_pem: str, key_pem: str) -> Optional[Ticket]:
+    cipher = cifrador_afip(key_pem)
     with get_background_db() as db:
         row = db.get(AfipAccessTicket, (environment, wsid, _cert_id(cert_pem)), populate_existing=True)
         if row is None:
@@ -49,10 +49,10 @@ def _read(environment: str, wsid: str, cert_pem: str) -> Optional[Ticket]:
     return ticket["token"], ticket["sign"], expires_at
 
 
-def _write(environment: str, wsid: str, cert_pem: str, ticket: Ticket) -> None:
+def _write(environment: str, wsid: str, cert_pem: str, key_pem: str, ticket: Ticket) -> None:
     token, sign, expires_at = ticket
     values = {
-        "ticket_encrypted": cifrador_afip().cifrar(json.dumps({"token": token, "sign": sign})),
+        "ticket_encrypted": cifrador_afip(key_pem).cifrar(json.dumps({"token": token, "sign": sign})),
         "expires_at": expires_at,
         "updated_at": datetime.now(UTC),
     }
@@ -65,23 +65,18 @@ def _write(environment: str, wsid: str, cert_pem: str, ticket: Ticket) -> None:
         )
 
 
-async def load(environment: str, wsid: str, cert_pem: str) -> Optional[Ticket]:
+async def load(environment: str, wsid: str, cert_pem: str, key_pem: str) -> Optional[Ticket]:
     """The valid ticket another process stored, or None."""
-    if not settings.AFIP_CREDENTIALS_KEYS:
-        return None
     try:
-        return await run_in_threadpool(_read, environment, wsid, cert_pem)
+        return await run_in_threadpool(_read, environment, wsid, cert_pem, key_pem)
     except (SQLAlchemyError, SecretosNoConfigurados, SecretoIlegible) as error:
         logger.warning("AFIP: shared ticket of %s not readable (%s)", wsid, type(error).__name__)
         return None
 
 
-async def save(environment: str, wsid: str, cert_pem: str, ticket: Ticket) -> None:
+async def save(environment: str, wsid: str, cert_pem: str, key_pem: str, ticket: Ticket) -> None:
     """Share a ticket WSAA just gave. A failure is only logged: this process already has its own."""
-    if not settings.AFIP_CREDENTIALS_KEYS:
-        logger.warning("AFIP: AFIP_CREDENTIALS_KEYS is not set, the ticket of %s is not shared", wsid)
-        return
     try:
-        await run_in_threadpool(_write, environment, wsid, cert_pem, ticket)
+        await run_in_threadpool(_write, environment, wsid, cert_pem, key_pem, ticket)
     except (SQLAlchemyError, SecretosNoConfigurados) as error:
         logger.warning("AFIP: the ticket of %s could not be shared (%s)", wsid, type(error).__name__)

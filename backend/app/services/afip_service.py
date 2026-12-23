@@ -815,7 +815,7 @@ class AfipService:
             cached = _ta_cache.get(wsid)
             if cached and cached["expires_at"] > time.time():
                 return {"token": cached["token"], "sign": cached["sign"]}
-            shared = await afip_tickets.load(self.ENVIRONMENT, wsid, self.CERT)
+            shared = await afip_tickets.load(self.ENVIRONMENT, wsid, self.CERT, self.KEY)
             if shared and shared[2].timestamp() - _TA_EXPIRY_MARGIN_SECONDS > time.time():
                 return self._keep_ta(wsid, shared)
             try:
@@ -837,12 +837,11 @@ class AfipService:
         """WSAA says a ticket is still valid: use it, wherever it is, even inside the expiry margin."""
         if cached and cached["expires_at"] + _TA_EXPIRY_MARGIN_SECONDS > time.time():
             return {"token": cached["token"], "sign": cached["sign"]}
-        if settings.AFIP_CREDENTIALS_KEYS:
-            for wait in (0, *_TA_EN_USO_WAITS):
-                await asyncio.sleep(wait)
-                shared = await afip_tickets.load(self.ENVIRONMENT, wsid, self.CERT)
-                if shared:
-                    return self._keep_ta(wsid, shared)
+        for wait in (0, *_TA_EN_USO_WAITS):
+            await asyncio.sleep(wait)
+            shared = await afip_tickets.load(self.ENVIRONMENT, wsid, self.CERT, self.KEY)
+            if shared:
+                return self._keep_ta(wsid, shared)
         logger.warning("WSAA: another process holds the ticket of wsid=%s, trying again later", wsid)
         raise AfipTicketEnUso()
 
@@ -879,7 +878,7 @@ class AfipService:
         ticket = _parse_ta(resp.text)
         ta = self._keep_ta(wsid, ticket)
         logger.info("TA de WSAA obtenido para wsid=%s, expira=%s", wsid, ticket[2].isoformat())
-        await afip_tickets.save(self.ENVIRONMENT, wsid, self.CERT, ticket)
+        await afip_tickets.save(self.ENVIRONMENT, wsid, self.CERT, self.KEY, ticket)
         return ta
 
     async def _query_ws(self, wsid: str, cuit_persona: str) -> dict[str, Any]:

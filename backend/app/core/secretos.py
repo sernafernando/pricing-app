@@ -8,14 +8,22 @@ reveals nothing.
 Rotating the encryption key: put the new key FIRST in the list (old ones after it), run `rotar` over every stored token
 in a one-off command, then drop the old key. `MultiFernet` encrypts with the first key and decrypts with any.
 
+ARCA's access tickets have no key of their own: theirs is derived from the AFIP private key (`cifrador_afip`).
+
 Nothing here logs, and no exception carries the secret or the token.
 """
 
 from __future__ import annotations
 
+import base64
 from typing import Optional
 
 from cryptography.fernet import Fernet, InvalidToken, MultiFernet
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+
+# What the key derived from the AFIP private key is for (HKDF `info`). Changing it makes stored tickets unreadable.
+_USO_TICKET_AFIP = b"afip-access-ticket"
 
 
 class SecretosNoConfigurados(RuntimeError):
@@ -80,8 +88,11 @@ def cifrador_gbp_ws() -> Cifrador:
     return Cifrador(settings.GBP_WS_CREDENTIALS_KEYS)
 
 
-def cifrador_afip() -> Cifrador:
-    """The cipher of ARCA's shared access tickets (`AFIP_CREDENTIALS_KEYS`)."""
-    from app.core.config import settings
-
-    return Cifrador(settings.AFIP_CREDENTIALS_KEYS)
+def cifrador_afip(clave_privada: str) -> Cifrador:
+    """The cipher of ARCA's shared access tickets, with a key derived (HKDF-SHA256) from the AFIP private key: every
+    process that asks ARCA already has it, and whoever has it can ask ARCA for tickets anyway. A renewed private key
+    leaves the old tickets unreadable, which only means a new login."""
+    if not clave_privada:
+        raise SecretosNoConfigurados("no AFIP private key configured")
+    kdf = HKDF(algorithm=hashes.SHA256(), length=32, salt=None, info=_USO_TICKET_AFIP)
+    return Cifrador(base64.urlsafe_b64encode(kdf.derive(clave_privada.encode())).decode())
