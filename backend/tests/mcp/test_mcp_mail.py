@@ -127,15 +127,13 @@ def test_with_every_gate_open_it_drafts_and_sends_marked_mcp_by_the_server(
 
 
 def test_the_audit_log_never_names_the_hidden_recipients(
-    mcp_client, mcp_user, rol_admin, grant_permiso, buzon, enviados, db
+    mcp_client, mcp_user, rol_admin, grant_permiso, buzon, mail_permisos, enviados, db
 ):
-    """Review of #2838: the audit reader does not look at mailboxes, so its rows say only how many there were."""
+    """Review of #2838: the row says only how many there were. Without the mailbox there is no row at all."""
     ocultos = ["jefe@example.org", "archivo@example.org"]
     envio.enviar(
         db, mcp_user.id, buzon, para=PARA["para"], cc=[], asunto="Hola", cuerpo="Texto", origen="ui", bcc=ocultos
     )
-    db.query(MailBuzonAsignacion).delete()
-    db.commit()
     grant_permiso(rol_admin, "productos.ver_auditoria")
     conn = connect(mcp_client, mcp_user)
     result = call_tool(mcp_client, conn.headers, lectura.CONSULTAR, {"endpoint": "auditoria", "argumentos": {}})
@@ -143,6 +141,13 @@ def test_the_audit_log_never_names_the_hidden_recipients(
     texto = tool_text(result)
     assert '"bcc_count":2' in texto.replace(" ", "")
     assert not any(d in texto for d in ocultos)
+
+    db.query(MailBuzonAsignacion).delete()
+    db.commit()
+    result = call_tool(mcp_client, conn.headers, lectura.CONSULTAR, {"endpoint": "auditoria", "argumentos": {}})
+    assert result["isError"] is False, tool_text(result)
+    assert '"total":0' in tool_text(result).replace(" ", "")
+    assert "cliente@example.org" not in tool_text(result) and "Hola" not in tool_text(result)
 
 
 def test_the_screen_cannot_claim_to_be_the_ai(

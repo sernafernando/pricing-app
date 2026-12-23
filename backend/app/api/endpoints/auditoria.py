@@ -8,6 +8,7 @@ from app.api.endpoints._permisos_productos import PERMISOS_AUDITORIA_PRODUCTO, P
 from app.models.usuario import Usuario
 from app.models.auditoria import ENTIDAD_TN_PRODUCTO, Auditoria, TipoAccion, es_de_producto
 from app.services.auditoria_costos import ocultas_para
+from app.services.mail.bandeja import auditoria_visible
 from app.services.whatsapp_accesos import auditoria_oculta
 from pydantic import BaseModel, ConfigDict
 from datetime import datetime
@@ -198,12 +199,13 @@ def listar_auditoria_general(
     current_user: Usuario = Depends(get_current_user),
 ):
     """Lista registros de auditoría general con filtros. Las filas de WhatsApp de un chat familiar solo las ve el
-    dueño de su línea (handoffs/whatsapp-familiar-plan.md): el envío nombra la línea y el número del familiar."""
+    dueño de su línea (handoffs/whatsapp-familiar-plan.md): el envío nombra la línea y el número del familiar. Las de mail (para, CC,
+    asunto), solo quien lee ese buzón en Mail (`auditoria_visible`)."""
 
     query = (
         db.query(Auditoria, Usuario)
         .join(Usuario, Auditoria.usuario_id == Usuario.id)
-        .filter(~auditoria_oculta(current_user.id))
+        .filter(~auditoria_oculta(current_user.id), auditoria_visible(db, current_user))
     )
 
     if usuarios:
