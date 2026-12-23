@@ -127,6 +127,14 @@ class TestTheNotice:
         assert "~5 min" in first
 
 
+def test_the_deploy_says_how_long_the_stop_can_take_before_waiting_for_it(env) -> None:
+    """The owner took the silent wait for a hang and pressed Ctrl+C (23/12)."""
+    result = env.go("--skip-build")
+    out = result.stdout + result.stderr
+    assert "Cerrando el proceso anterior" in out and "hasta 60 s" in out
+    assert out.index("Cerrando el proceso anterior") < out.index("Proceso anterior cerrado")
+
+
 def test_the_api_stop_has_a_limit_above_the_longest_write_seen() -> None:
     """systemd's default is 90 s. The slowest write that succeeded in 14 days of prod logs took under 60 s, and killing
     one half way can leave a promotion applied on Mercado Libre and not recorded here."""

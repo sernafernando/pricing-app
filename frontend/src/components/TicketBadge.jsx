@@ -77,7 +77,7 @@ export default function TicketBadge() {
   }, [fetchCount]);
 
   // SSE-driven reload
-  useSSEChannel('tickets:badge', () => fetchCount());
+  useSSEChannel('tickets:badge', () => fetchCount(), { onOpen: () => fetchCount({ force: true }) });
 
   // Fallback polling when SSE is degraded
   useEffect(() => {

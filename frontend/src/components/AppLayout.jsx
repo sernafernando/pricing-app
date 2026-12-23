@@ -137,7 +137,7 @@ function AppLayoutInner() {
   }, [user?.id, reloadAlertas]);
 
   // SSE-driven reload: instant alert updates
-  useSSEChannel('alertas:updated', reloadAlertas);
+  useSSEChannel('alertas:updated', reloadAlertas, { onOpen: reloadAlertas });
   useSSEChannel('notificaciones:updated', cargarComprasAlertas);
 
   // Fallback polling: re-activate 300s polling when SSE is degraded

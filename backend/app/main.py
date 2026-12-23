@@ -176,6 +176,7 @@ from app.core.exceptions import combos_no_sincronizados_handler, http_exception_
 from app.services.combos.componentes import CombosNoSincronizados
 from app.core.logging import get_logger
 from app.core.rate_limit import limiter, rate_limit_exceeded_handler
+from app.core.shutdown import noting_stop_signal
 from app.mcp import loopback as mcp_loopback
 from app.mcp import oauth as mcp_oauth
 from app.mcp.runtime import McpRuntime
@@ -312,8 +313,9 @@ async def lifespan(app: FastAPI):
         gc.set_threshold(*GC_THRESHOLDS)
 
     # MCP server (/api/mcp): no-op while MCP_PUBLIC_BASE_URL is unset.
-    async with mcp_runtime.run():
-        yield
+    with noting_stop_signal():
+        async with mcp_runtime.run():
+            yield
 
     # Shutdown
     logger.info("Pricing API shutting down")
