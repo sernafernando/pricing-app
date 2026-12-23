@@ -109,7 +109,7 @@ def _clientes(db: Session, cust_ids: Iterable[int]) -> dict[int, ClienteOut]:
     espejo = {
         fila.cust_id: fila
         for fila in db.execute(
-            select(TBCustomer.cust_id, TBCustomer.cust_name, TBCustomer.cust_city).where(
+            select(TBCustomer.cust_id, TBCustomer.cust_name, TBCustomer.cust_city, TBCustomer.cust_inactive).where(
                 TBCustomer.comp_id == COMP_ID, TBCustomer.cust_id.in_(datos)
             )
         )
@@ -122,10 +122,16 @@ def _clientes(db: Session, cust_ids: Iterable[int]) -> dict[int, ClienteOut]:
             documento=dato.documento or None,
             condicion_iva=dato.condicion_fiscal,
             localidad=getattr(espejo.get(cust_id), "cust_city", None),
-            disponible=cust_id in propios,
+            motivo=_motivo_cliente(cust_id in propios, espejo.get(cust_id)),
         )
         for cust_id, dato in datos.items()
     }
+
+
+def _motivo_cliente(en_odoo: bool, fila: Any) -> Optional[str]:
+    if fila is not None and fila.cust_inactive:
+        return "Está inactivo"
+    return None if en_odoo else "Falta pasarlo a Odoo"
 
 
 # --- Products ----------------------------------------------------------------------------------------------------
@@ -278,8 +284,8 @@ def _llenar(db: Session, usuario: Usuario, pedido: VentaPedido, datos: PedidoIn)
     cliente = leer_cliente(db, datos.pricing_cust_id)
     if cliente is None:
         raise DatosInvalidos("Ese cliente no existe.")
-    if not cliente.disponible:
-        raise DatosInvalidos("A ese cliente le falta pasarlo a Odoo.")
+    if cliente.motivo:
+        raise DatosInvalidos(f"No se puede elegir ese cliente: {cliente.motivo}.")
     lineas = _lineas(db, datos.lineas)
     pedido.pricing_cust_id = datos.pricing_cust_id
     pedido.sm_id = sm_id

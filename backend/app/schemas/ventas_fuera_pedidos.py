@@ -26,8 +26,8 @@ class ClienteOut(BaseModel):
     documento: Optional[str] = None
     condicion_iva: Optional[str] = None
     localidad: Optional[str] = None
-    # Only with Pricing's own record (`odoo_clientes`), the one that goes to Odoo.
-    disponible: bool
+    # Why it cannot be chosen: inactive, or without Pricing's own record (`odoo_clientes`), the one that goes to Odoo.
+    motivo: Optional[str] = None
 
 
 class ProductoOut(BaseModel):

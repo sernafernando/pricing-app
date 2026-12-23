@@ -199,7 +199,7 @@ def test_only_with_its_own_permission(client, usuario, metodo, ruta) -> None:
 
 def test_customers_are_found_as_in_clientes_and_only_those_with_their_own_record_can_be_chosen(client) -> None:
     filas = client.get(f"{URL}/clientes", params={"q": "comercio"}).json()
-    assert [(f["cust_id"], f["disponible"]) for f in filas] == [(CLIENTE, True), (SOLO_GBP, False)]
+    assert [(f["cust_id"], f["motivo"]) for f in filas] == [(CLIENTE, None), (SOLO_GBP, "Falta pasarlo a Odoo")]
     assert filas[0] == {
         "cust_id": CLIENTE,
         "nombre": "Comercio Demo SA",
@@ -207,7 +207,7 @@ def test_customers_are_found_as_in_clientes_and_only_those_with_their_own_record
         "documento": "30000000007",
         "condicion_iva": "Responsable Inscripto",
         "localidad": "Ciudad Demo",
-        "disponible": True,
+        "motivo": None,
     }
     assert [f["cust_id"] for f in client.get(f"{URL}/clientes", params={"q": "30000000007"}).json()] == [CLIENTE]
 
@@ -215,7 +215,8 @@ def test_customers_are_found_as_in_clientes_and_only_those_with_their_own_record
 def test_a_customer_is_read_by_its_number(client) -> None:
     """The one the customer window has just created or found."""
     assert client.get(f"{URL}/clientes/{CLIENTE}").json()["nombre"] == "Comercio Demo SA"
-    assert client.get(f"{URL}/clientes/{SOLO_GBP}").json()["disponible"] is False
+    assert client.get(f"{URL}/clientes/{SOLO_GBP}").json()["motivo"] == "Falta pasarlo a Odoo"
+    assert client.get(f"{URL}/clientes/{INACTIVO}").json()["motivo"] == "Está inactivo"
     assert client.get(f"{URL}/clientes/999").status_code == 404
 
 
@@ -282,6 +283,7 @@ def test_a_draft_keeps_the_sale_and_its_totals_by_rate(client, db) -> None:
     ("cambios", "texto"),
     [
         ({"pricing_cust_id": SOLO_GBP}, "Odoo"),
+        ({"pricing_cust_id": INACTIVO}, "inactivo"),
         ({"pricing_cust_id": 999}, "cliente"),
         ({"sm_id": None}, "vendedor"),
         ({"sm_id": 99}, "endedor"),

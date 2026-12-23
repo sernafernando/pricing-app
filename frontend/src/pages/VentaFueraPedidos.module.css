@@ -115,6 +115,10 @@
   overflow-wrap: anywhere;
 }
 
+.datosCliente .motivo {
+  color: var(--tone-danger-fg);
+}
+
 .vendedor {
   composes: select from '../styles/forms-tesla.css';
   width: 100%;

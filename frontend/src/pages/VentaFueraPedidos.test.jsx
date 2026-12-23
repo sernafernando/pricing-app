@@ -158,6 +158,33 @@ describe('Venta por fuera', () => {
     expect(screen.queryByRole('textbox', { name: /Mouse/ })).toBeNull();
   });
 
+  it('no other sale is opened while one is being saved: its number would go to the wrong one', async () => {
+    const user = userEvent.setup();
+    let responderGuardado;
+    api.put.mockReturnValue(new Promise((resolve) => (responderGuardado = resolve)));
+    render(<VentaFueraPedidos />);
+    await abrirBorrador(user);
+    await user.click(guardar());
+    expect(screen.getByRole('button', { name: 'Nueva venta' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /Abrir la venta 41/ })).toBeDisabled();
+    responderGuardado({ data: PEDIDO });
+    await screen.findByText('Se guardó el borrador N° 41.');
+    expect(screen.getByRole('button', { name: 'Nueva venta' })).toBeEnabled();
+  });
+
+  it('the sellers that could not be read can be asked again without losing the sale', async () => {
+    const user = userEvent.setup();
+    api.get.mockImplementation(responder({ '/opciones': error(500, 'Sin vendedores') }));
+    render(<VentaFueraPedidos />);
+    await buscar(user, 'Producto', 'demo', /Mouse/);
+    expect(screen.getByRole('alert')).toHaveTextContent('Sin vendedores');
+    api.get.mockImplementation(responder());
+    await user.click(screen.getByRole('button', { name: 'Reintentar' }));
+    await waitFor(() => expect(screen.getByRole('combobox', { name: 'Vendedor' })).toBeEnabled());
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.getByRole('textbox', { name: /Cantidad de Mouse/ })).toBeVisible();
+  });
+
   it('a sale that is not a draft is not opened', async () => {
     render(<VentaFueraPedidos />);
     expect(await screen.findByRole('button', { name: /Abrir la venta 40/ })).toBeDisabled();
@@ -187,7 +214,7 @@ describe('Venta por fuera', () => {
     render(<VentaFueraPedidos />);
     await user.click(screen.getByRole('button', { name: 'Crear cliente' }));
     await user.click(screen.getByRole('button', { name: 'usar existente' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent('Comercio Viejo SRL: falta pasarlo a Odoo');
+    expect(await screen.findByRole('alert')).toHaveTextContent('No se puede elegir Comercio Viejo SRL: Falta pasarlo a Odoo.');
     await user.click(screen.getByRole('button', { name: 'Crear cliente' }));
     await user.click(screen.getByRole('button', { name: 'crear' }));
     expect(await screen.findByRole('button', { name: 'Cambiar cliente' })).toBeVisible();

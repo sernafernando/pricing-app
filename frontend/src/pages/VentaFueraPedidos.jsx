@@ -11,7 +11,6 @@ import { ESTADOS, comoPrecio, cuerpoDe, nuevaLinea, porcentaje, problemaDe, subt
 import styles from './VentaFueraPedidos.module.css';
 
 const URL = '/ventas-fuera-pedidos';
-const FALTA_ODOO = 'Falta pasarlo a Odoo';
 const VACIA = { id: null, actualizadoEl: null, cliente: null, vendedor: null, nombreVendedor: null, lineas: [] };
 
 const buscarClientes = (q) => api.get(`${URL}/clientes`, { params: { q } }).then((r) => r.data);
@@ -23,7 +22,7 @@ const opcionCliente = (c) => ({
   clave: c.cust_id,
   titulo: `${c.nombre || 'Sin nombre'} · N° ${c.cust_id}`,
   detalle: [documentoDe(c), c.condicion_iva, c.localidad].filter(Boolean).join(' · '),
-  motivo: c.disponible ? null : FALTA_ODOO,
+  motivo: c.motivo,
 });
 
 const opcionProducto = (p) => ({
@@ -65,6 +64,7 @@ function Cliente({ cliente, puedeCrear, onElegir, onCrear }) {
           <strong>{cliente.nombre || 'Sin nombre'}</strong>
           <span>{[`N° ${cliente.cust_id}`, documentoDe(cliente)].filter(Boolean).join(' · ')}</span>
           <span>{[cliente.condicion_iva, cliente.localidad].filter(Boolean).join(' · ')}</span>
+          {cliente.motivo && <span className={styles.motivo}>{cliente.motivo}: elegí otro</span>}
         </div>
         <button type="button" className="btn-tesla ghost sm" onClick={() => onElegir(null)}>
           Cambiar cliente
@@ -119,17 +119,19 @@ function Totales({ lineas }) {
   );
 }
 
-function Cargadas({ cargadas, abierta, onAbrir, onReintentar }) {
-  if (cargadas.error) {
-    return (
-      <div role="alert" className={styles.error}>
-        {cargadas.error}{' '}
-        <button type="button" className="btn-tesla ghost sm" onClick={onReintentar}>
-          Reintentar
-        </button>
-      </div>
-    );
-  }
+function NoSePudoLeer({ error, onReintentar }) {
+  return (
+    <div role="alert" className={styles.error}>
+      {error}{' '}
+      <button type="button" className="btn-tesla ghost sm" onClick={onReintentar}>
+        Reintentar
+      </button>
+    </div>
+  );
+}
+
+function Cargadas({ cargadas, abierta, ocupado, onAbrir, onReintentar }) {
+  if (cargadas.error) return <NoSePudoLeer error={cargadas.error} onReintentar={onReintentar} />;
   if (!cargadas.pedidos) return <p className={styles.nota}>Cargando…</p>;
   if (cargadas.pedidos.length === 0) return <p className={styles.nota}>Todavía no hay ventas cargadas.</p>;
   return (
@@ -144,7 +146,7 @@ function Cargadas({ cargadas, abierta, onAbrir, onReintentar }) {
                 className={styles.cargada}
                 aria-current={p.id === abierta ? 'true' : undefined}
                 aria-label={`Abrir la venta ${p.id} de ${p.cliente.nombre}`}
-                disabled={!p.editable}
+                disabled={ocupado || !p.editable}
                 onClick={() => onAbrir(p)}
               >
                 <span className={styles.filaCargada}>
@@ -181,6 +183,7 @@ function Cargadas({ cargadas, abierta, onAbrir, onReintentar }) {
 export default function VentaFueraPedidos() {
   const { tienePermiso } = usePermisos();
   const [vendedores, setVendedores] = useState({ vendedores: [], vendedor: null, vendedor_editable: false });
+  const [errorVendedores, setErrorVendedores] = useState(null);
   const [cargadas, setCargadas] = useState({ pedidos: null, total: 0, error: null });
   const [venta, setVenta] = useState(VACIA);
   const [sinGuardar, setSinGuardar] = useState(false);
@@ -204,13 +207,22 @@ export default function VentaFueraPedidos() {
     [],
   );
 
+  const cargarVendedores = useCallback(
+    () =>
+      api.get(`${URL}/opciones`).then(
+        ({ data }) => {
+          setVendedores(data);
+          setErrorVendedores(null);
+        },
+        (err) => setErrorVendedores(mensajeError(err, 'No se pudieron leer los vendedores.')),
+      ),
+    [],
+  );
+
   useEffect(() => {
     cargarLista();
-    api.get(`${URL}/opciones`).then(
-      ({ data }) => setVendedores(data),
-      (err) => setMensaje({ tipo: 'error', texto: mensajeError(err, 'No se pudieron leer los vendedores.') }),
-    );
-  }, [cargarLista]);
+    cargarVendedores();
+  }, [cargarLista, cargarVendedores]);
 
   const cambiar = (cambio) => {
     setVenta((v) => ({ ...v, ...cambio }));
@@ -249,12 +261,15 @@ export default function VentaFueraPedidos() {
 
   const elegirPorNumero = async (custId) => {
     setCreando(false);
+    setOcupado(true);
     try {
       const { data } = await api.get(`${URL}/clientes/${custId}`);
-      if (data.disponible) cambiar({ cliente: data });
-      else setMensaje({ tipo: 'error', texto: `${data.nombre}: falta pasarlo a Odoo, todavía no se puede elegir.` });
+      if (data.motivo) setMensaje({ tipo: 'error', texto: `No se puede elegir ${data.nombre}: ${data.motivo}.` });
+      else cambiar({ cliente: data });
     } catch (err) {
       setMensaje({ tipo: 'error', texto: mensajeError(err, 'No se pudo leer el cliente.') });
+    } finally {
+      setOcupado(false);
     }
   };
 
@@ -301,7 +316,13 @@ export default function VentaFueraPedidos() {
           <h1>Venta por fuera</h1>
           <p>Cargá una venta con su cliente, sus productos y sus precios.</p>
         </div>
-        <button type="button" className="btn-tesla secondary" onClick={() => siSePuedePerder(() => mostrar(VACIA))}>
+        {/* While something is being saved or read, its answer belongs to the sale on screen: no other one is opened. */}
+        <button
+          type="button"
+          className="btn-tesla secondary"
+          disabled={ocupado}
+          onClick={() => siSePuedePerder(() => mostrar(VACIA))}
+        >
           <Plus size={16} aria-hidden="true" /> Nueva venta
         </button>
       </header>
@@ -314,7 +335,7 @@ export default function VentaFueraPedidos() {
       {pendiente && (
         <div role="alertdialog" aria-label="Cambios sin guardar" className={styles.pendiente}>
           <span>Hay cambios sin guardar en esta venta.</span>
-          <button type="button" className="btn-tesla outline-subtle-danger sm" onClick={pendiente}>
+          <button type="button" className="btn-tesla outline-subtle-danger sm" disabled={ocupado} onClick={pendiente}>
             Descartar los cambios
           </button>
           <button type="button" className="btn-tesla ghost sm" onClick={() => setPendiente(null)}>
@@ -352,6 +373,7 @@ export default function VentaFueraPedidos() {
                 </option>
               ))}
             </select>
+            {errorVendedores && <NoSePudoLeer error={errorVendedores} onReintentar={cargarVendedores} />}
 
             <h3>Productos</h3>
             <BuscadorOpciones
@@ -399,6 +421,7 @@ export default function VentaFueraPedidos() {
           <Cargadas
             cargadas={cargadas}
             abierta={venta.id}
+            ocupado={ocupado}
             onAbrir={(pedido) => siSePuedePerder(() => abrir(pedido))}
             onReintentar={cargarLista}
           />

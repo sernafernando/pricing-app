@@ -7,14 +7,14 @@ export const COMERCIO = {
   documento: '30000000007',
   condicion_iva: 'Responsable Inscripto',
   localidad: 'Ciudad Demo',
-  disponible: true,
+  motivo: null,
 };
 export const COMERCIO_VIEJO = {
   ...COMERCIO,
   cust_id: 502,
   nombre: 'Comercio Viejo SRL',
   documento: '30000000015',
-  disponible: false,
+  motivo: 'Falta pasarlo a Odoo',
 };
 
 export const CABLE = {

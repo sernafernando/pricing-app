@@ -26,6 +26,8 @@ Quien tiene un vendedor propio y no puede asignar otros ve solo sus ventas.
 
 ## Preguntas frecuentes
 
+**¿Por qué un cliente guardado dice "Está inactivo"?** Porque lo desactivaron después de cargar la venta. Para volver a guardarla hay que elegir otro.
+
 **¿Por qué un cliente dice "Falta pasarlo a Odoo"?** Porque todavía no tiene su ficha propia en Pricing, que es la que se usa para facturar. Se muestra para que sepas que existe, pero no se puede elegir.
 
 **¿Por qué no puedo elegir un producto?** Debajo del nombre está el motivo: falta pasarlo a Odoo o su IVA no se puede facturar.
