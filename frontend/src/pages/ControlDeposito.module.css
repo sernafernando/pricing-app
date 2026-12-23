@@ -241,6 +241,16 @@
   max-height: 80vh;
 }
 
+.elegirModal:focus {
+  outline: none;
+}
+
+.pinItem {
+  margin: 0 0 16px;
+  font-weight: 600;
+  color: var(--cf-text-primary);
+}
+
 .elegirLista {
   display: flex;
   flex-direction: column;

@@ -172,26 +172,52 @@ def test_an_ean_of_one_current_and_old_ones_scans_the_current_one(entry, api) ->
     assert api.scan("779").json()["requires_operador"] is True  # its second scan
 
 
-def test_an_ean_of_several_current_ones_still_asks_for_the_serie(entry, api) -> None:
+def _offered(r) -> list[int]:
+    assert (r.status_code, r.json()["elegir"]) == (409, True)
+    return [i["id"] for i in r.json()["items"]]
+
+
+def test_an_ean_of_several_current_ones_offers_only_them(entry, api) -> None:
     entry("V1", old=True)
-    entry("A"), entry("B")
+    a, b = entry("A"), entry(None)
 
-    r = api.scan("779")
+    assert _offered(api.scan("779")) == [a.id, b.id]
 
-    assert (r.status_code, r.json()["elegir_viejo"]) == (409, False)
-    assert "Escanear por serie" in r.json()["message"]
-    assert [i["serial_number"] for i in r.json()["items"]] == ["A", "B"]
+
+@pytest.mark.parametrize("old", [False, True])
+def test_units_of_one_ean_scanned_one_after_the_other_are_never_picked_twice(entry, api, old) -> None:
+    a, b, c = entry("A", old=old), entry(None, old=old), entry(None, old=old)
+
+    assert api.scan("779", item_id=a.id).json()["item"]["estado"] == "rma"
+    assert _offered(api.scan("779")) == [b.id, c.id]
+    assert api.scan("779", item_id=b.id).json()["item"]["estado"] == "rma"
+    last = api.scan("779").json()
+    assert (last["requires_operador"], last["item"]["id"]) == (False, c.id)
+
+
+def test_with_none_pending_the_ones_in_rma_are_offered_and_the_pin_is_for_the_chosen_one(entry, api, db) -> None:
+    a, b = entry(None, estado="rma"), entry(None, estado="rma")
+    operador = Operador(pin="4321", nombre="Operador", activo=True)
+    db.add(operador)
+    db.commit()
+
+    assert _offered(api.scan("779")) == [a.id, b.id]
+    asked = api.scan("779", item_id=b.id).json()
+    assert (asked["requires_operador"], asked["item"]["id"]) == (True, b.id)
+    done = api.scan("779", item_id=b.id, operador_id=operador.id).json()
+    assert (done["item"]["id"], done["item"]["estado"]) == (b.id, "deposito")
+    assert api.scan("779").json()["item"]["id"] == a.id
 
 
 def test_an_ean_of_old_ones_only_offers_them_and_the_chosen_one_is_scanned(entry, api, db) -> None:
     first, second = entry("V1", old=True), entry(None, old=True)
 
     r = api.scan("779")
-    assert (r.status_code, r.json()["elegir_viejo"]) == (409, True)
+    assert (r.status_code, r.json()["elegir"]) == (409, True)
     assert [i["id"] for i in r.json()["items"]] == [first.id, second.id]
     assert set(r.json()["items"][0]) >= {"serial_number", "numero_caso", "producto_desc", "created_at"}
 
-    r = api.scan("779", viejo_id=second.id)
+    r = api.scan("779", item_id=second.id)
     assert (r.status_code, r.json()["item"]["id"], r.json()["item"]["estado"]) == (200, second.id, "rma")
     db.refresh(first)
     assert first.viejo is True
@@ -203,12 +229,11 @@ def test_a_single_old_one_is_scanned_by_its_ean(entry, api) -> None:
     assert api.scan("779").json()["item"]["id"] == row.id
 
 
-def test_only_an_old_one_of_that_code_can_be_chosen(entry, api) -> None:
-    current, scanned = entry("A"), entry("B", old=True, estado="rma")
-    other = entry("C", old=True, ean="555")
+def test_only_an_active_item_of_that_code_can_be_chosen(entry, api) -> None:
+    finished, other = entry("A", estado="deposito"), entry("B", ean="555")
 
-    for row in (current, scanned, other):
-        r = api.scan("779", viejo_id=row.id)
+    for row in (finished, other):
+        r = api.scan("779", item_id=row.id)
         assert (r.status_code, "Volvé a escanear" in r.json()["error"]["message"]) == (409, True)
 
 

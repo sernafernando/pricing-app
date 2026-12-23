@@ -12,7 +12,7 @@ Sirve para controlar la recepción de productos en depósito: escanear series/EA
 
 Arriba está el escáner **Escanear serie o EAN...**. Escaneá o escribí y presioná Enter. El primer escaneo pasa el item de Pendiente a RMA. El segundo lo pasa a Depósito y pide el PIN de 4 dígitos del operador; si el PIN está mal, escribilo de nuevo sin volver a escanear.
 
-Si varios items actuales comparten el mismo EAN, la pantalla te avisa y hay que escanear la serie. Si hay uno solo actual, avanza ese, aunque haya viejos con el mismo EAN. Si son todos viejos, elegís cuál es de una lista.
+Si varios items comparten el mismo EAN, avanza primero lo actual y después lo viejo, y primero los que todavía no escaneaste. Si queda más de uno para elegir, la pantalla muestra la lista y tocás el que tenés en la mano. La ventana del PIN dice de qué serie y caso es. Mientras queden pendientes con ese EAN, para pasar a Depósito uno que ya está en RMA escaneá su serie.
 
 Debajo hay tarjetas de estado (Pendiente, RMA, Depósito, No Baja) que funcionan como filtro al tocarlas. Los botones de fecha rápida (**Hoy**, **Ayer**, **3 dias**, **7 dias**) y los selectores de fecha acotan el rango. También hay búsqueda por serie, EAN o producto.
 

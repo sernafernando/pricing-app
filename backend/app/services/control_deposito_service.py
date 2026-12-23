@@ -104,22 +104,22 @@ class ControlDepositoService:
             .order_by(ControlDepoItem.id)
             .all()
         )
-        actuales = [e for e in matches if not e.viejo]
-        candidatos = actuales or matches
+        # Units of one EAN look the same to the scanner. What came from the old backlog goes last, and in each half
+        # the ones not scanned yet go first: otherwise the next unit would pick again the one just moved to RMA.
+        grupos = [
+            [e for e in matches if e.marcado_viejo is viejo and (e.estado == "pendiente") is pendiente]
+            for viejo in (False, True)
+            for pendiente in (True, False)
+        ]
+        candidatos = next((g for g in grupos if g), [])
         if len(candidatos) <= 1:
             return candidatos[0] if candidatos else None
 
-        # Several current ones are told apart by their serie; old ones, many without serie, are chosen on screen.
-        elegir_viejo = not actuales
         raise HTTPException(
             409,
             detail={
-                "message": (
-                    f"Hay {len(candidatos)} viejos con EAN {codigo}. Elegí cuál es."
-                    if elegir_viejo
-                    else f"Múltiples items activos con EAN {codigo}. Escanear por serie."
-                ),
-                "elegir_viejo": elegir_viejo,
+                "message": f"Hay {len(candidatos)} items con EAN {codigo}. Elegí cuál es.",
+                "elegir": True,
                 "items": [
                     {
                         "id": e.id,
@@ -134,11 +134,15 @@ class ControlDepositoService:
             },
         )
 
-    def _viejo_elegido(self, codigo: str, viejo_id: int) -> ControlDepoItem:
-        """The old item chosen among the ones of an EAN, if it still is one."""
+    def _elegido(self, codigo: str, item_id: int) -> ControlDepoItem:
+        """One item of a scanned code, already chosen: from the list, or by the scan that asked for the PIN."""
         entry = (
             self.db.query(ControlDepoItem)
-            .filter(ControlDepoItem.id == viejo_id, ControlDepoItem.ean == codigo, ControlDepoItem.viejo)
+            .filter(
+                ControlDepoItem.id == item_id,
+                or_(ControlDepoItem.serial_number == codigo, ControlDepoItem.ean == codigo),
+                ControlDepoItem.estado.notin_(_TERMINAL_STATES),
+            )
             .first()
         )
         if not entry:
@@ -150,15 +154,14 @@ class ControlDepositoService:
         codigo: str,
         user: Usuario,
         operador_id: Optional[int] = None,
-        viejo_id: Optional[int] = None,
+        item_id: Optional[int] = None,
     ) -> dict:
         """Scan a serial or EAN to advance the item state.
 
         Logic:
         1. Try exact serial_number match (only active items, current before old)
-        2. If no serial match, try EAN match: the current one, or the old one when there is no current one
-        3. Several current ones → 409, scan the serie. Only old ones and several → 409 with the list to choose from;
-           the scan is sent again with the chosen `viejo_id`
+        2. If no serial match, try EAN match: current before old, and pending before already scanned
+        3. Several alike → 409 with the list to choose from; the scan is sent again with the chosen `item_id`
         4. If item is pendiente → set to rma (RMA scan, no operador needed)
         5. If item is rma → require operador_id, set to deposito (Depósito scan)
         6. If item is terminal → 400
@@ -169,7 +172,7 @@ class ControlDepositoService:
         if not codigo:
             raise HTTPException(400, "Código vacío")
 
-        entry = self._viejo_elegido(codigo, viejo_id) if viejo_id else self._buscar_activo(codigo)
+        entry = self._elegido(codigo, item_id) if item_id else self._buscar_activo(codigo)
 
         # 3. Not found at all — check if it's already terminal
         if not entry:

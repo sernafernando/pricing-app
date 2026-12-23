@@ -8,7 +8,7 @@
 
 1. Entrá a **Soporte → Control Depósito**: ves solo lo actual.
 2. Tildá **Ver viejos (N)** para sumarlos a la tabla. Aparecen todos, con la etiqueta **Viejo**, sin importar las fechas elegidas.
-3. Si aparece uno, escanealo como siempre: sigue el circuito normal y deja de ser viejo. Si varios viejos comparten el EAN, la pantalla te deja elegir cuál es.
+3. Si aparece uno, escanealo como siempre: sigue el circuito normal y deja de ser viejo. Si varios items comparten el EAN, la pantalla te deja elegir cuál es.
 4. Para cambiarlos a mano, tildá uno o varios pendientes y tocá **Marcar como viejos** o **Sacar de viejos**.
 
 ## Qué no cambia

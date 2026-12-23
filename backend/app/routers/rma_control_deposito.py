@@ -41,7 +41,7 @@ def _check_permiso(db: Session, user: Usuario, codigo: str) -> None:
 class ScanRequest(BaseModel):
     codigo: str = Field(min_length=1, max_length=200, description="Serie o EAN a escanear")
     operador_id: Optional[int] = Field(None, description="ID de operador (requerido para scan de depósito)")
-    viejo_id: Optional[int] = Field(None, description="El viejo elegido cuando varios comparten el EAN escaneado")
+    item_id: Optional[int] = Field(None, description="El item elegido cuando varios comparten el EAN escaneado")
 
 
 class NoBajaRequest(BaseModel):
@@ -132,7 +132,7 @@ def scan_control_deposito(
         codigo=data.codigo,
         user=current_user,
         operador_id=data.operador_id,
-        viejo_id=data.viejo_id,
+        item_id=data.item_id,
     )
 
     db.commit()

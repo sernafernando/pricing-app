@@ -25,7 +25,7 @@ vi.mock('../../services/api', () => ({
     post: vi.fn(() =>
       Promise.reject({
         response: {
-          data: { elegir_viejo: true, items: Array.from({ length: 14 }, (_, i) => ({ ...FILAS[2 + (i % 2)], id: 100 + i, created_at: '2026-04-23T12:00:00Z' })) },
+          data: { elegir: true, items: Array.from({ length: 14 }, (_, i) => ({ ...FILAS[2 + (i % 2)], id: 100 + i, created_at: '2026-04-23T12:00:00Z' })) },
         },
       }),
     ),

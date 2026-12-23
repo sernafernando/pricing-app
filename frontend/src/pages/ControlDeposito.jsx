@@ -146,10 +146,10 @@ function ControlDepositoInner() {
   const [pinLoading, setPinLoading] = useState(false);
   const [pinError, setPinError] = useState(null);
   const [pendingScanPayload, setPendingScanPayload] = useState(null);
-  const pinInputRef = useRef(null);
+  const pinInputRef = useRef(null); // pendingScanPayload: `{codigo, item}`, the item the PIN is for
 
-  // ── Old ones that share a scanned EAN: `{codigo, items}` ─────
-  const [viejosParaElegir, setViejosParaElegir] = useState(null);
+  // ── Items that share a scanned EAN: `{codigo, items}` ────────
+  const [paraElegir, setParaElegir] = useState(null);
 
   // ── No Baja challenge modal ─────────────────────────────────
   const [showNoBajaModal, setShowNoBajaModal] = useState(false);
@@ -292,7 +292,7 @@ function ControlDepositoInner() {
       const data = await executeScan(parsed, extra);
 
       if (data.requires_operador) {
-        setPendingScanPayload(parsed);
+        setPendingScanPayload({ codigo: parsed, item: data.item });
         setPinValue('');
         setPinError(null);
         setShowPinModal(true);
@@ -308,8 +308,8 @@ function ControlDepositoInner() {
       recargar();
     } catch (err) {
       const respuesta = err.response?.data;
-      if (respuesta?.elegir_viejo) {
-        setViejosParaElegir({ codigo: parsed, items: respuesta.items });
+      if (respuesta?.elegir) {
+        setParaElegir({ codigo: parsed, items: respuesta.items });
         return;
       }
       setScanFeedback({
@@ -320,14 +320,20 @@ function ControlDepositoInner() {
     scanRef.current?.focus();
   };
 
-  const elegirViejo = (id) => {
-    const { codigo } = viejosParaElegir;
-    setViejosParaElegir(null);
-    escanearCodigo(codigo, { viejo_id: id });
+  const elegirItem = (id) => {
+    const { codigo } = paraElegir;
+    setParaElegir(null);
+    escanearCodigo(codigo, { item_id: id });
   };
 
-  const closeElegirViejo = () => {
-    setViejosParaElegir(null);
+  // The window takes the focus from the scanner box, so a scan cannot go through behind it.
+  const elegirRef = useRef(null);
+  useEffect(() => {
+    if (paraElegir) elegirRef.current?.focus();
+  }, [paraElegir]);
+
+  const closeElegir = () => {
+    setParaElegir(null);
     scanRef.current?.focus();
   };
 
@@ -363,7 +369,10 @@ function ControlDepositoInner() {
       setPendingScanPayload(null);
 
       try {
-        const data = await executeScan(pendingScanPayload, { operador_id: pinData.operador_id });
+        const data = await executeScan(pendingScanPayload.codigo, {
+          item_id: pendingScanPayload.item.id,
+          operador_id: pinData.operador_id,
+        });
         setScanFeedback({
           type: 'success',
           message: data.message || 'Escaneado correctamente',
@@ -818,6 +827,11 @@ function ControlDepositoInner() {
               <p className={styles.pinInstructions}>
                 Ingresá tu PIN de 4 digitos para continuar.
               </p>
+              {pendingScanPayload?.item && (
+                <p className={styles.pinItem}>
+                  {pendingScanPayload.item.serial_number || 'Sin serie'} · {pendingScanPayload.item.numero_caso}
+                </p>
+              )}
               <input
                 ref={pinInputRef}
                 type="password"
@@ -862,21 +876,28 @@ function ControlDepositoInner() {
         </div>
       )}
 
-      {/* ── Choose among the old ones of an EAN ──────────────── */}
-      {viejosParaElegir && (
+      {/* ── Choose among the items of an EAN ─────────────────── */}
+      {paraElegir && (
         <div className={styles.sheetOverlay}>
-          <div className={styles.elegirModal} role="dialog" aria-modal="true" aria-labelledby="elegir-viejo-titulo">
+          <div
+            className={styles.elegirModal}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="elegir-titulo"
+            tabIndex={-1}
+            ref={elegirRef}
+            onKeyDown={(e) => e.key === 'Escape' && closeElegir()}
+          >
             <div className={styles.modalHeader}>
-              <h3 id="elegir-viejo-titulo">¿Cuál es?</h3>
+              <h3 id="elegir-titulo">¿Cuál es?</h3>
             </div>
             <div className={styles.modalBody}>
               <p className={styles.pinInstructions}>
-                Hay {viejosParaElegir.items.length} viejos con el EAN {viejosParaElegir.codigo}. Elegí el que tenés en la
-                mano.
+                Hay {paraElegir.items.length} items con el EAN {paraElegir.codigo}. Elegí el que tenés en la mano.
               </p>
               <div className={styles.elegirLista}>
-                {viejosParaElegir.items.map((v) => (
-                  <button key={v.id} type="button" className={styles.elegirItem} onClick={() => elegirViejo(v.id)}>
+                {paraElegir.items.map((v) => (
+                  <button key={v.id} type="button" className={styles.elegirItem} onClick={() => elegirItem(v.id)}>
                     <strong>{v.serial_number || 'Sin serie'}</strong>
                     <span>
                       {v.numero_caso} · enviado el {formatDateTime(v.created_at) || '—'}
@@ -887,7 +908,7 @@ function ControlDepositoInner() {
               </div>
             </div>
             <div className={styles.modalFooter}>
-              <button type="button" className={styles.btnCancelar} onClick={closeElegirViejo}>
+              <button type="button" className={styles.btnCancelar} onClick={closeElegir}>
                 Cancelar
               </button>
             </div>

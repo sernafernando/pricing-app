@@ -100,7 +100,7 @@ describe('ControlDeposito', () => {
 
     expect(await screen.findByText('Item escaneado → deposito')).toBeInTheDocument();
     expect(api.post).toHaveBeenCalledWith(PIN, { pin: '1234' });
-    expect(scans()).toEqual([{ codigo: 'SN-123' }, { codigo: 'SN-123', operador_id: 7 }]);
+    expect(scans()).toEqual([{ codigo: 'SN-123' }, { codigo: 'SN-123', item_id: 5, operador_id: 7 }]);
     expect(screen.queryByText('Operador requerido')).not.toBeInTheDocument();
   });
 
@@ -120,7 +120,7 @@ describe('ControlDeposito', () => {
 
     await ingresarPin('1234');
     expect(await screen.findByText('Item escaneado → deposito')).toBeInTheDocument();
-    expect(scans().at(-1)).toEqual({ codigo: 'SN-123', operador_id: 7 });
+    expect(scans().at(-1)).toEqual({ codigo: 'SN-123', item_id: 5, operador_id: 7 });
   });
 
   it('sends the scan once when Enter is pressed twice in the PIN window', async () => {
@@ -138,7 +138,7 @@ describe('ControlDeposito', () => {
 
     expect(await screen.findByText('Item escaneado → deposito')).toBeInTheDocument();
     expect(api.post.mock.calls.filter(([url]) => url === PIN)).toHaveLength(1);
-    expect(scans()).toEqual([{ codigo: 'SN-123' }, { codigo: 'SN-123', operador_id: 7 }]);
+    expect(scans()).toEqual([{ codigo: 'SN-123' }, { codigo: 'SN-123', item_id: 5, operador_id: 7 }]);
   });
 
   it('shows the message of a rejected scan', async () => {
@@ -310,12 +310,12 @@ describe('ControlDeposito', () => {
       expect(screen.getByRole('checkbox', { name: 'Ver viejos' })).toBeInTheDocument();
     });
 
-    describe('an EAN of old ones only', () => {
+    describe('an EAN of several items', () => {
       const ITEMS = [
         { id: 11, serial_number: 'SN-V1', numero_caso: 'RMA-0101', producto_desc: 'Router Viejo', created_at: '2026-04-23T12:00:00+00:00' },
         { id: 12, serial_number: null, numero_caso: 'RMA-0102', producto_desc: 'Router Viejo', created_at: '2026-05-02T12:00:00+00:00' },
       ];
-      const VARIOS = { response: { status: 409, data: { message: 'Hay 2 viejos con ese EAN', elegir_viejo: true, items: ITEMS } } };
+      const VARIOS = { response: { status: 409, data: { message: 'Hay 2 items con ese EAN', elegir: true, items: ITEMS } } };
 
       it('offers them, and scans the chosen one', async () => {
         api.post.mockRejectedValueOnce(VARIOS).mockResolvedValueOnce({
@@ -329,8 +329,39 @@ describe('ControlDeposito', () => {
         fireEvent.click(within(ventana).getByRole('button', { name: /RMA-0102/ }));
 
         expect(await screen.findByText('Item escaneado → rma')).toBeInTheDocument();
-        expect(scans()).toEqual([{ codigo: '7790000000001' }, { codigo: '7790000000001', viejo_id: 12 }]);
+        expect(scans()).toEqual([{ codigo: '7790000000001' }, { codigo: '7790000000001', item_id: 12 }]);
         expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+      });
+
+      it('the PIN window says which one was chosen, and finishes that one', async () => {
+        const elegido = { ...ITEM, id: 12, serial_number: null, numero_caso: 'RMA-0102' };
+        api.post
+          .mockRejectedValueOnce(VARIOS)
+          .mockResolvedValueOnce({ data: { ...NECESITA_PIN, item: elegido } })
+          .mockResolvedValueOnce({ data: { ok: true, operador_id: 7 } })
+          .mockResolvedValueOnce({ data: EN_DEPOSITO });
+        render(<ControlDeposito />);
+
+        escanear('7790000000001');
+        fireEvent.click(await screen.findByRole('button', { name: /RMA-0102/ }));
+        expect(await screen.findByText('Sin serie · RMA-0102')).toBeInTheDocument();
+        await ingresarPin('1234');
+
+        expect(await screen.findByText('Item escaneado → deposito')).toBeInTheDocument();
+        expect(scans().at(-1)).toEqual({ codigo: '7790000000001', item_id: 12, operador_id: 7 });
+      });
+
+      it('takes the focus, so another scan does not go through behind it, and Escape closes it', async () => {
+        api.post.mockRejectedValueOnce(VARIOS);
+        render(<ControlDeposito />);
+
+        escanear('7790000000001');
+        const ventana = await screen.findByRole('dialog', { name: '¿Cuál es?' });
+        expect(ventana).toHaveFocus();
+        fireEvent.keyDown(ventana, { key: 'Escape' });
+
+        expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+        expect(screen.getByPlaceholderText('Escanear serie o EAN...')).toHaveFocus();
       });
 
       it('closing it scans nothing', async () => {
