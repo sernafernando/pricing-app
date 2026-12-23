@@ -948,17 +948,27 @@ def _intentar(pg: Engine, client: Any, minutos: range) -> None:
         _controlar(pg, client, now=NOW + timedelta(minutes=m))
 
 
-def test_a_failing_report_is_asked_once_an_hour_and_given_up_after_five_tries(pg: Engine) -> None:
+def test_a_failing_report_is_asked_again_ever_later_and_given_up_after_six_tries(pg: Engine) -> None:
     client = ControlClient(AnuraError("calls-status", kind="InvalidJSON"))
     _intentar(pg, client, range(0, 60, 5))
     assert client.informes == [(AYER, "all")]  # not every five minutes
 
-    _intentar(pg, client, range(60, 241, 5))
-    assert client.informes == [(AYER, "all")] * 5
-    assert _control(pg) == [(AYER, None, 0)]  # unknown, never asked again: the older days get their turn
+    _intentar(pg, client, range(60, 18 * 60, 5))  # 1, 2, 4 and 8 hours apart: an outage of a day does not lose it
+    assert client.informes.count((AYER, "all")) == 5
+    assert _control(pg) == []
 
-    _intentar(pg, client, range(245, 246))
-    assert client.informes[-1] == (AYER - timedelta(days=1), "all")
+    _intentar(pg, client, range(18 * 60, 48 * 60, 30))
+    assert client.informes.count((AYER, "all")) == 6
+    assert (AYER, None, 0) in _control(pg)  # unknown, never asked again
+
+
+def test_while_a_day_waits_the_others_get_their_turn_one_request_an_hour(pg: Engine) -> None:
+    client = ControlClient(AnuraError("calls-status", status=503))
+    _intentar(pg, client, range(0, 4 * 60, 5))
+    ayer, antes, tercero = (AYER - timedelta(days=n) for n in range(3))
+    assert [dia for dia, _ in client.informes] == [ayer, ayer, antes, ayer]
+    _intentar(pg, client, range(4 * 60, 6 * 60, 5))
+    assert [dia for dia, _ in client.informes][4:] == [antes, tercero]
 
 
 def test_a_report_that_comes_back_within_the_tries_is_stored(pg: Engine) -> None:
@@ -973,5 +983,5 @@ def test_a_difference_is_kept_when_the_re_read_never_works(pg: Engine) -> None:
         def cdrs(self, desde: datetime, hasta: datetime, *, timeout: float | None = None) -> list[dict[str, Any]]:
             raise AnuraError("cdrs", kind="ReadTimeout")
 
-    _intentar(pg, SinRelectura(4), range(0, 300, 60))
-    assert _control(pg) == [(AYER, 4, 0)]
+    _intentar(pg, SinRelectura(4), range(0, 32 * 60, 30))
+    assert (AYER, 4, 0) in _control(pg)

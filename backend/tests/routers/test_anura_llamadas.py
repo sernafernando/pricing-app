@@ -123,6 +123,7 @@ class TestRegistro:
 
     def test_an_internal_call_goes_from_interno_to_interno(self, client, auth_headers):
         [fila] = _pedir(client, auth_headers, direccion="interna")["items"]
+        assert fila["linea"] == "Recepcion (ext. 400)"  # the line of who the row shows: the caller's
         assert (fila["quien"], fila["otra_punta"]) == ("Recepcion", "DEPOSITO")
         assert fila["recorrido"] == ["Recepcion", "DEPOSITO"]
         assert (fila["hablado_seg"], fila["espera_seg"], fila["numero"]) == (53, 9, None)

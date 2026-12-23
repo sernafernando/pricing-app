@@ -62,9 +62,10 @@ CONTROL_DESDE_HORA = 3
 CONTROL_TIMEOUT_SEG = 20.0
 # How many finished days back an unchecked one is still compared (an outage, a report that failed all day).
 CONTROL_DIAS = 7
-# A report that fails (a timeout, a 5xx, an unknown shape) is asked again this often, and given up after so many tries.
+# A report that fails (a timeout, a 5xx, an unknown shape) is asked again after this long, doubled each time, and given
+# up after so many tries (31 hours): an outage does not lose the day and an unknown answer is not asked forever.
 CONTROL_REINTENTO = timedelta(hours=1)
-CONTROL_INTENTOS = 5
+CONTROL_INTENTOS = 6
 
 SessionFactory = Callable[[], AbstractContextManager[Session]]
 
@@ -379,19 +380,25 @@ def controlar_dia(
     tiempo_restante: Callable[[], float],
 ) -> Optional[dict[str, Any]]:
     """Compare the calls of the newest finished day not checked yet, at most `CONTROL_DIAS` back, with Anura's own
-    report: one day per run, each day once (`anura_control_diario`), with this run's token. When they differ the day is read again first, so a call that reached Anura late is stored
-    and only a real difference stays. A failure is logged by status and tried again an hour later,
-    nothing else being asked meanwhile; after `CONTROL_INTENTOS` failures, or at once when Anura refuses the report (a
-    4xx other than 429), the day is settled with what is known, never asked again. Only a refused token
-    propagates. Returns what was compared, or None."""
+    report: one day per run, each day once (`anura_control_diario`), with this run's token.
+    When they differ the day is read again first, so a call that reached Anura late is stored and only a real difference
+    stays. After a failure nothing is asked for an hour, and that day waits longer each time while the others get their
+    turn; after `CONTROL_INTENTOS` failures, or at once when Anura refuses the report (a 4xx other than 429), the day is
+    settled with what is known, never asked again. Only a refused token propagates. Returns what was compared, or None."""
     local = now.astimezone(ART)
     if should_stop() or local.hour < CONTROL_DESDE_HORA:
         return None
     ultimos = [local.date() - timedelta(days=n) for n in range(1, CONTROL_DIAS + 1)]
     with session_factory() as db:
         previos = {c.dia: c for c in db.scalars(select(AnuraControlDiario).where(AnuraControlDiario.dia.in_(ultimos)))}
-        dia = next((d for d in ultimos if d not in previos or not previos[d].listo), None)
-        if dia is None or any(not c.listo and now - c.controlado_at < CONTROL_REINTENTO for c in previos.values()):
+        fallados = {d: c for d, c in previos.items() if not c.listo}
+        if any(now - c.controlado_at < CONTROL_REINTENTO for c in fallados.values()):
+            return None
+        en_espera = {
+            d for d, c in fallados.items() if now - c.controlado_at < CONTROL_REINTENTO * 2 ** (c.intentos - 1)
+        }
+        dia = next((d for d in ultimos if d not in en_espera and (d not in previos or d in fallados)), None)
+        if dia is None:
             return None
         intentos = previos[dia].intentos if dia in previos else 0
         nuestras = _nuestras(db, dia)
@@ -423,6 +430,8 @@ def controlar_dia(
         intentos += 1
         rechazado = exc.status is not None and exc.status != 429 and 400 <= exc.status < 500
         listo = rechazado or intentos >= CONTROL_INTENTOS
+        if listo:
+            logger.warning("anura daily check: %s given up after %s tries", dia.isoformat(), intentos)
         # Only the re-read is allowed to fail with the report in hand: the difference it showed is kept.
         if internas is None:
             total = None
