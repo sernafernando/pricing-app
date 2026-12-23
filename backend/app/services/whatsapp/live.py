@@ -78,6 +78,12 @@ def publish_assigned(db: Session, chat_ids: Sequence[int]) -> None:
         db.rollback()
 
 
+def publish_access_changed(user_id: int) -> None:
+    """The user got or lost a grant to a customer's chats: their open inboxes and top bar ask again. It names no chat:
+    who lost it may no longer learn about them."""
+    sse_publish_any_process(CHANNEL, {"resync": True}, usuario_id=user_id)  # never raises
+
+
 def publish_changes(db: Session, changes: Changes) -> None:
     """Call it after the commit. Best-effort: the message is stored already, so a failure here is logged (its type
     only) and never reaches the caller; the browser catches up on its next connection."""

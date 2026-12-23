@@ -513,6 +513,7 @@ def otorgar_acceso(
     except ContactoError as error:
         raise _rechazo(error) from error
     (creado,) = accesos.listar(db, usuario, es_config=True, acceso_id=acceso.id)
+    live.publish_access_changed(creado.usuario_id)
     return AccesoOut.model_validate(asdict(creado))
 
 
@@ -532,9 +533,10 @@ def quitar_acceso(
 ) -> Response:
     """End a read-only grant now. Only the line's owner or `whatsapp.config`; audited."""
     try:
-        accesos.revocar(db, usuario, acceso_id, es_config=verificar_permiso(db, usuario, CONFIG))
+        whose = accesos.revocar(db, usuario, acceso_id, es_config=verificar_permiso(db, usuario, CONFIG))
     except ContactoError as error:
         raise _rechazo(error) from error
+    live.publish_access_changed(whose)
     return Response(status_code=204)
 
 

@@ -10,7 +10,8 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from app.models.cliente_contacto import ClienteVendedor
-from app.models.whatsapp import WhatsappMessage
+from app.models.tb_customer import TBCustomer
+from app.models.whatsapp import WhatsappAccesoCliente, WhatsappMessage
 from app.models.whatsapp_unread import WhatsappUnreadStart
 from app.services.whatsapp import live, unread
 from app.services.whatsapp_accesos import lector_de
@@ -268,3 +269,53 @@ def test_a_change_of_seller_is_told_to_who_reads_the_chat(db, gente, escena, avi
     avisos.clear()
     live.publish_assigned(db, [])
     assert avisos == []
+
+
+def test_covering_a_colleague_counts_in_shared_while_the_access_lasts(db, gente, escena, llega):
+    """Owner 23/12: whoever has temporary access to a colleague's customers gets those chats in the blue count."""
+    own, now = escena["de_beto"], datetime.now(timezone.utc)
+    covering, expired = gente["prestado"], gente["vencido"]
+    for usuario in (covering, expired):
+        unread.ensure_start(db, usuario.id)
+    llega(own)
+    access = db.query(WhatsappAccesoCliente).filter_by(usuario_id=covering.id).one()
+    access.desde, access.hasta = now + timedelta(hours=1), now + timedelta(hours=3)
+    db.flush()
+
+    def at(usuario, hours: int) -> tuple:
+        lector = lector_de(db, usuario)
+        _, mine, shared, chats = unread_chats(db, lector, limit=20, ahora=now + timedelta(hours=hours))
+        return mine, shared, [c.chat_id for c in chats]
+
+    assert at(covering, 0) == (0, 0, [])  # not started
+    assert at(covering, 2) == (0, 1, [own.id])
+    assert at(covering, 4) == (0, 0, [])  # over
+    assert at(expired, 2) == (0, 0, [])
+
+    access.hasta = None
+    db.add(ClienteVendedor(cust_id=own.cust_id, sm_id=77))
+    covering.sm_id = 77
+    db.flush()
+    assert at(covering, 2) == (1, 0, [own.id])  # their own customer: mine, never both
+    access.revocado_at = now
+    db.flush()
+    assert at(covering, 2) == (0, 0, [])
+
+
+def test_who_gets_or_loses_an_access_is_told_at_once_with_no_chat_named(
+    client, auth_headers, ver, grant_permiso, rol_ventas, db, gente, escena, avisos
+):
+    grant_permiso(rol_ventas, "whatsapp.config")
+    db.add(TBCustomer(comp_id=1, cust_id=100, cust_name="CLIENTE UNO"))
+    db.flush()
+    quien = gente["comun"]
+    datos = {"usuario_id": quien.id, "cust_id": 100, "phone_id": escena["de_beto"].phone_id}
+    r = client.post("/api/whatsapp/accesos", json=datos, headers=auth_headers)
+    assert r.status_code == 201, r.text
+    told = (live.CHANNEL, {"resync": True}, quien.id)
+    assert avisos == [told]
+    url = f"/api/whatsapp/accesos/{r.json()['id']}"
+    assert client.delete(url, headers=auth_headers).status_code == 204
+    assert avisos == [told, told]
+    assert client.delete(url, headers=auth_headers).status_code == 409
+    assert avisos == [told, told]

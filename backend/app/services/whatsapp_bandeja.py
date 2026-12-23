@@ -37,7 +37,7 @@ from app.services.cliente_contacto import COMP_ID, ContactoError, genericos
 from app.services.clientes_busqueda import condicion_busqueda
 from app.services.permisos_service import users_with_permissions
 from app.services.whatsapp import unread
-from app.services.whatsapp_accesos import TODAS_LINEAS, Lector, linea_visible, oculto_familiar, visible
+from app.services.whatsapp_accesos import TODAS_LINEAS, Lector, con_acceso, linea_visible, oculto_familiar, visible
 from app.services.whatsapp_vinculos import busqueda_chat, columnas_estado
 
 Filtro = Literal["mios", "sin_responder", "por_vincular", "internos"]
@@ -330,8 +330,8 @@ def unread_chats(
     db: Session, lector: Lector, *, limit: int, ahora: Optional[datetime] = None
 ) -> Tuple[bool, int, int, List[ChatBandeja]]:
     """The top bar's WhatsApp icon: whether this user sees any line, his own unread chats (`_is_mine`), the other unread
-    ones on the shared lines (no owner: unassigned or another seller's), and the newest of both. Another seller's own
-    line is neither, for who reads every line. A familiar chat is left out for everyone, its line's owner included."""
+    ones on the shared lines (no owner: unassigned or another seller's) or covered for a colleague while the grant
+    lasts, and the newest of both. The rest of another seller's own line is neither, for who reads every line. A familiar chat is left out for everyone, its line's owner included."""
     ahora = ahora or datetime.now(timezone.utc)
     if db.scalar(select(P.id).where(_linea_util(), linea_visible(lector, ahora)).limit(1)) is None:
         return False, 0, 0, []
@@ -342,7 +342,7 @@ def unread_chats(
         .where(
             visible(lector, ahora),
             not_(oculto_familiar(None)),
-            or_(P.sm_id.is_(None), mine),
+            or_(P.sm_id.is_(None), con_acceso(lector, ahora), mine),
             unread.is_unread(db, lector.usuario_id),
         )
         .order_by(C.last_message_at.desc().nulls_last(), C.id.desc())
