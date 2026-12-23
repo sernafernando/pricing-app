@@ -46,7 +46,7 @@ def require_permission(permission: str):
 
 
 # =============================================================================
-# ENDPOINTS DE CONSULTA (requieren documentos.imprimir)
+# ENDPOINTS DE CONSULTA (cada uno pide documentos.imprimir o documentos.disenar)
 # =============================================================================
 
 

@@ -98,6 +98,19 @@ ENDPOINTS: list[tuple[str, str, dict | None, list[str]]] = [
     ("GET", "/api/rrhh/motivos-ausencia", None, ["rrhh.ver"]),
     ("GET", "/api/rrhh/sanciones/placeholders", None, ["rrhh.ver"]),
 ]
+# Past the gate these need Postgres-only SQL or the network, which the tests do not have; every other route must answer.
+FALLAN_SIN_POSTGRES_O_RED = {
+    ("POST", "/api/commercial-transactions/sync"),
+    ("POST", "/api/productos/1/force-sync"),
+    ("GET", "/api/ml-catalog/catalog-status"),
+    ("GET", "/api/ventas-fuera-ml/operaciones"),
+    ("GET", "/api/ventas-fuera-ml/operaciones/count"),
+    ("GET", "/api/ventas-fuera-ml"),
+    ("GET", "/api/ventas-fuera-ml/stats"),
+    ("POST", "/api/ventas-fuera-ml/override"),
+    ("DELETE", "/api/ventas-fuera-ml/override/1"),
+    ("GET", "/api/rentabilidad-fuera/buscar-productos"),
+}
 CASOS = [(m, u, b, permiso) for m, u, b, permisos in ENDPOINTS for permiso in permisos]
 
 
@@ -134,8 +147,10 @@ def test_each_screen_that_calls_it_keeps_it(
         for otro in ("ventas_fuera.ver_todos_vendedores", "ventas_fuera.ver_costo", "ventas.editar_costo"):
             grant_permiso(rol_ventas, otro)
     r = client.request(metodo, url, json=body, headers=auth_headers)
-    # Postgres-only SQL may fail on SQLite, but only past the gate.
-    assert r.status_code not in (401, 403, 405, 422), (metodo, url, permiso, r.status_code, r.text[:300])
+    esperados = {200, 404}  # 404 with the resource's own message: the test ids do not exist
+    if (metodo, url.split("?")[0]) in FALLAN_SIN_POSTGRES_O_RED:
+        esperados.add(500)
+    assert r.status_code in esperados, (metodo, url, permiso, r.status_code, r.text[:300])
 
 
 def test_a_brand_titular_without_permissions_still_reads_the_pm_list(client, auth_headers, active_user, db):
