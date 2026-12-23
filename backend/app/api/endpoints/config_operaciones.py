@@ -347,7 +347,7 @@ def validar_pin(
     current_user: Usuario = Depends(get_current_user),
 ) -> ValidarPinResponse:
     """
-    Valida un PIN de operador. Usado por el componente PinLock del frontend.
+    Valida un PIN de operador. Usado por el componente PinLock del frontend y por Control Depósito.
     Solo busca entre operadores activos.
     """
     operador = db.query(Operador).filter(Operador.pin == payload.pin, Operador.activo.is_(True)).first()

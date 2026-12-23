@@ -1,7 +1,7 @@
 """Pedidos pendientes (export): the Export tab, with its permission, keeps a real 200 on every route it calls (security,
 same class as #2742; the denials and the caller map are in `test_pedidos_export_permisos.py`). On Postgres, as
 production (`/pedidos-local` runs DISTINCT ON), so a 500 behind the gate can never pass as "allowed". One active order
-seeded; the two syncs are stubbed (they call the ERP). Invented data."""
+seeded; the sync is stubbed (it calls the ERP). Invented data."""
 
 from __future__ import annotations
 
@@ -10,7 +10,6 @@ from decimal import Decimal
 
 import pytest
 
-from app.api.endpoints import pedidos_export_simple
 from app.models.sale_order_header import SaleOrderHeader
 from app.models.tb_customer import TBCustomer
 from tests.routers._pg_app import engine  # noqa: F401 - the fixture, by name
@@ -21,35 +20,11 @@ pytestmark = pytest.mark.postgres
 COMP, BRA, CUST = 1, 7, 77101
 
 
-class _ERPRespondio:
-    """`httpx.AsyncClient` of the Export 80 sync: answers as the ERP would, without the network."""
-
-    def __init__(self, *a, **k) -> None:
-        pass
-
-    async def __aenter__(self):
-        return self
-
-    async def __aexit__(self, *a) -> None:
-        return None
-
-    async def post(self, url):
-        class _R:
-            def raise_for_status(self) -> None:
-                pass
-
-            def json(self) -> dict:
-                return {"registros_obtenidos": 0}
-
-        return _R()
-
-
 @pytest.fixture(autouse=True)
 def _sin_erp(monkeypatch):
     async def _sync_local(days: int) -> None:
         return None
 
-    monkeypatch.setattr(pedidos_export_simple.httpx, "AsyncClient", _ERPRespondio)
     monkeypatch.setattr("app.scripts.sync_sale_orders_all.main_async", _sync_local)
 
 

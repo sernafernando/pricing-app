@@ -34,6 +34,10 @@ const extractChallengeWord = (text) => {
   return words[Math.floor(Math.random() * words.length)];
 };
 
+// The 409 of an EAN shared by several items is a dict without `code`: its message is the root of the body, not `detail`.
+const scanErrorMessage = (err) =>
+  err.response?.data?.detail || err.response?.data?.message || 'Error procesando escaneo';
+
 // ── Component ───────────────────────────────────────────────
 
 export default function ControlDeposito() {
@@ -212,8 +216,8 @@ function ControlDepositoInner() {
     return trimmed;
   };
 
-  const executeScan = async (value, operadorId = null) => {
-    const body = { value };
+  const executeScan = async (codigo, operadorId = null) => {
+    const body = { codigo };
     if (operadorId) body.operador_id = operadorId;
 
     const { data } = await api.post('/rma-control-deposito/scan', body);
@@ -241,18 +245,16 @@ function ControlDepositoInner() {
       }
 
       setScanFeedback({
-        type: data.ok ? 'success' : 'error',
-        message: data.mensaje || (data.ok ? 'Escaneado correctamente' : 'Error al escanear'),
+        type: 'success',
+        message: data.message || 'Escaneado correctamente',
       });
 
-      if (data.ok) {
-        cargarDatos();
-        cargarStats();
-      }
+      cargarDatos();
+      cargarStats();
     } catch (err) {
       setScanFeedback({
         type: 'error',
-        message: err.response?.data?.detail || 'Error procesando escaneo',
+        message: scanErrorMessage(err),
       });
     }
 
@@ -276,11 +278,11 @@ function ControlDepositoInner() {
     setPinError(null);
 
     try {
-      const { data: pinData } = await api.post('/config-operaciones/validar-pin', {
+      const { data: pinData } = await api.post('/config-operaciones/operadores/validar-pin', {
         pin: pinValue,
       });
 
-      if (!pinData.valid) {
+      if (!pinData.ok) {
         setPinError('PIN inválido');
         setPinLoading(false);
         return;
@@ -289,22 +291,21 @@ function ControlDepositoInner() {
       // Re-execute scan with operador_id
       setShowPinModal(false);
       setPinValue('');
+      setPendingScanPayload(null);
 
       try {
         const data = await executeScan(pendingScanPayload, pinData.operador_id);
         setScanFeedback({
-          type: data.ok ? 'success' : 'error',
-          message: data.mensaje || (data.ok ? 'Escaneado correctamente' : 'Error al escanear'),
+          type: 'success',
+          message: data.message || 'Escaneado correctamente',
         });
 
-        if (data.ok) {
-          cargarDatos();
-          cargarStats();
-        }
+        cargarDatos();
+        cargarStats();
       } catch (err) {
         setScanFeedback({
           type: 'error',
-          message: err.response?.data?.detail || 'Error procesando escaneo',
+          message: scanErrorMessage(err),
         });
       }
 
@@ -314,7 +315,6 @@ function ControlDepositoInner() {
       setPinError(err.response?.data?.detail || 'Error validando PIN');
     } finally {
       setPinLoading(false);
-      setPendingScanPayload(null);
     }
   };
 
@@ -576,12 +576,12 @@ function ControlDepositoInner() {
               <tbody>
                 {items.map((item) => (
                   <tr key={item.id}>
-                    <td className={styles.cellMono}>{item.serie || '—'}</td>
+                    <td className={styles.cellMono}>{item.serial_number || '—'}</td>
                     <td className={styles.cellMono}>{item.ean || '—'}</td>
                     <td className={styles.cellProducto} title={item.producto_desc}>
                       {item.producto_desc || '—'}
                     </td>
-                    <td>{item.caso || '—'}</td>
+                    <td>{item.numero_caso || '—'}</td>
                     <td>
                       <span
                         className={styles.badge}
@@ -593,20 +593,20 @@ function ControlDepositoInner() {
                       </span>
                     </td>
                     <td className={styles.cellDate}>
-                      {item.escaneado_rma ? (
+                      {item.pistoleado_rma_fecha ? (
                         <span className={styles.dateScanned}>
                           <Clock size={13} />
-                          {formatDateTime(item.escaneado_rma)}
+                          {formatDateTime(item.pistoleado_rma_fecha)}
                         </span>
                       ) : (
                         <span className={styles.cellMuted}>—</span>
                       )}
                     </td>
                     <td className={styles.cellDate}>
-                      {item.escaneado_deposito ? (
+                      {item.pistoleado_depo_fecha ? (
                         <span className={styles.dateScanned}>
                           <Clock size={13} />
-                          {formatDateTime(item.escaneado_deposito)}
+                          {formatDateTime(item.pistoleado_depo_fecha)}
                         </span>
                       ) : (
                         <span className={styles.cellMuted}>—</span>
@@ -746,7 +746,7 @@ function ControlDepositoInner() {
 
             <div className={styles.modalBody}>
               <div className={styles.challengeItemInfo}>
-                <p><strong>Serie:</strong> {noBajaItem.serie || '—'}</p>
+                <p><strong>Serie:</strong> {noBajaItem.serial_number || '—'}</p>
                 <p><strong>Producto:</strong> {noBajaItem.producto_desc || '—'}</p>
               </div>
 
