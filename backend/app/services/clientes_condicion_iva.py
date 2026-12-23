@@ -238,7 +238,10 @@ def comparar_con_gbp(db: Session) -> None:
         .outerjoin(ClienteCondicionIva, ClienteCondicionIva.cust_id == OdooCliente.pricing_cust_id)
         # Without GBP's date the copy is still ours, from the create.
         .where(
-            OdooCliente.origen == "alta", OdooCliente.documento_tipo == "DNI", TBCustomer.cust_lastupdate.is_not(None)
+            OdooCliente.origen == "alta",
+            OdooCliente.documento_tipo == "DNI",
+            TBCustomer.cust_lastupdate.is_not(None),
+            TBFiscalClass.fc_desc.is_not(None),
         )
     ).all()
     for propio, en_gbp, estado in filas:

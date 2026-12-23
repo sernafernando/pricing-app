@@ -166,3 +166,12 @@ def test_a_failure_here_never_stops_the_customers_and_the_next_read_does_it(
     assert db.get(TBCustomer, (1, CLIENTE)).fc_id == RI
     leer(db)
     assert vale(db)[0] == "Consumidor Final" and vale(db)[2] == "IVA Responsable Inscripto"
+
+
+def test_a_new_customer_with_a_nameless_condition_is_not_compared_yet(db: Session, gbp: Gbp) -> None:
+    """A condition nobody can read would stop the comparison of every customer."""
+    db.add(TBFiscalClass(fc_id=99, fc_desc=None))
+    creado_en_pricing(db)
+    en_gbp(gbp, 99)
+    leer(db)
+    assert db.get(ClienteCondicionIva, CLIENTE) is None
