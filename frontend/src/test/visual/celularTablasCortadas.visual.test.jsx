@@ -273,6 +273,13 @@ describe.each([
     sinAnchoDeMas();
     nadaCortado(document.querySelector('[class*="_container_"]'));
     await shot(`config-${solapa.split(' ')[0]}-${ancho}-${theme}`);
+    // Its form: every field inside its card.
+    screen.getByRole('button', { name: /^(Crear Sector|Agregar Usuario|Nuevo Tipo|Crear Workflow)$/ }).element().click();
+    const formulario = () => document.querySelector('[class*="_formCard_"], form');
+    await expect.poll(formulario).not.toBeNull();
+    nadaCortado(formulario());
+    sinAnchoDeMas();
+    await shot(`config-form-${solapa.split(' ')[0]}-${ancho}-${theme}`);
   });
 
   it('measures: the fields of the window do not make the phone zoom in', async () => {

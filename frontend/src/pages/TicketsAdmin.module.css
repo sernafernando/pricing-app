@@ -4,7 +4,7 @@
    render wide configuration tables (sectors, ticket types, workflows) that
    read better with the full viewport than centred inside dead gutters. */
 .container {
-  composes: screen from '../styles/phone.module.css';
+  composes: screen fields from '../styles/phone.module.css';
   padding: var(--spacing-lg);
 }
 
