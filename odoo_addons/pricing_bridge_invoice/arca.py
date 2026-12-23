@@ -178,6 +178,16 @@ def same(request: dict[str, Any], other: dict[str, Any]) -> bool:
     return exact and all(abs(request[key] - other[key]) < 0.005 for key in ("total", "net", "vat"))
 
 
+def changed(sent: dict[str, Any], now: dict[str, Any]) -> list[str]:
+    """What an invoice has now that differs from the request ARCA may have approved. `now` has only what is frozen:
+    the date and the number are not, a new attempt has its own."""
+    return [
+        name
+        for name, value in now.items()
+        if (abs(sent[name] - value) >= 0.005 if isinstance(value, float) else sent[name] != value)
+    ]
+
+
 def outcome(saved_cae: str | None, busy: bool, last_state: str | None) -> str:
     """What is known of an invoice that had no CAE when the call began. `saved_cae` and `last_state` are read now;
     `busy`: another call is sending it."""

@@ -14,6 +14,7 @@ class PricingAfipRequest(models.Model):
     # Not many2one: a foreign key would wait for the invoice's row, which the sending transaction holds.
     move_id = fields.Integer("Invoice id", required=True, index=True)
     journal_id = fields.Integer("Journal id", required=True)
+    pos = fields.Integer("Point of sale")
     doc_type = fields.Char("Document type", required=True)
     environment = fields.Char("Which ARCA", required=True)
     partner_id = fields.Integer("Customer id")
@@ -23,6 +24,7 @@ class PricingAfipRequest(models.Model):
     condition = fields.Integer("Receiver VAT condition")
     date = fields.Char("Voucher date")
     currency = fields.Char()
+    untaxed = fields.Float("Untaxed amount of the invoice", digits=(16, 2))
     total = fields.Float(digits=(16, 2))
     net = fields.Float(digits=(16, 2))
     vat = fields.Float(digits=(16, 2))

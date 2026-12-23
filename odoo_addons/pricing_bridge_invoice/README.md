@@ -32,17 +32,20 @@ ARCA only refuses a number already taken; it cannot tell that a request is a rep
 
 1. Each request is written in `pricing.afip.request`, in its own transaction, before it is sent.
 2. One invoice at a time enters each series (journal and document type).
-3. If an answer was lost, or Odoo stopped before saving the CAE, the next invoice of that series first asks ARCA for that number. If it was issued, its CAE
+3. From then until it is known what became of it, the invoice's customer, type, journal, point of sale, currency and
+   amounts are frozen: if they changed, nothing is sent, and it cannot be deleted. Put it back as it was and post it.
+4. If an answer was lost, or Odoo stopped before saving the CAE, the next invoice of that series first asks ARCA for that number. If it was issued, its CAE
    is given to its invoice. If ARCA does not answer, nothing is sent.
 
 **What a person may see:** "ARCA does not answer whether an earlier invoice was issued" (try again later), or "It needs
-a person": ARCA issued a number whose invoice was changed or deleted in Odoo. Until that is solved, no invoice of that
-series is sent.
+a person": ARCA issued a number whose invoice was cancelled or deleted in Odoo, or that was changed and cannot be put back
+as it was. Until that is solved, no invoice of that series is sent.
 
 **How a person solves it:**
 
 1. Look the number up in ARCA's own page, and see which sale it belongs to.
-2. Enter that voucher in the accounting, or credit it, as the accountant says.
+2. Enter that voucher in the accounting, or credit it in ARCA's own page, as the accountant says. Odoo refuses its credit
+   note: this module has no approval of it written down. The same goes for invoices older than the module.
 3. In the Odoo shell, with a backup, let the series go on. The number is in the message; the note is kept.
 
 ```python

@@ -17,6 +17,8 @@ INVOICE_LOCK = 842171
 # Another version may ask for the CAE some other way, and our protection would be skipped without an error.
 TESTED_VERSION = "18.0.1.5.0"
 ARGENTINA = ZoneInfo("America/Argentina/Buenos_Aires")
+# What an invoice cannot change while ARCA may have approved it.
+FROZEN_FIELDS = ("journal_id", "pos", "doc_type", "partner_id", "currency", "untaxed", "total")
 REQUEST_FIELDS = ("number", "receiver_type", "receiver", "date", "currency", "total", "net", "vat")
 
 
@@ -139,7 +141,7 @@ class AccountMove(models.Model):
 
     def _pricing_issue(self):
         self.ensure_one()
-        self.company_id._pricing_arca()
+        environment = self.company_id._pricing_arca()
         version = get_manifest("l10n_ar_afipws_fe").get("version")
         if version != TESTED_VERSION:
             raise UserError(_("Nothing was sent to ARCA: l10n_ar_afipws_fe %s was never tested with this.", version))
@@ -148,6 +150,9 @@ class AccountMove(models.Model):
             # BCentral would post it with a made up CAE.
             raise UserError(_("There is no ARCA certificate for this environment: the invoice was not issued."))
         with self._pricing_series():
+            # Settling looks at the series this invoice has now: what it was sent as has to be the same one.
+            for request in self._pricing_unresolved([environment]):
+                self._pricing_check_unchanged(request)
             next_number = self._pricing_settle()
             if self.afip_auth_code:
                 return  # recovered
@@ -196,6 +201,49 @@ class AccountMove(models.Model):
                 last = self.env(cr=now)["pricing.afip.request"].sudo().search(domain, order="id desc", limit=1)
                 return arca.outcome(saved, busy, last.state), last.message, last.environment
 
+    # --- Frozen from the moment it is sent until it is known what became of it --------------------------------------
+
+    def _pricing_content(self):
+        """See `FROZEN_FIELDS`."""
+        self.ensure_one()
+        return {
+            "journal_id": self.journal_id.id,
+            "pos": self.journal_id.l10n_ar_afip_pos_number,
+            "doc_type": self.l10n_latam_document_type_id.code,
+            "partner_id": self.commercial_partner_id.id,
+            "currency": self.currency_id.l10n_ar_afip_code,
+            "untaxed": self.amount_untaxed,
+            "total": self.amount_total,
+        }
+
+    def _pricing_check_unchanged(self, request):
+        if arca.changed(request, self._pricing_content()):
+            raise UserError(
+                _(
+                    "This invoice was sent to ARCA as type %s, number %s, for %.2f, and it may have been issued. In Odoo "
+                    "it was changed since: customer, type, journal, currency or amount. Nothing more is sent until it is "
+                    "put back as it was and posted again. If that is not possible, it needs a person.",
+                    request["doc_type"],
+                    request["number"],
+                    request["total"],
+                )
+            )
+
+    def _pricing_unresolved(self, environments):
+        """This invoice's requests that ARCA may have approved, whatever their series, newest first."""
+        self.ensure_one()
+        states = [*arca.PENDING, arca.ISSUED]
+        domain = [("move_id", "=", self.id), ("environment", "in", environments), ("state", "in", states)]
+        with self._pricing_cursor() as cr:
+            requests = self.env(cr=cr)["pricing.afip.request"].sudo().search(domain, order="id desc")
+            return requests.read(["number", *FROZEN_FIELDS])
+
+    @api.ondelete(at_uninstall=False)
+    def _pricing_unlink_unresolved(self):
+        for move in self.filtered(lambda move: move._pricing_needs_cae()):
+            if move._pricing_unresolved([arca.HOMOLOGATION, arca.PRODUCTION]):
+                raise UserError(_("ARCA may have issued this invoice: post it again to find out, do not delete it."))
+
     @contextmanager
     def _pricing_series(self):
         with self._pricing_cursor() as cr:
@@ -206,13 +254,7 @@ class AccountMove(models.Model):
     def _pricing_guard(self, ws):
         """Wrap `ws` (see `arca.guard`). Called for every connection made while this invoice is being sent."""
         self.ensure_one()
-        base = {
-            "move_id": self.id,
-            "journal_id": self.journal_id.id,
-            "doc_type": self.l10n_latam_document_type_id.code,
-            "partner_id": self.commercial_partner_id.id,
-            "environment": self.company_id._pricing_arca(),
-        }
+        base = {"move_id": self.id, "environment": self.company_id._pricing_arca(), **self._pricing_content()}
         origin = self.reversed_entry_id
         sent = origin._pricing_sent() if origin else {}
         if sent.get("environment") != base["environment"]:
@@ -220,6 +262,14 @@ class AccountMove(models.Model):
 
         def checking(invoice):
             receiver = credited = None
+            if origin and not sent:
+                raise UserError(
+                    _(
+                        "The invoice %s has no ARCA approval written down here (it is older than this module, or a person "
+                        "solved it): its credit note is made in ARCA's own page.",
+                        origin.document_number,
+                    )
+                )
             if sent:
                 receiver = (sent["receiver_type"], int(sent["receiver"]))
                 pos = origin.journal_id.l10n_ar_afip_pos_number
@@ -266,7 +316,7 @@ class AccountMove(models.Model):
         with self._pricing_cursor() as cr:
             cr.execute(arca.UNSETTLED, (self.journal_id.id, doc_type, environment))
             requests = self.env(cr=cr)["pricing.afip.request"].sudo().browse([row[0] for row in cr.fetchall()])
-            pending = requests.read(["move_id", "partner_id", "state", *REQUEST_FIELDS])
+            pending = requests.read(["move_id", "state", *FROZEN_FIELDS, *REQUEST_FIELDS])
         if not pending:
             return None
         ws = self.company_id.get_connection("wsfe").connect()
@@ -280,29 +330,27 @@ class AccountMove(models.Model):
             if state == arca.ISSUED:
                 holder = self.search([("afip_auth_code", "=", voucher["cae"])], limit=1)
                 if not holder:
-                    self.browse(request["move_id"])._pricing_recover(voucher, request["partner_id"])
+                    self.browse(request["move_id"])._pricing_recover(voucher, request)
                 elif holder.id != request["move_id"]:
                     state = arca.NOT_ISSUED
             with self._pricing_cursor() as cr:
                 self.env(cr=cr)["pricing.afip.request"].sudo().browse(request["id"]).write({"state": state})
         return next_number
 
-    def _pricing_recover(self, voucher, partner_id):
+    def _pricing_recover(self, voucher, request):
         """Give this invoice the CAE that ARCA approved and Odoo never got to save."""
         move = self.exists()
         if not move:
             raise UserError(
                 _("ARCA issued number %s and its invoice is no longer in Odoo. It needs a person.", voucher["number"])
             )
+        move._pricing_check_unchanged(request)
         was_draft = move.state == "draft"
         if was_draft:
             rate = move.invoice_currency_rate
             move.invoice_date = datetime.strptime(voucher["date"], "%Y%m%d").date()
             move.invoice_currency_rate = rate
-        changed = move.commercial_partner_id.id != partner_id or move.currency_id.compare_amounts(
-            move.amount_total, voucher["total"]
-        )
-        if move.state == "cancel" or changed:
+        if move.state == "cancel" or move.currency_id.compare_amounts(move.amount_total, voucher["total"]):
             raise UserError(
                 _("ARCA issued number %s, but its invoice was changed in Odoo. It needs a person.", voucher["number"])
             )

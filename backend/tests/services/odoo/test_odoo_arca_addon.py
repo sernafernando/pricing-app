@@ -7,6 +7,7 @@ import base64
 import importlib.util
 import json
 import sys
+from contextlib import contextmanager
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
 from typing import Any, Optional
@@ -463,9 +464,14 @@ def factura_odoo(monkeypatch: pytest.MonkeyPatch):
         def write(self, valores: dict) -> dict:
             return valores
 
-    api = SimpleNamespace(model=lambda f: f)
+    api = SimpleNamespace(model=lambda f: f, ondelete=lambda **k: lambda f: f)
     modulos = {
-        "odoo": {"_": str, "api": api, "fields": Campos(), "models": SimpleNamespace(Model=Base)},
+        "odoo": {
+            "_": lambda t, *a: t % a if a else t,
+            "api": api,
+            "fields": Campos(),
+            "models": SimpleNamespace(Model=Base),
+        },
         "odoo.exceptions": {"UserError": type("UserError", (Exception,), {})},
         "odoo.modules": {"__path__": []},
         "odoo.modules.module": {"get_manifest": lambda nombre: {}},
@@ -621,3 +627,76 @@ def test_a_credit_note_has_its_invoices_letter(factura, nota) -> None:
 def test_what_is_not_an_invoice_is_not_credited(tipo) -> None:
     with pytest.raises(arca.Mismatch):
         arca.credit_note_of(tipo)
+
+
+# --- An invoice that changed after it was sent ------------------------------------------------------------------------
+
+ENVIADA = {"journal_id": 8, "pos": 1, "doc_type": "1", "partner_id": 40, "currency": "PES"}
+ENVIADA |= {"untaxed": 100.0, "total": 121.0}
+
+
+@pytest.fixture()
+def enviada(factura_odoo, monkeypatch: pytest.MonkeyPatch):
+    """The invoice A 121.00 that was sent and whose answer was lost, and what is done about it from now on."""
+    factura = factura_odoo("ARS", 1.0)
+    factura.hechos = []
+    pedido = {**ENVIADA, "id": 1, "number": 5, "state": arca.OPEN}
+
+    class Pedidos:
+        sudo = search = lambda self, *a, **k: self
+        read = lambda self, campos: [dict(pedido)]  # noqa: E731
+
+    @contextmanager
+    def cursor():
+        yield None
+
+    factura.id = 1
+    factura.env = lambda cr: {"pricing.afip.request": Pedidos()}
+    factura.journal_id = SimpleNamespace(id=8, l10n_ar_afip_pos_number=1)
+    factura.l10n_latam_document_type_id = SimpleNamespace(code="1")
+    factura.commercial_partner_id = SimpleNamespace(id=40)
+    factura.currency_id = SimpleNamespace(l10n_ar_afip_code="PES")
+    factura.amount_untaxed, factura.amount_total = 100.0, 121.0
+    factura.validation_type, factura.afip_auth_code = "homologation", "86000000000001"
+    factura._compute_validation_type = lambda: None
+    factura.company_id = SimpleNamespace(_pricing_arca=lambda: "homologation")
+    factura._pricing_cursor = factura._pricing_series = cursor
+    factura._pricing_settle = lambda: factura.hechos.append("settled")
+    modulo = type(factura)._pricing_issue.__globals__
+    monkeypatch.setitem(modulo, "get_manifest", lambda nombre: {"version": modulo["TESTED_VERSION"]})
+    return factura
+
+
+CAMBIOS = [
+    {"l10n_latam_document_type_id": SimpleNamespace(code="6")},
+    {"journal_id": SimpleNamespace(id=9, l10n_ar_afip_pos_number=1)},
+    {"journal_id": SimpleNamespace(id=8, l10n_ar_afip_pos_number=7)},
+    {"commercial_partner_id": SimpleNamespace(id=41)},
+    {"currency_id": SimpleNamespace(l10n_ar_afip_code="DOL")},
+    {"amount_total": 242.0},
+    {"amount_untaxed": 110.0},
+]
+
+
+def test_an_invoice_sent_and_not_changed_is_settled_in_its_series(enviada) -> None:
+    enviada._pricing_issue()
+    assert enviada.hechos == ["settled"]
+
+
+@pytest.mark.parametrize("cambio", CAMBIOS)
+def test_an_invoice_changed_after_it_was_sent_is_refused_before_asking_arca(enviada, cambio) -> None:
+    """Sent as an A with its answer lost, it is a B now: ARCA would see two different invoices."""
+    vars(enviada).update(cambio)
+    with pytest.raises(Exception, match="number 5"):
+        enviada._pricing_issue()
+    assert enviada.hechos == []
+
+
+@pytest.mark.parametrize("cambio", CAMBIOS)
+def test_the_cae_of_what_was_sent_is_not_given_to_a_changed_invoice(enviada, cambio) -> None:
+    """Another invoice of the series is the one that finds out that ARCA had approved it."""
+    vars(enviada).update(cambio, state="posted", exists=lambda: enviada, write=enviada.hechos.append)
+    comprobante = {"number": 5, "date": "20261223", "total": 121.0, "cae": "86000000000005", "due": "20270102"}
+    with pytest.raises(Exception, match="number 5"):
+        enviada._pricing_recover(comprobante, {**ENVIADA, "number": 5})
+    assert enviada.hechos == []

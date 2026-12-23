@@ -171,16 +171,12 @@ class TestPricingBridgeInvoice(TestAr):
             {
                 "state": state,
                 "move_id": move.id,
-                "partner_id": move.commercial_partner_id.id,
                 "environment": "homologation",
-                "journal_id": move.journal_id.id,
-                "doc_type": move.l10n_latam_document_type_id.code,
+                **move._pricing_content(),
                 "number": 1,
                 "receiver_type": 80,
                 "receiver": int(move.commercial_partner_id.vat),
                 "date": move.invoice_date.strftime("%Y%m%d"),
-                "currency": "PES",
-                "total": 121.0,
                 "net": 100.0,
                 "vat": 21.0,
             }
@@ -198,12 +194,24 @@ class TestPricingBridgeInvoice(TestAr):
             }
         )
         self.assertEqual(self.env["account.move"].pricing_estado("ARS-1")["estado"], "incierta")
+        self._changed_meanwhile(move)
 
         state = self._issue("ARS-1")
 
         self.assertEqual((state["estado"], state["cae"]), ("emitida", "86000000000001"))
         self.assertTrue(state["numero"].endswith("-00000001"))
         self.assertEqual((move.state, len(self.issued)), ("posted", 1))
+
+    def _changed_meanwhile(self, move):
+        """A B now: neither sent, nor given the A's CAE, nor deleted, until it is an A again."""
+        types = self.env["l10n_latam.document.type"]
+        kind = move.l10n_latam_document_type_id
+        move.l10n_latam_document_type_id = types.search([("code", "=", "6"), ("country_id.code", "=", "AR")], limit=1)
+        for call in (lambda: self._issue("ARS-1"), move.unlink):
+            with self.assertRaises(UserError):
+                call()
+        self.assertEqual((move.state, len(self.issued)), ("draft", 1))
+        move.l10n_latam_document_type_id = kind
 
     def test_an_issued_number_without_its_invoice_stops_the_series_until_it_is_solved(self):
         move = self._draft("ARS-1")
