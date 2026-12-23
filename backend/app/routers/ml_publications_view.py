@@ -2306,7 +2306,7 @@ def stock_audit_ask(
             promo_aplicada=promo,
             ocultar_sin_stock=False,  # the Stock is `stock`'s, over the same publications
             fuera_by_publication=True,
-            stock_by_row=True,
+            stock_by_row=False,
             stock_anywhere_count=False,
             current_user=user,
             db=auth_db,

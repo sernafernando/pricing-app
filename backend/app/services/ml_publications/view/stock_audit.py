@@ -693,14 +693,9 @@ class Audit:
     costos: dict[int, lote.Costo] = field(default_factory=dict)
 
 
-def build(db: Session, f: PublicationFilter, rate: Rate, *, ocultar_sin_stock: bool = False) -> Audit:
+def build(db: Session, f: PublicationFilter, rate: Rate, *, valued: bool = True) -> Audit:
     """Every base row the filter reaches through its publications, plus the products with stock and no publication
-    (module docstring); `ocultar_sin_stock` (metricas-auditoria S6) drops the rows whose ERP + Full is 0."""
-    return _listed(db, f, rate, sin_stock=not ocultar_sin_stock)
-
-
-def _listed(db: Session, f: PublicationFilter, rate: Rate, *, valued: bool = True, sin_stock: bool = True) -> Audit:
-    """The rows `f` lists (`build`), without their value when `valued` is False."""
+    (module docstring), with stock or without it; without their value when `valued` is False."""
     pairs = _pairs(db, f)
     passing = None if f.products is None else frozenset(f.products)
     if passing is not None:  # a publication of several products brings only the ones that pass
@@ -710,7 +705,7 @@ def _listed(db: Session, f: PublicationFilter, rate: Rate, *, valued: bool = Tru
         stock_only = [
             item for (item,) in db.execute(product_select(replace(f, sin_mla=True), T.p.item_id).where(T.p.stock > 0))
         ]
-    audit = _assemble(db, pairs, stock_only, rate, valued=valued, sin_stock=sin_stock)
+    audit = _assemble(db, pairs, stock_only, rate, valued=valued, sin_stock=True)
     if passing is not None:
         for r in audit.rows:
             r.own_sales = r.product.item_id in passing
@@ -867,7 +862,9 @@ def _row_stocks(db: Session, f: PublicationFilter) -> dict[int, tuple[str, ...]]
         erp = "sin_dato" if stock is None else "con_stock" if stock > 0 else "sin_stock"
         return (erp, board.STOCK_ANYWHERE) if erp == "con_stock" or row in full_rows else (erp,)
 
-    return {item: chips(item) for item in stocks.keys() | kinds.keys() | {product for _, product in pairs}}
+    known = stocks.keys() | kinds.keys() | {product for _, product in pairs}
+    # a row's product may be in none of them: gone from the ERP, listed by its variant's publication
+    return {item: chips(item) for item in known | {_row_product(kinds, item) for item in known}}
 
 
 def products_by_stock(
@@ -886,7 +883,7 @@ def stock_counts(db: Session, f: PublicationFilter) -> dict[str, int]:
     filter itself out."""
     found = _row_stocks(db, replace(f, products=None))
     counts = dict.fromkeys(board.STOCK_CHOICES, 0)
-    for r in _listed(db, f, read_rate(db), valued=False).rows:
+    for r in build(db, f, read_rate(db), valued=False).rows:
         for chip in found[r.product.item_id]:
             counts[chip] += 1
     return counts
@@ -991,6 +988,11 @@ def _members(rows: Iterable[Row]) -> list[tuple[Sales, str, Decimal]]:
     return out
 
 
+def _makeup(r: Row) -> tuple[bool, set[str], dict[int, set[str]]]:
+    """What a row's sales are made of: its own, its publications and each variant's."""
+    return r.own_sales, r.own_publications, {item: v.publications for item, v in r.variants.items()}
+
+
 def _fuera_members(rows: Iterable[Row]) -> list[tuple[Sales, str, Decimal]]:
     """`_members` for the fuera Board, keyed by product (a fuera line has no publication): every row's own product,
     with or without a publication, and each variant's or pack's product on itself and on its base row, in base
@@ -1062,10 +1064,8 @@ def add_sales(
     `fuera_view`: the cost, empresas, vendedores and VAT of the rows' fuera sales. The Rotación group stays the whole
     product's, so an empresa or a vendedor reads it apart too."""
     whole = _whole_products(db, audit)
-    seen = {m for r in audit.rows for m in r.publications}
-    extra = {m for w in whole.values() for m in w.publications} - seen
-    # a row without its base product's own fuera sales is not the whole product either
-    partial = bool(extra) or any(not r.own_sales for r in audit.rows)
+    # some row lacks a publication, a variant or its base product's own fuera sales: it is not the whole product
+    partial = any(_makeup(r) != _makeup(whole[r.product.item_id]) for r in audit.rows)
     # the rows' read cannot also be the Rotación's
     apart = (periodo is not None and periodo[1] != today) or (canal != CANAL_ML and fuera_view.narrows)
     own = _fuera_ask(periodo, fuera_view)

@@ -149,6 +149,15 @@ class TestStock:
         found = stock_audit.products_by_stock(session, PublicationFilter(), ("anywhere",))
         assert {ERP, FULL, IN_A_VARIANT, 110} <= found
 
+    def test_a_row_whose_product_left_the_erp_is_counted_as_unknown(self, client, auditor, session) -> None:
+        """Its pack is still published: the row is listed, and the facets answer."""
+        session.execute(text("DELETE FROM productos_erp WHERE item_id = :i"), {"i": IN_A_VARIANT})
+        session.commit()
+        assert IN_A_VARIANT in ids(client, auditor)
+        facets = client.get(FACETS, headers=auditor)
+        assert facets.status_code == 200
+        assert facets.json()["stock"]["sin_dato"] == 2 == len(ids(client, auditor, product_stock="sin_dato"))
+
     @pytest.mark.parametrize(
         "params", [{"product_stock": "x"}, {"product_stock": "sin_dato", "product_stock_exclude": "sin_dato"}]
     )
@@ -180,6 +189,24 @@ class TestRowFilters:
         assert audit(client, auditor, nivel="marca", solo_con_ventas="true")["kpis"]["productos"] == 1
         facets = client.get(FACETS, headers=auditor, params={"solo_con_ventas": "true"}).json()
         assert facets["stock"] == {"con_stock": 1, "sin_stock": 0, "sin_dato": 0, "anywhere": 1}
+
+    def test_the_rotation_stays_the_whole_product_when_a_variant_of_its_publication_is_left_out(self, session, sold):
+        """The variant shares MLA10 with its notebook: no publication is missing, but its part of the row is."""
+        conn = session.connection()
+        conn.execute(text("DELETE FROM ml_item_product_links WHERE producto_item_id = 101 OR item_id = 'MLA10'"))
+        for variation_id, item in ((1, 100), (2, 101)):
+            seed.add_variation(conn, "MLA10", variation_id, user_product_id=f"UP1{variation_id}")
+            seed.add_link(conn, "MLA10", item, variation_id=variation_id)
+        rate = stock_audit.read_rate(session)
+
+        def rotation(**f):
+            audit = stock_audit.build(session, PublicationFilter(**f), rate)
+            stock_audit.add_sales(session, audit, False, datetime.now(timezone.utc).date())
+            return next(stock_audit.rotation_out(r.whole) for r in audit.rows if r.product.item_id == 100)
+
+        whole = rotation()
+        assert whole["vendidas_30d"] == 2  # MLA10's sale, on the notebook and on its variant
+        assert rotation(products=frozenset({100})) == whole
 
     def test_they_need_the_permissions_of_metricas(self, client, auditor) -> None:
         assert error(client, auditor, solo_con_ventas="true") == 403
