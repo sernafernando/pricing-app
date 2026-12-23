@@ -347,6 +347,33 @@ describe('ClientePanel: "Crear cliente"', () => {
       expect(llamadas('/clientes/alta')).toEqual([]);
     });
 
+    it('ended while the window was open: "Vincular" is offered when it closes', async () => {
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+      const props = panel();
+      await abrir(user);
+      props.rerender({ detalle: { ...props.detalle, alta_pendiente: POR_CONFIRMAR } });
+      props.rerender({});
+      existentes = [{ cust_id: 90001, nombre: 'Martín Prueba', documento: '30111222' }];
+      await user.click(within(await ventana()).getByRole('button', { name: 'Cerrar' }));
+      expect(await screen.findByRole('button', { name: 'Vincular N° 90001' })).toBeInTheDocument();
+    });
+
+    it('asks again how it ended when that answer fails', async () => {
+      const previo = api.get.getMockImplementation();
+      let caido = true;
+      api.get.mockImplementation((url, config) =>
+        url === '/clientes/alta/buscar' && caido ? Promise.reject(errorHttp(500, {})) : previo(url, config),
+      );
+      existentes = [{ cust_id: 90001, nombre: 'Martín Prueba', documento: '30111222' }];
+      const { termina } = pendiente();
+      termina();
+      await pasan(1_000);
+      expect(screen.queryByRole('button', { name: 'Vincular N° 90001' })).toBeNull();
+      caido = false;
+      await pasan(30_000);
+      expect(screen.getByRole('button', { name: 'Vincular N° 90001' })).toBeInTheDocument();
+    });
+
     it('never made in GBP: says so and lets create it again', async () => {
       const { termina } = pendiente();
       termina();

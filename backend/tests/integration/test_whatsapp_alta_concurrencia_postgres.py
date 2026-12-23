@@ -28,7 +28,7 @@ STUBS = [
 
 @pytest.fixture()
 def pg(monkeypatch: pytest.MonkeyPatch) -> Iterator[Engine]:
-    monkeypatch.setattr(clientes_alta, "_puede_vincular", lambda db, usuario_id: True)
+    monkeypatch.setattr(clientes_alta, "_puede_saber", lambda db, chat_id, usuario_id: True)
     with throwaway_schema("wa_alta_conc", [AltaClienteEnCurso.__table__], STUBS) as engine:
         yield engine
 

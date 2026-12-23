@@ -293,16 +293,31 @@ export default function ClientePanel({ id, detalle, abierto, onCerrar, onCambio,
   const documentoPrevio = useRef(null);
   const sinCliente = !chat.cust_id;
   useEffect(() => {
-    const terminado = documentoPrevio.current;
-    documentoPrevio.current = documentoEnCurso;
-    if (!terminado || documentoEnCurso || !sinCliente || alta || !puedeCrear) return;
-    api
-      .get('/clientes/alta/buscar', { params: { documento: terminado } })
-      .then(({ data }) => {
-        if (data.existentes.length) setPorVincular(data.existentes[0]);
-        else if (!data.alta_pendiente) setAviso('El cliente no se creó. Podés crearlo de nuevo.');
-      })
-      .catch(() => {}); // the chat is free again anyway: the document is checked when creating
+    if (documentoEnCurso || !sinCliente) {
+      documentoPrevio.current = documentoEnCurso;
+      return undefined;
+    }
+    // Remembered until it is known: the window may be open, or the search may fail and is asked again.
+    if (!documentoPrevio.current || alta || !puedeCrear) return undefined;
+    let vigente = true;
+    let reloj = null;
+    const averiguar = () =>
+      api
+        .get('/clientes/alta/buscar', { params: { documento: documentoPrevio.current } })
+        .then(({ data }) => {
+          if (!vigente || data.alta_pendiente) return;
+          clearInterval(reloj);
+          documentoPrevio.current = null;
+          if (data.existentes.length) setPorVincular(data.existentes[0]);
+          else setAviso('El cliente no se creó. Podés crearlo de nuevo.');
+        })
+        .catch(() => {});
+    reloj = setInterval(averiguar, REVISAR_ALTA_MS);
+    averiguar();
+    return () => {
+      vigente = false;
+      clearInterval(reloj);
+    };
   }, [documentoEnCurso, sinCliente, alta, puedeCrear]);
   const estado = (nuevo, mensaje) => accion(() => api.put(`/whatsapp/chats/${chat.chat_id}/estado`, { estado: nuevo }), mensaje);
 

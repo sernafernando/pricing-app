@@ -17,7 +17,7 @@ from app.models.cliente_contacto import ClienteContacto
 from app.models.odoo_cliente import ALTA_INCIERTA, AltaClienteEnCurso, OdooCliente
 from app.models.tb_customer import TBCustomer
 from app.models.whatsapp import WhatsappChat, WhatsappFamiliar, WhatsappMessage
-from app.services import whatsapp_vinculos
+from app.services import whatsapp_alta, whatsapp_vinculos
 from app.services.gbp.clientes import GbpAltaIncierta, GbpAltaRechazada
 from app.workers.handlers.odoo_clientes import OdooClientesHandler
 from tests.api.endpoints.test_clientes_alta import (  # noqa: F401 - fixtures
@@ -309,6 +309,41 @@ class TestUnAltaPorChat:
         assert (pendiente.status_code, vinculado.status_code) == (409, 409)
         assert active_user.nombre not in pendiente.json()["detail"] and "99999999" not in pendiente.json()["detail"]
         assert "FERRETERIA" not in vinculado.json()["detail"]
+
+    def test_a_chat_the_user_cannot_read_is_refused_without_naming_anyone(
+        self, crear, db, bandeja, solo_ver, vincular, active_user, gbp
+    ) -> None:
+        self._en_curso(db, bandeja["de_beto"].id, active_user.id, documento="99999999")
+        r = crear(whatsapp_chat_id=bandeja["de_beto"].id)
+        assert (r.status_code, r.json()["codigo"]) == (409, "chat_con_alta_pendiente")
+        assert active_user.nombre not in r.json()["detail"]
+        assert gbp.altas == []
+
+    def test_a_create_that_ends_during_the_check_is_seen_as_linked(
+        self, crear, db, bandeja, vincular, active_user, gbp, monkeypatch
+    ) -> None:
+        """The other create links the chat and frees its claim, in one commit, between the two reads."""
+        chat_id = bandeja["suelto"].id
+        self._en_curso(db, chat_id, active_user.id, documento="99999999")
+        leer = {n: getattr(whatsapp_alta, n) for n in ("cliente_del_chat", "reclamo_del_numero")}
+        lecturas = []
+
+        def leida(nombre):
+            def lectura(sesion, *args, **kwargs):
+                if len(lecturas) == 1:
+                    sesion.query(AltaClienteEnCurso).delete()
+                    sesion.query(WhatsappChat).filter_by(id=chat_id).update(
+                        {"cust_id": 100, "link_status": "vinculado"}
+                    )
+                lecturas.append(nombre)
+                return leer[nombre](sesion, *args, **kwargs)
+
+            return lectura
+
+        for nombre in leer:
+            monkeypatch.setattr(whatsapp_alta, nombre, leida(nombre))
+        assert crear(whatsapp_chat_id=chat_id).status_code == 409
+        assert gbp.altas == []
 
     def test_only_who_may_link_sees_the_pending_create(
         self, client, auth_headers, db, bandeja, ver, active_user

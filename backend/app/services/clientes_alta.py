@@ -74,7 +74,7 @@ from app.models.tb_fiscal_class import TBFiscalClass
 from app.models.tb_state import TBState
 from app.models.usuario import Usuario
 from app.schemas.clientes_alta import AltaClienteIn
-from app.services import cliente_contacto, whatsapp_alta
+from app.services import cliente_contacto, whatsapp_accesos, whatsapp_alta, whatsapp_bandeja
 from app.services.erp_worker_client import ERPWorkerClient
 from app.services.gbp.clientes import (
     PAIS_ARGENTINA,
@@ -363,29 +363,38 @@ def nombre_creador(db: Session, reclamo: AltaClienteEnCurso) -> Optional[str]:
     return db.scalar(select(Usuario.nombre).where(Usuario.id == reclamo.creado_por_usuario_id))
 
 
-def _puede_vincular(db: Session, usuario_id: Optional[int]) -> bool:
+def _puede_saber(db: Session, chat_id: int, usuario_id: Optional[int]) -> bool:
+    """Whether the user may link chats and read this one: only then a refusal says whose it is."""
     usuario = db.get(Usuario, usuario_id) if usuario_id is not None else None
-    return usuario is not None and PermisosService(db).tiene_permiso(usuario, whatsapp_alta.PERMISO_VINCULAR)
+    if usuario is None or not PermisosService(db).tiene_permiso(usuario, whatsapp_alta.PERMISO_VINCULAR):
+        return False
+    try:
+        whatsapp_bandeja.chat(db, chat_id, whatsapp_accesos.lector_de(db, usuario))
+    except cliente_contacto.ContactoError:
+        return False
+    return True
 
 
 def _exigir_chat_libre(db: Session, chat_id: int, documento: str, usuario_id: Optional[int]) -> None:
     """409 when the chat has a customer, or its number a create of another document (the same document is `reclamar`'s
-    own conflict). Whose they are is told only to who may link chats. Holds the number until the claim is committed."""
+    own conflict). Whose they are is told only to who may link and read the chat. Holds the number until the claim is
+    committed."""
     whatsapp_alta.bloquear_numero(db, chat_id)
+    # The claim first: a create that ends between the two reads frees its claim in the commit that links the chat.
+    reclamo = whatsapp_alta.reclamo_del_numero(db, chat_id, salvo_documento=documento)
     cust_id = whatsapp_alta.cliente_del_chat(db, chat_id)
     if cust_id is not None:
         detalle = MENSAJE_CHAT_VINCULADO
-        if _puede_vincular(db, usuario_id):
+        if _puede_saber(db, chat_id, usuario_id):
             nombre = db.scalar(
                 select(TBCustomer.cust_name).where(TBCustomer.comp_id == COMP_ID, TBCustomer.cust_id == cust_id)
             )
             quien = f"N° {cust_id} · {nombre}" if nombre else f"N° {cust_id}"
             detalle = f"Este chat ya está vinculado al cliente {quien}. No se creó otro."
         raise AltaError(409, "chat_ya_vinculado", detalle)
-    reclamo = whatsapp_alta.reclamo_del_numero(db, chat_id, salvo_documento=documento)
     if reclamo is not None:
         detalle = MENSAJE_CHAT_CON_ALTA
-        if _puede_vincular(db, usuario_id):
+        if _puede_saber(db, chat_id, usuario_id):
             quien = nombre_creador(db, reclamo) or "Otro usuario"
             estado = "está creando" if en_curso(reclamo) else "ya creó"
             falta = "" if en_curso(reclamo) else " y falta que GBP lo confirme"
