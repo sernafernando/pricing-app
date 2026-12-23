@@ -377,6 +377,9 @@ from app.models.tn_vinculaciones import TnPushLog, TnPushPendiente, TnSyncCampo,
 # The shadow of "Pricing creates each TN order in GBP" (tn-pedidos-sombra); registered for the same reason.
 from app.models.tn_order_gbp import TnOrderGbp
 
+# Ventas por fuera entered in Pricing (odoo-migracion-plan P4)
+from app.models.venta_fuera_pedido import VentaFueraPedido, VentaFueraPedidoLinea
+
 __all__ = [
     "TnOrderGbp",
     "ClasicaAutoDeleteOverride",
@@ -751,6 +754,8 @@ __all__ = [
     "OdooCredencial",
     "OdooCliente",
     "OdooProducto",
+    "VentaFueraPedido",
+    "VentaFueraPedidoLinea",
     "ClienteCondicionIva",
     "ClienteCondicionIvaHistorial",
     "AfipAccessTicket",
