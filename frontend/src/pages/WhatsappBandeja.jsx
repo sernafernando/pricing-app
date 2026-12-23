@@ -263,7 +263,7 @@ export default function WhatsappBandeja() {
           onVisto={(chatId) => sinLeer(chatId, { unread: 0, marked_unread: false })}
           onNoLeido={(chatId) => {
             sinLeer(chatId, { marked_unread: true });
-            setElegido(null); // open, it would be seen again
+            setElegido((actual) => (actual === chatId ? null : actual)); // open, it would be seen again
           }}
           onElegir={setElegido}
           onVolver={() => setElegido(null)}

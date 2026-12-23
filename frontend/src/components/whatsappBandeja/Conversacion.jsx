@@ -135,6 +135,8 @@ export default function Conversacion({ chatId, ahora, fila = null, onCambio, onV
   const [reloj, setReloj] = useState(ahora);
   const [marcando, setMarcando] = useState(false);
   const visto = useRef(null); // the newest message told as seen
+  const leyendo = useRef(Promise.resolve()); // the last "seen" on its way: a "no leído" goes after it
+  const pausado = useRef(false); // a "no leído" being saved: nothing is told as seen, or it would undo it
   const hilo = useRef(null);
   const enElFondo = useRef(true);
   // What the next change of the thread does to the scroll: 'fondo', 'quieto', or the distance to the end to keep
@@ -191,13 +193,13 @@ export default function Conversacion({ chatId, ahora, fila = null, onCambio, onV
   // Seen (owner 23/12) = on screen: the tab visible and the thread at its end. Opening the chat always tells it (that
   // also takes away a "no leído" mark); later, only a message of the customer does. A failure is told again next time.
   const marcarVisto = () => {
-    if (document.hidden || !enElFondo.current || !detalle) return;
+    if (pausado.current || document.hidden || !enElFondo.current || !detalle) return;
     const lista = vigentes.current;
     if (visto.current != null && !lista.some((m) => !m.de_mi && m.id > visto.current)) return;
     const previo = visto.current;
     const ultimo = lista.reduce((max, m) => Math.max(max, m.id), 1);
     visto.current = ultimo;
-    api
+    leyendo.current = api
       .put(`/whatsapp/chats/${chatId}/read`, { message_id: ultimo })
       .then(() => onVisto(chatId))
       .catch(() => {
@@ -218,12 +220,15 @@ export default function Conversacion({ chatId, ahora, fila = null, onCambio, onV
   const noLeido = () => {
     setMarcando(true);
     setError(null);
-    api
-      .put(`/whatsapp/chats/${chatId}/unread`)
+    pausado.current = true;
+    leyendo.current
+      .then(() => api.put(`/whatsapp/chats/${chatId}/unread`))
       .then(() => onNoLeido(chatId))
       .catch((e) => {
         setError(motivo(e, 'No se pudo marcar como no leído.'));
         setMarcando(false);
+        pausado.current = false;
+        marcarVistoRef.current();
       });
   };
 

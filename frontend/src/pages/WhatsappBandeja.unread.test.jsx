@@ -218,4 +218,37 @@ describe('WhatsappBandeja unread', () => {
     expect(await within(conv).findByRole('alert')).toHaveTextContent('No se pudo marcar');
     expect(within(conv).getByText('Tercero')).toBeInTheDocument();
   });
+
+  it('a late answer to "Marcar como no leído" never closes the chat opened meanwhile', async () => {
+    const { user, conv } = await abrir();
+    await waitFor(() => expect(leidos()).toEqual([12]));
+    let responder;
+    api.put.mockImplementation((url) => (url.endsWith('/1/unread') ? new Promise((r) => (responder = r)) : Promise.resolve({ data: null })));
+    await user.click(within(conv).getByRole('button', { name: 'Marcar como no leído' }));
+    await waitFor(() => expect(responder).toBeDefined());
+    await user.click(screen.getByRole('button', { name: /Lucía/ }));
+    await act(async () => responder({ data: null }));
+    expect(screen.queryByText('Elegí un chat para ver la conversación')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Lucía/ })).toHaveAttribute('aria-current', 'true');
+  });
+
+  it('the mark waits for a read on its way, and nothing is told as seen while it is being saved', async () => {
+    const orden = [];
+    const pendientes = [];
+    api.put.mockImplementation((url) => {
+      orden.push(url);
+      return new Promise((r) => pendientes.push(r));
+    });
+    const { user, conv } = await abrir();
+    await waitFor(() => expect(orden).toEqual([LEIDO]));
+    await user.click(within(conv).getByRole('button', { name: 'Marcar como no leído' }));
+    expect(orden).toEqual([LEIDO]);
+    await act(async () => pendientes[0]({ data: null }));
+    await waitFor(() => expect(orden).toEqual([LEIDO, '/whatsapp/chats/1/unread']));
+    await llega(mensaje(13, 'Justo ahora'));
+    await within(conv).findByText('Justo ahora');
+    expect(orden).toEqual([LEIDO, '/whatsapp/chats/1/unread']);
+    await act(async () => pendientes[1]({ data: null }));
+    expect(await screen.findByLabelText('Marcado como no leído')).toBeInTheDocument();
+  });
 });

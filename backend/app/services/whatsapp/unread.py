@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from typing import Dict, Sequence, Tuple
 
-from sqlalchemy import and_, case, false, func, or_, select, true
+from sqlalchemy import case, false, func, literal, or_, select, true, union_all
 from sqlalchemy.dialects import postgresql, sqlite
 from sqlalchemy.orm import Session
 
@@ -46,18 +46,20 @@ def counts(db: Session, user_id: int, chat_ids: Sequence[int]) -> Dict[int, Tupl
     started_at = db.scalar(select(WhatsappUnreadStart.started_at).where(WhatsappUnreadStart.user_id == user_id))
     if started_at is not None:
         m = WhatsappMessage
-        seen = or_(
-            *(and_(m.chat_id == c, m.id > (marks[c].last_read_message_id if c in marks else 0)) for c in chat_ids)
-        )
-        ranked = (
-            select(m.chat_id, func.row_number().over(partition_by=m.chat_id, order_by=m.id).label("n"))
-            .where(m.chat_id.in_(chat_ids), seen, m.from_me.is_(False), m.revoked_at.is_(None), m.ts >= started_at)
-            .subquery()
-        )
-        unread = {
-            chat_id: min(n, MAX_UNREAD)
-            for chat_id, n in db.execute(select(ranked.c.chat_id, func.max(ranked.c.n)).group_by(ranked.c.chat_id))
-        }
+
+        def capped(chat_id: int):
+            last = marks[chat_id].last_read_message_id if chat_id in marks else 0
+            unseen = (
+                select(m.id)
+                .where(m.chat_id == chat_id, m.id > last, m.ts >= started_at)
+                .where(m.from_me.is_(False), m.revoked_at.is_(None))
+                .limit(MAX_UNREAD)
+                .subquery()
+            )
+            return select(literal(chat_id), func.count()).select_from(unseen)
+
+        # One limited count per chat (a page has at most 100): the database stops at the limit too.
+        unread = {chat_id: n for chat_id, n in db.execute(union_all(*map(capped, chat_ids))) if n}
     return {
         c: (unread.get(c, 0), bool(c in marks and marks[c].marked_unread))
         for c in chat_ids
