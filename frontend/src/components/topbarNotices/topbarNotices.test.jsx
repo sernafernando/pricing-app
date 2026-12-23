@@ -4,6 +4,7 @@ import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import api from '../../services/api';
+import { useMailUnreadStore } from '../../store/mailUnreadStore';
 import MailNotice from './MailNotice';
 import WhatsappNotice from './WhatsappNotice';
 import styles from './TopbarNotice.module.css';
@@ -52,13 +53,16 @@ beforeEach(() => {
   sse.listeners.clear();
   perms.granted = ['mail.ver', 'whatsapp.ver'];
   server = {
-    mailboxes: [{ id: 1 }],
-    mail: { total: 2, no_leidos: 2, mensajes: [mail(12), mail(11, { asunto: null, de_nombre: null })] },
+    folders: [
+      { buzon_id: 1, nombre: 'INBOX', no_leidos: 2 },
+      { buzon_id: 1, nombre: 'Spam', no_leidos: 9 },
+    ],
+    mail: { mensajes: [mail(12), mail(11, { asunto: null, de_nombre: null })] },
     chats: { available: true, total: 1, chats: [chat(1)] },
   };
   api.get.mockReset().mockImplementation(async (url) => {
     if (server.error) throw server.error;
-    if (url === '/mail/mis-buzones') return { data: server.mailboxes };
+    if (url === '/mail/carpetas') return { data: server.folders };
     if (url === '/mail/mensajes') return { data: server.mail };
     if (url === '/whatsapp/unread-chats') return { data: server.chats };
     throw new Error(url);
@@ -117,7 +121,7 @@ describe('top bar inbox icons', () => {
   });
 
   it('shows 99+ at most and reads the real number out', async () => {
-    server.mail.no_leidos = 130;
+    server.folders[0].no_leidos = 130;
     mount(<MailNotice />);
     expect(await screen.findByRole('button', { name: '130 mails sin leer' })).toHaveTextContent('99+');
   });
@@ -126,14 +130,16 @@ describe('top bar inbox icons', () => {
     const { container } = mount(<MailNotice />);
     await screen.findByRole('button', { name: '2 mails sin leer' });
     expect(container.querySelector(`.${styles.arrived}`)).toBeNull();
-    server.mail = { no_leidos: 1, mensajes: [mail(11)] }; // the newest was read elsewhere
+    server.folders = [{ buzon_id: 1, nombre: 'INBOX', no_leidos: 1 }];
+    server.mail = { mensajes: [mail(11)] }; // the newest was read elsewhere
     await emit('mail:nuevo', { hint: 'leido', ids: [12] });
     await screen.findByRole('button', { name: '1 mail sin leer' }, { timeout: 3000 });
     expect(container.querySelector(`.${styles.arrived}`)).toBeNull();
-    server.mail = { no_leidos: 2, mensajes: [mail(13), mail(11)] };
+    server.folders = [{ buzon_id: 1, nombre: 'INBOX', no_leidos: 2 }];
+    server.mail = { mensajes: [mail(13), mail(11)] };
     await emit('mail:nuevo', { hint: 'reload' });
     await screen.findByRole('button', { name: '2 mails sin leer' }, { timeout: 3000 });
-    expect(container.querySelector(`.${styles.arrived}`)).not.toBeNull();
+    await waitFor(() => expect(container.querySelector(`.${styles.arrived}`)).not.toBeNull(), { timeout: 3000 });
   });
 
   it('a WhatsApp tick asks for nothing, and a reconnection asks for what was missed', async () => {
@@ -149,7 +155,7 @@ describe('top bar inbox icons', () => {
   });
 
   it('is not there without the permission, a mailbox or a line, and asks nothing without the permission', async () => {
-    server.mailboxes = [];
+    server.folders = [];
     server.chats = { available: false, total: 0, chats: [] };
     const both = (
       <>
@@ -158,7 +164,7 @@ describe('top bar inbox icons', () => {
       </>
     );
     const { unmount } = mount(both);
-    await waitFor(() => expect(asked('/mail/mis-buzones') && asked('/whatsapp/unread-chats')).toBeTruthy());
+    await waitFor(() => expect(asked('/mail/carpetas') && asked('/whatsapp/unread-chats')).toBeTruthy());
     expect(screen.getAllByRole('button')).toHaveLength(1);
     expect(asked('/mail/mensajes')).toBe(0);
     unmount();
@@ -173,8 +179,23 @@ describe('top bar inbox icons', () => {
     mount(<MailNotice />);
     await screen.findByRole('button', { name: '2 mails sin leer' });
     server.error = { response: { status: 502 } };
+    const before = asked('/mail/carpetas');
     await reopen();
+    await waitFor(() => expect(asked('/mail/carpetas')).toBeGreaterThan(before));
+    await act(async () => {});
     expect(screen.getByRole('button', { name: '2 mails sin leer' })).toBeInTheDocument();
+  });
+
+  it('follows the circles of CRM → Mail at once, before the server answers', async () => {
+    mount(<MailNotice />);
+    await screen.findByRole('button', { name: '2 mails sin leer' });
+    const row = { buzon_id: 1, carpeta: 'INBOX', entrante: true, leido: false };
+    let finish;
+    act(() => {
+      finish = useMailUnreadStore.getState().anticipar([row], { leido: true });
+    });
+    expect(screen.getByRole('button', { name: '1 mail sin leer' })).toBeInTheDocument();
+    act(() => finish(true));
   });
 
   it('closes with Escape (back to the icon), with a click outside and when the focus leaves', async () => {

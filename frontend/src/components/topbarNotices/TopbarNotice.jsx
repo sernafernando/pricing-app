@@ -57,7 +57,7 @@ export default function TopbarNotice({ name, one, many, icon, activeClass = '', 
       {open && (
         <div className={styles.panel} role="dialog" aria-label={`${name} sin leer`}>
           <h3 className={styles.title}>{name}</h3>
-          {items.length === 0 ? (
+          {total === 0 ? (
             <p className={styles.empty}>No tenés {many} sin leer.</p>
           ) : (
             <ul className={styles.list}>

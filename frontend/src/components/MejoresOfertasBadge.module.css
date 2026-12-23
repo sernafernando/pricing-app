@@ -45,7 +45,19 @@
   line-height: 1;
 }
 
-@media (max-width: 1100px) {
+/* Beside the badge of every PM's offers there is room for the sentence only from 1536 up */
+@media (max-width: 1535px) {
+  .badge:has(~ [data-pms-offers]) .label {
+    display: none;
+  }
+
+  .badge:has(~ [data-pms-offers]) .count {
+    display: inline;
+  }
+}
+
+/* With the menu open and every other badge on, the sentence fits from 1440 up */
+@media (max-width: 1439px) {
   .badge {
     padding: 6px 8px;
   }

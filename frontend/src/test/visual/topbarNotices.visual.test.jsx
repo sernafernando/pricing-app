@@ -15,9 +15,8 @@ import { useAuthStore } from '../../store/authStore';
 import TopBar from '../../components/TopBar';
 
 const SHOTS_DIR = import.meta.env.VITE_TOPBAR_NOTICES_SHOTS_DIR;
-// CI renders with DejaVu (~8% wider than the app's fonts): every check keeps more than that spare.
-const CI_FONT_MARGIN = 1.12;
 
+const pms = vi.hoisted(() => ({ total: 0 })); // the badge of every PM's offers, off by default
 vi.mock('../../contexts/PermisosContext', () => ({
   usePermisos: () => ({ permisos: [], rol: null, tienePermiso: () => true, cargandoPermisos: false }),
   PermisosProvider: ({ children }) => children,
@@ -31,7 +30,7 @@ vi.mock('../../services/api', async (importOriginal) => {
   const answers = {
     '/ml-publications/view/mejores-ofertas/count': { pm_id: 17, count: 128, tienda_id: 57997 },
     '/ml-metricas/board': { kpis: { gross: { value: 187654321.5 } } },
-    '/mail/mis-buzones': [{ id: 1 }],
+    '/mail/carpetas': [{ buzon_id: 1, nombre: 'INBOX', no_leidos: 130 }],
     '/mail/mensajes': {
       no_leidos: 130,
       mensajes: [
@@ -58,7 +57,7 @@ vi.mock('../../services/api', async (importOriginal) => {
     default: {
       ...original.default,
       get: vi.fn(async (url) => ({
-        data: url === '/free-shipping-alerts/count' ? { count: 34 } : (answers[url] ?? {}),
+        data: url === '/free-shipping-alerts/count' ? { count: 34 } : url.endsWith('/por-pm') ? { pms: [], total: pms.total, tienda_id: 1 } : (answers[url] ?? {}),
       })),
     },
     ticketsAPI: {
@@ -77,6 +76,7 @@ vi.mock('../../services/api', async (importOriginal) => {
 });
 
 beforeEach(() => {
+  pms.total = 0;
   useAuthStore.setState({ user: { id: 17, nombre: 'Carolina Lépore', username: 'clepore', rol: 'ADMIN' } });
 });
 
@@ -102,15 +102,32 @@ const shot = async (name) => {
 };
 const box = (el) => el.getBoundingClientRect();
 
+// The bar's content, the center's included (its box stretches), fits between its paddings.
+const checkRoom = (header) => {
+  const cs = getComputedStyle(header);
+  const inner = header.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+  const [left, center, right] = header.children;
+  const used = [left, ...center.children, right].reduce((sum, el) => sum + box(el).width, 0);
+  expect(used).toBeLessThanOrEqual(inner);
+};
+
 describe.each(['light', 'dark'])('Mail and WhatsApp in the top bar (%s)', (theme) => {
-  it.each([1920, 1366, 390, 360])('at %i both fit with every other badge, and so do their panels', async (width) => {
+  it.each([1920, 1440, 1366, 1280, 390, 360])('at %i both fit with every other badge, and so do their panels', async (width) => {
     await mount(width, theme);
     const header = document.querySelector('header');
     expect(header.scrollWidth).toBeLessThanOrEqual(header.clientWidth);
     const [left, , right] = header.children;
     expect(box(left.querySelector('img')).right).toBeLessThanOrEqual(box(right).left);
+    checkRoom(header); // with the menu open: the bar is 240 px narrower than the window
     const avatar = box(header.querySelector('[data-user-menu]'));
     expect(avatar.right).toBeLessThanOrEqual(box(header).right);
+
+    // The icons sit at even steps.
+    const centers = [...header.querySelectorAll('[class*="avisos"] > * > button')]
+      .filter((b) => box(b).width > 0) // no calendar on phones
+      .map((b) => box(b).left + box(b).width / 2);
+    const steps = centers.slice(1).map((c, i) => c - centers[i]);
+    steps.forEach((step) => expect(step).toBeCloseTo(steps[0], 0));
 
     // As big as the bell, on its line.
     const icon = (name) => {
@@ -144,5 +161,12 @@ describe.each(['light', 'dark'])('Mail and WhatsApp in the top bar (%s)', (theme
       expect(p.top).toBeGreaterThanOrEqual(box(header).bottom - 1);
       await shot(`${title.toLowerCase()}-${width}-${theme}`);
     }
+  });
+
+  it.each([1536, 1440, 1280])('at %i there is room for the badge of every PM too', async (width) => {
+    pms.total = 183;
+    await mount(width, theme);
+    await expect.element(page.getByRole('button', { name: 'Promos mejores por PM: 183 en total' })).toBeVisible();
+    checkRoom(document.querySelector('header'));
   });
 });

@@ -108,7 +108,7 @@ export default function MejoresOfertasPmsBadge() {
   };
 
   return (
-    <div ref={wrapperRef} className={styles.wrapper} onBlur={handleBlur}>
+    <div ref={wrapperRef} data-pms-offers className={styles.wrapper} onBlur={handleBlur}>
       <button
         ref={buttonRef}
         type="button"
