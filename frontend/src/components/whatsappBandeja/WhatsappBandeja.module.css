@@ -245,6 +245,62 @@
   white-space: nowrap;
 }
 
+/* The last message and, at its right, my unread count (a dot when marked by hand). */
+.filaAbajo {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.filaAbajo > .vista {
+  min-width: 0;
+}
+
+.sinLeer {
+  flex: none;
+  box-sizing: border-box;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 9999px;
+  background: var(--cf-accent-blue);
+  color: var(--cf-bg-card);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 20px;
+  text-align: center;
+}
+
+.sinLeerPunto {
+  min-width: 12px;
+  width: 12px;
+  height: 12px;
+  padding: 0;
+}
+
+.noLeido {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border: 1px solid var(--cf-border-default);
+  border-radius: 8px;
+  background: var(--cf-bg-card);
+  color: var(--cf-text-secondary);
+  cursor: pointer;
+  margin-left: auto;
+}
+
+/* The header's buttons stay together at the right: only the first one takes the free space. */
+.derivarCaja + .noLeido,
+.noLeido + .verCliente {
+  margin-left: 0;
+}
+
 .filaHora {
   flex: none;
   font-family: var(--font-mono, ui-monospace, monospace);

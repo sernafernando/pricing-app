@@ -12,7 +12,7 @@ import api from '../services/api';
 import WhatsappBandeja from './WhatsappBandeja';
 
 vi.mock('../hooks/useSSEChannel', () => ({ useSSEChannel: vi.fn() }));
-vi.mock('../services/api', () => ({ default: { get: vi.fn(), post: vi.fn() } }));
+vi.mock('../services/api', () => ({ default: { get: vi.fn(), post: vi.fn(), put: vi.fn(async () => ({ data: null })) } }));
 vi.mock('../hooks/useDebounce', () => ({ useDebounce: (v) => v }));
 vi.mock('../contexts/PermisosContext', () => ({ usePermisos: () => ({ tienePermiso: () => false }) }));
 const telefono = vi.hoisted(() => ({ es: false }));

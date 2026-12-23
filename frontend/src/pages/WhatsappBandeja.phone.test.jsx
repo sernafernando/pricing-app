@@ -105,6 +105,7 @@ function respuestas({ hayMas = false } = {}) {
 beforeEach(() => {
   perms.granted = [];
   for (const m of [api.get, api.post, api.put, api.delete]) m.mockReset();
+  api.put.mockResolvedValue({ data: null });
   respuestas();
 });
 

@@ -53,6 +53,12 @@ def _payload(changes: Changes, chat_ids: set[int]) -> dict[str, Any]:
     }
 
 
+def publish_seen(user_id: int, chat_id: int) -> None:
+    """The user saw a chat, or marked it as unread: only their own other tabs ask for its row again."""
+    data = {"chats": [{"chat_id": chat_id, "message_ids": [], "new": True}]}
+    sse_publish_any_process(CHANNEL, data, usuario_id=user_id)  # never raises
+
+
 def publish_changes(db: Session, changes: Changes) -> None:
     """Call it after the commit. Best-effort: the message is stored already, so a failure here is logged (its type
     only) and never reaches the caller; the browser catches up on its next connection."""

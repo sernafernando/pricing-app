@@ -46,6 +46,7 @@ from app.models.whatsapp import (
     WhatsappPhone,
 )
 from app.models.whatsapp_carpetas import WhatsappCarpeta, WhatsappChatCarpeta, WhatsappChatEtiqueta, WhatsappEtiqueta
+from app.models.whatsapp_unread import WhatsappChatRead, WhatsappUnreadStart
 from app.services.anura import contacto_cliente
 from tests.conftest import POSTGRES_TEST_URL, _postgres_reachable, _restore_pristine_pg_types
 
@@ -72,6 +73,8 @@ _TABLES = [
     WhatsappChatCarpeta.__table__,
     WhatsappEtiqueta.__table__,
     WhatsappChatEtiqueta.__table__,
+    WhatsappUnreadStart.__table__,
+    WhatsappChatRead.__table__,
     Auditoria.__table__,
     AnuraLlamada.__table__,
     # The inbox "sin responder" skips chats closed with Contactado por mail / Listo (CRM marks).
@@ -473,6 +476,8 @@ _LECTORES = {
     # the lines screen (F3): marks a chat only after `visible`; pre-load and audit read chat ids, never content
     "app/services/whatsapp_lineas.py",
     # the WAHA webhook: ingest only (a LID's stored phone, an ack), it answers nobody with chat data
+    "app/models/whatsapp_unread.py",  # unread per user: a foreign key to the chat, reads no chat data
+    "app/services/whatsapp/unread.py",  # counts only on chats its callers already found visible
     "app/services/whatsapp/webhook.py",
 }
 _NOMBRES = ("WhatsappChat", "WhatsappMessage", "WhatsappFamiliar", "whatsapp_chats", "whatsapp_messages")

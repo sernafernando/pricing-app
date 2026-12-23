@@ -25,6 +25,24 @@ function Vista({ ultimo }) {
   );
 }
 
+/** My unread messages on a chat, or my "marcar como no leído" mark. The open chat shows none: it is being read. */
+function SinLeer({ chat }) {
+  const n = chat.unread ?? 0;
+  if (!n && !chat.marked_unread) return null;
+  const texto = !n
+    ? 'Marcado como no leído'
+    : n > 99
+      ? 'Más de 99 mensajes sin leer'
+      : n === 1
+        ? '1 mensaje sin leer'
+        : `${n} mensajes sin leer`;
+  return (
+    <span role="img" aria-label={texto} title={texto} className={`${styles.sinLeer} ${n ? '' : styles.sinLeerPunto}`}>
+      {n > 99 ? '99+' : n || null}
+    </span>
+  );
+}
+
 function Fila({ chat, elegido, onElegir, ahora, conLinea, etiqueta, onEtiqueta }) {
   const estado = ESTADOS[chat.estado] || ESTADOS.pendiente;
   const subtitulo = [chat.cliente && chat.nombre, telefono(chat.telefono)].filter(Boolean).join(' · ');
@@ -47,8 +65,11 @@ function Fila({ chat, elegido, onElegir, ahora, conLinea, etiqueta, onEtiqueta }
             <span className={styles.filaHora}>{cuando(chat.ultimo_mensaje, ahora)}</span>
           </span>
           <span className={styles.filaSub}>{chat.cliente || chat.nombre ? subtitulo : 'Sin nombre de contacto'}</span>
-          <span className={styles.vista}>
-            <Vista ultimo={chat.ultimo} />
+          <span className={styles.filaAbajo}>
+            <span className={styles.vista}>
+              <Vista ultimo={chat.ultimo} />
+            </span>
+            {!elegido && <SinLeer chat={chat} />}
           </span>
           <span className={styles.chips}>
             <span className={`${styles.chip} ${styles[`tono_${estado.tono}`]}`}>

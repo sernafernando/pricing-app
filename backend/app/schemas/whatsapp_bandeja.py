@@ -59,6 +59,10 @@ class ChatOut(BaseModel):
     # Carpetas PR 2: my folder (None = the inbox) and the flags I see on it, globals first. Filled by the list.
     carpeta_id: Optional[int] = None
     etiquetas: List[EtiquetaChatOut] = []
+    # Mine alone: the customer's messages I have not seen (100 = 100 or more), and my "marcar como no leído". Filled
+    # by the list.
+    unread: int = 0
+    marked_unread: bool = False
 
 
 class CarpetaConteoOut(BaseModel):

@@ -179,6 +179,10 @@ export default function WhatsappBandeja() {
       setError(motivo(e, 'No se pudieron traer los chats.'));
     }
   };
+  // My own unread count on a chat, changed here at once; my other tabs get it through the live event.
+  const sinLeer = (chatId, cambios) =>
+    setDatos((actual) => actual && { ...actual, items: actual.items.map((c) => (c.chat_id === chatId ? { ...c, ...cambios } : c)) });
+
   const vivo = useLiveReader({ read: leer, gapMs: LIVE_GAP_MS, maxIds: MAX_PAGINA, ready: datos != null && !cargando });
   useSSEChannel(
     LIVE_CHANNEL,
@@ -255,6 +259,11 @@ export default function WhatsappBandeja() {
           onCambio={() => {
             vivo.current.changed([elegido]); // its own row, wherever it is in the list
             vivo.current.resync(); // and the others: the change may reach other chats of the same customer
+          }}
+          onVisto={(chatId) => sinLeer(chatId, { unread: 0, marked_unread: false })}
+          onNoLeido={(chatId) => {
+            sinLeer(chatId, { marked_unread: true });
+            setElegido(null); // open, it would be seen again
           }}
           onElegir={setElegido}
           onVolver={() => setElegido(null)}
