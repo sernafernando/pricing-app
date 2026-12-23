@@ -389,6 +389,21 @@ class TestClearSemantics:
         db.expire_all()
         assert db.query(MarkupTiendaProducto).filter_by(item_id=ITEM_ID).first() is None
 
+    @pytest.mark.parametrize("own", [{"notas": "nota1", "activo": True}, {"notas": None, "activo": False}])
+    def test_t3c_null_keeps_a_row_with_notes_or_switched_off(
+        self, client, auth_headers, db, producto_erp, markup_producto_existente, markup_brand, con_permiso_markups, own
+    ):
+        """T-3c: its Gremio equals the brand's, but the notes or the switched-off state are its own."""
+        markup_producto_existente.markup_porcentaje = markup_brand.markup_porcentaje
+        markup_producto_existente.notas, markup_producto_existente.activo = own["notas"], own["activo"]
+        db.flush()
+        url = ENDPOINT.format(item_id=ITEM_ID)
+        assert client.patch(url, json={"markup_sugerido": None}, headers=auth_headers).status_code == 200
+
+        db.expire_all()
+        row = db.query(MarkupTiendaProducto).filter_by(item_id=ITEM_ID).one()
+        assert (row.markup_sugerido, row.notas, row.activo) == (None, own["notas"], own["activo"])
+
     def test_t4_clear_when_no_row_is_idempotent(self, client, auth_headers, db, producto_erp, con_permiso_markups):
         """T-4: clearing when no row exists → idempotent 200, no error."""
         url = ENDPOINT.format(item_id=ITEM_ID)

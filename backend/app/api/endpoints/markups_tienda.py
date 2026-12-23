@@ -657,9 +657,9 @@ def _resolver_markup_gremio(db: Session, marca: Optional[str]) -> float:
 
 
 def solo_tiene_sugerido(db: Session, fila: MarkupTiendaProducto, marca: Optional[str]) -> bool:
-    """Whether the product row holds nothing of its own but the Sugerido: no notes, and the gremio the product has
-    without it (the one a first Sugerido save copies)."""
-    return not fila.notas and float(fila.markup_porcentaje) == float(_resolver_markup_gremio(db, marca))
+    """Whether the product row holds nothing of its own but the Sugerido: active, no notes, and the gremio the
+    product has without it (the one a first Sugerido save copies)."""
+    return fila.activo and not fila.notas and float(fila.markup_porcentaje) == float(_resolver_markup_gremio(db, marca))
 
 
 def _costo_si_ars(db: Session, producto: ProductoERP) -> Optional[float]:
