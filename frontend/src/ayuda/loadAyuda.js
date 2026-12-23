@@ -22,6 +22,8 @@
  * unit-testable without Vite's `import.meta.glob`.
  */
 
+import { ayudaOculta } from '../registry/pantallasOcultas';
+
 const H1_RE = /^#\s+(.+)$/m;
 const HEADER_RE = /^(Área|Area|Ruta|Permiso):\s*(.+)$/i;
 const INDICE_FILE_RE = /`([^`]+\.md)`/g;
@@ -150,5 +152,5 @@ const rawModules = import.meta.glob('./*.md', {
 });
 
 export function loadAyuda() {
-  return parseAyuda(rawModules);
+  return parseAyuda(Object.fromEntries(Object.entries(rawModules).filter(([key]) => !ayudaOculta(key))));
 }

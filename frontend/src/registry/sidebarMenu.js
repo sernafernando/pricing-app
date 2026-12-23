@@ -1,4 +1,5 @@
 import { Package, ClipboardList, BarChart3, Settings, Search, Headset, Users, Ticket, FileText, Building2, HelpCircle, Handshake, CalendarDays, Home } from 'lucide-react';
+import { estaOculta } from './pantallasOcultas';
 
 /**
  * The sidebar's menu (Sidebar.jsx renders it) and, from the same entries, the page a user lands on after login
@@ -7,6 +8,8 @@ import { Package, ClipboardList, BarChart3, Settings, Search, Headset, Users, Ti
  *   - visibleIf: data-scoped visibility (e.g. "Mis Sub-PMs"), instead of `permiso`.
  *   - landing: false for the pages almost every user has (the day's start, calendar, birthdays, news, help, each
  *     with its own permission since owner 21/12), so they never replace a user's work page as the landing.
+ *
+ * The screens switched off for everyone (pantallasOcultas.js) are left out.
  *
  * `tieneTitularidades`: whether the user owns brand pairs (Sidebar asks the API); SmartRedirect passes false.
  */
@@ -218,7 +221,7 @@ export function buildMenuSections({ tienePermiso, tieneTitularidades = false }) 
       { label: 'Ayuda', path: '/ayuda', permiso: 'ayuda.ver', landing: false },
     ],
   },
-  ];
+  ].map((section) => ({ ...section, items: section.items.filter((item) => !estaOculta(item.path)) }));
 }
 
 /** Whether the user sees a menu item: `visibleIf`, else its permission (any of them with `multiple`), else open. */

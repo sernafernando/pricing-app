@@ -21,12 +21,15 @@
  * Sidebar.jsx sources and fails on any drift.
  */
 
+import { RUTAS_OCULTAS, estaOculta } from './pantallasOcultas';
+
 export const OTRAS = 'Otras';
 
 // Routes intentionally left out of the catalog (each must still exist in App.jsx).
 // /test-stats-dinamicos: developer test page (TestStatsDinamicos.jsx), no sidebar
 // entry; its permission (admin.sincronizar) shows as an extra of /admin (admin prefix).
-export const EXCLUDED_ROUTES = ['/test-stats-dinamicos'];
+// The hidden screens (pantallasOcultas.js): nobody can open them, whatever their permissions.
+export const EXCLUDED_ROUTES = ['/test-stats-dinamicos', ...RUTAS_OCULTAS];
 
 export const SCREENS = [
   // ── Productos ─────────────────────────────────────────────
@@ -224,7 +227,7 @@ export const SCREENS = [
     scope: 'permiso',
     nota: 'Además pide rol ADMIN o SUPERADMIN. Se llega desde Cargas de PDF.',
   },
-];
+].filter((screen) => !estaOculta(screen.path));
 
 /**
  * Where each extra permission (one that does NOT decide access but acts inside
