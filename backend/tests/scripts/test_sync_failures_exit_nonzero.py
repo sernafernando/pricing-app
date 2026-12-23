@@ -18,12 +18,14 @@ from app.scripts import (
     sync_commercial_transactions_guid,
     sync_completo,
     sync_customers_hybrid,
+    sync_erp_master_tables_incremental,
+    sync_item_cost_list,
     sync_ml_items_publicados_full,
     sync_ml_items_publicados_incremental,
     sync_purchase_orders_all,
     sync_sale_orders_all,
 )
-from app.scripts._single_run import record_failure, record_rows, single_run
+from app.scripts._single_run import record_failure, record_rows, recorded_failures, single_run
 
 
 @pytest.fixture
@@ -283,3 +285,51 @@ def test_a_commit_that_fails_is_a_failed_run(module, name, script, monkeypatch) 
     db = MagicMock()
     db.commit.side_effect = RuntimeError("disk full")
     assert exit_code(script, lambda: run(getattr(module, name)(db))) == 1
+
+
+def test_costs_that_all_fail_are_a_failed_run(script, monkeypatch) -> None:
+    monkeypatch.setattr(sync_item_cost_list, "fetch_item_cost_list_from_erp", lambda: [{"item_id": 1}, {"item_id": 2}])
+    db = MagicMock()
+    db.query.side_effect = RuntimeError("table locked")
+    assert exit_code(script, lambda: run(sync_item_cost_list.sync_item_cost_list_incremental(db))) == 1
+
+
+def test_missing_items_the_erp_cannot_answer_are_a_failed_run(script, monkeypatch) -> None:
+    monkeypatch.setattr(httpx.AsyncClient, "get", AsyncMock(side_effect=httpx.ConnectError("down")))
+    db = MagicMock()
+    db.execute.return_value.fetchall.return_value = [(1,), (2,)]
+    assert exit_code(script, lambda: run(sync_erp_master_tables_incremental.verificar_items_faltantes(db))) == 1
+
+
+def test_a_failure_marking_deleted_documents_is_seen(script, monkeypatch) -> None:
+    response = MagicMock()
+    response.json.return_value = [{"ct_transaction": None}]
+    monkeypatch.setattr(httpx.AsyncClient, "get", AsyncMock(return_value=response))
+    monkeypatch.setattr(
+        sync_commercial_transactions_guid, "marcar_borrados_en_gbp", MagicMock(side_effect=RuntimeError("deadlock"))
+    )
+    failures = []
+
+    def work() -> None:
+        run(sync_commercial_transactions_guid.sync_commercial_transactions_guid(MagicMock()))
+        failures.extend(recorded_failures())
+
+    assert exit_code(script, work) == 1
+    assert any("deadlock" in failure for failure in failures)
+
+
+@pytest.mark.parametrize("error", [RuntimeError("no catalog"), KeyError("no catalog")])
+def test_a_failure_matching_the_invoices_of_purchases_is_seen(error, script, monkeypatch) -> None:
+    response = MagicMock()
+    response.json.return_value = [{"ct_transaction": None}]
+    monkeypatch.setattr(httpx.AsyncClient, "get", AsyncMock(return_value=response))
+    monkeypatch.setattr(sync_commercial_transactions_guid, "marcar_borrados_en_gbp", MagicMock())
+    monkeypatch.setattr("app.services.erp_matching_service.validar_catalogo_populado", MagicMock(side_effect=error))
+    failures = []
+
+    def work() -> None:
+        run(sync_commercial_transactions_guid.sync_commercial_transactions_guid(MagicMock()))
+        failures.extend(recorded_failures())
+
+    assert exit_code(script, work) == 1
+    assert any("no catalog" in failure for failure in failures)

@@ -549,6 +549,7 @@ async def sync_commercial_transactions_guid(
         except Exception as borrado_exc:  # noqa: BLE001 — nunca tumbar el sync
             db.rollback()
             logger.error("[borrado_en_gbp] Marcado falló — el sync sigue OK: %s", borrado_exc, exc_info=True)
+            record_failure(f"marcado de borrados en GBP: {str(borrado_exc)[:200]}")
 
         # ──────────────────────────────────────────────────────────────
         # Hook módulo Compras (F3): matching pedido ↔ factura ERP.
@@ -607,6 +608,7 @@ async def sync_commercial_transactions_guid(
                         refresco_exc,
                         exc_info=True,
                     )
+                    record_failure(f"fechas de factura de Compras: {str(refresco_exc)[:200]}")
                 # Invoiced-units snapshot: late or edited ERP lines, annulled
                 # invoices. Own scope too, so it never undoes the dates.
                 try:
@@ -619,10 +621,12 @@ async def sync_commercial_transactions_guid(
                         lineas_exc,
                         exc_info=True,
                     )
+                    record_failure(f"líneas facturadas de Compras: {str(lineas_exc)[:200]}")
         except RuntimeError as mismatch_exc:
             # Catálogo vacío — aborta ruidoso pero NO tumba el sync.
             # Creamos una notificación de admin para que alguien lo vea.
             db.rollback()
+            record_failure(f"facturas de Compras: {str(mismatch_exc)[:200]}")
             logger.error(
                 "[compras.matching] Hook abortado: %s",
                 mismatch_exc,
@@ -636,6 +640,7 @@ async def sync_commercial_transactions_guid(
                     notif_exc,
                 )
         except Exception as exc:  # noqa: BLE001 — nunca tumbar el sync
+            record_failure(f"facturas de Compras: {str(exc)[:200]}")
             logger.error(
                 "[compras.matching] Hook de matching falló — el sync sigue OK: %s",
                 exc,

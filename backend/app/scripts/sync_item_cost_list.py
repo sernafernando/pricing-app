@@ -25,7 +25,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy import and_
 from app.core.database import SessionLocal
 from app.models.item_cost_list import ItemCostList
-from app.scripts._single_run import erp_rows, record_failure
+from app.scripts._single_run import erp_rows, record_failure, record_rows
 
 
 def fetch_item_cost_list_from_erp():
@@ -211,6 +211,7 @@ async def sync_item_cost_list_incremental(db: Session):
 
         # Commit final
         db.commit()
+        record_rows("lista de costos", errores, len(data))
 
         logger.info(
             f"✅ Sincronización completada: {insertados} nuevos, {actualizados} actualizados, {errores} errores"

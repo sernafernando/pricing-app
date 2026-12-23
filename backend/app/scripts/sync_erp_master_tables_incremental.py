@@ -40,7 +40,7 @@ from app.services.tb_item_row import upsert_tb_item
 from app.models.tb_tax_name import TBTaxName
 from app.models.tb_item_taxes import TBItemTaxes
 from app.services.producto_categorias import sembrar_desde_gbp
-from app.scripts._single_run import erp_rows, record_failure
+from app.scripts._single_run import erp_rows, record_failure, record_rows
 
 # URL del endpoint local que proxea al ERP
 GBP_PARSER_URL = "http://localhost:8002/api/gbp-parser"
@@ -434,6 +434,7 @@ async def verificar_items_faltantes(db: Session):
         # Sincronizar estos items específicos desde el ERP
         sincronizados = 0
         items_sync = []
+        errores = 0
 
         for item_id in items_faltantes:
             try:
@@ -457,9 +458,12 @@ async def verificar_items_faltantes(db: Session):
                         sincronizados += 1
 
             except Exception as e:
+                errores += 1
+                print(f"\n  ⚠️  Item {item_id}: {str(e)[:200]}")
                 continue
 
         db.commit()
+        record_rows("items faltantes", errores, len(items_faltantes))
 
         # Sincronizar impuestos de estos items
         if items_sync:
