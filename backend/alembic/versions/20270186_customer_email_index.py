@@ -4,7 +4,7 @@ it every search reads the whole table).
 An index only: no data is changed.
 
 Revision ID: 20270186_customer_email_index
-Revises: 20270184_wa_unread
+Revises: 20270183_mail_conversaciones
 """
 
 from typing import Sequence, Union
@@ -13,7 +13,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "20270186_customer_email_index"
-down_revision: Union[str, None] = "20270184_wa_unread"
+down_revision: Union[str, None] = "20270183_mail_conversaciones"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
