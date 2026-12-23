@@ -1900,3 +1900,19 @@ To re-cost the products these changes move, run on `apps` from `/srv/apps/pricin
 - **Apply:** add `--aplicar`. It prints the same report, then queues the products for the costo SI drain in committed
   batches of 50. The drain recomputes them and re-costs their sales. Every transaction sets its own limits with
   `SET LOCAL`.
+
+## 16) GBP customers (`app.services.clientes_gbp_sync`)
+
+| Job | Reads | Resumes from |
+|---|---|---|
+| `sync_customers_hybrid --minutes 30`, every 15 minutes | Creations and edits, by GBP's last change | 30 minutes before the last change it read |
+| Customers step of `sync_all_incremental`, every 5 minutes | Creations, by number | 200 numbers before the highest one it read |
+| `sync_customers_hybrid` without arguments, Sundays | Every customer, by blocks of 10,000 numbers | The first one |
+
+- **Cursors:** `worker_job_state`, rows `clientes_gbp.por_cambios` and `clientes_gbp.por_numero` (`detail.cursor`,
+  `last_success_at` = last time it moved). A failed or empty read, or a customer that cannot be saved, leaves the cursor
+  where it was. To read again from further back, set an older `cursor`.
+- **Old customers:** those lost before 2026-12-23 12:00 (`ARREGLO_DESDE`) are not repaired. The Sunday run counts them:
+  `viejos_que_faltan` and `viejos_atrasados` in `customers_hybrid_full.log`.
+- **Edited in Pricing:** a customer whose `updated_at` moved after it was added keeps its contact data. No sync may write
+  `tb_customer.updated_at`.
