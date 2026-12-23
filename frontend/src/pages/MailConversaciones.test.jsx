@@ -30,7 +30,8 @@ const M3 = mail(3, { leido: false, carpeta: 'INBOX.Archivo', asunto: 'Re: Consul
 const M5 = mail(5, { asunto: 'Factura' });
 const MAILS = [M1, M2, M3, M5];
 const ARBOL = [{ ...M1, nivel: 0 }, { ...M2, nivel: 1 }, { ...M3, nivel: 2 }];
-const conv = (over) => ({
+const conCarpetas = (c) => ({ carpetas: c.ids.map((id) => MAILS.find((m) => m.id === id)?.carpeta ?? 'INBOX'), ...c });
+const conv = (over) => conCarpetas({
   clave: '<1@x>', buzon_id: 1, asunto: 'Consulta de stock', participantes: ['Ana Prueba', 'Ventas'], solo_enviados: false, cantidad: 3,
   ids_no_leidos: [3], fecha: M3.fecha, extracto: 'extracto 3', tiene_adjuntos: false, vinculo: null, ids: [1, 2, 3], ids_enviados: [2],
   coincidencias: [], ...over,

@@ -16,7 +16,8 @@ const sinLeer = (m) => m.entrante && m.leido === false;
  * A whole conversation in the reader (odd/tasks/mail-conversaciones.md S3): its mail in date order, the read ones folded
  * to one line, the unread ones (or the newest) open. `mensajeId` is any mail of it. `enfocar` is 0, or a counter that
  * grows each time the user chooses that mail, so choosing the same one again opens it again. Only
- * the mail shown open is fetched, and so marked read: `onLeido(mail)`. A new `version` brings what arrived, folded,
+ * the mail shown open is fetched, and so marked read: `onAbrir(id)` before, which may return `terminar(ok)`, and
+ * `onLeido(id)` after. A new `version` brings what arrived, folded,
  * without touching what is open. The caller gives a new `key` per conversation.
  */
 export default function LectorConversacion({
@@ -29,6 +30,7 @@ export default function LectorConversacion({
   onCerrar,
   onVinculado,
   onBajar,
+  onAbrir,
   onLeido,
   onFoco,
 }) {
@@ -39,6 +41,10 @@ export default function LectorConversacion({
   const iniciado = useRef(false);
   const pedidos = useRef(new Set()); // mail being fetched
   const raiz = useRef(null);
+  const avisos = useRef({ onAbrir, onLeido }); // the caller's latest, without fetching again when they change
+  useEffect(() => {
+    avisos.current = { onAbrir, onLeido };
+  }, [onAbrir, onLeido]);
   const [intento, setIntento] = useState(0); // "Reintentar"
   const [irA, setIrA] = useState(null); // the mail to bring into view once it is shown
 
@@ -46,19 +52,22 @@ export default function LectorConversacion({
     async (id) => {
       if (pedidos.current.has(id)) return;
       pedidos.current.add(id);
+      const terminar = avisos.current.onAbrir(id);
       try {
         const { data } = await api.get(`/mail/mensajes/${id}`);
         setContenidos((c) => ({ ...c, [id]: data }));
         setLista((l) => l && l.map((m) => (m.id === id ? { ...m, leido: true } : m)));
-        onLeido(data);
+        avisos.current.onLeido(id);
+        terminar?.(true);
       } catch {
+        terminar?.(false);
         setError('No se pudo abrir el mail');
         setAbiertos((a) => new Set([...a].filter((x) => x !== id)));
       } finally {
         pedidos.current.delete(id);
       }
     },
-    [onLeido],
+    [],
   );
 
   const abrir = useCallback(

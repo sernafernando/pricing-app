@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
   ChevronLeft,
@@ -22,7 +22,7 @@ import LectorConversacion from '../components/mail/LectorConversacion';
 import ListaConversaciones from '../components/mail/ListaConversaciones';
 import MailLector from '../components/mail/MailLector';
 import PanelLector from '../components/mail/PanelLector';
-import { claveDe, conLeido } from '../components/mail/conversaciones';
+import { claveDe, conLeidos, filasDe } from '../components/mail/conversaciones';
 import { fechaCorta } from '../components/mail/formato';
 import { downloadAttachment } from '../components/mail/downloadAttachment';
 import CuentaTag from '../components/mail/CuentaTag';
@@ -57,17 +57,6 @@ const parametros = (filtros) => {
 };
 
 const asuntoRespuesta = (asunto) => (/^re:/i.test(asunto || '') ? asunto : `Re: ${asunto || ''}`.trim());
-
-// The page with those mails read, and its own unread count (Recibidos shows it while the folder tree never loaded).
-const conLeidos = (pagina, ids) => {
-  const nuevos = pagina.mensajes.filter((m) => ids.has(m.id) && m.leido === false);
-  if (nuevos.length === 0) return pagina;
-  return {
-    ...pagina,
-    no_leidos: Math.max(0, (pagina.no_leidos || 0) - nuevos.filter((m) => m.entrante).length),
-    mensajes: pagina.mensajes.map((m) => (nuevos.includes(m) ? { ...m, leido: true } : m)),
-  };
-};
 
 // CRM → Mail: the mail of the mailboxes assigned to me (mail.ver); with mail.escribir, write, reply and my drafts.
 // Three panes (owner 15/12, direction A): folders with the unread count, the list, and the open mail; the composer
@@ -146,7 +135,9 @@ export default function MailBandeja() {
         .then(({ data }) => {
           if (!vigente) return;
           cargas.current += 1;
-          setPagina(agrupar ? { mensajes: [], ...data, carga: cargas.current, vista: JSON.stringify(ordenados) } : conLeidos(data, leidosRef.current));
+          setPagina(
+            conLeidos(agrupar ? { mensajes: [], ...data, carga: cargas.current, vista: JSON.stringify(ordenados) } : data, leidosRef.current),
+          );
           setConocidos((antes) => {
             const c = new Map(antes);
             for (const x of data.conversaciones || [])
@@ -243,13 +234,18 @@ export default function MailBandeja() {
   // A bulk action's change in the unread circles, before the server answers.
   const anticiparAccion = (url, { ids, leido, carpeta }) =>
     conteo.anticipar(
-      pagina.mensajes.filter((m) => ids.includes(m.id)),
+      filasDe(pagina).filter((m) => ids.includes(m.id)),
       { leido, carpeta, borrar: url.endsWith('/borrar') },
     );
 
+  // Opening a mail reads it: the circles change at once. Null when it was read already.
+  const anticiparLectura = (id) => {
+    const fila = filasDe(pagina).find((m) => m.id === id);
+    return fila?.leido === true ? null : conteo.anticipar(fila ? [fila] : [], { leido: true });
+  };
+
   const abrir = async (id) => {
-    const fila = pagina.mensajes.find((m) => m.id === id);
-    const terminar = fila?.leido === true ? null : conteo.anticipar(fila ? [fila] : [], { leido: true });
+    const terminar = anticiparLectura(id);
     try {
       const { data } = await api.get(`/mail/mensajes/${id}`);
       setAbierto(data);
@@ -290,7 +286,6 @@ export default function MailBandeja() {
     setAbierto(null);
     setConversacion(null);
   };
-  const leido = useCallback((mail) => setPagina((p) => conLeido(p, mail)), []);
   // INBOX goes unmarked: only the mail of another folder says which one.
   const nombreCarpeta = (m) => {
     if (m.carpeta === 'INBOX') return '';
@@ -642,7 +637,8 @@ export default function MailBandeja() {
               onCerrar={cerrarLector}
               onVinculado={() => setVersion((v) => v + 1)}
               onBajar={bajar}
-              onLeido={leido}
+              onAbrir={anticiparLectura}
+              onLeido={(id) => marcarLeidos([id])}
               onFoco={(id) => setConversacion({ ...leyendo, foco: id })}
             />
           ) : abierto ? (

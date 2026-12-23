@@ -52,7 +52,8 @@ const ARBOL = [
 ];
 const TEXTO = 'Hola,\n\nConfirmamos el pedido de 40 unidades. ¿Pueden despacharlo el jueves?\n\nGracias,\nLaura Gómez';
 
-const conv = (n, over) => ({
+const conCarpetas = (c) => ({ carpetas: c.ids.map((id) => (c.ids_enviados.includes(id) ? 'INBOX.Sent' : 'INBOX')), ...c });
+const conv = (n, over) => conCarpetas({
   clave: `<${n}@x>`, buzon_id: 1, asunto: `Consulta ${n} por notebooks para oficina`, participantes: ['Sofía Pereyra'], solo_enviados: false, cantidad: 1,
   ids_no_leidos: [], fecha: '2026-12-14T16:05:00Z', extracto: 'Somos un estudio de 12 personas y queremos renovar equipos en enero.',
   tiene_adjuntos: false, vinculo: null, ids: [100 + n], ids_enviados: [], coincidencias: [], ...over,

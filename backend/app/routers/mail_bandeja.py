@@ -126,6 +126,7 @@ class ConversacionResumen(BaseModel):
     tiene_adjuntos: bool
     vinculo: Optional[Vinculo] = None
     ids: List[int]  # oldest first
+    carpetas: List[Optional[str]]  # the server folder of each of `ids`: the unread circles are per folder
     ids_enviados: List[int]  # our own mail among them: a move leaves it in Enviados
     coincidencias: List[int]  # the mail the search or filter matched
 
@@ -278,6 +279,7 @@ def _conversacion(c: conversaciones.Conversacion, nombres: Nombres) -> Conversac
         tiene_adjuntos=any(m.tiene_adjuntos for m in c.mensajes),
         vinculo=_vinculo(vinculado, nombres) if vinculado else None,
         ids=[m.id for m in c.mensajes],
+        carpetas=[m.carpeta for m in c.mensajes],
         ids_enviados=[m.id for m in c.mensajes if not m.entrante],
         coincidencias=c.coincidencias,
     )

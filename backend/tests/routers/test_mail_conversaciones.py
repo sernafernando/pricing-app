@@ -98,6 +98,7 @@ class TestLista:
         assert fila["fecha"].startswith("2026-12-05")
         assert fila["extracto"] == "Texto c3"
         assert fila["ids_enviados"] == [d["c2"].id]
+        assert dict(zip(fila["ids"], fila["carpetas"], strict=True))[d["c2"].id] == d["c2"].carpeta
         assert fila["coincidencias"] == []
 
     def test_a_mailbox_that_is_not_mine_adds_nothing_and_is_404(self, pedir, d):
