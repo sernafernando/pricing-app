@@ -8,11 +8,13 @@ import httpx
 import pytest
 
 from app.scripts import (
+    sync_all_incremental,
     sync_archived_orders,
     sync_commercial_transactions_guid,
     sync_completo,
     sync_customers_hybrid,
     sync_ml_items_publicados_full,
+    sync_ml_items_publicados_incremental,
     sync_purchase_orders_all,
     sync_sale_orders_all,
 )
@@ -148,3 +150,45 @@ class TestSyncCompleto:
     def test_one_bad_product_does_not_fail_the_run(self, steps, script) -> None:
         steps["sincronizar_erp"].return_value = {"errores": ["Error en item 5: x"]}
         assert self.code(script) == 0
+
+
+def test_a_step_that_caught_its_own_error_fails_the_run_and_the_others_still_run(script, monkeypatch) -> None:
+    ran = []
+    steps = [name for name in vars(sync_all_incremental) if name.startswith(("sync_", "_sync_"))]
+    for name in steps:
+
+        async def step(*_args, _name=name, **_kwargs):
+            ran.append(_name)
+            if _name == "sync_ml_orders_incremental":
+                record_failure("órdenes de ML: sin conexión")
+            return 0, 0, 0
+
+        monkeypatch.setattr(sync_all_incremental, name, step)
+    monkeypatch.setattr(sync_all_incremental, "SessionLocal", MagicMock())
+    results = {}
+
+    def work() -> None:
+        results.update(run(sync_all_incremental.ejecutar_todas_sincronizaciones()) or {})
+
+    assert exit_code(script, work) == 1
+    assert "sync_ml_users_data_incremental" in ran  # the last one
+
+
+def test_publications_that_all_fail_are_a_failure(script) -> None:
+    db = MagicMock()
+    db.query.side_effect = RuntimeError("tabla bloqueada")
+    items = [{"mlp_id": 1}, {"mlp_id": 2}]
+
+    def work() -> None:
+        run(sync_ml_items_publicados_incremental.procesar_items(db, items, "nuevos"))
+
+    assert exit_code(script, work) == 1
+
+
+@pytest.mark.parametrize("step", ["publicaciones ML", "ofertas Sheets", "markups"])
+def test_a_step_of_the_complete_sync_that_saved_nothing_is_a_failure(script, step) -> None:
+    errors = 3 if step == "markups" else ["a", "b", "c"]
+    nothing = {"status": "success", "nuevas": 0, "actualizadas": 0, "actualizados": 0, "errores": errors}
+
+    assert exit_code(script, lambda: sync_completo.check_result(step, nothing)) == 1
+    assert exit_code(script, lambda: sync_completo.check_result(step, nothing | {"actualizados": 50})) == 0

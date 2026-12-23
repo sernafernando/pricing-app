@@ -34,7 +34,7 @@ from app.core.database import SessionLocal
 # Importar todos los modelos para evitar problemas de dependencias circulares
 import app.models  # noqa
 from app.models.mercadolibre_order_shipping import MercadoLibreOrderShipping
-from app.scripts._single_run import record_failure
+from app.scripts._single_run import record_failure, record_rows
 
 
 # ---------------------------------------------------------------------------
@@ -263,8 +263,8 @@ async def sync_ml_orders_shipping_updater(
 
         # Commit final
         db.commit()
-        if errores:
-            record_failure(f"envíos de ML: {errores} filas con error")
+        # It reads the same days every run: one row that is always bad must not keep the whole job failed.
+        record_rows("envíos de ML", errores, insertados + actualizados + errores)
 
         print(f"\n   ✅ Insertados: {insertados} | Actualizados: {actualizados} | Errores: {errores}")
 

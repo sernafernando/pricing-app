@@ -4,9 +4,10 @@
         with single_run(__file__):
             main()
 
-The lock is an `flock` on the script's own source file, opened read-only: there is no lock file to create, so it works
-the same for every user, and the kernel frees it when the process ends, however it ends. A second copy waits for the
-first one and then runs, so no scheduled run is lost; after `WAIT_SECONDS` it gives up with `EXIT_LOCKED`.
+The lock is an abstract Unix socket named after the script's path (Linux only): there is no lock file, so it works the
+same for every user and a deploy that replaces the script does not break it, and the kernel frees it when the process
+ends, however it ends. A second copy waits for the first one and then runs, so no scheduled run is lost; after
+`WAIT_SECONDS` it gives up with `EXIT_LOCKED`.
 
 A step that catches its own error calls `record_failure`, and the run then ends with code 1 although the script went on.
 The same functions are also called by the API: outside `single_run` recording does nothing.
@@ -14,7 +15,9 @@ The same functions are also called by the API: outside `single_run` recording do
 
 from __future__ import annotations
 
-import fcntl
+import errno
+import hashlib
+import socket
 import sys
 import time
 from collections.abc import Iterator
@@ -48,12 +51,15 @@ def record_rows(step: str, failed: int, total: int) -> None:
 def single_run(script: str, *, wait_seconds: float = WAIT_SECONDS, poll_seconds: float = 0.5) -> Iterator[None]:
     path = Path(script).resolve()
     limit = time.monotonic() + wait_seconds
-    with path.open("rb") as handle:
+    address = f"\0pricing-{hashlib.sha256(str(path).encode()).hexdigest()}"
+    with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as lock:
         while True:
             try:
-                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                lock.bind(address)
                 break
-            except BlockingIOError:
+            except OSError as exc:
+                if exc.errno != errno.EADDRINUSE:
+                    raise
                 if time.monotonic() >= limit:
                     print(f"{path.name}: otra corrida sigue en curso; esta no corrió", file=sys.stderr, flush=True)
                     raise SystemExit(EXIT_LOCKED) from None

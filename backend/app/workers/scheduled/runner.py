@@ -331,8 +331,12 @@ class ScheduledJobsHandler:
             except subprocess.TimeoutExpired:
                 pass
             self._signal(run, signal.SIGKILL)
-            run.process.wait(1)
             state.run = None
+        for _state, run in runs:
+            try:
+                run.process.wait(1)
+            except subprocess.TimeoutExpired:
+                logger.error("pid %s does not end, systemd will kill it", run.process.pid)
 
 
 run_scheduled_jobs = ScheduledJobsHandler()

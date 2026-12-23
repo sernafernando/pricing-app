@@ -65,6 +65,19 @@ def test_a_copy_that_waits_too_long_says_it_did_not_run(start, tmp_path) -> None
     assert (tmp_path / "log").read_text() == "in "
 
 
+def test_a_deploy_that_replaces_the_script_does_not_let_two_copies_in(start, tmp_path) -> None:
+    first = start(10, 0.5)
+    wait_for(tmp_path / "log", "in")
+    script = tmp_path / "job.py"
+    (tmp_path / "new.py").write_text(script.read_text())
+    (tmp_path / "new.py").replace(script)  # as git does: another file under the same name
+
+    second = start(10, 0)
+
+    assert (first.wait(10), second.wait(10)) == (0, 0)
+    assert (tmp_path / "log").read_text() == "in out in out "
+
+
 def test_a_killed_run_frees_the_lock(start, tmp_path) -> None:
     first = start(10, 30)
     wait_for(tmp_path / "log", "in")

@@ -67,6 +67,9 @@ def check_result(step: str, result: dict) -> None:
         for error in result["errores"]:
             if not error.startswith("Error en item "):  # a whole batch or the whole sync
                 record_failure(f"{step}: {error}")
+    if step in ("publicaciones ML", "ofertas Sheets", "markups") and result.get("errores"):
+        if not any(result.get(done) for done in ("nuevas", "actualizadas", "actualizados")):
+            record_failure(f"{step}: no se guardó nada, todas las filas con error")
     if step == "precios ML" and result.get("errores"):  # it counts whole price lists
         record_failure(f"{step}: {result['errores']} listas con error")
 

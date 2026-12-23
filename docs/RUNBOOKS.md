@@ -1294,7 +1294,7 @@ minutes, then each time twice as late, up to an hour. From 00:00 to 03:59 nothin
 - **Run it now:** the "sync IVA" button in Admin, or `python -m app.scripts.sync_item_taxes`. Only one run writes at a
   time: the other one ends with "otra corrida está escribiendo".
 - **A partial answer:** when the ERP returns fewer than 90% of the items we hold, what arrived is saved, but the run counts
-  as failed and is retried.
+  as failed and is retried. If every run says so, first check that the stored items the ERP dropped are not over 10%.
 - **First deploy (change-over):** nothing to do before `./deploy.sh`. The cron lines and the worker can run together.
   1. Deploy. The worker syncs as soon as it restarts (between 00:00 and 03:59 it waits for 04:00).
   2. Once the row above shows a good run, back up `/etc/cron.d/pricing-app-faltantes` and remove its two
@@ -1348,7 +1348,8 @@ FROM worker_job_state WHERE name LIKE 'cron.%' ORDER BY name;
 2. Back up the cron file, remove only that line, and count the lines that are left.
 3. Check that the job runs well again at its next time.
 
-**Go back:** put the cron file's backup in place first, then `sudo systemctl disable --now pricing-worker-jobs`.
+**Go back:** put the cron file's backup in place first, then `sudo systemctl disable --now pricing-worker-jobs`. The owner
+gets one message saying the scheduled jobs stopped: expected.
 
 ### ML publications worker (`pricing-worker-ml`)
 

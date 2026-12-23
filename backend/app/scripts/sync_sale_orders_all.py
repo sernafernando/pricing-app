@@ -348,6 +348,7 @@ async def sync_sale_order_detail(db: Session, days: int = 7):
         except Exception as e:
             db.rollback()
             print(f"\n  ⚠️  Error marcando líneas reemplazadas: {str(e)[:200]}")
+            record_failure(f"líneas reemplazadas: {str(e)[:200]}")
         record_rows("sync_sale_order_detail", errores, len(data))
         return (nuevos, actualizados, errores)
 

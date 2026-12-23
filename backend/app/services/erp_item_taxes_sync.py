@@ -31,7 +31,8 @@ WRITE_LOCK_KEY = 0x4954454D544158
 # Topes de la escritura: cuánto espera filas tomadas por otra sesión, y cuánto puede durar cada sentencia.
 WRITE_LOCK_TIMEOUT = "30s"
 WRITE_STATEMENT_TIMEOUT = "120s"
-# Con menos items que esta parte de los guardados, la respuesta del ERP vino cortada.
+# Con menos items que esta parte de los guardados, la respuesta del ERP vino cortada. Los items que el ERP dio de baja
+# siguen guardados y cuentan: si algún día pasan del 10 %, toda corrida daría parcial y hay que limpiarlos.
 MIN_PARTE_RECIBIDA = 0.9
 
 
