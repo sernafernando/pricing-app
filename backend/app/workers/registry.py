@@ -17,6 +17,7 @@ from typing import List, Optional, Protocol, Tuple
 from app.workers.context import JobResult, WorkerContext
 from app.workers.handlers.anura_llamadas import sync as _anura_llamadas
 from app.workers.handlers.combos_sync import sync as _combos_sync
+from app.workers.handlers.item_taxes_sync import sync as _item_taxes_sync
 from app.workers.handlers.mail_idle import idle_handler as _mail_idle
 from app.workers.handlers.mail_sync import sync as _mail_sync
 from app.workers.handlers.compras_factura_cargada import (
@@ -111,6 +112,7 @@ class JobHandler(Protocol):
 # padron-propio-arca appends `padron.arca` (every 2 min, 01-06 h; ARCA's tax data of the active partners into
 # partner_tax_status, only while its switch in Administración → Impuestos is ON).
 # odoo-roadmap P3 appends `odoo.productos` (every 30 min; Pricing products into Odoo, only after the first full load).
+# crons-al-worker appends `item_taxes.sync` (own thread; 04:00 and hourly 06-21 h; replaces its two crontab lines).
 REGISTRY: List[JobHandler] = [
     _order_metrics_drain,
     _order_metrics_reconcile,
@@ -145,6 +147,7 @@ REGISTRY: List[JobHandler] = [
     _tn_pedidos_gbp,
     _padron_arca,
     _odoo_productos,
+    _item_taxes_sync,
 ]
 
 # The ML publications store runs in its OWN process (`pricing-worker-ml.service`,

@@ -1,8 +1,8 @@
 """
 Script para sincronización standalone de impuestos por item (tb_item_taxes).
 
-Pensado para correr solo, enganchado a un cron diario de madrugada, sin
-cargar con el resto del sync completo de tablas maestras. Corrige el caso en
+Para correrlo a mano: solo, lo corre el worker cada hora
+(`app/workers/handlers/item_taxes_sync.py`), nunca un cron. Corrige el caso en
 que el ERP actualiza el IVA de un producto (tb_item_taxes) sin tocar tb_item,
 lo que hace que el sync incremental nunca vea el cambio.
 

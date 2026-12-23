@@ -26,9 +26,6 @@ N=nice -n 15 ionice -c2 -n7
 45 9-23,0 * * * www-data cd $B && $N $PY -m app.scripts.sync_item_transaction_serials --incremental >> $L/item_transaction_serials.log 2>&1
 50 9-23,0 * * * www-data cd $B && $N $PY -m app.scripts.sync_rma_all --incremental >> $L/rma_sync.log 2>&1
 0 */2 * * * www-data cd $B && $N $PY -m app.scripts.sync_hikvision_fichadas >> $L/hikvision_sync.log 2>&1
-# Full item taxes (one scriptItemTaxes call): a tax change in GBP does not move item_LastUpdate, so the incremental
-# item sync never sees it; hourly so it reaches Pricing within the hour (the nightly 04:00 run below stays).
-20 9-23,0 * * * www-data cd $B && $N $PY -m app.scripts.sync_item_taxes >> $L/sync_item_taxes.log 2>&1
 
 # --- Nightly (ART time in each comment) ---
 # 02:40 / 02:50 serials full
@@ -39,8 +36,7 @@ N=nice -n 15 ionice -c2 -n7
 10 6 * * * www-data cd $B && $N $PY -m app.scripts.sync_purchase_orders_all --days 30 >> $L/purchase_orders_backfill.log 2>&1
 15 6 * * * www-data cd $B && $N $PY -m app.scripts.sync_archived_orders >> $L/sync_archived_orders.log 2>&1
 30 6 * * * www-data cd $B && $N $PY -m app.scripts.sync_ml_publications_full >> $L/ml_publications_full.log 2>&1
-# 04:00 item taxes; 04:30 cancellations 90-day sweep
-0 7 * * * www-data cd $B && $N $PY -m app.scripts.sync_item_taxes >> $L/sync_item_taxes.log 2>&1
+# 04:30 cancellations 90-day sweep
 30 7 * * * www-data cd $B && $N $PY -m app.scripts.reconciliar_ml_cancelaciones --lookback-days 90 >> $L/ml_reconciliacion_90d.log 2>&1
 # 05:10 TP-Link metrics 30 days; Sundays 04:10 TP-Link 90 days
 10 8 * * * www-data cd $B && $N $PY -m app.scripts.agregar_metricas_tplink --from-date $(date -d '30 days ago' +\%Y-\%m-\%d) >> $L/tplink_metricas_backfill_30d.log 2>&1

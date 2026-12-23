@@ -9,21 +9,25 @@ corrigen el IVA de un producto tocan `tb_item_taxes` (tax_id) pero NO
 queda con el tax_id viejo para siempre.
 
 Esta función vive separada del sync completo de tablas maestras
-(`sync_erp_master_tables_full.py`) para poder engancharla a un cron propio
-que la corra sola, sin cargar con el resto del sync completo (pesado y poco
-frecuente).
+(`sync_erp_master_tables_full.py`) para poder correrla sola, sin cargar con el
+resto (pesado y poco frecuente): la corre el worker cada hora
+(`app/workers/handlers/item_taxes_sync.py`).
 """
 
+import asyncio
 import logging
 
 import httpx
-from sqlalchemy import tuple_
+from sqlalchemy import text, tuple_
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.models.tb_item_taxes import TBItemTaxes
 
 logger = logging.getLogger(__name__)
+
+# Held by the transaction that writes ("ITEMTAX" in ASCII); no other code in the app uses it.
+WRITE_LOCK_KEY = 0x4954454D544158
 
 
 def to_int(value):
@@ -36,7 +40,14 @@ def to_int(value):
         return None
 
 
-async def sync_item_taxes_full(db: Session):
+def _tomar_lock(db: Session) -> bool:
+    """Un solo escritor a la vez (worker, botón, script). Se suelta con el commit o el rollback."""
+    if db.get_bind().dialect.name != "postgresql":
+        return True
+    return bool(db.execute(text("SELECT pg_try_advisory_xact_lock(:k)"), {"k": WRITE_LOCK_KEY}).scalar())
+
+
+async def sync_item_taxes_full(db: Session, *, timeout: float = 600.0):
     """
     Sincronizar TODOS los impuestos por item.
 
@@ -50,12 +61,15 @@ async def sync_item_taxes_full(db: Session):
     de TBItemTaxes es (comp_id, item_id, tax_id), y un item_id puede repetirse
     en distintas comp_id. Filtrar solo por item_id borraría filas de otra
     comp_id que el ERP no devolvió y que nunca se reinsertan.
+
+    `timeout` acota la lectura completa del ERP, en segundos. Si otra corrida
+    está escribiendo, no escribe nada y devuelve `error`.
     """
     logger.info("Sincronizando impuestos por item (TODOS)...")
 
     try:
         # Sin parámetro para traer TODOS
-        async with httpx.AsyncClient(timeout=600.0) as client:  # 10 min timeout
+        async with asyncio.timeout(timeout), httpx.AsyncClient(timeout=timeout) as client:
             response = await client.get(settings.GBP_PARSER_URL, params={"strScriptLabel": "scriptItemTaxes"})
             response.raise_for_status()
             data = response.json()
@@ -75,6 +89,9 @@ async def sync_item_taxes_full(db: Session):
             for row in data
             if to_int(row.get("comp_id")) is not None and to_int(row.get("item_id")) is not None
         }
+
+        if not _tomar_lock(db):
+            raise RuntimeError("otra corrida está escribiendo los impuestos; no se modificó nada")
 
         # Delete + insert van en UNA sola transacción: si algo se rompe a mitad,
         # el rollback restaura las filas viejas y no queda la tabla en estado parcial.
@@ -105,4 +122,4 @@ async def sync_item_taxes_full(db: Session):
     except Exception as e:
         logger.error("Sync IVA falló: %s", e, exc_info=True)
         db.rollback()
-        return {"insertados": 0, "items_reemplazados": 0, "error": str(e)}
+        return {"insertados": 0, "items_reemplazados": 0, "error": f"{type(e).__name__}: {e}"}
