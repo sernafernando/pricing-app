@@ -1538,6 +1538,26 @@ LECTURA.update(
             "Shadow comparison of one TN order with its GBP order",
             ("tn.vinculaciones.ver",),
         ),
+        # "Envío a GBP" panel of the same tab (tn-pedidos-gbp): the switch, send rows, history and backlog comparison.
+        # Read-only here; turning the switch on/off is a PUT that stays in the screen.
+        "tn_pedidos_gbp": Entrada(
+            "/api/tn-pedidos-gbp",
+            "Tienda Nube",
+            "Switch and send rows of the TN orders Pricing creates in GBP",
+            ("tn.vinculaciones.ver",),
+        ),
+        "tn_pedidos_gbp_cambios": Entrada(
+            "/api/tn-pedidos-gbp/cambios",
+            "Tienda Nube",
+            "Who turned the TN-orders-to-GBP switch on or off, and when",
+            ("tn.vinculaciones.ver",),
+        ),
+        "tn_pedidos_gbp_comparacion": Entrada(
+            "/api/tn-pedidos-gbp/comparacion-backlog",
+            "Tienda Nube",
+            "TN orders since 01/10: the shadow against what GBP did, with unexplained differences",
+            ("tn.vinculaciones.ver",),
+        ),
         # Screen /dashboard-tienda-nube (App.jsx:185); backend router ventas_tn.ver_dashboard, costs only with ventas_tn.ver_ganancia (@_sin_costo).
         "ventas_tienda_nube": Entrada(
             "/api/ventas-tienda-nube", "Tienda Nube", "Tienda Nube sales", ("ventas_tn.ver_dashboard",)

@@ -7,7 +7,7 @@ Without `GBP_WS_CREDENTIALS_KEYS` nothing is stored (503)."""
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Annotated, List, Optional
+from typing import Annotated, List, Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, StringConstraints
@@ -41,6 +41,8 @@ class WsVendedorAlta(BaseModel):
     sm_id: SmId
     usuario: UsuarioWs
     password: Password
+    # tn-pedidos-gbp S6: a sales channel's WS user instead of a seller's; `sm_id` is then the channel's seller.
+    canal: Optional[Literal["tiendanube"]] = None
 
 
 class WsVendedorEdicion(BaseModel):
@@ -59,6 +61,7 @@ class WsVendedorOut(BaseModel):
     sm_id: int
     sm_nombre: Optional[str]
     usuario: str
+    canal: Optional[str]
     activo: bool
     tiene_password: bool
     probado_el: Optional[datetime]
@@ -76,6 +79,7 @@ def _out(fila: GbpWsVendedor, nombres: dict[int, Optional[str]]) -> WsVendedorOu
         sm_id=fila.sm_id,
         sm_nombre=nombres.get(fila.sm_id),
         usuario=fila.usuario,
+        canal=fila.canal,
         activo=fila.activo,
         tiene_password=bool(fila.password_cifrada),
         probado_el=fila.probado_el,
@@ -99,6 +103,10 @@ def _error_de_guardado(error: Exception) -> HTTPException:
         return HTTPException(status_code=422, detail="Ese vendedor no existe en GBP")
     if isinstance(error, servicio.VendedorYaCargado):
         return HTTPException(status_code=409, detail="Ese vendedor ya tiene un usuario de GBP cargado")
+    if isinstance(error, servicio.CanalYaCargado):
+        return HTTPException(status_code=409, detail="Ese canal ya tiene un usuario de GBP cargado")
+    if isinstance(error, servicio.CanalDesconocido):
+        return HTTPException(status_code=422, detail="Canal desconocido")
     if isinstance(error, servicio.UsuarioYaCargado):
         return HTTPException(status_code=409, detail="Ese usuario de GBP ya está cargado para otro vendedor")
     if isinstance(error, servicio.Duplicado):
@@ -122,7 +130,9 @@ def crear(
 ) -> WsVendedorOut:
     """Load a seller's WS user. The password is stored encrypted and audited only as present."""
     try:
-        fila = servicio.crear(db, datos.sm_id, datos.usuario, datos.password.get_secret_value(), usuario.id)
+        fila = servicio.crear(
+            db, datos.sm_id, datos.usuario, datos.password.get_secret_value(), usuario.id, canal=datos.canal
+        )
     except (ValueError, SecretosNoConfigurados) as error:
         raise _error_de_guardado(error) from None
     return _uno(db, fila)

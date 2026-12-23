@@ -24,6 +24,7 @@ from app.workers.handlers.producto_specs_preload import preload as producto_spec
 from app.workers.handlers.tienda_nube_orders import orders as tienda_nube_orders
 from app.workers.handlers.tienda_nube_sync import sync as tienda_nube_sync
 from app.workers.handlers.tn_pedidos_sombra import handler as tn_pedidos_sombra_handler
+from app.workers.handlers.tn_pedidos_gbp import handler as tn_pedidos_gbp_handler
 from app.workers.handlers.promo_price_recompute import recompute as promo_price_recompute
 from app.workers.handlers.promo_refresh import promo_write_refresh
 from app.workers.handlers.publicacion_repair import envio_repair, sku_repair
@@ -80,6 +81,7 @@ class TestExistingRegistryIsUntouched:
             tn_vinculaciones_revision_handler,
             ml_shipments_refresh_open,
             tn_pedidos_sombra_handler,
+            tn_pedidos_gbp_handler,
         ]
         assert [h.name for h in registry.REGISTRY] == [
             "order_metrics.drain",
@@ -112,6 +114,7 @@ class TestExistingRegistryIsUntouched:
             "tienda_nube.vinculaciones_revision",
             "ml_shipments.refresh_open",
             "tienda_nube.orders_shadow",
+            "tienda_nube.orders_gbp",
         ]
 
     def test_no_ml_publications_handler_leaks_into_the_default_registry(self) -> None:

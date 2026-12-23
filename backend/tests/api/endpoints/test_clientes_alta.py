@@ -453,6 +453,21 @@ class TestAntesDeGbp:
 
 
 class TestIncierta:
+    def test_a_normal_create_never_depends_on_the_customers_read(
+        self, client, db, auth_headers, con_permiso, catalogos, habilitada, gbp, odoo, erp
+    ) -> None:
+        """Review #2829 R4-1 only touches the unknown-outcome check: a clear GBP answer creates the customer as ever,
+        even while GBP's customers cannot be read."""
+        erp.filas = [{"error": "No se encontró el tag result"}]
+
+        r = client.post(URL, json=_cuerpo(), headers=auth_headers)
+
+        assert r.status_code == 201, r.text
+        assert (r.json()["cust_id"], r.json()["odoo_estado"]) == (NUEVO, ODOO_CREADO)
+        assert len(gbp.altas) == 1 and erp.llamadas == []
+        assert db.get(OdooCliente, NUEVO).nombre == "Cliente Inventado"
+        assert db.query(AltaClienteEnCurso).count() == 0
+
     def test_reconcile_finds_the_customer_by_document_and_goes_on_with_its_id(
         self, client, db, auth_headers, con_permiso, catalogos, habilitada, gbp, odoo, erp
     ) -> None:
@@ -499,8 +514,10 @@ class TestIncierta:
             # The one match is a number Pricing already holds: another customer, never this one.
             [{"comp_id": 1, "cust_id": 30, "cust_taxNumber": "12345678", "sm_id": VENDEDORA}],
             RuntimeError("gbp-parser caído"),
+            # Never half a read: a match next to an error row is not a confirmation.
+            [{"cust_id": NUEVO, "cust_taxNumber": "12345678"}, {"error": "No se encontró el tag result"}],
         ],
-        ids=["none", "no-changes", "several", "held", "failure"],
+        ids=["none", "no-changes", "several", "held", "failure", "error-row"],
     )
     def test_503_and_the_document_stays_claimed_as_incierto_when_the_check_is_not_exactly_one_new(
         self, client, db, auth_headers, con_permiso, catalogos, habilitada, gbp, odoo, erp, filas, active_user

@@ -136,4 +136,43 @@ describe('PanelGbpWsVendedores', () => {
 
     expect(await screen.findByRole('alert')).toHaveTextContent('Ese vendedor ya tiene usuario de GBP');
   });
+  it('loads the Tienda Nube channel user with the seller its orders go with, once', async () => {
+    const CANAL = { ...FILA, id: 9, canal: 'tiendanube', usuario: 'ws.tiendanube' };
+    api.get.mockImplementation((url) =>
+      Promise.resolve({ data: { '/gbp/ws-vendedores': [FILA], '/clientes/filtros/vendedores': VENDEDORES }[url] }),
+    );
+    api.post.mockResolvedValue({ data: CANAL });
+    render(<PanelGbpWsVendedores />);
+    await filaDe('Vendedora Inventada');
+
+    fireEvent.click(screen.getByRole('button', { name: /Nuevo usuario/ }));
+    fireEvent.change(screen.getByLabelText('Para'), { target: { value: 'tiendanube' } });
+    // The channel may share a seller that already has its own user.
+    const vendedor = screen.getByLabelText('Vendedor de los pedidos');
+    expect(within(vendedor).getAllByRole('option').map((o) => o.textContent)).toEqual([
+      'Elegí un vendedor',
+      'Vendedora Inventada',
+      'Vendedor Inventado',
+    ]);
+    fireEvent.change(vendedor, { target: { value: '7' } });
+    fireEvent.change(screen.getByLabelText('Usuario de GBP'), { target: { value: 'ws.tiendanube' } });
+    fireEvent.change(screen.getByLabelText('Contraseña de GBP'), { target: { value: CLAVE } });
+    fireEvent.click(screen.getByRole('button', { name: /Guardar/ }));
+
+    await waitFor(() =>
+      expect(api.post).toHaveBeenCalledWith('/gbp/ws-vendedores', {
+        sm_id: 7,
+        usuario: 'ws.tiendanube',
+        password: CLAVE,
+        canal: 'tiendanube',
+      }),
+    );
+    const fila = await filaDe('Canal Tienda Nube');
+    expect(within(fila).getByText('ws.tiendanube')).toBeInTheDocument();
+
+    // Only one user per channel: it is no longer offered.
+    fireEvent.click(screen.getByRole('button', { name: /Nuevo usuario/ }));
+    expect(screen.queryByLabelText('Para')).toBeNull();
+    expect(screen.getByLabelText('Vendedor')).toBeInTheDocument();
+  });
 });

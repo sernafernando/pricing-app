@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Eye } from 'lucide-react';
 import { Pagination } from '../kit';
+import EnvioGbp from './EnvioGbp';
 import PedidoDetalle from './PedidoDetalle';
 import { pedidosAPI } from './pedidosApi';
 import {
@@ -160,10 +161,11 @@ export default function PedidosTab({ version, resumen }) {
   return (
     <>
       <p className={styles.explicacion}>
-        Para cada pedido de Tienda Nube, el pedido que Pricing mandaría a GBP comparado con el que creó el módulo de GBP. Es una
-        sombra: no se envía nada a GBP ni a Tienda Nube. Un pedido sin pago se arma en Área comercial (10) y el de GBP queda en 5:
+        Para cada pedido de Tienda Nube, el pedido que Pricing mandaría a GBP comparado con el que creó el módulo de GBP. La
+        lista es una sombra: solo el envío a GBP de abajo, si está encendido, crea pedidos en GBP. Un pedido sin pago se arma en Área comercial (10) y el de GBP queda en 5:
         esa diferencia es esperada.
       </p>
+      <EnvioGbp />
       <section className={styles.filtros} aria-label="Filtros de pedidos">
         <div className={styles.chips} role="group" aria-label="Filtrar pedidos">
           {FILTROS.map(({ id, etiqueta }) => (

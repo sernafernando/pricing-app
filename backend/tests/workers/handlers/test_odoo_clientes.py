@@ -368,6 +368,32 @@ def test_not_found_after_the_absence_period_releases_the_document(db, monkeypatc
     assert db.query(OdooCliente).count() == 0
 
 
+@pytest.mark.parametrize(
+    "fila",
+    [
+        {"error": "No se encontró el tag result"},  # a SOAP fault or an expired token, with HTTP 200
+        {"raw": "<soap:Fault>...</soap:Fault>"},
+        {"Column1": "-9"},
+        {"cust_id": "", "cust_taxNumber": DOCUMENTO},
+        "texto suelto",
+    ],
+    ids=["error", "raw", "column1", "no-id", "text"],
+)
+def test_an_answer_that_is_not_gbps_customers_never_releases_the_document(db, monkeypatch, erp, fila) -> None:
+    """Review #2829 R4-1: read as "GBP has no such customer", it would free the document for a second GBP customer."""
+    instalar(monkeypatch)
+    _reclamo(db, hace=timedelta(minutes=31))
+    erp.filas = [_fila_gbp(5, "20-99999999-9"), fila]
+
+    with patch(MODULO, _Sesiones(db)):
+        resultado = OdooClientesHandler().run(_ctx())
+
+    assert resultado.detail["gbp"] == {"confirmadas": 0, "ausentes": 0, "pendientes": 1, "a_revisar": 0}
+    reclamo = db.query(AltaClienteEnCurso).one()
+    assert (reclamo.estado, reclamo.intentos, reclamo.ultimo_error) == (ALTA_INCIERTA, 1, "LecturaGbpInvalida")
+    assert _utc(reclamo.proximo_intento_el) > datetime.now(UTC)
+
+
 @pytest.mark.parametrize("desfase", [timedelta(hours=-23), timedelta(hours=-3), timedelta(hours=3)])
 def test_a_clock_skew_with_gbp_never_releases_a_customer_gbp_created(db, monkeypatch, desfase) -> None:
     """Verify #2717: GBP filters `lastUpdate` on ITS clock. With GBP up to a day behind (or ahead), the customer it

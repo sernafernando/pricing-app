@@ -36,6 +36,15 @@ vi.mock('../components/vinculacionesTN/pedidosApi', () => ({
 }));
 
 const mockTienePermiso = vi.fn();
+vi.mock('../components/vinculacionesTN/envioGbpApi', () => ({
+  envioGbpAPI: {
+    estado: vi.fn(() => new Promise(() => {})),
+    guardar: vi.fn(),
+    cambios: vi.fn(() => Promise.resolve({ data: [] })),
+    comparacion: vi.fn(),
+  },
+}));
+
 vi.mock('../contexts/PermisosContext', () => ({
   usePermisos: () => ({ permisos: [], tienePermiso: (codigo) => mockTienePermiso(codigo), cargandoPermisos: false }),
   PermisosProvider: ({ children }) => children,

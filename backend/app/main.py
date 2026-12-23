@@ -33,6 +33,7 @@ from app.api.endpoints import (
     ml_catalog,
     tienda_nube,
     tienda_nube_reconcile,
+    tn_pedidos_gbp,
     tn_vinculaciones,
     tn_measurement_profiles,
     gbp_parser,
@@ -420,6 +421,7 @@ app.include_router(ml_catalog.router, prefix="/api/ml-catalog", tags=["ml-catalo
 app.include_router(tienda_nube.router, prefix="/api/tienda-nube", tags=["tienda-nube"])
 app.include_router(tienda_nube_reconcile.router, prefix="/api", tags=["tienda-nube-reconcile"])
 app.include_router(tn_vinculaciones.router, prefix="/api")
+app.include_router(tn_pedidos_gbp.router, prefix="/api")
 app.include_router(tn_measurement_profiles.router, prefix="/api", tags=["tn-measurement-profiles"])
 app.include_router(gbp_parser.router, prefix="/api", tags=["gbp-parser"])
 app.include_router(ml_publicar_abm.router, prefix="/api", tags=["ML-Publicar integrations"])

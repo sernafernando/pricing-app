@@ -59,8 +59,11 @@ def _customer(order: Any, reasons: list[str]) -> tuple[int | None, dict[str, Any
     document_type = (order.billing_document_type or "").strip().lower()
     if document_type == "dni":
         return None, {"fiscal_profile": "consumidor_final", "document_type": "dni", "tn_customer_id": order.customer_id}
-    # A CUIT must be verified before choosing the fiscal profile: an unverified one is never Consumidor Final.
-    reasons.append("customer_cuit_unverified" if document_type == "cuit" else "customer_document_unknown")
+    if document_type == "cuit":
+        # Owner 22/12: "que cree los clientes con CUIT también para qué hicimos el módulo de afip?". The fiscal profile
+        # comes from ARCA when the customer is created (tn-pedidos-gbp `cliente_tn`), never assumed Consumidor Final.
+        return None, {"fiscal_profile": "arca", "document_type": "cuit", "tn_customer_id": order.customer_id}
+    reasons.append("customer_document_unknown")
     return None, None
 
 

@@ -391,6 +391,51 @@ class TestGetPersonaFlow:
             asyncio.run(service.get_persona(CUIT))
 
 
+class TestTheFullCuitNeverLeavesInAnErrorText:
+    """ARCA's own error text can repeat the CUIT it was asked for; that text reaches logs and stored errors."""
+
+    @pytest.mark.parametrize("escrito", [CUIT, "30-71234567-1", "30 71234567 1", "30.71234567.1"])
+    def test_an_afip_error_masks_it_in_message_and_detail(self, escrito: str) -> None:
+        error = AfipServiceError(f"Falló la consulta de {escrito}", detail=f"CUIT {escrito}: sin autorización")
+
+        assert error.message == str(error) == "Falló la consulta de 30********1"
+        assert error.detail == "CUIT 30********1: sin autorización"
+
+    def test_other_numbers_are_kept(self) -> None:
+        texto = "HTTP 500, uniqueId 1766413200, ref 1766413200123, 2026-12-22T15:00:00"
+        assert AfipServiceError(texto).message == texto
+
+    def test_an_http_error_body_cut_in_the_middle_of_the_cuit(self, wired_service) -> None:
+        cuerpo = httpx.Response(500, text="x" * 490 + f" {CUIT} no autorizado")
+        service = wired_service(_handler([], cuerpo, None))
+
+        with pytest.raises(AfipServiceError) as error:
+            asyncio.run(service.get_persona(CUIT))
+
+        assert CUIT[2:9] not in (error.value.detail or "")
+
+    def test_the_constancia_reason_when_its_call_faults(self, wired_service) -> None:
+        fault = _envelope(f"<soap:Fault><faultstring>{CUIT} no autorizado</faultstring></soap:Fault>")
+        service = wired_service(
+            _handler([], httpx.Response(200, text=_A13_BODY), httpx.Response(200, text=fault)),
+        )
+
+        persona, _ = asyncio.run(service.get_persona(CUIT))
+        _, motivo = AfipService.derivar_condicion_iva(persona)
+
+        assert "no autorizado" in (motivo or "")
+        assert CUIT not in persona["constanciaError"] + (motivo or "")
+
+    def test_the_reason_when_the_constancia_answers_an_error_block(self) -> None:
+        bloque = f"<errorConstancia><error>La clave {CUIT} se encuentra inactiva</error></errorConstancia>"
+        persona = _persona_from_a5(_a5_body(bloque))
+
+        _, motivo = AfipService.derivar_condicion_iva(persona)
+
+        assert "se encuentra inactiva" in (motivo or "")
+        assert CUIT not in str(persona["constancia"]["errores"]) + (motivo or "")
+
+
 class TestCompareWithStored:
     def _persona(self, *blocks: str) -> dict:
         return _persona_from_a5(_a5_body(*blocks))
