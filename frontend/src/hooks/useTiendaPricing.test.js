@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { renderHook, waitFor } from '@testing-library/react';
+import { act, renderHook, waitFor } from '@testing-library/react';
 import { useTiendaPricing } from './useTiendaPricing';
 import api from '../services/api';
 
@@ -47,5 +47,28 @@ describe('useTiendaPricing — Costo D from pricing_constants', () => {
     await waitFor(() => expect(api.get).toHaveBeenCalledWith('/pricing-constants/actual'));
     expect(result.current.calcularPrecioDesdeMarkup(producto, '10')).toBeNull();
     expect(result.current.calcularMarkupDesdePrecios(80000, 100000)).toBeNull();
+  });
+});
+
+describe('useTiendaPricing — a refused cuota save', () => {
+  it('shows the reason the server gives', async () => {
+    const detail = 'El producto no tiene IVA cargado';
+    api.get.mockResolvedValue({ data: {} });
+    api.post.mockRejectedValue({ response: { status: 400, data: { detail } } });
+    const showToast = vi.fn();
+    const { result } = renderHook(() =>
+      useTiendaPricing({
+        setProductos: vi.fn(),
+        productos: [producto],
+        cargarProductos: vi.fn(),
+        cargarStats: vi.fn(),
+        showToast,
+      }),
+    );
+
+    act(() => result.current.setCuotaTemp('200'));
+    await act(() => result.current.guardarCuota(1, '6'));
+
+    expect(showToast).toHaveBeenCalledExactlyOnceWith(detail, 'error');
   });
 });

@@ -26,7 +26,12 @@ CLASICA = 200_000.0
 
 @pytest.fixture()
 def cliente(client, db, admin_auth_headers, rol_admin, grant_permiso):
-    for codigo in ("productos.editar_precio_clasica", "productos.aplicar_markup_masivo", "productos.ver"):
+    for codigo in (
+        "productos.editar_precio_clasica",
+        "productos.aplicar_markup_masivo",
+        "productos.calcular_pvp_masivo",
+        "productos.ver",
+    ):
         grant_permiso(rol_admin, codigo)
     version = ComisionVersion(nombre="t", fecha_desde=date(2020, 1, 1), activo=True)
     db.add(version)
@@ -159,3 +164,24 @@ def test_a_product_with_vat_saves_as_before(cliente, db):
     assert response.status_code == 200, response.text
     db.expire_all()
     assert float(db.query(ProductoPricing).filter_by(item_id=CON_IVA).one().precio_lista_ml) == 210_000
+
+
+def test_without_vat_nor_cost_the_save_is_refused_too(cliente, db):
+    """The formula divides by the VAT before it looks at the cost: this was a 500 as well, never a saved price."""
+    db.query(ProductoERP).filter_by(item_id=SIN_IVA).update({"costo": None})
+    db.commit()
+    before = _todo(db)
+    path, kwargs = _rapido(SIN_IVA)
+    response = cliente.post(path, **kwargs)
+    assert (response.status_code, _mensaje(response)) == (400, SIN_IVA_ERROR)
+    assert _todo(db) == before
+
+
+def test_the_bulk_pvp_skips_the_product_without_vat_and_prices_the_others(cliente, db):
+    body = {"markup_pvp_clasica": 20, "adicional_cuotas": 4, "item_ids": [SIN_IVA, NUEVO, CON_IVA]}
+    response = cliente.post("/api/productos/calcular-pvp-masivo", json=body)
+    assert response.status_code == 200, response.text
+    db.expire_all()
+    pvp = {fila.item_id: float(fila.precio_pvp) for fila in db.query(ProductoPricing).all()}
+    assert set(pvp) == {SIN_IVA, CON_IVA}  # no empty row for the product that had none
+    assert pvp[SIN_IVA] == 250_000 and pvp[CON_IVA] != 250_000
