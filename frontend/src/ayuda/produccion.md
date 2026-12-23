@@ -14,6 +14,8 @@ Arriba dice **Producción**. Los botones son **Actualizar**, **Sincronizar ERP**
 
 La tabla lista los productos con cantidad, paquetes y tipo de envío. Cada fila se expande para ver los componentes (con indicación si alguno se reemplaza). En vista cards se muestra la misma información en tarjetas.
 
+En el **celular**, corré la tabla de costado: el producto queda siempre a la vista. Tocá una fila para verla completa, con el botón para ver sus componentes.
+
 Si falla la sincronización aparece un aviso con el error.
 
 ## Filtros y columnas

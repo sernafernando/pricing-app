@@ -118,3 +118,33 @@
   font-size: 12px;
   color: var(--error);
 }
+
+/* On a phone the eight presets take the lines they need instead of widening the page, each one big enough for a thumb. */
+@media (max-width: 768px) {
+  .filtrosRapidos {
+    flex-wrap: wrap;
+    width: auto;
+    max-width: 100%;
+  }
+
+  .btnFiltroRapido {
+    flex: 1 0 auto;
+    min-width: 44px;
+    min-height: 40px;
+  }
+
+  .dropdownFecha {
+    right: 0;
+    min-width: 0;
+  }
+
+  /* Under 16px an iPhone zooms the page when the field takes the focus. */
+  .dropdownFecha .dropdownDateInput {
+    width: 100%;
+    font-size: 16px;
+  }
+
+  .dropdownFechaContent > button {
+    min-height: 40px;
+  }
+}

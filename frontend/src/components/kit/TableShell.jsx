@@ -47,9 +47,13 @@
  */
 import { Fragment, useEffect, useRef } from 'react';
 import { ChevronDown, ChevronUp } from 'lucide-react';
+import useIsPhone from '../../hooks/useIsPhone';
 import { useVirtualRows } from './useVirtualRows';
 import { useFitColumnWidths } from './useFitColumnWidths';
 import styles from './TableShell.module.css';
+
+/** On a phone the pinned column never covers the ones that slide under it (400px of the 292 on screen, in the audit). */
+const PHONE_PINNED_MAX = 160;
 
 const toCssWidth = (width) => (typeof width === 'number' ? `${width}px` : width);
 
@@ -113,8 +117,14 @@ export function ResizeGrip({ column, onResize }) {
  * measured `fit` width, else its default `width` (a `fill` column included). When every width is in px the table is their sum, so
  * no column is stretched past its width and narrowing any of them narrows the table.
  */
-function layoutOf(columns, columnWidths, fitWidths = {}, resizable = false) {
+function layoutOf(columns, columnWidths, fitWidths = {}, resizable = false, isPhone = false) {
   const widthOf = (column) => {
+    const width = fullWidthOf(column);
+    // A `fit` column is as wide as its text, on one line: narrower, the text would run over the next cell.
+    const capped = isPhone && column === columns[0] && !column.fit && typeof width === 'number';
+    return capped ? Math.min(width, PHONE_PINNED_MAX) : width;
+  };
+  const fullWidthOf = (column) => {
     if (columnWidths?.[column.key] != null) return columnWidths[column.key];
     const measured = column.fit ? fitWidths[column.key] : undefined;
     return measured ? Math.max(column.width ?? 0, measured) : column.width;
@@ -288,6 +298,7 @@ export default function TableShell({
   density,
   markedKey,
 }) {
+  const isPhone = useIsPhone();
   const hasGroups = columns.some((column) => column.group);
   const scrollerStyle = offset ? { '--table-shell-offset': offset } : undefined;
   const scrollerRef = useRef(null);
@@ -303,7 +314,7 @@ export default function TableShell({
   // The rows in the DOM, by key: `items` is a new array on every render, its keys change only when the window moves.
   const windowKeys = virtual ? items.map((item) => item.key).join(',') : '';
   const fitWidths = useFitColumnWidths(tableRef, columns, [rows, windowKeys]);
-  const { colWidths, tableStyle } = layoutOf(columns, columnWidths, fitWidths, Boolean(onColumnResize));
+  const { colWidths, tableStyle } = layoutOf(columns, columnWidths, fitWidths, Boolean(onColumnResize), isPhone);
 
   const renderRow = (row) => {
     const key = getRowKey(row);

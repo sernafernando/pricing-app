@@ -1,14 +1,6 @@
 import { useState, useEffect, useCallback } from 'react';
-import {
-  DndContext,
-  closestCenter,
-  PointerSensor,
-  KeyboardSensor,
-  useSensor,
-  useSensors,
-  useDraggable,
-  useDroppable,
-} from '@dnd-kit/core';
+import { DndContext, closestCenter, useDraggable, useDroppable } from '@dnd-kit/core';
+import useDragSensors from '../hooks/useDragSensors';
 import { boardAPI, ticketsAPI } from '../services/api';
 import { handleDragEnd } from './ticketsBoardDnd';
 import TicketCard from './TicketCard';
@@ -62,10 +54,7 @@ export default function TicketsBoard({ agrupacion, sectorId, onCardClick }) {
   const [loadingMore, setLoadingMore] = useState({});
   const [paginas, setPaginas] = useState({});
 
-  const sensors = useSensors(
-    useSensor(PointerSensor, { activationConstraint: { distance: 4 } }),
-    useSensor(KeyboardSensor)
-  );
+  const sensors = useDragSensors({ distance: 4 });
 
   const cargarTablero = useCallback(async () => {
     setLoading(true);

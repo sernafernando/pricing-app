@@ -9,6 +9,10 @@
   border-radius: var(--radius-md);
   background: var(--cf-bg-card);
   cursor: pointer;
+  /* A finger scrolls over it; held still, it picks it up (useDragSensors) */
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-touch-callout: none;
   font-family: inherit;
   transition:
     background var(--duration-200) var(--ease-out),

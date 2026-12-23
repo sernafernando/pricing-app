@@ -20,6 +20,8 @@ Debajo están los filtros y el botón **Actualizar**. La tabla se refresca sola 
 
 Para trabajar sobre varias etiquetas a la vez, tildá la casilla de cada fila. Si mantenés **Shift** mientras tildás, se selecciona todo el rango entre la última fila que marcaste y la que estás marcando. Con la casilla del encabezado seleccionás todas las filas visibles.
 
+En el **celular**, corré la tabla de costado: el **Shipping ID** queda siempre a la vista. Tocá una fila para verla completa; al tildar etiquetas, los botones aparecen abajo de la pantalla.
+
 ### Pestaña Check Colecta
 
 Muestra las etiquetas de colecta del rango elegido, en dos vistas:
