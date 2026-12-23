@@ -23,7 +23,9 @@ from app.models.ml_publications import MlChangeLog, MlItem, MlItemEvent
 from app.models.mercadolibre_item_publicado import MercadoLibreItemPublicado
 from app.models.ml_venta_metrica import MLVentaMetrica
 from app.models.producto import HistorialPrecio, ProductoERP, ProductoPricing, TipoMoneda
+from app.models.producto_precio_origen import ProductoPrecioOrigen
 from app.models.stock_diario import StockDiario
+from app.models.usuario import Usuario
 from app.services import clasica_auto_delete as service
 from tests.costo_si_lista import costo_si_lista  # noqa: F401  (fixture)
 from tests.integration.test_pricing_manual_origen import _PatchedPricingDeps
@@ -100,25 +102,29 @@ def _photos(db, days: int, *, with_stock: dict[int, list[int]] | None = None, sk
     db.flush()
 
 
+def _status_event(db, mla: str, event_type: str, at: datetime) -> None:
+    log = MlChangeLog(
+        resource_type="item", entity_id=mla, item_id=mla, observed_at=at, changed_paths=["status"], changes={}
+    )
+    db.add(log)
+    db.flush()
+    db.add(
+        MlItemEvent(
+            event_type=event_type,
+            item_id=mla,
+            observed_at=at,
+            change_log_id=log.id,
+            dedupe_key=f"{mla}:{event_type}:{at.isoformat()}".encode(),
+        )
+    )
+    db.flush()
+
+
 def _publication(db, item_id: int, mla: str, status: str, *, since: datetime | None, first_seen: datetime) -> None:
     db.add(MlPublicationLink(mla=mla, item_id=item_id))
     db.add(MlItem(item_id=mla, status=status, first_seen_at=first_seen))
     if since is not None:
-        log = MlChangeLog(
-            resource_type="item", entity_id=mla, item_id=mla, observed_at=since, changed_paths=["status"], changes={}
-        )
-        db.add(log)
-        db.flush()
-        event_type = "status_paused" if status == "paused" else "status_activated"
-        db.add(
-            MlItemEvent(
-                event_type=event_type,
-                item_id=mla,
-                observed_at=since,
-                change_log_id=log.id,
-                dedupe_key=f"{mla}:{event_type}:{since.isoformat()}".encode(),
-            )
-        )
+        _status_event(db, mla, "status_paused" if status == "paused" else "status_activated", since)
     db.flush()
 
 
@@ -295,6 +301,230 @@ class TestPausedCondition:
 
         db.refresh(pricing)
         assert pricing.precio_lista_ml is None
+
+
+def _saved(db, item_id: int, at: datetime, *, origen: str = "manual") -> None:
+    """The Clásica column's current origin row, as every price writer leaves it."""
+    db.add(ProductoPrecioOrigen(item_id=item_id, column_key="precio_lista_ml", origen=origen, fecha=at))
+    db.flush()
+
+
+def _historial(
+    db,
+    pricing: ProductoPricing,
+    at: datetime,
+    price: float | None,
+    *,
+    motivo: str,
+    by_person: bool = True,
+    anterior: float = 1200.0,
+) -> None:
+    db.add(
+        HistorialPrecio(
+            producto_pricing_id=pricing.id,
+            precio_anterior=anterior,
+            precio_nuevo=price,
+            usuario_id=db.query(Usuario.id).limit(1).scalar() if by_person else None,
+            motivo=motivo,
+            timestamp=at,
+        )
+    )
+    db.flush()
+
+
+@pytest.mark.usefixtures("admin_user")
+class TestSavedAfterThePause:
+    """Owner 23/12: "si el precio se puso después de pausado debería persistir"."""
+
+    def _paused_product(self, db, *, since: datetime | None, first_seen: datetime | None = None) -> ProductoPricing:
+        pricing = _product(db, 1)
+        _product(db, OTHER)
+        _photos(db, 3, with_stock={1: [0, 1, 2]})
+        _publication(db, 1, "MLA1", "paused", since=since, first_seen=first_seen or NOW - timedelta(days=60))
+        return pricing
+
+    def _runs(self, db, pricing: ProductoPricing) -> dict:
+        result = service.run_auto_delete(db, TODAY, NOW)
+        db.refresh(pricing)
+        return result
+
+    def test_a_price_saved_before_the_pause_is_deleted(self, db, rule):
+        pricing = self._paused_product(db, since=NOW - timedelta(days=9))
+        _saved(db, 1, NOW - timedelta(days=10))
+
+        assert self._runs(db, pricing)["kept_saved_after_pause"] == 0
+        assert pricing.precio_lista_ml is None
+        assert _deletions(db, 1)[0].reasons == ["paused"]
+
+    def test_a_price_saved_after_the_pause_persists(self, db, rule):
+        pricing = self._paused_product(db, since=NOW - timedelta(days=9))
+        _saved(db, 1, NOW - timedelta(days=8))
+
+        result = self._runs(db, pricing)
+
+        assert pricing.precio_lista_ml == 1500.0
+        assert (result["paused"], result["kept_saved_after_pause"], result["deleted"]) == (0, 1, 0)
+
+    @pytest.mark.parametrize(("minutes", "kept"), [(-1, False), (0, False), (1, True)])
+    def test_the_same_day_compares_the_exact_time(self, db, rule, minutes, kept):
+        since = NOW - timedelta(days=9)
+        pricing = self._paused_product(db, since=since)
+        _saved(db, 1, since + timedelta(minutes=minutes))
+
+        self._runs(db, pricing)
+
+        assert (pricing.precio_lista_ml is not None) is kept
+
+    @pytest.mark.parametrize(("saved_days_ago", "kept"), [(12, False), (7, True)])
+    def test_with_several_publications_the_last_one_paused_counts(self, db, rule, saved_days_ago, kept):
+        pricing = self._paused_product(db, since=NOW - timedelta(days=20))
+        _publication(db, 1, "MLA2", "paused", since=NOW - timedelta(days=9), first_seen=NOW - timedelta(days=60))
+        _saved(db, 1, NOW - timedelta(days=saved_days_ago))
+
+        self._runs(db, pricing)
+
+        assert (pricing.precio_lista_ml is not None) is kept
+
+    def test_reactivated_and_paused_again_counts_from_the_new_pause(self, db, rule):
+        pricing = self._paused_product(db, since=NOW - timedelta(days=30))
+        _saved(db, 1, NOW - timedelta(days=25))
+        for event, days in (("status_activated", 20), ("status_paused", 10)):
+            _status_event(db, "MLA1", event, NOW - timedelta(days=days))
+
+        self._runs(db, pricing)
+
+        assert pricing.precio_lista_ml is None
+
+    @pytest.mark.parametrize(("saved_days_ago", "kept"), [(31, False), (29, True)])
+    def test_without_a_status_event_the_pause_counts_from_when_it_was_first_seen(self, db, rule, saved_days_ago, kept):
+        pricing = self._paused_product(db, since=None, first_seen=NOW - timedelta(days=30))
+        _saved(db, 1, NOW - timedelta(days=saved_days_ago))
+
+        self._runs(db, pricing)
+
+        assert (pricing.precio_lista_ml is not None) is kept
+
+    def test_a_price_nobody_saved_is_deleted(self, db, rule):
+        """Written by the lowest-publication rule, not by a person."""
+        pricing = self._paused_product(db, since=NOW - timedelta(days=9))
+        _saved(db, 1, NOW - timedelta(days=8), origen="publicacion")
+
+        self._runs(db, pricing)
+
+        assert pricing.precio_lista_ml is None
+
+    @pytest.mark.parametrize(("saved_days_ago", "kept"), [(10, False), (8, True)])
+    def test_an_automatic_write_later_does_not_undo_the_persons_save(self, db, rule, saved_days_ago, kept):
+        """Item 4920: saved by a person after the pause, then replaced by a promo that left no historial row."""
+        pricing = self._paused_product(db, since=NOW - timedelta(days=9))
+        _historial(db, pricing, NOW - timedelta(days=saved_days_ago), 1700.0, motivo="Seteo por markup")
+        _saved(db, 1, NOW - timedelta(days=7), origen="promo")
+
+        self._runs(db, pricing)
+
+        assert (pricing.precio_lista_ml is not None) is kept
+
+    def test_an_automatic_write_alone_does_not_count(self, db, rule):
+        pricing = self._paused_product(db, since=NOW - timedelta(days=9))
+        _historial(db, pricing, NOW - timedelta(days=8), 1500.0, motivo="Precio Clásica = publicación", by_person=False)
+        _saved(db, 1, NOW - timedelta(days=8), origen="publicacion")
+
+        self._runs(db, pricing)
+
+        assert pricing.precio_lista_ml is None
+
+    def test_a_quick_edit_counts_only_when_its_price_was_the_clasica(self, db, rule):
+        """A quick edit of PVP leaves the same historial row as one of Clásica, with the PVP price."""
+        clasica, pvp, replaced = (_product(db, item_id) for item_id in (1, 2, 3))
+        at = NOW - timedelta(days=8)
+        for pricing, price in ((clasica, 1500.0), (pvp, 2500.0), (replaced, 1700.0)):
+            _historial(db, pricing, at, price, motivo="Edición rápida")
+        _historial(
+            db, replaced, NOW - timedelta(days=7), 1500.0, motivo="Precio Clásica", by_person=False, anterior=1700.0
+        )
+
+        assert service.clasica_saved_at(db, [1, 2, 3]) == {1: at, 3: at}
+
+    def test_a_deletion_after_the_save_cancels_it(self, db, rule):
+        pricing = _product(db, 1)
+        _historial(db, pricing, NOW - timedelta(days=8), 1500.0, motivo="Seteo por markup")
+        _historial(db, pricing, NOW - timedelta(days=7), None, motivo="Edición rápida")
+
+        assert service.clasica_saved_at(db, [1]) == {}
+
+    def test_the_newest_of_the_origin_and_the_historial_counts(self, db, rule):
+        first, second = _product(db, 1), _product(db, 2)
+        for pricing, days in ((first, 8), (second, 6)):
+            _historial(db, pricing, NOW - timedelta(days=days), 1500.0, motivo="Acción masiva markup ML Clásica")
+            _saved(db, pricing.item_id, NOW - timedelta(days=7))
+
+        assert service.clasica_saved_at(db, [1, 2]) == {1: NOW - timedelta(days=7), 2: NOW - timedelta(days=6)}
+
+    def test_the_other_rules_still_delete_it(self, db, rule):
+        rule.unchanged_days = 90
+        pricing = self._paused_product(db, since=NOW - timedelta(days=200))
+        _saved(db, 1, NOW - timedelta(days=100))
+        _variation(db, pricing, NOW - timedelta(days=100))
+
+        assert self._runs(db, pricing)["kept_saved_after_pause"] == 0
+
+        assert pricing.precio_lista_ml is None
+        assert _deletions(db, 1)[0].reasons == ["unchanged"]
+
+    def test_a_deletion_by_stock_does_not_name_the_pause(self, db, rule):
+        pricing = _product(db, 1)
+        _product(db, OTHER)
+        _photos(db, 3)
+        _publication(db, 1, "MLA1", "paused", since=NOW - timedelta(days=9), first_seen=NOW - timedelta(days=60))
+        _saved(db, 1, NOW - timedelta(days=8))
+
+        assert self._runs(db, pricing)["kept_saved_after_pause"] == 0
+
+        assert pricing.precio_lista_ml is None
+        assert _deletions(db, 1)[0].reasons == ["no_stock"]
+
+    def test_restaurar_counts_as_saving_the_price(self, db, rule, admin_user):
+        """Deleted before the pause and restored after it: the restored price persists."""
+        pricing = _product(db, 1)
+        _product(db, OTHER)
+        deletion = service.delete_clasica_prices(db, pricing, source="manual", user_id=admin_user.id, motivo="x")
+        _back_ok(db, 1)
+        service.restore_deletion(db, deletion, admin_user.id, NOW)
+        restored_at = datetime.now(UTC)
+        _publication(
+            db, 1, "MLA1", "paused", since=deletion.deleted_at, first_seen=deletion.deleted_at - timedelta(days=60)
+        )
+
+        later = restored_at + timedelta(days=10)
+        since = service.all_paused_since(db, service.effective_rules(db, [1]), later)
+        assert 1 in since
+        assert service.items_paused_unrenewed(db, since) == set()
+
+    def test_restaurar_stays_disabled_while_all_are_paused(self, db, rule, admin_user):
+        """Owner 21/12: the deletion's own mark is not a price saved after the pause."""
+        self._paused_product(db, since=NOW - timedelta(days=9))
+        service.run_auto_delete(db, TODAY, NOW)
+        _back_ok(db, 1)
+
+        assert "pausadas" in service.restore_triggers(db, [1], NOW)[1]
+
+    def test_a_price_typed_on_the_screen_after_the_pause_persists(
+        self, client, auth_headers, db, rule, _clasica_permission
+    ):
+        self._paused_product(db, since=NOW - timedelta(days=9))
+        db.commit()
+
+        with _PatchedPricingDeps():
+            response = client.post(
+                "/api/precios/set-rapido",
+                params={"item_id": 1, "precio": 1600, "lista_tipo": "web"},
+                headers=auth_headers,
+            )
+
+        assert response.status_code == 200, response.text
+        since = service.all_paused_since(db, service.effective_rules(db, [1]), datetime.now(UTC))
+        assert 1 in since
+        assert service.items_paused_unrenewed(db, since) == set()
 
 
 def _sale(db, item_id: int, n: int, markup: str, *, cancelled: bool = False, tipo_lista: str = "gold_special") -> None:
