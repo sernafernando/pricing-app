@@ -28,6 +28,9 @@ logger = logging.getLogger(__name__)
 
 # Held by the transaction that writes ("ITEMTAX" in ASCII); no other code in the app uses it.
 WRITE_LOCK_KEY = 0x4954454D544158
+# Topes de la escritura: cuánto espera filas tomadas por otra sesión, y cuánto puede durar cada sentencia.
+WRITE_LOCK_TIMEOUT = "30s"
+WRITE_STATEMENT_TIMEOUT = "120s"
 
 
 def to_int(value):
@@ -44,6 +47,10 @@ def _tomar_lock(db: Session) -> bool:
     """Un solo escritor a la vez (worker, botón, script). Se suelta con el commit o el rollback."""
     if db.get_bind().dialect.name != "postgresql":
         return True
+    db.execute(
+        text("SELECT set_config('lock_timeout', :lock, true), set_config('statement_timeout', :statement, true)"),
+        {"lock": WRITE_LOCK_TIMEOUT, "statement": WRITE_STATEMENT_TIMEOUT},
+    )
     return bool(db.execute(text("SELECT pg_try_advisory_xact_lock(:k)"), {"k": WRITE_LOCK_KEY}).scalar())
 
 

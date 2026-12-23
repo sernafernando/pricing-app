@@ -6,8 +6,9 @@ full read does. It runs at 04:00 and at minute 20 of every hour from 06 to 21, A
 
 In its own thread, because the full read can take minutes and must not delay `order_metrics.drain`. The thread wakes
 every 5 minutes and does nothing while the last slot is done. A run that fails, or that the ERP answers with nothing,
-leaves its slot open: it is reported (`success=False`, `detail.last_result`) and retried 5 minutes later. The done slot
-is kept in memory: a restarted worker syncs once more, which is harmless and picks up a slot lost while it was down.
+leaves its slot open: it is reported (`success=False`, `detail.last_result`) and retried 5 minutes later, then each time
+twice as late up to an hour, so an ERP that is down is not loaded further. The done slot is kept in memory: a restarted
+worker syncs once more, which is harmless and picks up a slot lost while it was down.
 
 The write is one transaction under the lock of `sync_item_taxes_full`, so the "sync IVA" button or the script never
 write at the same time.
@@ -31,6 +32,9 @@ logger = logging.getLogger(__name__)
 SLOTS = (time(4, 0), *(time(hour, 20) for hour in range(6, 22)))
 
 
+MAX_RETRY_WAIT = timedelta(hours=1)
+
+
 def _now() -> datetime:
     return datetime.now(ARGENTINA_TZ)
 
@@ -46,7 +50,7 @@ class ItemTaxesSyncHandler:
 
     name = "item_taxes.sync"
     channels: tuple[str, ...] = ()
-    interval: timedelta | None = timedelta(minutes=5)
+    interval: timedelta = timedelta(minutes=5)
     run_at_local: time | None = None
     own_thread = True
     # The time the script always gave this read.
@@ -55,12 +59,18 @@ class ItemTaxesSyncHandler:
     def __init__(self) -> None:
         self._done_slot: datetime | None = None
         self._last_run: dict[str, Any] | None = None
+        self._error: str | None = None
+        self._retry_wait = self.interval
+        self._retry_at: datetime | None = None
 
     def run(self, ctx: WorkerContext) -> JobResult:
         now = _now()
         slot = _last_slot(now)
         if slot is None or slot == self._done_slot:
             return JobResult(success=True, detail={"skipped": "al día", "ultima": self._last_run})
+
+        if self._retry_at and now < self._retry_at:
+            return self._failure()  # still failing: a tick that only waits is not a success
 
         remaining = (ctx.deadline - datetime.now(UTC)).total_seconds()
         try:
@@ -72,13 +82,22 @@ class ItemTaxesSyncHandler:
         if not error and not result["insertados"]:
             error = "el ERP no devolvió impuestos; no se modificó nada"
         if error:
-            logger.warning("item_taxes.sync: failed, retried in %s: %s", self.interval, error)
-            return JobResult(success=False, error=error, detail={"ultima": self._last_run})
+            logger.warning("item_taxes.sync: failed, retried in %s: %s", self._retry_wait, error)
+            self._error = error
+            # The tick comes `interval` after the run ENDS; the margin keeps it from missing the mark by seconds.
+            self._retry_at = now + self._retry_wait - timedelta(seconds=30)
+            self._retry_wait = min(self._retry_wait * 2, MAX_RETRY_WAIT)
+            return self._failure()
 
         self._done_slot = slot
+        self._retry_at, self._retry_wait = None, self.interval
         self._last_run = {"at": now.isoformat(), **result}
         logger.info("item_taxes.sync: %s", self._last_run)
         return JobResult(success=True, detail=self._last_run)
+
+    def _failure(self) -> JobResult:
+        retry_at = self._retry_at.isoformat() if self._retry_at else None
+        return JobResult(success=False, error=self._error, detail={"ultima": self._last_run, "reintento": retry_at})
 
 
 sync = ItemTaxesSyncHandler()

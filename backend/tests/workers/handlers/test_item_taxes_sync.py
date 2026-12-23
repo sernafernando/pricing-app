@@ -78,7 +78,8 @@ def test_a_whole_day_runs_once_at_04_and_once_every_hour_from_06_to_21(runs: Run
         assert runs.run(now).success
         now += timedelta(minutes=5)
 
-    assert [call.hour for call in runs.calls] == [4, *range(6, 22)]
+    # Ticks at :02, :07...: the first one after 04:00 and after minute 20 of each hour.
+    assert [(call.hour, call.minute) for call in runs.calls] == [(4, 2), *((hour, 22) for hour in range(6, 22))]
 
 
 def test_a_restarted_worker_syncs_at_once_inside_the_working_day(runs: Runs) -> None:
@@ -97,6 +98,31 @@ def test_a_failed_run_is_visible_and_retried_on_the_next_tick(runs: Runs) -> Non
     assert (failed.success, failed.error) == (False, "ConnectError: GBP down")
     assert retried.success
     assert len(runs.calls) == 2
+
+
+def test_while_gbp_is_down_the_retries_space_out_and_every_tick_says_so(runs: Runs) -> None:
+    runs.result = {**EMPTY, "error": "ConnectError: GBP down"}
+    start = at(9, 0)
+
+    results = [runs.run(start + timedelta(minutes=5 * tick)) for tick in range(60)]  # five hours
+
+    waits = [(b - a) // timedelta(minutes=1) for a, b in zip(runs.calls, runs.calls[1:])]
+    assert waits == [5, 10, 20, 40, 60, 60, 60]
+    assert not any(result.success for result in results)
+    assert {result.error for result in results} == {"ConnectError: GBP down"}
+
+
+def test_after_it_works_again_the_next_failure_is_retried_soon(runs: Runs) -> None:
+    runs.result = {**EMPTY, "error": "down"}
+    runs.run(at(9, 0))
+    runs.run(at(9, 5))
+    runs.result = dict(OK)
+    assert runs.run(at(9, 15)).success
+    runs.result = {**EMPTY, "error": "down"}
+    runs.run(at(9, 20))
+    runs.result = dict(OK)
+
+    assert runs.run(at(9, 25)).success
 
 
 def test_an_empty_answer_from_gbp_is_a_failure_not_a_green_run(runs: Runs) -> None:
@@ -196,3 +222,22 @@ def test_two_syncs_never_write_at_the_same_time(pg_engine: Engine, monkeypatch: 
         other.rollback()
         assert asyncio.run(service.sync_item_taxes_full(db))["insertados"] == 1
         assert db.query(TBItemTaxes.tax_id).scalar() == 8
+
+
+@pytest.mark.postgres
+def test_a_write_blocked_by_another_session_gives_up(pg_engine: Engine, monkeypatch: pytest.MonkeyPatch) -> None:
+    session = sessionmaker(bind=pg_engine)
+    with session() as db:
+        db.add(TBItemTaxes(comp_id=1, item_id=42, tax_id=5, tax_class="1"))
+        db.commit()
+    _client(monkeypatch, _answer(8))
+    monkeypatch.setattr(service, "WRITE_LOCK_TIMEOUT", "200ms")
+
+    with session() as other, session() as db:
+        other.execute(text("UPDATE tb_item_taxes SET tax_class = '9'"))
+        # Without the limit this would wait for `other` forever.
+        db.execute(text("SET statement_timeout = '10s'"))
+        db.commit()
+        result = asyncio.run(service.sync_item_taxes_full(db))
+
+    assert "lock timeout" in result["error"]
