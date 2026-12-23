@@ -5,7 +5,7 @@ so everything pending is backlog. Only the mark is written: no state, date or RM
 The downgrade drops the column, the marks made by hand included.
 
 Revision ID: 20270185_control_deposito_viejos
-Revises: 20270178_partner_tax_status
+Revises: 20270184_wa_unread
 """
 
 from typing import Sequence, Union
@@ -14,7 +14,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "20270185_control_deposito_viejos"
-down_revision: Union[str, None] = "20270178_partner_tax_status"
+down_revision: Union[str, None] = "20270184_wa_unread"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
