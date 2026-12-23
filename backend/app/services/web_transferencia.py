@@ -65,7 +65,7 @@ SIN_COSTO = "sin_costo"
 SIN_IVA = "sin_iva"
 SIN_PORCENTAJE = "sin_porcentaje"
 SIN_COMISION = "sin_comision_clasica"
-# `precio_web_previsto` of an item without a `productos_pricing` row (never reached by the recompute, which joins it).
+# `precio_web_previsto` of an item that is not a product (never reached by the recompute, which joins it).
 SIN_PRODUCTO = "sin_producto"
 # The solver did not reach the target or gave a price <= 0 (e.g. a Clásica markup far below -100 %): never written.
 SIN_PRECIO_VALIDO = "sin_precio_valido"
@@ -186,18 +186,22 @@ def _precio_web(
 
 def precio_web_previsto(db: Session, item_id: int, porcentaje_web: float) -> "PrecioWeb | str":
     """The price `recalcular_precios_web` would write for `item_id` with n = `porcentaje_web` (what the Tienda screen's
-    Web Transf. save computes), without locking or writing anything. A reason string when it cannot be computed."""
+    Web Transf. save computes), without locking or writing anything. A product with no `productos_pricing` row yet is
+    priced like the row that save creates. A reason string when it cannot be computed."""
     from app.services.costo_si import lote
 
     fila = (
         db.query(ProductoPricing, ProductoERP)
-        .join(ProductoERP, ProductoERP.item_id == ProductoPricing.item_id)
-        .filter(ProductoPricing.item_id == item_id)
+        .select_from(ProductoERP)
+        .outerjoin(ProductoPricing, ProductoPricing.item_id == ProductoERP.item_id)
+        .filter(ProductoERP.item_id == item_id)
         .first()
     )
     if fila is None:
         return SIN_PRODUCTO
     pricing, producto = fila
+    if pricing is None:
+        pricing = ProductoPricing(item_id=item_id)  # never added to the session
     tipo_cambio = obtener_tipo_cambio_actual(db, "USD")
     costos = lote.actuales(db, [item_id], tipo_cambio=tipo_cambio)
     envios = resolver_costos_envio_batch(db, [item_id])

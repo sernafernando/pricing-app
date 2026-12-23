@@ -10,6 +10,8 @@ export const ACCIONES = {
   precio_markup_masivo: 'Markup masivo',
   precio_mayorista: 'Precio mayorista',
   precio_primera_clasica: 'Primera Clásica',
+  tienda_sugerido: 'Sugerido (Tienda)',
+  tienda_web_transferencia: 'Web Transferencia (Tienda)',
 };
 
 export const RESULTADOS = {
@@ -35,10 +37,14 @@ const formatearValor = (valor) => {
 const ESTADOS = { active: 'activa', paused: 'pausada', closed: 'finalizada', under_review: 'en revisión', inactive: 'inactiva' };
 
 // `antes` / `despues` are flat objects of scalars: one "clave: valor" line each.
+// `fila_propia` only tells the undo what to restore: it is not a value the person set.
 export const pares = (objeto) =>
-  Object.entries(objeto || {}).map(
-    ([clave, valor]) => `${clave}: ${clave === 'estado' ? ESTADOS[valor] || formatearValor(valor) : formatearValor(valor)}`
-  );
+  Object.entries(objeto || {})
+    .filter(([clave]) => clave !== 'fila_propia')
+    .map(
+      ([clave, valor]) =>
+        `${clave}: ${clave === 'estado' ? ESTADOS[valor] || formatearValor(valor) : formatearValor(valor)}`
+    );
 
 // 24-hour clock everywhere: "14:05", never "02:05 p. m." (which also ends sentences in a double period).
 const HORA = { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' };
@@ -68,6 +74,8 @@ export const HERRAMIENTAS = {
   precio_cuotas_cambiar: 'Cambiar precio en cuotas',
   precio_mayorista_cambiar: 'Cambiar precio mayorista',
   clasica_primera_carga: 'Primera carga de Clásica',
+  tienda_sugerido_cambiar: 'Cambiar Sugerido (Tienda)',
+  tienda_web_transferencia_cambiar: 'Cambiar Web Transferencia (Tienda)',
   accion_deshacer: 'Deshacer acciones',
 };
 

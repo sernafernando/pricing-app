@@ -132,7 +132,10 @@ def test_a_price_moved_between_plan_and_apply_rejects_only_that_row(mcp_client, 
     db.commit()
     _, result = apply(mcp_client, conn, "precio_lista_cambiar", planned)
     first, second = result["resultados"]
-    assert (first["resultado"], first["detalle"]) == ("rechazada", "el precio cambió desde el plan")
+    assert (first["resultado"], first["detalle"]) == (
+        "rechazada",
+        "el precio cambió desde el plan",
+    )
     assert second["resultado"] == "ok"
     assert [w["params"]["item_id"] for w in fake_app.writes] == [102]
     assert {a.objetivo: a.resultado for a in db.query(McpWriteAction).all()} == {"101": "rechazada", "102": "ok"}
@@ -180,6 +183,7 @@ def test_markup_masivo_blocks_over_the_order_limit_and_applies_the_rest(mcp_clie
     fake_app.product(101, 1000.0)
     fake_app.product(102, 1000.0)
     fake_app.precio_markup.update({101: 1120.0, 102: 1050.0})
+    fake_app.markup = 25.0  # what the app reads at the computed price
     planned = plan(mcp_client, conn, "precios_markup_masivo", item_ids=[101, 102], markup_objetivo=25, limites=PRECIO)
     first, second = planned["filas"]
     assert first["estado"] == "bloqueada" and first["detalle"].startswith("max_cambio_pct")

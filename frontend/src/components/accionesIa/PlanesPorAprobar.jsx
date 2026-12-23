@@ -18,9 +18,15 @@ const mensajeError = (err) =>
   (typeof err?.response?.data?.detail === 'string' ? err.response.data.detail : null) ||
   'No se pudo aprobar el plan. Probá de nuevo.';
 
+// One line per product: when a Sugerido order also loads the first Clásica, the Clásica row already shows both.
+const filasPorProducto = (filas) => {
+  const conClasica = new Set(filas.filter((f) => f.accion === 'precio_primera_clasica').map((f) => f.objetivo));
+  return filas.filter((f) => f.accion === 'precio_primera_clasica' || !conClasica.has(f.objetivo));
+};
+
 /**
- * Plans an AI proposed that need the owner's OK before they apply (first load of
- * the Clásica price). Shown only to holders of mcp.aprobar_primera_clasica: a 403
+ * Plans an AI proposed that need an OK before they apply (first load of the
+ * Clásica price asked by someone who may not approve it). Shown only to holders of mcp.aprobar_primera_clasica: a 403
  * from the list hides the panel. Approving does not write prices: the person who
  * proposed it applies it afterwards with their own token.
  */
@@ -67,7 +73,7 @@ export default function PlanesPorAprobar() {
       <h2 className={styles.titulo}>Por aprobar</h2>
       <p className={styles.ayuda}>
         Primeras cargas de precio Clásica que propuso una IA. Revisá cada producto: al aprobar, quien lo pidió puede
-        aplicarlo (nunca pisa una Clásica que ya exista).
+        aplicarlo, junto con el Sugerido si lo pidió (nunca pisa una Clásica que ya exista).
       </p>
 
       {error && (
@@ -116,7 +122,7 @@ export default function PlanesPorAprobar() {
                 </tr>
               </thead>
               <tbody className="table-tesla-body">
-                {(plan.filas || []).map((fila) => (
+                {filasPorProducto(plan.filas || []).map((fila) => (
                   <tr key={fila.objetivo}>
                     <td>{fila.objetivo_label || fila.objetivo}</td>
                     <td>{pesos(fila.despues?.costo)}</td>

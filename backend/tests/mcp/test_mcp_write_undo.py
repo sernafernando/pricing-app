@@ -203,7 +203,7 @@ def test_undo_cuota_and_mayorista_and_markup_masivo(mcp_client, conn, db, fake_a
     ]
     action_ids = [r["resultados"][0]["nueva_accion_id"] for r in ids]
     planned = undo_plan(mcp_client, conn, accion_ids=action_ids)
-    assert [f["accion"] for f in planned["filas"]] == ["precio_cuota", "precio_mayorista", "precio_lista"]
+    assert [f["accion"] for f in planned["filas"]] == ["precio_lista", "precio_mayorista", "precio_cuota"]
     assert all(f["estado"] == "lista" for f in planned["filas"])
     applied = undo_apply(mcp_client, conn, planned)
     assert [r["resultado"] for r in applied["resultados"]] == ["ok", "ok", "ok"]

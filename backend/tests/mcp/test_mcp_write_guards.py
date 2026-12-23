@@ -1,6 +1,6 @@
-"""S2, S3, S5: kill switch (DB default OFF, env wins), motivo + per-order limits (faltan_limites), the hard ±10% per
-price change, the order's own limits, the minimum markup and the C1 band, and the write rate limit. Rows over a
-guard are `bloqueada` with the reason and never applied; refused orders store no plan and write nothing."""
+"""S2, S3, S5: kill switch (DB default OFF, env wins), motivo, the order's own optional limits, the warnings on big
+price changes and the C1 band (no caps, owner 23/12), and the write rate limit. Rows over a limit of the order are
+`bloqueada` with the reason and never applied; refused orders store no plan and write nothing."""
 
 from __future__ import annotations
 
@@ -12,6 +12,7 @@ from app.mcp.write import criteria
 from app.models.mcp_write import McpWriteAction, McpWritePlan
 from app.services.ml_publications import settings_store
 from tests.mcp.conftest import WRITE_SCOPE, connect, write_call
+from tests.mcp.write_fakes import promo
 
 LIMITES = {"max_items": 10, "max_cambio_pct": 10, "min_markup_pct": 10}
 
@@ -73,31 +74,24 @@ def test_switch_off_between_plan_and_apply_writes_nothing(mcp_client, conn, db, 
 # ---------------------------------------------------------------- motivo and limits
 
 
-def test_price_order_without_limits_is_refused_naming_them(mcp_client, conn, db, fake_app, write_enabled):
+def test_a_price_order_needs_no_limits(mcp_client, conn, db, fake_app, band_ok, write_enabled):
     fake_app.product(101, 1000.0)
-    result, text = _plan_price(mcp_client, conn, [{"item_id": 101, "precio": 1050}], limites=None)
-    assert result["isError"] is True
-    assert text.startswith("faltan_limites")
-    assert "max_items" in text and "max_cambio_pct" in text and "min_markup_pct" in text
-    result, text = _plan_price(mcp_client, conn, [{"item_id": 101, "precio": 1050}], limites={"max_items": 3})
-    assert text.startswith("faltan_limites") and "max_items" not in text.split(":", 2)[2]
-    assert db.query(McpWritePlan).count() == 0
+    for limites in (None, {}, {"max_items": 3}):
+        _, plan = _plan_price(mcp_client, conn, [{"item_id": 101, "precio": 1050}], limites=limites)
+        assert plan["filas"][0]["estado"] == "lista" and plan["plan_id"]
+        assert "cambios_grandes" not in plan  # +5 %: nothing to look at
     assert fake_app.writes == []
 
 
-def test_promo_order_needs_max_items_and_min_markup(mcp_client, conn, fake_app, write_enabled):
-    result, text = write_call(
+def test_a_promo_order_needs_no_limits(mcp_client, conn, fake_app, band_ok, write_enabled):
+    fake_app.promos["MLA1"] = [promo("P1", "SMART", "candidate", 900.0)]
+    _, plan = write_call(
         mcp_client,
         conn.headers,
         "promo_aplicar",
-        {
-            "modo": "plan",
-            "items": [{"mla": "MLA1", "promotion_id": "P1", "promotion_type": "SMART"}],
-            "motivo": "x",
-            "limites": {},
-        },
+        {"modo": "plan", "items": [{"mla": "MLA1", "promotion_id": "P1", "promotion_type": "SMART"}], "motivo": "x"},
     )
-    assert text.startswith("faltan_limites") and "min_markup_pct" in text and "max_cambio_pct" not in text
+    assert plan["filas"][0]["estado"] == "lista", plan
 
 
 def test_motivo_is_required(mcp_client, conn, fake_app, write_enabled):
@@ -106,12 +100,11 @@ def test_motivo_is_required(mcp_client, conn, fake_app, write_enabled):
     assert result["isError"] is True and text.startswith("falta_motivo")
 
 
-def test_max_cambio_pct_over_the_increase_ceiling_is_refused(mcp_client, conn, fake_app, write_enabled):
+def test_an_order_limit_that_is_not_a_number_is_refused(mcp_client, conn, fake_app, write_enabled):
     fake_app.product(101, 1000.0)
-    result, text = _plan_price(
-        mcp_client, conn, [{"item_id": 101, "precio": 1050}], limites={**LIMITES, "max_cambio_pct": 101}
-    )
-    assert result["isError"] is True and text.startswith("limites_invalidos")
+    for bad in ({"max_cambio_pct": -1}, {"max_items": 0}, {"min_markup_pct": "diez"}):
+        result, text = _plan_price(mcp_client, conn, [{"item_id": 101, "precio": 1050}], limites=bad)
+        assert result["isError"] is True and text.startswith("argumentos_invalidos"), bad
 
 
 def test_zero_price_is_refused_by_the_schema(mcp_client, conn, fake_app, write_enabled):
@@ -123,14 +116,18 @@ def test_zero_price_is_refused_by_the_schema(mcp_client, conn, fake_app, write_e
 # ---------------------------------------------------------------- per row
 
 
-def test_order_max_cambio_still_bounds_increases(mcp_client, conn, db, fake_app, band_ok, write_enabled):
+def test_the_max_cambio_the_person_asked_for_blocks_both_ways(mcp_client, conn, db, fake_app, band_ok, write_enabled):
     fake_app.product(101, 1000.0)
     fake_app.product(102, 1000.0)
     _, plan = _plan_price(mcp_client, conn, [{"item_id": 101, "precio": 1120}, {"item_id": 102, "precio": 880}])
     assert plan["plan_id"] is None and plan["confirm_token"] is None
     assert [f["estado"] for f in plan["filas"]] == ["bloqueada", "bloqueada"]
-    assert plan["filas"][0]["detalle"] == "max_cambio_pct: cambio de +12.00% supera 10%"
-    assert plan["filas"][1]["detalle"] == "tope_10: baja de -12.00% supera el tope fijo de -10% por cambio"
+    assert plan["filas"][0]["detalle"].startswith(
+        "max_cambio_pct: cambio de +12.00% supera 10% (es un límite de esta orden"
+    )
+    assert plan["filas"][1]["detalle"].startswith(
+        "max_cambio_pct: cambio de -12.00% supera 10% (es un límite de esta orden"
+    )
     assert plan["filas"][0]["cambios_pct"] == [12.0]
     assert db.query(McpWritePlan).count() == 0
 
@@ -140,65 +137,49 @@ def _apply_price(client, conn, plan):
     return write_call(client, conn.headers, "precio_lista_cambiar", args)
 
 
-def test_increase_over_ten_is_listed_and_applies_after_confirm(
+def test_big_changes_are_listed_first_and_apply_after_confirm(
     mcp_client, conn, db, fake_app, band_ok, write_enabled, writer
 ):
-    """Owner 22/12: an increase over 10% passes plan + confirm_token, marked and listed with old/new/% per row."""
-    fake_app.product(101, 1000.0)
-    fake_app.product(102, 1000.0)
-    limites = {**LIMITES, "max_cambio_pct": 20}
-    _, plan = _plan_price(
-        mcp_client, conn, [{"item_id": 101, "precio": 1150}, {"item_id": 102, "precio": 1050}], limites=limites
-    )
-    big, small = plan["filas"]
-    assert (big["estado"], big["cambios_pct"], big["detalle"]) == ("lista", [15.0], None)
-    assert big["aviso"] == "sube_mas_10: sube más del 10% (+15.00%)"
-    assert small["estado"] == "lista" and small["cambios_pct"] == [5.0] and "aviso" not in small
-    assert plan["subas_mayores_10"] == [
-        {
-            "objetivo": big["objetivo"],
-            "objetivo_label": big["objetivo_label"],
-            "antes": big["antes"],
-            "despues": big["despues"],
-            "cambios_pct": [15.0],
-        }
+    """Owner 23/12: no caps. Any increase or decrease passes plan + confirm_token; over 10% it is marked and listed
+    first, the biggest on top, with old price, new price, % and markup."""
+    for item_id in (101, 102, 103, 104):
+        fake_app.product(item_id, 1000.0)
+    precios = {101: 1050, 102: 1150, 103: 600, 104: 2500}
+    items = [{"item_id": i, "precio": p} for i, p in precios.items()]
+    _, plan = _plan_price(mcp_client, conn, items, limites=None)
+    assert [(f["objetivo"], f["estado"], f["cambios_pct"]) for f in plan["filas"]] == [
+        ("104", "lista", [150.0]),
+        ("103", "lista", [-40.0]),
+        ("102", "lista", [15.0]),
+        ("101", "lista", [5.0]),
     ]
-    assert plan["subas_mayores_10"][0]["antes"]["precio"] == 1000.0
-    assert plan["subas_mayores_10"][0]["despues"]["precio"] == 1150.0
-    assert plan["aviso"].startswith("1 fila(s) suben más del 10%")
+    assert [f.get("aviso") for f in plan["filas"]] == [
+        "sube_mas_10: sube más del 10% (+150.00%)",
+        "baja_mas_10: baja más del 10% (-40.00%)",
+        "sube_mas_10: sube más del 10% (+15.00%)",
+        None,
+    ]
+    assert plan["cambios_grandes"][1] == {
+        "objetivo": "103",
+        "objetivo_label": "COD103 - Producto 103",
+        "precio_anterior": 1000.0,
+        "precio_nuevo": 600.0,
+        "cambio_pct": -40.0,
+        "markup": 30.0,
+        "aviso": "baja_mas_10: baja más del 10% (-40.00%)",
+    }
+    assert len(plan["cambios_grandes"]) == 3 and plan["aviso"].startswith("3 fila(s) para mirar")
     assert plan["plan_id"] and plan["confirm_token"]
     assert fake_app.writes == []  # nothing written before the confirm
 
     _, result = _apply_price(mcp_client, conn, plan)
-    assert [r["resultado"] for r in result["resultados"]] == ["ok", "ok"]
-    assert len(fake_app.writes) == 2
+    assert [r["resultado"] for r in result["resultados"]] == ["ok"] * 4
     audit = {a.objetivo: a for a in db.query(McpWriteAction).all()}
-    row = audit[big["objetivo"]]
-    assert row.detalle == "sube_mas_10: sube más del 10% (+15.00%)"
+    row = audit["103"]
+    assert row.detalle == "baja_mas_10: baja más del 10% (-40.00%)"
     assert row.usuario_id == writer.id and row.connection_id is not None  # who, through which MCP connection
-    assert row.antes["precio"] == 1000.0 and row.despues["precio"] == 1150.0
-    assert audit[small["objetivo"]].detalle is None
-
-
-def test_decrease_over_ten_stays_blocked(mcp_client, conn, db, fake_app, band_ok, write_enabled):
-    fake_app.product(101, 1000.0)
-    limites = {**LIMITES, "max_cambio_pct": 20}
-    _, plan = _plan_price(mcp_client, conn, [{"item_id": 101, "precio": 850}], limites=limites)
-    [row] = plan["filas"]
-    assert row["estado"] == "bloqueada" and row["cambios_pct"] == [-15.0]
-    assert row["detalle"] == "tope_10: baja de -15.00% supera el tope fijo de -10% por cambio"
-    assert plan["plan_id"] is None and "subas_mayores_10" not in plan
-    assert db.query(McpWritePlan).count() == 0
-
-
-def test_increase_over_the_ceiling_is_blocked(mcp_client, conn, db, fake_app, band_ok, write_enabled):
-    fake_app.product(101, 1000.0)
-    limites = {**LIMITES, "max_cambio_pct": 100}
-    _, plan = _plan_price(mcp_client, conn, [{"item_id": 101, "precio": 2010}], limites=limites)
-    [row] = plan["filas"]
-    assert row["estado"] == "bloqueada" and row["cambios_pct"] == [101.0]
-    assert row["detalle"] == "tope_suba: suba de +101.00% supera el máximo de +100% por cambio (¿tipeo?)"
-    assert plan["plan_id"] is None and db.query(McpWritePlan).count() == 0
+    assert row.antes["precio"] == 1000.0 and row.despues["precio"] == 600.0
+    assert audit["101"].detalle is None
 
 
 def test_order_limits_block_rows(mcp_client, conn, fake_app, band_ok, write_enabled):
@@ -228,7 +209,7 @@ def test_min_markup_blocks_a_row(mcp_client, conn, fake_app, band_ok, write_enab
     assert plan["filas"][0]["detalle"].startswith("min_markup_pct")
 
 
-def test_real_c1_band_from_criteria_blocks_outside_and_allows_inside(mcp_client, conn, db, fake_app, write_enabled):
+def test_real_c1_band_from_criteria_warns_outside_only(mcp_client, conn, db, fake_app, write_enabled):
     from decimal import Decimal
 
     from app.models.ml_hay_mejores_criterios import MlHayMejoresCriterios
@@ -245,12 +226,13 @@ def test_real_c1_band_from_criteria_blocks_outside_and_allows_inside(mcp_client,
         )
     db.commit()
     _, plan = _plan_price(mcp_client, conn, [{"item_id": 101, "precio": 1050}, {"item_id": 102, "precio": 1040}])
-    assert plan["filas"][0]["estado"] == "bloqueada"
-    assert plan["filas"][0]["detalle"].startswith("fuera_de_banda")
-    assert plan["filas"][1]["estado"] == "lista"
+    assert [f["estado"] for f in plan["filas"]] == ["lista", "lista"]
+    assert plan["filas"][0]["aviso"] == "fuera_de_banda: markup previsto 30.00% fuera de la banda C1 20%..25%"
+    assert "aviso" not in plan["filas"][1]
+    assert [c["objetivo"] for c in plan["cambios_grandes"]] == ["101"]
 
 
-def test_unreadable_band_blocks_the_row(mcp_client, conn, fake_app, write_enabled, monkeypatch):
+def test_unreadable_band_is_a_warning_on_a_price(mcp_client, conn, fake_app, write_enabled, monkeypatch):
     def boom(*_args, **_kwargs):
         raise RuntimeError("db down")
 
@@ -258,25 +240,24 @@ def test_unreadable_band_blocks_the_row(mcp_client, conn, fake_app, write_enable
     monkeypatch.setattr(criteria, "mlas_activas", lambda db, item_id: ["MLA9101"])
     fake_app.product(101, 1000.0)
     _, plan = _plan_price(mcp_client, conn, [{"item_id": 101, "precio": 1050}])
-    assert plan["filas"][0]["estado"] == "bloqueada"
-    assert plan["filas"][0]["detalle"].startswith("banda_no_disponible")
+    assert plan["filas"][0]["estado"] == "lista"
+    assert plan["filas"][0]["aviso"].startswith("banda_no_disponible")
 
 
-def test_band_double_allows_inside_and_blocks_outside(mcp_client, conn, fake_app, write_enabled, monkeypatch):
-    fake_app.product(101, 1000.0)
-    fake_app.product(102, 1000.0)
-    fake_app.markup_by_price[1040.0] = 50.0
+@pytest.mark.parametrize("band", [(40.0, 50.0), criteria.UNAVAILABLE])
+def test_the_c1_band_is_a_warning_on_a_promo_too(mcp_client, conn, fake_app, write_enabled, monkeypatch, band):
+    fake_app.promos["MLA1"] = [promo("P1", "SMART", "candidate", 900.0)]
     seen = []
-
-    def band(db, target):
-        seen.append(target)
-        return (20.0, 40.0)
-
-    monkeypatch.setattr(criteria, "band_for", band)
-    _, plan = _plan_price(mcp_client, conn, [{"item_id": 101, "precio": 1050}, {"item_id": 102, "precio": 1040}])
-    assert plan["filas"][0]["estado"] == "lista"  # markup 30 inside 20..40
-    assert plan["filas"][1]["detalle"].startswith("fuera_de_banda")
-    assert seen[0] == {"accion": "precio_lista", "objetivo": "101"}
+    monkeypatch.setattr(criteria, "band_for", lambda db, target: seen.append(target) or band)
+    _, plan = write_call(
+        mcp_client,
+        conn.headers,
+        "promo_aplicar",
+        {"modo": "plan", "items": [{"mla": "MLA1", "promotion_id": "P1", "promotion_type": "SMART"}], "motivo": "x"},
+    )
+    assert plan["plan_id"] and plan["filas"][0]["estado"] == "lista"
+    assert plan["filas"][0]["aviso"].startswith(("fuera_de_banda", "banda_no_disponible"))
+    assert seen == [{"accion": "promo_aplicar", "objetivo": "MLA1"}]
 
 
 def test_pause_needs_no_markup_nor_band(mcp_client, conn, fake_app, write_enabled):

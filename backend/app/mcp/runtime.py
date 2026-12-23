@@ -281,10 +281,14 @@ class _PricingMcpServer(MCPServer):
                 "Connections with pricing.write also get write tools (promos, list prices, cuotas, mayorista, "
                 "pause/activate, undo). Every write is two calls: modo 'plan' shows exactly what would change and "
                 "returns plan_id + confirm_token; show it to the person and only after they confirm call again with "
-                "modo 'aplicar'. Each order needs a motivo and its limites (max_items, max_cambio_pct, "
-                "min_markup_pct, ...): they come from the person, never invent them; ask if missing. A price never "
-                "drops more than 10% per change; an increase over 10% (up to +100%) is listed in the plan's "
-                "subas_mayores_10 and needs the person's confirmation. Every applied change is listed in Acciones IA "
+                "modo 'aplicar'. Each order needs a motivo. Prices have no fixed limits: any increase, decrease or first "
+                "load can be ordered, so never announce or enforce a cap. limites (max_items, max_cambio_pct, "
+                "min_markup_pct, ...) are optional: send them only when the person asks for them, never invent them "
+                "nor ask for them. The plan lists what to look at in cambios_grandes (over 10% either way, first "
+                "loads, below cost, outside the C1 band): show those first with old price, new price, % and markup, "
+                "and ask ONCE. After the person says yes, apply: do not ask again nor argue about the number. If "
+                "something changed since the plan, the answer brings plan_nuevo with the values of now. A bloqueada "
+                "row says what to do. Every applied change is listed in Acciones IA "
                 "and can be undone (acciones_recientes, accion_deshacer)."
             ),
             token_verifier=_TokenVerifier(runtime),

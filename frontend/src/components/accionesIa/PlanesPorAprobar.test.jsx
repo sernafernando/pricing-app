@@ -76,6 +76,17 @@ describe('PlanesPorAprobar', () => {
     expect(screen.queryByText('P9501 - Notebook')).not.toBeInTheDocument();
   });
 
+  it('shows one line per product when the order also sets its Sugerido', async () => {
+    const [clasica] = PLAN.filas;
+    const sugerido = { ...clasica, accion: 'tienda_sugerido', despues: { precio: 171000, markup_total: 37 } };
+    api.get.mockResolvedValue({
+      data: { items: [{ ...PLAN, tool: 'tienda_sugerido_cambiar', filas: [clasica, sugerido] }] },
+    });
+    render(<PlanesPorAprobar />);
+    expect(await screen.findByText('Cambiar Sugerido (Tienda)')).toBeInTheDocument();
+    expect(screen.getAllByText(clasica.objetivo_label)).toHaveLength(1);
+  });
+
   it('shows the server reason when the approval is refused', async () => {
     api.post.mockRejectedValueOnce(errorHttp(409, 'el plan venció: que la persona genere uno nuevo'));
     render(<PlanesPorAprobar />);

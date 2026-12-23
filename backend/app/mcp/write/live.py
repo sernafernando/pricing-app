@@ -112,6 +112,11 @@ def list_snapshot(db: Session, item_id: int, lista_tipo: str) -> dict[str, Any] 
     return snapshot
 
 
+def empty_snapshot(lista_tipo: str) -> dict[str, Any]:
+    """`list_snapshot` of a product without a pricing row: no price at all."""
+    return {"lista": lista_tipo, "precio": None, **{f"cuota_{c}": None for c in CUOTAS}}
+
+
 def precio_por_markup(db: Session, item_id: int, markup_objetivo: float) -> float | None:
     """The ML Clásica price /precios/aplicar-markup-masivo would write for `markup_objetivo` (same calculator and
     inputs, rounded the same way), or None when it cannot be computed."""
