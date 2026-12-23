@@ -9,7 +9,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { render } from 'vitest-browser-react';
 import { page, userEvent } from 'vitest/browser';
 import { MemoryRouter } from 'react-router-dom';
-import { dedo, quieto } from './celularHelpers';
+import { dedo, espera, quieto } from './celularHelpers';
 import { setTheme } from './visualHelpers';
 import api from '../../services/api';
 import Tareas from '../../pages/Tareas';
@@ -82,6 +82,8 @@ describe.each(Object.entries(PANTALLAS))('%s', (nombre, { ui, ruta, pieza, guard
     });
     await expect.poll(() => escrituras).toEqual([guarda]);
     expect(document.querySelector('.modal-tesla')).toBeNull();
+    // dnd-kit swallows any click in the 50 ms after a drop, so the drop itself opens nothing.
+    await espera(100);
     await userEvent.click(document.querySelector(pieza));
     await expect.poll(() => document.querySelector('.modal-tesla')).not.toBeNull();
     expect(escrituras).toEqual([guarda]);
