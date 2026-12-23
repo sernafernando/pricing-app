@@ -69,13 +69,12 @@ def upgrade() -> None:
         sa.text(
             """
             INSERT INTO permisos (codigo, nombre, descripcion, categoria, orden, es_critico, created_at)
-            VALUES (:codigo, 'Compartir plantillas de mail',
+            VALUES ('mail.share_templates', 'Compartir plantillas de mail',
                     'Crear plantillas de mail para otros, por usuario o por rol, y editar las compartidas',
                     'mail', 4, false, NOW())
             ON CONFLICT (codigo) DO NOTHING
             """
-        ),
-        {"codigo": PERMISSION},
+        )
     )
     op.get_bind().execute(
         sa.text(
