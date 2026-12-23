@@ -32,8 +32,9 @@ from app.services.ml_orders_ingestion.sweep_service import SweepResult, run_swee
 
 logger = logging.getLogger(__name__)
 
-# Each pass has its own call and time limits and its own run lock, so this also caps the ML calls of one night
-# (2 x 2,500). One extra pass is enough to absorb the peaks seen in December 2026.
+# Each pass has its own call and time limits and its own run lock, so this also caps the ML calls of one night:
+# 2 x 3,000 (2,000 orders and shipments + 500 costs + 500 payments). One extra pass is enough to absorb the peaks
+# seen in December 2026.
 MAX_PASSES_PER_RUN = 2
 
 
