@@ -69,6 +69,20 @@ CONFIG = "whatsapp.config"
 RESPONDER = "whatsapp.responder"
 
 
+# Ids separated by commas, up to `MAX_IDS` (what one live event lists, `live.MAX_MESSAGES`).
+IDS = r"^[1-9]\d{0,17}(,[1-9]\d{0,17})*$"
+MAX_IDS = 200
+
+
+def _ids(texto: Optional[str]) -> Optional[List[int]]:
+    if not texto:
+        return None
+    ids = [int(x) for x in texto.split(",")]
+    if len(ids) > MAX_IDS:
+        raise HTTPException(status_code=422, detail=f"Hasta {MAX_IDS} ids por pedido")
+    return ids
+
+
 def _lector(db: Session, usuario: Usuario) -> accesos.Lector:
     return accesos.lector_de(db, usuario)
 
@@ -88,13 +102,15 @@ def listar_chats(
         None, pattern=r"^(bandeja|[1-9]\d{0,8})$", description="Una carpeta propia (id) o 'bandeja'; vacío = todas"
     ),
     etiqueta: Optional[int] = Query(None, ge=1, le=2**31 - 1, description="Una etiqueta global o propia"),
+    chat_ids: Optional[str] = Query(None, pattern=IDS, description="Solo estas filas (ids separados por comas)"),
     usuario: Usuario = Depends(require_permiso(PERMISO)),
     db: Session = Depends(get_db),
 ) -> ChatsListaOut:
     """The inbox's chats, newest message first, with the count of every filter on the line and the active lines.
     `mios`: chats whose effective vendedor (the linked customer's, else the phone's owner) is the user's GBP
     vendedor, plus the chats whose latest hand-off ("Pasar a mi WhatsApp", W4) went to the user. `carpeta` and `etiqueta` narrow the list and its counts; `carpetas` is the rail of my folders (the
-    inbox first) under every filter but the folder."""
+    inbox first) under every filter but the folder. `chat_ids`: only those rows of the list (the live list replaces
+    just what changed; one that is missing no longer matches), with the whole list's total and counts."""
     try:
         items, total, conteos, lineas, carpetas = servicio.listar_organizado(
             db,
@@ -106,6 +122,7 @@ def listar_chats(
             offset=offset,
             carpeta=carpeta if carpeta in (None, servicio.BANDEJA) else int(carpeta),
             etiqueta=etiqueta,
+            chat_ids=_ids(chat_ids),
         )
     except ContactoError as error:
         raise _rechazo(error) from error
@@ -214,12 +231,25 @@ def ver_mensajes(
     chat_id: int = Path(..., ge=1),
     antes_de: Optional[int] = Query(None, ge=1, description="Id del mensaje: trae los anteriores a él"),
     limit: int = Query(50, ge=1, le=200),
+    after_id: Optional[int] = Query(None, ge=0, description="Los guardados después de este mensaje (al reconectar)"),
+    message_ids: Optional[str] = Query(None, pattern=IDS, description="Solo estos mensajes (ids separados por comas)"),
     usuario: Usuario = Depends(require_permiso(PERMISO)),
     db: Session = Depends(get_db),
 ) -> MensajesOut:
-    """A page of the chat's stored messages, oldest first (the newest page without `antes_de`)."""
+    """A page of the chat's stored messages, oldest first (the newest page without `antes_de`). The live chat asks for
+    `message_ids` (what an event named) and/or `after_id` (what was stored since): only those, never the whole chat."""
+    if antes_de is not None and (after_id is not None or message_ids is not None):
+        raise HTTPException(status_code=422, detail="antes_de no se combina con after_id ni message_ids")
     try:
-        items, hay_mas = servicio.mensajes(db, chat_id, _lector(db, usuario), antes_de=antes_de, limit=limit)
+        items, hay_mas = servicio.mensajes(
+            db,
+            chat_id,
+            _lector(db, usuario),
+            antes_de=antes_de,
+            limit=limit,
+            after_id=after_id,
+            message_ids=_ids(message_ids),
+        )
     except ContactoError as error:
         raise _rechazo(error) from error
     por = envios.enviados_por(db, chat_id, [m.id for m in items])

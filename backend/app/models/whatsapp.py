@@ -111,6 +111,10 @@ class WhatsappMessage(Base):
     # The quoted text WhatsApp sends with a reply (`replyTo.body`): shown when the quoted message is not stored.
     reply_to_body = Column(Text, nullable=True)
     ack = Column(SmallInteger, nullable=True)
+    # When the customer's phone received and read it (ours only; WAHA's `message.ack`, the first time each). NULL =
+    # not yet, or not known: an older message, or a tick only the poll saw (it brings no time).
+    delivered_at = Column(DateTime(timezone=True), nullable=True)
+    read_at = Column(DateTime(timezone=True), nullable=True)
     has_media = Column(Boolean, nullable=False, server_default="false")
     media_mimetype = Column(String(100), nullable=True)
     media_size = Column(BigInteger, nullable=True)

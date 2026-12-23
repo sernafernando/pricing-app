@@ -642,3 +642,16 @@ def test_who_confirmed_survives_a_failure_storing_the_copy(
     db.expire_all()
     envio = db.query(WhatsappEnvio).one()
     assert (envio.estado, envio.cliente_ajeno_confirmado_por) == ("enviado", active_user.id)
+
+
+def test_a_message_sent_from_pricing_is_told_to_the_other_open_inboxes_once_stored(
+    client, auth_headers, lineas, responder, waha, db, monkeypatch
+):
+    from app.services.whatsapp import envios
+
+    publicados = []
+    monkeypatch.setattr(envios, "publish_changes", lambda _db, c: publicados.append(c.by_chat))
+    r = _enviar(client, auth_headers, lineas["general"])
+    assert publicados == [{lineas["general"].id: {r.json()["id"]: True}}]
+    _enviar(client, auth_headers, lineas["general"])  # a replay sent nothing
+    assert len(publicados) == 1

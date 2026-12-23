@@ -1,0 +1,66 @@
+"""WhatsApp live (owner 23/12: "se tiene que ... entrar el mensaje como un chat"): tells the open inboxes which chats
+and messages changed, over the app's SSE (Redis pub/sub, so it reaches every API worker), like mail.
+
+One event per user, on that user's own channel, naming only the chats he may read (`readers_by_user`, the inbox's own
+rule): nobody else learns that a chat moved, a familiar one included. It carries ids, never a text, a name or a phone:
+the browser then asks for just those messages and rows, where permission is checked again. A batch too long to list
+(a backfill) is one `{"resync": true}`: the browser asks for what is after its last message."""
+
+from __future__ import annotations
+
+import logging
+from dataclasses import dataclass, field
+from typing import Any
+
+from sqlalchemy.orm import Session
+
+from app.core.sse import sse_publish_any_process
+from app.services.whatsapp_bandeja import readers_by_user
+
+logger = logging.getLogger(__name__)
+
+CHANNEL = "whatsapp:changed"
+MAX_CHATS = 50
+MAX_MESSAGES = 200  # what one read by ids takes (`message_ids`)
+
+
+@dataclass
+class Changes:
+    """The messages stored or changed in one commit: `{chat_id: {message_id: is it new}}`."""
+
+    by_chat: dict[int, dict[int, bool]] = field(default_factory=dict)
+
+    def add(self, chat_id: int, message_id: int, *, new: bool) -> None:
+        messages = self.by_chat.setdefault(chat_id, {})
+        messages[message_id] = messages.get(message_id, False) or new
+
+    def __bool__(self) -> bool:
+        return bool(self.by_chat)
+
+
+def _payload(changes: Changes, chat_ids: set[int]) -> dict[str, Any]:
+    if len(chat_ids) > MAX_CHATS or sum(len(changes.by_chat[c]) for c in chat_ids) > MAX_MESSAGES:
+        return {"resync": True}
+    return {
+        "chats": [
+            {
+                "chat_id": c,
+                "message_ids": sorted(changes.by_chat[c]),
+                "new": any(changes.by_chat[c].values()),  # False: only ticks moved, the chat list stays as it is
+            }
+            for c in sorted(chat_ids)
+        ]
+    }
+
+
+def publish_changes(db: Session, changes: Changes) -> None:
+    """Call it after the commit. Best-effort: the message is stored already, so a failure here is logged (its type
+    only) and never reaches the caller; the browser catches up on its next connection."""
+    if not changes:
+        return
+    try:
+        for user_id, chat_ids in readers_by_user(db, list(changes.by_chat)).items():
+            sse_publish_any_process(CHANNEL, _payload(changes, chat_ids), usuario_id=user_id)  # never raises
+    except Exception as error:  # noqa: BLE001 - see above
+        logger.warning("whatsapp live: could not tell the open inboxes (%s)", type(error).__name__)
+        db.rollback()

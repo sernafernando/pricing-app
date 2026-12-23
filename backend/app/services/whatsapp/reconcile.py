@@ -15,6 +15,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from app.models.whatsapp import WhatsappChat, WhatsappEnvio, WhatsappMessage, WhatsappPhone
+from app.services.whatsapp.live import Changes, publish_changes
 from app.services.whatsapp.messages import MappedMessage, map_message, unresolved_lids
 
 OVERLAP = timedelta(minutes=10)
@@ -73,8 +74,9 @@ def _upsert_chats(db: Session, phone_id: int, mapped: list[MappedMessage]) -> di
     return dict(db.execute(stmt).all())
 
 
-def store_messages(db: Session, phone_id: int, mapped: list[MappedMessage]) -> int:
-    """Upsert the chats and messages; returns how many messages are new. A repeated message only raises `ack`."""
+def store_messages(db: Session, phone_id: int, mapped: list[MappedMessage], changes: Optional[Changes] = None) -> int:
+    """Upsert the chats and messages; returns how many messages are new. A repeated message only raises `ack`.
+    `changes` collects the messages stored or raised here, for the caller to publish after its commit."""
     unique = {}
     for m in mapped:
         seen = unique.get(m.waha_id)
@@ -109,13 +111,17 @@ def store_messages(db: Session, phone_id: int, mapped: list[MappedMessage]) -> i
         set_={"ack": func.greatest(stored, new)},
         # only when the ack rose: a re-read (overlap, resumed page) rewrites nothing, so it leaves no dead tuple
         where=new.is_not(None) & (stored.is_(None) | (new > stored)),
-    ).returning(literal_column("xmax = 0"))
-    nuevos = sum(1 for (inserted,) in db.execute(stmt) if inserted)
-    _vincular_envios(db, chat_ids, [m for m in unique.values() if m.from_me])
+    ).returning(literal_column("xmax = 0"), WhatsappMessage.id, WhatsappMessage.chat_id)
+    changes = changes if changes is not None else Changes()
+    nuevos = 0
+    for inserted, message_id, chat_id in db.execute(stmt).all():
+        nuevos += bool(inserted)
+        changes.add(chat_id, message_id, new=bool(inserted))
+    _vincular_envios(db, chat_ids, [m for m in unique.values() if m.from_me], changes)
     return nuevos
 
 
-def _vincular_envios(db: Session, chat_ids: dict[str, int], propios: list[MappedMessage]) -> None:
+def _vincular_envios(db: Session, chat_ids: dict[str, int], propios: list[MappedMessage], changes: Changes) -> None:
     """Link each of our own messages to the Pricing send it came from (`whatsapp_envios.mensaje_id`), then `enviado`.
 
     By its id when the send knows it. A send WAHA never answered (no id) is linked by text only when the match is
@@ -155,6 +161,7 @@ def _vincular_envios(db: Session, chat_ids: dict[str, int], propios: list[Mapped
             continue
         envio.waha_id = envio.waha_id or m.waha_id
         envio.mensaje_id = ids[m.waha_id]
+        changes.add(chat_ids[m.chat_key], ids[m.waha_id], new=False)  # it now says who sent it
         if envio.estado in ("pendiente", "incierto"):
             envio.estado = "enviado"
         envio.updated_at = func.now()
@@ -265,10 +272,12 @@ def reconcile_phone(
         newest = _latest(newest, max((m.ts for m in mapped), default=None))
         offset += len(page)
         with session_factory() as db:
-            inserted += store_messages(db, phone_id, mapped)
+            changes = Changes()
+            inserted += store_messages(db, phone_id, mapped, changes)
             phone = db.get(WhatsappPhone, phone_id)
             phone.pass_offset, phone.pass_newest = offset, newest
             db.commit()
+            publish_changes(db, changes)  # what the webhook missed (every deploy drops some of its events)
         if len(page) < page_size:
             break
     # after the pass, so the chats it just created get their name too; a run already out of time leaves it to the next

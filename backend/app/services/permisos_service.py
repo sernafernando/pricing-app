@@ -399,6 +399,50 @@ def verificar_permiso(db: Session, usuario: Usuario, permiso: str) -> bool:
     return service.tiene_permiso(usuario, permiso)
 
 
+def users_with_permissions(db: Session, codes: List[str]) -> Dict[str, Set[int]]:
+    """The active users holding each permission, in a fixed number of queries: `obtener_permisos_usuario`'s rule read
+    the other way (main role, plus the additional ones, then the user's overrides; SUPERADMIN holds everything but
+    the opt-in codes)."""
+    roles = {rol_id: codigo for rol_id, codigo in db.query(Rol.id, Rol.codigo)}
+    ids_por_codigo = {codigo: rol_id for rol_id, codigo in roles.items()}
+    por_rol: Dict[int, Set[str]] = {}
+    for rol_id, codigo in (
+        db.query(RolPermisoBase.rol_id, Permiso.codigo)
+        .join(Permiso, Permiso.id == RolPermisoBase.permiso_id)
+        .filter(Permiso.codigo.in_(codes))
+    ):
+        por_rol.setdefault(rol_id, set()).add(codigo)
+    adicionales: Dict[int, Set[str]] = {}
+    for usuario_id, rol_id in db.query(UsuarioRolAdicional.usuario_id, UsuarioRolAdicional.rol_id):
+        if roles.get(rol_id) != "SUPERADMIN":
+            adicionales.setdefault(usuario_id, set()).update(por_rol.get(rol_id, ()))
+    overrides: Dict[int, Dict[str, bool]] = {}
+    for usuario_id, codigo, concedido in (
+        db.query(UsuarioPermisoOverride.usuario_id, Permiso.codigo, UsuarioPermisoOverride.concedido)
+        .join(Permiso, Permiso.id == UsuarioPermisoOverride.permiso_id)
+        .filter(Permiso.codigo.in_(codes))
+    ):
+        overrides.setdefault(usuario_id, {})[codigo] = bool(concedido)
+
+    resultado: Dict[str, Set[int]] = {codigo: set() for codigo in codes}
+    for usuario_id, rol_id, rol in db.query(Usuario.id, Usuario.rol_id, Usuario.rol).filter(Usuario.activo.is_(True)):
+        if rol_id is None:  # the old enum column, for users without `rol_id`
+            codigo_rol = rol.value if rol else "VENTAS"
+            rol_id = ids_por_codigo.get(codigo_rol)
+        else:
+            codigo_rol = roles.get(rol_id)
+        propios = overrides.get(usuario_id, {})
+        base = por_rol.get(rol_id, set()) | adicionales.get(usuario_id, set())
+        for codigo in codes:
+            if codigo_rol == "SUPERADMIN":
+                tiene = codigo not in OPT_IN_PERMISSION_CODES or propios.get(codigo, False)
+            else:
+                tiene = propios.get(codigo, codigo in base)
+            if tiene:
+                resultado[codigo].add(usuario_id)
+    return resultado
+
+
 def obtener_permisos(db: Session, usuario: Usuario) -> Set[str]:
     """Helper function para obtener todos los permisos de un usuario"""
     service = PermisosService(db)

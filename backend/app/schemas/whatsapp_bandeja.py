@@ -133,6 +133,9 @@ class MensajeOut(BaseModel):
     cita: Optional[CitaOut] = None
     # Sent from Pricing: by whom (owner L4). None for the customer's messages and those sent from the phone.
     enviado_por: Optional[EnviadoPorOut] = None
+    # Ours only: when the customer's phone received and read it. None = not yet, or not known (never made up).
+    delivered_at: Optional[datetime] = None
+    read_at: Optional[datetime] = None
 
 
 class ProductoMencionadoOut(BaseModel):

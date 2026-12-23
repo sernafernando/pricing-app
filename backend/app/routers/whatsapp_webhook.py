@@ -8,6 +8,7 @@ never waits on the database; an event lost there (a restart) is caught by the po
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 from dataclasses import dataclass
@@ -15,12 +16,13 @@ from datetime import UTC, datetime
 from typing import Any, Callable
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
+from fastapi.concurrency import run_in_threadpool
 
 from app.core import database
 from app.core.config import settings
 from app.services.whatsapp.reconcile import SessionFactory
 from app.services.whatsapp.waha_client import WahaClient
-from app.services.whatsapp.webhook import MAX_ANTIGUEDAD, firma_valida, firmado_hace, procesar_evento
+from app.services.whatsapp.webhook import MAX_ANTIGUEDAD, SIN_MENSAJE, firma_valida, firmado_hace, procesar_evento
 
 logger = logging.getLogger(__name__)
 
@@ -28,6 +30,9 @@ router = APIRouter(tags=["whatsapp"])
 
 # WAHA's events are a few KB; anything far larger is not one of them.
 MAX_CUERPO = 1_000_000
+# WhatsApp confirms a delivery within milliseconds, often before the message itself is stored: that ack waits this long
+# and is tried once more (else the tick would wait for the poll, up to 30 minutes).
+ACK_RETRY_SECONDS = 2.0
 
 
 @dataclass(frozen=True)
@@ -62,12 +67,24 @@ async def _leer_cuerpo(request: Request) -> bytes:
     return b"".join(partes)
 
 
-def _procesar(ingesta: Ingesta, evento: dict[str, Any]) -> None:
+async def _pause(seconds: float) -> None:
+    await asyncio.sleep(seconds)
+
+
+async def _procesar_con_reintento(ingesta: Ingesta, evento: dict[str, Any]) -> None:
+    if await run_in_threadpool(_procesar, ingesta, evento) == SIN_MENSAJE:
+        await _pause(ACK_RETRY_SECONDS)  # holds no thread and no database connection
+        await run_in_threadpool(_procesar, ingesta, evento)
+
+
+def _procesar(ingesta: Ingesta, evento: dict[str, Any]) -> str | None:
     try:
         resultado = procesar_evento(ingesta.session_factory, ingesta.client_factory, evento, ingesta.now())
         logger.debug("waha webhook %s: %s", evento.get("event"), resultado)
+        return resultado
     except Exception as exc:  # noqa: BLE001 -- the poll catches the message; the type only, never a text or phone
         logger.warning("waha webhook %s failed: %s", evento.get("event"), type(exc).__name__)
+        return None
 
 
 @router.post("/whatsapp/webhook/waha")
@@ -91,5 +108,5 @@ async def webhook_waha(
     edad = firmado_hace(evento, ingesta.now())
     if edad is None or abs(edad) > MAX_ANTIGUEDAD:  # too old, or dated far ahead (a clock gone wrong)
         raise HTTPException(status_code=401, detail="Evento vencido")
-    background.add_task(_procesar, ingesta, evento)
+    background.add_task(_procesar_con_reintento, ingesta, evento)
     return {"ok": True}

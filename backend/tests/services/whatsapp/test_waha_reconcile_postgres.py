@@ -307,3 +307,28 @@ def test_a_line_the_webhook_feeds_is_polled_every_30_minutes_the_others_every_5(
         db.commit()
 
     assert [s for _, s in _active_phones(sessions, NOW)] == ["Ventas_General", "Vivo_Viejo", "Callado"]
+
+
+def test_the_poll_tells_the_open_inboxes_of_new_messages_and_raised_acks_only(sessions, monkeypatch) -> None:
+    """The webhook misses events on every deploy (23/12: up to 319 a day): what only the poll sees is told as well."""
+    from app.services.whatsapp import reconcile
+
+    publicados: list[dict[int, dict[int, bool]]] = []
+    monkeypatch.setattr(reconcile, "publish_changes", lambda _db, c: publicados.append(c.by_chat) if c else None)
+    uno = p.message("A1", from_me=True, ack=1)
+    _run(sessions, FakeWaha([uno]))
+    with sessions() as db:
+        m = db.query(WhatsappMessage).one()
+        chat_id, primero = m.chat_id, m.id
+    assert publicados == [{chat_id: {primero: True}}]
+
+    publicados.clear()
+    _run(sessions, FakeWaha([uno]))  # re-read by the overlap: nothing changed
+    assert publicados == []
+
+    _run(sessions, FakeWaha([{**uno, "ack": 3}, p.message("A2")]))
+    with sessions() as db:
+        segundo = db.query(WhatsappMessage.id).filter(WhatsappMessage.id != primero).scalar()
+        leido = db.get(WhatsappMessage, primero)
+        assert (leido.ack, leido.delivered_at, leido.read_at) == (3, None, None)  # the poll knows no real time
+    assert publicados == [{chat_id: {primero: False, segundo: True}}]
