@@ -14,6 +14,7 @@ import {
   PERMISOS_ADICIONALES,
   nombreCategoria,
 } from './screenCatalog';
+import { estaOculta } from './pantallasOcultas';
 import { otrosPermisos, pantallasDeAdicional } from './permisosAcceso';
 
 function parseProtectedRoutes(source) {
@@ -163,7 +164,7 @@ describe('screen catalog vs Sidebar.jsx menuSections', () => {
 
   it('includes every sidebar item under the same section', () => {
     expect(sidebarItems.length).toBeGreaterThan(40);
-    for (const item of sidebarItems.filter((i) => !i.path.includes('?'))) {
+    for (const item of sidebarItems.filter((i) => !i.path.includes('?') && !estaOculta(i.path))) {
       const screen = byPath.get(item.path);
       expect(screen, `sidebar item ${item.path} missing from catalog`).toBeDefined();
       expect(screen.label).toBe(item.label);

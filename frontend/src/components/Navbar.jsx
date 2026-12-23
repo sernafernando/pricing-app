@@ -2,6 +2,7 @@ import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useState, useEffect } from 'react';
 import api from '../services/api';
 import { toLocalDateString } from '../utils/dateUtils';
+import { estaOculta } from '../registry/pantallasOcultas';
 import styles from './Navbar.module.css';
 import logo from '../assets/white-g-logo.png';
 import { useAuthStore } from '../store/authStore';
@@ -28,7 +29,7 @@ export default function Navbar() {
   const puedeVerBanlist = tienePermiso('admin.gestionar_mla_banlist');
   const puedeVerItemsSinMLA = tienePermiso('admin.ver_items_sin_mla');
   const puedeVerPedidosPreparacion = tienePermiso('ordenes.ver_preparacion');
-  const puedeGestionarTurbo = tienePermiso('ordenes.gestionar_turbo_routing');
+  const puedeGestionarTurbo = tienePermiso('ordenes.gestionar_turbo_routing') && !estaOculta('/turbo-routing');
   const puedeVerTienda = tienePermiso('productos.ver_tienda');
   const puedeVerPreciosListas = tienePermiso('productos.ver');
   const puedeVerVentasFuera = tienePermiso('ventas_fuera.ver_metricas_pdf');

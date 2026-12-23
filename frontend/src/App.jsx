@@ -10,6 +10,7 @@ import AppLayout from './components/AppLayout';
 import ProtectedRoute from './components/ProtectedRoute';
 import ErrorBoundary from './components/ErrorBoundary';
 import ModalCalculadora from './components/ModalCalculadora';
+import { estaOculta } from './registry/pantallasOcultas';
 import SmartRedirect from './components/SmartRedirect';
 import PwaUpdatePrompt from './components/PwaUpdatePrompt';
 import FichajeMobile from './pages/FichajeMobile';
@@ -278,7 +279,8 @@ const protectedRoutes = [
 
 // --- render helper: preserves the ProtectedRoute wrapping shape ---
 function renderProtectedRoute({ path, component, permiso, permisos, ademas }) {
-  const el = lazyElement(component);
+  // A hidden screen goes where one the user has no permission for goes (ProtectedRoute): the landing.
+  const el = estaOculta(path) ? <Navigate to="/" replace /> : lazyElement(component);
   const guarded = (permiso || permisos)
     ? <ProtectedRoute permiso={permiso} permisos={ademas ?? permisos} requireAll={Boolean(ademas)}>{el}</ProtectedRoute>
     : el; // routes with no per-route permission rely on the outer AppLayout guard
