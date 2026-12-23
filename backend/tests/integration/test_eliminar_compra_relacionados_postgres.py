@@ -206,11 +206,13 @@ def test_a_worker_saving_right_then_neither_deadlocks_nor_fails(db: Session, pg:
     job_id = _job(db, pedido_id, "running").id
     db.rollback()
     outcome: list[object] = []
+    pids: list[int] = []
 
     def delete() -> None:
         with sessionmaker(bind=pg)() as other:
             try:
                 other.execute(text("SET LOCAL lock_timeout = '15s'"))
+                pids.append(other.execute(text("SELECT pg_backend_pid()")).scalar_one())
                 _eliminar_pedido(other, pedido_id)
                 other.commit()
                 outcome.append("deleted")
@@ -225,9 +227,8 @@ def test_a_worker_saving_right_then_neither_deadlocks_nor_fails(db: Session, pg:
         while time.monotonic() < deadline:  # until the deletion waits for the worker
             with pg.connect() as conn:
                 waiting = conn.execute(
-                    text(
-                        "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND datname = current_database()"
-                    )
+                    text("SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND pid = ANY(:pids)"),
+                    {"pids": pids},
                 ).scalar_one()
             if waiting:
                 break
