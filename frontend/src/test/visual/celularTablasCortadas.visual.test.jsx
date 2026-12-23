@@ -201,6 +201,11 @@ describe.each([
     // One way back, not two.
     expect(screen.getByRole('button', { name: 'Cerrar detalle' }).query()).toBeNull();
     const panel = volver.element().closest('[class*="detailPanel"]');
+    await expect.poll(() => panel.querySelector('textarea')).not.toBeNull();
+    // The last thing of the ticket is where a comment is written: inside the screen, and without the phone zooming in.
+    const comentario = panel.querySelector('textarea');
+    expect(comentario.getBoundingClientRect().right).toBeLessThanOrEqual(window.innerWidth);
+    expect(parseFloat(getComputedStyle(comentario).fontSize)).toBeGreaterThanOrEqual(16);
     nadaCortado(panel);
     await shot(`tickets-detalle-${ancho}-${theme}`);
     panel.scrollTop = panel.scrollHeight;

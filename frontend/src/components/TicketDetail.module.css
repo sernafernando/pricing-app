@@ -1,6 +1,7 @@
 /* TicketDetail - Inline detail panel */
 
 .container {
+  composes: fields from '../styles/phone.module.css';
   border: 1px solid var(--cf-border-default);
   border-radius: var(--radius-lg);
   background: var(--cf-bg-card);
