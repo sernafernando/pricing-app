@@ -126,6 +126,7 @@ class WhatsappMessage(Base):
     __table_args__ = (
         Index("ix_whatsapp_messages_chat_ts", "chat_id", "ts"),
         Index("ix_whatsapp_messages_phone_ts", "phone_id", "ts"),
+        Index("ix_whatsapp_messages_chat_id_id", "chat_id", "id"),  # the unread count (services/whatsapp/unread.py)
     )
 
 

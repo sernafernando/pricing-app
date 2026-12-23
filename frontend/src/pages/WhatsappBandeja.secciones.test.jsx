@@ -167,7 +167,7 @@ describe('WhatsApp inbox sections', () => {
     // 560 + 600 + 360 does not fit in 1200: the panel is painted at 280, what was saved stays as it was.
     await waitFor(() => expect(columnas()).toBe('560px minmax(0, 1fr) 280px'));
     expect(screen.getByRole('separator', { name: 'Ancho de Cliente' })).toHaveAttribute('aria-valuenow', '280');
-    expect(api.put).not.toHaveBeenCalled();
+    expect(ultimoGuardado()).toBeUndefined();
     ancho.mockRestore();
   });
 

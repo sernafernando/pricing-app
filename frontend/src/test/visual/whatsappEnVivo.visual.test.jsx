@@ -60,8 +60,8 @@ const chat = (extra) => ({
 });
 const CHATS = [
   chat({ chat_id: 1 }),
-  chat({ chat_id: 2, telefono: '5491100000718', nombre: 'Lucía', cliente: null, cust_id: null, estado: 'pendiente' }),
-  chat({ chat_id: 3, telefono: '5491100000333', nombre: 'Taller Norte', cliente: 'Taller Norte SA', cust_id: 101 }),
+  chat({ chat_id: 2, telefono: '5491100000718', nombre: 'Lucía', cliente: null, cust_id: null, estado: 'pendiente', unread: 3 }),
+  chat({ chat_id: 3, telefono: '5491100000333', nombre: 'Taller Norte', cliente: 'Taller Norte SA', cust_id: 101, marked_unread: true }),
 ];
 const LISTA = {
   items: CHATS,
@@ -173,6 +173,15 @@ describe.each([
     await expect.element(page.getByText('Sí, hay stock')).toBeVisible();
     expect(hilo().scrollHeight).toBeGreaterThan(hilo().clientHeight);
     expect(distancia()).toBeLessThan(2);
+    // The unread badges stay inside the row, and so does the button that marks the chat as unread.
+    const lista = document.querySelector('section[aria-label="Chats"]').getBoundingClientRect();
+    for (const texto of ['3 mensajes sin leer', 'Marcado como no leído']) {
+      expect(page.getByLabelText(texto).element().getBoundingClientRect().right).toBeLessThanOrEqual(lista.right);
+    }
+    const noLeido = page.getByRole('button', { name: 'Marcar como no leído' });
+    await expect.element(noLeido).toBeVisible();
+    const cabecera = noLeido.element().closest('header');
+    expect(cabecera.scrollWidth).toBeLessThanOrEqual(cabecera.clientWidth);
 
     llega(41, 'Perfecto, paso a buscarla');
     await expect.element(page.getByText('Perfecto, paso a buscarla')).toBeVisible();

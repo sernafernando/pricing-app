@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Optional
 
 from sqlalchemy.orm import Session
 
@@ -51,6 +51,15 @@ def _payload(changes: Changes, chat_ids: set[int]) -> dict[str, Any]:
             for c in sorted(chat_ids)
         ]
     }
+
+
+def publish_seen(user_id: int, chat_id: int, origin: Optional[str] = None) -> None:
+    """The user saw a chat, or marked it as unread: only their own other tabs ask for its row again
+    (`origin`: the tab that did it, which has it already)."""
+    data = {"chats": [{"chat_id": chat_id, "message_ids": [], "new": True}]}
+    if origin:
+        data["origin"] = origin
+    sse_publish_any_process(CHANNEL, data, usuario_id=user_id)  # never raises
 
 
 def publish_changes(db: Session, changes: Changes) -> None:

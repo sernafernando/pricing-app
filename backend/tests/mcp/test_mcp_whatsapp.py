@@ -34,6 +34,8 @@ CONOCIDOS = {
     "services/whatsapp/estado.py",  # the Estado panel: familiar chats left out for everyone
     "services/whatsapp/reconcile.py",
     "services/whatsapp/webhook.py",  # the ingest
+    "models/whatsapp_unread.py",  # unread per user: a foreign key to the chat, reads no chat data
+    "services/whatsapp/unread.py",  # counts only on chats its callers already found visible
     "services/whatsapp_accesos.py",
     "services/whatsapp_bandeja.py",
     "services/whatsapp_lineas.py",

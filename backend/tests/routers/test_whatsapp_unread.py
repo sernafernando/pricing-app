@@ -1,0 +1,167 @@
+"""Unread messages per Pricing user (owner 23/12: "Dale"): each user has their own count on each chat, only from the
+customer's messages; it starts at 0 the first time they open the inbox; seeing the chat clears it for them alone;
+"marcar como no leído" leaves a mark without a number. WhatsApp is never told. Invented data."""
+
+# ruff: noqa: F811 -- the shared fixtures are imported and re-named by the tests that use them
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+from app.models.whatsapp import WhatsappMessage
+from app.models.whatsapp_unread import WhatsappUnreadStart
+from app.services.whatsapp import live, unread
+from app.services.whatsapp_accesos import lector_de
+from app.services.whatsapp_bandeja import listar_organizado
+from tests.routers.test_whatsapp_live import escena, gente, nuevo_usuario, ver  # noqa: F401 -- shared fixtures
+
+CHATS = "/api/whatsapp/chats"
+READ = "/api/whatsapp/chats/{}/read"
+UNREAD = "/api/whatsapp/chats/{}/unread"
+
+
+@pytest.fixture()
+def avisos(monkeypatch) -> list:
+    enviados: list = []
+    monkeypatch.setattr(
+        live, "sse_publish_any_process", lambda canal, data, usuario_id: enviados.append((canal, data, usuario_id))
+    )
+    return enviados
+
+
+@pytest.fixture()
+def llega(db):
+    n = iter(range(1, 1000))
+
+    def crear(chat, *, from_me: bool = False, hace: timedelta = timedelta(minutes=-1), **extra) -> WhatsappMessage:
+        m = WhatsappMessage(
+            waha_id=f"{chat.jid}_U{next(n)}",
+            phone_id=chat.phone_id,
+            chat_id=chat.id,
+            from_me=from_me,
+            ts=datetime.now(timezone.utc) - hace,
+            body="hola",
+            has_media=False,
+            **extra,
+        )
+        db.add(m)
+        db.flush()
+        return m
+
+    return crear
+
+
+def _filas(client, headers) -> dict:
+    r = client.get(CHATS, headers=headers)
+    assert r.status_code == 200, r.text
+    return {c["chat_id"]: (c["unread"], c["marked_unread"]) for c in r.json()["items"]}
+
+
+def _de(db, usuario, chat) -> tuple:
+    items = listar_organizado(
+        db, phone_id=None, filtro=None, q=None, lector=lector_de(db, usuario), limit=100, offset=0
+    )[0]
+    [fila] = [c for c in items if c.chat_id == chat.id]
+    return fila.unread, fila.marked_unread
+
+
+def test_it_starts_at_zero_and_counts_only_what_the_customer_writes_after(client, auth_headers, ver, escena, llega, db):
+    chat = escena["general"]
+    llega(chat, hace=timedelta(days=2))
+    assert _filas(client, auth_headers)[chat.id] == (0, False)  # the first time they open the inbox
+    llega(chat)
+    llega(chat)
+    llega(chat, from_me=True)
+    llega(chat, revoked_at=datetime.now(timezone.utc))
+    llega(chat, hace=timedelta(days=30))  # an old message stored now (the history of a line, a late poll)
+    assert _filas(client, auth_headers)[chat.id] == (2, False)
+    assert db.query(WhatsappUnreadStart).count() == 1  # the start never moves
+
+
+def test_the_number_stops_at_100(client, auth_headers, ver, escena, llega):
+    _filas(client, auth_headers)
+    for _ in range(103):
+        llega(escena["general"])
+    assert _filas(client, auth_headers)[escena["general"].id] == (100, False)
+
+
+def test_seeing_the_chat_clears_it_up_to_the_message_seen_and_only_for_that_user(
+    client, auth_headers, ver, gente, escena, llega, db, avisos
+):
+    chat, otro = escena["general"], gente["comun"]
+    _filas(client, auth_headers)
+    unread.ensure_start(db, otro.id)
+    primero, segundo = llega(chat), llega(chat)
+    assert _de(db, otro, chat) == (2, False)
+
+    r = client.put(READ.format(chat.id), json={"message_id": primero.id}, headers=auth_headers)
+    assert r.status_code == 204, r.text
+    assert _filas(client, auth_headers)[chat.id] == (1, False)  # the second arrived after what was seen
+    client.put(READ.format(chat.id), json={"message_id": segundo.id}, headers=auth_headers)
+    client.put(READ.format(chat.id), json={"message_id": primero.id}, headers=auth_headers)  # late: never goes back
+    assert _filas(client, auth_headers)[chat.id] == (0, False)
+    assert _de(db, otro, chat) == (2, False)
+
+
+def test_a_message_id_not_stored_yet_never_hides_the_ones_to_come(client, auth_headers, ver, escena, llega):
+    chat = escena["general"]
+    _filas(client, auth_headers)
+    llega(chat)
+    assert client.put(READ.format(chat.id), json={"message_id": 10**15}, headers=auth_headers).status_code == 204
+    assert _filas(client, auth_headers)[chat.id] == (0, False)
+    llega(chat)
+    assert _filas(client, auth_headers)[chat.id] == (1, False)
+
+
+def test_marked_as_unread_shows_the_mark_until_the_chat_is_seen_again(
+    client, auth_headers, ver, gente, escena, llega, db
+):
+    chat = escena["general"]
+    _filas(client, auth_headers)
+    m = llega(chat)
+    client.put(READ.format(chat.id), json={"message_id": m.id}, headers=auth_headers)
+    assert client.put(UNREAD.format(chat.id), headers=auth_headers).status_code == 204
+    assert _filas(client, auth_headers)[chat.id] == (0, True)
+    assert _de(db, gente["comun"], chat)[1] is False
+    client.put(READ.format(chat.id), json={"message_id": m.id}, headers=auth_headers)
+    assert _filas(client, auth_headers)[chat.id] == (0, False)
+
+
+def test_the_other_tabs_of_that_user_are_told_and_nobody_else_and_a_repeat_is_silent(
+    client, auth_headers, ver, active_user, escena, llega, avisos
+):
+    chat = escena["general"]
+    m = llega(chat)
+    for _ in range(2):
+        client.put(READ.format(chat.id), json={"message_id": m.id}, headers=auth_headers)
+    esperado = {"chats": [{"chat_id": chat.id, "message_ids": [], "new": True}]}
+    assert avisos == [(live.CHANNEL, esperado, active_user.id)]
+    client.put(UNREAD.format(chat.id), headers=auth_headers)
+    client.put(UNREAD.format(chat.id), headers=auth_headers)
+    assert avisos == [(live.CHANNEL, esperado, active_user.id)] * 2
+
+
+def test_the_event_says_which_tab_did_it_so_that_one_skips_it(client, auth_headers, ver, escena, llega, avisos):
+    chat = escena["general"]
+    m = llega(chat)
+    client.put(READ.format(chat.id), params={"origin": "tab1"}, json={"message_id": m.id}, headers=auth_headers)
+    client.put(UNREAD.format(chat.id), params={"origin": "tab2"}, headers=auth_headers)
+    assert [data["origin"] for _, data, _ in avisos] == ["tab1", "tab2"]
+    r = client.put(UNREAD.format(chat.id), params={"origin": "a b" * 30}, headers=auth_headers)
+    assert r.status_code == 422
+
+
+def test_a_chat_the_user_may_not_read_is_404_and_bad_input_is_422(client, auth_headers, ver, escena, avisos):
+    for nombre in ("de_beto", "familiar", "grupo"):
+        assert (
+            client.put(READ.format(escena[nombre].id), json={"message_id": 1}, headers=auth_headers).status_code == 404
+        )
+        assert client.put(UNREAD.format(escena[nombre].id), headers=auth_headers).status_code == 404
+    for cuerpo in ({}, {"message_id": 0}, {"message_id": "x"}):
+        assert client.put(READ.format(escena["general"].id), json=cuerpo, headers=auth_headers).status_code == 422
+    assert avisos == []
+
+
+def test_without_the_permission_it_is_403(client, auth_headers, escena):
+    assert client.put(UNREAD.format(escena["general"].id), headers=auth_headers).status_code == 403

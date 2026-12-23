@@ -27,8 +27,10 @@ from app.models.whatsapp import (
     WhatsappPhone,
 )
 from app.models.whatsapp_carpetas import WhatsappCarpeta, WhatsappChatCarpeta, WhatsappChatEtiqueta, WhatsappEtiqueta
+from app.models.whatsapp_unread import WhatsappChatRead, WhatsappUnreadStart
 from app.services import whatsapp_bandeja as wb
 from app.services.cliente_contacto import ContactoError
+from app.services.whatsapp import unread
 from app.services.whatsapp_accesos import Lector
 from tests.conftest import POSTGRES_TEST_URL, _postgres_reachable, _restore_pristine_pg_types
 
@@ -48,6 +50,8 @@ _TABLES = [
     WhatsappChatCarpeta.__table__,
     WhatsappEtiqueta.__table__,
     WhatsappChatEtiqueta.__table__,
+    WhatsappUnreadStart.__table__,
+    WhatsappChatRead.__table__,
     AnuraLlamada.__table__,
     # The inbox "sin responder" skips chats closed with Contactado por mail / Listo (CRM marks).
     CrmClasificacion.__table__,
@@ -316,3 +320,49 @@ def test_a_familiar_chat_on_an_owned_line_is_only_its_owners_in_folders_and_flag
     assert ver(admin) == ([], 0, 0, [(None, 0), (carpetas[2].id, 0)])
     assert ver(admin, carpeta=carpetas[2].id)[:3] == ([], 0, 0)
     assert ver(admin, etiqueta=urgente.id)[:3] == ([], 0, 0)
+
+
+def test_unread_per_user_on_postgres(db):
+    general = WhatsappPhone(session="Ventas_Prueba", label="Ventas general")
+    db.add(general)
+    db.flush()
+    chat = WhatsappChat(
+        phone_id=general.id,
+        chat_key="1",
+        jid="1@c.us",
+        peer_phone="5491100000001",
+        is_group=False,
+        last_message_at=AHORA,
+    )
+    db.add(chat)
+    db.execute(text("INSERT INTO usuarios (id) VALUES (1), (2) ON CONFLICT DO NOTHING"))
+    db.commit()
+    for usuario in (1, 2, 1):
+        unread.ensure_start(db, usuario)
+    ids = []
+    for i in range(3):
+        m = WhatsappMessage(
+            waha_id=f"U{i}",
+            phone_id=general.id,
+            chat_id=chat.id,
+            from_me=False,
+            ts=datetime.now(timezone.utc) + H,
+            has_media=False,
+        )
+        db.add(m)
+        db.flush()
+        ids.append(m.id)
+    assert unread.counts(db, 1, [chat.id]) == {chat.id: (3, False)}
+    assert unread.mark_read(db, 1, chat.id, ids[1]) is True
+    assert unread.mark_read(db, 1, chat.id, ids[0]) is False  # never back
+    assert unread.counts(db, 1, [chat.id]) == {chat.id: (1, False)}
+    assert (unread.mark_unread(db, 1, chat.id), unread.mark_unread(db, 1, chat.id)) == (True, False)
+    assert unread.counts(db, 1, [chat.id]) == {chat.id: (1, True)}
+    assert unread.mark_read(db, 1, chat.id, ids[2]) is True
+    assert unread.counts(db, 1, [chat.id]) == {}
+    assert unread.counts(db, 2, [chat.id]) == {chat.id: (3, False)}
+    # Someone who gets WhatsApp now: nothing before their first opening counts.
+    db.execute(text("INSERT INTO usuarios (id) VALUES (3)"))
+    assert unread.counts(db, 3, [chat.id]) == {}
+    unread.ensure_start(db, 3)
+    assert unread.counts(db, 3, [chat.id]) == {}

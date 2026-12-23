@@ -259,6 +259,7 @@ from app.models.whatsapp_carpetas import (
     WhatsappChatEtiqueta,
     WhatsappEtiqueta,
 )
+from app.models.whatsapp_unread import WhatsappChatRead, WhatsappUnreadStart
 from app.models.sell_in import (
     SellInBonoConsumo,
     SellInBonoDirty,
@@ -710,6 +711,8 @@ __all__ = [
     "WhatsappCarpeta",
     "WhatsappChatCarpeta",
     "WhatsappChatEtiqueta",
+    "WhatsappChatRead",
+    "WhatsappUnreadStart",
     "WhatsappEtiqueta",
     "NubimetricsCache",
     "NubimetricsCupo",

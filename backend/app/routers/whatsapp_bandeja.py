@@ -57,7 +57,7 @@ from app.services import whatsapp_accesos as accesos
 from app.services import whatsapp_media
 from app.services import whatsapp_productos
 from app.services.whatsapp import derivar as derivaciones
-from app.services.whatsapp import envios, estado
+from app.services.whatsapp import envios, estado, live, unread
 from app.services.cliente_contacto import ContactoError
 from app.services.crm_actividad import ActividadError
 from app.services.permisos_service import verificar_permiso
@@ -110,7 +110,9 @@ def listar_chats(
     `mios`: chats whose effective vendedor (the linked customer's, else the phone's owner) is the user's GBP
     vendedor, plus the chats whose latest hand-off ("Pasar a mi WhatsApp", W4) went to the user. `carpeta` and `etiqueta` narrow the list and its counts; `carpetas` is the rail of my folders (the
     inbox first) under every filter but the folder. `chat_ids`: only those rows of the list (the live list replaces
-    just what changed; one that is missing no longer matches), with the whole list's total and counts."""
+    just what changed; one that is missing no longer matches), with the whole list's total and counts. Each chat says
+    how many messages this user has not seen (a new user's count starts with this call, at 0)."""
+    unread.ensure_start(db, usuario.id)
     try:
         items, total, conteos, lineas, carpetas = servicio.listar_organizado(
             db,
@@ -575,3 +577,50 @@ def cerrar_chat(
     return CierreOut(
         chat_id=chat_id, cierre=clase.tipo, marcado_por=clase.clasificado_por, marcado_at=clase.clasificado_at
     )
+
+
+# The browser tab that asks: its own live notice comes back with it, and it skips it.
+_ORIGIN = Query(None, pattern=r"^[A-Za-z0-9_-]{1,40}$", description="La pestaña que avisa: ignora su propio aviso")
+
+
+class ReadIn(BaseModel):
+    """The newest message the user has on screen."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    message_id: int = Field(ge=1, le=2**63 - 1)
+
+
+def _own_chat(db: Session, chat_id: int, usuario: Usuario) -> None:
+    if not servicio.chat_legible(db, chat_id, _lector(db, usuario)):
+        raise HTTPException(status_code=404, detail="Chat no encontrado")
+
+
+@router.put("/chats/{chat_id}/read", status_code=204)
+def mark_chat_read(
+    datos: ReadIn,
+    chat_id: int = Path(..., ge=1),
+    origin: Optional[str] = _ORIGIN,
+    usuario: Usuario = Depends(require_permiso(PERMISO)),
+    db: Session = Depends(get_db),
+) -> Response:
+    """The user is seeing the chat up to `message_id`: nothing before it is unread for them. It changes only their own
+    view; WhatsApp is not told, so the customer gets no read receipt."""
+    _own_chat(db, chat_id, usuario)
+    if unread.mark_read(db, usuario.id, chat_id, datos.message_id):
+        live.publish_seen(usuario.id, chat_id, origin)
+    return Response(status_code=204)
+
+
+@router.put("/chats/{chat_id}/unread", status_code=204)
+def mark_chat_unread(
+    chat_id: int = Path(..., ge=1),
+    origin: Optional[str] = _ORIGIN,
+    usuario: Usuario = Depends(require_permiso(PERMISO)),
+    db: Session = Depends(get_db),
+) -> Response:
+    """Mark the chat as unread ("Marcar como no leído"): a mark on the chat, only for this user, until they see it again."""
+    _own_chat(db, chat_id, usuario)
+    if unread.mark_unread(db, usuario.id, chat_id):
+        live.publish_seen(usuario.id, chat_id, origin)
+    return Response(status_code=204)

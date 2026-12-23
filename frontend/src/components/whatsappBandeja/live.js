@@ -5,6 +5,8 @@
  */
 
 export const LIVE_CHANNEL = 'whatsapp:changed';
+/** This tab: the notice of a chat it marked itself comes back with it, and asks for nothing. */
+export const TAB_ID = Math.random().toString(36).slice(2, 12);
 // Ids are given in storing order, but two messages stored at once may show up out of order: a catch-up asks from a
 // little before the newest one it has (merging makes the overlap harmless).
 const OVERLAP = 50;

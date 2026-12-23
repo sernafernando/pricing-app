@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
-import { ArrowDown, ArrowLeft, Ban, Building2, Check, CheckCheck, ChevronUp, Clock, Info, Lock, PanelRightOpen, Pencil, Reply, Forward, Smartphone, User } from 'lucide-react';
+import { ArrowDown, ArrowLeft, Ban, Building2, Check, CheckCheck, ChevronUp, Clock, Info, Lock, CircleDot, PanelRightOpen, Pencil, Reply, Forward, Smartphone, User } from 'lucide-react';
 import api from '../../services/api';
 import useIsPhone from '../../hooks/useIsPhone';
 import { useSSEChannel } from '../../hooks/useSSEChannel';
@@ -12,7 +12,7 @@ import OrganizarChat from './OrganizarChat';
 import Redactor from './Redactor';
 import Reenviar from './Reenviar';
 import InfoMensaje from './InfoMensaje';
-import { LIVE_CHANNEL, catchUpParams, mergeMessages } from './live';
+import { LIVE_CHANNEL, TAB_ID, catchUpParams, mergeMessages } from './live';
 import { useLiveReader } from './useLiveReader';
 import { ESTADOS, claveDia, dia, fechaHora, hora, iniciales, motivo, nombreMedia, telefono, titulo } from './formato';
 import styles from './WhatsappBandeja.module.css';
@@ -118,7 +118,7 @@ function Burbuja({ m, entra, onCitar, onReenviar, onInfo }) {
  * and put in place; the rest of the thread, the scroll and the reply box are not touched. At the bottom it follows the
  * new message; scrolled up, it stays and offers "N mensajes nuevos".
  */
-export default function Conversacion({ chatId, ahora, fila = null, onCambio, onElegir, onVolver, organizacion = null }) {
+export default function Conversacion({ chatId, ahora, fila = null, onCambio, onVisto, onNoLeido, onElegir, onVolver, organizacion = null }) {
   const esTelefono = useIsPhone();
   const [detalle, setDetalle] = useState(null);
   const [panelAbierto, setPanelAbierto] = useState(false);
@@ -133,6 +133,10 @@ export default function Conversacion({ chatId, ahora, fila = null, onCambio, onE
   const [nuevos, setNuevos] = useState(0); // arrived below while reading further up
   const [entrantes, setEntrantes] = useState(() => new Set()); // arrived live: they come in with a small motion
   const [reloj, setReloj] = useState(ahora);
+  const [marcando, setMarcando] = useState(false);
+  const visto = useRef(null); // the newest message told as seen
+  const leyendo = useRef(Promise.resolve()); // the last "seen" on its way: a "no leído" goes after it
+  const pausado = useRef(false); // a "no leído" being saved: nothing is told as seen, or it would undo it
   const hilo = useRef(null);
   const enElFondo = useRef(true);
   // What the next change of the thread does to the scroll: 'fondo', 'quieto', or the distance to the end to keep
@@ -186,10 +190,55 @@ export default function Conversacion({ chatId, ahora, fila = null, onCambio, onE
     scroll.current = 'quieto';
   }, [mensajes]);
 
+  // Seen (owner 23/12) = on screen: the tab visible and the thread at its end. Opening the chat always tells it (that
+  // also takes away a "no leído" mark); later, only a message of the customer does. A failure is told again next time.
+  const marcarVisto = () => {
+    if (pausado.current || document.hidden || !enElFondo.current || !detalle) return;
+    const lista = vigentes.current;
+    if (visto.current != null && !lista.some((m) => !m.de_mi && m.id > visto.current)) return;
+    const previo = visto.current;
+    const ultimo = lista.reduce((max, m) => Math.max(max, m.id), 1);
+    visto.current = ultimo;
+    leyendo.current = api
+      .put(`/whatsapp/chats/${chatId}/read`, { message_id: ultimo }, { params: { origin: TAB_ID } })
+      .then(() => onVisto(chatId, ultimo))
+      .catch(() => {
+        if (visto.current === ultimo) visto.current = previo;
+      });
+  };
+  const marcarVistoRef = useRef(marcarVisto);
+  useEffect(() => {
+    marcarVistoRef.current = marcarVisto;
+  });
+  useEffect(() => marcarVistoRef.current(), [mensajes, detalle]);
+  useEffect(() => {
+    const alVolver = () => marcarVistoRef.current();
+    document.addEventListener('visibilitychange', alVolver);
+    return () => document.removeEventListener('visibilitychange', alVolver);
+  }, []);
+
+  const noLeido = () => {
+    setMarcando(true);
+    setError(null);
+    pausado.current = true;
+    leyendo.current
+      .then(() => api.put(`/whatsapp/chats/${chatId}/unread`, null, { params: { origin: TAB_ID } }))
+      .then(() => onNoLeido(chatId))
+      .catch((e) => {
+        setError(motivo(e, 'No se pudo marcar como no leído.'));
+        setMarcando(false);
+        pausado.current = false;
+        marcarVistoRef.current();
+      });
+  };
+
   const alDesplazar = () => {
     const el = hilo.current;
     enElFondo.current = el.scrollHeight - el.scrollTop - el.clientHeight <= CERCA_DEL_FONDO;
-    if (enElFondo.current) setNuevos(0);
+    if (enElFondo.current) {
+      setNuevos(0);
+      marcarVisto();
+    }
   };
 
   const entrar = (items) => {
@@ -281,6 +330,7 @@ export default function Conversacion({ chatId, ahora, fila = null, onCambio, onE
     enElFondo.current = true;
     setNuevos(0);
     if (hilo.current) irAlFondo(hilo.current);
+    marcarVisto();
   };
 
   // Our sent message, stored by W1: at the end of the thread (once), then the list again (state, last message).
@@ -358,6 +408,16 @@ export default function Conversacion({ chatId, ahora, fila = null, onCambio, onE
                   onDerivado={derivado}
                   onIncierto={recargar}
                 />
+                <button
+                  type="button"
+                  className={styles.noLeido}
+                  aria-label="Marcar como no leído"
+                  title="Marcar como no leído"
+                  disabled={marcando}
+                  onClick={noLeido}
+                >
+                  <CircleDot size={18} aria-hidden="true" />
+                </button>
                 {!esTelefono && (
                   <button
                     type="button"

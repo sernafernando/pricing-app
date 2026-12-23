@@ -36,6 +36,7 @@ from app.services import cliente_contacto
 from app.services.cliente_contacto import COMP_ID, ContactoError, genericos
 from app.services.clientes_busqueda import condicion_busqueda
 from app.services.permisos_service import users_with_permissions
+from app.services.whatsapp import unread
 from app.services.whatsapp_accesos import TODAS_LINEAS, Lector, linea_visible, visible
 from app.services.whatsapp_vinculos import busqueda_chat, columnas_estado
 
@@ -106,6 +107,8 @@ class ChatBandeja:
     carpeta_id: Optional[int] = None  # the reader's folder (carpetas PR 2); None = the inbox
     etiquetas: List[EtiquetaChat] = field(default_factory=list)  # the globals on it plus the reader's own
     cierre: Optional[str] = None  # contactado_mail / no_correspondia while newer than the customer's last message
+    unread: int = 0  # the customer's messages the reader has not seen (up to 100)
+    marked_unread: bool = False  # the reader marked it as unread by hand
 
 
 @dataclass
@@ -315,6 +318,13 @@ def _carpetas(db: Session, desde, filtros, sin_responder, lector: Lector) -> Lis
     return [ConteoCarpeta(carpeta_id, *por_carpeta.get(carpeta_id, (0, 0))) for carpeta_id in [None, *propias]]
 
 
+def _sin_leer(db: Session, chats: List[ChatBandeja], lector: Lector) -> None:
+    """Each chat's unread messages for this reader."""
+    por_chat = unread.counts(db, lector.usuario_id, [c.chat_id for c in chats])
+    for c in chats:
+        c.unread, c.marked_unread = por_chat.get(c.chat_id, (0, False))
+
+
 def _organizacion(db: Session, chats: List[ChatBandeja], lector: Lector) -> None:
     """Each chat's folder in my view and the flags on it I see (globals first, then by name): two queries per page."""
     ids = [c.chat_id for c in chats]
@@ -423,6 +433,7 @@ def listar_organizado(
     items = _chats(db, filtros + solo, ahora, limit=limit, offset=offset)
     if organizar:
         _organizacion(db, items, lector)
+        _sin_leer(db, items, lector)
     lineas = [
         Linea(p.id, p.label)
         for p in db.scalars(select(P).where(_linea_util(), linea_visible(lector, ahora)).order_by(P.id))

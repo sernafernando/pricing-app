@@ -14,7 +14,7 @@ import { usePermisos } from '../contexts/PermisosContext';
 import { SeccionesMenu, SeccionesSeparadores } from '../components/whatsappBandeja/Secciones';
 import { ajustar, columnasGrilla, plegarCarpetas } from '../components/whatsappBandeja/secciones';
 import { useAncho, useEscritorio, useSecciones } from '../components/whatsappBandeja/useSecciones';
-import { LIVE_CHANNEL, mergePage, mergeRows } from '../components/whatsappBandeja/live';
+import { LIVE_CHANNEL, TAB_ID, mergePage, mergeRows } from '../components/whatsappBandeja/live';
 import { useLiveReader } from '../components/whatsappBandeja/useLiveReader';
 import Conversacion from '../components/whatsappBandeja/Conversacion';
 import { motivo } from '../components/whatsappBandeja/formato';
@@ -103,15 +103,27 @@ export default function WhatsappBandeja() {
     return params;
   };
 
+  // The list, with the unread marks this tab saved while the answer was on its way (it was computed before them).
+  const marcas = useRef({ n: 0, porChat: new Map() });
+  const llegados = useRef(new Map()); // chat -> the newest message a live event named
+  const pedirLista = async (params) => {
+    const desde = marcas.current.n;
+    const { data } = await api.get('/whatsapp/chats', { params });
+    const items = data.items.map((c) => {
+      const marca = marcas.current.porChat.get(c.chat_id);
+      return marca?.n > desde ? { ...c, ...marca.cambios } : c;
+    });
+    return { ...data, items };
+  };
+
   useEffect(() => {
     let vigente = true;
     consulta.current += 1;
     setCargando(true);
     setError(null);
     const params = parametros(0);
-    api
-      .get('/whatsapp/chats', { params })
-      .then(({ data }) => {
+    pedirLista(params)
+      .then((data) => {
         if (!vigente) return;
         setDatos(data);
         setLineas(data.lineas);
@@ -129,10 +141,9 @@ export default function WhatsappBandeja() {
     setCargando(true);
     const params = parametros(datos.items.length);
     const pedido = consulta.current;
-    api
-      .get('/whatsapp/chats', { params })
+    pedirLista(params)
       // A page asked for another line, filter or search arrives late: dropped, never appended to the new list.
-      .then(({ data }) => pedido === consulta.current && setDatos((actual) => ({ ...data, items: agregar(actual.items, data.items) })))
+      .then((data) => pedido === consulta.current && setDatos((actual) => ({ ...data, items: agregar(actual.items, data.items) })))
       .catch((e) => pedido === consulta.current && setError(motivo(e, 'No se pudieron traer más chats.')))
       .finally(() => pedido === consulta.current && setCargando(false));
   };
@@ -143,7 +154,7 @@ export default function WhatsappBandeja() {
   const leer = async ({ ids, resync }) => {
     const pedido = consulta.current;
     const pedir = (params) =>
-      api.get('/whatsapp/chats', { params: { ...parametros(0), ...params } }).then(({ data }) => {
+      pedirLista({ ...parametros(0), ...params }).then((data) => {
         if (pedido !== consulta.current) return null; // another line, filter or search meanwhile: it asked for its own list
         setLineas(data.lineas);
         setAhoraLista(new Date());
@@ -179,12 +190,25 @@ export default function WhatsappBandeja() {
       setError(motivo(e, 'No se pudieron traer los chats.'));
     }
   };
+  // My own unread count on a chat, changed here at once; my other tabs get it through the live event.
+  const sinLeer = (chatId, cambios) => {
+    marcas.current.n += 1;
+    marcas.current.porChat.set(chatId, { n: marcas.current.n, cambios });
+    setDatos((actual) => actual && { ...actual, items: actual.items.map((c) => (c.chat_id === chatId ? { ...c, ...cambios } : c)) });
+  };
+
   const vivo = useLiveReader({ read: leer, gapMs: LIVE_GAP_MS, maxIds: MAX_PAGINA, ready: datos != null && !cargando });
   useSSEChannel(
     LIVE_CHANNEL,
     ({ data }) => {
-      if (data.resync) vivo.current.resync();
-      else vivo.current.changed(data.chats.filter((c) => c.new).map((c) => c.chat_id)); // ticks do not show in the list
+      if (data.origin === TAB_ID) return; // this tab marked it: its row has it already
+      if (data.resync) {
+        vivo.current.resync();
+        return;
+      }
+      const nuevos = data.chats.filter((c) => c.new); // ticks do not show in the list
+      nuevos.forEach((c) => llegados.current.set(c.chat_id, Math.max(llegados.current.get(c.chat_id) ?? 0, ...c.message_ids)));
+      vivo.current.changed(nuevos.map((c) => c.chat_id));
     },
     { onOpen: () => vivo.current.resync() },
   );
@@ -255,6 +279,15 @@ export default function WhatsappBandeja() {
           onCambio={() => {
             vivo.current.changed([elegido]); // its own row, wherever it is in the list
             vivo.current.resync(); // and the others: the change may reach other chats of the same customer
+          }}
+          onVisto={(chatId, hasta) => {
+            // Something newer arrived while this was being saved: the server says what is left unread.
+            if (llegados.current.get(chatId) > hasta) vivo.current.changed([chatId]);
+            else sinLeer(chatId, { unread: 0, marked_unread: false });
+          }}
+          onNoLeido={(chatId) => {
+            sinLeer(chatId, { marked_unread: true });
+            setElegido((actual) => (actual === chatId ? null : actual)); // open, it would be seen again
           }}
           onElegir={setElegido}
           onVolver={() => setElegido(null)}
