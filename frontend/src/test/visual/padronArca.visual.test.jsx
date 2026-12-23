@@ -73,6 +73,7 @@ describe.each(['light', 'dark'])('Padrón ARCA tab, %s', (theme) => {
     expect(color('Padrón ARCA')).not.toBe(color('Impuestos'));
     const tabla = document.querySelector('table');
     expect(tabla.scrollWidth).toBeLessThanOrEqual(tabla.parentElement.clientWidth);
+    await expect.element(screen.getByRole('tabpanel', { name: 'Padrón ARCA' })).toBeVisible();
     if (SHOTS_DIR) await page.screenshot({ path: `${SHOTS_DIR}/padron-arca-${theme}.png` });
   });
 });

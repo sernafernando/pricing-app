@@ -103,13 +103,13 @@ def normalize_cuit(value: Optional[str]) -> Optional[str]:
 
 @contextmanager
 def best_effort(db: Session) -> Iterator[None]:
-    """For the flows that store their answer here as a side effect: a failure undoes only this block (a savepoint),
+    """For the flows that use the registry as a side effect: a failure undoes only this block (a savepoint),
     never the caller's own work. Logs the class only, since a database error's text can carry a CUIT."""
     try:
         with db.begin_nested():
             yield
     except STORE_ERRORS as error:
-        logger.warning("partner_tax: the answer was not stored in the registry (%s)", type(error).__name__)
+        logger.warning("partner_tax: the registry was skipped (%s)", type(error).__name__)
 
 
 def ensure_rows(db: Session, cuits: list[str]) -> None:

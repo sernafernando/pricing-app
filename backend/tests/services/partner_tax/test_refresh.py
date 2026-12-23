@@ -8,6 +8,7 @@ import logging
 from datetime import timedelta
 
 import pytest
+from sqlalchemy.exc import OperationalError
 
 from app.models.partner_tax_status import PartnerTaxReview, PartnerTaxStatus
 from app.models.tb_customer import TBCustomer
@@ -248,6 +249,14 @@ class TestCard:
         assert card() == []
         switch_on(db)
         assert card() == [(1, CUIT)]
+
+    def test_a_registry_failure_does_not_break_the_card(self, card, monkeypatch) -> None:
+        def broken(*args, **kwargs):
+            raise OperationalError("dato privado", {}, Exception())
+
+        monkeypatch.setattr(registry, "read_config", broken)
+
+        assert card() == []
 
     def test_the_background_refresh_stores_and_lists(self, db, open_session, monkeypatch) -> None:
         customer(db, 1)

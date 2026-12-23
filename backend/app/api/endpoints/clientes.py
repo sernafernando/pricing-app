@@ -26,6 +26,7 @@ from app.schemas.cliente_contacto import VendedorClienteOut
 from app.services import cliente_contacto
 from app.services.clientes_busqueda import condicion_busqueda
 from app.services.partner_tax import refresh as partner_tax_refresh
+from app.services.partner_tax import registry as partner_tax_registry
 
 
 router = APIRouter(prefix="/clientes", tags=["Clientes"])
@@ -411,7 +412,10 @@ def obtener_cliente(
         prli_id=result.prli_id,
         vendedor_cliente=_vendedor_cliente(db, result.cust_id, current_user) if comp_id == 1 else None,
     )
-    cuit = partner_tax_refresh.card_cuit_due(db, cust_id) if comp_id == 1 else None
+    cuit = None
+    if comp_id == 1:
+        with partner_tax_registry.best_effort(db):
+            cuit = partner_tax_refresh.card_cuit_due(db, cust_id)
     if cuit:
         background_tasks.add_task(partner_tax_refresh.refresh_from_card, cust_id, cuit)
         release_connection(db)  # the request's session must not stay in a transaction while ARCA answers
