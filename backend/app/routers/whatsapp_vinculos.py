@@ -116,7 +116,7 @@ def vincular(
     internal or changed meanwhile, `{codigo: chat_familiar}` for a familiar chat; 404 for an unknown chat or
     customer, or another owner's familiar chat."""
     try:
-        cliente = servicio.vincular(db, chat_id, datos.cust_id, user.id)
+        cliente, linked = servicio.vincular(db, chat_id, datos.cust_id, user.id)
         cliente_contacto.para_usuario(db, [cliente], user)
     except servicio.ChatFamiliar as error:
         # `{codigo, detail}` at the root (W1's shape): a dict without `code` passes the global handler as is.
@@ -124,7 +124,7 @@ def vincular(
     except ContactoError as error:
         raise _rechazo(error) from error
     salida = VinculoOut(numero=_respuesta(db, chat_id, user.id), cliente=datos_out(cliente))
-    live.publish_assigned(db, [chat_id])
+    live.publish_assigned(db, linked)  # the number's chats on our other lines too, with their own readers
     return salida
 
 
@@ -139,10 +139,10 @@ def desvincular(
     "Deshacer" right after linking), the contact that this link added is removed too, never one the customer already
     had. 409 when not linked."""
     try:
-        servicio.desvincular(db, chat_id, user.id, quitar_contacto=quitar_contacto)
+        unlinked = servicio.desvincular(db, chat_id, user.id, quitar_contacto=quitar_contacto)
     except ContactoError as error:
         raise _rechazo(error) from error
-    live.publish_assigned(db, [chat_id])
+    live.publish_assigned(db, unlinked)
     return _respuesta(db, chat_id, user.id)
 
 

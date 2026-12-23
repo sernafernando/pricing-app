@@ -760,13 +760,25 @@ def test_a_familiar_chat_state_cannot_change(client, db, auth_headers, tres_line
     assert familiar.link_status == "pendiente"
 
 
-def test_linking_and_unlinking_tell_the_open_inboxes(client, auth_headers, chats, vincular, monkeypatch):
+def test_linking_and_unlinking_tell_the_open_inboxes_on_every_line(
+    client, db, auth_headers, chats, vincular, monkeypatch
+):
     """The chat's seller changes with its customer: the top bar's two counts follow (owner 23/12)."""
     avisados: list = []
     monkeypatch.setattr(live, "publish_assigned", lambda db, ids: avisados.append(ids))
     chat = chats["nuevo"]
+    # The same number on another line of ours is linked with it: its readers may not see the chat of the address.
+    other = WhatsappPhone(session="Otra_Prueba", label="Otra")
+    db.add(other)
+    db.flush()
+    twin = WhatsappChat(
+        phone_id=other.id, chat_key=chat.chat_key, jid=chat.jid, peer_phone=chat.peer_phone, is_group=False
+    )
+    db.add(twin)
+    db.flush()
+    both = sorted([chat.id, twin.id])
     assert client.post(VINCULAR.format(chat.id), json={"cust_id": 999}, headers=auth_headers).status_code == 404
     assert avisados == []
     assert client.post(VINCULAR.format(chat.id), json={"cust_id": CLIENTE}, headers=auth_headers).status_code == 200
     assert client.delete(VINCULO.format(chat.id), headers=auth_headers).status_code == 200
-    assert avisados == [[chat.id], [chat.id]]
+    assert [sorted(ids) for ids in avisados] == [both, both]
