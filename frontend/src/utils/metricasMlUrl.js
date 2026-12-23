@@ -115,6 +115,9 @@ const TABLE_PARAMS = ['agrupar', 'dimension', 'orden', 'dir', 'resumen'];
 /** The params an audit's preset keeps besides its level and sort: Métricas' filters and its own "Promo aplicada". */
 export const AUDIT_FILTER_PARAMS = [...OWN_PARAMS.filter((param) => !TABLE_PARAMS.includes(param)), 'promo_aplicada'];
 
+/** The alert of the sales with no product: the audit, a list of products, has no row for them. */
+export const SIN_PRODUCTO = 'sin_producto';
+
 /** The view with nothing chosen: the current month, by product, every filter off, by gross. */
 export function defaultView(today = businessToday(), { auditoria = false } = {}) {
   return {
@@ -190,8 +193,7 @@ export function readMetricasUrl(params, { sortKeys, today = businessToday(), can
   }
 
   if (auditoria) {
-    // "Sin producto" is of sales with no product: the audit, a list of products, has no row for them.
-    view.alerts = view.alerts.filter((alert) => alert !== 'sin_producto');
+    view.alerts = view.alerts.filter((alert) => alert !== SIN_PRODUCTO);
     const old = params.get('sin_stock') === 'ocultar' && !view.stock.length && !view.stockExclude.length;
     if (old) view.stock = ['anywhere'];
     return view;

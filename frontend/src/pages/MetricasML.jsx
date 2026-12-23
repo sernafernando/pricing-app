@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   AlertTriangle,
@@ -95,6 +95,7 @@ import {
   RESUMEN_CLIENTES,
   RESUMEN_VENDEDORES,
   AUDIT_FILTER_PARAMS,
+  SIN_PRODUCTO,
 } from '../utils/metricasMlUrl';
 import { nodeId } from '../utils/metricasMlLevels';
 import { exportMetricasCsv } from '../utils/ventasMlExport';
@@ -252,9 +253,6 @@ const COSTO_HINTS = {
 };
 
 const ROWS_WITHOUT_OPERATIONS_HINT = 'Sin operaciones en el período, pero hay filas de esta tienda con los filtros actuales';
-
-// "Sin producto" is of sales with no product: the audit, a list of products, has no row for them.
-const SIN_PRODUCTO = 'sin_producto';
 
 /** The preset params of the audit in a URL: its filters. */
 const auditUrlFilters = (params) =>
@@ -998,7 +996,8 @@ export default function MetricasML({ vistaFija = null }) {
     filterParams: presetParams,
     applyFilters: applyPresetParams,
   });
-  useEffect(() => {
+  // A layout effect: in place before any effect (the preset entry's) reads it.
+  useLayoutEffect(() => {
     applyAuditPresetRef.current = auditColumns.applyPresetParams;
   });
   const shownDimension = tpSolo ? TP_SOLO_DIMENSION : dimension;
@@ -1053,7 +1052,7 @@ export default function MetricasML({ vistaFija = null }) {
       ageingExclude.length ||
       (!esMl && (empresas.length || vendedores.length)) ||
       promoAplicada ||
-      soloConVentas === esAuditoria,
+      soloConVentas !== defaultView(undefined, { auditoria: esAuditoria }).soloConVentas,
   );
   const noun = { publication: 'publicaciones', group: 'grupos' }[groupBy] ?? 'productos';
   // Asking FOR stale rows (an included 31-60 or > 60 d chip) while the

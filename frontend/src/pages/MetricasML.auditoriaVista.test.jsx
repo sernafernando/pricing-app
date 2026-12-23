@@ -357,7 +357,34 @@ describe('the table tools of Métricas', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Preset: Predeterminado' }));
     await userEvent.click(await screen.findByRole('button', { name: 'Aplicar Parado' }));
     await waitFor(() => expect(auditParams()).toMatchObject({ nivel: 'producto', orden: 'unidades_total', product_stock: 'anywhere', ageing: 'over_60' }));
-    await screen.findByRole('button', { name: 'Preset: Parado' });
+    await userEvent.click(await screen.findByRole('button', { name: 'Preset: Parado' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Aplicar Predeterminado' }));
+    await waitFor(() => {
+      for (const key of ['product_stock', 'ageing']) expect(auditParams()).not.toHaveProperty(key);
+      expect(auditParams().nivel).toBe('marca');
+    });
+    await screen.findByRole('button', { name: 'Preset: Predeterminado' });
+  });
+
+  const remembered = () => {
+    presets = [{ id: 5, nombre: 'Parado', alcance: 'propio', payload: { columns: null, params: { nivel: 'producto', orden: 'unidades_total', dir: 'desc', stock: 'anywhere' } } }];
+    const answerAll = api.get.getMockImplementation();
+    api.get.mockImplementation((url, config) =>
+      url === '/ml-publications/layouts/auditoria' ? Promise.resolve({ data: { columns: null, preset_activo_id: 5 } }) : answerAll(url, config),
+    );
+  };
+
+  it('the remembered preset is in the first request already', async () => {
+    remembered();
+    await renderAudit();
+    expect(calls(AUDIT_URL)[0][1].params).toMatchObject({ nivel: 'producto', orden: 'unidades_total', product_stock: 'anywhere' });
+  });
+
+  it('a link with filters wins over the remembered preset', async () => {
+    remembered();
+    await renderAudit('/auditoria-stock?ageing=over_60');
+    await waitFor(() => expect(auditParams().ageing).toBe('over_60'));
+    for (const [, config] of calls(AUDIT_URL)) expect(config.params).not.toHaveProperty('product_stock');
   });
 
   it('Filas finas is kept under the key of Métricas', async () => {
@@ -375,6 +402,23 @@ describe('the table tools of Métricas', () => {
     await userEvent.click(await screen.findByRole('button', { name: /buscar en la tabla/i }));
     await userEvent.type(screen.getByRole('searchbox', { name: 'Buscar en toda la tabla' }), 'demo{Enter}');
     await waitFor(() => expect(auditParams()).toMatchObject({ find: 'demo', nivel: 'producto' }));
+  });
+
+  it('Buscar en la tabla goes to the page of the match and marks its row', async () => {
+    const answerAll = api.get.getMockImplementation();
+    api.get.mockImplementation((url, config) =>
+      url === AUDIT_URL && config.params.find
+        ? Promise.resolve({ data: { find: { total: 1, matches: [{ index: 120, key: '9001' }] } } })
+        : answerAll(url, config),
+    );
+    answer = { ...answer, total: 300 };
+    await renderAudit();
+    await userEvent.click(screen.getByRole('button', { name: 'Producto' }));
+    await userEvent.click(await screen.findByRole('button', { name: /buscar en la tabla/i }));
+    await userEvent.type(screen.getByRole('searchbox', { name: 'Buscar en toda la tabla' }), 'demo{Enter}');
+    // Row 121 of the list, 50 a page: the third one.
+    await waitFor(() => expect(calls(AUDIT_URL).filter(([, config]) => !config.params.find).at(-1)[1].params.offset).toBe(100));
+    await waitFor(() => expect(document.querySelector('tr[data-find-match]')).toHaveTextContent('Notebook Demo 14'));
   });
 });
 
