@@ -999,6 +999,21 @@ def _orders_of(session: Session, op_id: int, cheques: Iterable[dict]) -> set[int
     return _orders_in(_leer_items_de_op(session, op_id), cheques, applied)
 
 
+def _orders_paid_by(session: Session, op_id: int) -> set[int]:
+    """The purchase orders that this payment order, or one of its cheques, already put money on."""
+    from app.models.cheque import OrdenPagoCheque  # noqa: PLC0415
+
+    cheques = select(OrdenPagoCheque.cheque_id).where(OrdenPagoCheque.orden_pago_id == op_id)
+    paid = select(Imputacion.destino_id).where(
+        Imputacion.destino_tipo == "pedido_compra",
+        or_(
+            and_(Imputacion.origen_tipo == "orden_pago", Imputacion.origen_id == op_id),
+            and_(Imputacion.origen_tipo == "cheque", Imputacion.origen_id.in_(cheques)),
+        ),
+    )
+    return {int(i) for i in session.execute(paid).scalars().all()}
+
+
 def _imputar_cheque_en_op(
     session: Session,
     *,
@@ -2978,17 +2993,8 @@ def anular(
         )
 
     # El turno de los pedidos que pagó, antes que la fila de la OP (ver `take_payment_turn`).
-    from app.models.cheque import OrdenPagoCheque  # noqa: PLC0415
-
-    sus_cheques = select(OrdenPagoCheque.cheque_id).where(OrdenPagoCheque.orden_pago_id == orden_pago_id)
-    pagados = select(Imputacion.destino_id).where(
-        Imputacion.destino_tipo == "pedido_compra",
-        or_(
-            and_(Imputacion.origen_tipo == "orden_pago", Imputacion.origen_id == orden_pago_id),
-            and_(Imputacion.origen_tipo == "cheque", Imputacion.origen_id.in_(sus_cheques)),
-        ),
-    )
-    pedidos_service.take_payment_turn(session, session.execute(pagados).scalars().all())
+    pedidos_en_turno = _orders_paid_by(session, orden_pago_id)
+    pedidos_service.take_payment_turn(session, pedidos_en_turno)
 
     stmt = select(OrdenPago).where(OrdenPago.id == orden_pago_id).with_for_update()
     op = session.execute(stmt).scalar_one_or_none()
@@ -3001,6 +3007,12 @@ def anular(
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"OP {op.numero} en estado '{op.estado}' — solo se pueden anular OPs 'pagadas'.",
+        )
+
+    if not _orders_paid_by(session, op.id) <= pedidos_en_turno:  # se pagó o se reimputó mientras esperaba
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"La OP {op.numero} cambió mientras la anulabas. Reintentá.",
         )
 
     # Bloqueo temprano: cheques ya cobrados por el banco → la OP se pagó de verdad.

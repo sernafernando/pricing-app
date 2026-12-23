@@ -173,12 +173,11 @@ def test_a_payment_undone_while_its_order_is_corrected_is_reversed_once(
 
     refused = _at_once(db, pg, pedido_id, *((_correct, undoing) if first_corrects else (undoing, _correct)))
 
-    # The allocation the correction already moved is not undone again: it is on the new order now.
-    moved = undo == "allocation" and first_corrects
-    assert _statuses(refused) == ([409] if moved else [])
+    # What the correction already moved is not undone again: it is on the new order now, and is undone from there.
+    assert _statuses(refused) == ([409] if first_corrects else [])
     clone = _clone(db, pedido_id)
     assert _on(db, pedido_id) == [False, True]
-    assert clone.estado == ("pagado" if moved else "aprobado")
+    assert clone.estado == ("pagado" if first_corrects else "aprobado")
     assert db.get(PedidoCompra, pedido_id).estado == "cancelado"
 
 
@@ -304,6 +303,35 @@ def test_a_credit_note_is_not_put_on_an_order_cancelled_meanwhile(db: Session, p
     assert _statuses(_at_once(db, pg, pedido_id, _cancel, pay_with_note)) == [422]
 
     assert (_on(db, pedido_id), db.query(OrdenPago).count()) == ([], 0)
+
+
+def test_a_payment_order_paid_while_it_is_voided_starts_over(db: Session, pg: Engine) -> None:  # noqa: F811
+    """Voiding did not know that order when it asked for the turns."""
+    pedido_id = _order(db, "aprobado")
+    op_id = _payment_order(db, pedido_id)
+
+    refused = _at_once(db, pg, pedido_id, _pay(op_id), _void(op_id))
+
+    assert (_statuses(refused), "Reintentá" in refused[0].detail) == ([409], True)
+    assert (db.get(OrdenPago, op_id).estado, _on(db, pedido_id)) == ("pagado", [False])
+
+
+def test_an_order_approved_while_money_is_shared_out_waits_for_the_next_time(
+    db: Session,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    pedido_id = _order(db, "pendiente_aprobacion")
+    op_id = _payment_order(db, None)
+
+    def approved_meanwhile(s: Session, _: object) -> None:
+        s.get(PedidoCompra, pedido_id).estado = "aprobado"
+        s.flush()
+
+    monkeypatch.setattr(pedidos_service, "take_payment_turn", approved_meanwhile)
+    imputaciones_service.distribuir_fifo(db, orden_pago_id=op_id, user_id=1)
+    db.commit()
+
+    assert _on(db, pedido_id) == []
 
 
 def test_a_payment_order_edited_while_it_is_paid_is_read_again(

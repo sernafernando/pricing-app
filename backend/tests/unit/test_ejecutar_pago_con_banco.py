@@ -431,6 +431,7 @@ class TestAnularOpPagadaConBanco:
             # Sequential execute calls:
             # 1) orders it paid → empty
             # 2) SELECT FOR UPDATE → op
+            #    orders it paid, again → empty
             # 3) _verificar_cheques_bloqueantes_para_anulacion → empty (no cheques cobrados)
             # 4) imputaciones query → empty
             # 5) OrdenPagoCheque query (Slice 2 des-endoso terceros) → empty
@@ -438,6 +439,7 @@ class TestAnularOpPagadaConBanco:
             session.execute.side_effect = [
                 _mock_execute_scalars([]),  # the orders it paid: their turn comes before the payment order
                 _mock_execute_scalar(op),
+                _mock_execute_scalars([]),  # and again, once it has the payment order
                 _mock_execute_scalars([]),  # verificar bloqueantes
                 _mock_execute_scalars([]),
                 _mock_execute_scalars([]),  # no third-party cheques to des-endorse
@@ -497,6 +499,7 @@ class TestAnularOpPagadaConBanco:
             session.execute.side_effect = [
                 _mock_execute_scalars([]),  # the orders it paid: their turn comes before the payment order
                 _mock_execute_scalar(op),
+                _mock_execute_scalars([]),  # and again, once it has the payment order
                 _mock_execute_scalars([]),  # verificar bloqueantes
                 _mock_execute_scalars([]),
                 _mock_execute_scalars([]),  # no third-party cheques to des-endorse (Slice 2)

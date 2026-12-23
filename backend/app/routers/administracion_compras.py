@@ -5980,7 +5980,13 @@ def aplicar_nc_local(
     # Validaciones específicas por tipo de destino (pre-chequeos de integridad
     # de negocio que el service de imputaciones no hace por ser polimórfico).
     if body.destino_tipo == "pedido_compra":
-        pedidos_service.take_payment_turn(db, [body.destino_id])
+        try:
+            pedidos_service.take_payment_turn(db, [body.destino_id])
+        except Exception as exc:
+            db.rollback()
+            if es_deadlock(exc):
+                raise HTTPException(status_code=409, detail=PAGO_OCUPADO) from exc
+            raise
         pedido = db.get(PedidoCompra, body.destino_id)
         if pedido is None:
             raise HTTPException(

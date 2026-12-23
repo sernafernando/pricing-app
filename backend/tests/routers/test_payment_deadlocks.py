@@ -36,6 +36,12 @@ class Deadlock(Exception):
             {"motivo": "no iba", "destino_tipo": "saldo"},
             "app.services.imputaciones_service.reimputar",
         ),
+        ("/ordenes-pago/1/distribuir-automatico", {}, "app.services.imputaciones_service.distribuir_fifo"),
+        (
+            "/ncs-locales/1/aplicar",
+            {"destino_tipo": "pedido_compra", "destino_id": 1, "monto_imputado": "10"},
+            "app.services.pedidos_service.take_payment_turn",
+        ),
         ("/ncs-locales/1/cancelar", {"motivo": "no iba"}, "app.services.ncs_locales_service.transicionar"),
     ],
 )
@@ -59,6 +65,7 @@ def test_a_deadlock_asks_to_retry(
     monkeypatch.setattr(step, aborted)
     note = SimpleNamespace(id=1, estado="aprobado")
     monkeypatch.setattr("app.routers.administracion_compras._obtener_nc_o_404", lambda *_: note)
+    monkeypatch.setattr("app.routers.administracion_compras._obtener_op_o_404", lambda *_: None)
 
     r = client.post(f"{ROOT}{path}", json=body, headers=gestor)
 

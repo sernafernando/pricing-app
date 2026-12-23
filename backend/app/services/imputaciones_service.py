@@ -651,8 +651,10 @@ def distribuir_fifo(
     )
     from app.services import pedidos_service  # noqa: PLC0415
 
-    pedidos_service.take_payment_turn(session, [p.id for p in session.execute(stmt_pedidos).scalars()])
-    pedidos_pendientes = list(session.execute(stmt_pedidos).scalars().all())
+    en_turno = {p.id for p in session.execute(stmt_pedidos).scalars()}
+    pedidos_service.take_payment_turn(session, en_turno)
+    # Otra vez, por si alguno cambió; uno aprobado mientras esperaba no tiene el turno tomado y queda para la próxima.
+    pedidos_pendientes = [p for p in session.execute(stmt_pedidos).scalars() if p.id in en_turno]
 
     for pedido in pedidos_pendientes:
         if remanente <= Decimal("0"):
