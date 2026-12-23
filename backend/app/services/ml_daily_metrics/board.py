@@ -85,13 +85,14 @@ import json
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 from decimal import ROUND_HALF_UP, Decimal
-from typing import Any, Dict, List, Optional, Sequence, Set, Tuple, Union
+from typing import Any, Dict, FrozenSet, List, Optional, Sequence, Set, Tuple, Union
 
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy import (
     ARRAY,
     BigInteger,
     Date,
+    Integer,
     Numeric,
     String,
     and_,
@@ -103,6 +104,7 @@ from sqlalchemy import (
     func,
     literal,
     literal_column,
+    not_,
     null,
     or_,
     select,
@@ -355,6 +357,23 @@ def today_business() -> date:
 
 
 @dataclass(frozen=True)
+class AuditScope:
+    """The Auditoría de stock's own filters on the board (auditoria-kpis-metricas): what "Promo aplicada" and "Ocultar
+    sin stock" leave, resolved by the router. It narrows the UNIVERSE of pairs, once, where the PM scope does, so the
+    KPIs, their series and every chip count read the same pairs. `None` = that filter is off; an empty set keeps
+    nothing, except in `sin_promo`, which leaves out: an empty one keeps everything."""
+
+    # "Ocultar sin stock": the products whose audit row has stock (`stock_audit.stocked_products`), on every pair.
+    products: Optional[FrozenSet[int]] = None
+    # The publication filters on the fuera pairs, which have no publication of their own: the products the audit
+    # lists for them (`stock_audit.filtered_products`).
+    fuera_products: Optional[FrozenSet[int]] = None
+    # "Promo aplicada" on the ML pairs: the MLAs with a started promotion, kept (con) or left out (sin).
+    con_promo: Optional[FrozenSet[str]] = None
+    sin_promo: Optional[FrozenSet[str]] = None
+
+
+@dataclass(frozen=True)
 class BoardFilter:
     date_from: date
     date_to: date
@@ -433,6 +452,9 @@ class BoardFilter:
     # metricas-vendedor-scope S2: the stored seller names the user may see on the fuera lines (None: every seller),
     # forced by the router (`visibilidad.alcance_vendedor`), never a request parameter.
     alcance_vendedores: Optional[Tuple[str, ...]] = None
+    # The Auditoría de stock's own filters (`AuditScope`), resolved by the router. None (the default) emits the very
+    # same SQL as before the field existed.
+    audit: Optional[AuditScope] = None
 
     def __post_init__(self) -> None:
         if isinstance(self.q, str):
@@ -474,6 +496,7 @@ FILTER_FIELDS = frozenset(
         "empresas",
         "vendedores",
         "alcance_vendedores",
+        "audit",
     }
 )
 NAVIGATION_FIELDS = frozenset(
@@ -1757,10 +1780,36 @@ class Board:
             # The brand scope is ML's (owner 09/12: "los vendedores no debería necesitar el permiso de marca para ver
             # métricas por fuera"): the fuera pairs are bounded by their seller scope (`fuera_scope`), never by brand.
             source = source.where(en_marcas if self.canal == "ml" else or_(pairs.c.mla == fuera.FUERA_MLA, en_marcas))
+        if self.f.audit is not None:
+            source = source.where(*self._audit_conditions(self.f.audit, pairs))
         for dimension in dimensions:
             for target, onclause in dimension.joins:
                 source = source.outerjoin(target, onclause)
         return source
+
+    def _audit_conditions(self, scope: AuditScope, pairs: Any) -> List[Any]:
+        """The pairs `scope` keeps: its products on every pair, the promotions on the ML ones, the publication filters'
+        products on the fuera ones."""
+        es_fuera = pairs.c.mla == fuera.FUERA_MLA
+        conditions = []
+        if scope.products is not None:
+            conditions.append(self._within(pairs.c.product, scope.products, Integer))
+        if scope.con_promo is not None:
+            conditions.append(or_(es_fuera, self._within(pairs.c.mla, scope.con_promo, String)))
+        if scope.sin_promo:
+            conditions.append(or_(es_fuera, not_(self._within(pairs.c.mla, scope.sin_promo, String))))
+        if scope.fuera_products is not None:
+            conditions.append(or_(~es_fuera, self._within(pairs.c.product, scope.fuera_products, Integer)))
+        return conditions
+
+    def _within(self, column: Any, values: FrozenSet[Any], type_: Any) -> Any:
+        """`column` is one of `values`, which can be thousands: one array parameter read as a hashed subquery on
+        Postgres (a negated `ANY(array)` is only hashed from version 15 on), a plain IN on SQLite."""
+        if not values:
+            return false()
+        if self.sqlite:
+            return column.in_(sorted(values))
+        return column.in_(select(func.unnest(literal(sorted(values), ARRAY(type_)))))
 
     def _with_fuera_last(self, ml_last: Any) -> Any:
         """The last sale of every pair the canal reads: ML's (`ml_last`, unchanged for "ml"), the fuera pairs'

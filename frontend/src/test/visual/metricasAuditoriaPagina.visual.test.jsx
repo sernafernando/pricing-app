@@ -1,8 +1,9 @@
 /**
  * The whole Auditoría de stock page -- Métricas ML with `vistaFija="auditoria"` -- in real Chromium: the header with
- * its pickers, the top bar (search and Período), the Filtros panel, the six KPI cards and the audit table, over
- * invented answers, at 1440 in both themes. Checks nothing is cut or overlapping and, with
- * `VITE_AUDITORIA_PAGINA_SHOTS_DIR`, takes the review screenshots.
+ * its pickers, the top bar (search and Período), the Filtros panel, the Métricas KPIs, the six stock cards and the
+ * audit table, over invented answers, at 1440 and on a phone in both themes, next to Métricas itself with the same
+ * Período: both strips say the same. Checks nothing is cut or overlapping and, with `VITE_AUDITORIA_PAGINA_SHOTS_DIR`,
+ * takes the review screenshots of both screens.
  *
  *   VITE_AUDITORIA_PAGINA_SHOTS_DIR=<dir> run_tests.sh frontend src/test/visual/metricasAuditoriaPagina.visual.test.jsx
  */
@@ -13,6 +14,9 @@ import { setTheme } from './visualHelpers';
 import MetricasML from '../../pages/MetricasML';
 import api from '../../services/api';
 import { seedTiendasOficiales } from '../tiendasOficialesFixtures';
+import { BOARD_RESPONSE } from './metricasMlFixtures';
+import { withTp } from '../../components/metricasMl/tpFixtures';
+import { ADS_KPIS } from '../../components/metricasMl/adsFixtures';
 import { AUDIT_CARTRIDGE_ITEMS, AUDIT_NOTEBOOK_ITEMS, AUDIT_PACK_ITEMS, stockAuditLevelResponse } from './stockAuditFixtures';
 
 vi.mock('react-router-dom', async () => ({
@@ -59,6 +63,8 @@ vi.mock('../../contexts/PermisosContext', () => ({
 
 const SHOTS_DIR = import.meta.env.VITE_AUDITORIA_PAGINA_SHOTS_DIR;
 const WIDTH = 1440;
+const PHONE = 390;
+const STRIP = 'section[aria-label="Indicadores del período"]';
 const BRANCHES = { 9001: AUDIT_NOTEBOOK_ITEMS, 9101: AUDIT_CARTRIDGE_ITEMS, 9102: AUDIT_PACK_ITEMS };
 
 const frame = () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
@@ -69,18 +75,34 @@ const shoot = async (name) => {
   if (SHOTS_DIR) await page.screenshot({ path: `${SHOTS_DIR}/${name}.png` });
 };
 
-const renderPage = async (theme) => {
-  await page.viewport(WIDTH, 1300);
+const mount = async (theme, vistaFija, width = WIDTH, height = 1500) => {
+  await page.viewport(width, height);
   setTheme(theme);
   document.body.style.background = 'var(--cf-bg-app)';
   window.scrollTo(0, 0);
-  const screen = await render(
-    <div data-shell style={{ paddingTop: 'var(--cf-topbar-height)', paddingLeft: 'var(--cf-sidebar-width-collapsed)' }}>
-      <MetricasML vistaFija="auditoria" />
+  const paddingLeft = width > PHONE ? 'var(--cf-sidebar-width-collapsed)' : 0;
+  return render(
+    <div data-shell style={{ paddingTop: 'var(--cf-topbar-height)', paddingLeft }}>
+      <MetricasML vistaFija={vistaFija} />
     </div>,
   );
+};
+
+const renderPage = async (theme, width, height) => {
+  const screen = await mount(theme, 'auditoria', width, height);
   await expect.element(screen.getByText('DEMO', { exact: true }).first()).toBeVisible();
+  await expect.poll(() => document.querySelector(`${STRIP} [data-kpi-value]`)).not.toBeNull();
   return screen;
+};
+
+const cardTexts = () => [...document.querySelector(STRIP).children].map((card) => card.textContent);
+
+// None of the strip's cards is cut by the window or cuts its own figures.
+const expectStripFits = (width) => {
+  for (const card of document.querySelector(STRIP).children) {
+    expect(card.getBoundingClientRect().right).toBeLessThanOrEqual(width);
+    expect(card.scrollWidth).toBeLessThanOrEqual(card.clientWidth + 1);
+  }
 };
 
 beforeEach(() => {
@@ -94,6 +116,10 @@ beforeEach(() => {
     }
     if (url === '/ml-publications/view/items') {
       return Promise.resolve({ data: BRANCHES[params?.item_ids] ?? { items: [], total: 0, limit: 100, offset: 0 } });
+    }
+    if (url === '/ml-metricas/board') {
+      const board = params?.costos_tp ? withTp() : BOARD_RESPONSE;
+      return Promise.resolve({ data: params?.publicidad ? { ...board, kpis: { ...board.kpis, ads: ADS_KPIS } } : board });
     }
     if (url.startsWith('/ml-publications/layouts/')) return Promise.resolve({ data: { columns: null, preset_activo_id: null } });
     if (url === '/ml-publications/presets') return Promise.resolve({ data: [] });
@@ -122,8 +148,43 @@ describe('Auditoría de stock, the whole page', () => {
       await expect.element(screen.getByRole('region', { name: 'Período y búsqueda' })).toBeVisible();
       await expect.element(screen.getByRole('region', { name: 'Filtros' })).toBeVisible();
       expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(WIDTH);
-      await shoot(`auditoria-pagina-${theme}`);
+      expectStripFits(WIDTH);
+      await shoot(`auditoria-escritorio-${theme}`);
+      const audit = cardTexts();
       screen.unmount();
+
+      const metricas = await mount(theme, null);
+      await expect.poll(() => document.querySelector(`${STRIP} [data-kpi-value]`)).not.toBeNull();
+      expect(cardTexts()).toEqual(audit);
+      await shoot(`metricas-escritorio-${theme}`);
+      metricas.unmount();
+    });
+
+    it(`${WIDTH} ${theme}: with Costos TP and Publicidad on, every card still fits`, async () => {
+      const screen = await renderPage(theme);
+      await userEvent.click(screen.getByRole('switch', { name: 'Costos TP' }));
+      await userEvent.click(screen.getByRole('button', { name: 'Restar Ads de publicaciones' }));
+      await expect.poll(() => cardTexts().join(' ')).toContain('Ajustado');
+      expect(cardTexts().join(' ')).toContain('Total TP');
+      expectStripFits(WIDTH);
+      expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(WIDTH);
+      await shoot(`auditoria-escritorio-tp-publicidad-${theme}`);
+      screen.unmount();
+    });
+
+    it(`${PHONE} ${theme}: the KPIs fit the phone`, async () => {
+      const screen = await renderPage(theme, PHONE, 2600);
+      expectStripFits(PHONE);
+      // The controls of the KPIs scroll inside their own row.
+      const band = screen.getByRole('group', { name: 'Comparar con' }).element().closest('div[class*="auditControls"]');
+      for (const control of band.children) expect(control.getBoundingClientRect().right).toBeLessThanOrEqual(PHONE);
+      await shoot(`auditoria-celular-${theme}`);
+      screen.unmount();
+
+      const metricas = await mount(theme, null, PHONE, 2600);
+      await expect.poll(() => document.body.textContent).toContain('Facturado');
+      await shoot(`metricas-celular-${theme}`);
+      metricas.unmount();
     });
   }
 });

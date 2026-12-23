@@ -118,6 +118,9 @@ METRICAS_COMMON: tuple[tuple[str, str], ...] = (
     ("Publicidad", "publicidad"),
     ("Restar publicidad", "restar_publicidad"),
     ("Costos TP", "costos_tp"),
+    ("Promo aplicada (con / sin; Auditoría de stock)", "promo_aplicada"),
+    ("Ocultar sin stock (Auditoría de stock)", "ocultar_sin_stock"),
+    ("Por fuera según la publicación (Auditoría de stock)", "fuera_by_publication"),
     ("Orden (columna)", "sort"),
     ("Orden (dirección)", "sort_dir"),
 )

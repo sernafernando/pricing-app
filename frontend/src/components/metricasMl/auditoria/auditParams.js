@@ -5,7 +5,7 @@
  * own products whatever is asked (S3).
  */
 
-import { figurasOcultas, margenPermitido } from '../../../utils/metricasMlCanal';
+import { DEFAULT_COSTO, figurasOcultas, margenPermitido } from '../../../utils/metricasMlCanal';
 
 // The level the table starts at (auditoria-stock-niveles S1): brands, categories or products, brands first.
 export const AUDIT_LEVELS = ['marca', 'categoria', 'producto'];
@@ -106,6 +106,52 @@ export function auditFilterParams({
   if (ocultarSinStock) params.ocultar_sin_stock = true;
   if (dateFrom) params.date_from = dateFrom;
   if (dateTo) params.date_to = dateTo;
+  return params;
+}
+
+/** What the Métricas KPIs of the audit read whatever a link says: Métricas' own defaults for the controls this view
+ * does not draw, so a filter that is not on screen never changes a number (`buildMetricasMLParams`' names). */
+export const AUDIT_BOARD_DEFAULTS = {
+  groupBy: 'product',
+  alerts: [],
+  stock: [],
+  stockExclude: [],
+  ageing: [],
+  ageingExclude: [],
+  soloConVentas: true,
+  costo: DEFAULT_COSTO,
+  empresas: [],
+  vendedores: [],
+};
+
+/**
+ * What the audit adds to Métricas' own board params (`buildMetricasMLParams`) so its KPIs follow every filter on
+ * screen: "Promo aplicada" and "Ocultar sin stock" and, on Por fuera, the store, status and type of publication, which
+ * that channel's board has no use for: there they keep the sales of the products with such a publication.
+ */
+export function auditBoardParams({
+  canal = 'ml',
+  storeFilter = '',
+  pubStatus = [],
+  pubType = [],
+  pubStatusExclude = [],
+  pubTypeExclude = [],
+  promoAplicada = '',
+  ocultarSinStock = false,
+}) {
+  const params = {};
+  if (promoAplicada) params.promo_aplicada = promoAplicada;
+  if (ocultarSinStock) params.ocultar_sin_stock = true;
+  if (canal !== 'fuera') return params;
+  for (const [param, value] of [
+    ['stores', storeFilter || null],
+    ['pub_status', csv(pubStatus)],
+    ['pub_type', csv(pubType)],
+    ['pub_status_exclude', csv(pubStatusExclude)],
+    ['pub_type_exclude', csv(pubTypeExclude)],
+  ]) {
+    if (value) Object.assign(params, { [param]: value, fuera_by_publication: true });
+  }
   return params;
 }
 

@@ -1,8 +1,8 @@
 /**
  * The Auditoría de stock as a VIEW of Métricas ML (owner 21/12: "era usar métricas hacer una vista que cambie la tabla
  * a la de auditoría"): `<MetricasML vistaFija="auditoria" />`, mounted at /auditoria-stock. Same page -- Período,
- * search, filters, channel, Indicadores, panels, URL -- with the audit's KPI cards and table, the Período driving its
- * sales, and no board request. Ported from the old AuditoriaStock screen's tests: the permission, the URL state, the
+ * search, filters, channel, Indicadores, panels, URL -- with the audit's table and its stock cards, the Período driving
+ * its sales. The Métricas KPIs it also shows are MetricasML.auditoriaKpis.test.jsx's. Ported from the old AuditoriaStock screen's tests: the permission, the URL state, the
  * channel, the product filters and its facet. What the audit asks the server is useMetricasAuditoria's own tests.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
@@ -310,10 +310,9 @@ describe('the filters (S9)', () => {
 
   it('draws none of the board-only filters nor tools', async () => {
     await renderAudit();
-    for (const name of ['Agrupar por', 'Comparar con', 'Filtrar por stock', 'Filtrar por ageing', 'Alertas', 'Publicidad']) {
+    for (const name of ['Agrupar por', 'Filtrar por stock', 'Filtrar por ageing', 'Alertas']) {
       expect(screen.queryByRole('group', { name })).toBeNull();
     }
-    expect(screen.queryByText('Costos TP')).toBeNull();
     expect(screen.queryByText('Solo con ventas en el período')).toBeNull();
     expect(screen.queryByText('Con IVA')).toBeNull();
     expect(screen.queryByText(/Empresa:|Vendedor:/)).toBeNull();
@@ -328,8 +327,8 @@ describe('the panels picker (S5)', () => {
     await renderAudit();
     await userEvent.click(screen.getByRole('button', { name: 'Paneles' }));
     const group = within(screen.getByRole('group', { name: 'Elegir y ordenar paneles' }));
-    expect(group.getAllByRole('checkbox').map((box) => box.getAttribute('aria-label') ?? box.closest('label')?.textContent)).toHaveLength(3);
-    for (const name of ['Filtros', 'Resumen', 'Auditoría']) expect(group.getByRole('checkbox', { name })).toBeChecked();
+    expect(group.getAllByRole('checkbox').map((box) => box.getAttribute('aria-label') ?? box.closest('label')?.textContent)).toHaveLength(6);
+    for (const name of ['Filtros', 'Publicidad restada', 'Resumen', 'Publicidad', 'Auditoría', 'Publicidad sin atribuir']) expect(group.getByRole('checkbox', { name })).toBeChecked();
     expect(group.queryByRole('checkbox', { name: 'Ranking de marcas' })).toBeNull();
   });
 });
@@ -353,11 +352,11 @@ describe('the table and its tools (S3)', () => {
 });
 
 describe('the view is the audit and nothing else (S5)', () => {
-  it('asks no board, rotation, search, ranking nor board layout', async () => {
+  it('of the board it asks the KPIs alone: no rotation, search, ranking nor board layout', async () => {
     await renderAudit();
     await screen.findByRole('table', { name: 'Auditoría de stock' });
     const urls = api.get.mock.calls.map(([url]) => String(url));
-    expect(urls.filter((url) => url.startsWith('/ml-metricas'))).toEqual([]);
+    expect([...new Set(urls.filter((url) => url.startsWith('/ml-metricas')))]).toEqual(['/ml-metricas/board']);
     expect(urls.filter((url) => url.includes('/view/rotacion'))).toEqual([]);
     expect(urls).not.toContain('/ml-publications/layouts/metricas');
     expect(api.get.mock.calls.filter(([url, config]) => url === '/ml-publications/presets' && config?.params?.vista === 'metricas')).toEqual([]);

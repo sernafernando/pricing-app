@@ -103,6 +103,19 @@
   box-shadow: var(--cf-card-shadow);
 }
 
+/* The Auditoría's KPI controls on a narrow window: each one scrolls inside its own row, never the page. */
+.auditControls > * {
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+/* The Auditoría's Resumen: Métricas' KPI strip over the stock cards (each brings its own bottom margin). */
+.auditKpis {
+  display: flex;
+  flex-direction: column;
+}
+
 .filterBand {
   display: flex;
   align-items: center;

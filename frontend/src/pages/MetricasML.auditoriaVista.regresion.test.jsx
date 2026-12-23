@@ -1,6 +1,6 @@
 /**
  * Regression probes of the Auditoría view of Métricas ML (`vistaFija="auditoria"`), from the independent verifier:
- * not one board request anywhere, hiding KPIs changes neither the other cards nor any request, the Período reaches
+ * no board request but the KPIs' own, hiding KPIs changes neither the other cards nor any request, the Período reaches
  * the audit and its publication branches, the filters and the single column picker, "—" when the promotions are
  * unavailable, and the old links and the /auditoria-stock wrapper. The view's own tests are
  * MetricasML.auditoriaVista.test.jsx.
@@ -113,11 +113,12 @@ function AuditoriaStock() {
 }
 
 describe('the audit view of Métricas ML, verifier probes', () => {
-  it('asks no board, rotation, sales or ads endpoint, even with every channel open', async () => {
+  it('asks no rotation, sales or ads endpoint, and the board for its KPIs only, even with every channel open', async () => {
     login('ventas_ml.ver_dashboard', 'ventas_fuera.ver_metricas_pdf');
     await renderAudit('/auditoria-stock?canal=todo');
     await screen.findByRole('table', { name: 'Auditoría de stock' });
-    expect(allCalls().filter((url) => /ml-metricas|rotacion|ventas|dashboard|ads/i.test(url))).toEqual([]);
+    expect([...new Set(allCalls().filter((url) => /ml-metricas|rotacion|ventas|dashboard|ads/i.test(url)))]).toEqual(['/ml-metricas/board']);
+    for (const [, config] of calls('/ml-metricas/board')) expect(config.params).toMatchObject({ limit: 1, offset: 0 });
   });
 
   it('hiding KPIs leaves the other cards identical and asks nothing; with all hidden there is no strip', async () => {

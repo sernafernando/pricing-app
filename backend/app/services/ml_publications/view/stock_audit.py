@@ -712,20 +712,10 @@ def _assemble(
     (ERP + Full above 0) unless `sin_stock`, which keeps every row."""
     components = _bom(db)
     linked = {product for _, product in pairs} | set(stock_only)
-    combo_ids = [p for p in linked if p in components]
-    involved = set(combo_ids) | {item for combo in combo_ids for item, _ in components[combo]}
-    costs = {p.item_id: p.costo for p in _products(db, involved).values()}
-    kinds = classify_combos({c: components[c] for c in combo_ids}, _categories(db, involved), costs)
+    kinds = _combo_kinds(db, {p: components[p] for p in linked if p in components})
 
     def base_of(product: int) -> Optional[tuple[int, str]]:
-        kind = kinds.get(product)
-        if kind is None:
-            return product, PRODUCTO
-        if kind.kind == PC:
-            return product, PC
-        if kind.kind == KIT:
-            return None
-        return kind.base, kind.kind
+        return _base_of(kinds, product)
 
     bases = {b[0] for p in linked if (b := base_of(p)) is not None}
     catalog = _products(db, bases | linked)
@@ -788,6 +778,51 @@ def _assemble(
 
     listed = [r for r in rows.values() if sin_stock or _has_stock(r)]
     return Audit(listed, rate, _active(db, {m for r in listed for m in r.publications}), costos)
+
+
+def _combo_kinds(db: Session, combos: dict[int, list[tuple[int, Decimal]]]) -> dict[int, ComboKind]:
+    """`classify_combos` of these combos, with the categories and costs it reads."""
+    involved = set(combos) | {item for parts in combos.values() for item, _ in parts}
+    costs = {p.item_id: p.costo for p in _products(db, involved).values()}
+    return classify_combos(combos, _categories(db, involved), costs)
+
+
+def _base_of(kinds: Mapping[int, ComboKind], product: int) -> Optional[tuple[int, str]]:
+    """The base row a product is listed on and as what; None for a kit, which the audit does not show."""
+    kind = kinds.get(product)
+    if kind is None:
+        return product, PRODUCTO
+    if kind.kind == PC:
+        return product, PC
+    if kind.kind == KIT:
+        return None
+    return kind.base, kind.kind
+
+
+def _row_product(kinds: Mapping[int, ComboKind], product: int) -> int:
+    """The product of the row `product` is listed on; a kit, which has no row, stands for itself."""
+    located = _base_of(kinds, product)
+    return product if located is None else located[0]
+
+
+def stocked_products(db: Session, f: PublicationFilter) -> frozenset[int]:
+    """Every product "Ocultar sin stock" keeps under `f` (auditoria-kpis-metricas: the Métricas KPIs of the audit
+    follow the filter): the ones whose row has ERP + Full above 0 (`_has_stock`), with the variants and packs of those
+    rows, whose own stock is their base's. A kit has no row here: its own ERP or Full units decide."""
+    full = _full_units(db, _pairs(db, f))
+    kinds = _combo_kinds(db, _bom(db))
+    in_erp = {item for (item,) in db.execute(select(T.p.item_id).where(T.p.stock > 0))}
+    rows = {item for item in in_erp if _row_product(kinds, item) == item} | {_row_product(kinds, item) for item in full}
+    return frozenset(rows | {combo for combo in kinds if _row_product(kinds, combo) in rows})
+
+
+def filtered_products(db: Session, f: PublicationFilter) -> frozenset[int]:
+    """The products the audit lists for the publications `f` selects, as `_fuera_members` reads their sales: the linked
+    products and the base of each."""
+    linked = {product for _, product in _pairs(db, f)}
+    components = _bom(db)
+    kinds = _combo_kinds(db, {p: components[p] for p in linked if p in components})
+    return frozenset(linked | {_row_product(kinds, product) for product in linked})
 
 
 def _has_stock(r: Row) -> bool:
