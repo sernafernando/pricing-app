@@ -9,6 +9,9 @@ same for every user and a deploy that replaces the script does not break it, and
 ends, however it ends. A second copy waits for the first one and then runs, so no scheduled run is lost; after
 `WAIT_SECONDS` it gives up with `EXIT_LOCKED`.
 
+Scripts that insert the same rows pass the same `group` and exclude each other too: two of them at once both see the
+row missing, both insert it, and the last one to commit loses its whole run on a duplicate key.
+
 A step that catches its own error calls `record_failure`, and the run then ends with code 1 although the script went on.
 The same functions are also called by the API: outside `single_run` recording does nothing.
 """
@@ -55,10 +58,13 @@ def record_rows(step: str, failed: int, total: int) -> None:
 
 
 @contextmanager
-def single_run(script: str, *, wait_seconds: float = WAIT_SECONDS, poll_seconds: float = 0.5) -> Iterator[None]:
+def single_run(
+    script: str, *, group: str | None = None, wait_seconds: float = WAIT_SECONDS, poll_seconds: float = 0.5
+) -> Iterator[None]:
     path = Path(script).resolve()
+    lock_name = path if group is None else path.with_name(group)
     limit = time.monotonic() + wait_seconds
-    address = f"\0pricing-{hashlib.sha256(str(path).encode()).hexdigest()}"
+    address = f"\0pricing-{hashlib.sha256(str(lock_name).encode()).hexdigest()}"
     with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as lock:
         while True:
             try:
@@ -68,7 +74,11 @@ def single_run(script: str, *, wait_seconds: float = WAIT_SECONDS, poll_seconds:
                 if exc.errno != errno.EADDRINUSE:
                     raise
                 if time.monotonic() >= limit:
-                    print(f"{path.name}: otra corrida sigue en curso; esta no corrió", file=sys.stderr, flush=True)
+                    print(
+                        f"{path.name}: otra corrida{' de ' + group if group else ''} sigue en curso; esta no corrió",
+                        file=sys.stderr,
+                        flush=True,
+                    )
                     raise SystemExit(EXIT_LOCKED) from None
                 time.sleep(poll_seconds)
         failures: list[str] = []

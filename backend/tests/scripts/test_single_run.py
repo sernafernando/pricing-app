@@ -28,9 +28,12 @@ def start(tmp_path):
     path.chmod(0o444)  # a user that cannot write the script takes the lock too
     started = []
 
-    def run(wait: float, hold: float) -> subprocess.Popen:
+    def run(wait: float, hold: float, script: str = "job.py") -> subprocess.Popen:
         process = subprocess.Popen(
-            [sys.executable, str(path), str(wait), str(hold)], cwd=tmp_path, stderr=subprocess.PIPE, text=True
+            [sys.executable, str(tmp_path / script), str(wait), str(hold)],
+            cwd=tmp_path,
+            stderr=subprocess.PIPE,
+            text=True,
         )
         started.append(process)
         return process
@@ -39,6 +42,18 @@ def start(tmp_path):
     for process in started:
         process.kill()
         process.wait()
+
+
+def test_scripts_of_one_group_never_run_at_once(start, tmp_path) -> None:
+    """Two scripts that insert into the same table: the second one waits, as a second copy would."""
+    script = (tmp_path / "job.py").read_text()
+    for name in ("daily.py", "incremental.py"):
+        (tmp_path / name).write_text(script.replace("(__file__, ", '(__file__, group="metrics", '))
+    first = start(10, 0.5, "daily.py")
+    wait_for(tmp_path / "log", "in")
+    second = start(10, 0, "incremental.py")
+    assert (first.wait(10), second.wait(10)) == (0, 0)
+    assert (tmp_path / "log").read_text() == "in out in out "
 
 
 def wait_for(path: Path, text: str) -> None:

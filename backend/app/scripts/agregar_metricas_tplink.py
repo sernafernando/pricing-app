@@ -34,6 +34,7 @@ from app.services.tiendas_oficiales import TPLINK_CLAVE, require_store_ids_for_c
 from app.models.item_cost_list_history import ItemCostListHistory
 from app.models.producto import ProductoERP
 from app.scripts._tplink_metricas_core import (
+    METRICS_LOCK,
     TPLINK_COSLIS_ID,
     build_aggregation_sql,
     build_upsert_payload,
@@ -242,5 +243,5 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    with single_run(__file__):
+    with single_run(__file__, group=METRICS_LOCK):
         main()

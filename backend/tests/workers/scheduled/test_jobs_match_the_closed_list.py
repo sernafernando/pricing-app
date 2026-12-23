@@ -6,6 +6,7 @@ redirections removed). A job that is missing, or whose schedule, command or prio
 
 from __future__ import annotations
 
+import importlib
 import os
 import re
 import subprocess
@@ -70,9 +71,24 @@ def test_every_job_is_runnable_and_shares_its_lock_with_cron(job) -> None:
     text = " ".join(job.command)
     script = re.search(r"((?:app[./])?scripts[./]\w+)(?:\.py)?(?: |$)", text)[1].replace(".", "/")
     source = (BACKEND_DIR / f"{script}.py").read_text(encoding="utf-8")
-    assert "with single_run(__file__):" in source
+    assert re.search(r"^ +with single_run\(__file__(, group=METRICS_LOCK)?\):$", source, re.M)
     assert job.timeout_seconds > _single_run.WAIT_SECONDS, "it would be killed while it waits for the other copy"
     assert len(job.state_name) <= 64
+
+
+@pytest.mark.parametrize(
+    "scripts",
+    [
+        ("agregar_metricas_ml_incremental", "agregar_metricas_ml_diario", "agregar_metricas_ml_local"),
+        ("agregar_metricas_tplink_incremental", "agregar_metricas_tplink"),
+    ],
+)
+def test_scripts_that_insert_the_same_sales_share_a_lock(scripts) -> None:
+    """8 runs crashed on a duplicate key by 23/12: the daily one always starts in the same minute as the incremental."""
+    locks = {importlib.import_module(f"app.scripts.{script}").METRICS_LOCK for script in scripts}
+    sources = [(BACKEND_DIR / f"app/scripts/{script}.py").read_text(encoding="utf-8") for script in scripts]
+    assert len(locks) == 1
+    assert all("with single_run(__file__, group=METRICS_LOCK):" in source for source in sources)
 
 
 @pytest.mark.parametrize("job", SCHEDULED_JOBS, ids=lambda job: job.name)

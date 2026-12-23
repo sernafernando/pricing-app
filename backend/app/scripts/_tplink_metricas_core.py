@@ -60,6 +60,9 @@ from app.utils.ml_metrics_calculator import calcular_metricas_ml
 # within this module itself.
 TPLINK_COSLIS_ID: int = 8
 
+# Every script that inserts into `tplink_ventas_metricas` takes this lock: only one of them runs at a time.
+METRICS_LOCK = "tplink_ventas_metricas"
+
 # Standard Argentine VAT multiplier, used to strip IVA from the order-level
 # shipping cost (`seller_shipping_cost` comes from ML with IVA included).
 # Mirrors the same assumption already baked into calcular_metricas_ml's own

@@ -52,6 +52,9 @@ from app.services.ml_ventas_metricas_costo import (
 
 logger = logging.getLogger(__name__)
 
+# Every script that inserts into `ml_ventas_metricas` takes this lock: only one of them runs at a time.
+METRICS_LOCK = "ml_ventas_metricas"
+
 
 def calcular_metricas_locales(db: Session, from_date: date, to_date: date):
     """
@@ -1044,5 +1047,5 @@ def main():
 
 
 if __name__ == "__main__":
-    with single_run(__file__):
+    with single_run(__file__, group=METRICS_LOCK):
         main()

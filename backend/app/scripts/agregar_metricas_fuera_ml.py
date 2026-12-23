@@ -90,6 +90,9 @@ ITEMS_EXCLUIDOS = [16, 460]
 
 VENDEDORES_EXCLUIDOS_DEFAULT = [10, 11, 12]
 
+# The connection's limit is 60 s, made for a page: it cancelled the 30-day read twice.
+STATEMENT_TIMEOUT = "5min"
+
 
 def get_vendedores_excluidos_str(db: Session) -> str:
     """Obtiene vendedores excluidos de BD + default"""
@@ -445,9 +448,12 @@ class ResultadoAgregado:
 
 def agregar(db: Session, from_date, to_date) -> ResultadoAgregado:
     """Write the period's rows, then the post-write guard (`ventas_fuera_gbp.guardia`) over its documents."""
+    allow_long_statements = text(f"SET LOCAL statement_timeout = '{STATEMENT_TIMEOUT}'")  # until the next commit
+    db.execute(allow_long_statements)
     lineas = obtener_lineas_fuera_ml(db, from_date, to_date)
     print(f"  ✓ Obtenidas {len(lineas)} líneas")
     insertados, actualizados, errores = process_and_insert(db, filas_ventas_fuera_ml(db, lineas))
+    db.execute(allow_long_statements)
     descuadres = verificar_documentos(db, monto_por_documento(lineas))
     db.commit()
     return ResultadoAgregado(insertados, actualizados, errores, descuadres)

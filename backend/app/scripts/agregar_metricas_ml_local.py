@@ -37,6 +37,7 @@ from sqlalchemy import text, and_, func, case, desc
 
 from app.core.database import SessionLocal
 from app.scripts._single_run import error_text, record_failure, single_run
+from app.scripts.agregar_metricas_ml_incremental import METRICS_LOCK
 from app.models.ml_venta_metrica import MLVentaMetrica
 from app.models.notificacion import Notificacion
 from app.models.producto import ProductoERP, ProductoPricing
@@ -723,5 +724,5 @@ def main():
 
 
 if __name__ == "__main__":
-    with single_run(__file__):
+    with single_run(__file__, group=METRICS_LOCK):
         main()

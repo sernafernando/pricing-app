@@ -22,7 +22,7 @@ load_dotenv(dotenv_path=env_path)
 from datetime import datetime, date, timedelta
 from app.core.database import SessionLocal
 from app.scripts._single_run import error_text, single_run
-from app.scripts.agregar_metricas_ml_incremental import calcular_metricas_locales, process_and_insert
+from app.scripts.agregar_metricas_ml_incremental import METRICS_LOCK, calcular_metricas_locales, process_and_insert
 
 
 def main():
@@ -65,5 +65,5 @@ def main():
 
 
 if __name__ == "__main__":
-    with single_run(__file__):
+    with single_run(__file__, group=METRICS_LOCK):
         main()

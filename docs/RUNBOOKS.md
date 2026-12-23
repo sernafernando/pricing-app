@@ -1323,7 +1323,8 @@ The old cron lines, run by our own worker: same command, arguments, Argentina ti
 - A failed run is retried after 5 minutes, then each time twice as late, up to an hour, or at its next time if that comes
   first.
 - Two copies of the same script never run at once, whoever starts them (cron, the worker or a person): the second waits up
-  to 10 minutes for the first.
+  to 10 minutes for the first. So do different scripts that insert into the same table: the ML metrics (incremental, daily,
+  7 and 30 days) and the TP-Link ones.
 - After a restart, a run that was missed or cut runs once.
 - The command gets the time it was scheduled for in `SCHEDULED_FOR`. `reprogramar_envios` (23:45) uses its date: retried
   after midnight, it still moves the shipments to the day after that date, not one day further.
