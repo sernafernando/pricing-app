@@ -5,10 +5,16 @@ import ComposeAttachments from './ComposeAttachments';
 import ComposeEditor from './ComposeEditor';
 import EditorFirma from './EditorFirma';
 import RecipientsInput from './RecipientsInput';
+import TemplateFields from './TemplateFields';
+import TemplatePicker from './TemplatePicker';
 import { errorApi } from './errorApi';
 import { addressesOf, recipientsError, recipientsField } from './recipients';
+import { asFields, knownValues } from './templateFields';
+import useMailTemplate from './useMailTemplate';
+import { useAuthStore } from '../../store/authStore';
 import styles from './Mail.module.css';
 import estilosFirma from './Firma.module.css';
+import estilosPlantilla from './Templates.module.css';
 
 // Same logo and text: how a reopened draft finds which of the offered signatures it was saved with.
 const mismaFirma = (a, b) => Boolean(a && b) && (a.logo_url || null) === (b.logo_url || null) && a.contenido === b.contenido;
@@ -35,6 +41,27 @@ export default function Redactar({ buzones, inicial, onCerrar, onEnviado, puedeE
   // After sending: the customer's unanswered WhatsApp chats, offered to be marked (owner 14/12: never automatic).
   const [chats, setChats] = useState([]);
   const respuesta = inicial.en_respuesta_a ?? null;
+  // The template and its fields (owner 17/12: as the RRHH sanctions). Some fill in by themselves: from my user, the mailbox and the first Para address,
+  // whose name is known when it was picked from the suggestions.
+  const myName = useAuthStore((state) => state.user?.nombre);
+  const people = useRef({}); // address → the suggestion picked
+  const knownFor = (to, mailboxId) => ({
+    to: to.addresses[0],
+    person: people.current[to.addresses[0]],
+    from: buzones.find((b) => b.id === Number(mailboxId))?.direccion,
+    myName,
+  });
+  const [initialKnown] = useState(() =>
+    knownValues({ to: para.addresses[0], from: buzones.find((b) => b.id === Number(buzonId))?.direccion, myName }),
+  );
+  const template = useMailTemplate({
+    subject: asunto,
+    setSubject: setAsunto,
+    body: cuerpo,
+    isReply: Boolean(respuesta),
+    isDraft: Boolean(inicial.borrador_id),
+    initialKnown,
+  });
   // The signature (handoffs/mail-firmas-tarea.md): the mailbox's options, which one is chosen and its text, editable
   // here before sending. `firma` stays undefined until the options arrive: until then the mail goes as before.
   const [opciones, setOpciones] = useState(null);
@@ -134,7 +161,11 @@ export default function Redactar({ buzones, inicial, onCerrar, onEnviado, puedeE
     return api.post('/mail/enviar-con-adjuntos', formulario);
   };
 
-  const enviar = () =>
+  const enviar = () => {
+    if (template.pending.length > 0) {
+      setMensaje({ tipo: 'error', texto: `Completá o borrá estos campos: ${asFields(template.pending)}` });
+      return;
+    }
     conDestinatarios(async () => {
       let data;
       if (borradorId) {
@@ -157,6 +188,7 @@ export default function Redactar({ buzones, inicial, onCerrar, onEnviado, puedeE
       setChats((data.whatsapp_sin_responder || []).map((c) => ({ ...c, marcado: false })));
       onEnviado(data);
     });
+  };
 
   const marcarContactado = (chat) =>
     correr(async () => {
@@ -179,7 +211,10 @@ export default function Redactar({ buzones, inicial, onCerrar, onEnviado, puedeE
           className={styles.lineaSelect}
           value={buzonId}
           disabled={Boolean(borradorId || respuesta)}
-          onChange={(e) => setBuzonId(e.target.value)}
+          onChange={(e) => {
+            setBuzonId(e.target.value);
+            template.changeKnown(knownValues(knownFor(para, e.target.value)));
+          }}
         >
           {buzones.map((b) => (
             <option key={b.id} value={b.id}>
@@ -188,23 +223,48 @@ export default function Redactar({ buzones, inicial, onCerrar, onEnviado, puedeE
           ))}
         </select>
       </label>
-      <RecipientsInput label="Para" value={para} onChange={setPara} alreadyAdded={agregadas} />
+      <RecipientsInput
+        label="Para"
+        value={para}
+        onChange={(next) => {
+          setPara(next);
+          template.changeKnown(knownValues(knownFor(next, buzonId)));
+        }}
+        alreadyAdded={agregadas}
+        onPick={(s) => {
+          people.current[s.direccion] = s;
+        }}
+      />
       <RecipientsInput label="CC" value={cc} onChange={setCc} alreadyAdded={agregadas} />
       <RecipientsInput label="CCO" value={bcc} onChange={setBcc} alreadyAdded={agregadas} />
       <label className={styles.linea}>
         <span className={styles.lineaEtiqueta}>Asunto</span>
-        <input aria-label="Asunto" className={styles.lineaInput} value={asunto} onChange={(e) => setAsunto(e.target.value)} />
+        <input
+          aria-label="Asunto"
+          className={styles.lineaInput}
+          value={asunto}
+          onChange={(e) => {
+            setAsunto(e.target.value);
+            template.subjectWritten(e.target.value);
+          }}
+        />
       </label>
       {/* The message and its signature scroll together, so the footer's Enviar always stays in view. */}
       <div className={estilosFirma.desplazable}>
-        <div className={styles.cuerpoRedactar}>
-          <ComposeEditor
-            initialText={inicial.cuerpo || ''}
-            onChange={({ text, html }) => {
-              setCuerpo(text);
-              setBodyHtml(html);
-            }}
-          />
+        <TemplatePicker mail={template} />
+        <div className={`${estilosPlantilla.message} ${estilosFirma.crece}`}>
+          <TemplateFields mail={template} />
+          <div className={`${styles.cuerpoRedactar} ${estilosPlantilla.body}`}>
+            <ComposeEditor
+              initialText={inicial.cuerpo || ''}
+              replacement={template.replacement}
+              onChange={({ text, html, doc, byHand }) => {
+                setCuerpo(text);
+                setBodyHtml(html);
+                if (byHand) template.bodyWritten(doc);
+              }}
+            />
+          </div>
         </div>
         {opciones && firma !== undefined && (
           <div className={estilosFirma.redactar}>

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { EditorContent, useEditor, useEditorState } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
 import { Bold, Italic, Link2, List, ListOrdered } from 'lucide-react';
+import { hasFormatting, plainText, toDocument } from './composeDocument';
 import styles from './ComposeEditor.module.css';
 
 // Only absolute http/https links: the server keeps no other (app/services/mail/compose_body.py).
@@ -35,67 +36,21 @@ const EXTENSIONS = [
   }),
 ];
 
-// Plain text in, one paragraph per line, built as nodes: the text is never parsed as HTML.
-const toDocument = (text) => ({
-  type: 'doc',
-  content: (text || '').replace(/\r\n?/g, '\n').split('\n').map((line) => ({
-    type: 'paragraph',
-    ...(line ? { content: [{ type: 'text', text: line }] } : {}),
-  })),
-});
-
-// A paragraph's text; a linked text is followed by its address, so it can be read in the plain text.
-const paragraphText = (paragraph) => {
-  let output = '';
-  let link = null;
-  let linkedText = '';
-  const flushLink = () => {
-    if (link && linkedText !== link) output += ` (${link})`;
-    linkedText = '';
-  };
-  for (const node of paragraph.content || []) {
-    const href = node.marks?.find((m) => m.type === 'link')?.attrs?.href ?? null;
-    if (href !== link) flushLink();
-    link = href;
-    const text = node.type === 'hardBreak' ? '\n' : node.text || '';
-    output += text;
-    if (href) linkedText += text;
-  }
-  flushLink();
-  return output;
+const bodyOf = (editor, byHand) => {
+  const doc = editor.getJSON();
+  return { text: plainText(doc), html: hasFormatting(doc) ? editor.getHTML() : null, doc, byHand };
 };
-
-// One line per paragraph (as the textarea it replaces), "- " / "1. " per list item, nested items indented.
-const serializeLines = (nodes, indent = '') =>
-  nodes.flatMap((node) => {
-    if (node.type === 'paragraph') return [indent + paragraphText(node).replaceAll('\n', `\n${indent}`)];
-    if (node.type !== 'bulletList' && node.type !== 'orderedList') return [];
-    const start = node.attrs?.start ?? 1;
-    return (node.content || []).flatMap((item, i) => {
-      const marker = node.type === 'bulletList' ? '- ' : `${start + i}. `;
-      const innerIndent = indent + ' '.repeat(marker.length);
-      const [first = innerIndent, ...remaining] = serializeLines(item.content || [], innerIndent);
-      return [indent + marker + first.slice(innerIndent.length), ...remaining];
-    });
-  });
-
-const plainText = (doc) => serializeLines(doc.content || []).join('\n');
-
-const hasFormatting = (node) =>
-  node.type === 'bulletList' ||
-  node.type === 'orderedList' ||
-  (node.marks?.length ?? 0) > 0 ||
-  (node.content || []).some(hasFormatting);
 
 /**
  * The compose/reply message (TipTap): bold, italics, lists and links. The server sanitizes the HTML again on send.
  *
  * @param {object} props
  * @param {string} [props.initialText] The plain text it starts with (a draft's or a reply's); loaded as text only.
- * @param {(body: {text: string, html: ?string}) => void} props.onChange Called on every edit with the plain text
- *   and, only when there is formatting, the HTML.
+ * @param {{doc: object}} [props.replacement] Each new object replaces the whole message (undo brings it back).
+ * @param {(body: {text: string, html: ?string, doc: object, byHand: boolean}) => void} props.onChange Called on every
+ *   edit with the plain text, the document and, only when there is formatting, the HTML. `byHand`: not a replacement.
  */
-export default function ComposeEditor({ initialText = '', onChange }) {
+export default function ComposeEditor({ initialText = '', replacement = null, onChange }) {
   const notify = useRef(onChange);
   useEffect(() => {
     notify.current = onChange;
@@ -106,11 +61,13 @@ export default function ComposeEditor({ initialText = '', onChange }) {
     extensions: EXTENSIONS,
     content: toDocument(initialText),
     editorProps: { attributes: { 'aria-label': 'Mensaje', role: 'textbox', 'aria-multiline': 'true' } },
-    onUpdate: ({ editor: e }) => {
-      const json = e.getJSON();
-      notify.current({ text: plainText(json), html: hasFormatting(json) ? e.getHTML() : null });
-    },
+    onUpdate: ({ editor: e }) => notify.current(bodyOf(e, true)),
   });
+  useEffect(() => {
+    if (!editor || !replacement) return;
+    editor.commands.setContent(replacement.doc, { emitUpdate: false });
+    notify.current(bodyOf(editor, false));
+  }, [editor, replacement]);
   const active = useEditorState({
     editor,
     selector: (ctx) => ({

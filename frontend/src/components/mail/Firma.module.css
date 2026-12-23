@@ -214,7 +214,7 @@
   overflow-y: auto;
 }
 
-.desplazable > :first-child {
+.desplazable > .crece {
   flex: 1 0 auto;
 }
 
