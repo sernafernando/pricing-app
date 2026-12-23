@@ -139,7 +139,10 @@ function NodeTitleCell({ row, onToggle }) {
           {node.not_published && (
             <span title="Está en la lista de productos que no se publican en Mercado Libre. Su stock cuenta igual.">· No se publica</span>
           )}
-          {product && !node.not_published && !node.publicacion_activa && node.total.unidades > 0 && (
+          {node.banlisted && (
+            <span title="Está en la Banlist: no sale en Productos, Tienda ni las exportaciones. Su stock cuenta igual.">· En la Banlist</span>
+          )}
+          {product && !node.not_published && !node.banlisted && !node.publicacion_activa && node.total.unidades > 0 && (
             <span className={styles.warning}>
               <TriangleAlert size={11} aria-hidden="true" />
               Con stock sin publicación activa

@@ -1459,17 +1459,24 @@ def _product_search(term: SearchTerm) -> ColumnElement:
 
 def _without_mla(banlisted: bool = False) -> list[ColumnElement]:
     link = aliased(MlItemProductLink, name="l_any")
-    banned = aliased(ProductoBanlist, name="pb")
     where = [
         # Not for sale (inactive, or its GBP category moved to PRODUCCIÓN, #2738): not offered to publish.
         T.p.activo.isnot(False),
         T.p.oculto_por_categoria.isnot(True),
         ~exists(select(1).where(link.producto_item_id == T.p.item_id, link.match_status == LINK_LINKED)),
-        # Two probes, not one OR: each one rides its own unique index.
-        ~exists(select(1).where(banned.activo.is_(True), banned.item_id == T.p.item_id)),
-        ~exists(select(1).where(banned.activo.is_(True), banned.ean == T.p.codigo)),
     ]
-    return where if banlisted else [*where, ~sin_mla_banlisted()]
+    return where if banlisted else [*where, ~product_banlisted(), ~sin_mla_banlisted()]
+
+
+def product_banlisted() -> ColumnElement:
+    """The product is in the Banlist (`producto_banlist`, active, by item id or EAN): admins take it out of the sale
+    lists and exports by hand. It says nothing of its stock."""
+    banned = aliased(ProductoBanlist, name="pb")
+    # Two probes, not one OR inside: each one rides its own unique index.
+    return or_(
+        exists(select(1).where(banned.activo.is_(True), banned.item_id == T.p.item_id)),
+        exists(select(1).where(banned.activo.is_(True), banned.ean == T.p.codigo)),
+    )
 
 
 def sin_mla_banlisted() -> ColumnElement:
@@ -1479,8 +1486,8 @@ def sin_mla_banlisted() -> ColumnElement:
 
 
 def product_conditions(f: PublicationFilter, *, banlisted: bool = False) -> list[ColumnElement]:
-    """The WHERE of the "Sin MLA" products over `productos_erp` (`T.p`), with the ban-listed ones too when
-    `banlisted`; `FilterError` for a publication filter."""
+    """The WHERE of the "Sin MLA" products over `productos_erp` (`T.p`), with the ones of both ban lists too
+    when `banlisted`; `FilterError` for a publication filter."""
     refused = publication_filter_in(f)
     if refused is not None:
         raise FilterError(refused, "does not apply to the products without MLA (con_mla=false)")

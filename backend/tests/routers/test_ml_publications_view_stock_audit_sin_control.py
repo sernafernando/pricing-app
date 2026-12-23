@@ -47,6 +47,7 @@ FACETS = f"{URL}/facets"
 UNLIMITED, UNLIMITED_IN_FULL = 200, 201  # GBP does not control their stock; the second has 2 units in Full
 BANNED, BANNED_PC, BANNED_EMPTY, BANNED_KIT = 210, 211, 212, 213  # in the "Sin MLA" ban list
 BANNED_ON_SALE = 214  # in the list, and published all the same
+BANLIST, BANLIST_EAN, BANLIST_OFF, IN_BOTH = 220, 221, 222, 223  # in the Banlist: by id, by EAN, lifted, in the two
 
 
 def _fill(conn) -> None:
@@ -63,7 +64,16 @@ def _fill(conn) -> None:
     combo(conn, BANNED_KIT, (121, 1), (111, 1))
     product(conn, BANNED_ON_SALE, 10, "USD", 1, 60)
     publication(conn, "MLA214", BANNED_ON_SALE, "UP214")
-    for item in (BANNED, BANNED_PC, BANNED_EMPTY, BANNED_KIT, BANNED_ON_SALE):
+    for item in (BANLIST, BANLIST_EAN, BANLIST_OFF, IN_BOTH):
+        product(conn, item, 10, "USD", 2, 60)
+    conn.execute(
+        text(
+            "INSERT INTO producto_banlist (item_id, ean, activo) VALUES (:a, NULL, true), (NULL, :b, true), "
+            "(:c, NULL, false), (:d, NULL, true)"
+        ),
+        {"a": BANLIST, "b": f"C{BANLIST_EAN}", "c": BANLIST_OFF, "d": IN_BOTH},
+    )
+    for item in (BANNED, BANNED_PC, BANNED_EMPTY, BANNED_KIT, BANNED_ON_SALE, IN_BOTH):
         conn.execute(text("INSERT INTO items_sin_mla_banlist (item_id) VALUES (:i)"), {"i": item})
 
 
@@ -157,6 +167,14 @@ class TestNotPublished:
         assert found[BANNED_PC]["not_published"] is True and found[BANNED_PC]["tipo"] == "pc"
         assert found[BANNED_PC]["erp"]["unidades"] == 3
 
+    def test_a_product_of_the_banlist_has_its_row_its_value_and_its_mark(self, client, auditor) -> None:
+        found = rows(client, auditor)
+        for item in (BANLIST, BANLIST_EAN):
+            assert found[item]["erp"] == {"unidades": 2, "usd": 20.0, "ars": 20000.0}
+            assert (found[item]["banlisted"], found[item]["not_published"]) == (True, False)
+        assert (found[IN_BOTH]["banlisted"], found[IN_BOTH]["not_published"]) == (True, True)
+        assert found[BANLIST_OFF]["banlisted"] is False and found[BANNED]["banlisted"] is False
+
     def test_without_stock_or_as_a_kit_it_still_has_none(self, client, auditor) -> None:
         assert not {BANNED_EMPTY, BANNED_KIT} & rows(client, auditor).keys()
 
@@ -181,4 +199,5 @@ class TestNotPublished:
         from app.services.ml_publications.view.filters import T, product_select
 
         listed = {item for (item,) in session.execute(product_select(PublicationFilter(sin_mla=True), T.p.item_id))}
-        assert 140 in listed and not {BANNED, BANNED_PC, BANNED_EMPTY} & listed
+        assert 140 in listed and not {BANNED, BANNED_PC, BANNED_EMPTY, BANLIST, BANLIST_EAN, IN_BOTH} & listed
+        assert BANLIST_OFF in listed

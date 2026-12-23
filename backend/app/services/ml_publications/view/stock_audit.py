@@ -81,6 +81,7 @@ from app.services.ml_publications.view.filters import (
     erp_categories_select,
     joined,
     matching_products,
+    product_banlisted,
     product_select,
     sin_mla_banlisted,
     publication_filter_in,
@@ -581,6 +582,9 @@ class Row:
     # In the "Sin MLA" ban list and with no publication of its own: its stock counts, it is not to be published. Only
     # told when no publication filter is on; a ban-listed product that is published all the same reads False.
     not_published: bool = False
+    # In the Banlist (`producto_banlist`), told under the same two conditions: a Banlist product that is published, or
+    # any row under a publication filter, reads False.
+    banlisted: bool = False
     group: Optional["GroupKeys"] = None  # its base product's brand and category (`add_groups`)
     # False: the base product itself does not pass the filter's products (`PublicationFilter.products`), only some
     # variant does, so its own fuera sales are not the row's.
@@ -724,13 +728,15 @@ def build(db: Session, f: PublicationFilter, rate: Rate, *, valued: bool = True)
     passing = None if f.products is None else frozenset(f.products)
     if passing is not None:  # a publication of several products brings only the ones that pass
         pairs = [(mla, product) for mla, product in pairs if product in passing]
-    stock_only: dict[int, bool] = {}  # product -> in the "Sin MLA" ban list, which is about publishing, not about stock
+    # product -> (in the "Sin MLA" ban list, in the Banlist): both are about selling it, not about the stock there is
+    stock_only: dict[int, tuple[bool, bool]] = {}
     if publication_filter_in(f) is None:
-        query = product_select(replace(f, sin_mla=True), T.p.item_id, sin_mla_banlisted(), banlisted=True)
-        stock_only = {item: banlisted for item, banlisted in db.execute(query.where(T.p.stock > 0))}
+        columns = (T.p.item_id, sin_mla_banlisted(), product_banlisted())
+        query = product_select(replace(f, sin_mla=True), *columns, banlisted=True).where(T.p.stock > 0)
+        stock_only = {item: (sin_mla, banlist) for item, sin_mla, banlist in db.execute(query)}
     audit = _assemble(db, pairs, list(stock_only), rate, valued=valued, sin_stock=True)
     for r in audit.rows:
-        r.not_published = stock_only.get(r.product.item_id, False)
+        r.not_published, r.banlisted = stock_only.get(r.product.item_id, (False, False))
     if passing is not None:
         for r in audit.rows:
             r.own_sales = r.product.item_id in passing
@@ -1723,6 +1729,7 @@ def row_out(
         "erp_sin_dato": p.stock is None,
         "unlimited_stock": p.unlimited_stock,
         "not_published": r.not_published,
+        "banlisted": r.banlisted,
         "sin_costo": r.sin_costo,
         "publications_count": len(r.own_publications),
         "publicacion_activa": bool(r.publications & active),

@@ -86,8 +86,12 @@ describe('Markup actual c/ SO on Auditoría de stock', () => {
     const { unmount } = renderAudit(flattenAudit([node], new Set(), {}));
     screen.getByText('Con stock sin publicación activa');
     unmount();
-    renderAudit(flattenAudit([{ ...node, not_published: true }], new Set(), {}));
+    const marked = renderAudit(flattenAudit([{ ...node, not_published: true }], new Set(), {}));
     screen.getByText('· No se publica');
+    expect(screen.queryByText('Con stock sin publicación activa')).toBeNull();
+    marked.unmount();
+    renderAudit(flattenAudit([{ ...node, banlisted: true }], new Set(), {}));
+    screen.getByText('· En la Banlist');
     expect(screen.queryByText('Con stock sin publicación activa')).toBeNull();
   });
 
