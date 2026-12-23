@@ -142,6 +142,7 @@ def _llamadas_de_cualquiera(monkeypatch) -> None:
     from datetime import datetime
 
     from app.routers import ml_metricas
+    from app.services.anura import reproduccion
     from app.services.anura.contacto_cliente import ContactoCliente, Llamada
 
     llamada = Llamada(
@@ -155,7 +156,7 @@ def _llamadas_de_cualquiera(monkeypatch) -> None:
     )
     monkeypatch.setattr(ml_metricas.contacto_cliente, "contacto", lambda db, cust_id, hoy: ContactoCliente([llamada]))
     monkeypatch.setattr(ml_metricas.contacto_cliente, "llamada_grabada", lambda db, cust_id, anura_id: True)
-    monkeypatch.setattr(ml_metricas.anura_acceso, "configurado", lambda: False)
+    monkeypatch.setattr(reproduccion.acceso, "configurado", lambda: False)
 
 
 def test_a_seller_reads_the_calls_and_recordings_only_of_their_own_customers(conn, db, monkeypatch):
