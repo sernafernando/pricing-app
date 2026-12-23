@@ -23,6 +23,16 @@ import { usePermisos } from '../contexts/PermisosContext';
 import { pedirChats } from './metricasMl/clientesChats';
 import { VendedorDelCliente } from './metricasMl/ClienteContacto';
 
+const CAMPOS = {
+  cust_name: 'Nombre Comercial',
+  cust_email: 'Email',
+  cust_phone1: 'Teléfono',
+  cust_cellphone: 'Celular',
+  cust_address: 'Dirección',
+  cust_city: 'Ciudad',
+  cust_zip: 'Código Postal',
+};
+
 export default function ModalDetalleCliente({ cliente, onClose, onActualizar }) {
   const [editando, setEditando] = useState(false);
   const [guardando, setGuardando] = useState(false);
@@ -406,6 +416,19 @@ export default function ModalDetalleCliente({ cliente, onClose, onActualizar }) 
                 <label>Última Actualización</label>
                 <span className={styles.value}>{formatFecha(cliente.cust_lastupdate)}</span>
               </div>
+
+              {(cliente.correcciones_reemplazadas ?? []).map((c) => (
+                <div key={`${c.campo}-${c.reemplazada_el}`} className={styles.field}>
+                  <label>{CAMPOS[c.campo]} reemplazado por GBP</label>
+                  <span className={styles.value}>
+                    {c.valor || '(vacío)'} → {c.valor_gbp_nuevo || '(vacío)'}
+                  </span>
+                  <span className={styles.value}>
+                    Corregido {c.editado_por ? `por ${c.editado_por} ` : ''}el {formatFecha(c.editado_el)}. GBP lo cambió:{' '}
+                    {formatFecha(c.reemplazada_el)}
+                  </span>
+                </div>
+              ))}
             </div>
           </div>
         </div>

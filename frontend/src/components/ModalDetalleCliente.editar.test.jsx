@@ -52,4 +52,27 @@ describe('ModalDetalleCliente: editing', () => {
 
     await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/clientes/48213?comp_id=1', {}));
   });
+
+  it('shows in Auditoría what GBP replaced, and nothing when there is none', () => {
+    const { rerender } = render(<ModalDetalleCliente cliente={CLIENTE} onClose={vi.fn()} onActualizar={vi.fn()} />, {
+      wrapper: MemoryRouter,
+    });
+    expect(screen.queryByText(/reemplazado por GBP/)).not.toBeInTheDocument();
+    const correcciones = [
+      {
+        campo: 'cust_phone1', valor: '111', valor_gbp_nuevo: '', editado_por: 'Ana',
+        editado_el: '2026-12-20T15:00:00Z', reemplazada_el: '2026-12-22T15:00:00Z',
+      },
+    ];
+    rerender(
+      <ModalDetalleCliente
+        cliente={{ ...CLIENTE, correcciones_reemplazadas: correcciones }}
+        onClose={vi.fn()}
+        onActualizar={vi.fn()}
+      />,
+    );
+    const campo = screen.getByText('Teléfono reemplazado por GBP').parentElement;
+    expect(campo).toHaveTextContent(/111 → \(vacío\)/);
+    expect(campo).toHaveTextContent(/Corregido por Ana el 20\/12\/2026.*GBP lo cambió: 22\/12\/2026/);
+  });
 });

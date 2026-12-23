@@ -43,6 +43,15 @@ PERMISOS_VENDEDORES = [PERMISO_VER, "gbp.ws_vendedores"]
 
 
 # Schemas
+class CorreccionReemplazadaOut(BaseModel):
+    campo: str
+    valor: Optional[str] = None
+    valor_gbp_nuevo: Optional[str] = None
+    editado_el: datetime
+    editado_por: Optional[str] = None
+    reemplazada_el: datetime
+
+
 class ClienteResponse(BaseModel):
     comp_id: int
     cust_id: int
@@ -76,6 +85,8 @@ class ClienteResponse(BaseModel):
     prli_id: Optional[int] = None
     # The card only (one customer): the seller in Pricing over GBP's, and whether this user may change it.
     vendedor_cliente: Optional[VendedorClienteOut] = None
+    # The card only: what was corrected here and GBP changed afterwards.
+    correcciones_reemplazadas: list[CorreccionReemplazadaOut] = []
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -411,6 +422,7 @@ def obtener_cliente(
         country_id=result.country_id,
         prli_id=result.prli_id,
         vendedor_cliente=_vendedor_cliente(db, result.cust_id, current_user) if comp_id == 1 else None,
+        correcciones_reemplazadas=clientes_correcciones.reemplazadas(db, cust_id) if comp_id == 1 else [],
     )
     cuit = None
     if comp_id == 1:
@@ -714,6 +726,7 @@ def actualizar_cliente(
     Cada campo corregido queda mientras GBP conserve el valor que tenía (`clientes_correcciones`)
     """
     corte = clientes_gbp_sync.leer_corte(db)  # commits: before locking the customer
+    al_dia = clientes_gbp_sync.copia_al_dia(db)
     cliente = (
         db.query(TBCustomer)
         .filter(TBCustomer.comp_id == comp_id, TBCustomer.cust_id == cust_id)
@@ -725,7 +738,7 @@ def actualizar_cliente(
         raise HTTPException(status_code=404, detail="Cliente no encontrado")
 
     # Actualizar solo los campos que vienen en el request
-    clientes_correcciones.registrar(db, cliente, datos.model_dump(exclude_unset=True), current_user.id, corte)
+    clientes_correcciones.registrar(db, cliente, datos.model_dump(exclude_unset=True), current_user.id, corte, al_dia)
     db.commit()
     db.refresh(cliente)
 
@@ -791,4 +804,5 @@ def actualizar_cliente(
         sm_id=result.sm_id,
         sm_name=result.sm_name,
         vendedor_cliente=_vendedor_cliente(db, result.cust_id, current_user) if comp_id == 1 else None,
+        correcciones_reemplazadas=clientes_correcciones.reemplazadas(db, cust_id) if comp_id == 1 else [],
     )

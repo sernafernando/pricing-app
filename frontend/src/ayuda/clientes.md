@@ -100,7 +100,7 @@ Al hacer clic en el nombre se abre la ficha **Cliente #N** con estas secciones:
 - **Dirección**: Dirección, Ciudad, Código Postal y Provincia.
 - **Información Fiscal y Comercial**: Condición Fiscal, Sucursal y **Vendedor del cliente**: el asignado en Pricing (si tiene uno) junto al de GBP. Los clientes creados desde Pricing figuran en GBP con el vendedor «Pricing»: acá se ve el real. Con el permiso **Asignar o cambiar el vendedor de clientes** se cambia el de cualquier cliente; el vendedor del cliente también puede pasárselo a otro. Cada cambio queda auditado y nunca se escribe en GBP.
 - **MercadoLibre**: ID ML y Usuario ML, solo si el cliente tiene cuenta vinculada.
-- **Auditoría**: Fecha de Alta y Última Actualización.
+- **Auditoría**: Fecha de Alta y Última Actualización. Si GBP reemplazó un dato que habían corregido acá, también muestra el valor corregido, el que entró, quién lo corrigió y cuándo.
 
 Arriba de las secciones, con el permiso para ver los chats de WhatsApp, aparece **Chats de WhatsApp** si el cliente tiene algún chat que podés leer: abre en **CRM → WhatsApp** su chat más reciente, con el panel del cliente al lado.
 

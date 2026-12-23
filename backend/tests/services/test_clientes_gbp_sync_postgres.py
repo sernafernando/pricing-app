@@ -129,7 +129,9 @@ def gbp(monkeypatch: pytest.MonkeyPatch) -> Gbp:
 
 @pytest.fixture(scope="module")
 def engine() -> Iterator[Engine]:
-    with throwaway_schema("clientes_noche", TABLAS, [USUARIOS]) as engine:
+    with throwaway_schema(
+        "clientes_noche", TABLAS, [USUARIOS, "ALTER TABLE usuarios ADD nombre VARCHAR(255)"]
+    ) as engine:
         yield engine
 
 
@@ -504,17 +506,17 @@ def test_el_completo_lee_todos_los_clientes_por_tramos(db: Session, gbp: Gbp) ->
     assert tramos == [(1, 100), (101, 200), (201, 300), (301, 400), (401, 500), (501, 600)]
 
 
-def test_el_completo_cuenta_los_viejos_y_no_los_repara(db: Session, gbp: Gbp) -> None:
-    """The customers lost before the fix wait for the owner."""
+def test_el_completo_pone_al_dia_a_los_viejos_y_solo_cuenta_los_que_faltan(db: Session, gbp: Gbp) -> None:
+    """The ones missing since before the fix are loaded apart."""
     gbp.alta(1, hace(days=20))
     gbp.alta(2, hace(days=30), cambio=hace(days=10), cust_name="Editado hace mucho")
     tenemos(db, 2, hace(days=30))
     gbp.alta(3, hace(days=20))
     tenemos(db, 3, hace(days=20))
     resultado = completo(db)
-    assert (resultado["viejos_que_faltan"], resultado["viejos_atrasados"]) == (1, 1)
+    assert (resultado["viejos_que_faltan"], resultado["actualizados"]) == (1, 1)
     assert ids(db) == [2, 3]
-    assert cliente(db, 2).cust_name == "Cliente 2"
+    assert cliente(db, 2).cust_name == "Editado hace mucho"
 
 
 def test_un_tramo_que_falla_no_frena_el_completo_y_se_informa(db: Session, gbp: Gbp) -> None:

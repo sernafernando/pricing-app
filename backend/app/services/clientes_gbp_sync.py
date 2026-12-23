@@ -27,14 +27,13 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import String, and_, case, func, literal_column, or_, select
+from sqlalchemy import String, and_, func, literal_column, or_, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import DataError, IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.constants import BUSINESS_TIMEZONE
 from app.core.logging import get_logger
-from app.models.cliente_correccion import CAMPOS_EDITABLES
 from app.models.tb_customer import TBCustomer
 from app.models.worker_job_state import WorkerJobState
 from app.services import clientes_correcciones
@@ -52,6 +51,8 @@ CURSOR_CAMBIOS = "clientes_gbp.por_cambios"
 CURSOR_NUMERO = "clientes_gbp.por_numero"
 # When this module saved for the first time, which is when the old sync stopped moving `updated_at`.
 CORTE = "clientes_gbp.corte"
+# When a full read every customer for the first time, so our copy holds what GBP has.
+AL_DIA = "clientes_gbp.al_dia"
 
 SOLAPE_NUMEROS = 200
 LOTE_COMPLETO = 10_000
@@ -139,19 +140,11 @@ def _valores(cust_id: int, fila: dict[str, Any]) -> dict[str, Any]:
 def _upsert(db: Session, filas: list[dict[str, Any]], corte: datetime) -> Resultado:
     """Adds the customers we do not hold and updates those GBP changed after our copy, by the last change: GBP keeps
     the GUID of an edited customer. One statement, so two jobs saving the same customer never collide."""
-    filas = clientes_correcciones.fusionar(db, filas)
+    filas = clientes_correcciones.fusionar(db, filas, corte)
     alta = insert(_T).values(filas)
-    editado_antes = clientes_correcciones.editado_antes(corte)
-    cambios = {
-        campo: case((editado_antes, _T.c[campo]), else_=alta.excluded[campo])
-        if campo in CAMPOS_EDITABLES
-        else alta.excluded[campo]
-        for campo in filas[0]
-        if campo not in ("comp_id", "cust_id")
-    }
     sentencia = alta.on_conflict_do_update(
         index_elements=[_T.c.comp_id, _T.c.cust_id],
-        set_=cambios,
+        set_={campo: alta.excluded[campo] for campo in filas[0] if campo not in ("comp_id", "cust_id")},
         where=and_(
             alta.excluded.cust_lastupdate.is_not(None),
             or_(_T.c.cust_lastupdate.is_(None), alta.excluded.cust_lastupdate > _T.c.cust_lastupdate),
@@ -161,12 +154,23 @@ def _upsert(db: Session, filas: list[dict[str, Any]], corte: datetime) -> Result
     return Resultado(nuevos=nuevos.count(True), actualizados=nuevos.count(False))
 
 
+def _anotar(db: Session, nombre: str) -> None:
+    """Notes that `nombre` happened now, if it was not noted yet. Commits."""
+    detalle = {"desde": datetime.now(timezone.utc).isoformat()}
+    db.execute(insert(WorkerJobState.__table__).values(name=nombre, detail=detalle).on_conflict_do_nothing())
+    db.commit()
+
+
 def leer_corte(db: Session) -> datetime:
     """`CORTE`, noted by the first run after the deploy, whenever that is, and never moved."""
-    ahora = datetime.now(timezone.utc).isoformat()
-    db.execute(insert(WorkerJobState.__table__).values(name=CORTE, detail={"desde": ahora}).on_conflict_do_nothing())
-    db.commit()
+    _anotar(db, CORTE)
     return datetime.fromisoformat(db.scalar(select(WorkerJobState.detail).where(WorkerJobState.name == CORTE))["desde"])
+
+
+def copia_al_dia(db: Session) -> bool:
+    """Whether a full already brought the customers left behind before the fix (139 on 23/12). Until then our value of
+    a field may be older than GBP's."""
+    return db.scalar(select(WorkerJobState.name).where(WorkerJobState.name == AL_DIA)) is not None
 
 
 def guardar(db: Session, filas: Iterable[tuple[int, dict[str, Any]]]) -> Resultado:
@@ -292,9 +296,9 @@ async def sincronizar_completo(db: Session, lote: int = LOTE_COMPLETO) -> dict[s
     """Every GBP customer, by blocks of numbers: GBP's read by date has no "until", so a long range by date cannot be
     split and gets near the time limit. A block that fails is reported and the others go on.
 
-    Customers missing or behind since before `ARREGLO_DESDE` are only counted."""
+    Customers missing since before `ARREGLO_DESDE` are only counted."""
     total = Resultado()
-    faltan = atrasados = reconocidas = 0
+    faltan = reconocidas = 0
     a_revisar: list[int] = []
     fallidos: list[str] = []
     ultimo_nuestro = db.scalar(select(func.max(_T.c.cust_id))) or 0
@@ -322,31 +326,30 @@ async def sincronizar_completo(db: Session, lote: int = LOTE_COMPLETO) -> dict[s
             falta = clave not in nuestros
             if not falta and (cambio is None or (nuestros[clave] is not None and nuestros[clave] >= cambio)):
                 continue
-            if cambio is not None and cambio >= ARREGLO_DESDE:
-                a_guardar.append((cust_id, fila))
-            elif falta:
+            if falta and (cambio is None or cambio < ARREGLO_DESDE):
                 faltan += 1
             else:
-                atrasados += 1
-        resultado = guardar(db, a_guardar)
-        total.nuevos += resultado.nuevos
-        total.actualizados += resultado.actualizados
-        total.rechazados += resultado.rechazados
+                a_guardar.append((cust_id, fila))
         de_gbp = {v["cust_id"]: v for v in (_valores(i, f) for i, f in filas)}
         agregadas, dudosos = clientes_correcciones.reconocer(db, de_gbp, leer_corte(db))
         reconocidas += agregadas
         a_revisar += dudosos
+        resultado = guardar(db, a_guardar)
+        total.nuevos += resultado.nuevos
+        total.actualizados += resultado.actualizados
+        total.rechazados += resultado.rechazados
         desde = hasta + 1
     errores = []
     if fallidos:
         errores.append("tramos sin leer: " + ", ".join(fallidos))
+    else:
+        _anotar(db, AL_DIA)
     if total.rechazados:
         errores.append(f"{len(total.rechazados)} clientes sin guardar")
     return {
         "nuevos": total.nuevos,
         "actualizados": total.actualizados,
         "viejos_que_faltan": faltan,
-        "viejos_atrasados": atrasados,
         "correcciones_reconocidas": reconocidas,
         "clientes_a_revisar": a_revisar,
         "error": "; ".join(errores) or None,
