@@ -1,7 +1,7 @@
 """Mail: conversations of the grouped list, and each user's switch for it.
 
 Revision ID: 20270183_mail_conversaciones
-Revises: 20270180_mail_bcc
+Revises: 20270185_control_deposito_viejos
 Create Date: 2026-12-23
 
 handoffs/mail-conversaciones-tarea.md. `mail_mensajes.conversacion` starts empty (the conversation is the thread the
@@ -16,7 +16,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "20270183_mail_conversaciones"
-down_revision: Union[str, None] = "20270180_mail_bcc"
+down_revision: Union[str, None] = "20270185_control_deposito_viejos"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
