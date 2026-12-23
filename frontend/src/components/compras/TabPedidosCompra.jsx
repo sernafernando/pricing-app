@@ -445,23 +445,28 @@ export default function TabPedidosCompra() {
   const handleAprobar = async (pedido) => {
     setAprobarError(null);
     // Un pedido que se devolvió para corregir trae qué pasa con cada sell in: se lee antes de aprobar.
-    const sellIns = await cargarSellIns(pedido.id);
-    if (sellIns?.length === 0 || sellIns?.every((s) => !s.check)) {
-      await confirmarAprobar(pedido);
+    const leido = await cargarSellIns(pedido.id);
+    if (leido?.items.every((s) => !s.check)) {
+      await confirmarAprobar(pedido, leido.version);
     } else {
       setAprobarModal(pedido);
     }
   };
 
-  const confirmarAprobar = async (pedido) => {
+  const confirmarAprobar = async (pedido, version) => {
     setAprobarLoading(true);
     setAprobarError(null);
     try {
-      await aprobarPedido(pedido.id, null);
+      await aprobarPedido(pedido.id, null, version);
       setAprobarModal(null);
       fetchPedidos();
     } catch (err) {
       setAprobarError(err.response?.data?.detail || 'Error al aprobar el pedido.');
+      if (err.response?.status === 409) {
+        // Lo que pasa con su sell in cambió desde que se leyó (su factura, por ejemplo): se vuelve a leer.
+        setAprobarModal(pedido);
+        await cargarSellIns(pedido.id);
+      }
     } finally {
       setAprobarLoading(false);
     }
@@ -473,9 +478,9 @@ export default function TabPedidosCompra() {
     setMotivoSellIns({ items: null, error: false });
     try {
       const { data } = await api.get(`/administracion/compras/pedidos/${pedidoId}`);
-      const items = data.sell_ins ?? [];
-      if (turno === sellInsPedidos.current) setMotivoSellIns({ items, error: false });
-      return items;
+      const leido = { items: data.sell_ins ?? [], version: data.sell_ins_read ?? null, error: false };
+      if (turno === sellInsPedidos.current) setMotivoSellIns(leido);
+      return leido;
     } catch {
       if (turno === sellInsPedidos.current) setMotivoSellIns({ items: null, error: true });
       return null;
@@ -1190,7 +1195,7 @@ export default function TabPedidosCompra() {
               <button
                 type="button"
                 className={styles.btnSuccess}
-                onClick={() => confirmarAprobar(aprobarModal)}
+                onClick={() => confirmarAprobar(aprobarModal, motivoSellIns.version)}
                 disabled={aprobarLoading || motivoSellIns.items === null}
               >
                 {aprobarLoading ? 'Aprobando...' : 'Aprobar pedido'}

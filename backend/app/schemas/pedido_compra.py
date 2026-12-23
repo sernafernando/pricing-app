@@ -256,6 +256,8 @@ class PedidoCompraDetalle(PedidoCompraResponse):
     imputaciones: list["ImputacionResponse"] = Field(default_factory=list)
     factura_documentos: list["PedidoFacturaDocumentoResponse"] = Field(default_factory=list)
     sell_ins: list[OrderSellInOut] = Field(default_factory=list)
+    # Of an order being corrected: approving it sends this back, so what was read is what is done.
+    sell_ins_read: str | None = None
 
     model_config = ConfigDict(from_attributes=True)
 

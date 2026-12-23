@@ -12,6 +12,7 @@ from datetime import date
 import pytest
 from fastapi import HTTPException
 
+from app.models.cc_proveedor_movimiento import CCProveedorMovimiento
 from app.models.pedido_compra import PedidoCompra
 from app.models.sell_in import SellInBonoMarca, SellInCompra
 from app.models.tactical import Tactical, TacticalCobranza
@@ -240,7 +241,10 @@ def test_a_corrected_operation_hands_its_sell_in_to_the_new_one(client, db, comp
     assert client.get(f"{PEDIDOS}/{original.id}", headers=compras).json()["sell_ins"] == []
 
 
-def test_a_deadlock_with_another_writer_asks_to_retry(client, db, compras, pedidos, monkeypatch) -> None:
+@pytest.mark.parametrize("paso", ["cancelar", "ver", "eliminar"])
+def test_a_deadlock_with_another_writer_asks_to_retry(
+    client, db, compras, rol_admin, grant_permiso, pedidos, monkeypatch, paso
+) -> None:
     from sqlalchemy.exc import OperationalError
 
     class Deadlock(Exception):
@@ -251,8 +255,16 @@ def test_a_deadlock_with_another_writer_asks_to_retry(client, db, compras, pedid
 
     (pedido,) = pedidos("borrador")
     db.commit()
-    monkeypatch.setattr("app.services.pedidos_service.order_sell_ins.void_for_order", abortado)
-    r = client.post(f"{PEDIDOS}/{pedido.id}/cancelar", json={}, headers=compras)
+    grant_permiso(rol_admin, "administracion.eliminar_compras_basura")
+    for funcion in ("void_for_order", "to_review"):
+        monkeypatch.setattr(f"app.services.sell_in.order_sell_ins.{funcion}", abortado)
+    r = {
+        "cancelar": lambda: client.post(f"{PEDIDOS}/{pedido.id}/cancelar", json={}, headers=compras),
+        "ver": lambda: client.get(f"{PEDIDOS}/{pedido.id}", headers=compras),
+        "eliminar": lambda: client.request(
+            "DELETE", f"{PEDIDOS}/{pedido.id}", json={"motivo": "cargado por error"}, headers=compras
+        ),
+    }[paso]()
     assert (r.status_code, "Reintentá" in _message(r)) == (409, True)
 
 
@@ -279,6 +291,17 @@ def test_who_only_reads_orders_does_not_get_their_sell_in(
         r = client.get(f"{PEDIDOS}/{pedido.id}", headers=gestor)
         assert (r.status_code, r.json()["sell_ins"]) == (200, [])
         assert "7654" not in r.text  # nor in the events, which name the sell in without its values
+
+
+def test_who_can_only_delete_reads_what_deleting_voids(
+    client, rol_admin, grant_permiso, gestor, productos, pedidos
+) -> None:
+    (pedido,) = pedidos("borrador")
+    compra = client.post(COMPRAS, json=_body(pedido_compra_ids=[pedido.id]), headers=gestor).json()["id"]
+    for permiso in ("ver_ordenes_compra", "eliminar_compras_basura"):
+        grant_permiso(rol_admin, f"administracion.{permiso}")
+    detalle = client.get(f"{PEDIDOS}/{pedido.id}", headers=gestor).json()
+    assert [s["id"] for s in detalle["sell_ins"]] == [compra]
 
 
 def _cobrado(db, admin_user, compra_id: int) -> None:
@@ -335,6 +358,39 @@ def test_deleting_a_draft_voids_its_sell_in(client, db, admin_user, gestor, prod
 # --- sent back to be corrected ------------------------------------------------------------------------------------
 
 
+def _leido(detalle: dict) -> dict:
+    return {"sell_ins_read": detalle["sell_ins_read"]}
+
+
+def test_what_changed_since_it_was_read_is_not_approved(client, db, compras, productos, pedidos) -> None:
+    """Another product is invoiced, or the screen was opened before it said anything: nothing is done unseen."""
+    (pedido,) = pedidos("pendiente_aprobacion")
+    ruta = f"{PEDIDOS}/{pedido.id}"
+    compra = client.post(COMPRAS, json=_body(pedido_compra_ids=[pedido.id]), headers=compras).json()["id"]
+    db.get(SellInCompra, compra).estado = "activa"
+    db.commit()
+    cuerpo = {"accion": "devolver_a_borrador", "motivo": "corregir"}
+    client.post(f"{ruta}/rechazar", json=cuerpo, headers=compras)
+    client.post(f"{ruta}/reabrir", headers=compras)
+    client.post(f"{ruta}/enviar-aprobacion", headers=compras)
+    leido = _leido(client.get(ruta, headers=compras).json())
+    db.get(SellInCompra, compra).monto_total = 900
+    db.commit()
+
+    for body in (leido, {}):
+        r = client.post(f"{ruta}/aprobar", json=body, headers=compras)
+        assert (r.status_code, "cambió" in _message(r)) == (409, True)
+        db.expire_all()
+        assert (db.get(PedidoCompra, pedido.id).estado, db.get(SellInCompra, compra).estado) == (
+            "pendiente_aprobacion",
+            "pendiente",
+        )
+        movimientos = db.query(CCProveedorMovimiento).filter(CCProveedorMovimiento.origen_id == pedido.id).count()
+        assert movimientos == 0
+    leido = _leido(client.get(ruta, headers=compras).json())
+    assert client.post(f"{ruta}/aprobar", json=leido, headers=compras).status_code == 200
+
+
 def test_sent_back_to_draft_keeps_it_paused_until_approved_again(client, db, compras, productos, pedidos) -> None:
     (pedido,) = pedidos("pendiente_aprobacion")
     ruta = f"{PEDIDOS}/{pedido.id}"
@@ -356,7 +412,7 @@ def test_sent_back_to_draft_keeps_it_paused_until_approved_again(client, db, com
     assert [(s["id"], s["check"], s["amount"]) for s in detalle["sell_ins"]] == [(compra, "applies", "1000.00")]
     assert (detalle["estado"], estado()) == ("pendiente_aprobacion", "pendiente")  # reading it changes nothing
 
-    assert client.post(f"{ruta}/aprobar", json={}, headers=compras).status_code == 200
+    assert client.post(f"{ruta}/aprobar", json=_leido(detalle), headers=compras).status_code == 200
     assert estado() == "activa"
     eventos = client.get(ruta, headers=compras).json()["eventos"]
     aprobado = next(e["payload"]["sell_in"] for e in eventos if e["tipo"] == "aprobado")
@@ -409,6 +465,7 @@ def test_a_correction_that_waits_for_approval_pauses_it(
     assert [(s["id"], s["check"]) for s in sell_ins] == [(compra, check)]
 
     if antes == "pendiente":
-        assert client.post(f"{PEDIDOS}/{clon}/aprobar", json={}, headers=compras).status_code == 200
+        leido = _leido(client.get(f"{PEDIDOS}/{clon}", headers=compras).json())
+        assert client.post(f"{PEDIDOS}/{clon}/aprobar", json=leido, headers=compras).status_code == 200
         db.expire_all()
         assert db.get(SellInCompra, compra).estado == "activa"

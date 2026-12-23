@@ -315,9 +315,11 @@ def _previa(db, pedido_id: int) -> list[tuple]:  # noqa: F811
 def _aprobar(db, pedido_id: int) -> dict:  # noqa: F811
     db.expire_all()
     pedido = db.get(PedidoCompra, pedido_id)
+    leido = order_sell_ins.fingerprint(order_sell_ins.preview(db, pedido, APROBADOR))
     pedido.estado = "aprobado"
     db.flush()
-    _, salida = order_sell_ins.recheck(db, pedido, APROBADOR)
+    filas, salida = order_sell_ins.recheck(db, pedido, APROBADOR)
+    assert order_sell_ins.fingerprint(filas) == leido  # nothing changed since it was read: it is never refused
     _evento(db, pedido_id, "aprobado", salida)
     db.commit()
     _correr(db, pedido_id)  # the worker's turn changes nothing
@@ -342,6 +344,25 @@ def _facturar(engine, pedido_id: int, lineas: dict[int, int]) -> None:  # noqa: 
                 text("INSERT INTO pedido_compra_lineas_facturadas (pedido_id, item_id, cantidad) VALUES (:p, :i, :c)"),
                 {"p": pedido_id, "i": item_id, "c": cantidad},
             )
+
+
+@pytest.mark.parametrize("factura", [{ITEM: 4}, {950: 10}, {}])
+def test_an_invoice_that_changes_after_it_was_read_changes_the_fingerprint(db, engine, factura) -> None:  # noqa: F811
+    pedido_id = bw.pedido(engine, {ITEM: 10}, FECHA)
+    _cargar(db, _linea(pedido_id))
+    _correr(db, pedido_id)
+    _devolver(db, pedido_id)
+
+    def leer() -> str:
+        db.expire_all()
+        filas = order_sell_ins.preview(db, db.get(PedidoCompra, pedido_id), APROBADOR)
+        db.commit()
+        return order_sell_ins.fingerprint(filas)
+
+    leido = leer()
+    assert leer() == leido
+    _facturar(engine, pedido_id, factura)
+    assert leer() != leido
 
 
 @pytest.mark.parametrize("modo", ["por_unidad", "monto_total"])

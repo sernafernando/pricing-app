@@ -1184,6 +1184,7 @@ def transicionar(
     user_id: int,
     motivo: Optional[str] = None,
     fecha_pago_estimada: Optional[date] = None,
+    sell_ins_read: Optional[str] = None,
 ) -> PedidoCompra:
     """
     Aplica una transición manual según la matriz `TRANSICIONES_VALIDAS`.
@@ -1211,11 +1212,13 @@ def transicionar(
         user_id: usuario ejecutando (auditoría + aprobador).
         motivo: texto libre — obligatorio para `rechazar_*`, `cancelar_*`.
         fecha_pago_estimada: se aplica solo en `aprobar`.
+        sell_ins_read: en `aprobar` un pedido devuelto, `order_sell_ins.fingerprint` de lo que leyó el aprobador.
 
     Returns:
         El pedido con el nuevo estado.
 
     Raises:
+        HTTPException 409: lo que pasaría con su sell in no es lo que se leyó (cambió su factura, por ejemplo).
         HTTPException 404: pedido inexistente.
         HTTPException 400: transición inválida (combo estado+accion no existe).
     """
@@ -1290,7 +1293,12 @@ def transicionar(
     elif nuevo_estado == "rechazado":  # vuelve para corregirse: no lo pierde
         sell_in = order_sell_ins.pause(session, pedido, user_id, motivo)
     elif revisa_sell_in:
-        _, sell_in = order_sell_ins.recheck(session, pedido, user_id)
+        filas, sell_in = order_sell_ins.recheck(session, pedido, user_id)
+        if filas and order_sell_ins.fingerprint(filas) != sell_ins_read:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="El sell in de este pedido cambió desde que lo leíste. Revisalo y volvé a aprobar.",
+            )
     if sell_in:
         payload["sell_in"] = sell_in
 

@@ -628,6 +628,29 @@ describe('TabPedidosCompra — sell in al cancelar o rechazar', () => {
     await waitFor(() => expect(api.post).toHaveBeenCalledWith('/administracion/compras/pedidos/1/aprobar', expect.anything()));
   });
 
+  it('approves what was read, and shows it again when it changed in between', async () => {
+    let leido = { sell_ins: [{ ...SELL_INS[1], check: 'applies' }], sell_ins_read: 'v1' };
+    const cambio = 'El sell in de este pedido cambió desde que lo leíste.';
+    api.post.mockImplementation((_, { sell_ins_read: version }) =>
+      version === 'v2' ? Promise.resolve({ data: {} }) : Promise.reject({ response: { status: 409, data: { detail: cambio } } }),
+    );
+    renderTab({ ...PENDIENTE });
+    const listas = api.get.getMockImplementation();
+    api.get.mockImplementation((url) =>
+      url === '/administracion/compras/pedidos/1' ? Promise.resolve({ data: leido }) : listas(url),
+    );
+    await userEvent.click(await screen.findByRole('button', { name: 'Aprobar' }));
+    await screen.findByText('Aplica, con el monto recalculado');
+    leido = { sell_ins: [{ ...SELL_INS[1], check: 'voided', check_reason: 'No está en la factura' }], sell_ins_read: 'v2' };
+    await userEvent.click(screen.getByRole('button', { name: 'Aprobar pedido' }));
+
+    await waitFor(() => expect(screen.getByRole('dialog')).toHaveTextContent(cambio));
+    expect((await screen.findByText('Ya no aplica: se anula al aprobar')).closest('section')).toHaveTextContent('No está en la factura');
+    expect(api.post).toHaveBeenCalledWith('/administracion/compras/pedidos/1/aprobar', { sell_ins_read: 'v1' });
+    await userEvent.click(screen.getByRole('button', { name: 'Aprobar pedido' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  });
+
   it('an order that was not corrected is approved in one click', async () => {
     api.post.mockResolvedValue({ data: {} });
     renderTab({ ...PENDIENTE, sell_ins: SELL_INS });

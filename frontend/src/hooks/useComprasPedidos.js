@@ -73,9 +73,13 @@ export default function useComprasPedidos() {
   );
 
   const aprobar = useCallback(
-    (id, fechaPagoEstimada) =>
+    // `sellInsRead`: `sell_ins_read` of the detail the approver read; the API refuses (409) if it changed since.
+    (id, fechaPagoEstimada, sellInsRead) =>
       wrap(async () => {
-        const body = fechaPagoEstimada ? { fecha_pago_estimada: fechaPagoEstimada } : {};
+        const body = {
+          ...(fechaPagoEstimada && { fecha_pago_estimada: fechaPagoEstimada }),
+          ...(sellInsRead && { sell_ins_read: sellInsRead }),
+        };
         const { data } = await api.post(`/administracion/compras/pedidos/${id}/aprobar`, body);
         return data;
       }),
