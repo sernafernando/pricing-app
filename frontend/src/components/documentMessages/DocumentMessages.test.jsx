@@ -179,6 +179,20 @@ describe('DocumentMessages', () => {
     expect(screen.getByRole('button', { name: 'Ver anteriores' })).toBeInTheDocument();
   });
 
+  it('shows what is new without waiting for the older ones', async () => {
+    api.get.mockImplementation(answerChat({ messages: MESSAGES.slice(0, 3), has_more: true }));
+    render(<DocumentMessages kind="sales_order" documentId={41} />);
+    await screen.findByText('Corrigió la venta');
+    const page = [{ ...MESSAGES[3], id: 16, body: 'Recién llegado' }, MESSAGES[0]];
+    api.get.mockImplementation((_url, { params } = {}) =>
+      params ? new Promise(() => {}) : Promise.resolve({ data: { messages: page, has_more: true } }),
+    );
+    act(() => live.callback({ data: { document_kind: 'sales_order', document_id: 41 } }));
+
+    expect(await screen.findByText('Recién llegado')).toBeInTheDocument();
+    expect(screen.getByText('Corrigió la venta')).toBeInTheDocument();
+  });
+
   it('asks again when the document is saved, and says when it cannot read', async () => {
     const view = await open({ version: 'a' });
     const calls = api.get.mock.calls.length;
