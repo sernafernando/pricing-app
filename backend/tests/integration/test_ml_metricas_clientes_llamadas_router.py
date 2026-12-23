@@ -80,9 +80,10 @@ def test_the_calls_and_last_contact_of_a_customer(client, admin_auth_headers, db
             "fecha": "2026-12-02T13:00:00Z",
             "entrante": False,
             "atendida": True,
-            "duracion_seg": 125,
-            "cuenta": "Interno 201",
+            "duracion_seg": 120,
+            "quien": "Interno 201",
             "grabada": True,
+            "suelta": False,
         }
     ]
     assert body["ultimo_contacto"] == "2026-12-02T13:00:00Z"
@@ -112,7 +113,7 @@ def test_the_brand_scope_never_hides_a_customers_calls(client, admin_auth_header
     resp = client.get(URL, params={"canal": "fuera", "cliente": "c:100"}, headers=admin_auth_headers)
 
     assert resp.status_code == 200
-    assert [c["duracion_seg"] for c in resp.json()["llamadas"]] == [125]
+    assert [c["duracion_seg"] for c in resp.json()["llamadas"]] == [120]
     # Seeing every seller, nothing bounds the customer: the board is not asked.
     assert vistos == []
 

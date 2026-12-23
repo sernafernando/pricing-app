@@ -126,6 +126,7 @@ describe('CrmEquipo', () => {
       equipo: [
         {
           fecha: '2026-12-09',
+          llamadas: 9,
           mediana_respuesta_whatsapp_min: 12.5,
           mediana_respuesta_mail_min: 60,
           mail_respondidos_sin_asignar: 2,
@@ -137,6 +138,9 @@ describe('CrmEquipo', () => {
     const total = (await nombre('Equipo (total)')).closest('tr');
     expect(celda(total, 'Día')).toHaveTextContent('mié 09/12');
     expect(celda(total, 'Respuesta WhatsApp')).toHaveTextContent('12,5 min');
+    expect(celda(total, 'Llamadas')).toHaveTextContent('9');
+    expect(total).toHaveTextContent('Llamadas: no incluye las del Grupo Ventas sin atribuir.');
+    expect(celda(total, 'Conversaciones')).toHaveTextContent('—');
     expect(celda(total, 'Respuesta mail')).toHaveTextContent('60 min');
     expect(total).toHaveTextContent('Mail sin asignar (respondido fuera de Pricing): 2, mediana 30 min');
   });

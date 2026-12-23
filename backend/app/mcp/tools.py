@@ -628,7 +628,9 @@ CATALOG: tuple[ToolSpec, ...] = (
         "CRM: actividad diaria",
         "Each seller's daily activity between `desde` and `hasta` (at most 93 days): every weekday loaded (the manually "
         "typed meetings/visits, emails, observaciones and segment CF/CORPO) or `sin_cargar`, "
-        "weekends only when loaded. Without crm.ver_equipo only the caller's own days.",
+        "weekends only when loaded. Without crm.ver_equipo only the caller's own days. An internal call is on the "
+        "day of both sellers: for the team's calls use `equipo[].llamadas`, never the sum of the sellers; it "
+        "leaves out the sales group's calls nobody is known to have answered (`sin_atribuir`).",
     ),
     ToolSpec(
         "crm_actividad_dia",

@@ -8,7 +8,7 @@ Permiso: Cargar mi actividad diaria (crm.cargar_actividad) para tu día; Ver la 
 
 Reemplaza la planilla de actividad diaria. Pricing arma solo la lista del día con tus **llamadas de Anura** (las de tus internos, entrantes y salientes, y las entrantes al grupo Ventas que atendiste vos) y tus **conversaciones de WhatsApp** (un chat por día, en tus líneas). No hay que cargarlas: solo hay que decir qué fue cada una.
 
-Arriba se ven los números del día: **Llamadas**, **Conversaciones**, **Sin clasificar**, **Sin responder**, la mediana de **Respuesta WhatsApp** y de **Respuesta mail** por separado (cuánto tardaste en contestar, en minutos; en mail cuenta solo lo que respondiste desde Pricing) y cuántas hay de cada clase. Si tenés más de un interno (por ejemplo **Recepción** y el tuyo), se suman las llamadas de todos. Si tu legajo no tiene un interno de Anura asignado, **Llamadas** dice **Sin interno**.
+Arriba se ven los números del día: **Llamadas**, **Conversaciones**, **Sin clasificar**, **Sin responder**, la mediana de **Respuesta WhatsApp** y de **Respuesta mail** por separado (cuánto tardaste en contestar, en minutos; en mail cuenta solo lo que respondiste desde Pricing) y cuántas hay de cada clase. Si tenés más de un interno (por ejemplo **Recepción** y el tuyo), se suman las llamadas de todos. Cada llamada cuenta una sola vez, aunque haya pasado por el menú o por un grupo; una llamada interna está en el día de cada uno de los dos que hablaron. **No suma en Llamadas** marca un tramo de una llamada que ya está contada o que no se pudo unir con certeza. Si tu legajo no tiene un interno de Anura asignado, **Llamadas** dice **Sin interno**.
 
 ## Cómo se usa
 

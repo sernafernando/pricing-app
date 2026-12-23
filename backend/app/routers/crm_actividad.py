@@ -96,10 +96,12 @@ class SinAtribuir(BaseModel):
 
 
 class RespuestaEquipo(BaseModel):
-    """The whole team's response time on one day (S1): every conversation once; the mail replies sent outside
+    """The whole team's calls (an internal call between two sellers once: their own days both show it) and response
+    time on one day (S1): every conversation once; the mail replies sent outside
     Pricing have no seller and count here as "sin asignar" (S2)."""
 
     fecha: date
+    llamadas: int = 0
     mediana_respuesta_whatsapp_min: Optional[float] = None
     mediana_respuesta_mail_min: Optional[float] = None
     mail_respondidos_sin_asignar: int = 0
@@ -130,6 +132,9 @@ class Item(BaseModel):
     atendida: bool
     clasificable: bool
     pendiente: bool
+    # False: a call that adds nothing to `llamadas`: a second record of a call that already had a class, or a record that
+    # could not be joined to its call.
+    suma: bool = True
     tipo: Optional[Marca] = None
     cust_id: Optional[int] = None
     # WhatsApp only (owner L5): the customer wrote that day and it was not marked no_correspondia; it got a reply;

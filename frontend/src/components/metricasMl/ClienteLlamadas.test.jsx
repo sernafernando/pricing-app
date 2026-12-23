@@ -18,8 +18,8 @@ const URL = '/ml-metricas/board/clientes/llamadas';
 
 const RESPUESTA = {
   llamadas: [
-    { anura_id: 7, fecha: '2026-12-02T13:05:00Z', entrante: true, atendida: true, duracion_seg: 125, cuenta: 'Interno 201', grabada: true },
-    { anura_id: 6, fecha: '2026-12-01T19:30:00Z', entrante: false, atendida: false, duracion_seg: 0, cuenta: null, grabada: false },
+    { anura_id: 7, fecha: '2026-12-02T13:05:00Z', entrante: true, atendida: true, duracion_seg: 125, quien: 'Interno 201', grabada: true, suelta: false },
+    { anura_id: 6, fecha: '2026-12-01T19:30:00Z', entrante: false, atendida: false, duracion_seg: 0, quien: 'Ventas1', grabada: false, suelta: true },
   ],
   ultimo_contacto: '2026-12-02T13:05:00Z',
   ultimo_contacto_canal: 'llamada',
@@ -59,9 +59,9 @@ describe('ClienteLlamadas', () => {
     expect(within(filas[0]).getByText('2:05')).toBeInTheDocument();
     expect(within(filas[0]).getByText('Interno 201')).toBeInTheDocument();
     expect(within(filas[0]).getAllByText('Sí')).toHaveLength(2);
-    expect(within(filas[1]).getByText('Saliente')).toBeInTheDocument();
+    expect(within(filas[1]).getByText('Saliente (tramo sin unir)')).toBeInTheDocument();
     expect(within(filas[1]).getAllByText('No')).toHaveLength(2);
-    expect(within(filas[1]).getByText('—')).toBeInTheDocument();
+    expect(within(filas[1]).getByText('Ventas1')).toBeInTheDocument();
   });
 
   it('says WhatsApp when the last contact was a chat, and when there is none', async () => {

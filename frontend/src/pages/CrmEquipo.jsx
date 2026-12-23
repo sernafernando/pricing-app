@@ -14,8 +14,9 @@ const CLIENTES = [
 /** The longest range the team listing serves (`MAX_DIAS` in services/crm_actividad.py), both ends included. */
 const MAX_DIAS = 93;
 
-// The team's total row only carries the response times: the counters stay per seller.
-const SIN_TOTAL = ['segmento', 'llamadas', 'conversaciones', 'sin_clasificar', 'sin_responder', 'respondidas_mail', 'cerradas'];
+// The team's total row only carries the calls (one between two sellers is on both their days, so theirs do not add up
+// to it) and the response times: the other counters stay per seller. These are the columns between both.
+const SIN_TOTAL = ['conversaciones', 'sin_clasificar', 'sin_responder', 'respondidas_mail', 'cerradas'];
 const mediana = (valor) => (valor == null ? '—' : minutos(valor));
 const manual = (dia, campo) => (dia.estado === 'cargado' ? dia[campo] ?? 0 : '—');
 
@@ -191,6 +192,8 @@ export default function CrmEquipo() {
                 <tr key={`equipo-${dia.fecha}`}>
                   <td className={styles.fijo}>Equipo (total)</td>
                   <td>{diaCorto(dia.fecha)}</td>
+                  <td className={styles.apagado}>—</td>
+                  <td title="Una llamada interna entre dos vendedores está en el día de cada uno y acá se cuenta una sola vez.">{dia.llamadas ?? 0}</td>
                   {SIN_TOTAL.map((columna) => (
                     <td key={columna} className={styles.apagado}>
                       —
@@ -199,6 +202,7 @@ export default function CrmEquipo() {
                   <td>{mediana(dia.mediana_respuesta_whatsapp_min)}</td>
                   <td>{mediana(dia.mediana_respuesta_mail_min)}</td>
                   <td className={styles.apagado} colSpan={2 + CLASES.length + clientes.length}>
+                    {'Llamadas: no incluye las del Grupo Ventas sin atribuir. '}
                     {dia.mail_respondidos_sin_asignar > 0
                       ? `Mail sin asignar (respondido fuera de Pricing): ${dia.mail_respondidos_sin_asignar}, mediana ${minutos(dia.mediana_respuesta_mail_sin_asignar_min)}`
                       : 'Sin mails respondidos fuera de Pricing'}

@@ -515,15 +515,16 @@ class ComprasClienteResponse(BaseModel):
 
 
 class LlamadaClienteRow(BaseModel):
-    """One Anura call of the customer (anura-etapa1 S3): never its number or a name."""
+    """One real call of the customer, as the call log shows it: never its number or the customer's name."""
 
     anura_id: int  # the call id the play button sends (stage 2): not a number or a name
     fecha: datetime
     entrante: bool
     atendida: bool
-    duracion_seg: int
-    cuenta: Optional[str] = None
+    duracion_seg: int  # talked
+    quien: str
     grabada: bool
+    suelta: bool = False
 
 
 class LlamadasClienteResponse(BaseModel):
@@ -1713,7 +1714,7 @@ def get_board_cliente_llamadas(
     """A customer's Anura calls and last contact for the customer detail of the "Clientes" view (anura-etapa1 S3, S6;
     Daniela D4b), behind the same gates as that view (`board_filter_tp`: canal validated, `_fuera_gate` 403s
     `tplink.solo` and a user without the fuera permission): its calls, newest first (date, incoming or outgoing,
-    answered, duration, the internal account, recorded), and the last contact by call or WhatsApp with the days since.
+    answered, time talked, who talked, recorded), one row per real call, and the last contact by call or WhatsApp with the days since.
     Calls are linked by the customer's phones (GBP's and ours). A customer without a GBP code has none. No number or
     name is returned. Por fuera only, like /board/clientes/compras: 422 without canal or with canal=ml, so the ML
     permission alone never reads a customer's calls. The period filters do not apply: contact is the whole history.
@@ -1732,8 +1733,9 @@ def get_board_cliente_llamadas(
                 entrante=c.entrante,
                 atendida=c.atendida,
                 duracion_seg=c.duracion_seg,
-                cuenta=c.cuenta,
+                quien=c.quien,
                 grabada=c.grabada,
+                suelta=c.suelta,
             )
             for c in datos.llamadas
         ],

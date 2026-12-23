@@ -356,6 +356,7 @@ def _llamada(db, cuenta: int | None, local: datetime, direccion: str = "saliente
             anura_id=next(_llamada_ids),
             fecha=local.replace(tzinfo=_ART).astimezone(UTC),
             direccion=direccion,
+            numero_externo="1144445555",
             cuenta_id=cuenta,
         )
     )
@@ -409,6 +410,7 @@ class TestLlamadas:
                 anura_id=next(_llamada_ids),
                 fecha=datetime(2026, 12, 8, 11, 0, tzinfo=_ART).astimezone(UTC),
                 direccion="IN",
+                numero_externo="1144445555",
                 cuenta_id=9100,  # routed through a group, answered by the second interno
                 cuenta_atendio_id=4400,
             )
@@ -455,6 +457,6 @@ class TestLlamadas:
             _legajo(db, otro, [5000 + i, 6000 + i])  # several internos each: still one query
             _llamada(db, 5000 + i, datetime(2026, 12, 3, 10, 0))
             _llamada(db, 6000 + i, datetime(2026, 12, 3, 11, 0))
-        # The sellers' calls and the sales group's unattributed ones; the internos read once (plus the group's
-        # subquery, inside the second calls query).
-        assert leer() == antes == (2, 2)
+        # The calls and their classes, read once for the sellers and the group; the internos for the sellers, for the
+        # calls' names and for the group.
+        assert leer() == antes == (2, 3)
