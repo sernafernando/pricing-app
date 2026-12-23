@@ -408,6 +408,8 @@ async def sincronizar_export_80(
             response.raise_for_status()
             # Every active order missing from the answer is archived below: an error or empty answer must stop here.
             data = erp_rows(response.json(), always_has_data=True)
+            if not any(row.get("IDPedido") for row in data):
+                raise ValueError(f"the ERP answered {len(data)} rows and none has IDPedido")
 
         logger.info(f"Obtenidos {len(data)} registros desde export_id=87")
 

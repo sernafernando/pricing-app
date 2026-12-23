@@ -160,7 +160,10 @@ class TestAnAnswerWithoutRows:
         db.commit.assert_not_called()
 
 
-@pytest.mark.parametrize("answer", ERRORS)
+WITHOUT_ORDERS = [[{"Otro": 1}], [{"IDPedido": None, "orderID": "1"}, {"IDPedido": ""}]]
+
+
+@pytest.mark.parametrize("answer", ERRORS + WITHOUT_ORDERS)
 def test_an_erp_error_never_archives_every_order(answer, monkeypatch) -> None:
     """Without orders in the answer, the endpoint would archive all the active ones."""
     TestAnAnswerWithoutRows.export(monkeypatch, answer)
