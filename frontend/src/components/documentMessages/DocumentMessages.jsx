@@ -75,8 +75,6 @@ function Message({ message, chat }) {
     setError(null);
     try {
       await action();
-      setDraft(null);
-      setDeleting(false);
     } catch (err) {
       setError(mensajeError(err, fallback));
     } finally {
@@ -87,7 +85,13 @@ function Message({ message, chat }) {
     run(async () => {
       const people = draft.includes('@') ? await chat.loadPeople() : [];
       await chat.edit(message.id, draft, mentionedIds(draft, people));
+      setDraft(null);
     }, 'No se pudo guardar el mensaje.');
+  const remove = () =>
+    run(async () => {
+      await chat.remove(message.id);
+      setDeleting(false);
+    }, 'No se pudo eliminar el mensaje.');
 
   return (
     <li className={styles.message}>
@@ -166,7 +170,7 @@ function Message({ message, chat }) {
           <button
             type="button"
             className="btn-tesla outline-subtle-danger sm"
-            onClick={() => run(() => chat.remove(message.id), 'No se pudo eliminar el mensaje.')}
+            onClick={remove}
             disabled={busy}
           >
             Eliminar

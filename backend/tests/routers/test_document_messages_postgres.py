@@ -74,6 +74,11 @@ def otro(db, usuario, monkeypatch) -> Usuario:  # noqa: F811
     permisos = {usuario.id: {PERMISO, BELL}, user.id: {PERMISO, BELL}}
     user.permisos_demo = usuario.permisos_demo = permisos
     monkeypatch.setattr(PermisosService, "tiene_permiso", lambda _, u, codigo: codigo in permisos.get(u.id, set()))
+    monkeypatch.setattr(
+        document_messages,
+        "users_with_permissions",
+        lambda _, codigos: {c: {user_id for user_id, suyos in permisos.items() if c in suyos} for c in codigos},
+    )
     return user
 
 
@@ -196,6 +201,13 @@ def test_an_empty_message_is_refused(client) -> None:  # noqa: F811
     pedido = _guardar(client)["id"]
     r = client.post(f"{CHAT}/sales_order/{pedido}", data={"body": "   "})
     assert (r.status_code, "Escribí un mensaje" in _mensaje(r)) == (422, True)
+
+
+def test_a_line_break_counts_as_one_character(client) -> None:  # noqa: F811
+    pedido = _guardar(client)["id"]
+    assert _escribir(client, pedido, "uno\r\ndos")["body"] == "uno\ndos"
+    lleno = "a\r\n" * (document_messages.MAX_BODY // 2 - 1) + "ab"
+    assert len(_escribir(client, pedido, lleno)["body"]) == document_messages.MAX_BODY
 
 
 # --- mentions ------------------------------------------------------------------------------------------------------

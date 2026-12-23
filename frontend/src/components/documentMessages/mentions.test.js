@@ -6,6 +6,7 @@ describe('mentions', () => {
   it('takes the longest name, once each, and only after an @', () => {
     expect(mentionedIds('@Ana Demo Paz y Ana Demo', PEOPLE)).toEqual([8]);
     expect(mentionedIds('@Ana Demo, @Beto Muñoz y @Ana Demo', PEOPLE)).toEqual([7, 9]);
+    expect(mentionedIds('@Ana Demo', [...PEOPLE, { id: 10, name: 'Ana Demo' }])).toEqual([7, 10]); // the same name
     expect(splitMentions('Hola @Ana Demo.', PEOPLE).map((piece) => piece.text)).toEqual(['Hola ', '@Ana Demo', '.']);
   });
 

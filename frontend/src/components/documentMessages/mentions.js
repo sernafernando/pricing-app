@@ -22,9 +22,11 @@ export function splitMentions(text, people = []) {
   return pieces;
 }
 
-export const mentionedIds = (text, people) => [
-  ...new Set(splitMentions(text, people).filter((piece) => piece.person).map((piece) => piece.person.id)),
-];
+/** Two people with the same name cannot be told apart in the text: both are told. */
+export const mentionedIds = (text, people) => {
+  const names = new Set(splitMentions(text, people).map((piece) => piece.person?.name));
+  return people.filter(({ name }) => names.has(name)).map(({ id }) => id);
+};
 
 const plainName = (text) => text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 

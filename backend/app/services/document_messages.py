@@ -33,7 +33,7 @@ from app.services import ventas_fuera_pedidos
 from app.services.compras_adjuntos_service import _validate_magic_compras
 from app.services.document_history import SALES_ORDER, publish
 from app.services.notificacion_service import NotificacionService
-from app.services.permisos_service import PermisosService
+from app.services.permisos_service import PermisosService, users_with_permissions
 from app.services.tacticals_adjuntos import borrar_archivos, formato_de, nombre_seguro
 from app.services.ventas_pedidos import PedidoNoEncontrado
 
@@ -113,11 +113,11 @@ def _may_be_mentioned(db: Session, user: Usuario, document_kind: str, document_i
 
 def people(db: Session, user: Usuario, document_kind: str, document_id: int) -> list[PersonOut]:
     """Who can be mentioned: the others who see the document and have the bell, by name."""
-    require_access(db, user, document_kind, document_id)
-    users = db.scalars(select(Usuario).where(Usuario.activo.is_(True), Usuario.id != user.id).order_by(Usuario.nombre))
-    return [
-        PersonOut(id=u.id, name=u.nombre) for u in users.all() if _may_be_mentioned(db, u, document_kind, document_id)
-    ]
+    kind = require_access(db, user, document_kind, document_id)
+    holders = users_with_permissions(db, [kind.permission, BELL])  # in one go: most of the staff is left out here
+    ids = holders[kind.permission] & holders[BELL] - {user.id}
+    users = db.scalars(select(Usuario).where(Usuario.id.in_(ids)).order_by(Usuario.nombre)).all()
+    return [PersonOut(id=u.id, name=u.nombre) for u in users if _may_be_mentioned(db, u, document_kind, document_id)]
 
 
 # --- Reading -----------------------------------------------------------------------------------------------------
@@ -233,7 +233,7 @@ def edit(db: Session, user: Usuario, message_id: int, body: str, mention_ids: Se
     if not text and not row.attachments:
         raise Invalid("Escribí un mensaje, o eliminalo.")
     mentions = _mentions(db, row.document_kind, row.document_id, text, mention_ids)
-    if text == row.body:
+    if text == row.body and (mentions or None) == row.mentions:
         db.rollback()
         return _out(row, user)
     before = {m["id"] for m in row.mentions or []}
@@ -275,7 +275,7 @@ def _own(db: Session, user: Usuario, message_id: int) -> DocumentMessage:
 
 
 def _text(body: str) -> str:
-    text = body.replace("\x00", "").strip()
+    text = body.replace("\x00", "").replace("\r\n", "\n").strip()  # a form sends CRLF
     if len(text) > MAX_BODY:
         raise Invalid(f"El mensaje puede tener hasta {MAX_BODY} caracteres.")
     return text

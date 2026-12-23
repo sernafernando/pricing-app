@@ -120,6 +120,18 @@ describe('DocumentMessages', () => {
     expect(api.delete).toHaveBeenCalledWith('/document-messages/15');
   });
 
+  it('opening a file while editing does not lose what was typed', async () => {
+    await open();
+    await userEvent.click(screen.getByRole('button', { name: 'Editar mensaje' }));
+    await userEvent.type(screen.getByRole('textbox', { name: 'Editar el mensaje' }), ' Y la factura.');
+    vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: () => '#archivo', revokeObjectURL: () => {} }));
+    await userEvent.click(screen.getByRole('button', { name: /remito-firmado/ }));
+    await waitFor(() => expect(api.get).toHaveBeenCalledWith('/document-messages/attachments/3', { responseType: 'blob' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Guardar' })).toBeEnabled());
+    expect(screen.getByRole('textbox', { name: 'Editar el mensaje' }).value).toMatch(/ Y la factura\.$/);
+    vi.unstubAllGlobals();
+  });
+
   it('brings what is new live, for its own document only, and keeps the older ones', async () => {
     api.get.mockImplementation(answerChat({ messages: MESSAGES.slice(0, 3), has_more: true }));
     render(<DocumentMessages kind="sales_order" documentId={41} />);
@@ -129,15 +141,22 @@ describe('DocumentMessages', () => {
     expect(await screen.findByText('Creó la venta')).toBeInTheDocument();
     expect(api.get).toHaveBeenLastCalledWith(URL_41, { params: { before_id: 13 } });
 
-    const nuevo = { ...MESSAGES[3], id: 16, body: 'Recién llegado' };
-    api.get.mockImplementation(answerChat({ messages: [nuevo, ...MESSAGES.slice(0, 2)], has_more: true }));
+    // More than a page came at once, and an older one was edited meanwhile.
+    const nuevo = { ...MESSAGES[3], id: 17, body: 'Recién llegado' };
+    const enMedio = { ...MESSAGES[3], id: 16, body: 'Entre medio' };
+    const todos = [nuevo, enMedio, ...MESSAGES.slice(0, 5), { ...MESSAGES[5], body: 'Creó la venta de nuevo' }];
+    api.get.mockImplementation((_, { params } = {}) => {
+      const resto = todos.filter((m) => !params || m.id < params.before_id);
+      return Promise.resolve({ data: { messages: resto.slice(0, 1), has_more: resto.length > 1 } });
+    });
     const calls = api.get.mock.calls.length;
     expect(live.channel).toBe('document-messages:changed');
     act(() => live.callback({ data: { document_kind: 'sales_order', document_id: 99 } }));
     expect(api.get).toHaveBeenCalledTimes(calls);
     act(() => live.callback({ data: { document_kind: 'sales_order', document_id: 41 } }));
     expect(await screen.findByText('Recién llegado')).toBeInTheDocument();
-    expect(screen.getByText('Creó la venta')).toBeInTheDocument();
+    expect(screen.getByText('Entre medio')).toBeInTheDocument();
+    expect(screen.getByText('Creó la venta de nuevo')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Ver anteriores' })).not.toBeInTheDocument();
   });
 
