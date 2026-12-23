@@ -59,17 +59,27 @@ class ResPartner(models.Model):
         for query in customers.text_indexes():
             self.env.cr.execute(query)
 
+    @api.model_create_multi
+    def create(self, vals_list):
+        return super().create([self._pricing_without_own_fields(vals) for vals in vals_list])
+
     def write(self, vals):
-        """Only Pricing says who cannot be invoiced and which contacts a load made. A person is refused a change of the
-        block; otherwise both fields are left as they are, because merging contacts fills the empty fields of the one
-        that stays with those of its duplicate, and neither is the duplicate's to give."""
-        own = {"pricing_block", customers.CREATED} & vals.keys()
-        if own and not self.env.su and not self.env.user.has_group(LOADER_GROUP):
-            block = vals.get("pricing_block") or False
-            if "pricing_block" in own and any(c.pricing_block and c.pricing_block != block for c in self):
+        """A person is refused a change of the block. Otherwise the fields of Pricing stay as they are and the rest is
+        written: merging contacts fills the empty fields of the one that stays with those of its duplicate."""
+        kept = self._pricing_without_own_fields(vals)
+        if "pricing_block" in vals and "pricing_block" not in kept:
+            block = vals["pricing_block"] or False
+            if any(c.pricing_block and c.pricing_block != block for c in self):
                 raise AccessError(_("Only Pricing says when this customer can be invoiced."))
-            vals = {name: value for name, value in vals.items() if name not in own}
-        return super().write(vals)
+        return super().write(kept)
+
+    def _pricing_without_own_fields(self, vals):
+        """Only Pricing says who cannot be invoiced and which contacts a load made: `vals` without them for the rest."""
+        own = {"pricing_block", customers.CREATED} & vals.keys()
+        if not own or self.env.su or self.env.user.has_group(LOADER_GROUP):
+            return vals
+        _logger.info("res.partner %s: only Pricing sets %s, left out", self.ids, ", ".join(sorted(own)))
+        return {name: value for name, value in vals.items() if name not in own}
 
     def _pricing_block_text(self):
         """Why this contact, or the company it belongs to, cannot be invoiced; empty when it can."""

@@ -309,6 +309,8 @@ class TestLoadCustomers(TransactionCase):
         self.partners.pricing_load_customers([self._customer(900001, pricing_block="no_document")])
         blocked = self._contact(900001)
         good, other = self.env["res.partner"].create([{"name": "Demo good"}, {"name": "Demo other"}])
+        by_hand = self.env["res.partner"].with_user(self.person).create({"name": "Demo", "pricing_load_created": True})
+        self.assertFalse(by_hand.pricing_load_created)
         merge = self.env["base.partner.merge.automatic.wizard"].with_user(self.person)
         merge._merge([blocked.id, other.id], blocked)
         self.assertEqual((blocked.pricing_block, blocked.pricing_load_created), ("no_document", True))

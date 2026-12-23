@@ -6,6 +6,7 @@ from __future__ import annotations
 import importlib
 import sys
 from collections.abc import Iterator
+from contextlib import nullcontext
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
 from typing import Any
@@ -33,6 +34,7 @@ class Model:
 
     def __init__(self, *rows: dict[str, Any], loader: bool = False, su: bool = False) -> None:
         self.rows = rows
+        self.ids = list(range(1, len(rows) + 1))
         user = SimpleNamespace(has_group=lambda _group: loader)
         self.env = SimpleNamespace(su=su, user=user, cr=SimpleNamespace(savepoint=None))
         self._fields = dict.fromkeys(MERGED)
@@ -42,6 +44,9 @@ class Model:
 
     def with_context(self, **_context: Any) -> "Model":
         return self
+
+    def create(self, vals_list: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        return [contact(**vals) for vals in vals_list]
 
     def write(self, vals: dict[str, Any]) -> bool:
         for row in self.rows:
@@ -53,7 +58,7 @@ class Model:
 def module(monkeypatch: pytest.MonkeyPatch) -> Iterator[ModuleType]:
     odoo = ModuleType("odoo")
     odoo._ = lambda message, *args: message % args if args else message
-    odoo.api = SimpleNamespace(model=lambda method: method)
+    odoo.api = SimpleNamespace(model=lambda method: method, model_create_multi=lambda method: method)
     odoo.fields = SimpleNamespace(**dict.fromkeys(("Integer", "Char", "Boolean"), lambda *_a, **_k: None))
     odoo.models = SimpleNamespace(Model=Model)
     errors = ModuleType("odoo.exceptions")
@@ -105,6 +110,20 @@ def test_a_person_never_lifts_nor_changes_a_block(module, value) -> None:
     assert [row["name"] for row in rows] == ["Demo", "Demo"]
 
 
+def test_a_contact_a_person_creates_is_neither_blocked_nor_made_by_a_load(module, caplog) -> None:
+    caplog.set_level("INFO")
+    values = {"name": "Demo", "pricing_block": "no_document", "pricing_load_created": True}
+    assert module.ResPartner().create([values, {"name": "Other"}]) == [contact(), contact(name="Other")]
+    assert "pricing_block" in caplog.text and "Demo" not in caplog.text
+    assert module.ResPartner(loader=True).create([values]) == [contact(**values)]
+
+
+def test_a_value_left_out_is_told_in_the_log(module, caplog) -> None:
+    caplog.set_level("INFO")
+    module.ResPartner(contact()).write({"pricing_block": "no_document"})
+    assert "pricing_block" in caplog.text
+
+
 def test_a_person_never_says_a_load_made_a_contact_nor_the_opposite(module) -> None:
     by_hand, loaded = contact(), contact(pricing_load_created=True)
     values = {"name": "New", "pricing_load_created": True}
@@ -129,3 +148,21 @@ def test_a_load_survives_every_refusal_of_odoo(module, monkeypatch) -> None:
     module.ResPartner(loader=True).pricing_load_customers([{"pricing_cust_id": 1, "name": "Demo"}])
     refused = seen[0][5]
     assert issubclass(RedirectWarning, refused) and issubclass(UserError, refused)
+
+
+def test_undoing_keeps_a_contact_odoo_refuses_to_archive(module, monkeypatch) -> None:
+    class SignsIn(SimpleNamespace):
+        def __setattr__(self, name: str, value: Any) -> None:
+            raise RedirectWarning
+
+    contacts = module.ResPartner(loader=True)
+    contacts.env.flush_all = lambda: None
+    contacts.env.cr.savepoint = nullcontext
+    used, archived = SignsIn(id=101, pricing_cust_id=1), SimpleNamespace(id=102, pricing_cust_id=2, active=True)
+    contacts.search = lambda _domain: [used, archived]
+    monkeypatch.setattr(module.customers, "in_use", lambda _cr, ids: set(ids))
+    assert contacts.pricing_unload_customers([[1, 101], [2, 102]]) == [
+        {"pricing_cust_id": 1, "result": "kept"},
+        {"pricing_cust_id": 2, "result": "archived"},
+    ]
+    assert archived.active is False
