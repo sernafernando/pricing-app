@@ -7,12 +7,13 @@ import logging
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 from typing import Optional
-from datetime import date, datetime
+from datetime import date
 
 logger = logging.getLogger(__name__)
 
 from app.core.database import get_async_db
 from app.api.deps import get_current_admin
+from app.services import clientes_gbp_sync
 from app.services.erp_worker_client import erp_worker_client
 from app.models.tb_brand import TBBrand
 from app.models.tb_category import TBCategory
@@ -472,6 +473,7 @@ async def sync_customers(
     - Si se proporciona cust_id, sincroniza solo ese cliente
     - Si se proporcionan from_cust_id y to_cust_id, sincroniza el rango
     - Si no se proporcionan filtros, sincroniza desde el último ID que tenemos
+    - Un cliente que ya está se actualiza solo si GBP lo cambió después, y conserva lo editado en Pricing
     """
     try:
         # Si no hay parámetros, calcular desde el último cust_id
@@ -482,103 +484,15 @@ async def sync_customers(
         if not to_cust_id and not cust_id:
             to_cust_id = from_cust_id + 10000 - 1  # batch de 10k por defecto
 
-        # Obtener datos del worker
-        customers = await erp_worker_client.get_customers(
-            cust_id=cust_id, from_cust_id=from_cust_id, to_cust_id=to_cust_id
-        )
-
-        insertados = 0
-        actualizados = 0
-
-        # Obtener IDs existentes para este batch
-        cust_ids = [c.get("cust_id") for c in customers if c.get("cust_id")]
-        existing = db.query(TBCustomer.cust_id).filter(TBCustomer.cust_id.in_(cust_ids)).all()
-        ids_existentes = {id[0] for id in existing}
-
-        for cust_data in customers:
-            cust_id_val = cust_data.get("cust_id")
-            if not cust_id_val:
-                continue
-
-            comp_id = cust_data.get("comp_id", 1)
-
-            # Parsear fechas
-            cust_cd = None
-            if cust_data.get("cust_cd"):
-                try:
-                    cust_cd = datetime.fromisoformat(str(cust_data["cust_cd"]).replace("Z", "+00:00"))
-                except Exception as e:
-                    logger.warning("Error parsing cust_cd for customer %s: %s", cust_id_val, e)
-
-            cust_lastupdate = None
-            if cust_data.get("cust_LastUpdate"):
-                try:
-                    cust_lastupdate = datetime.fromisoformat(str(cust_data["cust_LastUpdate"]).replace("Z", "+00:00"))
-                except Exception as e:
-                    logger.warning("Error parsing cust_LastUpdate for customer %s: %s", cust_id_val, e)
-
-            # Parsear booleanos
-            def parse_bool(value):
-                if value is None:
-                    return None
-                if isinstance(value, bool):
-                    return value
-                if isinstance(value, str):
-                    return value.lower() in ("true", "1", "yes")
-                return bool(value)
-
-            # Preparar datos
-            datos = {
-                "comp_id": comp_id,
-                "cust_id": cust_id_val,
-                "bra_id": cust_data.get("bra_id"),
-                "cust_name": cust_data.get("cust_name"),
-                "cust_name1": cust_data.get("cust_name1"),
-                "fc_id": cust_data.get("fc_id"),
-                "cust_taxnumber": cust_data.get("cust_taxNumber"),
-                "tnt_id": cust_data.get("tnt_id"),
-                "cust_address": cust_data.get("cust_address"),
-                "cust_city": cust_data.get("cust_city"),
-                "cust_zip": cust_data.get("cust_zip"),
-                "country_id": cust_data.get("country_id"),
-                "state_id": cust_data.get("state_id"),
-                "cust_phone1": cust_data.get("cust_phone1"),
-                "cust_cellphone": cust_data.get("cust_cellPhone"),
-                "cust_email": cust_data.get("cust_email"),
-                "sm_id": cust_data.get("sm_id"),
-                "sm_id_2": cust_data.get("sm_id_2"),
-                "cust_inactive": parse_bool(cust_data.get("cust_inactive")),
-                "prli_id": cust_data.get("prli_id"),
-                "cust_mercadolibrenickname": cust_data.get("cust_MercadoLibreNickName"),
-                "cust_mercadolibreid": cust_data.get("cust_MercadoLibreID"),
-                "cust_cd": cust_cd,
-                "cust_lastupdate": cust_lastupdate,
-            }
-
-            if cust_id_val in ids_existentes:
-                # Actualizar
-                db.query(TBCustomer).filter(TBCustomer.comp_id == comp_id, TBCustomer.cust_id == cust_id_val).update(
-                    datos
-                )
-                actualizados += 1
-            else:
-                # Insertar
-                nuevo = TBCustomer(**datos)
-                db.add(nuevo)
-                insertados += 1
-
-            # Commit cada 500 registros
-            if (insertados + actualizados) % 500 == 0:
-                db.commit()
-
-        db.commit()
+        desde, hasta = (cust_id, cust_id) if cust_id else (from_cust_id, to_cust_id)
+        resultado = await clientes_gbp_sync.sincronizar_rango(db, desde, hasta)
 
         return {
             "success": True,
             "message": "Clientes sincronizados correctamente",
-            "insertados": insertados,
-            "actualizados": actualizados,
-            "total": insertados + actualizados,
+            "insertados": resultado.nuevos,
+            "actualizados": resultado.actualizados,
+            "total": resultado.nuevos + resultado.actualizados,
             "rango": {"from": from_cust_id or cust_id, "to": to_cust_id or cust_id},
         }
 
