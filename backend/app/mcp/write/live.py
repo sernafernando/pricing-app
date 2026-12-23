@@ -228,6 +228,20 @@ def web_que_sigue(db: Session, item_id: int, precio_clasica: float) -> tuple[flo
     return None if isinstance(previsto, str) else (_float(pricing.precio_web_transferencia), previsto.precio)
 
 
+def web_sin_recalcular(db: Session, item_id: int) -> tuple[str, float | None] | None:
+    """(why, stored price) of a Web Transferencia that follows the Clásica and cannot be computed now, so the recompute
+    after a Clásica write left it as it was; None when there is none or it can be computed."""
+    from app.services.web_transferencia import SIN_PORCENTAJE, precio_web_previsto
+
+    pricing = db.query(ProductoPricing).filter(ProductoPricing.item_id == item_id).first()
+    if pricing is None or not (pricing.participa_web_transferencia and pricing.web_transf_sigue_clasica):
+        return None
+    if pricing.porcentaje_markup_web is None:
+        return SIN_PORCENTAJE, _float(pricing.precio_web_transferencia)
+    previsto = precio_web_previsto(db, item_id, float(pricing.porcentaje_markup_web))
+    return (previsto, _float(pricing.precio_web_transferencia)) if isinstance(previsto, str) else None
+
+
 def estados(db: Session, mlas: list[str]) -> dict[str, str]:
     """Publication status per MLA as the pause/activate service reads it (missing key = unknown)."""
     from app.services.ml_publication_status_service import fetch_publication_status_by_mla

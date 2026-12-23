@@ -1007,3 +1007,84 @@ def test_a_first_clasica_tells_its_cuotas_too(mcp_client, conn, db, puede_aproba
     planned = _primera_clasica(mcp_client, conn, db)
     cuotas = _estado(db, 3805)["cuotas"]
     assert f"3: sin precio → {_texto(cuotas[0])}" in planned["filas"][0]["tambien_cambia"]
+
+
+# ---------------------------------------------------------------- undo of a Clásica whose Web Transferencia follows
+
+
+def _deshacer_sin(client, conn, db, plan_id: str, item_id: int, campo: str | None) -> dict:
+    """Undo the plan after the product lost `campo` (its cost or VAT); the undone row."""
+    if campo is not None:
+        db.query(ProductoERP).filter_by(item_id=item_id).update({campo: None})
+        db.commit()
+    undo = {"modo": "plan", "motivo": "x", "deshacer_plan_id": plan_id}
+    _, body = write_call(client, conn.headers, "accion_deshacer", undo)
+    _, result = apply(client, conn, "accion_deshacer", body)
+    [fila] = result["resultados"]
+    assert fila["resultado"] == "ok", result
+    return fila
+
+
+@pytest.mark.parametrize(("tool", "args"), [(c[0], c[1]) for c in CAMBIOS if "pvp" not in c[2]])
+def test_undo_of_a_clasica_tells_that_the_web_price_was_not_recomputed(mcp_client, conn, db, tool, args):
+    _con_precio(db, participa=True)
+    before = _precios(db)
+    planned = _cambiar(mcp_client, conn, tool, args)
+    web = _precios(db)["precio_web_transferencia"]
+    fila = _deshacer_sin(mcp_client, conn, db, planned["plan_id"], 9100, "costo")
+    assert "Web Transferencia" in fila["detalle"] and "no se recalculó" in fila["detalle"]
+    assert "no tiene costo" in fila["detalle"] and _texto(web) in fila["detalle"]
+    assert _precios(db) == {**before, "precio_web_transferencia": web}
+    accion = db.query(McpWriteAction).get(fila["nueva_accion_id"])
+    assert accion.detalle == fila["detalle"]  # what Acciones IA shows
+
+
+@pytest.mark.parametrize(("campo", "motivo"), [("costo", "no tiene costo"), ("iva", "no tiene IVA")])
+def test_undo_of_a_first_clasica_tells_that_the_web_price_was_not_recomputed(
+    mcp_client, conn, db, puede_aprobar, campo, motivo
+):
+    planned = _primera_clasica(mcp_client, conn, db)
+    pricing = _pricing(db, 3805)
+    pricing.participa_web_transferencia, pricing.porcentaje_markup_web = True, 12.0
+    db.flush()
+    wt.recalcular_precios_web(db, [3805], wt.MOTIVO_N, forzar=True)
+    db.commit()
+    fila = _deshacer_sin(mcp_client, conn, db, planned["plan_id"], 3805, campo)
+    assert "no se recalculó" in fila["detalle"] and motivo in fila["detalle"]
+    assert _estado(db, 3805)["clasica"] is None
+
+
+@pytest.mark.parametrize("caso", ["con_costo", "no_sigue", "no_participa", "pvp"])
+def test_undo_says_nothing_when_no_web_price_was_left_behind(mcp_client, conn, db, caso):
+    _con_precio(db, participa=caso != "no_participa")
+    if caso == "no_sigue":
+        _pricing(db, 9100).web_transf_sigue_clasica = False
+        db.commit()
+    tool, args, _ = CAMBIOS[1] if caso == "pvp" else CAMBIOS[0]
+    planned = _cambiar(mcp_client, conn, tool, args)
+    fila = _deshacer_sin(mcp_client, conn, db, planned["plan_id"], 9100, None if caso == "con_costo" else "costo")
+    assert not fila["detalle"]
+
+
+def test_a_failed_check_of_the_web_price_does_not_turn_the_undo_into_an_error(mcp_client, conn, db, monkeypatch):
+    from app.mcp.write import live
+
+    def falla(*args: Any) -> None:
+        raise RuntimeError("boom")
+
+    _con_precio(db, participa=True)
+    before = _precios(db)
+    planned = _cambiar(mcp_client, conn, *CAMBIOS[0][:2])
+    monkeypatch.setattr(live, "web_sin_recalcular", falla)
+    fila = _deshacer_sin(mcp_client, conn, db, planned["plan_id"], 9100, None)
+    assert "no se pudo comprobar" in fila["detalle"] and _precios(db) == before
+
+
+def test_undo_tells_a_following_web_price_that_never_had_a_percentage(mcp_client, conn, db):
+    _con_precio(db)
+    pricing = _pricing(db, 9100)
+    pricing.participa_web_transferencia, pricing.porcentaje_markup_web = True, None
+    db.commit()
+    planned = _cambiar(mcp_client, conn, *CAMBIOS[0][:2])
+    fila = _deshacer_sin(mcp_client, conn, db, planned["plan_id"], 9100, None)
+    assert "sigue sin precio" in fila["detalle"] and "no tiene % de Web Transferencia" in fila["detalle"]
