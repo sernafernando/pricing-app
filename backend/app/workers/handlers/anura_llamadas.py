@@ -2,13 +2,14 @@
 
 No cron: a schedule-only handler on the main worker (`pricing-worker.service` / `REGISTRY`), in its own thread so a
 slow Anura never delays `order_metrics.drain`. The first runs are the backfill (`app.services.anura.llamadas`).
-Read-only toward Anura. Unset `ANURA_CLIENT_ID` / `ANURA_CLIENT_PASSWORD` / `ANURA_REFRESH_TOKEN` = nothing runs.
+Read-only toward Anura. Unset `ANURA_CLIENT_ID` / `ANURA_CLIENT_PASSWORD` = nothing runs.
 
-Token (S5): the access token is cached in this handler across runs. When Anura refuses the offline token, the handler
-logs it and alerts the owner ONCE, then stops polling until the worker restarts (with a new `ANURA_REFRESH_TOKEN`); it
-never requests a new offline token. When Anura rotates the refresh token, the new one is stored in `anura_credencial`
+Token (S5): the access token is cached in this handler across runs. When Anura refuses the offline token (it
+ends the session at about 20 days), `app.services.anura.renovacion` gets a new one, within its hard limits, and the
+sync resumes in the same run; it also renews it ahead, at night. While it cannot, the runs do not call Anura, except
+one plain refresh a day in case the token works again. Only production requests a token. When Anura rotates the refresh token, the new one is stored in `anura_credencial`
 (`app.services.anura.credencial`) and used from then on, also after a restart, until the owner loads a different
-`ANURA_REFRESH_TOKEN`. A 429 on the token is not a refusal: the same token is retried next run, and the owner is alerted
+`ANURA_REFRESH_TOKEN`. A 429 on the token is not a refusal: the same token is retried next run, and the owner is alerted of a 429
 only when it lasts `RATE_LIMIT_ALERTA_CORRIDAS` runs in a row. A network error or a failed call is only retried on
 the next run. Errors are reported by status code or exception type: never a token, a number or a name.
 """
@@ -23,7 +24,7 @@ import httpx
 
 from app.core import database
 from app.core.config import settings
-from app.services.anura import acceso
+from app.services.anura import acceso, renovacion
 from app.services.anura.client import AnuraClient, AnuraError, AnuraRateLimitError, AnuraTokenError, AnuraTokens
 from app.services.anura.llamadas import SessionFactory, sincronizar
 from app.services.wabot_client import send_to_owner
@@ -32,10 +33,7 @@ from app.workers.context import JobResult, WorkerContext
 logger = logging.getLogger(__name__)
 
 HANDLER_NAME = "anura.llamadas"
-ALERTA_TOKEN = (
-    "Pricing: Anura rechazó el token de acceso (ANURA_REFRESH_TOKEN). La lectura de llamadas quedó detenida. "
-    "Hay que cargar un token nuevo en el .env del backend y reiniciar el worker."
-)
+REINTENTO_RECHAZADO = timedelta(days=1)
 # A 429 on the token is retried every run; the owner hears of it only when it lasts this many runs in a row (1 h).
 RATE_LIMIT_ALERTA_CORRIDAS = 12
 ALERTA_RATE_LIMIT = (
@@ -45,7 +43,7 @@ ALERTA_RATE_LIMIT = (
 
 
 def _configured() -> bool:
-    return bool(settings.ANURA_CLIENT_ID and settings.ANURA_CLIENT_PASSWORD and settings.ANURA_REFRESH_TOKEN)
+    return bool(settings.ANURA_CLIENT_ID and settings.ANURA_CLIENT_PASSWORD)
 
 
 class AnuraLlamadasHandler:
@@ -69,8 +67,9 @@ class AnuraLlamadasHandler:
         self._now = now or (lambda: datetime.now(UTC))
         self._token_transport = token_transport
         self._tokens: Optional[AnuraTokens] = None
-        self._token_rechazado = False
+        self._rechazado: Optional[tuple[str, datetime]] = None  # the refused refresh token (secret), and when
         self._limitado_corridas = 0
+        self._renovado_at: Optional[datetime] = None  # when Pricing last renewed the access by itself
 
     def _token_source(self) -> AnuraTokens:
         """The token client, built once per process (`acceso`): every refresh starts from the stored token."""
@@ -83,8 +82,66 @@ class AnuraLlamadasHandler:
     def run(self, ctx: WorkerContext) -> JobResult:
         if not _configured():
             return JobResult(success=True, detail={"skipped": "anura_not_configured"})
-        if self._token_rechazado:
-            return JobResult(success=True, detail={"skipped": "anura_token_refused"})
+        if self._rechazado and self._now() - self._rechazado[1] >= REINTENTO_RECHAZADO:
+            self._rechazado = None
+        renovacion_previa: Optional[str] = None
+        result: Optional[JobResult] = None
+        for _ in range(3):  # refused, resumed with the token another process stored, refused again: renewed
+            if self._rechazado is not None:
+                renovacion_previa = self._renovar(self._rechazado[0])
+                if renovacion_previa not in (renovacion.RENOVADA, renovacion.YA_RENOVADA):
+                    return result or JobResult(
+                        success=True, detail={"skipped": "anura_token_refused", "renovacion": renovacion_previa}
+                    )
+                self._rechazado = None
+            result = self._corrida(ctx)
+            if self._rechazado is None:
+                break
+        assert result is not None
+        if result.success and renovacion_previa is None:
+            self._adelantar()
+        if result.success and self._renovado_at is not None:  # shown in the worker's `last_result`
+            result = JobResult(
+                success=True, detail={**result.detail, "acceso_renovado_at": self._renovado_at.isoformat()}
+            )
+        return result
+
+    def _renovar(self, rechazado: Optional[str]) -> str:
+        """Ask `renovacion` for a working token (None = ahead of time). Its state; an error is logged by type."""
+        if settings.is_dev_or_test:  # its database does not know production's limits: it must never request one
+            return renovacion.SOLO_PRODUCCION
+        try:
+            estado = renovacion.renovar(
+                self._session_factory,
+                settings,
+                rechazado=rechazado,
+                now=self._now,
+                transport=self._token_transport,
+                alertar=lambda mensaje: send_to_owner(mensaje),
+            ).estado
+        except Exception as exc:  # noqa: BLE001 -- the type only; the attempt, if made, is already recorded
+            logger.warning("%s: renewal: %s", HANDLER_NAME, type(exc).__name__)
+            return renovacion.ESPERA
+        if estado in (renovacion.RENOVADA, renovacion.YA_RENOVADA):
+            self._tokens = None
+        if estado == renovacion.RENOVADA:
+            self._renovado_at = self._now()
+        return estado
+
+    def _adelantar(self) -> None:
+        """Renew before Anura ends the session, when it is time. The current token stays in use if it fails."""
+        try:
+            with self._session_factory() as db:
+                toca = renovacion.toca_adelantar(db, settings, self._now())
+                self._renovado_at = renovacion.renovado_at(db)
+        except Exception as exc:  # noqa: BLE001 -- checked again next run
+            logger.warning("%s: renewal: %s", HANDLER_NAME, type(exc).__name__)
+            return
+        if toca:
+            self._renovar(None)
+
+    def _corrida(self, ctx: WorkerContext) -> JobResult:
+        """One sync with the current token. A refused token is left in `_rechazado`."""
         try:
             tokens = self._token_source()
         except Exception as exc:  # noqa: BLE001 -- reading the stored token failed: retried next run, type only
@@ -114,9 +171,8 @@ class AnuraLlamadasHandler:
             return self._limitado(exc)
         except AnuraTokenError as exc:
             self._limitado_corridas = 0
-            self._token_rechazado = True
-            logger.error("%s: %s; polling stopped until the worker restarts", HANDLER_NAME, exc)
-            logger.info("%s: owner alert %s", HANDLER_NAME, send_to_owner(ALERTA_TOKEN))
+            self._rechazado = (self._token_source().refresh_en_uso, self._now())
+            logger.error("%s: %s", HANDLER_NAME, exc.detalle)
             return JobResult(success=False, detail={"error": str(exc)}, error=str(exc))
         except AnuraError as exc:
             self._limitado_corridas = 0
