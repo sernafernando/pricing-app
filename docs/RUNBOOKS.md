@@ -706,7 +706,7 @@ Pricing is down only between the stop of pricing-api and its first answer. Measu
   - The live-update (SSE) streams never ended by themselves. They end on SIGTERM since 2026-12-23 (`app/core/sse.py`).
   - The ML activity drain behind `POST /ml-ventas-ops/activity/ping` runs almost all the time: in the first stop with
     the streams fixed (2026-12-23), three processes closed in 1 s and the one draining took 37 s. It now asks
-    `app/core/shutdown.py` before each call to ML and stops there. The cursor does not move past the page in progress,
+    `app/core/shutdown.py` between its calls to ML and stops there. The cursor does not move past the page in progress,
     so the next drain asks for it again; an order is never stored without the payments it came with.
   - A new long `BackgroundTasks` that can resume later has to ask `raise_if_stopping()` between two steps too.
 - **Limit of the stop: 60 s** (`TimeoutStopSec` in the pricing-api drop-in), a safety net: every request in progress may

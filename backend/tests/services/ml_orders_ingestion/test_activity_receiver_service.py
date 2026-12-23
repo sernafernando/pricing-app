@@ -1007,6 +1007,35 @@ class TestTheProcessIsStopping:
         assert (self._cursor(db).state, self._cursor(db).activity_cursor) == ("idle", None)
         assert "stalled" not in caplog.text and "ERROR" not in [r.levelname for r in caplog.records]
 
+    def test_the_notified_shipments_are_read_a_few_at_a_time(self, db, monkeypatch):
+        ids = range(900, 900 + 3 * service.SHIPMENTS_PER_READ)
+        db.add_all(MlShipmentOps(shipment_id=i, last_synced_at=datetime.now(timezone.utc)) for i in ids)
+        db.commit()
+        page = _page([_shipment_event(i) for i in ids], has_more=False, next_cursor="c1")
+        monkeypatch.setattr(ml_webhook_client, "get_activity", AsyncMock(return_value=page))
+        shipments = self._stop_after(monkeypatch, "get_shipment", None)
+
+        result = service.drain_activity()
+
+        assert shipments.await_count == service.SHIPMENTS_PER_READ
+        assert result.error is None and self._cursor(db).activity_cursor is None
+
+    @pytest.mark.parametrize("during, stored", [("get_shipment", 0), ("get_shipment_costs", 2)])
+    def test_it_stops_between_shipments_and_between_their_costs(self, db, feed, monkeypatch, during, stored):
+        orders = {i: {**_order(i), "shipping": {"id": 900 + i}} for i in (1, 2)}
+        monkeypatch.setattr(ml_webhook_client, "get_order", AsyncMock(side_effect=orders.get))
+        db.add_all(
+            MlShipmentOps(shipment_id=900 + i, order_id=i, last_synced_at=datetime.now(timezone.utc)) for i in (1, 2)
+        )
+        db.commit()
+        calls = self._stop_after(monkeypatch, during, None)
+
+        result = service.drain_activity()
+
+        assert calls.await_count == 1
+        assert db.query(MlOrdersOps).count() == stored
+        assert result.error is None and self._cursor(db).activity_cursor is None
+
     def test_an_order_is_never_stored_without_the_payments_it_came_with(self, db, feed, monkeypatch):
         """Its payments were already complete: stored with ML's new version and the old payments, nothing would ask
         for them again and a refund would stay unseen."""

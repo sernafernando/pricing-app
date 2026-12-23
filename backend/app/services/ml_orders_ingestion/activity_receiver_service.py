@@ -180,6 +180,9 @@ MAX_ACTIVITY_ORDER_FETCHES_PER_PASS = 500
 # raising anything would not help.
 ACTIVITY_PAGE_LIMIT = 100
 
+# Notified shipments read from ML at once; a deploy waits for one of these reads, not for the whole page.
+SHIPMENTS_PER_READ = 8
+
 if ACTIVITY_PAGE_LIMIT >= MAX_ACTIVITY_ORDER_FETCHES_PER_PASS:
     raise RuntimeError(
         "activity_receiver_service.ACTIVITY_PAGE_LIMIT must stay BELOW "
@@ -776,18 +779,24 @@ def drain_activity() -> ActivityDrainResult:
                 with get_background_db() as db:
                     shipment_refresh.mark_notified(db, notified)
                     db.commit()
-            raise_if_stopping()
             try:
                 page_shipments = [sid for sid in notified if sid not in refreshed_this_pass]
-                if page_shipments and not _pass_deadline_reached(pass_started_at):
-                    refreshed_this_pass.update(page_shipments)
+                for start in range(0, len(page_shipments), SHIPMENTS_PER_READ):
+                    if is_stopping() or _pass_deadline_reached(pass_started_at):
+                        break
+                    group = page_shipments[start : start + SHIPMENTS_PER_READ]
+                    refreshed_this_pass.update(group)
                     restante = (pass_started_at + PASS_TIME_BUDGET - datetime.now(timezone.utc)).total_seconds()
-                    lectura = shipment_refresh.refresh_shipments(page_shipments, restante)
+                    lectura = shipment_refresh.refresh_shipments(group, restante)
                     result.shipments_refreshed += len(lectura.payloads)
+                    if lectura.rate_limited:  # the periodic pass reads the rest
+                        break
             except Exception:
                 logger.warning(
                     "activity_receiver: direct shipment re-read failed; left to the periodic pass", exc_info=True
                 )
+
+            raise_if_stopping()
 
             if page_not_attempted:
                 # The budget (or the deadline) was spent before every new
