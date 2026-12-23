@@ -1,6 +1,6 @@
 /**
  * CRM → Mail on a phone or a narrow window: opening a mail shows it over the list, and "Volver a la lista" or the
- * browser's back return to the list where it was. From 1101px on, the three panes stay side by side. Real page, real
+ * browser's back return to the list where it was. The top bar wraps, so nothing in it is cut. From 1101px on, the three panes stay side by side. Real page, real
  * CSS, real Chromium, invented data.
  *
  *   VITE_MAIL_ANGOSTO_SHOTS_DIR=<dir> run_tests.sh frontend src/test/visual/mailLectorAngosto.visual.test.jsx
@@ -71,7 +71,28 @@ const seVe = (el) => {
   return r.width > 0 && el.contains(document.elementFromPoint(r.left + r.width / 2, Math.min(r.top + r.height / 2, window.innerHeight - 1)));
 };
 
+// Every control of the top bar, whole and on top: both ends of it, not only its middle.
+const barraEntera = () => {
+  const barra = document.querySelector('header').getBoundingClientRect();
+  const controles = [
+    page.getByLabelText('Buzón'),
+    page.getByLabelText('Buscar', { exact: true }),
+    page.getByRole('button', { name: 'Mi firma' }),
+    page.getByRole('button', { name: 'Nuevo mail' }),
+  ].map((c) => c.element());
+  const [, , firma, nuevo] = controles.map((el) => el.getBoundingClientRect().top);
+  expect(nuevo).toBe(firma); // the two buttons on one line
+  controles.forEach((el) => {
+    const c = el.getBoundingClientRect();
+    expect(c.left).toBeGreaterThanOrEqual(barra.left);
+    expect(c.right).toBeLessThanOrEqual(barra.right);
+    expect(c.bottom).toBeLessThanOrEqual(barra.bottom);
+    [c.left + 6, c.right - 6].forEach((x) => expect(el.contains(document.elementFromPoint(x, c.top + c.height / 2))).toBe(true));
+  });
+};
+
 describe.each([
+  [360, 740, 'light'],
   [390, 844, 'light'],
   [390, 844, 'dark'],
   [768, 1024, 'light'],
@@ -82,22 +103,25 @@ describe.each([
     setTheme(theme);
     abrir();
     await expect.element(fila(1)).toBeVisible();
+    barraEntera();
+    await shot(`barra-${ancho}-${theme}`);
     await userEvent.click(page.getByRole('checkbox', { name: 'Seleccionar Pedido de cotización 2', exact: true }));
     lista().scrollTop = lista().scrollHeight; // the end, where any change of height would move it
-    const lugar = lista().scrollTop;
-    expect(lugar).toBeGreaterThan(200);
     await shot(`lista-${ancho}-${theme}`);
 
     await userEvent.click(fila(29));
     const lector = page.getByRole('article');
     await expect.element(lector).toBeVisible();
+    const lugar = lista().scrollTop; // the click itself may bring the row fully into view
+    expect(lugar).toBeGreaterThan(200);
     const caja = lector.element().getBoundingClientRect();
     expect(caja.width).toBeGreaterThan(ancho * 0.85);
-    expect(caja.height).toBeGreaterThan(alto * 0.6);
+    expect(caja.height).toBeGreaterThan(alto * 0.55);
     expect(lector.element().scrollWidth).toBeLessThanOrEqual(lector.element().clientWidth);
     expect(seVe(lector.element())).toBe(true);
     const asunto = page.getByRole('heading', { name: 'Pedido de cotización 29' }).element().getBoundingClientRect();
     expect(asunto.height).toBeLessThan(40); // one line, whatever the buttons take
+    barraEntera();
     await shot(`mail-${ancho}-${theme}`);
 
     await userEvent.click(page.getByRole('button', { name: 'Volver a la lista' }));
@@ -108,7 +132,7 @@ describe.each([
 
     await userEvent.click(fila(28));
     await expect.element(lector).toBeVisible();
-    const segundo = lista().scrollTop; // the click itself may bring that row fully into view
+    const segundo = lista().scrollTop;
     window.history.back();
     await expect.element(lector).not.toBeInTheDocument();
     expect(window.location.pathname).toBe('/mail');
@@ -120,6 +144,9 @@ it('at 1366 the mail opens next to the list, with no back button', async () => {
   await page.viewport(1366, 768);
   setTheme('light');
   abrir();
+  await expect.element(fila(1)).toBeVisible();
+  barraEntera();
+  expect(document.querySelector('header').getBoundingClientRect().height).toBe(57); // one line, as always (56 and its border)
   await userEvent.click(fila(1));
   await expect.element(page.getByRole('article')).toBeVisible();
   expect(seVe(lista())).toBe(true);
