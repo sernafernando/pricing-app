@@ -653,7 +653,7 @@ def enviada(factura_odoo, monkeypatch: pytest.MonkeyPatch):
     def cursor():
         yield None
 
-    factura.id = 1
+    factura.id, factura.pricing_clave = 1, "ARS-1"
     factura.env = lambda cr: {"pricing.afip.request": Pedidos()}
     factura.journal_id = SimpleNamespace(id=8, l10n_ar_afip_pos_number=1)
     factura.l10n_latam_document_type_id = SimpleNamespace(code="1")
@@ -711,3 +711,56 @@ def test_an_invoice_closed_by_a_person_is_never_sent_again(enviada) -> None:
     with pytest.raises(Exception, match="entered by hand"):
         enviada._pricing_issue()
     assert enviada.hechos == []
+
+
+def test_the_message_names_the_invoice_that_changed(enviada) -> None:
+    """The one being sent may be another of the series, and Pricing shows the message for that one."""
+    enviada.amount_total = 242.0
+    with pytest.raises(Exception, match="ARS-1"):
+        enviada._pricing_check_unchanged({**ENVIADA, "number": 5})
+
+
+@pytest.fixture()
+def en_otro_diario(enviada):
+    """The same invoice in a journal that does not ask WSFE, and BCentral's own way of posting it."""
+    clase = type(enviada)
+    clase.__iter__ = lambda self: iter([self])
+    clase.__sub__ = lambda self, otras: self
+    clase.filtered = lambda self, condicion: [m for m in self if condicion(m)]
+    for metodo in ("action_post", "do_pyafipws_request_cae"):
+        setattr(clase.__bases__[0], metodo, lambda self, metodo=metodo: self.hechos.append(metodo))
+    pedidos = enviada.env
+
+    class Entorno:
+        context: dict = {}
+
+        def __call__(self, cr):
+            return pedidos(cr)
+
+    enviada.env, enviada.afip_auth_code = Entorno(), False
+    enviada.journal_id = SimpleNamespace(
+        id=9, l10n_ar_afip_pos_number=3, l10n_ar_afip_pos_system="FEERCEL", afip_ws="wsfex"
+    )
+    return enviada
+
+
+ACCIONES = ["action_post", "do_pyafipws_request_cae", "_pricing_unlink_unresolved"]
+
+
+@pytest.mark.parametrize("accion", ACCIONES)
+@pytest.mark.parametrize("diario", [9, 8])  # moved to another one, or its own one was set up again
+def test_an_unanswered_invoice_does_not_go_out_through_another_journal(en_otro_diario, accion, diario) -> None:
+    en_otro_diario.journal_id.id = diario
+    with pytest.raises(Exception, match="ARCA"):
+        getattr(en_otro_diario, accion)()
+    assert en_otro_diario.hechos == []
+
+
+@pytest.mark.parametrize("accion", ACCIONES[:2])
+@pytest.mark.parametrize("cambio", [{"afip_auth_code": "86000000000001"}, {"move_type": "in_invoice"}, {}])
+def test_every_other_document_is_posted_as_always(en_otro_diario, accion, cambio) -> None:
+    vars(en_otro_diario).update(cambio)
+    if not cambio:
+        en_otro_diario._pricing_unresolved = lambda ambientes: []
+    getattr(en_otro_diario, accion)()
+    assert en_otro_diario.hechos == [accion]

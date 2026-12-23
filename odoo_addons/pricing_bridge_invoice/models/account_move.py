@@ -115,6 +115,7 @@ class AccountMove(models.Model):
     def action_post(self):
         if self.env.context.get("pricing_afip_move"):
             return super().action_post()
+        self._pricing_refuse_elsewhere()
         electronic = self.filtered(lambda move: move._pricing_needs_cae())
         others = self - electronic
         result = super(AccountMove, others).action_post() if others else False
@@ -123,6 +124,7 @@ class AccountMove(models.Model):
         return result
 
     def do_pyafipws_request_cae(self):
+        self._pricing_refuse_elsewhere()
         # It is public in BCentral: called directly, ARCA would issue without the request being written down.
         for move in self.filtered(lambda move: move._pricing_needs_cae()):
             if move.id != self.env.context.get("pricing_afip_move"):
@@ -226,14 +228,25 @@ class AccountMove(models.Model):
         if arca.changed(request, self._pricing_content()):
             raise UserError(
                 _(
-                    "This invoice was sent to ARCA as type %s, number %s, for %.2f, and it may have been issued. In "
+                    "The invoice %s was sent to ARCA as type %s, number %s, for %.2f, and it may have been issued. In "
                     "Odoo it was changed since: customer, type, journal, currency or amount. Nothing more is sent until "
                     "it is put back as it was and posted again. If that is not possible, it needs a person.",
+                    self.pricing_clave or f"id {self.id}",
                     request["doc_type"],
                     request["number"],
                     request["total"],
                 )
             )
+
+    def _pricing_refuse_elsewhere(self):
+        """An invoice whose answer is missing cannot go out another way: BCentral moves it to the export journal by
+        itself when its customer becomes foreign, and posts it there without looking at what was sent before."""
+        for move in self:
+            if move.move_type not in ("out_invoice", "out_refund") or move.afip_auth_code or move._pricing_needs_cae():
+                continue
+            for request in move._pricing_unresolved([arca.HOMOLOGATION, arca.PRODUCTION]):
+                move._pricing_check_unchanged(request)
+                raise UserError(_("ARCA may have issued this invoice, and its journal does not ask WSFE any more."))
 
     def _pricing_unresolved(self, environments):
         """This invoice's requests that ARCA may have approved, whatever their series, newest first. Those a person
@@ -247,7 +260,9 @@ class AccountMove(models.Model):
 
     @api.ondelete(at_uninstall=False)
     def _pricing_unlink_unresolved(self):
-        for move in self.filtered(lambda move: move._pricing_needs_cae()):
+        for move in self:
+            if move.move_type not in ("out_invoice", "out_refund") or move.afip_auth_code:
+                continue
             if move._pricing_unresolved([arca.HOMOLOGATION, arca.PRODUCTION]):
                 raise UserError(_("ARCA may have issued this invoice: post it again to find out, do not delete it."))
 
