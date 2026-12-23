@@ -9,6 +9,7 @@ Estado machine: pendiente → rma → deposito | pendiente/rma → no_baja
 """
 
 from sqlalchemy import (
+    ColumnElement,
     BigInteger,
     Boolean,
     CheckConstraint,
@@ -92,7 +93,7 @@ class ControlDepoItem(Base):
 
     @viejo.inplace.expression
     @classmethod
-    def _viejo_sql(cls):
+    def _viejo_sql(cls) -> ColumnElement[bool]:
         return and_(cls.marcado_viejo.is_(True), cls.estado == "pendiente")
 
     # Relationships

@@ -11,11 +11,13 @@ Y la excepción "no baja" para items que no van al depósito.
 import logging
 from datetime import UTC, datetime, date
 from typing import Optional
+from zoneinfo import ZoneInfo
 
 from fastapi import HTTPException
 from sqlalchemy import and_, func, or_
 from sqlalchemy.orm import Query, Session
 
+from app.core.constants import BUSINESS_TIMEZONE
 from app.models.rma_caso import RmaCaso
 from app.models.rma_caso_historial import RmaCasoHistorial
 from app.models.rma_caso_item import RmaCasoItem
@@ -44,9 +46,11 @@ class ControlDepositoService:
         existing = self.db.query(ControlDepoItem).filter(ControlDepoItem.rma_caso_item_id == item.id).first()
         if existing:
             if existing.viejo:
-                self._registrar_viejo(
-                    existing, f"sí, enviado el {existing.created_at.strftime('%d/%m/%Y')}", "no", user_id
-                )
+                enviado = existing.created_at
+                if enviado.tzinfo is None:  # SQLite drops the zone; what is stored is UTC
+                    enviado = enviado.replace(tzinfo=UTC)
+                dia = enviado.astimezone(ZoneInfo(BUSINESS_TIMEZONE)).strftime("%d/%m/%Y")
+                self._registrar_viejo(existing, f"sí, enviado el {dia}", "no", user_id)
                 existing.marcado_viejo = False
                 existing.created_at = datetime.now(UTC)
                 self.db.flush()

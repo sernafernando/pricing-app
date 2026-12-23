@@ -145,8 +145,8 @@ function ControlDepositoInner() {
   const [pinValue, setPinValue] = useState('');
   const [pinLoading, setPinLoading] = useState(false);
   const [pinError, setPinError] = useState(null);
-  const [pendingScanPayload, setPendingScanPayload] = useState(null);
-  const pinInputRef = useRef(null); // pendingScanPayload: `{codigo, item}`, the item the PIN is for
+  const [pendingScanPayload, setPendingScanPayload] = useState(null); // `{codigo, item}`, the item the PIN is for
+  const pinInputRef = useRef(null);
 
   // ── Items that share a scanned EAN: `{codigo, items}` ────────
   const [paraElegir, setParaElegir] = useState(null);

@@ -138,15 +138,16 @@ def test_an_old_one_that_rma_sends_again_is_current_from_today(
     entry, api, client, auth_headers, rol_ventas, grant_permiso, db, active_user
 ) -> None:
     grant_permiso(rol_ventas, "rma.gestionar")
-    row = entry("REENVIADO", old=True, days_ago=60)
-    sent = row.created_at.strftime("%d/%m/%Y")
+    row = entry("REENVIADO", old=True)
+    row.created_at = datetime(2026, 4, 24, 1, 30, tzinfo=UTC)  # 23/04 at 22:30 in Argentina
+    db.commit()
 
     assert _send_again(client, auth_headers, row).status_code == 200
 
     assert api.listar(**RANGE) == [("REENVIADO", False)]
     assert api.stats()["viejos"] == 0
     [log] = db.query(RmaCasoHistorial).filter_by(campo="control_deposito_viejo").all()
-    assert (log.valor_anterior, log.valor_nuevo, log.usuario_id) == (f"sí, enviado el {sent}", "no", active_user.id)
+    assert (log.valor_anterior, log.valor_nuevo, log.usuario_id) == ("sí, enviado el 23/04/2026", "no", active_user.id)
 
 
 def test_a_current_one_sent_again_keeps_its_date(
