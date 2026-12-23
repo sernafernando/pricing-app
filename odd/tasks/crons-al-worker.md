@@ -22,7 +22,7 @@ A third process, `pricing-worker-jobs`, runs today's cron commands as they are.
 - [x] T6 (S8) A1: a partial ERP answer of item taxes counts as failed. Inline.
 - [x] T7 (S6) `scheduled_jobs.watch` in the main worker: tells when the jobs process stops. Inline.
 - [x] T8 documents collision fix, PR #2878. Repairs of old data, PR #2881 (run only with the owner's OK, after both fixes are deployed).
-- [ ] T9 PR 2: 27 lines.
+- [ ] T9 PR 2 (S3, S4, S6), branch `feat/worker-scheduled-jobs-2` on top of PR 1: 27 lines, their scripts with one run at a time and an honest exit code. Inline. Local, not pushed.
 - [ ] T10 PR 3: 11 lines + `sweep_shipping_costs` (active publications first, oldest first, spread along the day inside ML's limits, never competing with sales) + `sync_stock_por_deposito`.
 
 ## Log
@@ -33,3 +33,5 @@ A third process, `pricing-worker-jobs`, runs today's cron commands as they are.
 - 2026-12-23, owner on the old data repair: "dale." On the two new jobs: "no sé que es pero si hace falta hacelo." `sync_ageing` and `reconciliar_cc_proveedor` stay out.
 - 2026-12-23: "The missing customers fix goes to pubml2 in its own PR: do not touch that logic in PR 1, only move the job."
 - 2026-12-23: "From pubml2, for your engine: the worker runs in UTC; the customers service already handles it. Check every other job you move for the same (schedules and 'today' in ART)." Checked: schedules are read in Argentina time and every child gets the TZ of the cron line; a test runs a child of a UTC worker for each job.
+- 2026-12-23, A1 closed by the orchestrator: gbs's logs show an empty period as ONE `Column1` row, never `[]`; the split of PR 1 stays. Added on menu's advice: `erp_rows` logs a `Column1` that is not -9, with its script.
+- PR 2 findings: an ERP error in `pedidos-export/sincronizar-export-80` archived every active order until the next good run (now it stops there). The metrics roll back up to 100 (ML, TP-Link) or 500 (outside ML, Tienda Nube) good rows with each bad one, so one bad row is a failed run. A late `reprogramar_envios` works for the day of its slot.

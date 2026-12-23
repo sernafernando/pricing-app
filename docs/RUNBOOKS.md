@@ -1325,6 +1325,8 @@ The old cron lines, run by our own worker: same command, arguments, Argentina ti
 - Two copies of the same script never run at once, whoever starts them (cron, the worker or a person): the second waits up
   to 10 minutes for the first.
 - After a restart, a run that was missed or cut runs once.
+- The command gets the time it was scheduled for in `SCHEDULED_FOR`. `reprogramar_envios` (23:45) uses its date: retried
+  after midnight, it still moves the shipments to the day after that date, not one day further.
 
 **Where to see it**
 
@@ -1398,6 +1400,14 @@ copy. Same user means both take the same lock as cron.
    minutes; the query above shows them.
 
 6. From now on every deploy restarts and checks it with the other workers.
+
+**A deploy that adds a group of jobs** needs no installation: they start at their next time, next to their cron lines.
+At the start of an hour up to 15 jobs run together. Before such a deploy, read the process's real peak and compare it with
+its `MemoryMax`; with less than half free, raise the limit first (`memory.conf` in the repo):
+
+```bash
+systemctl show pricing-worker-jobs -p MemoryPeak -p MemoryMax
+```
 
 **Take a line out of cron, one at a time.** The line and the job can run together, so there is never a gap.
 

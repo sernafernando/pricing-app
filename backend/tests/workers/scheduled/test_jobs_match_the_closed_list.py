@@ -6,6 +6,7 @@ redirections removed). A job that is missing, or whose schedule, command or prio
 
 from __future__ import annotations
 
+import os
 import re
 import subprocess
 import sys
@@ -81,3 +82,22 @@ def test_now_and_today_are_argentine_although_the_worker_is_in_utc(job, monkeypa
     code = "from datetime import datetime; print(datetime.now().astimezone().utcoffset().total_seconds() / 3600)"
     child = subprocess.run([sys.executable, "-c", code], env=dict(job.env), capture_output=True, text=True, check=True)
     assert child.stdout.strip() == "-3.0"
+
+
+@pytest.mark.parametrize(
+    "path", sorted({part for job in SCHEDULED_JOBS for part in job.command if part.endswith(".py")})
+)
+def test_a_script_run_by_its_path_finds_the_app_and_takes_the_lock_before_any_work(path) -> None:
+    """As the worker starts it, with only the script's own folder in the import path. It is cut when it asks for the
+    lock, so nothing runs."""
+    code = (
+        "import runpy, socket, sys\n"
+        "def stop(*_): raise SystemExit(42)\n"
+        "socket.socket.bind = stop\n"
+        "sys.argv = sys.argv[1:]\n"
+        "sys.path[0] = sys.argv[0].rpartition('/')[0]\n"
+        "runpy.run_path(sys.argv[0], run_name='__main__')\n"
+    )
+    env = {name: value for name, value in os.environ.items() if name != "PYTHONPATH"}
+    child = subprocess.run([sys.executable, "-c", code, path], cwd="/", env=env, capture_output=True, text=True)
+    assert child.returncode == 42, child.stderr[-500:]
