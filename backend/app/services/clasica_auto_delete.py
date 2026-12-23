@@ -18,7 +18,9 @@ Both conditions fail closed when their history is incomplete:
   previous one; without such a row it counts from when the price was loaded (`productos_pricing.fecha_modificacion`).
 - paused: only non-closed publications count and there must be at least one. A publication is paused since its last
   status event (`ml_item_events`); with no status event its status never changed since the store first saw it
-  (`ml_items.first_seen_at`).
+  (`ml_items.first_seen_at`). A Clásica a person saved after the last of them was paused is kept while they stay
+  paused (owner 23/12: products are also sold outside ML); a reactivation and a new pause start the count over. The
+  other two conditions still apply to it.
 """
 
 from __future__ import annotations
@@ -29,7 +31,7 @@ from datetime import UTC, date, datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Iterable, Optional, Sequence
 
-from sqlalchemy import func, select
+from sqlalchemy import DateTime, cast, func, select
 from sqlalchemy.orm import Session
 
 from app.services.envio_real_service import resolver_costos_envio_batch
@@ -54,7 +56,7 @@ from app.models.ml_publication_link import MlPublicationLink
 from app.models.ml_publications import MlItem, MlItemEvent
 from app.models.ml_venta_metrica import MLVentaMetrica
 from app.models.producto import HistorialPrecio, ProductoERP, ProductoPricing
-from app.models.producto_precio_origen import upsert_origen_manual
+from app.models.producto_precio_origen import ProductoPrecioOrigen, upsert_origen_manual
 from app.models.stock_diario import StockDiario
 from app.services.clasica_reprice import prices_at_markup
 from app.services.ml_publications.events import STATUS_EVENT_BY_VALUE, STATUS_EVENT_OTHER
@@ -221,8 +223,9 @@ def items_without_stock(db: Session, rules: dict[int, EffectiveRule], today: dat
     return result
 
 
-def items_all_paused(db: Session, rules: dict[int, EffectiveRule], now: datetime) -> set[int]:
-    """Products with at least one non-closed ML publication, all of them paused for at least N1 days.
+def _all_paused_since(db: Session, rules: dict[int, EffectiveRule], now: datetime) -> dict[int, datetime]:
+    """Products with at least one non-closed ML publication, all of them paused for at least N1 days, and since when
+    they all are: the moment the last one was paused.
 
     A product's publications are those of the publication links AND of the ERP's published-items copy: a publication
     missing from one source must not hide an active one."""
@@ -259,13 +262,44 @@ def items_all_paused(db: Session, rules: dict[int, EffectiveRule], now: datetime
         )
         last_status_change.update({mla: observed for mla, observed in rows})
 
-    result: set[int] = set()
+    result: dict[int, datetime] = {}
     for item_id, pubs in candidates.items():
         limit = now - timedelta(days=rules[item_id].paused_days)
         since_dates = [_aware(last_status_change.get(mla) or first_seen) for mla, _, first_seen in pubs]
         if all(d is not None and d <= limit for d in since_dates):
-            result.add(item_id)
+            result[item_id] = max(since_dates)
     return result
+
+
+def items_all_paused(db: Session, rules: dict[int, EffectiveRule], now: datetime) -> set[int]:
+    """The products of `_all_paused_since`, whatever their price: what keeps Restaurar disabled."""
+    return set(_all_paused_since(db, rules, now))
+
+
+def clasica_saved_at(db: Session, item_ids: Sequence[int]) -> dict[int, datetime]:
+    """When a person last saved each product's Clásica (screen, bulk markup, MCP, Restaurar), from the column's current
+    origin. Absent: a price written by the lowest-publication rule, or older than the origin records."""
+    fecha = ProductoPrecioOrigen.fecha
+    if db.get_bind().dialect.name == "postgresql":
+        # The column has no time zone, so it was stored in the session's one: the cast back gives the exact moment.
+        fecha = cast(fecha, DateTime(timezone=True))
+    result: dict[int, datetime] = {}
+    for chunk in _chunks(sorted(item_ids)):
+        rows = db.query(ProductoPrecioOrigen.item_id, fecha).filter(
+            ProductoPrecioOrigen.item_id.in_(chunk),
+            ProductoPrecioOrigen.column_key == "precio_lista_ml",
+            ProductoPrecioOrigen.origen == "manual",
+        )
+        result.update({item_id: _aware(saved) for item_id, saved in rows})
+    return result
+
+
+def items_paused_unrenewed(db: Session, rules: dict[int, EffectiveRule], now: datetime) -> set[int]:
+    """The paused rule: every publication paused for N1 days and the Clásica not saved by a person since the last one
+    was paused (owner 23/12, "si el precio se puso después de pausado debería persistir")."""
+    since = _all_paused_since(db, rules, now)
+    saved = clasica_saved_at(db, list(since))
+    return {item_id for item_id, paused_at in since.items() if item_id not in saved or saved[item_id] <= paused_at}
 
 
 def items_unchanged(db: Session, rules: dict[int, EffectiveRule], now: datetime) -> set[int]:
@@ -464,7 +498,8 @@ def run_auto_delete(db: Session, today: date, now: datetime, deadline: Optional[
     item_ids = [p.item_id for p in priced if p.item_id not in set_by_rule]
     rules = effective_rules(db, item_ids)
     no_stock = items_without_stock(db, rules, today)
-    paused = items_all_paused(db, rules, now)
+    all_paused = items_all_paused(db, rules, now)
+    paused = items_paused_unrenewed(db, {i: rules[i] for i in all_paused}, now)
     unchanged = items_unchanged(db, rules, now)
     to_delete = sorted(no_stock | paused | unchanged)
 
@@ -536,6 +571,7 @@ def run_auto_delete(db: Session, today: date, now: datetime, deadline: Optional[
         "candidates": len(item_ids),
         "no_stock": len(no_stock),
         "paused": len(paused),
+        "kept_saved_after_pause": len(all_paused - paused),
         "unchanged": len(unchanged),
         "deleted": deleted,
         "repriced": repriced,
@@ -666,6 +702,8 @@ def restore_deletion(
     )
     if deletion.precio_web_transferencia is not None or current_web is not None:
         encolar_tn(db, [pricing.item_id], MOTIVO_WEB_TRANSFERENCIA)
+    # A person saves the price now, like any other edit: the paused rule and the lowest-publication one read this date.
+    upsert_origen_manual(db, pricing.item_id, ["precio_lista_ml"], fecha=pricing.fecha_modificacion)
     deletion.restored_at = datetime.now(UTC)
     deletion.restored_by = user_id
     recalcular_tras_cambio_de_precio(db, [pricing.item_id], MOTIVO_CLASICA, usuario_id=user_id, web=False)
