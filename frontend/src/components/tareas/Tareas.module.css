@@ -158,7 +158,10 @@
   text-align: left;
   font: inherit;
   cursor: grab;
-  touch-action: none;
+  /* A finger scrolls over it; held still, it picks it up (useDragSensors) */
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-touch-callout: none;
 }
 
 .tarjeta:hover {
@@ -360,14 +363,5 @@ fieldset.campo legend {
 
   .etapaFila .entrada {
     flex: 1 1 8rem;
-  }
-}
-
-/* A finger that starts on a card scrolls; holding it picks the card up (Tablero). */
-@media (max-width: 768px) {
-  .tarjeta {
-    touch-action: manipulation;
-    user-select: none;
-    -webkit-touch-callout: none;
   }
 }

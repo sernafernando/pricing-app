@@ -20,7 +20,7 @@ Todo se hace en Odoo con tu propio usuario: ves los proyectos y tareas que Odoo 
 4. Con el teclado: pasá a la tarjeta con Tab, apretá **Espacio** para tomarla, movela con las flechas y soltala con **Espacio**.
 5. Las columnas plegadas en Odoo (por ejemplo "Hecho") aparecen cerradas: apretá **Ver tareas** para cargarlas.
 
-En el **celular**, para mover una tarea **mantené apretada la tarjeta** un instante y después arrastrala; si deslizás el dedo sin esperar, solo se corre la pantalla y no se mueve nada.
+En el **celular** o en una **tablet**, para mover una tarea **mantené apretada la tarjeta** un instante y después arrastrala; si deslizás el dedo sin esperar, solo se corre la pantalla y no se mueve nada.
 
 ### Crear y editar
 

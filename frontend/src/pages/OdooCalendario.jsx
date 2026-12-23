@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { DndContext, KeyboardSensor, PointerSensor, useSensor, useSensors } from '@dnd-kit/core';
+import { DndContext } from '@dnd-kit/core';
 import { ChevronLeft, ChevronRight, ClipboardList, Plus, Users } from 'lucide-react';
 import api from '../services/api';
 import { usePermisos } from '../contexts/PermisosContext';
@@ -10,6 +10,7 @@ import SelectorPersonas from '../components/SelectorPersonas';
 import { VistaMes, VistaTiempo } from '../components/odooCalendario/Vistas';
 import { motivo } from '../components/odooCalendario/errores';
 import { conNombres } from '../components/odooCalendario/nombres';
+import useDragSensors from '../hooks/useDragSensors';
 import { useAuthStore } from '../store/authStore';
 import { diasDelEvento, diasDeVista, hoy as hoyBA, moverEvento, paso, rango, titulo } from '../components/odooCalendario/fechas';
 import styles from '../components/odooCalendario/Calendario.module.css';
@@ -71,7 +72,7 @@ export default function OdooCalendario() {
   const [pegando, setPegando] = useState(false);
   const equipoRef = useRef(null);
 
-  const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }), useSensor(KeyboardSensor));
+  const sensors = useDragSensors({ distance: 6 });
   const usuarios = [...equipo].sort((a, b) => a - b).join(',');
 
   const ir = (cambios) =>

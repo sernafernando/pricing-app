@@ -232,7 +232,10 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   cursor: pointer;
-  touch-action: none;
+  /* A finger scrolls over it; held still, it picks it up (useDragSensors) */
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-touch-callout: none;
 }
 
 .eventoAjeno {

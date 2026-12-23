@@ -10,7 +10,7 @@ import { render } from 'vitest-browser-react';
 import { page } from 'vitest/browser';
 import { MemoryRouter } from 'react-router-dom';
 import { setTheme } from './visualHelpers';
-import { filas, llegaAlFinal, nadaCortado, quieto, seToca, sinAnchoDeMas } from './celularHelpers';
+import { dedo, espera, filas, llegaAlFinal, nadaCortado, quieto, seToca, sinAnchoDeMas } from './celularHelpers';
 import api from '../../services/api';
 import Tareas from '../../pages/Tareas';
 import RRHHSanciones from '../../pages/RRHHSanciones';
@@ -102,28 +102,6 @@ async function ventanaEntra(botones) {
   ventana.querySelectorAll('input:not([type="checkbox"]), select, textarea').forEach((campo) => expect(parseFloat(getComputedStyle(campo).fontSize)).toBeGreaterThanOrEqual(16));
   sinAnchoDeMas();
   return ventana;
-}
-
-const espera = (ms) => new Promise((listo) => { setTimeout(listo, ms); });
-/** A finger, as the browser reports it: a touch that moves in steps, after holding still for `quietoMs`. */
-async function dedo(el, { dx = 0, dy = 0, quietoMs = 0 }) {
-  const r = el.getBoundingClientRect();
-  const [x, y] = [r.left + 40, r.top + 20];
-  const manda = (tipo, cx, cy) => {
-    const toque = new Touch({ identifier: 1, target: el, clientX: cx, clientY: cy });
-    const activos = tipo === 'end' ? [] : [toque];
-    const punto = { bubbles: true, cancelable: true, isPrimary: true, pointerId: 5, pointerType: 'touch', button: 0, clientX: cx, clientY: cy };
-    el.dispatchEvent(new PointerEvent({ start: 'pointerdown', move: 'pointermove', end: 'pointerup' }[tipo], punto));
-    el.dispatchEvent(new TouchEvent(`touch${tipo}`, { bubbles: true, cancelable: true, touches: activos, targetTouches: activos, changedTouches: [toque] }));
-  };
-  manda('start', x, y);
-  await espera(quietoMs);
-  for (let paso = 1; paso <= 6; paso += 1) {
-    manda('move', x + (dx * paso) / 6, y + (dy * paso) / 6);
-    await espera(30);
-  }
-  manda('end', x + dx, y + dy);
-  await espera(100);
 }
 
 describe.each([
