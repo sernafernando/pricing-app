@@ -63,6 +63,17 @@ const parametros = (filtros) => {
 
 const asuntoRespuesta = (asunto) => (/^re:/i.test(asunto || '') ? asunto : `Re: ${asunto || ''}`.trim());
 
+// The page with those mails read, and its own unread count (Recibidos shows it while the folder tree never loaded).
+const conLeidos = (pagina, ids) => {
+  const nuevos = pagina.mensajes.filter((m) => ids.has(m.id) && m.leido === false);
+  if (nuevos.length === 0) return pagina;
+  return {
+    ...pagina,
+    no_leidos: Math.max(0, (pagina.no_leidos || 0) - nuevos.filter((m) => m.entrante).length),
+    mensajes: pagina.mensajes.map((m) => (nuevos.includes(m) ? { ...m, leido: true } : m)),
+  };
+};
+
 // CRM → Mail: the mail of the mailboxes assigned to me (mail.ver); with mail.escribir, write, reply and my drafts.
 // Three panes (owner 15/12, direction A): folders with the unread count, the list, and the open mail; the composer
 // docks bottom-right so the original stays readable.
@@ -90,8 +101,11 @@ export default function MailBandeja() {
   const [version, setVersion] = useState(0);
   // Every folder of my mailboxes and every unread circle (mail-todas-las-carpetas S2), shared with the rest of the app.
   const conteo = useMailUnread();
-  const marcarLeidos = (ids) =>
-    setPagina((p) => ({ ...p, mensajes: p.mensajes.map((m) => (ids.includes(m.id) ? { ...m, leido: true } : m)) }));
+  const leidosRef = useRef(new Set()); // read since the last list request: its answer may still say unread
+  const marcarLeidos = (ids) => {
+    ids.forEach((id) => leidosRef.current.add(id));
+    setPagina((p) => conLeidos(p, new Set(ids)));
+  };
   // Back from a hidden tab or a lost channel: list and circles together.
   const ponerseAlDia = useResync(() => setVersion((v) => v + 1));
   const alLlegar = (evento) => {
@@ -114,10 +128,11 @@ export default function MailBandeja() {
   useEffect(() => {
     const ordenados = { ...parametros(filtros), offset, limit: LIMITE };
     const t = setTimeout(() => {
+      leidosRef.current = new Set();
       api
         .get('/mail/mensajes', { params: ordenados })
         .then(({ data }) => {
-          setPagina(data);
+          setPagina(conLeidos(data, leidosRef.current));
           setError(null);
         })
         .catch(() => setError('No se pudo cargar el mail'));

@@ -64,6 +64,23 @@ describe('useMailUnread', () => {
     dice('a', 1);
   });
 
+  it('a slow answer still counts while newer ones are on their way, and never replaces a newer one', async () => {
+    render(<Numero id="a" />);
+    await waitFor(() => dice('a', 5));
+    const responder = [];
+    api.get.mockImplementation(() => new Promise((r) => responder.push((n) => r({ data: [carpeta(1, 'INBOX', n)] }))));
+    for (let i = 1; i <= 3; i += 1) {
+      emitir();
+      await waitFor(() => expect(responder).toHaveLength(i));
+    }
+    await act(async () => responder[0](4));
+    dice('a', 4);
+    await act(async () => responder[2](2));
+    dice('a', 2);
+    await act(async () => responder[1](3));
+    dice('a', 2);
+  });
+
   it('catches up once for all when the live channel reopens', async () => {
     render([<Numero key="a" id="a" />, <Numero key="b" id="b" />]);
     await waitFor(() => dice('a', 5));

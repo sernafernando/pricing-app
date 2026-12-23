@@ -3,7 +3,8 @@ import api from '../services/api';
 
 const JUNTAR_MS = 50; // every component asks on its own; asks this close together are one request
 
-let turno = 0; // only the answer to the newest request counts
+let turno = 0; // the newest request
+let aceptado = 0; // answers up to this one no longer count: a newer one came, or an action started after it was asked
 let enCurso = 0; // actions running
 let enUso = 0; // components using it
 let timer = null;
@@ -31,7 +32,9 @@ export const useMailUnreadStore = create((set) => {
     api
       .get('/mail/carpetas')
       .then(({ data }) => {
-        if (mio === turno) set({ carpetas: data || [] });
+        if (mio <= aceptado) return;
+        aceptado = mio;
+        set({ carpetas: data || [] });
       })
       .catch(() => {}); // the last counts stay
   };
@@ -64,7 +67,7 @@ export const useMailUnreadStore = create((set) => {
             }) ?? null,
         }));
       enCurso += 1;
-      turno += 1; // an answer on its way was read before this action
+      aceptado = turno; // an answer on its way was read before this action
       sumar(1);
       return (ok) => {
         enCurso -= 1;
@@ -82,7 +85,7 @@ export const useMailUnreadStore = create((set) => {
         if (enUso) return;
         clearTimeout(timer);
         timer = null;
-        turno += 1;
+        aceptado = turno;
         set({ carpetas: null });
       };
     },

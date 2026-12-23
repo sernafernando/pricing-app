@@ -262,6 +262,25 @@ describe('the unread circle, from somewhere else', () => {
     );
     await screen.findByText('Mail 1');
     expect(circulo('Recibidos')).toBe(2);
+    fireEvent.click(screen.getByText('Mail 1'));
+    await waitFor(() => expect(circulo('Recibidos')).toBe(1));
+    act(() => emitir({ hint: 'leido', ids: [1] })); // the notice of my own read: not counted twice
+    expect(circulo('Recibidos')).toBe(1);
+    act(() => emitir({ hint: 'leido', ids: [2] }));
+    expect(circulo('Recibidos')).toBeNull();
+  });
+
+  it('a list read before the mail was opened does not show it unread again', async () => {
+    await abrir();
+    const antes = listas();
+    const [espera, llave] = puerta();
+    frenar['/mail/mensajes'] = espera;
+    act(() => emitir({ hint: 'reload' })); // the list is asked, and its answer is held with Mail 1 unread
+    await waitFor(() => expect(listas()).toBe(antes + 1));
+    servidor[0].leido = true;
+    act(() => emitir({ hint: 'leido', ids: [1] }));
+    await act(async () => llave.ok());
+    expect(screen.getByText('Mail 1').closest('button[data-leido]')).toHaveAttribute('data-leido', 'true');
   });
 
   it('keeps the last counts when the server does not answer', async () => {

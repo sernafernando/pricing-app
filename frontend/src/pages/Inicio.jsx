@@ -36,7 +36,7 @@ function useParte(pedir, activa, version = 0) {
     return () => {
       vigente = false;
     };
-    // The request is fixed for the page's life.
+    // The request itself is fixed for the page's life; `version` repeats it.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activa, version]);
   return estado;
