@@ -12,6 +12,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import httpx
 import pytest
+from sqlalchemy.exc import DataError
 
 from app.scripts import (
     sync_all_incremental,
@@ -23,6 +24,7 @@ from app.scripts import (
     sync_item_cost_list,
     sync_ml_items_publicados_full,
     sync_ml_items_publicados_incremental,
+    sync_ml_users_data_incremental,
     sync_purchase_orders_all,
     sync_sale_orders_all,
 )
@@ -499,3 +501,22 @@ def test_a_code_that_is_not_the_empty_one_is_logged_with_its_script(value, logge
 def test_the_known_empty_answer_is_not_logged(caplog) -> None:
     assert erp_rows(NOTHING) == []
     assert not caplog.records
+
+
+@pytest.mark.parametrize("where", ["row", "commit"])
+def test_a_database_error_of_the_ml_users_never_shows_their_data(where, script, monkeypatch, capsys) -> None:
+    """A database error carries the row in its text, and a failed run's last lines are kept in `worker_job_state`."""
+    answer_with(monkeypatch, [{"MLUser_Id": 7, "nickname": "PRIVATE", "email": "PRIVATE"}])
+    error = DataError("INSERT ...", {"email": "PRIVATE"}, Exception("value too long: PRIVATE"))
+    db = MagicMock()
+    (db.merge if where == "row" else db.commit).side_effect = error
+    failures = []
+
+    def work() -> None:
+        run(sync_ml_users_data_incremental.sync_ml_users_data_incremental(db))
+        failures.extend(recorded_failures())
+
+    assert exit_code(script, work) == 1
+    printed = capsys.readouterr()
+    assert "PRIVATE" not in printed.out + printed.err + "".join(failures)
+    assert "DataError" in printed.out + printed.err

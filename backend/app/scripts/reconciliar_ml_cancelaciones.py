@@ -30,6 +30,7 @@ from dotenv import load_dotenv
 load_dotenv(dotenv_path=backend_dir / ".env")
 
 from app.core.database import SessionLocal
+from app.scripts._single_run import error_text, single_run
 from app.services.ml_cancelacion_reconciliacion_service import reconciliar_cancelaciones
 
 
@@ -58,14 +59,12 @@ def main() -> None:
             print(f"  {k}: {v}")
         print()
     except Exception as e:
-        print(f"\n❌ Error: {e}")
-        import traceback
-
-        traceback.print_exc()
+        print(f"\n❌ Error: {error_text(e)}", file=sys.stderr)
         sys.exit(1)
     finally:
         db.close()
 
 
 if __name__ == "__main__":
-    main()
+    with single_run(__file__):
+        main()

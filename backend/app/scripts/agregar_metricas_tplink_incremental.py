@@ -1,7 +1,7 @@
 """
 Script for adding TP-Link sales metrics (clave tplink, coslis_id=8) — INCREMENTAL.
 Incremental version that processes the last 10 minutes of data.
-Designed to run every 5 minutes via cron.
+Run every 5 minutes by `pricing-worker-jobs` (`app/workers/scheduled/jobs.py`).
 
 Slice 2 (SDD change tplink-metricas-dual-key-dedup, design v2 D1/D3): this
 job is now a THIN WRAPPER around the shared per-order aggregation core
@@ -44,8 +44,10 @@ from datetime import datetime, timedelta
 from sqlalchemy.orm import Session
 
 from app.core.database import SessionLocal
+from app.scripts._single_run import error_text, record_failure, single_run
 from app.services.tiendas_oficiales import TPLINK_CLAVE, require_store_ids_for_clave
 from app.scripts._tplink_metricas_core import (
+    METRICS_LOCK,
     TPLINK_COSLIS_ID,
     build_aggregation_sql,
     build_upsert_payload,
@@ -130,7 +132,7 @@ def process_and_insert(db: Session, rows) -> tuple[int, int, int]:
                 total_actualizados += 1
         except Exception as e:
             total_errores += 1
-            print(f"  Error procesando operacion {order_id}: {str(e)}")
+            print(f"  Error procesando operacion {order_id}: {error_text(e)}")
             db.rollback()
             continue
 
@@ -140,6 +142,9 @@ def process_and_insert(db: Session, rows) -> tuple[int, int, int]:
             print(f"  Progreso: {procesados}/{len(folded)}")
 
     db.commit()
+
+    if total_errores:  # the rollback also drops the good rows since the last commit
+        record_failure(f"métricas de TP-Link: {total_errores} filas con error, y se perdió lo que iba en su lote")
 
     return total_insertados, total_actualizados, total_errores
 
@@ -170,14 +175,12 @@ def main() -> None:
         print()
 
     except Exception as e:
-        print(f"\nError critico: {str(e)}")
-        import traceback
-
-        traceback.print_exc()
+        print(f"\nError critico: {error_text(e)}")
         sys.exit(1)
     finally:
         db.close()
 
 
 if __name__ == "__main__":
-    main()
+    with single_run(__file__, group=METRICS_LOCK):
+        main()

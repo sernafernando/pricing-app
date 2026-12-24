@@ -31,6 +31,7 @@ from sqlalchemy import text, and_, or_
 from types import SimpleNamespace
 
 from app.core.database import SessionLocal
+from app.scripts._single_run import error_text, record_failure, single_run
 from app.services import costo_d
 from app.services import ventas_gbp_costo_si as costo_si_gbp
 from app.services.costo_si import deriva
@@ -378,12 +379,15 @@ def process_and_insert(db: Session, rows):
 
         except Exception as e:
             total_errores += 1
-            print(f"    Error procesando transaccion {row.it_transaction}: {str(e)}")
+            print(f"    Error procesando transaccion {row.it_transaction}: {error_text(e)}")
             db.rollback()
             continue
 
     # Commit final
     db.commit()
+
+    if total_errores:  # the rollback also drops the good rows since the last commit
+        record_failure(f"métricas de Tienda Nube: {total_errores} filas con error, y se perdió lo que iba en su lote")
 
     return total_insertados, total_actualizados, total_errores
 
@@ -446,14 +450,12 @@ def main():
         print()
 
     except Exception as e:
-        print(f"\nError critico: {str(e)}")
-        import traceback
-
-        traceback.print_exc()
+        print(f"\nError critico: {error_text(e)}")
         sys.exit(1)
     finally:
         db.close()
 
 
 if __name__ == "__main__":
-    main()
+    with single_run(__file__):
+        main()

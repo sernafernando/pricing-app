@@ -29,10 +29,12 @@ from sqlalchemy import and_, desc
 from sqlalchemy.orm import Session
 
 from app.core.database import SessionLocal
+from app.scripts._single_run import error_text, record_failure, single_run
 from app.services.tiendas_oficiales import TPLINK_CLAVE, require_store_ids_for_clave
 from app.models.item_cost_list_history import ItemCostListHistory
 from app.models.producto import ProductoERP
 from app.scripts._tplink_metricas_core import (
+    METRICS_LOCK,
     TPLINK_COSLIS_ID,
     build_aggregation_sql,
     build_upsert_payload,
@@ -192,7 +194,7 @@ def agregar_metricas_rango(from_date: date, to_date: date, batch_size: int = 100
                     total_actualizados += 1
             except Exception as e:
                 total_errores += 1
-                print(f"  Error procesando orden {order_id}: {str(e)}")
+                print(f"  Error procesando orden {order_id}: {error_text(e)}")
                 db.rollback()
                 continue
 
@@ -201,14 +203,16 @@ def agregar_metricas_rango(from_date: date, to_date: date, batch_size: int = 100
                 try:
                     db.commit()
                 except Exception as e:
-                    print(f"  Error commit lote (orden {order_id}): {str(e)}")
+                    print(f"  Error commit lote (orden {order_id}): {error_text(e)}")
+                    record_failure(f"métricas de TP-Link: no se guardó un lote ({error_text(e)})")
                     db.rollback()
                 print(f"  Procesados: {procesados} | Nuevos: {total_insertados} | Actualizados: {total_actualizados}")
 
         try:
             db.commit()
         except Exception as e:
-            print(f"  Error commit final: {str(e)}")
+            print(f"  Error commit final: {error_text(e)}")
+            record_failure(f"métricas de TP-Link: no se guardó un lote ({error_text(e)})")
             db.rollback()
 
         print()
@@ -218,6 +222,8 @@ def agregar_metricas_rango(from_date: date, to_date: date, batch_size: int = 100
         print(f"Insertados: {total_insertados}")
         print(f"Actualizados: {total_actualizados}")
         print(f"Errores: {total_errores}")
+        if total_errores:  # the rollback also drops the good rows since the last commit
+            record_failure(f"métricas de TP-Link: {total_errores} órdenes con error, y se perdió lo que iba en su lote")
 
     finally:
         db.close()
@@ -237,4 +243,5 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    with single_run(__file__, group=METRICS_LOCK):
+        main()

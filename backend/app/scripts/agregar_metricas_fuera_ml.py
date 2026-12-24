@@ -32,6 +32,7 @@ from dataclasses import dataclass
 from types import SimpleNamespace
 
 from app.core.database import SessionLocal
+from app.scripts._single_run import error_text, record_failure, single_run
 from app.services import costo_d
 from app.services import ventas_gbp_costo_si as costo_si_gbp
 from app.services.costo_si import deriva
@@ -88,6 +89,9 @@ CLIENTES_EXCLUIDOS = [11, 3900]
 ITEMS_EXCLUIDOS = [16, 460]
 
 VENDEDORES_EXCLUIDOS_DEFAULT = [10, 11, 12]
+
+# The connection's limit is 60 s, made for a page: it cancelled the 30-day read twice.
+STATEMENT_TIMEOUT = "5min"
 
 
 def get_vendedores_excluidos_str(db: Session) -> str:
@@ -421,12 +425,15 @@ def process_and_insert(db: Session, rows):
 
         except Exception as e:
             total_errores += 1
-            print(f"  ⚠️  Error procesando transacción {row.it_transaction}: {str(e)}")
+            print(f"  ⚠️  Error procesando transacción {row.it_transaction}: {error_text(e)}")
             db.rollback()
             continue
 
     # Commit final
     db.commit()
+
+    if total_errores:  # the rollback also drops the good rows since the last commit
+        record_failure(f"métricas fuera de ML: {total_errores} filas con error, y se perdió lo que iba en su lote")
 
     return total_insertados, total_actualizados, total_errores
 
@@ -441,9 +448,12 @@ class ResultadoAgregado:
 
 def agregar(db: Session, from_date, to_date) -> ResultadoAgregado:
     """Write the period's rows, then the post-write guard (`ventas_fuera_gbp.guardia`) over its documents."""
+    allow_long_statements = text(f"SET LOCAL statement_timeout = '{STATEMENT_TIMEOUT}'")  # until the next commit
+    db.execute(allow_long_statements)
     lineas = obtener_lineas_fuera_ml(db, from_date, to_date)
     print(f"  ✓ Obtenidas {len(lineas)} líneas")
     insertados, actualizados, errores = process_and_insert(db, filas_ventas_fuera_ml(db, lineas))
+    db.execute(allow_long_statements)
     descuadres = verificar_documentos(db, monto_por_documento(lineas))
     db.commit()
     return ResultadoAgregado(insertados, actualizados, errores, descuadres)
@@ -507,14 +517,12 @@ def main():
         imprimir_resumen(agregar(db, from_date, to_date))
 
     except Exception as e:
-        print(f"\n❌ Error crítico: {str(e)}")
-        import traceback
-
-        traceback.print_exc()
+        print(f"\n❌ Error crítico: {error_text(e)}")
         sys.exit(1)
     finally:
         db.close()
 
 
 if __name__ == "__main__":
-    main()
+    with single_run(__file__):
+        main()

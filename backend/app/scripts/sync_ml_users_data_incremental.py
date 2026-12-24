@@ -145,7 +145,7 @@ async def sync_ml_users_data_incremental(
                     print(f"   ✓ {insertados} registros procesados...")
 
             except Exception as e:
-                print(f"   ⚠️  Error procesando usuario {record.get('MLUser_Id')}: {e}")
+                print(f"   ⚠️  Error procesando usuario {record.get('MLUser_Id')}: {type(e).__name__}")
                 errores += 1
                 db.rollback()
                 continue
@@ -169,11 +169,9 @@ async def sync_ml_users_data_incremental(
         return 0, 0, 0
     except Exception as e:
         db.rollback()
-        print(f"❌ Error en sincronización: {e}")
-        record_failure(f"usuarios de ML: {e}")
-        import traceback
-
-        traceback.print_exc()
+        # The type only: a database error carries the user's personal data.
+        print(f"❌ Error en sincronización: {type(e).__name__}")
+        record_failure(f"usuarios de ML: {type(e).__name__}")
         return 0, 0, 0
 
 
@@ -187,7 +185,7 @@ async def main() -> None:
         await sync_ml_users_data_incremental(db)
         print("=" * 60)
     except Exception as e:
-        print(f"\n❌ Error general: {e}")
+        print(f"\n❌ Error general: {type(e).__name__}")
     finally:
         db.close()
 

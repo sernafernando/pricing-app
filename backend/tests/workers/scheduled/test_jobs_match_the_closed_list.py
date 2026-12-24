@@ -6,6 +6,8 @@ redirections removed). A job that is missing, or whose schedule, command or prio
 
 from __future__ import annotations
 
+import importlib
+import os
 import re
 import subprocess
 import sys
@@ -30,6 +32,7 @@ def cron_job(line: str) -> tuple[str, str]:
     command = re.sub(r'^flock -n \S+ -c "(.*)"$', r"\1", fields[5])
     command = re.sub(r"^cd \S+ && ", "", command)
     command = re.sub(r"\S+/venv/bin/python", "python", command)
+    command = re.sub(r"\$\(date -d '(\d+) days ago' \+\\%Y-\\%m-\\%d\)", r"{days_ago:\1}", command)
     return " ".join(fields[:5]), command.replace("/srv/apps/pricing-app/backend/", "")
 
 
@@ -48,8 +51,8 @@ def slots(expression: str, *, utc: bool) -> set[datetime]:
     return found
 
 
-def test_the_list_has_the_16_lines_of_the_first_pr() -> None:
-    assert len(CRON_LINES) == 16
+def test_the_list_has_the_lines_of_the_first_two_prs() -> None:
+    assert len(CRON_LINES) == 16 + 27
 
 
 def test_every_cron_line_has_its_job_and_no_job_is_extra() -> None:
@@ -66,11 +69,26 @@ def test_it_runs_at_the_same_minutes(line) -> None:
 @pytest.mark.parametrize("job", SCHEDULED_JOBS, ids=lambda job: job.name)
 def test_every_job_is_runnable_and_shares_its_lock_with_cron(job) -> None:
     text = " ".join(job.command)
-    script = re.search(r"app[./]scripts[./](\w+)", text)[1]
-    source = (BACKEND_DIR / "app" / "scripts" / f"{script}.py").read_text(encoding="utf-8")
-    assert "with single_run(__file__):" in source
+    script = re.search(r"((?:app[./])?scripts[./]\w+)(?:\.py)?(?: |$)", text)[1].replace(".", "/")
+    source = (BACKEND_DIR / f"{script}.py").read_text(encoding="utf-8")
+    assert re.search(r"^ +with single_run\(__file__(, group=METRICS_LOCK)?\):$", source, re.M)
     assert job.timeout_seconds > _single_run.WAIT_SECONDS, "it would be killed while it waits for the other copy"
     assert len(job.state_name) <= 64
+
+
+@pytest.mark.parametrize(
+    "scripts",
+    [
+        ("agregar_metricas_ml_incremental", "agregar_metricas_ml_diario", "agregar_metricas_ml_local"),
+        ("agregar_metricas_tplink_incremental", "agregar_metricas_tplink"),
+    ],
+)
+def test_scripts_that_insert_the_same_sales_share_a_lock(scripts) -> None:
+    """8 runs crashed on a duplicate key by 23/12: the daily one always starts in the same minute as the incremental."""
+    locks = {importlib.import_module(f"app.scripts.{script}").METRICS_LOCK for script in scripts}
+    sources = [(BACKEND_DIR / f"app/scripts/{script}.py").read_text(encoding="utf-8") for script in scripts]
+    assert len(locks) == 1
+    assert all("with single_run(__file__, group=METRICS_LOCK):" in source for source in sources)
 
 
 @pytest.mark.parametrize("job", SCHEDULED_JOBS, ids=lambda job: job.name)
@@ -80,3 +98,22 @@ def test_now_and_today_are_argentine_although_the_worker_is_in_utc(job, monkeypa
     code = "from datetime import datetime; print(datetime.now().astimezone().utcoffset().total_seconds() / 3600)"
     child = subprocess.run([sys.executable, "-c", code], env=dict(job.env), capture_output=True, text=True, check=True)
     assert child.stdout.strip() == "-3.0"
+
+
+@pytest.mark.parametrize(
+    "path", sorted({part for job in SCHEDULED_JOBS for part in job.command if part.endswith(".py")})
+)
+def test_a_script_run_by_its_path_finds_the_app_and_takes_the_lock_before_any_work(path) -> None:
+    """As the worker starts it, with only the script's own folder in the import path. It is cut when it asks for the
+    lock, so nothing runs."""
+    code = (
+        "import runpy, socket, sys\n"
+        "def stop(*_): raise SystemExit(42)\n"
+        "socket.socket.bind = stop\n"
+        "sys.argv = sys.argv[1:]\n"
+        "sys.path[0] = sys.argv[0].rpartition('/')[0]\n"
+        "runpy.run_path(sys.argv[0], run_name='__main__')\n"
+    )
+    env = {name: value for name, value in os.environ.items() if name != "PYTHONPATH"}
+    child = subprocess.run([sys.executable, "-c", code, path], cwd="/", env=env, capture_output=True, text=True)
+    assert child.returncode == 42, child.stderr[-500:]

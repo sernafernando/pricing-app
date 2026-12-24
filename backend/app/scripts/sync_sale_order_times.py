@@ -35,6 +35,8 @@ from sqlalchemy.orm import Session
 from sqlalchemy import and_
 from app.core.database import SessionLocal
 from app.models.sale_order_times import SaleOrderTimes
+from app.scripts._single_run import error_text, record_failure, single_run
+from app.services.gbp.lectura import DIAS_SIEMPRE_CON_DATOS, erp_rows
 import logging
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
@@ -63,13 +65,14 @@ def fetch_sale_order_times_from_erp(from_date: date = None, to_date: date = None
     try:
         response = requests.get(url, params=params, timeout=300)
         response.raise_for_status()
-        data = response.json()
+        data = erp_rows(response.json(), always_has_data=(to_date - from_date).days >= DIAS_SIEMPRE_CON_DATOS)
 
         logger.info(f"  ✓ Obtenidos {len(data)} registros")
         return data
 
-    except requests.exceptions.RequestException as e:
+    except (requests.exceptions.RequestException, ValueError) as e:
         logger.error(f"  ❌ Error consultando ERP: {e}")
+        record_failure(f"tiempos de pedidos: {error_text(e)}")
         return []
 
 
@@ -135,11 +138,15 @@ def sync_sale_order_times(db: Session, data: list):
                 logger.info(f"  💾 Progreso: {insertados} insertados, {actualizados} actualizados")
 
         except Exception as e:
-            logger.error(f"  ❌ Error procesando registro {record.get('soh_id')}: {e}")
+            logger.error(f"  ❌ Error procesando registro {record.get('soh_id')}: {error_text(e)}")
             errores += 1
+            db.rollback()
 
     # Commit final
     db.commit()
+
+    if errores:  # the rollback also drops the good rows since the last commit
+        record_failure(f"tiempos de pedidos: {errores} filas con error, y se perdió lo que iba en su lote")
 
     logger.info("\n✅ Sincronización completada:")
     logger.info(f"  - Insertados: {insertados}")
@@ -149,28 +156,33 @@ def sync_sale_order_times(db: Session, data: list):
     return insertados, actualizados, errores
 
 
-if __name__ == "__main__":
+def run(db: Session) -> None:
+    data = fetch_sale_order_times_from_erp()
+    if data:
+        sync_sale_order_times(db, data)
+    else:
+        logger.warning("⚠️  No se obtuvieron datos del ERP")
+
+
+def main() -> None:
     logger.info("\n" + "=" * 70)
     logger.info("SINCRONIZAR TRANSACCIONES DE ÓRDENES DE VENTA (tbSaleOrderTimes)")
     logger.info("=" * 70 + "\n")
 
     db = SessionLocal()
-
     try:
-        # 1. Obtener datos del ERP
-        data = fetch_sale_order_times_from_erp()
-
-        # 2. Sincronizar en DB local
-        if data:
-            sync_sale_order_times(db, data)
-        else:
-            logger.warning("⚠️  No se obtuvieron datos del ERP")
-
+        run(db)
     except Exception as e:
-        logger.error(f"❌ Error inesperado: {e}", exc_info=True)
+        logger.error(f"❌ Error inesperado: {error_text(e)}")
+        record_failure(f"tiempos de pedidos: {error_text(e)}")
     finally:
         db.close()
 
     logger.info("\n" + "=" * 70)
     logger.info("PROCESO FINALIZADO")
     logger.info("=" * 70 + "\n")
+
+
+if __name__ == "__main__":
+    with single_run(__file__):
+        main()

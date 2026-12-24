@@ -21,6 +21,8 @@ from sqlalchemy.orm import Session
 from sqlalchemy import and_
 from app.core.database import SessionLocal
 from app.models.tienda_nube_order import TiendaNubeOrder
+from app.scripts._single_run import record_failure, record_rows, single_run
+from app.services.gbp.lectura import DIAS_SIEMPRE_CON_DATOS, erp_rows
 
 GBP_PARSER_URL = "http://localhost:8002/api/gbp-parser"
 
@@ -160,12 +162,14 @@ def sync_tiendanube_orders(from_date: date = None, to_date: date = None):
 
         if response.status_code != 200:
             print(f"❌ Error HTTP {response.status_code}: {response.text}")
+            record_failure(f"órdenes de Tienda Nube: HTTP {response.status_code}")
             return
 
-        data = response.json()
-
-        if not data or not isinstance(data, list):
-            print("❌ No se obtuvieron datos del ERP")
+        try:
+            data = erp_rows(response.json(), always_has_data=(to_date - from_date).days >= DIAS_SIEMPRE_CON_DATOS)
+        except ValueError as e:
+            print(f"❌ {e}")
+            record_failure(f"órdenes de Tienda Nube: {e}")
             return
 
         print(f"✓ Obtenidos {len(data)} registros del ERP")
@@ -176,6 +180,7 @@ def sync_tiendanube_orders(from_date: date = None, to_date: date = None):
         # Commit final
         db.commit()
 
+        record_rows("órdenes de Tienda Nube", conteo["errores"], len(data))
         print("✅ Sincronización completada:")
         print(f"   - Nuevos: {conteo['nuevos']}")
         print(f"   - Actualizados: {conteo['actualizados']}")
@@ -184,15 +189,17 @@ def sync_tiendanube_orders(from_date: date = None, to_date: date = None):
 
     except httpx.HTTPError as e:
         print(f"❌ Error de conexión: {e}")
+        record_failure(f"órdenes de Tienda Nube: {e}")
         db.rollback()
     except Exception as e:
         print(f"❌ Error: {_error_corto(e)}")
+        record_failure(f"órdenes de Tienda Nube: {_error_corto(e)}")
         db.rollback()
-        raise
     finally:
         db.close()
 
 
 if __name__ == "__main__":
     # Sincronizar últimos 30 días por defecto
-    sync_tiendanube_orders()
+    with single_run(__file__):
+        sync_tiendanube_orders()

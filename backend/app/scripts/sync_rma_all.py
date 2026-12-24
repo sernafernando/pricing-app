@@ -21,6 +21,8 @@ import subprocess
 from datetime import datetime
 from pathlib import Path
 
+from app.scripts._single_run import single_run
+
 # Backend dir para ejecutar los scripts
 BACKEND_DIR = Path(__file__).parent.parent.parent
 
@@ -75,7 +77,7 @@ def main() -> None:
                 errores.append(f"{script['nombre']}: exit code {result.returncode}")
                 print(f"   ❌ {script['nombre']} FALLÓ (exit {result.returncode})")
                 if result.stderr:
-                    print(f"   stderr: {result.stderr[:200]}")
+                    print(f"   stderr: {result.stderr[-300:]}")  # its reason is at the end
 
         except subprocess.TimeoutExpired:
             errores.append(f"{script['nombre']}: TIMEOUT (5 min)")
@@ -102,4 +104,5 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    with single_run(__file__):
+        main()

@@ -26,6 +26,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy import text, and_, or_, func, case, desc
 
 from app.core.database import SessionLocal
+from app.scripts._single_run import error_text, record_failure, single_run
 from app.models.ml_venta_metrica import MLVentaMetrica
 from app.models.notificacion import Notificacion
 from app.models.producto import ProductoERP, ProductoPricing
@@ -50,6 +51,9 @@ from app.services.ml_ventas_metricas_costo import (
 )
 
 logger = logging.getLogger(__name__)
+
+# Every script that inserts into `ml_ventas_metricas` takes this lock: only one of them runs at a time.
+METRICS_LOCK = "ml_ventas_metricas"
 
 
 def calcular_metricas_locales(db: Session, from_date: date, to_date: date):
@@ -992,12 +996,15 @@ def process_and_insert(db: Session, rows):
 
         except Exception as e:
             total_errores += 1
-            print(f"  ⚠️  Error procesando operación {row.id_operacion}: {str(e)}")
+            print(f"  ⚠️  Error procesando operación {row.id_operacion}: {error_text(e)}")
             db.rollback()  # Rollback para continuar con los demás
             continue
 
     # Commit final
     db.commit()
+
+    if total_errores:  # the rollback also drops the good rows since the last commit
+        record_failure(f"métricas de ML: {total_errores} filas con error, y se perdió lo que iba en su lote")
 
     return total_insertados, total_actualizados, total_errores, total_notificaciones
 
@@ -1033,14 +1040,12 @@ def main():
         print()
 
     except Exception as e:
-        print(f"\n❌ Error crítico: {str(e)}")
-        import traceback
-
-        traceback.print_exc()
+        print(f"\n❌ Error crítico: {error_text(e)}")
         sys.exit(1)
     finally:
         db.close()
 
 
 if __name__ == "__main__":
-    main()
+    with single_run(__file__, group=METRICS_LOCK):
+        main()
