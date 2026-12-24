@@ -32,6 +32,7 @@ from decimal import Decimal
 from typing import Any, NoReturn, Optional
 
 from app.core.config import settings
+from app.models.venta_pedido import AMBIENTES_ARCA
 from app.services.afip_service import (
     CONDICION_CONSUMIDOR_FINAL,
     CONDICION_EXENTO,
@@ -150,6 +151,7 @@ class Comprobante:
     cae: str
     cae_vence: date
     qr: str
+    ambiente: str  # which ARCA issued it
 
 
 def _del_ambiente(clave: str, estado: dict[str, Any]) -> dict[str, Any]:
@@ -280,6 +282,7 @@ def _comprobante(clave: str, estado: dict[str, Any]) -> Comprobante:
         cae=estado["cae"],
         cae_vence=date.fromisoformat(estado["cae_vence"]),
         qr=estado["qr"],
+        ambiente=estado["ambiente"],
     )
 
 
@@ -387,6 +390,17 @@ def consultar(clave: str) -> Optional[Comprobante]:
     if estado["estado"] == "incierta":
         raise FacturaIncierta("ARCA no contestó: puede haberse emitido.")
     return _comprobante(clave, estado) if estado["estado"] == "emitida" else None
+
+
+def buscar_emitida(clave: str) -> Optional[Comprobante]:
+    """The document if Odoo has it issued, by either ARCA. None is not that it was not issued: Odoo may not know yet.
+    Only a read, and ARCA is not asked."""
+    estado = _Odoo().llamar(MOVIMIENTO, "pricing_estado", clave)
+    if estado["estado"] != "emitida":
+        return None
+    if estado.get("ambiente") not in AMBIENTES_ARCA:
+        raise AmbienteInesperado(f"{clave}: Odoo no dice qué ARCA la emitió")
+    return _comprobante(clave, estado)
 
 
 def pdf(clave: str) -> bytes:

@@ -31,6 +31,7 @@ from app.models.venta_pedido import NO_APLICA, VentaDocumento, VentaPedido
 from app.services import ventas_documentos_envio as envio
 from app.services import ventas_pedidos
 from app.services.odoo import clientes, facturas
+from app.services.odoo.credenciales import PERMISO_GESTIONAR
 from app.services.odoo.rpc import (
     Identidad,
     OdooCredencialesInvalidas,
@@ -94,7 +95,7 @@ def venta(client: TestClient, db: Session, usuario: Usuario, odoo: FakeOdoo) -> 
     """A saved draft that can be invoiced: 3 cables with 21 % and a mouse with 10.5 %, $ 1.469,82."""
     db.get(OdooCliente, CLIENTE).marcar_odoo_creado(40)
     db.flush()
-    usuario._permisos_cache = {PERMISO, FACTURAR}
+    usuario._permisos_cache = {PERMISO, FACTURAR, PERMISO_GESTIONAR}
     return _guardar(client)
 
 
@@ -174,6 +175,7 @@ def test_from_the_button_to_the_marked_pdf(client, db, odoo, venta, worker) -> N
     assert worker() == {"pdf": 1}
     assert worker(60) == {}
     emitido = _ultimo(client, venta)
+    assert emitido["ambiente"] == "homologation"
     assert {c: emitido[c] for c in ("letra", "numero", "fecha", "cae", "cae_vence", "total")} == {
         "letra": "A",
         "numero": "00001-00000001",
@@ -390,6 +392,180 @@ def test_a_key_that_odoo_has_with_other_content_is_not_retried(client, db, odoo,
     next(iter(odoo.movimientos.values()))["pricing_huella"] = "otra"
     assert (worker(5), worker(600)) == ({"unanswered": 1}, {})
     assert (_ultimo(client, venta)["necesita_persona"], db.query(Notificacion).count()) == (True, 1)
+
+
+# --- Issued after it was refused or closed ------------------------------------------------------------------------
+
+
+def _cerrar(client: TestClient, venta: dict, documento: dict, nota: str = "No está en ARCA"):
+    return client.post(f"{URL}/{venta['id']}/documentos/{documento['id']}/cerrar", json={"nota": nota})
+
+
+def _que_espera_a_alguien(client: TestClient, odoo: FakeOdoo, venta: dict, worker) -> dict:
+    """ARCA did not answer, and since then Odoo has it with other content."""
+    _facturar(client, venta)
+    odoo.arca = "calla"
+    assert worker() == {"unanswered": 1}
+    next(iter(odoo.movimientos.values()))["pricing_huella"] = "otra"
+    assert worker(5) == {"unanswered": 1}
+    odoo.arca = "aprueba"
+    documento = _ultimo(client, venta)
+    assert documento["necesita_persona"] is True
+    return documento
+
+
+def _se_emite_en_odoo(odoo: FakeOdoo, numero: str = "00001-00000099") -> None:
+    next(iter(odoo.movimientos.values())).update(
+        estado="emitida", numero=numero, cae="86000000000099", ambiente="homologation"
+    )
+
+
+def test_a_refused_one_that_was_issued_later_is_seen_and_told(client, db, odoo, venta, worker) -> None:
+    _facturar(client, venta)
+    odoo.arca = "rechaza"
+    assert worker() == {"refused": 1}
+    motivo = _ultimo(client, venta)["error"]
+    assert (worker(9), worker(1)) == ({}, {"checked": 1})
+    assert (_ultimo(client, venta)["estado"], _ultimo(client, venta)["error"]) == ("rechazado", motivo)
+    assert db.query(Notificacion).count() == 0
+
+    # The sale went back to draft meanwhile.
+    assert client.post(f"{URL}/{venta['id']}/abrir").status_code == 200
+    _se_emite_en_odoo(odoo)
+    assert (worker(59), worker(1)) == ({}, {"issued_late": 1})
+    documento = _ultimo(client, venta)
+    assert (documento["estado"], documento["numero"], documento["puede_acreditar"]) == (
+        "emitido",
+        "00001-00000099",
+        True,
+    )
+    aviso = db.query(Notificacion).one()
+    assert (aviso.tipo, aviso.item_id) == ("odoo.factura_inesperada", venta["id"])
+    assert "de prueba" in aviso.mensaje and "00001-00000099" in aviso.mensaje and "rechazada" in aviso.mensaje
+    historia = db.scalars(select(DocumentMessage.body).order_by(DocumentMessage.id)).all()
+    assert historia[-1] == "Se emitió la factura A 00001-00000099, de prueba. En Pricing estaba rechazada"
+    assert worker() == {"pdf": 1}
+    # What was invoiced is not edited.
+    actual = client.get(f"{URL}/{venta['id']}").json()
+    r = client.put(f"{URL}/{venta['id']}", json=_pedido() | {"actualizado_el": actual["actualizado_el"]})
+    assert r.status_code == 409 and "facturada" in r.text
+
+
+def test_the_checks_get_further_apart_and_end() -> None:
+    esperas = [envio.espera_control(n) for n in range(1, 40)]
+    assert [e.total_seconds() / 60 for e in esperas[:5]] == [10, 60, 360, 1440, 1440]
+    assert esperas[32] is not None and esperas[33:] == [None] * 6
+    assert timedelta(days=29) < sum(filter(None, esperas), timedelta()) < timedelta(days=31)
+
+
+def test_odoo_down_does_not_change_a_refused_one(client, db, odoo, venta, worker) -> None:
+    _facturar(client, venta)
+    odoo.arca = "rechaza"
+    assert worker() == {"refused": 1}
+    antes = _ultimo(client, venta)
+    odoo.antes["account.move.pricing_estado"] = OdooNoResponde("x", "timeout")
+    assert worker(10) == {"checked": 1}
+    assert (_ultimo(client, venta), db.query(Notificacion).count()) == (antes, 0)
+
+
+def test_an_answer_that_arrives_after_closing_is_not_lost(client, db, odoo, venta, worker, monkeypatch) -> None:
+    """The worker was asking ARCA while a person closed it, and the sale was invoiced again."""
+    documento = _que_espera_a_alguien(client, odoo, venta, worker)
+    assert _cerrar(client, venta, documento).status_code == 200
+    _facturar(client, client.get(f"{URL}/{venta['id']}").json())
+    assert worker() == {"issued": 1}
+    _se_emite_en_odoo(odoo)
+    assert worker(10) == {"pdf": 1, "issued_late": 1}
+    cerrada, nueva = _ver(client, venta)["documentos"]
+    assert (cerrada["estado"], nueva["estado"], cerrada["nota"]) == ("emitido", "emitido", "No está en ARCA")
+    assert (cerrada["puede_acreditar"], nueva["puede_acreditar"]) == (True, True)
+    mensaje = db.scalars(select(Notificacion.mensaje).order_by(Notificacion.id.desc())).first()
+    assert "cerrada" in mensaje and "otra factura" in mensaje
+
+
+def test_a_total_that_is_not_the_one_of_pricing_is_told(client, db, odoo, venta, worker) -> None:
+    documento = _que_espera_a_alguien(client, odoo, venta, worker)
+    _se_emite_en_odoo(odoo)
+    next(iter(odoo.movimientos.values()))["invoice_line_ids"].pop()
+    antes = db.query(Notificacion).count()
+    r = _cerrar(client, venta, documento)
+    (emitida,) = r.json()["documentos"]
+    assert (emitida["estado"], emitida["total"] != "1469.82") == ("emitido", True)
+    assert db.query(Notificacion).count() == antes + 1
+    mensaje = db.scalars(select(Notificacion.mensaje).order_by(Notificacion.id.desc())).first()
+    assert f"Su total es {emitida['total']} y en Pricing era 1469.82" in mensaje
+
+
+# --- The way out of the one that waits for a person ----------------------------------------------------------------
+
+
+def test_closing_it_lets_the_sale_be_invoiced_again(client, db, odoo, venta, worker) -> None:
+    documento = _que_espera_a_alguien(client, odoo, venta, worker)
+    assert documento["puede_resolver"] is True
+    assert _cerrar(client, venta, documento, "  ").status_code == 422
+    r = _cerrar(client, venta, documento)
+    assert r.status_code == 200, r.text
+    (cerrada,) = r.json()["documentos"]
+    assert (cerrada["estado"], cerrada["nota"], cerrada["resuelto_por"], cerrada["puede_resolver"]) == (
+        "cerrado",
+        "No está en ARCA",
+        "Operador Demo",
+        False,
+    )
+    assert (r.json()["puede_facturar"], _cerrar(client, venta, documento).status_code) == (True, 409)
+    assert _facturar(client, client.get(f"{URL}/{venta['id']}").json()).status_code == 202
+    assert worker() == {"issued": 1}
+    assert (len(odoo.movimientos), _ultimo(client, venta)["estado"]) == (2, "emitido")
+
+
+def test_one_that_odoo_has_issued_is_not_closed(client, db, odoo, venta, worker) -> None:
+    documento = _que_espera_a_alguien(client, odoo, venta, worker)
+    _se_emite_en_odoo(odoo)
+    next(iter(odoo.movimientos.values()))["ambiente"] = "production"  # its own, whatever is set today
+    r = _cerrar(client, venta, documento)
+    assert r.status_code == 200
+    (emitida,) = r.json()["documentos"]
+    assert (emitida["estado"], emitida["numero"], emitida["ambiente"], emitida["nota"]) == (
+        "emitido",
+        "00001-00000099",
+        "production",
+        None,
+    )
+
+
+@pytest.mark.parametrize("error", [OdooNoResponde("x", "timeout"), OdooCredencialesInvalidas("x", "clave vencida")])
+def test_without_an_answer_from_odoo_nothing_is_closed(client, odoo, venta, worker, error) -> None:
+    documento = _que_espera_a_alguien(client, odoo, venta, worker)
+    odoo.antes["account.move.pricing_estado"] = error
+    r = _cerrar(client, venta, documento)
+    assert r.status_code == 503 and "no se cerró" in r.text
+    assert _ultimo(client, venta) == documento
+
+
+def test_asking_again_once_the_cause_is_fixed(client, db, odoo, venta, worker) -> None:
+    _facturar(client, venta)
+    odoo.ambiente = "production"
+    assert (worker(), worker(600)) == ({"unanswered": 1}, {})
+    documento = _ultimo(client, venta)
+    odoo.ambiente = "homologation"
+    ruta = f"{URL}/{venta['id']}/documentos/{documento['id']}/preguntar"
+    assert client.post(ruta).status_code == 202
+    assert worker() == {"issued": 1}
+    assert (odoo.emitidas, client.post(ruta).status_code) == (1, 409)
+
+
+def test_only_who_manages_odoo_solves_it(client, usuario, odoo, venta, worker) -> None:
+    documento = _que_espera_a_alguien(client, odoo, venta, worker)
+    usuario._permisos_cache = {PERMISO, FACTURAR}
+    assert _ultimo(client, venta)["puede_resolver"] is False
+    assert _cerrar(client, venta, documento).status_code == 403
+    assert client.post(f"{URL}/{venta['id']}/documentos/{documento['id']}/preguntar").status_code == 403
+
+
+def test_one_on_its_way_is_not_closed(client, odoo, venta) -> None:
+    documento = _facturar(client, venta).json()["documentos"][0]
+    assert (documento["puede_resolver"], documento["ambiente"]) == (False, None)
+    assert _cerrar(client, venta, documento).status_code == 409
 
 
 # --- Refused, and corrected --------------------------------------------------------------------------------------
