@@ -1,2 +1,3 @@
 id,name,model_id:id,group_id:id,perm_read,perm_write,perm_create,perm_unlink
 access_pricing_afip_request,pricing.afip.request,model_pricing_afip_request,account.group_account_invoice,1,0,0,0
+access_pricing_closed_key,pricing.closed.key,model_pricing_closed_key,account.group_account_invoice,1,0,0,0

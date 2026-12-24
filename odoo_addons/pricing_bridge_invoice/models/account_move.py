@@ -11,9 +11,6 @@ from odoo.modules.module import get_manifest
 
 from .. import arca
 
-# First keys of the advisory locks: one invoice at a time into each ARCA series, and one call at a time per invoice.
-SERIES_LOCK = 842170
-INVOICE_LOCK = 842171
 # Another version may ask for the CAE some other way, and our protection would be skipped without an error.
 TESTED_VERSION = "18.0.1.5.0"
 ARGENTINA = ZoneInfo("America/Argentina/Buenos_Aires")
@@ -35,6 +32,26 @@ class AccountMove(models.Model):
             "CREATE UNIQUE INDEX IF NOT EXISTS account_move_pricing_clave_uniq "
             "ON account_move (pricing_clave) WHERE pricing_clave IS NOT NULL"
         )
+
+    # --- A key closed from Pricing: nothing creates, posts or sends it any more --------------------------------------
+
+    @api.constrains("pricing_clave")
+    def _pricing_check_key(self):
+        for move in self:
+            move._pricing_refuse_closed()
+
+    def _pricing_refuse_closed(self):
+        self.ensure_one()
+        if not self.pricing_clave:
+            return
+        try:
+            arca.refuse_closed(self.env.cr, self._pricing_cursor, self.pricing_clave)
+        except arca.KeyClosed as error:
+            raise UserError(
+                _("The invoice %s was closed from Pricing: it is never posted or sent.", self.pricing_clave)
+            ) from error
+        except arca.KeyBusy as error:
+            raise UserError(_("The invoice %s: %s. Try again in a moment.", self.pricing_clave, error)) from error
 
     # --- Foreign currency, two defects of BCentral -----------------------------------------------------------------
 
@@ -127,6 +144,8 @@ class AccountMove(models.Model):
         # Here and not in `action_post`: Odoo's scheduled posting only comes this way. A credit note is let through, and
         # so is an invoice ARCA already approved: what was issued must be possible to finish and to credit.
         for move in self:
+            if not move.afip_auth_code:
+                move._pricing_refuse_closed()
             if move.move_type == "out_invoice" and not move.afip_auth_code:
                 why = move.partner_id._pricing_block_text() if move.partner_id else ""
                 if why:
@@ -165,6 +184,7 @@ class AccountMove(models.Model):
             # BCentral would post it with a made up CAE.
             raise UserError(_("There is no ARCA certificate for this environment: the invoice was not issued."))
         with self._pricing_series():
+            self._pricing_refuse_closed()  # BCentral asks for the CAE after `_post`, but settling comes before
             # Settling looks at the series this invoice has now: what it was sent as has to be the same one.
             for request in self._pricing_unresolved([environment]):
                 if request["state"] == arca.SOLVED:
@@ -210,18 +230,13 @@ class AccountMove(models.Model):
     def _pricing_enter(self, cr):
         """Whether `cr` got this invoice's series; it is held until `cr` closes."""
         series = self.journal_id.id * 1000 + int(self.l10n_latam_document_type_id.code)
-        return self._pricing_lock(cr, INVOICE_LOCK, self.id) and self._pricing_lock(cr, SERIES_LOCK, series)
-
-    @api.model
-    def _pricing_lock(self, cr, kind, key):
-        cr.execute("SELECT pg_try_advisory_xact_lock(%s, %s)", (kind, key))
-        return cr.fetchone()[0]
+        return arca.lock(cr, arca.INVOICE_LOCK, self.id) and arca.lock(cr, arca.SERIES_LOCK, series)
 
     def _pricing_outcome(self):
         """See `arca.outcome`; also ARCA's message, and which ARCA was last asked. Read in new
         transactions: this one may have started before the last answer."""
         with self._pricing_cursor() as cr:
-            busy = not self._pricing_lock(cr, INVOICE_LOCK, self.id)
+            busy = not arca.lock(cr, arca.INVOICE_LOCK, self.id)
             with self._pricing_cursor() as now:
                 now.execute("SELECT afip_auth_code FROM account_move WHERE id = %s", (self.id,))
                 saved = (now.fetchone() or [None])[0]
@@ -427,13 +442,18 @@ class AccountMove(models.Model):
 
     @api.model
     def pricing_estado(self, clave):
-        """inexistente | borrador | incierta (it may have been issued) | rechazada (by ARCA) | emitida, and its data.
+        """inexistente | borrador | incierta (it may have been issued) | rechazada (by ARCA) | emitida, and its data;
+        cerrada (`pricing_cerrar`), with or without a draft, and nothing else.
         `ambiente`: which ARCA issued it or was asked; before that, the one that would be, or None if it is not set."""
         try:
             ambiente = self.env.company._pricing_arca()
         except UserError:
             ambiente = None
         move = self.search([("pricing_clave", "=", clave)], limit=1) if clave else self.browse()
+        if clave and not move.afip_auth_code:
+            with self._pricing_cursor() as cr:
+                if arca.is_closed(cr, clave):
+                    return {"estado": arca.CLOSED, "ambiente": ambiente}
         if not move:
             return {"estado": "inexistente", "ambiente": ambiente}
         if move.afip_auth_code:
@@ -477,6 +497,33 @@ class AccountMove(models.Model):
                 move.invoice_currency_rate = rate
             move.action_post()
         return self.pricing_estado(clave)
+
+    @api.model
+    def pricing_cerrar(self, clave, nota):
+        """Close this key for good: a person found that its invoice was not issued, or was undone in ARCA's own page.
+        Its draft is cancelled, and nothing can create, post or send it later. Safe to repeat.
+
+        Returns `cerrada`, or why nothing was closed: `emitida`, `ocupada` (being created, posted or sent now),
+        `incierta` (ARCA may have issued it: somebody has to `solve` its request here first) or `publicada` (posted
+        without a CAE)."""
+        self.check_access("write")
+        if not clave or not (nota or "").strip():
+            raise UserError(_("To close an invoice, say which one and what was found."))
+        self.env.flush_all()
+        answer, move_id = arca.may_close(self.env.cr, self._pricing_cursor, clave)
+        if answer != arca.FREE:
+            return answer
+        if move_id:
+            # Changed since this call began: this fails, and Odoo repeats the call with the current data.
+            self.env.cr.execute("SELECT 1 FROM account_move WHERE id = %s FOR UPDATE NOWAIT", (move_id,))
+            if not self.env.cr.fetchone():
+                return arca.BUSY  # created since this call began
+            move = self.browse(move_id)
+            if move.state != "cancel":
+                # A draft credit note would keep its invoice from being credited again.
+                move.button_cancel()
+        self.env["pricing.closed.key"].sudo().create({"clave": clave, "move_id": move_id or 0, "note": nota.strip()})
+        return arca.CLOSED
 
     @api.model
     def pricing_acreditar(self, clave, clave_origen, motivo):

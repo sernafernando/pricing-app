@@ -231,6 +231,61 @@ class TestPricingBridgeInvoice(TestArCommon):
         self.assertTrue(state["numero"].endswith("-00000001"))
         self.assertEqual((move.state, len(self.issued)), ("posted", 1))
 
+    def _close(self, key, note="Not in ARCA"):
+        return self.env["account.move"].pricing_cerrar(key, note)
+
+    def _state(self, key):
+        return self.env["account.move"].pricing_estado(key)["estado"]
+
+    def test_a_closed_draft_is_never_posted_nor_sent(self):
+        move = self._draft("ARS-1")
+        self.assertEqual((self._close("ARS-1"), self._close("ARS-1")), ("cerrada", "cerrada"))
+        self.assertEqual((move.state, self._state("ARS-1")), ("cancel", "cerrada"))
+        self.assertEqual(self.env["pricing.closed.key"].search([("clave", "=", "ARS-1")]).note, "Not in ARCA")
+        move.button_draft()
+        for post in (lambda: self._issue("ARS-1"), move.action_post, move._post):
+            with self.assertRaisesRegex(UserError, "closed from Pricing"):
+                post()
+        self.assertEqual((self.issued, move.state), ([], "draft"))
+        # The sale goes on with another key.
+        self._draft("ARS-2")
+        self.assertEqual(self._issue("ARS-2")["estado"], "emitida")
+
+    def test_a_key_closed_before_its_draft_arrives_refuses_it(self):
+        self.assertEqual((self._close("ARS-1"), self._state("ARS-1")), ("cerrada", "cerrada"))
+        with self.assertRaisesRegex(UserError, "closed from Pricing"):
+            self._draft("ARS-1")
+        with self.assertRaisesRegex(UserError, "closed from Pricing"):
+            self._draft("ARS-2").write({"pricing_clave": "ARS-1"})
+
+    def test_an_uncertain_one_is_closed_only_after_a_person_solved_it(self):
+        move = self._draft("ARS-1")
+        values = {"move_id": move.id, "environment": "homologation", "number": 1, **move._pricing_content()}
+        request = self.env["pricing.afip.request"].sudo().create(values)
+        for state in ("open", "absent", "issued"):
+            request.state = state
+            with self.subTest(state=state):
+                self.assertEqual((self._close("ARS-1"), move.state), ("incierta", "draft"))
+        self.assertFalse(self.env["pricing.closed.key"].search([]))
+        request.solve("Demo")
+        self.assertEqual((self._close("ARS-1"), self._state("ARS-1")), ("cerrada", "cerrada"))
+
+    def test_an_issued_one_is_not_closed_and_a_note_is_asked(self):
+        self._draft("ARS-1")
+        with self.assertRaises(UserError):
+            self._close("ARS-1", "  ")
+        self._issue("ARS-1")
+        self.assertEqual((self._close("ARS-1"), self._state("ARS-1")), ("emitida", "emitida"))
+
+    def test_a_closed_credit_note_lets_its_invoice_be_credited_with_another(self):
+        self._draft("ARS-1")
+        self._issue("ARS-1")
+        moves = self.env["account.move"]
+        moves.pricing_acreditar("NC-1", "ARS-1", "Demo")
+        self.assertEqual(self._close("NC-1"), "cerrada")
+        moves.pricing_acreditar("NC-2", "ARS-1", "Demo")
+        self.assertEqual(self._issue("NC-2")["estado"], "emitida")
+
     def _changed_meanwhile(self, move):
         """A B now: neither sent, nor given the A's CAE, nor deleted, until it is an A again."""
         types = self.env["l10n_latam.document.type"]
