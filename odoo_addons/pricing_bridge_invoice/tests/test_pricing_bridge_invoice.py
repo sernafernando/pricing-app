@@ -115,8 +115,8 @@ class TestPricingBridgeInvoice(TestArCommon):
             target.start()
             self.addCleanup(target.stop)
 
-    def _line(self):
-        tax = self.env["account.tax"].search(
+    def _line(self, tax=None):
+        tax = tax or self.env["account.tax"].search(
             [
                 ("company_id", "=", self.env.company.id),
                 ("type_tax_use", "=", "sale"),
@@ -309,6 +309,13 @@ class TestPricingBridgeInvoice(TestArCommon):
         self.assertEqual(self.issued, [])
         self.assertEqual(self._issue("ARS-1")["ambiente"], "homologation")
 
+    def test_two_vat_rates_in_one_invoice(self):
+        self._draft("ARS-1", invoice_line_ids=[*self._line(), *self._line(self.tax_10_5)])
+        self._issue("ARS-1")
+        sent = self.issued[0]
+        self.assertEqual((sent["imp_total"], sent["imp_neto"], sent["imp_iva"]), ("231.50", "200.00", "31.50"))
+        self.assertEqual(sorted(sent["iva"]), [("4", "100.00", "10.50"), ("5", "100.00", "21.00")])
+
     def test_a_tax_arca_would_get_wrong_stops_the_invoice(self):
         move = self._draft("ARS-1")
         group = move.invoice_line_ids.tax_ids.tax_group_id
@@ -317,10 +324,12 @@ class TestPricingBridgeInvoice(TestArCommon):
             with self.subTest(mark=mark), self.assertRaisesRegex(UserError, "not marked as VAT"):
                 self._issue("ARS-1")
         group.tax_type = "vat"
-        untaxed = {"name": "Demo", "quantity": 1, "price_unit": 50.0, "tax_ids": [(6, 0, self.tax_no_gravado.ids)]}
-        self._draft("ARS-2", invoice_line_ids=[*self._line(), (0, 0, untaxed)])
-        with self.assertRaisesRegex(UserError, "No Gravado"):
-            self._issue("ARS-2")
+        for tax in (self.tax_no_gravado, self.tax_iva_exento, self.tax_0):
+            for name, lines in (("alone", []), ("with 21 %", self._line())):
+                key = f"{tax.id}-{name}"
+                self._draft(key, invoice_line_ids=[*lines, *self._line(tax)])
+                with self.subTest(tax=tax.name, lines=name), self.assertRaisesRegex(UserError, "not enabled yet"):
+                    self._issue(key)
         self.assertEqual(self.issued, [])
         self.assertEqual(self._issue("ARS-1")["estado"], "emitida")
 

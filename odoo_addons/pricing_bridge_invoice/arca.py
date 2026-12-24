@@ -44,8 +44,8 @@ NUMBER_TAKEN = "10016"
 # A, B, C, M and the MiPyME ones: each letter's invoice and debit note are the two codes before its credit note.
 CREDIT_NOTES = (3, 8, 13, 53, 203, 208, 213)
 
-# Odoo's codes of the VAT taxes that are not a rate.
-NOT_APPLICABLE, UNTAXED, EXEMPT = "0", "1", "2"
+# ARCA's codes of the VAT rates that go through: 10.5, 21 and 27 %. The rest waits for a trial in homologation.
+VAT_RATES = ("4", "5", "6")
 
 HOMOLOGATION, PRODUCTION = "homologation", "production"
 INVOICE_SERVICES = ("wsfe", "wsfex", "wsbfe", "wsmtxca")
@@ -118,23 +118,17 @@ def check(invoice: dict[str, Any], receiver: tuple[int, int] | None, credited: d
         raise Mismatch("the credit note does not name its invoice")
 
 
-def tax_problem(mark: str | bool, vat_code: str | bool, other_code: str | bool) -> str:
-    """Why BCentral would send a tax wrong; empty when it sends it right. `mark` is its own `tax_type` of the tax group.
+def tax_problem(mark: str | bool, vat_code: str | bool) -> str:
+    """Why an invoice with this tax is not sent; empty when it is. `mark` is BCentral's own `tax_type` of the tax group.
 
-    Any group not marked `vat` goes to ARCA as another tax ("tributo"), and the base of "No Gravado" in no amount.
+    BCentral sends every group not marked `vat` as another tax ("tributo"). And it takes its amounts from the entries of
+    the taxes, which Odoo deletes when they are zero: "No Gravado", "Exento" and 0 % would go in the wrong place, or none.
     """
-    if vat_code == UNTAXED:
-        return "is 'No Gravado', and its amount would be missing from what ARCA gets: it was never tried"
-    if vat_code == NOT_APPLICABLE:
-        return "is 'No Corresponde', which is no VAT rate of ARCA"
-    if vat_code == EXEMPT:
-        return "" if mark in ("exempt", "vat") else "is exempt and its tax group is not marked as exempt"
-    if vat_code:
-        wrong = "is VAT, its tax group is not marked as VAT, and ARCA would get it as another tax"
-        return "" if mark == "vat" else wrong
-    if mark == "vat":
-        return "has a tax group marked as VAT with no VAT code of ARCA"
-    return "" if other_code else "has a tax group that does not say which tax it is for ARCA"
+    if vat_code not in VAT_RATES:
+        return (
+            "is not enabled yet: only VAT of 27, 21 and 10.5 % goes through until the others are tried in homologation"
+        )
+    return "" if mark == "vat" else "is VAT and its tax group is not marked as VAT: it has to be corrected in Odoo"
 
 
 def take_credit(cr: Any, invoice_id: int, credit_id: int, amount: Any) -> None:

@@ -64,21 +64,17 @@ A contact with `pricing_block` (from `pricing_bridge_links`: its document is mis
 invoice, from Pricing or by hand, electronic or not, nor do the contacts under it. The error says why. Pricing removes
 the mark when the customer is corrected. Credit notes, and invoices ARCA already approved, go through.
 
-## Taxes that ARCA would get wrong
+## Taxes: only VAT of 27, 21 and 10.5 %, for now
 
-BCentral tells VAT from the rest by its own mark on the tax group, `tax_type`, which Odoo's chart of accounts leaves empty.
-Without it, VAT is sent as another tax ("tributo"). So nothing is sent, invoice or credit note, when a tax of the document:
+Alone or together, and with BCentral's mark on their tax group ("Tipo de Impuestos": IVA), which Odoo's chart of accounts
+leaves empty: without it, VAT is sent as another tax ("tributo"). With any other tax in the document, nothing is sent,
+invoice or credit note.
 
-| Its tax group | What to do |
-|---|---|
-| has a VAT code of ARCA and is not marked as VAT | set "Tipo de Impuestos" to IVA in Odoo |
-| is "Exento" (code 2) and is not marked | set "Tipo de Impuestos" to Exentos |
-| is "No Corresponde" (code 0) | use another tax: it is no rate of ARCA |
-| is marked as VAT and has no VAT code | set its code |
-| has no code of any kind | say which tax it is |
-| is "No Gravado" (code 1) | nothing yet: BCentral adds its base to no amount. Allow it after trying it in homologation |
+- **"No Gravado", "Exento" and 0 %:** Odoo deletes the tax entries of zero, and BCentral takes its amounts from them. A B
+  with only "Exento" would add up as "No Gravado", so ARCA would probably approve it wrong.
+- **The rest** (5 and 2.5 %, "No Corresponde", perceptions): never tried.
 
-"Exento" with its mark is let through, and was not tried either.
+To enable one: try it in homologation, and add its code to `arca.VAT_RATES` only if what ARCA gets is right.
 
 ## Credit notes
 

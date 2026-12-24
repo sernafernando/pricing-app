@@ -720,29 +720,27 @@ def test_the_message_names_the_invoice_that_changed(enviada) -> None:
         enviada._pricing_check_unchanged({**ENVIADA, "number": 5})
 
 
-# (BCentral's mark on the tax group, its VAT code, its code of another tax, why it is refused)
+# (BCentral's mark on the tax group, its VAT code of ARCA, why it is refused)
 IMPUESTOS = [
-    ("vat", "5", False, None),  # 21 %
-    ("vat", "3", False, None),  # 0 %
-    ("exempt", "2", False, None),
-    ("withholdings", False, "07", None),  # a perception
-    (False, "5", False, "not marked as VAT"),
-    ("withholdings", "4", "07", "not marked as VAT"),
-    (False, "2", False, "not marked"),
-    ("withholdings", "2", "07", "not marked"),
-    ("exempt", "1", False, "No Gravado"),
-    ("vat", "1", False, "No Gravado"),
-    ("vat", "0", False, "No Corresponde"),
-    (False, "0", False, "No Corresponde"),
-    ("vat", False, False, "no VAT code"),
-    (False, False, False, "which tax it is"),
+    ("vat", "4", None),  # 10.5 %
+    ("vat", "5", None),  # 21 %
+    ("vat", "6", None),  # 27 %
+    (False, "5", "not marked as VAT"),
+    ("withholdings", "4", "not marked as VAT"),
+    ("vat", "0", "not enabled yet"),  # No Corresponde
+    ("exempt", "1", "not enabled yet"),  # No Gravado
+    ("exempt", "2", "not enabled yet"),  # Exento
+    ("vat", "3", "not enabled yet"),  # 0 %
+    ("vat", "8", "not enabled yet"),  # 5 %
+    ("withholdings", False, "not enabled yet"),  # a perception
+    (False, False, "not enabled yet"),
 ]
 
 
-@pytest.mark.parametrize(("marca", "iva", "tributo", "motivo"), IMPUESTOS)
-@pytest.mark.parametrize("donde", ["line", "entry", "group of taxes"])
-def test_a_tax_arca_would_get_wrong_stops_the_invoice(enviada, marca, iva, tributo, motivo, donde) -> None:
-    """BCentral sends every tax not marked as VAT as another tax, and a "No Gravado" line in no amount at all."""
+@pytest.mark.parametrize(("marca", "iva", "motivo"), IMPUESTOS)
+@pytest.mark.parametrize("donde", ["line", "entry", "group of taxes", "with 21 %"])
+def test_a_tax_arca_would_get_wrong_stops_the_invoice(enviada, marca, iva, motivo, donde) -> None:
+    """BCentral sends every tax not marked as VAT as another tax, and Odoo keeps no entry of the ones with no amount."""
 
     class Impuestos(set):
         def filtered(self, condicion) -> "Impuestos":
@@ -764,10 +762,17 @@ def test_a_tax_arca_would_get_wrong_stops_the_invoice(enviada, marca, iva, tribu
     def enviar() -> None:
         raise Enviada
 
-    grupo = SimpleNamespace(tax_type=marca, l10n_ar_vat_afip_code=iva, l10n_ar_tribute_afip_code=tributo)
+    grupo = SimpleNamespace(tax_type=marca, l10n_ar_vat_afip_code=iva)
     impuesto = Impuesto(name="Demo", children=(), amount_type="percent", tax_group_id=grupo)
     varios = Impuesto(amount_type="group", tax_group_id=None, children=[impuesto] if donde == "group of taxes" else ())
-    of_line, of_entry = ({impuesto} if donde == lugar else set() for lugar in ("line", "entry"))
+    veintiuno = Impuesto(
+        name="21",
+        children=(),
+        amount_type="percent",
+        tax_group_id=SimpleNamespace(tax_type="vat", l10n_ar_vat_afip_code="5"),
+    )
+    of_line = {"line": {impuesto}, "with 21 %": {veintiuno, impuesto}}.get(donde, set())
+    of_entry = {"entry": {impuesto}, "with 21 %": {veintiuno}}.get(donde, set())
     enviada.invoice_line_ids = SimpleNamespace(tax_ids=Impuestos({varios, *of_line}))
     enviada.line_ids = SimpleNamespace(tax_line_id=Impuestos(of_entry))
     enviada.afip_auth_code, enviada.invoice_date = False, "2026-12-24"

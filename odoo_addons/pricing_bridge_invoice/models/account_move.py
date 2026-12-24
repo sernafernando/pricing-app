@@ -195,10 +195,9 @@ class AccountMove(models.Model):
         taxes = self.invoice_line_ids.tax_ids
         taxes = taxes | taxes.children_tax_ids | self.line_ids.tax_line_id
         for tax in taxes.filtered(lambda tax: tax.amount_type != "group"):
-            group = tax.tax_group_id
-            why = arca.tax_problem(group.tax_type, group.l10n_ar_vat_afip_code, group.l10n_ar_tribute_afip_code)
+            why = arca.tax_problem(tax.tax_group_id.tax_type, tax.tax_group_id.l10n_ar_vat_afip_code)
             if why:
-                raise UserError(_("Nothing was sent to ARCA: the tax %s %s. It is corrected in Odoo.", tax.name, why))
+                raise UserError(_("Nothing was sent to ARCA: the tax %s %s.", tax.name, why))
 
     @api.model
     def _pricing_today(self):
