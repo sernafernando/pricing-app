@@ -16,7 +16,8 @@ row missing, both insert it, and the last one to commit loses its whole run on a
 all scripts: the API's own loops and endpoints take it too, so they never lock the same rows in another order.
 
 A step that catches its own error calls `record_failure`, and the run then ends with code 1 although the script went on.
-The same functions are also called by the API: outside `single_run` recording does nothing.
+The same functions are also called by the API: outside `single_run` and
+`collect_failures` recording does nothing.
 """
 
 from __future__ import annotations
@@ -30,6 +31,7 @@ import time
 from collections.abc import AsyncIterator, Callable, Iterator
 from contextlib import asynccontextmanager, contextmanager
 from contextvars import ContextVar
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TypeVar
 
@@ -40,7 +42,7 @@ T = TypeVar("T")
 
 EXIT_LOCKED = 75  # EX_TEMPFAIL: nothing ran, try again later
 WAIT_SECONDS = 600.0
-TURN_WAIT_SECONDS = 240.0  # below the 300 s and more that the callers of the API's syncs wait
+TURN_WAIT_SECONDS = 240.0  # per table, for jobs; what a person waits for passes a `TurnBudget`
 BAD_ROWS_SHARE = 0.5  # a few bad rows are logged by the script; from this share up, the step failed
 
 _failures: ContextVar[list[str] | None] = ContextVar("failures", default=None)
@@ -119,17 +121,46 @@ def write_turn(table: str, *, wait_seconds: float = TURN_WAIT_SECONDS, poll_seco
         yield
 
 
+@dataclass
+class TurnBudget:
+    """How long one whole run may wait for its turns, all together. `missed`: one of them did not come."""
+
+    seconds: float
+    missed: bool = False
+
+
 @asynccontextmanager
 async def async_write_turn(
-    table: str, *, wait_seconds: float = TURN_WAIT_SECONDS, poll_seconds: float = 0.5
+    table: str, *, budget: TurnBudget | None = None, wait_seconds: float | None = None, poll_seconds: float = 0.5
 ) -> AsyncIterator[None]:
     """`write_turn` without blocking the event loop. Ask for it with no transaction open: the wait can be long."""
+    if wait_seconds is None:
+        wait_seconds = TURN_WAIT_SECONDS if budget is None else budget.seconds
     limit = time.monotonic() + wait_seconds
     with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as lock:
-        while not _bind(lock, _turn_address(table)):
-            _check_turn(table, limit)
-            await asyncio.sleep(poll_seconds)
+        try:
+            while not _bind(lock, _turn_address(table)):
+                _check_turn(table, limit)
+                await asyncio.sleep(min(poll_seconds, max(0.0, limit - time.monotonic())))
+        except TimeoutError:
+            if budget is not None:
+                budget.missed = True
+            raise
+        finally:
+            if budget is not None:
+                budget.seconds = max(0.0, limit - time.monotonic())
         yield
+
+
+@contextmanager
+def collect_failures() -> Iterator[list[str]]:
+    """What `record_failure` notes meanwhile, for the API, that has no exit code to give."""
+    failures: list[str] = []
+    token = _failures.set(failures)
+    try:
+        yield failures
+    finally:
+        _failures.reset(token)
 
 
 @contextmanager

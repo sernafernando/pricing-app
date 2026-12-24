@@ -64,7 +64,7 @@ def engine() -> Iterator[Engine]:
 
 @pytest.fixture
 def failures(engine, monkeypatch) -> list[str]:
-    async def other_step(db, days):
+    async def other_step(*_):
         return (0, 0, 0)
 
     async def no_tienda_nube(db, soh_ids):

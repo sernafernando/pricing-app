@@ -8,15 +8,17 @@ same rows in a different order (deadlock) or both insert the same new order (dup
 from __future__ import annotations
 
 import asyncio
-from contextlib import contextmanager
+import time
+from contextlib import ExitStack, contextmanager
 from unittest.mock import MagicMock
 
 import pytest
+from fastapi import HTTPException
 
-from app.api.endpoints import pedidos_export
+from app.api.endpoints import pedidos_export, pedidos_export_local
 from app.core import database
 from app.scripts import sync_archived_orders, sync_sale_orders_all
-from app.scripts._single_run import async_write_turn, single_run, write_turn
+from app.scripts._single_run import TurnBudget, async_write_turn, single_run, write_turn
 
 ALL_TABLES = (
     "tb_sale_order_header",
@@ -25,6 +27,7 @@ ALL_TABLES = (
     "tb_sale_order_detail_history",
 )
 ALL_STEPS = tuple(table.replace("tb_", "sync_") for table in ALL_TABLES)
+WRITERS = dict(zip(ALL_STEPS, ("_write_headers", "_write_details", "_write_header_history", "_write_detail_history")))
 
 
 def taken(table: str) -> bool:
@@ -59,17 +62,33 @@ def fake_gbp(monkeypatch, on_get=lambda: None) -> None:
     monkeypatch.setattr(sync_sale_orders_all.httpx, "AsyncClient", Client)
 
 
-def main_async(monkeypatch, steps: dict, as_script: bool) -> None:
+WRITTEN_BY = dict(zip(ALL_TABLES, ALL_STEPS))
+
+
+def fake_everything(monkeypatch, wrote: list[str], as_script: bool) -> None:
+    """The real `main_async` with GBP, the database and the four writers replaced; `wrote` gets each step that wrote."""
+
     @contextmanager
     def background_db():
         yield MagicMock()
 
-    for name, step in steps.items():
-        monkeypatch.setattr(sync_sale_orders_all, name, step)
+    def writer(step: str):
+        def write(db, data):
+            wrote.append(step)
+            return (0, 1, 0)
+
+        return write
+
+    async def nothing_replaced(*_):
+        return []
+
+    fake_gbp(monkeypatch)
+    for step, name in WRITERS.items():
+        monkeypatch.setattr(sync_sale_orders_all, name, writer(step))
+    monkeypatch.setattr(sync_sale_orders_all, "read_resaved_orders", nothing_replaced)
     monkeypatch.setattr(database, "_is_script_context", lambda: as_script)
     monkeypatch.setattr(sync_sale_orders_all, "SessionLocal", MagicMock())
     monkeypatch.setattr(sync_sale_orders_all, "get_background_db", background_db)
-    asyncio.run(sync_sale_orders_all.main_async(3))
 
 
 def test_a_turn_is_shared_by_sync_and_async_writers_and_is_per_table() -> None:
@@ -101,58 +120,119 @@ def test_a_waiting_writer_goes_in_when_the_turn_is_free_and_lets_others_run() ->
     assert log == ["a in", "a out", "b in", "b out"]
 
 
-@pytest.mark.parametrize("as_script", [True, False], ids=["script", "inside the API"])
-def test_each_step_of_the_orders_sync_holds_the_turn_of_its_table(monkeypatch, as_script: bool) -> None:
-    """The header step takes its turn by itself, after GBP's answer: see the test below."""
-    seen: dict[str, list[str]] = {}
+@pytest.mark.parametrize(("step", "table"), zip(ALL_STEPS, ALL_TABLES))
+def test_each_step_asks_gbp_outside_its_turn_and_writes_in_it(monkeypatch, step: str, table: str) -> None:
+    """GBP can take minutes: meanwhile the other writers of the table, and the person at the button, must go on."""
+    seen: list[tuple[str, list[str]]] = []
 
-    def step(name: str):
-        async def run(db, days):
-            seen[name] = [table for table in ALL_TABLES if taken(table)]
-            return (0, 0, 0)
+    def note(what: str) -> None:
+        seen.append((what, [t for t in ALL_TABLES if taken(t)]))
 
-        return run
+    def write(db, data):
+        note("write")
+        return (0, 1, 0)
 
-    main_async(monkeypatch, {name: step(name) for name in ALL_STEPS}, as_script)
+    async def read_replaced(*_):
+        note("gbp, line by line")
+        return [MagicMock(full=["line"], marked=[], skipped_reason=None)]
 
-    assert seen == {name: [table] if i else [] for i, (name, table) in enumerate(zip(ALL_STEPS, ALL_TABLES))}
-    assert not any(taken(table) for table in ALL_TABLES)
+    fake_gbp(monkeypatch, on_get=lambda: note("gbp"))
+    monkeypatch.setattr(sync_sale_orders_all, WRITERS[step], write)
+    monkeypatch.setattr(sync_sale_orders_all, "read_resaved_orders", read_replaced)
+    monkeypatch.setattr(sync_sale_orders_all, "flag_superseded_lines", lambda *_: note("flag"))
+
+    assert asyncio.run(getattr(sync_sale_orders_all, step)(MagicMock(), 3))[:2] == (0, 1)
+
+    expected = [("gbp", []), ("write", [table])]
+    if step == "sync_sale_order_detail":
+        expected += [("gbp, line by line", []), ("flag", [table])]
+    assert seen == expected
 
 
 @pytest.mark.parametrize("as_script", [True, False], ids=["script", "inside the API"])
 def test_a_busy_table_fails_its_step_and_the_others_still_run(monkeypatch, as_script: bool) -> None:
-    ran: list[str] = []
+    wrote: list[str] = []
     failures: list[str] = []
-
-    def step(name: str):
-        async def run(db, days):
-            ran.append(name)
-            return (0, 0, 0)
-
-        return run
-
+    fake_everything(monkeypatch, wrote, as_script)
     monkeypatch.setattr(sync_sale_orders_all, "record_failure", failures.append)
-    monkeypatch.setattr(sync_sale_orders_all, "async_write_turn", lambda t: async_write_turn(t, wait_seconds=0))
-    with write_turn("tb_sale_order_detail"):
-        main_async(monkeypatch, {name: step(name) for name in ALL_STEPS}, as_script)
+    monkeypatch.setattr("app.scripts._single_run.TURN_WAIT_SECONDS", 0)
 
-    assert ran == [name for name in ALL_STEPS if name != "sync_sale_order_detail"]
+    with write_turn("tb_sale_order_detail"):
+        asyncio.run(sync_sale_orders_all.main_async(3))
+
+    assert wrote == [step for step in ALL_STEPS if step != "sync_sale_order_detail"]
     assert len(failures) == 1 and "tb_sale_order_detail" in failures[0]
 
 
-def test_the_header_step_takes_its_turn_only_after_gbp_answers(monkeypatch) -> None:
-    """GBP can take minutes: meanwhile the orders export must be able to write."""
-    seen: list[tuple[str, bool]] = []
-    fake_gbp(monkeypatch, on_get=lambda: seen.append(("gbp", taken("tb_sale_order_header"))))
+def test_the_waits_of_one_run_spend_one_shared_budget() -> None:
+    budget = TurnBudget(0.3)
 
-    def write(db, data):
-        seen.append(("write", taken("tb_sale_order_header")))
-        return (0, 1, 0)
+    async def turn(table: str) -> None:
+        async with async_write_turn(table, budget=budget, poll_seconds=0.01):
+            pass
 
-    monkeypatch.setattr(sync_sale_orders_all, "_write_headers", write)
+    async def run() -> None:
+        await turn("free")
+        assert budget.seconds > 0.25 and not budget.missed
+        for _ in range(3):
+            with pytest.raises(TimeoutError):
+                await turn("busy")
+        assert budget.missed
+        await turn("free")  # with nothing left to wait, a free turn is still taken
 
-    assert asyncio.run(sync_sale_orders_all.sync_sale_order_header(MagicMock(), 3)) == (0, 1, 0)
-    assert seen == [("gbp", False), ("write", True)]
+    started = time.monotonic()
+    with write_turn("busy"):
+        asyncio.run(run())
+    assert time.monotonic() - started < 0.6
+
+
+class TestTheButton:
+    """`POST /pedidos-local/sincronizar`: a person waits for it, and its screen gives up at 120 s."""
+
+    @staticmethod
+    def press() -> dict:
+        return asyncio.run(pedidos_export_local.sincronizar_pedidos_local(db=MagicMock(), current_user=MagicMock()))
+
+    @pytest.mark.parametrize(
+        "busy", [ALL_TABLES, *[(table,) for table in ALL_TABLES]], ids=lambda t: f"{len(t)} {t[0]}"
+    )
+    def test_with_a_turn_taken_it_answers_soon_and_never_says_it_went_well(self, monkeypatch, busy) -> None:
+        wrote: list[str] = []
+        fake_everything(monkeypatch, wrote, as_script=False)
+        monkeypatch.setattr(pedidos_export_local, "BUTTON_TURN_WAIT_SECONDS", 0.2)
+
+        started = time.monotonic()
+        with ExitStack() as turns, pytest.raises(HTTPException) as error:
+            for table in busy:
+                turns.enter_context(write_turn(table))
+            self.press()
+
+        assert time.monotonic() - started < 2  # not a limit per table
+        assert error.value.status_code == 409
+        assert error.value.detail == "Ya se están sincronizando los pedidos. Probá de nuevo en un minuto."
+        assert not {WRITTEN_BY[table] for table in busy} & set(wrote)
+
+    def test_a_step_that_failed_by_itself_is_not_told_as_done(self, monkeypatch) -> None:
+        def broken(db, data):
+            raise ValueError("Calle Inventada 123")
+
+        fake_everything(monkeypatch, [], as_script=False)
+        monkeypatch.setattr(sync_sale_orders_all, "_write_details", broken)
+
+        with pytest.raises(HTTPException) as error:
+            self.press()
+
+        assert error.value.status_code == 502
+        assert error.value.detail == "No se pudieron traer todos los pedidos de GBP. Probá de nuevo en un minuto."
+
+    def test_when_everything_was_written_it_says_so(self, monkeypatch) -> None:
+        wrote: list[str] = []
+        fake_everything(monkeypatch, wrote, as_script=False)
+        assert self.press()["mensaje"] == "Sincronización completada exitosamente"
+        assert wrote == list(ALL_STEPS)
+
+    def test_its_whole_wait_is_short(self) -> None:
+        assert 20 <= pedidos_export_local.BUTTON_TURN_WAIT_SECONDS <= 30
 
 
 def test_the_orders_export_writes_the_headers_in_their_turn_and_asks_tienda_nube_outside_it(monkeypatch) -> None:
