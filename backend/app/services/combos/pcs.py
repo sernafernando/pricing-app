@@ -12,12 +12,22 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping
 from typing import TypeVar
 
-from sqlalchemy import select
+from sqlalchemy import Integer, column, select, text
 from sqlalchemy.orm import Session
 
 from app.models.tb_item import TBItem
 
 CAT_PC = 47
+
+# Every part of a PC, once each however many PCs share it. A PC's stock is its parts' (auditoria-pcs B), so whoever
+# values the stock needs each part that has some.
+PC_PARTS_SQL = """
+    SELECT DISTINCT cc.componente_item_id AS item_id
+    FROM combo_componentes cc
+    WHERE cc.cantidad > 0
+      AND (SELECT pc.cat_id FROM tb_item pc WHERE pc.item_id = cc.combo_item_id ORDER BY pc.comp_id LIMIT 1) = :cat_pc
+"""
+PC_PARTS = text(PC_PARTS_SQL).bindparams(cat_pc=CAT_PC).columns(column("item_id", Integer))
 
 V = TypeVar("V")
 

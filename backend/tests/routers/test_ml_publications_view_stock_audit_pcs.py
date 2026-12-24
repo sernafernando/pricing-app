@@ -249,6 +249,77 @@ class TestBases:
         assert STALE_BASE in rows(client, auditor, product_stock="sin_dato")
 
 
+HIDDEN_PART, INACTIVE_PART, HIDDEN_ALONE, HIDDEN_KIT_PART, HIDDEN_EMPTY, KIT = 320, 321, 322, 323, 324, 325
+
+
+class TestPartsNotForSale:
+    """A PC's stock adds nothing, so whatever part of one has stock has its row: also the parts the sale lists leave
+    out, inactive or hidden by their category (owner's rule, 2026-12-24)."""
+
+    @pytest.fixture(autouse=True)
+    def parts(self, auditor, pg) -> None:
+        with pg.begin() as conn:
+            for item, stock in ((HIDDEN_PART, 13), (INACTIVE_PART, 4), (HIDDEN_ALONE, 5), (HIDDEN_KIT_PART, 5)):
+                product(conn, item, 20, "USD", stock, 60)
+            product(conn, HIDDEN_EMPTY, 20, "USD", 0, 60)
+            product(conn, KIT, 90, "USD", 0, 57)
+            conn.execute(
+                text("UPDATE productos_erp SET oculto_por_categoria = true WHERE item_id = ANY(:ids)"),
+                {"ids": [HIDDEN_PART, HIDDEN_ALONE, HIDDEN_KIT_PART, HIDDEN_EMPTY]},
+            )
+            conn.execute(text("UPDATE productos_erp SET activo = false WHERE item_id = :i"), {"i": INACTIVE_PART})
+            for pc in (BUILT, BUILT_IN_FULL):  # two PCs share the hidden one
+                conn.execute(
+                    text(
+                        "INSERT INTO combo_componentes (combo_item_id, componente_item_id, cantidad) VALUES (:p, :i, 1)"
+                    ),
+                    {"p": pc, "i": HIDDEN_PART},
+                )
+            combo(conn, NOT_BUILDABLE, (INACTIVE_PART, 1), (HIDDEN_EMPTY, 1))
+            combo(conn, KIT, (HIDDEN_KIT_PART, 1), (MEMORY, 1))
+
+    def test_each_has_its_row_marked_and_its_value_once(self, client, auditor) -> None:
+        body = audit(client, auditor, limit=200)
+        found = {r["product_item_id"]: r for r in body["rows"]}
+        assert [r["product_item_id"] for r in body["rows"]].count(HIDDEN_PART) == 1
+        assert found[HIDDEN_PART]["erp"] == {"unidades": 13, "usd": 260.0, "ars": 260_000.0}
+        assert found[INACTIVE_PART]["erp"] == {"unidades": 4, "usd": 80.0, "ars": 80_000.0}
+        assert found[HIDDEN_PART]["not_for_sale"] is True and found[INACTIVE_PART]["not_for_sale"] is True
+        assert found[MEMORY]["not_for_sale"] is False and found[BASE]["not_for_sale"] is False
+        # the world's 115 units and USD 6,980, plus these two
+        assert body["kpis"]["erp"] == {"unidades": 132, "usd": 7320.0, "ars": 7_320_000.0}
+
+    def test_what_is_no_part_of_a_pc_or_has_no_stock_is_still_left_out(self, client, auditor) -> None:
+        assert not {HIDDEN_ALONE, HIDDEN_KIT_PART, HIDDEN_EMPTY} & rows(client, auditor).keys()
+
+    def test_the_filters_and_their_counts_have_it(self, client, auditor) -> None:
+        assert HIDDEN_PART in rows(client, auditor, product_stock="con_stock")
+        assert HIDDEN_PART in rows(client, auditor, q=f"C{HIDDEN_PART}")
+        assert HIDDEN_PART not in rows(client, auditor, estado="active")
+        counts = client.get(FACETS, headers=auditor).json()["stock"]
+        assert counts == {name: len(rows(client, auditor, product_stock=name)) for name in counts}
+
+    def test_the_products_offered_to_publish_do_not_have_it(self, client, auditor, db, rol_admin) -> None:
+        grant(db, rol_admin, "productos.ver")
+        response = client.get("/api/ml-publications/view/products", headers=auditor, params={"con_mla": "false"})
+        assert response.status_code == 200, response.text
+        assert f'"item_id":{HIDDEN_PART},' not in response.text.replace(" ", "")
+
+    def test_a_part_with_no_catalog_row_that_is_no_base_is_treated_as_one(self, client, auditor, pg) -> None:
+        with pg.begin() as conn:
+            _base(conn, 330, 23, 91, TEN_DAYS_AGO)
+            conn.execute(text("UPDATE tb_item SET item_code = 'GABINETE' WHERE item_id = 330"))
+            conn.execute(
+                text("INSERT INTO combo_componentes (combo_item_id, componente_item_id, cantidad) VALUES (:p, 330, 1)"),
+                {"p": BUILT},
+            )
+        row = rows(client, auditor)[330]
+        assert row["codigo"] == "GABINETE" and row["erp_sin_dato"] is True and row["erp"] == NOTHING
+        with pg.begin() as conn:
+            conn.execute(text("UPDATE stock_por_deposito SET updated_at = now() WHERE item_id = 330"))
+        assert rows(client, auditor)[330]["erp"] == {"unidades": 91, "usd": 2093.0, "ars": 2_093_000.0}
+
+
 def _row(kind: str, item: int, *, erp: int, full: int, sold: int, sold_full: int) -> Row:
     """A row with `erp` units (buildable ones for a PC) and `full`, and its 30 days' sales."""
     r = Row(Product(item, None, None, None, erp, None, "USD"), kind)

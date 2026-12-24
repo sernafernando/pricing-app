@@ -994,6 +994,7 @@ class StockAuditRowOut(BaseModel):
     stale_stock_at: Optional[datetime] = None  # a PC base's: its last known stock was read then, too long ago to show
     buildable: Optional[int] = None  # a PC built from parts: how many its parts' stock allows; in no unit nor value
     not_published: bool = False  # in the "Sin MLA" ban list and without a publication of its own (`stock_audit.Row`)
+    not_for_sale: bool = False  # a PC's part, inactive or hidden by its category, listed for its stock (`Row`)
     banlisted: bool = False  # in the Banlist and without a publication of its own (`stock_audit.Row`)
     sin_costo: bool = False  # some of its stock (own, or a variant's Full) has no cost: values unknown (L9)
     publications_count: int

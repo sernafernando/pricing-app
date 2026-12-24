@@ -43,7 +43,8 @@ from sqlalchemy import (
     true,
     tuple_,
 )
-from sqlalchemy.orm import aliased, join as orm_join
+from sqlalchemy.orm import aliased
+from sqlalchemy.orm import join as orm_join
 from sqlalchemy.sql import ColumnElement, Select
 
 from app.models.auditoria import Auditoria, TipoAccion, es_de_producto
@@ -63,10 +64,11 @@ from app.models.producto_banlist import ProductoBanlist
 from app.models.tb_item import TBItem
 from app.models.tienda_nube_producto import TiendaNubeProducto
 from app.services import ingresos_stock
+from app.services.combos.pcs import PC_PARTS
 from app.services.ml_daily_metrics.groups import NO_GROUP, pm_pairs
-from app.services.producto_specs.campos import SUBCATEGORIAS_EXCLUIDAS
 from app.services.ml_publications.events import EVENT_TYPES as real_event_types
 from app.services.ml_publications.links import sku_divergence
+from app.services.producto_specs.campos import SUBCATEGORIAS_EXCLUIDAS
 
 MAX_Q_LENGTH = 100
 MIN_ID, MAX_ID = -(2**63), 2**63 - 1  # what the database can hold (bigint): anything beyond is a mistake, not a miss
@@ -1478,15 +1480,17 @@ def uncatalogued_conditions(f: PublicationFilter, p: Any) -> list[ColumnElement]
     return where
 
 
-def _without_mla(banlisted: bool = False) -> list[ColumnElement]:
+def _without_mla(audited: bool = False) -> list[ColumnElement]:
     link = aliased(MlItemProductLink, name="l_any")
-    where = [
-        # Not for sale (inactive, or its GBP category moved to PRODUCCIÓN, #2738): not offered to publish.
-        T.p.activo.isnot(False),
-        T.p.oculto_por_categoria.isnot(True),
-        ~exists(select(1).where(link.producto_item_id == T.p.item_id, link.match_status == LINK_LINKED)),
-    ]
-    return where if banlisted else [*where, ~product_banlisted(), ~sin_mla_banlisted()]
+    unpublished = ~exists(select(1).where(link.producto_item_id == T.p.item_id, link.match_status == LINK_LINKED))
+    if audited:  # a PC's stock is its parts': the ones not for sale have to be seen too, or theirs is nowhere
+        return [unpublished, or_(~not_for_sale(), T.p.item_id.in_(PC_PARTS))]
+    return [unpublished, ~not_for_sale(), ~product_banlisted(), ~sin_mla_banlisted()]
+
+
+def not_for_sale() -> ColumnElement:
+    """Inactive, or its GBP category moved to PRODUCCIÓN (#2738): not offered to publish."""
+    return or_(T.p.activo.is_(False), T.p.oculto_por_categoria.is_(True))
 
 
 def product_banlisted() -> ColumnElement:
@@ -1506,13 +1510,13 @@ def sin_mla_banlisted() -> ColumnElement:
     return exists(select(1).where(sin_mla_banned.item_id == T.p.item_id))
 
 
-def product_conditions(f: PublicationFilter, *, banlisted: bool = False) -> list[ColumnElement]:
-    """The WHERE of the "Sin MLA" products over `productos_erp` (`T.p`), with the ones of both ban lists too
-    when `banlisted`; `FilterError` for a publication filter."""
+def product_conditions(f: PublicationFilter, *, audited: bool = False) -> list[ColumnElement]:
+    """The WHERE of the "Sin MLA" products over `productos_erp` (`T.p`), when `audited` with every one the audit
+    values too: the ones of both ban lists and the PCs' parts that are not for sale; `FilterError` for a publication filter."""
     refused = publication_filter_in(f)
     if refused is not None:
         raise FilterError(refused, "does not apply to the products without MLA (con_mla=false)")
-    where = _without_mla(banlisted)
+    where = _without_mla(audited)
     if f.producto is not None:  # one product (the product panel asks its row this way)
         where.append(T.p.item_id == f.producto)
     if f.products is not None:
@@ -1538,9 +1542,9 @@ def product_conditions(f: PublicationFilter, *, banlisted: bool = False) -> list
     return where
 
 
-def product_select(f: PublicationFilter, *columns: Any, banlisted: bool = False) -> Select:
+def product_select(f: PublicationFilter, *columns: Any, audited: bool = False) -> Select:
     """`SELECT <columns> FROM productos_erp p WHERE <the "Sin MLA" filter>`; no ORDER BY, no paging."""
-    return select(*columns).select_from(T.p).where(*product_conditions(f, banlisted=banlisted))
+    return select(*columns).select_from(T.p).where(*product_conditions(f, audited=audited))
 
 
 def product_colors_only(f: PublicationFilter) -> PublicationFilter:

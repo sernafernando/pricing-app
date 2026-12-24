@@ -159,7 +159,10 @@ function NodeTitleCell({ row, onToggle }) {
           {node.banlisted && (
             <span title="Está en la Banlist: no sale en Productos, Tienda ni las exportaciones. Su stock cuenta igual.">· En la Banlist</span>
           )}
-          {product && !node.not_published && !node.banlisted && !node.publicacion_activa && node.total.unidades > 0 && (
+          {node.not_for_sale && (
+            <span title="Está inactivo o su categoría no se vende. Se muestra porque es parte de una PC armada: su stock cuenta.">· Parte de PC</span>
+          )}
+          {product && !node.not_published && !node.banlisted && !node.not_for_sale && !node.publicacion_activa && node.total.unidades > 0 && (
             <span className={styles.warning}>
               <TriangleAlert size={11} aria-hidden="true" />
               Con stock sin publicación activa

@@ -1,4 +1,5 @@
-"""The parts of the PCs that have no `productos_erp` row (auditoria-pcs B): the assembled bases, `PCBASE01` and alike.
+"""The parts of the PCs that have no `productos_erp` row (auditoria-pcs B): the assembled bases, `PCBASE01` and alike, and
+any other part, whatever its code (`pcs.PC_PARTS_SQL` without the catalog's).
 
 The ERP sync skips their category, so nothing that reads the catalog sees them; the PCs' bill of materials does. Their
 stock and their cost are the ones gbs checked on 2026-12-23:
@@ -26,7 +27,7 @@ from typing import Any, Optional
 from sqlalchemy import DateTime, Integer, Numeric, String, column, select, text
 from sqlalchemy.orm import Session
 
-from app.services.combos.pcs import CAT_PC
+from app.services.combos.pcs import CAT_PC, PC_PARTS_SQL
 from app.services.costo_si import lote
 from app.services.erp_stock import is_unlimited
 
@@ -56,11 +57,9 @@ PARTS = (
     SELECT parts.item_id, i.item_code AS codigo, i.item_desc AS descripcion, b.brand_desc AS marca,
            c.cat_desc AS categoria, i.subcat_id AS subcategoria_id, s.stock, s.updated_at, cost.costo, cost.moneda
     FROM (
-        SELECT DISTINCT cc.componente_item_id AS item_id
-        FROM combo_componentes cc
-        WHERE cc.cantidad > 0
-          AND NOT EXISTS (SELECT 1 FROM productos_erp p WHERE p.item_id = cc.componente_item_id)
-          AND (SELECT pc.cat_id FROM tb_item pc WHERE pc.item_id = cc.combo_item_id ORDER BY pc.comp_id LIMIT 1) = :cat_pc
+        SELECT every_part.item_id
+        FROM ({PC_PARTS_SQL}) every_part
+        WHERE NOT EXISTS (SELECT 1 FROM productos_erp p WHERE p.item_id = every_part.item_id)
     ) parts
     LEFT JOIN LATERAL (
         SELECT * FROM tb_item t WHERE t.item_id = parts.item_id ORDER BY t.comp_id LIMIT 1
