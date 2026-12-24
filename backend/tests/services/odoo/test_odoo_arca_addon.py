@@ -728,21 +728,32 @@ IMPUESTOS = [
     ("withholdings", False, "07", None),  # a perception
     (False, "5", False, "not marked as VAT"),
     ("withholdings", "4", "07", "not marked as VAT"),
+    (False, "2", False, "not marked"),
+    ("withholdings", "2", "07", "not marked"),
     ("exempt", "1", False, "No Gravado"),
     ("vat", "1", False, "No Gravado"),
+    ("vat", "0", False, "No Corresponde"),
+    (False, "0", False, "No Corresponde"),
     ("vat", False, False, "no VAT code"),
     (False, False, False, "which tax it is"),
 ]
 
 
 @pytest.mark.parametrize(("marca", "iva", "tributo", "motivo"), IMPUESTOS)
-@pytest.mark.parametrize("donde", ["line", "entry"])
+@pytest.mark.parametrize("donde", ["line", "entry", "group of taxes"])
 def test_a_tax_arca_would_get_wrong_stops_the_invoice(enviada, marca, iva, tributo, motivo, donde) -> None:
     """BCentral sends every tax not marked as VAT as another tax, and a "No Gravado" line in no amount at all."""
 
     class Impuestos(set):
         def filtered(self, condicion) -> "Impuestos":
             return Impuestos(impuesto for impuesto in self if condicion(impuesto))
+
+        def __or__(self, otros) -> "Impuestos":
+            return Impuestos({*self, *otros})
+
+        @property
+        def children_tax_ids(self) -> "Impuestos":
+            return Impuestos(hijo for impuesto in self for hijo in impuesto.children)
 
     class Impuesto(SimpleNamespace):
         __hash__ = object.__hash__
@@ -754,9 +765,9 @@ def test_a_tax_arca_would_get_wrong_stops_the_invoice(enviada, marca, iva, tribu
         raise Enviada
 
     grupo = SimpleNamespace(tax_type=marca, l10n_ar_vat_afip_code=iva, l10n_ar_tribute_afip_code=tributo)
-    impuesto = Impuesto(name="Demo", amount_type="percent", tax_group_id=grupo)
-    varios = Impuesto(amount_type="group", tax_group_id=None)
-    of_line, of_entry = ({impuesto}, set()) if donde == "line" else (set(), {impuesto})
+    impuesto = Impuesto(name="Demo", children=(), amount_type="percent", tax_group_id=grupo)
+    varios = Impuesto(amount_type="group", tax_group_id=None, children=[impuesto] if donde == "group of taxes" else ())
+    of_line, of_entry = ({impuesto} if donde == lugar else set() for lugar in ("line", "entry"))
     enviada.invoice_line_ids = SimpleNamespace(tax_ids=Impuestos({varios, *of_line}))
     enviada.line_ids = SimpleNamespace(tax_line_id=Impuestos(of_entry))
     enviada.afip_auth_code, enviada.invoice_date = False, "2026-12-24"

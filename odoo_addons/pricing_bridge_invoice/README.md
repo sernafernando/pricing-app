@@ -72,11 +72,13 @@ Without it, VAT is sent as another tax ("tributo"). So nothing is sent, invoice 
 | Its tax group | What to do |
 |---|---|
 | has a VAT code of ARCA and is not marked as VAT | set "Tipo de Impuestos" to IVA in Odoo |
+| is "Exento" (code 2) and is not marked | set "Tipo de Impuestos" to Exentos |
+| is "No Corresponde" (code 0) | use another tax: it is no rate of ARCA |
 | is marked as VAT and has no VAT code | set its code |
 | has no code of any kind | say which tax it is |
 | is "No Gravado" (code 1) | nothing yet: BCentral adds its base to no amount. Allow it after trying it in homologation |
 
-"Exento" (code 2) is let through, and was not tried either.
+"Exento" with its mark is let through, and was not tried either.
 
 ## Credit notes
 

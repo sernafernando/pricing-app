@@ -44,8 +44,8 @@ NUMBER_TAKEN = "10016"
 # A, B, C, M and the MiPyME ones: each letter's invoice and debit note are the two codes before its credit note.
 CREDIT_NOTES = (3, 8, 13, 53, 203, 208, 213)
 
-# ARCA's VAT codes of the two that are not a rate.
-UNTAXED, EXEMPT = "1", "2"
+# Odoo's codes of the VAT taxes that are not a rate.
+NOT_APPLICABLE, UNTAXED, EXEMPT = "0", "1", "2"
 
 HOMOLOGATION, PRODUCTION = "homologation", "production"
 INVOICE_SERVICES = ("wsfe", "wsfex", "wsbfe", "wsmtxca")
@@ -125,12 +125,13 @@ def tax_problem(mark: str | bool, vat_code: str | bool, other_code: str | bool) 
     """
     if vat_code == UNTAXED:
         return "is 'No Gravado', and its amount would be missing from what ARCA gets: it was never tried"
+    if vat_code == NOT_APPLICABLE:
+        return "is 'No Corresponde', which is no VAT rate of ARCA"
     if vat_code == EXEMPT:
-        return ""
+        return "" if mark in ("exempt", "vat") else "is exempt and its tax group is not marked as exempt"
     if vat_code:
-        return (
-            "" if mark == "vat" else "is VAT, its tax group is not marked as VAT, and ARCA would get it as another tax"
-        )
+        wrong = "is VAT, its tax group is not marked as VAT, and ARCA would get it as another tax"
+        return "" if mark == "vat" else wrong
     if mark == "vat":
         return "has a tax group marked as VAT with no VAT code of ARCA"
     return "" if other_code else "has a tax group that does not say which tax it is for ARCA"

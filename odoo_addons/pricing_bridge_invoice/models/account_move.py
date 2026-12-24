@@ -191,9 +191,10 @@ class AccountMove(models.Model):
             self.with_context(pricing_afip_move=self.id, pricing_afip_number=next_number).action_post()
 
     def _pricing_check_taxes(self):
-        """A tax with no rate may have no entry of its own, and one inside a group of taxes is only in its entry."""
-        taxes = self.invoice_line_ids.tax_ids.filtered(lambda tax: tax.amount_type != "group")
-        for tax in taxes | self.line_ids.tax_line_id:
+        """Those of the lines too, also inside a group of taxes: one with no rate may have no entry of its own."""
+        taxes = self.invoice_line_ids.tax_ids
+        taxes = taxes | taxes.children_tax_ids | self.line_ids.tax_line_id
+        for tax in taxes.filtered(lambda tax: tax.amount_type != "group"):
             group = tax.tax_group_id
             why = arca.tax_problem(group.tax_type, group.l10n_ar_vat_afip_code, group.l10n_ar_tribute_afip_code)
             if why:
