@@ -375,11 +375,18 @@ class TestPricingBridgeInvoice(TestArCommon):
     def test_credit_notes_made_by_hand_never_add_up_to_more_than_the_invoice(self):
         invoice = self._draft("ARS-1")
         self._issue("ARS-1")
-        by_hand = invoice._reverse_moves([{"invoice_date": invoice.invoice_date}])
-        with self.assertRaises(UserError):
+        wizard = (
+            self.env["account.move.reversal"]
+            .with_context(active_model="account.move", active_ids=invoice.ids)
+            .create({"journal_id": invoice.journal_id.id, "date": invoice.invoice_date, "reason": "Demo"})
+        )
+        wizard.refund_moves()  # Odoo's own button, which gives it its document type
+        by_hand = wizard.new_move_ids
+        self.assertEqual((by_hand.l10n_latam_document_type_id.code, by_hand.reversed_entry_id), ("3", invoice))
+        with self.assertRaisesRegex(UserError, "already credited"):
             self.env["account.move"].pricing_acreditar("NC-1", "ARS-1", "Demo")
         by_hand.copy({"reversed_entry_id": invoice.id})
-        with self.assertRaises(UserError):
+        with self.assertRaisesRegex(UserError, "already credited"):
             by_hand.action_post()
         self.assertEqual(len(self.issued), 1)
 
