@@ -613,6 +613,14 @@ def _board_search(q: Optional[str]) -> Any:
 GROUP_SORT_ROUTES = frozenset({"get_board", "get_ranking_marcas", "get_group_nodes"})
 
 
+STOCK_HELP = (
+    "CSV: "
+    + ", ".join(board.STOCK_CHOICES)
+    + " (los tres primeros, por el stock del ERP; anywhere: con stock esté donde esté, en el ERP o en Full, con sus "
+    "variantes y packs)"
+)
+
+
 def board_filter(
     request: Request,
     date_from: Optional[str] = Query(default=None, description="YYYY-MM-DD, inclusive (default: hace 29 días)"),
@@ -642,8 +650,8 @@ def board_filter(
         + ", ".join(board.ALERTS_FUERA + (board.SIN_COSTO_ALERT,))
         + " (sin_producto: canal fuera|todo; sin_costo: con costos_tp)",
     ),
-    stock: Optional[str] = Query(default=None, description="CSV: " + ", ".join(board.STOCK_BUCKETS)),
-    stock_exclude: Optional[str] = Query(default=None, description="CSV a ocultar: " + ", ".join(board.STOCK_BUCKETS)),
+    stock: Optional[str] = Query(default=None, description=STOCK_HELP),
+    stock_exclude: Optional[str] = Query(default=None, description="CSV a ocultar: " + ", ".join(board.STOCK_CHOICES)),
     ageing: Optional[str] = Query(default=None, description="CSV: " + ", ".join(board.AGEING_BUCKETS)),
     ageing_exclude: Optional[str] = Query(
         default=None, description="CSV a ocultar: " + ", ".join(board.AGEING_BUCKETS)
@@ -714,8 +722,8 @@ def board_filter(
     pub_type_out = _parse_choices(pub_type_exclude, "pub_type_exclude", board.PUB_TYPES)
     _no_overlap(pub_status_in, pub_status_out, "pub_status")
     _no_overlap(pub_type_in, pub_type_out, "pub_type")
-    stock_in = _parse_choices(stock, "stock", board.STOCK_BUCKETS)
-    stock_out = _parse_choices(stock_exclude, "stock_exclude", board.STOCK_BUCKETS)
+    stock_in = _parse_choices(stock, "stock", board.STOCK_CHOICES)
+    stock_out = _parse_choices(stock_exclude, "stock_exclude", board.STOCK_CHOICES)
     _no_overlap(stock_in, stock_out, "stock")
     ageing_in = _parse_choices(ageing, "ageing", board.AGEING_BUCKETS)
     ageing_out = _parse_choices(ageing_exclude, "ageing_exclude", board.AGEING_BUCKETS)
@@ -785,6 +793,15 @@ def board_filter_tp(
         description="Con canal=fuera: tienda, estado y tipo de publicación dejan las ventas de los productos que "
         "tienen una publicación así (lo que lista la Auditoría de stock); sin esto no cambian las ventas por fuera",
     ),
+    stock_by_row: bool = Query(
+        default=False,
+        description="El filtro stock lee el stock de la fila de la Auditoría de stock donde va cada producto (una "
+        "variante o un pack, el de su producto base); sin esto, el del propio producto",
+    ),
+    stock_anywhere_count: bool = Query(
+        default=False,
+        description="Contar también la opción anywhere del filtro stock (facets.stock.anywhere)",
+    ),
     current_user: Usuario = Depends(require_ver),
     db: Session = Depends(get_db),
     tp_solo: TpSolo = None,
@@ -795,7 +812,9 @@ def board_filter_tp(
     (`_fuera_gate`)."""
     tp_solo = _tp_solo_of(tp_solo, db, current_user)
     _fuera_gate(db, current_user, f, tp_solo)
-    f = _with_audit_scope(db, f, promo_aplicada, ocultar_sin_stock, fuera_by_publication)
+    f = _with_audit_scope(db, f, promo_aplicada, ocultar_sin_stock, fuera_by_publication, stock_by_row)
+    if stock_anywhere_count or board.STOCK_ANYWHERE in (*f.stock, *f.stock_exclude):
+        f = replace(f, stocked=stock_audit.stocked_products(db, _shown_publications(f)))
     if tp_solo:
         return _tp_solo_filter(db, f)
     _figuras_gate(db, current_user, f)
@@ -820,6 +839,7 @@ def _with_audit_scope(
     promo_aplicada: Optional[str],
     ocultar_sin_stock: bool,
     fuera_by_publication: bool,
+    stock_by_row: bool,
 ) -> board.BoardFilter:
     """`f` with the Auditoría de stock's own filters resolved (`board.AuditScope`), as that screen resolves them: the
     started promotions, and the products of its rows under the same publication filters. `f` itself when none is on.
@@ -833,15 +853,40 @@ def _with_audit_scope(
         and f.canal == "fuera"
         and bool(f.stores or f.pub_status or f.pub_type or f.pub_status_exclude or f.pub_type_exclude)
     )
-    if promo_aplicada is None and not ocultar_sin_stock and not by_publication:
+    by_row = stock_by_row and bool(f.stock or f.stock_exclude)
+    if promo_aplicada is None and not ocultar_sin_stock and not by_publication and not by_row:
         return f
     con = sin = None
     if promo_aplicada is not None:
         started = _started_promotions()
         con, sin = (started, None) if promo_aplicada == "con" else (None, started)
     promo_only = PublicationFilter(mla_scope=con, mla_exclude=sin)
-    shown = replace(
-        promo_only,
+    shown = replace(_shown_publications(f), mla_scope=con, mla_exclude=sin)
+    fuera_products = None
+    if f.canal != "ml" and (promo_aplicada is not None or by_publication):
+        # On Todo the store, status and type narrow the ML sales only, as on Métricas. The search stays out: the board
+        # already applies it to the fuera lines, which can match it with no publication that does.
+        fuera_products = stock_audit.filtered_products(db, replace(shown, q=None) if by_publication else promo_only)
+    products = stock_audit.stocked_products(db, shown) if ocultar_sin_stock else None
+    if by_row:
+        chosen = stock_audit.products_by_stock(db, shown, f.stock, f.stock_exclude)
+        products = chosen if products is None else products & chosen
+        f = replace(f, stock=(), stock_exclude=())  # decided: the row's stock, not each product's own
+    return replace(
+        f,
+        audit=board.AuditScope(
+            products=products,
+            fuera_products=fuera_products,
+            con_promo=con,
+            sin_promo=sin,
+        ),
+    )
+
+
+def _shown_publications(f: board.BoardFilter) -> PublicationFilter:
+    """The publications the board filter `f` leaves, whose Full stock counts; a promotion already resolved included."""
+    scope = f.audit or board.AuditScope()
+    return PublicationFilter(
         q=f.q,
         stores=tuple(int(s) for s in f.stores if s != board.NO_STORE),
         no_store=board.NO_STORE in f.stores,
@@ -849,20 +894,8 @@ def _with_audit_scope(
         status_exclude=f.pub_status_exclude,
         listing=f.pub_type,
         listing_exclude=f.pub_type_exclude,
-    )
-    fuera_products = None
-    if f.canal != "ml" and (promo_aplicada is not None or by_publication):
-        # On Todo the store, status and type narrow the ML sales only, as on Métricas. The search stays out: the board
-        # already applies it to the fuera lines, which can match it with no publication that does.
-        fuera_products = stock_audit.filtered_products(db, replace(shown, q=None) if by_publication else promo_only)
-    return replace(
-        f,
-        audit=board.AuditScope(
-            products=stock_audit.stocked_products(db, shown) if ocultar_sin_stock else None,
-            fuera_products=fuera_products,
-            con_promo=con,
-            sin_promo=sin,
-        ),
+        mla_scope=scope.con_promo,
+        mla_exclude=scope.sin_promo,
     )
 
 

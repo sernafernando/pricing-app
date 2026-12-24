@@ -21,7 +21,7 @@ import math
 import re
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, time, timedelta
-from typing import Any, Callable, Optional
+from typing import Any, Callable, Iterable, Optional
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import (
@@ -222,6 +222,9 @@ class PublicationFilter:
     # `color_por_producto`: the color filter reads only the product's color, as the Producto view's rows do (its
     # `/product-ids` and `/stats` send it, so their sets are its rows'): no publication's own color takes part.
     color_per_product: bool = False
+    # The Auditoría de stock's rows (auditoria-resto-metricas): only these linked products, the ones that pass Métricas'
+    # row filters (`stock_audit.passing_products`, resolved by the router). None: every product; empty: none.
+    products: Optional[tuple[int, ...]] = None
 
     @property
     def needs_events(self) -> bool:
@@ -704,7 +707,7 @@ def primary_product() -> ColumnElement:
 
 def has_product(products: Any = None, *, outside: Optional[list[int]] = None) -> ColumnElement:
     """The row's publication is linked (`product_links`) to one of `products` (any product when None): a list of ids,
-    or an uncorrelated select of them (`_matching_products`, resolved once per query, not per row), or, with
+    or an uncorrelated select of them (`matching_products`, resolved once per query, not per row), or, with
     `outside`, to a product that is not one of those.
 
     Read from the links themselves, not from the `DISTINCT` `product_links`: an `EXISTS` needs no `DISTINCT`, and
@@ -721,6 +724,10 @@ def has_product(products: Any = None, *, outside: Optional[list[int]] = None) ->
     if outside is not None:
         found = found.where(product != all_(literal(outside, ARRAY(Integer))))
     return exists(found)
+
+
+def _one_of(product_id: Any, products: Iterable[int]) -> ColumnElement:
+    return product_id == any_(literal(list(products), ARRAY(Integer)))
 
 
 def _any_linked_product(test: Any) -> ColumnElement:
@@ -777,6 +784,8 @@ def linked_product_conditions(
     color because their filter carries no own colors (`product_colors_only` empties `item_color_ids`), not because
     of `item_id`."""
     conditions: list[ColumnElement] = []
+    if f.products is not None:
+        conditions.append(_one_of(product_id, f.products))
     if f.colors or f.no_color:
         parts = []
         if f.colors:
@@ -792,7 +801,7 @@ def linked_product_conditions(
     conditions.extend(product_flag_conditions(f, p))
     if f.q is not None:
         own, _ = _search_parts(f.q, p)
-        conditions.append(or_(own, product_id.in_(_matching_products(f.q))))
+        conditions.append(or_(own, product_id.in_(matching_products(f.q))))
     return conditions
 
 
@@ -979,7 +988,7 @@ def _search_parts(term: SearchTerm, p: Any) -> tuple[ColumnElement, ColumnElemen
     return search_parts(term, p, publication_fields())
 
 
-def _matching_products(term: SearchTerm) -> Select:
+def matching_products(term: SearchTerm) -> Select:
     """The catalog products whose own fields match `term`: one uncorrelated select, so the catalog is scanned once
     per query and each row only tests its links against the set (never an ILIKE per row and linked product)."""
     pp = aliased(ProductoERP, name="pp_q")
@@ -993,7 +1002,7 @@ def _search(term: SearchTerm) -> ColumnElement:
     own, _ = _search_parts(term, T.p)
     if term.kind in ("item_id", "promo"):  # no product side
         return own
-    return or_(own, has_product(_matching_products(term)))
+    return or_(own, has_product(matching_products(term)))
 
 
 def listing_clauses() -> dict[str, ColumnElement]:
@@ -1350,6 +1359,8 @@ def conditions(f: PublicationFilter, skip: Optional[str] = None) -> list[ColumnE
         where.append(_catalog_match(catalog))
     if f.producto is not None:
         where.append(has_product([f.producto]))
+    if f.products is not None:
+        where.append(has_product(list(f.products)))
     if f.sin_producto:
         where.append(~has_product())
     if f.family_id is not None:
@@ -1470,6 +1481,8 @@ def product_conditions(f: PublicationFilter) -> list[ColumnElement]:
     where = _without_mla()
     if f.producto is not None:  # one product (the product panel asks its row this way)
         where.append(T.p.item_id == f.producto)
+    if f.products is not None:
+        where.append(_one_of(T.p.item_id, f.products))
     if f.q is not None:
         where.append(_product_search(f.q))
     if f.marcas:

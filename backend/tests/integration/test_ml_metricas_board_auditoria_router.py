@@ -161,3 +161,71 @@ class TestOcultarSinStock:
         _, asked = stocked
         assert _get(client, admin_auth_headers, ocultar_sin_stock="false") == _get(client, admin_auth_headers)
         assert asked == []
+
+
+class TestStockAnywhere:
+    """Owner, 23/12, on also counting Full: "sí, pero ponelo como un filtro más"."""
+
+    def test_it_is_one_more_option(self, client, admin_auth_headers, stocked):
+        body = _get(client, admin_auth_headers, stock="anywhere")
+
+        assert _figures(body) == (6, 600.0, 100.0, 3)
+        assert [row["key"] for row in body["rows"]] == ["11"]
+
+    def test_hidden_and_beside_another_option(self, client, admin_auth_headers, stocked):
+        keys = lambda **params: {row["key"] for row in _get(client, admin_auth_headers, **params)["rows"]}  # noqa: E731
+        every = keys()
+
+        assert keys(stock_exclude="anywhere") == every - {"11"}
+        for erp in ("con_stock", "sin_stock", "sin_dato"):
+            assert keys(stock=f"anywhere,{erp}") == keys(stock=erp) | {"11"}
+
+    def test_the_old_options_keep_their_numbers(self, client, admin_auth_headers, stocked):
+        before = _get(client, admin_auth_headers)
+        after = _get(client, admin_auth_headers, stock_anywhere_count="true")
+
+        assert after["facets"]["stock"].pop("anywhere") == 1
+        assert after == before
+        assert "anywhere" not in before["facets"]["stock"]
+
+    def test_its_count_ignores_the_chosen_stock_and_follows_the_ageing(self, client, admin_auth_headers, stocked):
+        def count(**params):
+            return _get(client, admin_auth_headers, stock_anywhere_count="true", **params)["facets"]["stock"][
+                "anywhere"
+            ]
+
+        assert count(stock="sin_dato") == 1
+        counts = [count(ageing=bucket) for bucket in ("up_to_30", "from_31_to_60", "over_60")]
+        assert sum(counts) <= 1
+
+    def test_no_product_with_stock_is_nothing_never_everything(self, client, admin_auth_headers, stocked):
+        set_to, _ = stocked
+        set_to()
+
+        assert _get(client, admin_auth_headers, stock="anywhere")["total"] == 0
+
+    def test_the_full_counted_is_the_filtered_publications(self, client, admin_auth_headers, stocked, promos):
+        _, asked = stocked
+        _get(client, admin_auth_headers, stock="anywhere", stores="57997", promo_aplicada="con")
+
+        [f] = asked
+        assert (f.stores, f.mla_scope) == ((57997,), frozenset({"MLA1"}))
+
+    def test_the_export_follows_it(self, client, admin_auth_headers, stocked):
+        response = client.get(f"{URL}/export", params={"stock": "anywhere"}, headers=admin_auth_headers)
+
+        assert response.status_code == 200
+        assert "Epson" in response.text and "TP-Link" not in response.text
+
+    def test_by_row_the_audit_decides_every_option(self, client, admin_auth_headers, monkeypatch):
+        asked = []
+
+        def fake(db, f, include, exclude):
+            asked.append((include, exclude))
+            return frozenset({11})
+
+        monkeypatch.setattr(stock_audit, "products_by_stock", fake)
+        body = _get(client, admin_auth_headers, stock="sin_stock", stock_by_row="true")
+
+        assert asked == [(("sin_stock",), ())]
+        assert [row["key"] for row in body["rows"]] == ["11"]

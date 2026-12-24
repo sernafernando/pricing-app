@@ -321,6 +321,7 @@ def stock_audit_lines(
     margin: bool,
     costo_si: Optional[Mapping[int, Any]] = None,
     periodo: Optional[tuple[date, date]] = None,
+    sin_iva: bool = False,
 ) -> list[list[Any]]:
     """The audit's rows (`stock_audit.row_out`, in the view's order) as sheet lines: the header, then each base row
     followed by its variants and packs. A variant's ERP is the base's and stays empty; its Full and its sales are in
@@ -338,7 +339,7 @@ def stock_audit_lines(
     With `periodo` (the request's date_from / date_to, when it is not the last 30 days): the figures over the period
     (Facturado, Total Gauss, Markup real) say the period in their header instead of 30D, and a "Ventas <period>" column
     with its units follows "Ventas 30D"; the 7D / 30D windows end on its last day. Without it, the sheet is
-    unchanged."""
+    unchanged. `sin_iva`: the Facturado column says it has no VAT (Por fuera, as the screen shows it)."""
     costos = costo_si or {}
     label = None if periodo is None else f"{periodo[0].isoformat()} a {periodo[1].isoformat()}"
     in_period = "30D" if label is None else label
@@ -358,7 +359,7 @@ def stock_audit_lines(
         header += ["Ventas 7D", "Ventas 30D"]
         if label is not None:
             header += [f"Ventas {label}"]
-        header += [f"Facturado {in_period}"]
+        header += [f"Facturado {in_period}{' sin IVA' if sin_iva else ''}"]
         header += [
             "Ventas 7D ERP",
             "Ventas 7D Full",
@@ -425,8 +426,12 @@ def stock_audit_lines(
         for row in rows:
             product(row)
 
+    unknown = {"unidades": None, "usd": None, "ars": None}
+
     def product(row: Mapping[str, Any]) -> None:
         erp, full, total = row["erp"], row["full"], row["total"]
+        if row.get("erp_sin_dato"):  # the ERP does not say its stock: never 0
+            erp, total = unknown, total if full["unidades"] else unknown
         lines.append(
             [AUDIT_KINDS.get(row["tipo"], row["tipo"]), row["codigo"], row["descripcion"], None, 1, row["costo"]]
             + [row["moneda_costo"], *costo_si_cells(row["product_item_id"], row["costo"])]

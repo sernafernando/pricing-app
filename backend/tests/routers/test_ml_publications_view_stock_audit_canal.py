@@ -16,8 +16,10 @@ from __future__ import annotations
 
 from datetime import date, datetime, timezone
 from decimal import Decimal
+from io import BytesIO
 
 import pytest
+from openpyxl import load_workbook
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
@@ -91,7 +93,7 @@ def fuera_board(monkeypatch) -> list[tuple]:
     products, sell out switch and seller scope."""
     seen: list[tuple] = []
 
-    def fake(db, items, sell_in_out=False, alcance=None):
+    def fake(db, items, sell_in_out=False, alcance=None, **_):
         seen.append((sorted(items), sell_in_out, alcance))
         return {item: FUERA_FIGURES[item] for item in items if item in FUERA_FIGURES}
 
@@ -213,6 +215,16 @@ class TestCanalFuera:
         grant(db, rol_admin, METRICAS, *FUERA)
         assert get(client, auditor, EXPORT_URL, canal="fuera").status_code == 200
         assert len(fuera_board) == 1 and ml_board == []
+
+    def test_the_export_says_when_its_facturado_has_no_vat(self, client, auditor, db, rol_admin, ml_board, fuera_board):
+        grant(db, rol_admin, METRICAS, *FUERA)
+
+        def facturado(**params):
+            content = get(client, auditor, EXPORT_URL, canal="fuera", **params).content
+            return [h for h in next(load_workbook(BytesIO(content)).active.values) if h.startswith("Facturado")]
+
+        assert facturado() == ["Facturado 30D"]
+        assert facturado(con_iva=False) == ["Facturado 30D sin IVA"]
 
 
 @pytest.mark.postgres
@@ -339,3 +351,36 @@ class TestFueraBoardRead:
         after = row_metrics.fuera_summed_sales(fuera_db, MEMBERS).sums["a"]
         assert after["units_30d"] == before + 1
         assert after["units_7d"] >= 1
+
+    def test_the_cost_the_company_the_seller_and_the_vat_of_metricas(self, fuera_db):
+        """auditoria-resto-metricas: the table's por fuera figures follow the filters the KPIs do."""
+
+        def read(**view):
+            view = row_metrics.FueraView(**view)
+            sql = row_metrics.fuera_summed_sales(fuera_db, MEMBERS, view=view)
+            rows = stock_audit.fuera_summed_from_rows(fuera_db, MEMBERS, False, None, view=view)
+            for key in set(sql.sums) | set(rows.sums):
+                for name in ("units_30d", "gross", "tg", "costo"):
+                    assert sql.sums[key][name] == rows.sums[key][name], (key, name)
+            return sql.sums.get("a")
+
+        default = read()
+        assert read(costo="costo")["costo"] < default["costo"]  # Precio Costo, without Costo D
+        assert read(con_iva=False)["gross"] < default["gross"]
+        assert read(con_iva=False)["tg"] == default["tg"]
+        assert read(empresas=("NINGUNA",)) is None and read(vendedores=("NADIE",)) is None
+
+    def test_solo_con_ventas_por_fuera_and_what_the_board_has_no_row_for(self, fuera_db):
+        first, last = date(2026, 9, 1), date(2026, 9, 30)
+        asked = dict(date_from=first, date_to=last, canal="fuera")
+        sold = stock_audit.passing_products(fuera_db, board.BoardFilter(**asked, solo_con_ventas=True), None)
+        assert sold == {MONITOR, LIBRO}
+        fuera_db.execute(
+            text("INSERT INTO productos_erp (item_id, codigo, descripcion, stock) VALUES (9, 'X', 'X', 1)")
+        )
+        assert 9 in stock_audit.passing_products(
+            fuera_db, board.BoardFilter(**asked, ageing_exclude=("over_60",)), None
+        )
+        assert 9 not in stock_audit.passing_products(fuera_db, board.BoardFilter(**asked, ageing=("over_60",)), None)
+        nobody = board.BoardFilter(**asked, solo_con_ventas=True, vendedores=("NADIE",))
+        assert stock_audit.passing_products(fuera_db, nobody, None) == frozenset()

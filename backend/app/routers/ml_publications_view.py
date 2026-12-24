@@ -60,7 +60,7 @@ from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
 from typing import Annotated, Any, Callable, Literal, NamedTuple, Optional, Sequence
 
-from fastapi import APIRouter, Depends, Path, Query, Response, status
+from fastapi import APIRouter, Depends, Path, Query, Request, Response, status
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 from sqlalchemy.exc import DBAPIError, SQLAlchemyError
@@ -71,13 +71,14 @@ from app.core.constants import PERMISOS_PUBLICACIONES_ML
 from app.core.database import get_background_db, get_db
 from app.core.exceptions import ErrorCode, api_error
 from app.models.usuario import Usuario
+from app.routers import ml_metricas
 from app.schemas.costo_ppp import PppPayload
 from app.schemas.costo_si import CostoSiPayload
 from app.schemas.ml_publications_view import OpcionesEnvioResponse
 from app.schemas.sell_in_out_producto import SellInOutProducto
 from app.services import oc_pendiente, pm_scope
 from app.services.costo_si import lote
-from app.services.ml_daily_metrics import acceso_canal, board, kpi_strip
+from app.services.ml_daily_metrics import acceso_canal, board, fuera, kpi_strip
 from app.services.ml_daily_metrics.periodo import resolve_period
 from app.services.ml_daily_metrics import visibilidad as vis
 from app.services.ml_daily_metrics.sales import NO_PRODUCT
@@ -987,6 +988,8 @@ class StockAuditRowOut(BaseModel):
     erp: StockMoneyOut
     full: StockMoneyOut
     total: StockMoneyOut
+    # the ERP does not say this product's stock: its ERP units are unknown, never 0 (and the total's, without Full)
+    erp_sin_dato: bool = False
     sin_costo: bool = False  # some of its stock (own, or a variant's Full) has no cost: values unknown (L9)
     publications_count: int
     publicacion_activa: bool
@@ -1038,6 +1041,7 @@ class StockAuditResponse(BaseModel):
     tipo_cambio_fecha: Optional[date] = None
     periodo: Optional[StockAuditPeriodOut] = None
     kpis: StockAuditKpisOut
+    find: Optional[ml_metricas.FindResponse] = None  # with `find`: the matches' positions (and no rows)
 
 
 class StatsResponse(BaseModel):
@@ -2101,6 +2105,7 @@ class _StockAuditRead(NamedTuple):
     can_see_margin: bool
     nivel: str
     products: list[Any]  # the base rows in the asked order, whatever the level (the export lists them in their group)
+    found: list[tuple[int, int]] = []  # with a search: (position, product) of the rows that match (`find_rows`)
 
 
 @dataclass(frozen=True)
@@ -2147,6 +2152,172 @@ def stock_audit_canal(
     if canal not in stock_audit.CANALES:
         raise _unprocessable(FilterError("canal", f"unknown value {canal}; known: {', '.join(stock_audit.CANALES)}"))
     return canal
+
+
+@dataclass(frozen=True)
+class StockChoice:
+    """The Stock filter of a request: the chosen and the hidden chips, and the old "Ocultar sin stock"."""
+
+    include: tuple[str, ...] = ()
+    exclude: tuple[str, ...] = ()
+    hide_empty: bool = False
+
+    def products(self, db: Session, f: PublicationFilter) -> Optional[frozenset[int]]:
+        """The products it keeps under `f`; None when nothing is chosen."""
+        kept = stock_audit.stocked_products(db, f) if self.hide_empty else None
+        if self.include or self.exclude:
+            chosen = stock_audit.products_by_stock(db, f, self.include, self.exclude)
+            kept = chosen if kept is None else kept & chosen
+        return kept
+
+
+@dataclass(frozen=True)
+class StockAuditAsk:
+    """Métricas ML's own filters on the audit's table (auditoria-resto-metricas), resolved: `row_filter`, the board
+    filter whose ROW filters (Solo con ventas, Ageing, Alertas) decide the products listed, with its PM scope (None:
+    none is on); `stock`, the Stock filter; `fuera_view`, how the ventas por fuera are read."""
+
+    row_filter: Optional[board.BoardFilter] = None
+    scope_pairs: Optional[list[tuple[str, str]]] = None
+    stock: StockChoice = StockChoice()
+    fuera_view: row_metrics.FueraView = row_metrics.EVERY_FUERA_SALE
+    # `row_filter` without the Marca, Categoría, Subcategoría, PM and Promo aplicada selections: what the facets of
+    # those filters read, or choosing a value would leave its siblings out.
+    open_row_filter: Callable[[], Optional[board.BoardFilter]] = lambda: None
+
+    def for_facets(self) -> "StockAuditAsk":
+        return replace(self, row_filter=self.open_row_filter())
+
+    def products(self, db: Session, f: PublicationFilter) -> PublicationFilter:
+        """`f` with only the products that pass; `f` itself when nothing asks. The Stock is each product's under `f`
+        before the row filters, as the KPIs decide it."""
+        kept = self.stock.products(db, f)
+        if self.row_filter is not None:
+            passing = stock_audit.passing_products(db, self.row_filter, self.scope_pairs)
+            kept = passing if kept is None else kept & passing
+        return f if kept is None else replace(f, products=tuple(sorted(kept)))
+
+
+def stock_audit_ask(
+    request: Request,
+    user: Usuario = Depends(require_permiso(PERMISO_AUDITORIA_STOCK)),  # first: who may ask
+    canal: str = Depends(stock_audit_canal),
+    ocultar_sin_stock: bool = Query(
+        False, description="hide the rows whose stock (ERP + Full) is 0: `product_stock=anywhere`, its old name"
+    ),
+    product_stock: Optional[str] = Query(
+        None,
+        description=f"csv of {', '.join(board.STOCK_CHOICES)}: Métricas ML's Stock filter on the row. The first three "
+        "read its ERP stock; anywhere, ERP or Full, its variants and packs included, as the row's total",
+    ),
+    product_stock_exclude: Optional[str] = Query(None, description="the same values, to leave out"),
+    solo_con_ventas: bool = Query(False, description="only the products with a unit sold in the period and `canal`"),
+    ageing: Optional[str] = Query(None, description=f"csv of {', '.join(board.AGEING_BUCKETS)}"),
+    ageing_exclude: Optional[str] = Query(None, description="the same values, to leave out"),
+    alerts: Optional[str] = Query(
+        None,
+        description=f"csv of {', '.join((*board.ALERTS_FUERA, board.SIN_COSTO_ALERT))}, as Métricas ML's (sin_costo "
+        "needs costos_tp; margen_cayendo, the profit view)",
+    ),
+    comparar_con: str = Query("periodo_anterior", description="what margen_cayendo compares with, as Métricas ML"),
+    publicidad: Optional[str] = Query(None, description="off | mla | todo: the ads margen_cayendo subtracts"),
+    costos_tp: bool = Query(False, description="the TP costs sin_costo and margen_cayendo read"),
+    costo: str = Query(fuera.COSTOS[0], description=f"the ventas por fuera's cost: {' | '.join(fuera.COSTOS)}"),
+    empresas: Optional[str] = Query(None, description="csv of empresas: only their ventas por fuera"),
+    vendedores: Optional[str] = Query(None, description="csv of vendedores: only their ventas por fuera"),
+    con_iva: bool = Query(True, description="canal=fuera: Facturado with VAT (false: without, as Métricas ML starts)"),
+    # The screen's other filters, read here too (`filter_query`, `sales_periodo`, which document
+    # them: the endpoints take this dependency first): the row filters are asked with them.
+    date_from: Optional[str] = Query(None),
+    date_to: Optional[str] = Query(None),
+    q: Optional[str] = Query(None),
+    tiendas: Optional[str] = Query(None),
+    marcas: Optional[str] = Query(None),
+    categorias: Optional[str] = Query(None),
+    subcategorias: Optional[str] = Query(None),
+    pms: Optional[str] = Query(None),
+    estado: Optional[str] = Query(None),
+    estado_excluir: Optional[str] = Query(None),
+    tipo: Optional[str] = Query(None),
+    tipo_excluir: Optional[str] = Query(None),
+    promo_aplicada: Optional[str] = Query(None),
+    auth_db: Session = Depends(get_db),
+) -> StockAuditAsk:
+    """Métricas ML's filters on a stock audit request. The row filters are the board's: its permissions of the canal
+    (403), its validation (422) and its reading, over the same filters the KPIs of the screen are asked with."""
+    stock = StockChoice(
+        ml_metricas._parse_choices(product_stock, "product_stock", board.STOCK_CHOICES),
+        ml_metricas._parse_choices(product_stock_exclude, "product_stock_exclude", board.STOCK_CHOICES),
+        ocultar_sin_stock,
+    )
+    ml_metricas._no_overlap(stock.include, stock.exclude, "product_stock")
+    view = row_metrics.EVERY_FUERA_SALE
+    if canal != stock_audit.CANAL_ML:
+        if costo not in fuera.COSTOS:
+            raise _unprocessable(FilterError("costo", f"unknown value {costo}; known: {', '.join(fuera.COSTOS)}"))
+        view = row_metrics.FueraView(
+            costo=costo,
+            empresas=ml_metricas.parse_csv_strings(empresas, "empresas"),
+            vendedores=ml_metricas.parse_csv_strings(vendedores, "vendedores"),
+            con_iva=con_iva or canal != stock_audit.CANAL_FUERA,  # only that board has a Venta without VAT
+        )
+    if not (solo_con_ventas or ageing or ageing_exclude or alerts):
+        return StockAuditAsk(stock=stock, fuera_view=view)
+    ml_metricas.require_ver(request, user, auth_db)
+    tp_solo = es_tplink_solo(auth_db, user)
+    stores = ",".join(board.NO_STORE if s.strip() == "none" else s for s in tiendas.split(",")) if tiendas else None
+    asked = ml_metricas.board_filter(
+        request,
+        date_from=date_from,
+        date_to=date_to,
+        comparar_con=comparar_con,
+        group_by="product",
+        dimension="marca",
+        stores=stores,
+        marcas=marcas,
+        categorias=categorias,
+        subcategorias=subcategorias,
+        pms=pms,
+        q=q,
+        pub_status=estado,
+        pub_type=tipo,
+        pub_status_exclude=estado_excluir,
+        pub_type_exclude=tipo_excluir,
+        alerts=alerts,
+        stock=None,
+        stock_exclude=None,
+        ageing=ageing,
+        ageing_exclude=ageing_exclude,
+        solo_con_ventas=solo_con_ventas,
+        restar_publicidad=None,
+        publicidad=publicidad,
+        sort="gross",
+        sort_dir="desc",
+        canal=canal,
+        costo=costo,
+        empresas=empresas,
+        vendedores=vendedores,
+    )
+
+    def resolved(f: board.BoardFilter, promo: Optional[str]) -> board.BoardFilter:
+        return ml_metricas.board_filter_tp(
+            f,
+            costos_tp=costos_tp,
+            promo_aplicada=promo,
+            ocultar_sin_stock=False,  # the Stock is `stock`'s, over the same publications
+            fuera_by_publication=True,
+            stock_by_row=False,
+            stock_anywhere_count=False,
+            current_user=user,
+            db=auth_db,
+            tp_solo=tp_solo,
+        )
+
+    row_filter = resolved(asked, promo_aplicada)
+    can_see_margin, scope_pairs = ml_metricas._viewer(auth_db, user, tp_solo, canal)
+    ml_metricas._margin_gate(row_filter, can_see_margin)  # 403 for margen_cayendo or the ads without the profit view
+    open_filter = replace(asked, marcas=(), categorias=(), subcategorias=(), pms=())
+    return StockAuditAsk(row_filter, scope_pairs, stock, view, lambda: resolved(open_filter, None))
 
 
 def _forbidden(detail: str) -> Exception:
@@ -2206,8 +2377,9 @@ def _read_stock_audit(
     level: Optional[StockAuditLevel] = None,
     page: Optional[slice] = None,
     canal: str = stock_audit.CANAL_ML,
-    ocultar_sin_stock: bool = False,
+    ask: StockAuditAsk = StockAuditAsk(),
     periodo: Optional[tuple[date, date]] = None,
+    find: Any = None,
 ) -> _StockAuditRead:
     """The stock audit for `user` (the view and its export share it): the order checked against what the caller may
     see (422 unknown, 403 a sales or margin order without its permission), every row built, narrowed to the drilled
@@ -2215,7 +2387,8 @@ def _read_stock_audit(
     sorted by the same order. With `page` and an order that reads no detail column (`stock_audit.page_first`), the
     rows are sorted and cut first and only the page's rows get their detail (sales, Rotación, markups, Tipo/Estado);
     the total, the KPIs and the order are always over every row (pubml-lentitud L4). `canal` changes only the sales
-    columns (`stock_audit.add_sales`); fuera and todo are gated as the Métricas board gates them (`_fuera_view`)."""
+    columns (`stock_audit.add_sales`); fuera and todo are gated as the Métricas board gates them (`_fuera_view`). `ask`: Métricas'
+    own filters. `find` (a parsed search): where its rows are, in the read's `found`."""
     level = level or StockAuditLevel(stock_audit.PRODUCTO, None, None)
     permisos = PermisosService(auth_db)
     alcance: Optional[tuple[str, ...]] = None
@@ -2245,7 +2418,8 @@ def _read_stock_audit(
         listing.bound(db)
         f = _in_pm_scope(listing.resolve_pm_pairs(db, f), user, auth_db)
         rate = stock_audit.read_rate(db)
-        audit = stock_audit.build(db, f, rate, ocultar_sin_stock=ocultar_sin_stock)
+        f = ask.products(db, f)
+        audit = stock_audit.build(db, f, rate)
         stock_audit.add_groups(db, audit)
         if level.grupo_marca or level.grupo_categoria:
             audit = stock_audit.restrict(audit, level.grupo_marca, level.grupo_categoria)
@@ -2262,7 +2436,11 @@ def _read_stock_audit(
             canal=canal,
             alcance=alcance,
             periodo=periodo,
+            fuera_view=ask.fuera_view,
         )
+        if not page_first:  # the detail is in: the order may read it
+            products = stock_audit.sort_rows(audit.rows, orden, dir == "desc", started)
+        found = [] if find is None else stock_audit.find_rows(db, f, products, find)
     except FilterError as exc:
         raise _unprocessable(exc) from exc
     except DBAPIError as exc:
@@ -2271,13 +2449,11 @@ def _read_stock_audit(
         raise
     finally:
         db.rollback()  # ends the read-only work (and its SET LOCAL); nothing was written
-    if not page_first:  # the detail is in: the order may read it
-        products = stock_audit.sort_rows(audit.rows, orden, dir == "desc", started)
     ordered = products
     if level.nivel != stock_audit.PRODUCTO:
         grouped = stock_audit.group_rows(audit.rows, level.nivel, level.grupo_marca)
         ordered = stock_audit.sort_rows(grouped, orden, dir == "desc", started)
-    return _StockAuditRead(audit, ordered, started, rate, can_see_sales, can_see_margin, level.nivel, products)
+    return _StockAuditRead(audit, ordered, started, rate, can_see_sales, can_see_margin, level.nivel, products, found)
 
 
 def _stock_audit_out(read: _StockAuditRead, r: Any, orden: str, dir: str) -> dict[str, Any]:
@@ -2365,6 +2541,7 @@ def get_rotacion(
 @router.get("/stock-audit", response_model=StockAuditResponse, response_model_exclude_unset=True)
 def get_stock_audit(
     user: Usuario = Depends(require_permiso(PERMISO_AUDITORIA_STOCK)),  # first: who may ask
+    ask: StockAuditAsk = Depends(stock_audit_ask),
     f: PublicationFilter = Depends(filter_query),
     orden: str = Query("valor_total", description=f"one of {', '.join(stock_audit.ORDERS)}"),
     dir: str = Query("desc", pattern="^(asc|desc)$"),
@@ -2373,8 +2550,11 @@ def get_stock_audit(
     level: StockAuditLevel = Depends(stock_audit_level),
     canal: str = Depends(stock_audit_canal),
     period: SalesPeriod = Depends(sales_periodo),
-    ocultar_sin_stock: bool = Query(
-        False, description="hide the rows whose stock (ERP + Full) is 0 (metricas-auditoria S6); off by default"
+    find: Optional[str] = Query(
+        None,
+        max_length=200,
+        description="buscar-en-tabla: answer where the rows matching this text sit in the whole table (`find`), with "
+        "no rows; only with nivel=producto",
     ),
     db: Session = Depends(get_view_db),
     auth_db: Session = Depends(get_db),  # the Métricas permissions (see `get_items`)
@@ -2383,6 +2563,14 @@ def get_stock_audit(
     its variants under it, what its ERP and Full stock is worth at cost in USD and ARS (the day's BNA rate), and the
     KPI strip over every row (`stock_audit`). `nivel` groups the rows by brand or category (S1-S2), `grupo_*`
     narrows them to one group (rows, total and KPIs)."""
+    search = None
+    if find is not None:
+        if level.nivel != stock_audit.PRODUCTO:
+            raise _unprocessable(FilterError("find", "only the products can be searched (nivel=producto)"))
+        search = ml_metricas._board_search(find)  # Métricas' find reads its text the same way
+        if search is None:  # blank text is no search: it would match every row
+            raise _unprocessable(FilterError("find", "write what to search"))
+        offset, limit = 0, 0
     read = _read_stock_audit(
         user,
         f,
@@ -2393,9 +2581,12 @@ def get_stock_audit(
         level,
         page=slice(offset, offset + limit),
         canal=canal,
-        ocultar_sin_stock=ocultar_sin_stock,
+        ask=ask,
         periodo=period.asked,
+        find=search,
     )
+    matches = [ml_metricas.FindMatch(index=i, key=str(product)) for i, product in read.found]
+    found = {"find": {"total": len(matches), "matches": matches[: ml_metricas.FIND_MAX_MATCHES]}} if search else {}
     drilled = (
         {"grupo_nombres": stock_audit.drill_names(read.audit, level.grupo_marca, level.grupo_categoria)}
         if level.grupo_marca or level.grupo_categoria
@@ -2403,6 +2594,7 @@ def get_stock_audit(
     )
     return {
         **drilled,
+        **found,
         "rows": [_stock_audit_out(read, r, orden, dir) for r in read.ordered[offset : offset + limit]],
         "can_see_sales": read.can_see_sales,
         "can_see_margin": read.can_see_margin,
@@ -2421,6 +2613,7 @@ def get_stock_audit(
 @router.get("/stock-audit/facets", response_model=dict[str, Any])
 def get_stock_audit_facets(
     user: Usuario = Depends(require_permiso(PERMISO_AUDITORIA_STOCK)),  # first: who may ask
+    ask: StockAuditAsk = Depends(stock_audit_ask),
     f: PublicationFilter = Depends(filter_query),
     db: Session = Depends(get_view_db),
     auth_db: Session = Depends(get_db),  # the PM scope (`_in_pm_scope`)
@@ -2428,12 +2621,20 @@ def get_stock_audit_facets(
     """The Marca and Subcategoría lists of the Auditoría de stock's product filter (its own screen, owner 16/12:
     the filters it had inside Métricas): `listing.product_options` under the audit's filters, as Publicaciones ML
     offers them; categories and PMs are the catalog's. A caller without full view is offered only what their own
-    pairs hold, as the audit shows only those (`_in_pm_scope`)."""
+    pairs hold, as the audit shows only those (`_in_pm_scope`). `stock`: the table's rows each Stock chip has, under every
+    other filter."""
     try:
         listing.bound(db)
         f = listing.resolve_pm_pairs(db, f)
         scoped = _in_pm_scope(f, user, auth_db)
-        product = listing.product_options(db, f, scope=None if scoped is f else scoped)
+        # each count ignores its own selection: the Stock's, the Stock filter; the lists' and the promo's, theirs
+        stock = stock_audit.stock_counts(db, replace(ask, stock=StockChoice()).products(db, scoped))
+        every = PublicationFilter(q=f.q, stores=f.stores, no_store=f.no_store, status=f.status, listing=f.listing)
+        every = replace(every, status_exclude=f.status_exclude, listing_exclude=f.listing_exclude)
+        passing = ask.for_facets().products(db, every).products
+        f, scoped = replace(f, products=passing), replace(scoped, products=passing) if scoped is not f else None
+        product = listing.product_options(db, f, scope=scoped)
+        scoped = scoped or f
         started = _started_promotions()
         # the promo counts over the audit's own set (its PM scope too), ignoring `promo_aplicada`; null, never 0,
         # when the promotions database cannot be read
@@ -2446,7 +2647,7 @@ def get_stock_audit_facets(
         raise
     finally:
         db.rollback()  # ends the read-only work (and its SET LOCAL); nothing was written
-    return {"product": product, "promo": promo}
+    return {"product": product, "promo": promo, "stock": stock}
 
 
 def _attach_group_products(read: _StockAuditRead, groups: list[dict[str, Any]], orden: str, dir: str) -> None:
@@ -2467,15 +2668,13 @@ def _attach_group_products(read: _StockAuditRead, groups: list[dict[str, Any]], 
 @router.get("/stock-audit/export")
 def export_stock_audit(
     user: Usuario = Depends(require_permiso(PERMISO_AUDITORIA_STOCK)),  # first: who may ask
+    ask: StockAuditAsk = Depends(stock_audit_ask),
     f: PublicationFilter = Depends(filter_query),
     orden: str = Query("valor_total", description=f"one of {', '.join(stock_audit.ORDERS)}"),
     dir: str = Query("desc", pattern="^(asc|desc)$"),
     level: StockAuditLevel = Depends(stock_audit_level),
     canal: str = Depends(stock_audit_canal),
     period: SalesPeriod = Depends(sales_periodo),
-    ocultar_sin_stock: bool = Query(
-        False, description="hide the rows whose stock (ERP + Full) is 0 (metricas-auditoria S6); off by default"
-    ),
     db: Session = Depends(get_view_db),
     auth_db: Session = Depends(get_db),
 ) -> Response:
@@ -2491,7 +2690,7 @@ def export_stock_audit(
         auth_db,
         level,
         canal=canal,
-        ocultar_sin_stock=ocultar_sin_stock,
+        ask=ask,
         periodo=period.asked,
     )
     rows = [_stock_audit_out(read, r, orden, dir) for r in read.ordered]
@@ -2505,7 +2704,12 @@ def export_stock_audit(
     if faltan:
         costo_si.update(lote.actuales(auth_db, faltan, tipo_cambio=read.rate.usd_ars))
     lines = export.stock_audit_lines(
-        rows, sales=read.can_see_sales, margin=read.can_see_margin, costo_si=costo_si, periodo=period.asked
+        rows,
+        sales=read.can_see_sales,
+        margin=read.can_see_margin,
+        costo_si=costo_si,
+        periodo=period.asked,
+        sin_iva=not ask.fuera_view.con_iva,
     )
     filename = f"publicaciones-ml-auditoria-stock-{date.today().isoformat()}.xlsx"
     return Response(

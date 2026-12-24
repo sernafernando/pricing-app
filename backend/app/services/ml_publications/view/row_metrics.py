@@ -21,7 +21,7 @@ Postgres only (the Board's temp tables); its tests are `@pytest.mark.postgres`.
 from __future__ import annotations
 
 from contextlib import ExitStack
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from decimal import Decimal
 from datetime import date, timedelta
 from typing import AbstractSet, Any, Dict, List, Mapping, Optional, Sequence, Tuple, Union
@@ -29,7 +29,7 @@ from typing import AbstractSet, Any, Dict, List, Mapping, Optional, Sequence, Tu
 from sqlalchemy import ARRAY, String, func, literal, select
 from sqlalchemy.orm import Session
 
-from app.services.ml_daily_metrics import board
+from app.services.ml_daily_metrics import board, fuera
 
 WINDOW_DAYS = 30
 
@@ -169,8 +169,29 @@ def summed_sales(
 # --- Por fuera (the stock audit's canal=fuera|todo): the Métricas ML "Por fuera" Board, by product --------------------
 
 
+@dataclass(frozen=True)
+class FueraView:
+    """How Métricas ML reads the fuera sales: the cost its profit uses, the empresas / vendedores kept (empty: every
+    one) and whether Facturado carries VAT. The defaults are the read every caller always made."""
+
+    costo: str = fuera.COSTOS[0]
+    empresas: Tuple[str, ...] = ()
+    vendedores: Tuple[str, ...] = ()
+    con_iva: bool = True
+
+    @property
+    def narrows(self) -> bool:
+        return bool(self.empresas or self.vendedores)
+
+
+EVERY_FUERA_SALE = FueraView()
+
+
 def _fuera_filter(
-    sell_in_out: bool, alcance: Optional[Tuple[str, ...]], periodo: Optional[Period] = None
+    sell_in_out: bool,
+    alcance: Optional[Tuple[str, ...]],
+    periodo: Optional[Period] = None,
+    view: FueraView = EVERY_FUERA_SALE,
 ) -> board.BoardFilter:
     """The Métricas ML board's "Por fuera" read over the same 30 business days, by product (a fuera line has no
     publication: its row key is its product id), with the caller's seller scope (`visibilidad.alcance_vendedor`)."""
@@ -182,6 +203,9 @@ def _fuera_filter(
         canal="fuera",
         sell_in_out=sell_in_out,
         alcance_vendedores=alcance,
+        costo=view.costo,
+        empresas=view.empresas,
+        vendedores=view.vendedores,
     )
 
 
@@ -192,14 +216,17 @@ def fuera_metrics_by_product(
     alcance: Optional[Tuple[str, ...]] = None,
     *,
     periodo: Optional[Period] = None,
+    view: FueraView = EVERY_FUERA_SALE,
 ) -> Dict[str, board.Row]:
     """The fuera Board's product row of each of `items` (product ids as text) over the last 30 business days; a
-    product without a fuera sale is absent."""
+    product without a fuera sale is absent. `view` without VAT: its `gross` is the Venta without VAT."""
     items = sorted(set(items))
     if not items:
         return {}
-    with board.Board(db, _fuera_filter(sell_in_out, alcance, periodo), scope_pairs=None) as b:
+    with board.Board(db, _fuera_filter(sell_in_out, alcance, periodo, view), scope_pairs=None) as b:
         rows = b.rows_for_keys(items, with_series=True, with_details=False)
+    if not view.con_iva:
+        rows = [replace(row, gross=row.gross_net) for row in rows]
     return {row.key: row for row in rows}
 
 
@@ -210,14 +237,15 @@ def fuera_summed_sales(
     alcance: Optional[Tuple[str, ...]] = None,
     *,
     periodo: Optional[Period] = None,
+    view: FueraView = EVERY_FUERA_SALE,
 ) -> SummedSales:
     """`summed_sales` over the fuera Board by product: `members` are (group key, product id as text, units factor).
     No Full split: every fuera unit ships from the ERP (`splits` is empty)."""
     items = sorted({item for _, item, _ in members})
     if not items:
         return SummedSales({}, frozenset(), {}, {})
-    with board.Board(db, _fuera_filter(sell_in_out, alcance, periodo), scope_pairs=None) as b:
-        sums = b.sums_by(members)
+    with board.Board(db, _fuera_filter(sell_in_out, alcance, periodo, view), scope_pairs=None) as b:
+        sums = b.sums_by(members, sin_iva=not view.con_iva)
         series: Dict[str, Tuple[List[int], List[Optional[float]]]] = b.series_of(items)
         found = b.found_keys(sorted(series))
         empty = ((0,) * board.SERIES_DAYS, (None,) * board.SERIES_DAYS)
