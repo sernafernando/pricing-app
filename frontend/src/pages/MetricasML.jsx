@@ -121,6 +121,7 @@ import useHiddenKpis from '../hooks/useHiddenKpis';
 import useRowDensity from '../hooks/useRowDensity';
 import useIsPhone from '../hooks/useIsPhone';
 import MetricasPhone from '../components/metricasMl/mobile/MetricasPhone';
+import { PhoneFiltersButton } from '../components/kit/PhoneFilters';
 import FilterSheet, { SheetFold, SheetSection } from '../components/metricasMl/mobile/FilterSheet';
 import { activeFilterChips, phoneSortOptions } from '../components/metricasMl/mobile/phoneBoard';
 import RankingMarcas from '../components/metricasMl/RankingMarcas';
@@ -252,6 +253,8 @@ const COSTO_HINTS = {
   fuera: 'Costo D = Precio Costo × (1 + Costo D %), el % vigente a la fecha de cada venta (Admin → Constantes Pricing). El markup sale de acá, no del PDF.',
 };
 
+/** What the audit's rows are, by its "Ver por". */
+const AUDIT_NOUNS = { marca: 'marcas', categoria: 'categorías', producto: 'productos' };
 const ROWS_WITHOUT_OPERATIONS_HINT = 'Sin operaciones en el período, pero hay filas de esta tienda con los filtros actuales';
 
 /** The preset params of the audit in a URL: its filters. */
@@ -1385,7 +1388,7 @@ export default function MetricasML({ vistaFija = null }) {
     );
   }
 
-  // The audit view has no phone board: it draws the desktop layout there.
+  // The audit view has no phone board: it draws the desktop layout there, with its filters in the sheet too.
   if (isPhone && !esAuditoria) {
     const { chips: filterChips, count: filterCount } = activeFilterChips({
       groupBy,
@@ -1754,7 +1757,98 @@ export default function MetricasML({ vistaFija = null }) {
   // The Auditoría view's panels (S9): the filters it applies, the KPIs (Métricas' and its stock's), the sales panels
   // and its table. Every filter drives the three; Agrupar por is the table's "Ver por". Comparar, Publicidad and Costos
   // TP are the KPIs' own. What needs Métricas' permissions is not drawn without them (Stock is the audit's own).
-  const filtrosAuditoriaPanel = (
+  // On a phone the channel stays on the page and the rest opens in Métricas' sheet, so the table is not screens below.
+  const filtrosAuditoriaCelular = isPhone && (
+    <section className={styles.auditPhoneFilters} aria-label="Filtros">
+      {verKpis && canalControl}
+      <PhoneFiltersButton
+        count={
+          activeFilterChips({
+            groupBy: 'product',
+            storeLabel: storeFilter,
+            stock,
+            stockExclude,
+            ageing,
+            ageingExclude,
+            alerts,
+            // Off by default here: it is counted below when it is on.
+            soloConVentas: true,
+            pubStatus,
+            pubStatusExclude,
+            pubType,
+            pubTypeExclude,
+            productFilters,
+          }).count + [soloConVentas, promoAplicada, !esMl && empresas.length, !esMl && vendedores.length].filter(Boolean).length
+        }
+        onClick={() => setFiltersOpen(true)}
+      />
+    </section>
+  );
+  const promoControl = (
+    <PromoAplicadaChips
+      options={PROMO_APLICADA_VALUES}
+      labels={PROMO_APLICADA_LABELS}
+      promo={auditFacets.promo}
+      loading={!auditFacets.loaded}
+      activeValue={promoAplicada}
+      onChange={(value) => setPromoAplicada(value)}
+    />
+  );
+  const auditProductControl = (
+    <AuditProductFilters
+      value={productFilters}
+      onChange={setProductFilters}
+      facet={auditFacets.product}
+      hidePm={tpSolo}
+      hideMarca={tpSolo}
+    />
+  );
+  const auditFilterSheet = isPhone && filtersOpen && (
+    <FilterSheet
+      onClose={() => setFiltersOpen(false)}
+      onClear={clearFilters}
+      applyLabel={auditoria.loading ? 'Ver la auditoría' : `Ver ${formatUnits(auditoria.total)} ${AUDIT_NOUNS[auditoria.nivel] ?? 'filas'}`}
+    >
+      {!tpSolo && <SheetSection legend={canal === 'todo' ? 'Tienda ML' : 'Tienda'}>{storeControl}</SheetSection>}
+      <SheetSection legend="Promo aplicada">{promoControl}</SheetSection>
+      {verKpis && !esMl && (
+        <SheetSection legend="Ventas por fuera">
+          {fueraFilters}
+          {costoControl}
+          {ivaControl}
+        </SheetSection>
+      )}
+      <SheetSection legend={verKpis ? 'Stock y ventas' : 'Stock'}>
+        {stockControl}
+        {verKpis && soloConVentasControl}
+        {verKpis && staleHint}
+      </SheetSection>
+      {verKpis && <SheetSection legend="Ageing">{ageingControl}</SheetSection>}
+      {verKpis && (
+        <SheetSection legend="Alertas">
+          <div className={styles.filterGroup}>{alertChips}</div>
+        </SheetSection>
+      )}
+      <SheetFold title="Producto" hint={tpSolo ? 'Categorías, subcategorías' : 'Marcas, categorías, subcategorías, PMs'}>
+        {auditProductControl}
+      </SheetFold>
+      <SheetFold title={canal === 'todo' ? 'Publicación (solo ML)' : 'Publicación'} hint="Estado y tipo (Clásica, Premium, Catálogo, Full)">
+        {pubStatusControl}
+        {pubTypeControl}
+      </SheetFold>
+      {verKpis && (
+        <SheetFold title="Cálculo" hint="Cómo se calculan los indicadores">
+          {adsControl}
+          {costosTpControl}
+          <div className={styles.filterGroup}>
+            <span className={styles.filterLabel}>Comparar con:</span>
+            {compareControl}
+          </div>
+        </SheetFold>
+      )}
+    </FilterSheet>
+  );
+  const filtrosAuditoriaPanel = filtrosAuditoriaCelular || (
     <section className={styles.filterCard} aria-label="Filtros">
       {verKpis && (
         <div className={`${styles.filterBand} ${styles.auditControls}`}>
@@ -1783,14 +1877,7 @@ export default function MetricasML({ vistaFija = null }) {
         )}
         <div className={styles.filterGroup}>
           <span className={styles.filterLabel}>Promo aplicada:</span>
-          <PromoAplicadaChips
-            options={PROMO_APLICADA_VALUES}
-            labels={PROMO_APLICADA_LABELS}
-            promo={auditFacets.promo}
-            loading={!auditFacets.loaded}
-            activeValue={promoAplicada}
-            onChange={(value) => setPromoAplicada(value)}
-          />
+          {promoControl}
         </div>
         {verKpis && fueraFilters}
       </div>
@@ -1810,13 +1897,7 @@ export default function MetricasML({ vistaFija = null }) {
       <div className={styles.filterBand}>
         <div className={styles.filterGroup} role="group" aria-label="Filtros de producto">
           <span className={styles.filterLabel}>Producto:</span>
-          <AuditProductFilters
-            value={productFilters}
-            onChange={setProductFilters}
-            facet={auditFacets.product}
-            hidePm={tpSolo}
-            hideMarca={tpSolo}
-          />
+          {auditProductControl}
         </div>
         <span className={styles.divider} aria-hidden="true" />
         <div className={styles.filterGroup}>
@@ -1990,6 +2071,7 @@ export default function MetricasML({ vistaFija = null }) {
           sinAtribuirItem,
         ]}
       />
+      {esAuditoria && auditFilterSheet}
       {subirPdfAbierto && !esAuditoria && (
         <SubirPdfModal isOpen onClose={() => setSubirPdfAbierto(false)} onCargado={() => cargar()} />
       )}

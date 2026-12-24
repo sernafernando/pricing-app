@@ -110,6 +110,16 @@
   overflow-x: auto;
 }
 
+/* The Auditoría's filters on a phone: the channel and the button that opens the rest. */
+.auditPhoneFilters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-sm);
+  margin-bottom: var(--spacing-md);
+}
+
 /* The Auditoría's Resumen: Métricas' KPI strip over the stock cards (each brings its own bottom margin). */
 .auditKpis {
   display: flex;
