@@ -111,15 +111,28 @@ describe('a draft', () => {
     expect(onChange).toHaveBeenCalledTimes(status === 409 ? 1 : 0);
   });
 
-  it('an answer that is lost is not a failure when the invoice is there', async () => {
+  it.each([undefined, 502, 504])('an answer that is lost (%s) is not a failure when the invoice is there', async (status) => {
     const user = userEvent.setup();
     api.get.mockResolvedValueOnce({ data: INVOICES.ready }).mockResolvedValue({ data: INVOICES.sending });
-    api.post.mockRejectedValue(failure());
+    api.post.mockRejectedValue(failure(status, 'Bad gateway'));
     show();
     await user.click(await screen.findByRole('button', { name: 'Facturar (prueba)' }));
     await user.click(screen.getAllByRole('button', { name: 'Facturar (prueba)' }).at(-1));
     expect(await screen.findByText(/Pidiendo el CAE a ARCA/)).toBeVisible();
     expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('the window to confirm closes when somebody else invoices it, and does not come back', async () => {
+    const user = userEvent.setup();
+    answers(INVOICES.ready);
+    show();
+    await user.click(await screen.findByRole('button', { name: 'Facturar (prueba)' }));
+    answers({ ...INVOICES.sending, receptor: null });
+    await act(async () => live({ data: { document_kind: 'sales_order', document_id: 41 } }));
+    expect(await screen.findByText(/Pidiendo el CAE/)).toBeVisible();
+    expect(screen.queryByText('Es una prueba: no tiene validez fiscal.')).toBeNull();
+    expect(button(/Facturar/)).toBeNull();
+    expect(api.post).not.toHaveBeenCalled();
   });
 
   it('when it was invoiced meanwhile, the sale is read again', async () => {
@@ -263,6 +276,17 @@ describe('an issued one', () => {
       'Ver PDF de Factura A 00001-00000007',
       'Ver PDF de Nota de crédito A 00001-00000002',
     ]);
+  });
+
+  it('the window to credit it closes when somebody else did', async () => {
+    const user = userEvent.setup();
+    answers(INVOICES.issued);
+    show({ editable: false });
+    await user.click(await screen.findByRole('button', { name: 'Nota de crédito' }));
+    answers(INVOICES.credited);
+    await act(async () => live({ data: { document_kind: 'sales_order', document_id: 41 } }));
+    expect(await screen.findByText('Nota de crédito A 00001-00000002')).toBeVisible();
+    expect(screen.queryByRole('textbox', { name: 'Motivo' })).toBeNull();
   });
 
   it('without its PDF yet, it says so and looks for it later', async () => {

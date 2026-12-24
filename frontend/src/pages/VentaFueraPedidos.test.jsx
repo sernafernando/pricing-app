@@ -1,6 +1,6 @@
 /** CRM → Venta por fuera (odoo-migracion-plan P5): what is entered is what is saved, and nothing is lost or guessed. */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { render as montar, screen, waitFor, within } from '@testing-library/react';
+import { act, render as montar, screen, waitFor, within } from '@testing-library/react';
 import { Link, MemoryRouter } from 'react-router-dom';
 import userEvent from '@testing-library/user-event';
 import VentaFueraPedidos from './VentaFueraPedidos';
@@ -22,7 +22,10 @@ vi.mock('../contexts/PermisosContext', () => ({
   usePermisos: () => ({ tienePermiso: (codigo) => permisos.includes(codigo) }),
 }));
 vi.mock('../services/api', () => ({ default: { get: vi.fn(), post: vi.fn(), put: vi.fn() } }));
-vi.mock('../hooks/useSSEChannel', () => ({ useSSEChannel: () => {} }));
+const oyentes = new Set();
+vi.mock('../hooks/useSSEChannel', () => ({ useSSEChannel: (_canal, avisar) => oyentes.add(avisar) }));
+/** Another person did something with that sale. */
+const llega = (id) => act(async () => oyentes.forEach((avisar) => avisar({ data: { document_kind: 'sales_order', document_id: id } })));
 // The customer window has its own tests: here, only what it hands over.
 vi.mock('../components/clientes/ClienteAltaModal', () => ({
   default: ({ onCreated, onElegido }) => (
@@ -48,6 +51,7 @@ const error = (status, message) => Object.assign(new Error(message), { response:
 beforeEach(() => {
   vi.clearAllMocks();
   localStorage.clear();
+  oyentes.clear();
   permisos = ['ventas_fuera.enter_orders', 'clientes.crear'];
   api.get.mockImplementation(responder());
   api.post.mockImplementation(responderPost({ ...PEDIDO, id: 42 }));
@@ -405,19 +409,48 @@ describe('Venta por fuera', () => {
     expect(screen.getByText(/El CUIT del receptor no figura/)).toBeVisible();
   });
 
-  it('an invoice made by somebody else does not take away what is being typed', async () => {
+  it('an invoice made by somebody else opens the sale as it is now, unless something is being typed', async () => {
     const user = userEvent.setup();
     render(<VentaFueraPedidos />);
     await abrirBorrador(user);
+    await screen.findByRole('button', { name: 'Nueva venta' });
+    await waitFor(() => expect(leidas(`${URL}/41/documentos`)).toBe(1));
     await user.type(campo('Cantidad', CABLE.descripcion), '0');
     expect(screen.getByText('Guardá los cambios antes de facturar.')).toBeVisible();
-    api.get.mockImplementation(
-      responder({ '/41': { ...PEDIDO_CONFIRMADO, id: 41, actualizado_el: 'otro' }, '/41/documentos': INVOICES.issued }),
-    );
-    api.put.mockRejectedValue(error(409, 'Alguien cambió la venta.'));
-    await user.click(guardar());
-    expect(await screen.findByText('Alguien cambió la venta.')).toBeVisible();
+    const facturada = { ...PEDIDO_CONFIRMADO, id: 41, actualizado_el: 'otro' };
+    api.get.mockImplementation(responder({ '/41': facturada, '/41/documentos': INVOICES.issued }));
+    await llega(41);
+    await waitFor(() => expect(leidas(`${URL}/41`)).toBe(1));
     expect(campo('Cantidad', CABLE.descripcion)).toHaveValue('30');
+
+    // Without changes, it is shown.
+    await user.click(screen.getByRole('button', { name: /Abrir la venta 41/ }));
+    api.get.mockImplementation(responder());
+    await user.click(screen.getByRole('button', { name: 'Descartar los cambios' }));
+    await waitFor(() => expect(campo('Cantidad', CABLE.descripcion)).toHaveValue('3'));
+    api.get.mockImplementation(responder({ '/41': facturada, '/41/documentos': INVOICES.sending }));
+    await llega(41);
+    expect(await screen.findByRole('heading', { name: 'Venta N° 41' })).toBeVisible();
+  });
+
+  it('a reading that arrives late does not replace a newer one', async () => {
+    const user = userEvent.setup();
+    render(<VentaFueraPedidos />);
+    await abrirBorrador(user);
+    await waitFor(() => expect(leidas(`${URL}/41/documentos`)).toBe(1));
+    const con = (documentos, venta) => {
+      const responde = responder({ '/41/documentos': documentos });
+      api.get.mockImplementation((url, ...resto) => (url === `${URL}/41` ? venta : responde(url, ...resto)));
+    };
+    let tarde;
+    con(INVOICES.sending, new Promise((resolve) => (tarde = resolve)));
+    await llega(41);
+    await waitFor(() => expect(leidas(`${URL}/41`)).toBe(1));
+    con(INVOICES.issued, Promise.resolve({ data: { ...PEDIDO_CONFIRMADO, id: 41, actualizado_el: 'nueva' } }));
+    await llega(41);
+    expect(await screen.findByRole('heading', { name: 'Venta N° 41' })).toBeVisible();
+    await act(async () => tarde({ data: { ...PEDIDO, actualizado_el: 'vieja' } }));
+    expect(screen.getByRole('heading', { name: 'Venta N° 41' })).toBeVisible();
   });
 
   it('a product that is no longer in Pricing is marked and has to be removed', async () => {

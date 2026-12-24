@@ -103,7 +103,8 @@ function Document({ document, environment, children }) {
 export default function SaleInvoices({ saleId, version, editable, unsaved, onChange }) {
   const { tienePermiso } = usePermisos();
   const invoices = useSaleInvoices(saleId, { version, editable, onChange });
-  const [dialog, setDialog] = useState(null); // 'issue', or the invoice to credit
+  // `{ issue: version }`, the sale it was opened for, or `{ credit: id }`, the invoice.
+  const [dialog, setDialog] = useState(null);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState(null);
 
@@ -125,7 +126,7 @@ export default function SaleInvoices({ saleId, version, editable, unsaved, onCha
     });
 
   const credit = async (reason) => {
-    const wrong = await invoices.credit(dialog.id, reason);
+    const wrong = await invoices.credit(dialog.credit, reason);
     if (!wrong) setDialog(null);
     return wrong;
   };
@@ -133,8 +134,7 @@ export default function SaleInvoices({ saleId, version, editable, unsaved, onCha
   const seePdf = (document) =>
     run(async () => {
       try {
-        const mark = isTest(data.ambiente) ? 'PRUEBA-' : '';
-        openBlob(await invoices.readPdf(document.id), { filename: `${mark}${nameOf(document)}.pdf`, tab: true });
+        openBlob(await invoices.readPdf(document.id), { tab: true });
         return null;
       } catch {
         return 'No se pudo abrir el PDF. Probá de nuevo.';
@@ -144,6 +144,10 @@ export default function SaleInvoices({ saleId, version, editable, unsaved, onCha
   const lastInvoice = data?.documentos.filter(({ clase }) => clase === INVOICE).at(-1);
   const refused = lastInvoice?.estado === REFUSED;
   const pending = data && (!lastInvoice || lastInvoice.estado === CLOSED || refused);
+  const mayPress = pending && !unsaved && upToDate && data.puede_facturar;
+  // What a window asks may have been done by somebody else while it was open: then it closes.
+  const issuing = dialog?.issue === version && mayPress;
+  const crediting = data?.documentos.find(({ id, puede_acreditar: may }) => may && id === dialog?.credit);
   const issueLabel = `${refused ? 'Facturar de nuevo' : 'Facturar'}${data && isTest(data.ambiente) ? ' (prueba)' : ''}`;
 
   return (
@@ -167,7 +171,7 @@ export default function SaleInvoices({ saleId, version, editable, unsaved, onCha
               {document.estado === ISSUED && (
                 <div className={styles.buttons}>
                   {document.puede_acreditar && mayIssue && (
-                    <button type="button" className="btn-tesla ghost sm" disabled={busy} onClick={() => setDialog(document)}>
+                    <button type="button" className="btn-tesla ghost sm" disabled={busy} onClick={() => setDialog({ credit: document.id })}>
                       Nota de crédito
                     </button>
                   )}
@@ -235,8 +239,8 @@ export default function SaleInvoices({ saleId, version, editable, unsaved, onCha
             <button
               type="button"
               className="btn-tesla outline-subtle-primary"
-              disabled={busy || unsaved || !upToDate || !data.puede_facturar}
-              onClick={() => setDialog('issue')}
+              disabled={busy || !mayPress}
+              onClick={() => setDialog({ issue: version })}
             >
               {issueLabel}
             </button>
@@ -246,9 +250,9 @@ export default function SaleInvoices({ saleId, version, editable, unsaved, onCha
         </div>
       )}
 
-      {dialog === 'issue' && <IssueDialog data={data} onConfirm={issue} onClose={() => setDialog(null)} />}
-      {dialog?.id && (
-        <CreditDialog invoice={dialog} environment={data.ambiente} onConfirm={credit} onClose={() => setDialog(null)} />
+      {issuing && <IssueDialog data={data} onConfirm={issue} onClose={() => setDialog(null)} />}
+      {crediting && (
+        <CreditDialog invoice={crediting} environment={data.ambiente} onConfirm={credit} onClose={() => setDialog(null)} />
       )}
     </section>
   );

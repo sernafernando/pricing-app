@@ -94,9 +94,10 @@ export function useSaleInvoices(saleId, { version, editable, onChange }) {
       return null;
     } catch (err) {
       await refresh();
-      // The answer was lost, not the order: the document is there.
-      if (!err?.response && known.current !== before) return null;
-      if (err?.response?.status === 409) latest.current.onChange();
+      const status = err?.response?.status;
+      // No answer, or one of the proxy: it was lost, not the order, when the document is there.
+      if (!(status < 500) && known.current !== before) return null;
+      if (status === 409) latest.current.onChange();
       return mensajeError(err, fallback);
     }
   };

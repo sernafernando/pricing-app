@@ -342,6 +342,7 @@ export default function VentaFueraPedidos() {
   useVentaDelAviso((id) => id !== venta.id && siSePuedePerder(() => abrirPorNumero(id)), !ocupado);
 
   const enPantalla = useRef({});
+  const lectura = useRef(0);
   useEffect(() => {
     enPantalla.current = { id: venta.id, actualizadoEl: venta.actualizadoEl, libre: !sinGuardar && !ocupado };
   });
@@ -349,12 +350,17 @@ export default function VentaFueraPedidos() {
   /** Its invoice moved: the sale is read again, unless that would take away what is being typed or saved. */
   const releer = async (id) => {
     cargarLista();
+    lectura.current += 1;
+    const esta = lectura.current;
+    const { actualizadoEl } = enPantalla.current;
+    // What arrives late, after another reading or after saving, is older than what is on the screen.
+    const vigente = () =>
+      esta === lectura.current && enPantalla.current.id === id && enPantalla.current.actualizadoEl === actualizadoEl;
     try {
       const { data } = await api.get(`${BASE_URL}/${id}`);
-      const { id: abierta, actualizadoEl, libre } = enPantalla.current;
-      if (abierta === id && libre && data.actualizado_el !== actualizadoEl) await mostrarGuardada(data);
+      if (vigente() && enPantalla.current.libre && data.actualizado_el !== actualizadoEl) await mostrarGuardada(data);
     } catch (err) {
-      if (enPantalla.current.id !== id) return;
+      if (!vigente()) return;
       setMensaje({ tipo: 'error', texto: mensajeError(err, 'No se pudo volver a leer la venta. Abrila de nuevo.') });
     }
   };
