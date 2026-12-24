@@ -7,7 +7,7 @@
 - Each message is taken for `CLAIM` by moving its next attempt forward, and committed before Odoo is called: no
   transaction is open meanwhile, two runs never take the same one, and a run that dies leaves it to a later one.
 - A failure backs off as the other Odoo jobs, keeping only its type. The `MAX_INTENTOS`-th rings the bell, once
-  for all the ones failing at the same time, and it goes on. One message that fails does not stop the others, and one
+  for all the ones failing for the same reason, and it goes on. One message that fails does not stop the others, and one
   that was edited or deleted since does not wait.
 - With Odoo or the system operator not configured nothing is attempted.
 """
@@ -182,24 +182,25 @@ def _charge(message_id: int, claim: datetime, version: Optional[datetime], error
         failure = {"attempts": attempts, "last_error": described, "failed_version": version}
         if not _move(db, message_id, claim, next_attempt_at=retry, **failure):
             return
-        if attempts == MAX_INTENTOS and not _told(db, message_id):
+        if attempts == MAX_INTENTOS and not _told(db, message_id, described):
             crear_notificaciones_para_permisos(
                 db,
                 permisos_requeridos=[PERMISO_GESTIONAR],
                 tipo=NOTICE,
                 mensaje=(
                     f"No se pudo copiar a Odoo un mensaje de la venta N° {found.document_id} tras {attempts} intentos "
-                    f"({type(error).__name__}). Sigue en Pricing y se sigue reintentando. Si fallan otros, no se avisa por cada uno."
+                    f"({type(error).__name__}). Sigue en Pricing y se sigue reintentando. Si fallan otros por lo mismo, no se avisa por cada uno."
                 ),
                 severidad=SeveridadNotificacion.WARNING,
             )
 
 
-def _told(db: Session, message_id: int) -> bool:
-    """Another one is still failing after its notice: most likely the same cause."""
+def _told(db: Session, message_id: int, error: str) -> bool:
+    """Another one still fails for the same reason, after its notice."""
     others = select(DocumentMessageCopy.message_id).where(
         DocumentMessageCopy.message_id != message_id,
         DocumentMessageCopy.attempts >= MAX_INTENTOS,
+        DocumentMessageCopy.last_error == error,
         DocumentMessageCopy.stopped.is_(False),
     )
     return db.scalar(others.limit(1)) is not None

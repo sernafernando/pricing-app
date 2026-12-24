@@ -434,6 +434,23 @@ def test_a_long_outage_rings_once_and_not_once_per_message(db, usuario, sale, od
     assert len(told) == 2
 
 
+def test_one_that_never_gets_through_does_not_silence_another_problem(db, usuario, sale, odoo, monkeypatch) -> None:  # noqa: F811
+    told = []
+    monkeypatch.setattr(odoo_messages, "crear_notificaciones_para_permisos", lambda _, **k: told.append(k))
+    _invoice(db, sale)
+    _write(db, usuario, sale, "Uno", ("remito.pdf", PDF))
+    odoo.fail = {"ir.attachment.create"}
+    for _ in range(8):
+        _due(db)
+        _run()
+    _write(db, usuario, sale, "Dos")
+    odoo.fail |= {"account.move.message_post"}
+    for _ in range(8):
+        _due(db)
+        _run()
+    assert len(told) == 2
+
+
 def test_what_is_deleted_while_it_waits_to_retry_does_not_wait(db, usuario, sale, odoo) -> None:  # noqa: F811
     _invoice(db, sale)
     message = _write(db, usuario, sale, "Secreto", ("remito.pdf", PDF))
