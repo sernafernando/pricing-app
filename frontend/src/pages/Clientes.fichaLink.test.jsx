@@ -4,12 +4,13 @@
  * detail (company 1) on arrival. Invented customer.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import api from '../services/api';
 import Clientes from './Clientes';
 
-vi.mock('../services/api', () => ({ default: { get: vi.fn(), post: vi.fn(), put: vi.fn() } }));
+vi.mock('../services/api', () => ({ default: { get: vi.fn(), post: vi.fn(), put: vi.fn(), patch: vi.fn() } }));
 
 const FICHA = { comp_id: 1, cust_id: 100, cust_name: 'FERRETERIA EJEMPLO SRL' };
 
@@ -59,5 +60,27 @@ describe('Clientes ficha link', () => {
     await screen.findByLabelText('ubicacion');
     expect(api.get).not.toHaveBeenCalledWith(expect.stringMatching(/^\/clientes\/\w+\?comp_id/));
     expect(screen.queryByRole('heading', { name: /Cliente #/ })).toBeNull();
+  });
+
+  it("saving an edit updates the list row, which keeps GBP's fiscal condition", async () => {
+    const enLista = { ...FICHA, fc_id: 1, fc_desc: 'IVA Responsable Inscripto' };
+    const nuestra = { ...FICHA, fc_id: 2, fc_desc: 'Consumidor Final', condicion_en_gbp: 'IVA Responsable Inscripto' };
+    api.get.mockImplementation((url) => {
+      if (url === '/clientes/100?comp_id=1') return Promise.resolve({ data: nuestra });
+      if (url === '/mail/mensajes') return Promise.resolve({ data: { mensajes: [] } });
+      if (url.startsWith('/clientes?')) return Promise.resolve({ data: { clientes: [enLista], total: 1, total_pages: 1 } });
+      return Promise.resolve({ data: [] });
+    });
+    api.patch.mockResolvedValue({ data: { ...nuestra, cust_name: 'NOMBRE CORREGIDO' } });
+    abrir('/clientes?cliente=100');
+    await screen.findByRole('heading', { name: 'Cliente #100' });
+    await userEvent.click(screen.getByRole('button', { name: /^Editar/ }));
+    await userEvent.click(screen.getByRole('button', { name: /Guardar/ }));
+
+    const tabla = screen.getByRole('table');
+    await waitFor(() => expect(within(tabla).getByText('NOMBRE CORREGIDO')).toBeInTheDocument());
+    expect(within(tabla).getByText('IVA Responsable Inscripto')).toBeInTheDocument();
+    expect(within(tabla).queryByText('Consumidor Final')).toBeNull();
+    expect(screen.getByText(/En GBP figura como IVA Responsable Inscripto/)).toBeInTheDocument();
   });
 });

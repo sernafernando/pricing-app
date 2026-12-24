@@ -15,10 +15,10 @@ from typing import Any
 
 import pytest
 from fastapi import BackgroundTasks
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
-from app.api.endpoints.clientes import obtener_cliente
+from app.api.endpoints.clientes import ClienteUpdateRequest, actualizar_cliente, obtener_cliente
 from app.models.cliente_condicion_iva import ClienteCondicionIva
 from app.models.odoo_cliente import OdooCliente
 from app.models.tb_customer import TBCustomer
@@ -224,3 +224,14 @@ def test_an_old_arca_correction_of_a_customer_not_created_here_is_not_shown(db: 
     leer(db)
     carta = ficha(db)
     assert (carta.fc_id, carta.fc_desc, carta.condicion_en_gbp) == (CF, "Consumidor Final", None)
+
+
+def test_saving_an_edit_answers_the_same_condition_as_opening_the_card(db: Session, gbp: Gbp) -> None:
+    db.execute(text("INSERT INTO usuarios (id) VALUES (7) ON CONFLICT DO NOTHING"))
+    creado_en_pricing(db)
+    en_gbp(gbp)
+    leer(db)
+    usuario = SimpleNamespace(id=7, es_superadmin=True)
+    carta = actualizar_cliente(CLIENTE, ClienteUpdateRequest(cust_phone1="111"), comp_id=1, db=db, current_user=usuario)
+    assert carta.cust_phone1 == "111"
+    assert (carta.fc_id, carta.fc_desc, carta.condicion_en_gbp) == (CF, "Consumidor Final", "IVA Responsable Inscripto")

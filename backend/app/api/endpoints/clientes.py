@@ -333,6 +333,14 @@ def listar_clientes(
     return ClienteListResponse(total=total, page=page, page_size=page_size, total_pages=total_pages, clientes=clientes)
 
 
+def _aplicar_condicion(db: Session, ficha: ClienteResponse) -> None:
+    """The card of a customer whose IVA condition is ours and not GBP's shows ours, and what GBP has."""
+    condicion = clientes_condicion_iva.corregida_sobre_gbp(db, ficha.cust_id) if ficha.comp_id == 1 else None
+    if condicion is not None:
+        ficha.fc_id, ficha.fc_desc = condicion.fc_id, condicion.condicion_fiscal
+        ficha.condicion_en_gbp = condicion.condicion_origen
+
+
 def _vendedor_cliente(db: Session, cust_id: int, usuario: Usuario) -> Optional[VendedorClienteOut]:
     datos = cliente_contacto.datos_clientes(db, [cust_id], usuario).get(cust_id)
     return VendedorClienteOut(**asdict(datos.vendedor)) if datos and datos.vendedor else None
@@ -426,10 +434,7 @@ def obtener_cliente(
         vendedor_cliente=_vendedor_cliente(db, result.cust_id, current_user) if comp_id == 1 else None,
         correcciones_reemplazadas=clientes_correcciones.reemplazadas(db, cust_id) if comp_id == 1 else [],
     )
-    condicion = clientes_condicion_iva.corregida_sobre_gbp(db, cust_id) if comp_id == 1 else None
-    if condicion is not None:
-        respuesta.fc_id, respuesta.fc_desc = condicion.fc_id, condicion.condicion_fiscal
-        respuesta.condicion_en_gbp = condicion.condicion_origen
+    _aplicar_condicion(db, respuesta)
     cuit = None
     if comp_id == 1:
         with partner_tax_registry.best_effort(db, "the card refresh"):
@@ -784,7 +789,7 @@ def actualizar_cliente(
         .first()
     )
 
-    return ClienteResponse(
+    respuesta = ClienteResponse(
         comp_id=result.comp_id,
         cust_id=result.cust_id,
         cust_name=result.cust_name,
@@ -812,3 +817,5 @@ def actualizar_cliente(
         vendedor_cliente=_vendedor_cliente(db, result.cust_id, current_user) if comp_id == 1 else None,
         correcciones_reemplazadas=clientes_correcciones.reemplazadas(db, cust_id) if comp_id == 1 else [],
     )
+    _aplicar_condicion(db, respuesta)
+    return respuesta
