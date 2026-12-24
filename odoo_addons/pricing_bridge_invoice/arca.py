@@ -44,6 +44,9 @@ NUMBER_TAKEN = "10016"
 # A, B, C, M and the MiPyME ones: each letter's invoice and debit note are the two codes before its credit note.
 CREDIT_NOTES = (3, 8, 13, 53, 203, 208, 213)
 
+# ARCA's VAT codes of the two that are not a rate.
+UNTAXED, EXEMPT = "1", "2"
+
 HOMOLOGATION, PRODUCTION = "homologation", "production"
 INVOICE_SERVICES = ("wsfe", "wsfex", "wsbfe", "wsmtxca")
 
@@ -113,6 +116,24 @@ def check(invoice: dict[str, Any], receiver: tuple[int, int] | None, credited: d
     linked = [(int(v["tipo"]), int(v["pto_vta"]), int(v["nro"])) for v in invoice["cbtes_asoc"]]
     if linked != [(credited["type"], credited["pos"], credited["number"])] or invoice.get("periodo_cbtes_asoc"):
         raise Mismatch("the credit note does not name its invoice")
+
+
+def tax_problem(mark: str | bool, vat_code: str | bool, other_code: str | bool) -> str:
+    """Why BCentral would send a tax wrong; empty when it sends it right. `mark` is its own `tax_type` of the tax group.
+
+    Any group not marked `vat` goes to ARCA as another tax ("tributo"), and the base of "No Gravado" in no amount.
+    """
+    if vat_code == UNTAXED:
+        return "is 'No Gravado', and its amount would be missing from what ARCA gets: it was never tried"
+    if vat_code == EXEMPT:
+        return ""
+    if vat_code:
+        return (
+            "" if mark == "vat" else "is VAT, its tax group is not marked as VAT, and ARCA would get it as another tax"
+        )
+    if mark == "vat":
+        return "has a tax group marked as VAT with no VAT code of ARCA"
+    return "" if other_code else "has a tax group that does not say which tax it is for ARCA"
 
 
 def take_credit(cr: Any, invoice_id: int, credit_id: int, amount: Any) -> None:

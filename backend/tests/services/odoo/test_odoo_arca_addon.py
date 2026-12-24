@@ -720,6 +720,63 @@ def test_the_message_names_the_invoice_that_changed(enviada) -> None:
         enviada._pricing_check_unchanged({**ENVIADA, "number": 5})
 
 
+# (BCentral's mark on the tax group, its VAT code, its code of another tax, why it is refused)
+IMPUESTOS = [
+    ("vat", "5", False, None),  # 21 %
+    ("vat", "3", False, None),  # 0 %
+    ("exempt", "2", False, None),
+    ("withholdings", False, "07", None),  # a perception
+    (False, "5", False, "not marked as VAT"),
+    ("withholdings", "4", "07", "not marked as VAT"),
+    ("exempt", "1", False, "No Gravado"),
+    ("vat", "1", False, "No Gravado"),
+    ("vat", False, False, "no VAT code"),
+    (False, False, False, "which tax it is"),
+]
+
+
+@pytest.mark.parametrize(("marca", "iva", "tributo", "motivo"), IMPUESTOS)
+@pytest.mark.parametrize("donde", ["line", "entry"])
+def test_a_tax_arca_would_get_wrong_stops_the_invoice(enviada, marca, iva, tributo, motivo, donde) -> None:
+    """BCentral sends every tax not marked as VAT as another tax, and a "No Gravado" line in no amount at all."""
+
+    class Impuestos(set):
+        def filtered(self, condicion) -> "Impuestos":
+            return Impuestos(impuesto for impuesto in self if condicion(impuesto))
+
+    class Impuesto(SimpleNamespace):
+        __hash__ = object.__hash__
+
+    class Enviada(Exception):
+        pass
+
+    def enviar() -> None:
+        raise Enviada
+
+    grupo = SimpleNamespace(tax_type=marca, l10n_ar_vat_afip_code=iva, l10n_ar_tribute_afip_code=tributo)
+    impuesto = Impuesto(name="Demo", amount_type="percent", tax_group_id=grupo)
+    varios = Impuesto(amount_type="group", tax_group_id=None)
+    of_line, of_entry = ({impuesto}, set()) if donde == "line" else (set(), {impuesto})
+    enviada.invoice_line_ids = SimpleNamespace(tax_ids=Impuestos({varios, *of_line}))
+    enviada.line_ids = SimpleNamespace(tax_line_id=Impuestos(of_entry))
+    enviada.afip_auth_code, enviada.invoice_date = False, "2026-12-24"
+    pedidos = enviada.env
+
+    class Entorno:
+        flush_all = staticmethod(enviar)  # the step right before sending
+
+        def __call__(self, cr):
+            return pedidos(cr)
+
+    enviada.env = Entorno()
+    if motivo is None:
+        with pytest.raises(Enviada):
+            enviada._pricing_issue()
+    else:
+        with pytest.raises(Exception, match=f"Nothing was sent to ARCA.*Demo.*{motivo}"):
+            enviada._pricing_issue()
+
+
 @pytest.fixture()
 def en_otro_diario(enviada):
     """The same invoice in a journal that does not ask WSFE, and BCentral's own way of posting it."""

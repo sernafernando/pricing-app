@@ -77,6 +77,10 @@ class TestPricingBridgeInvoice(TestArCommon):
         cls.env["ir.sequence"].create(
             [{**sequence, "name": f"Demo {kind.code}", "l10n_latam_document_type_id": kind.id} for kind in types]
         )
+        # BCentral's own mark, which Odoo's chart of accounts leaves empty. As in the real company.
+        for group in cls.env["account.tax.group"].search([("company_id", "=", cls.env.company.id)]):
+            code = group.l10n_ar_vat_afip_code
+            group.tax_type = "exempt" if code in ("1", "2") else "vat" if code else "withholdings"
         cls.params = cls.env["ir.config_parameter"].sudo()
         cls.params.set_param("afip.ws.env.type", "homologation")
         cls.params.search([("key", "=", "pricing_bridge_invoice.environment")]).unlink()
@@ -111,7 +115,7 @@ class TestPricingBridgeInvoice(TestArCommon):
             target.start()
             self.addCleanup(target.stop)
 
-    def _draft(self, key, **values):
+    def _line(self):
         tax = self.env["account.tax"].search(
             [
                 ("company_id", "=", self.env.company.id),
@@ -121,13 +125,16 @@ class TestPricingBridgeInvoice(TestArCommon):
             limit=1,
         )
         line = {"name": "Demo", "quantity": 1, "price_unit": 100.0, "tax_ids": [(6, 0, tax.ids)]}
+        return [(0, 0, line)]
+
+    def _draft(self, key, **values):
         return self.env["account.move"].create(
             {
                 "move_type": "out_invoice",
                 "journal_id": self.journal.id,
                 "partner_id": self.res_partner_adhoc.id,
                 "pricing_clave": key,
-                "invoice_line_ids": [(0, 0, line)],
+                "invoice_line_ids": self._line(),
                 **values,
             }
         )
@@ -301,6 +308,21 @@ class TestPricingBridgeInvoice(TestArCommon):
             self.env["account.move"].pricing_emitir("ARS-1", "production")
         self.assertEqual(self.issued, [])
         self.assertEqual(self._issue("ARS-1")["ambiente"], "homologation")
+
+    def test_a_tax_arca_would_get_wrong_stops_the_invoice(self):
+        move = self._draft("ARS-1")
+        group = move.invoice_line_ids.tax_ids.tax_group_id
+        for mark in (False, "withholdings"):
+            group.tax_type = mark
+            with self.subTest(mark=mark), self.assertRaisesRegex(UserError, "not marked as VAT"):
+                self._issue("ARS-1")
+        group.tax_type = "vat"
+        untaxed = {"name": "Demo", "quantity": 1, "price_unit": 50.0, "tax_ids": [(6, 0, self.tax_no_gravado.ids)]}
+        self._draft("ARS-2", invoice_line_ids=[*self._line(), (0, 0, untaxed)])
+        with self.assertRaisesRegex(UserError, "No Gravado"):
+            self._issue("ARS-2")
+        self.assertEqual(self.issued, [])
+        self.assertEqual(self._issue("ARS-1")["estado"], "emitida")
 
     def test_a_cae_is_only_asked_by_posting(self):
         with self.assertRaises(UserError):

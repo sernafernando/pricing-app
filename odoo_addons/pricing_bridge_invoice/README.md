@@ -64,6 +64,20 @@ A contact with `pricing_block` (from `pricing_bridge_links`: its document is mis
 invoice, from Pricing or by hand, electronic or not, nor do the contacts under it. The error says why. Pricing removes
 the mark when the customer is corrected. Credit notes, and invoices ARCA already approved, go through.
 
+## Taxes that ARCA would get wrong
+
+BCentral tells VAT from the rest by its own mark on the tax group, `tax_type`, which Odoo's chart of accounts leaves empty.
+Without it, VAT is sent as another tax ("tributo"). So nothing is sent, invoice or credit note, when a tax of the document:
+
+| Its tax group | What to do |
+|---|---|
+| has a VAT code of ARCA and is not marked as VAT | set "Tipo de Impuestos" to IVA in Odoo |
+| is marked as VAT and has no VAT code | set its code |
+| has no code of any kind | say which tax it is |
+| is "No Gravado" (code 1) | nothing yet: BCentral adds its base to no amount. Allow it after trying it in homologation |
+
+"Exento" (code 2) is let through, and was not tried either.
+
 ## Credit notes
 
 - Always with the letter, the customer's document and VAT condition, and the number ARCA approved in the invoice. If the
