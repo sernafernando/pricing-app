@@ -184,12 +184,18 @@ def _puede_asignar(db: Session, usuario: Usuario) -> bool:
     return PermisosService(db).tiene_permiso(usuario, PERMISO_ASIGNAR_VENDEDOR)
 
 
-def _vendedores(db: Session, usuario: Usuario) -> dict[str, Any]:
-    """The seller part of the form: every enabled person by name (the choices of the card's seller), the creator's
-    default, and whether they may change it. A forced own seller is shown even when it is not a choice."""
+def vendedor_forzado(db: Session, usuario: Usuario) -> Optional[int]:
+    """The only seller this user may use: their own, unless they may assign others. None: any."""
+    return None if usuario.sm_id is None or _puede_asignar(db, usuario) else usuario.sm_id
+
+
+def opciones_vendedor(db: Session, usuario: Usuario) -> dict[str, Any]:
+    """The seller part of a form (this one, and the entry of ventas por fuera): every enabled person by name (the choices
+    of the card's seller), the creator's default, and whether they may change it. A forced own seller is shown even when
+    it is not a choice."""
     asignables = cliente_contacto.vendedores_asignables(db)
     propio = usuario.sm_id
-    editable = propio is None or _puede_asignar(db, usuario)
+    editable = vendedor_forzado(db, usuario) is None
     vendedores = [{"sm_id": sm_id, "nombre": nombre} for sm_id, nombre in asignables]
     vendedor = None
     if propio is not None and (not editable or propio in dict(asignables)):
@@ -213,7 +219,7 @@ def opciones(db: Session, usuario: Usuario) -> dict[str, Any]:
         "condicion_fiscal_dni": CONSUMIDOR_FINAL,
         "habilitada": bool(settings.GBP_ALTA_CLIENTES_HABILITADA),
         "largos": {"nombre": NOMBRE_MAX, **LARGOS},
-        **_vendedores(db, usuario),
+        **opciones_vendedor(db, usuario),
     }
 
 
@@ -330,7 +336,7 @@ def elegir_vendedor(db: Session, usuario: Usuario, pedido: Optional[int]) -> int
     `clientes.asignar_vendedor` always gets theirs (403 for another); anyone else picks an enabled person, by default
     their own (400 without one, or for a disabled or unknown one)."""
     propio = usuario.sm_id
-    if propio is not None and not _puede_asignar(db, usuario):
+    if vendedor_forzado(db, usuario) is not None:
         if pedido is not None and pedido != propio:
             raise AltaError(403, "vendedor_no_permitido", "Solo podés crear clientes con tu propio vendedor.")
         return propio

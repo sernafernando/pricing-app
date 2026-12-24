@@ -42,6 +42,7 @@ const CargasPdf = lazy(() => import('./pages/CargasPdf'));
 const VendedoresExcluidos = lazy(() => import('./pages/VendedoresExcluidos'));
 // The old GBP-synced dashboard, back until the PDF operations screen is complete (ODD vpf-operaciones S4).
 const DashboardVentasFuera = lazy(() => import('./pages/DashboardVentasFuera'));
+const VentaFueraPedidos = lazy(() => import('./pages/VentaFueraPedidos'));
 const VentasFueraOperaciones = lazy(() => import('./pages/VentasFueraOperaciones'));
 const DashboardTiendaNube = lazy(() => import('./pages/DashboardTiendaNube'));
 const VinculacionesTN = lazy(() => import('./pages/VinculacionesTN'));
@@ -193,6 +194,8 @@ const protectedRoutes = [
   // The old dashboard's Admin tab, on its own route (S4); the page also asks for the ADMIN/SUPERADMIN role, as the tab did.
   { path: '/dashboard-ventas-fuera/vendedores-excluidos', component: VendedoresExcluidos, permiso: 'ventas_fuera.ver_dashboard' },
   { path: '/dashboard-ventas-fuera', component: DashboardVentasFuera, permiso: 'ventas_fuera.ver_dashboard' },
+  // The entry of a venta por fuera in Pricing (odoo-migracion-plan P5): ADMIN only while Odoo is in homologation.
+  { path: '/ventas-fuera-pedidos', component: VentaFueraPedidos, permiso: 'ventas_fuera.enter_orders' },
   { path: '/ventas-fuera-listado', component: VentasFueraOperaciones, permiso: 'ventas_fuera.ver_metricas_pdf' },
   { path: '/dashboard-tienda-nube', component: DashboardTiendaNube, permiso: 'ventas_tn.ver_dashboard' },
   { path: '/calculos', component: Calculos, permiso: 'reportes.ver_calculadora' },

@@ -38,11 +38,13 @@ from app.models.venta_pedido import (
 )
 from app.services import ventas_pedidos as servicio
 from app.services.ventas_pedidos import CambioInvalido, PedidoNoEncontrado, Receptor
+from tests.migrations.test_migration_mail_buzones_postgres import _DDL
 from tests.conftest import POSTGRES_TEST_URL, _postgres_reachable
 
 pytestmark = pytest.mark.postgres
 
-_MIGRACION = Path(__file__).parents[2] / "alembic" / "versions" / "20270189_ventas_pedidos.py"
+_VERSIONES = Path(__file__).parents[2] / "alembic" / "versions"
+_MIGRACIONES = ("20270189_ventas_pedidos", "20270190_ventas_fuera_enter_orders")
 MODELOS = (VentaPedido, VentaPedidoLinea, VentaDocumento, VentaDocumentoLinea)
 RECEPTOR = Receptor("CUIT", "20000000001", "Responsable Inscripto")
 GBP = {"gbp_bra_id": 1, "gbp_soh_id": 5000}
@@ -65,8 +67,8 @@ def _comprobante(numero: int = 1, **cambios) -> dict:
     }
 
 
-def _migrar(engine: Engine, paso: str) -> None:
-    spec = importlib.util.spec_from_file_location("mig", _MIGRACION)
+def _migrar(engine: Engine, paso: str, revision: str) -> None:
+    spec = importlib.util.spec_from_file_location("mig", _VERSIONES / f"{revision}.py")
     modulo = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(modulo)
     with engine.connect() as conn:
@@ -86,13 +88,14 @@ def engine() -> Iterator[Engine]:
     eng = create_engine(POSTGRES_TEST_URL, connect_args={"options": f"-csearch_path={schema}"})
     try:
         with eng.begin() as conn:
-            conn.execute(text("CREATE TABLE usuarios (id serial PRIMARY KEY)"))
+            conn.exec_driver_sql(_DDL)  # users, roles and permissions
             conn.execute(text("CREATE TABLE odoo_clientes (pricing_cust_id int PRIMARY KEY)"))
-            conn.execute(text("INSERT INTO usuarios VALUES (1)"))
             conn.execute(text("INSERT INTO odoo_clientes VALUES (501)"))
-        _migrar(eng, "upgrade")
+        for revision in _MIGRACIONES:
+            _migrar(eng, "upgrade", revision)
         yield eng
-        _migrar(eng, "downgrade")
+        for revision in reversed(_MIGRACIONES):
+            _migrar(eng, "downgrade", revision)
         with eng.connect() as conn:
             for modelo in MODELOS:
                 assert conn.execute(text(f"SELECT to_regclass('{modelo.__tablename__}')")).scalar() is None
@@ -176,7 +179,7 @@ def test_the_migration_and_the_models_are_the_same(engine) -> None:
             conn.exec_driver_sql(ddl.replace("CREATE TABLE", "CREATE TEMP TABLE"))
         del_modelo = dict(conn.execute(consulta, {"tablas": [f"pg_temp.{t}" for t in propias]}).tuples().all())
         conn.rollback()
-    assert len(del_modelo) == 22
+    assert len(del_modelo) == 24
     assert de_la_migracion == del_modelo
 
 
@@ -516,6 +519,15 @@ def test_a_credited_order_is_not_reassigned_while_something_is_being_sent(db) ->
         servicio.asignar_cliente(db, pedido.id, 501)
 
 
+def test_the_customer_of_a_confirmed_venta_por_fuera_is_changed_by_correcting_it(db) -> None:
+    db.execute(text("INSERT INTO odoo_clientes VALUES (502) ON CONFLICT DO NOTHING"))
+    pedido = _pedido(db)
+    with pytest.raises(CambioInvalido, match="borrador"):
+        servicio.asignar_cliente(db, pedido.id, 502)
+    servicio.abrir_para_editar(db, pedido.id)
+    assert servicio.asignar_cliente(db, pedido.id, 502).pricing_cust_id == 502
+
+
 def test_por_fuera_what_was_credited_goes_in_a_new_pedido(db) -> None:
     pedido = _pedido(db)
     _acreditar(db, _facturar(db, pedido), 1)
@@ -536,13 +548,15 @@ def test_a_corrected_pedido_discounts_its_stock_again(db) -> None:
     servicio.mover_stock(db, pedido.id, PENDIENTE, ENVIANDO, gbp_documento="remito")
 
 
-def test_a_channel_order_invoiced_again_discounts_its_stock(db) -> None:
+@pytest.mark.parametrize("cantidad", [None, Decimal(1)])
+def test_a_channel_order_invoiced_again_keeps_what_a_person_said_of_its_stock(db, cantidad) -> None:
+    """Other invoice data does not change the goods: GBP may have that sale by another way, and it would go down twice."""
     pedido = _pedido(db, canal="tn", canal_pedido="T1")
     primera = _facturar(db, pedido)
     servicio.mover_stock(db, pedido.id, PENDIENTE, NO_APLICA)
-    _acreditar(db, primera, 1)
+    _acreditar(db, primera, 1, cantidad and {pedido.lineas[0].id: cantidad})
     _facturar(db, pedido, 2)
-    assert pedido.stock_estado == PENDIENTE
+    assert pedido.stock_estado == NO_APLICA
 
 
 def test_a_channel_order_without_gbp_document_stays_so_when_first_invoiced(db) -> None:
@@ -689,7 +703,11 @@ def test_a_qr_without_the_rest_does_not_close_the_document(db) -> None:
 # --- Its lines ---------------------------------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("cambio", [{"cantidad": 0}, {"precio_neto": -1}, {"iva": 0}, {"iva": 20}, {"renglon": 1}])
+@pytest.mark.parametrize(
+    "cambio",
+    [{"cantidad": 0}, {"precio_neto": -1}, {"iva": 0}, {"iva": 20}, {"renglon": 1}]
+    + [{"price_mode": "a_ojo", "price_entered": 1}, {"price_mode": "markup"}, {"price_entered": 1}],
+)
 def test_a_line_the_invoice_would_refuse_is_not_saved(db, cambio) -> None:
     pedido = servicio.abrir_para_editar(db, _pedido(db).id)
     linea = {"renglon": 3, "item_id": 9, "descripcion": "Switch demo", "cantidad": 1, "precio_neto": 1, "iva": 21}
@@ -698,9 +716,9 @@ def test_a_line_the_invoice_would_refuse_is_not_saved(db, cambio) -> None:
         db.flush()
 
 
-def test_a_price_without_vat_keeps_six_decimals(db) -> None:
+def test_a_price_without_vat_keeps_ten_decimals(db) -> None:
     pedido = _pedido(db, confirmado=False)
-    pedido.lineas[0].precio_neto = Decimal("82.644628")  # 100 with 21 %
+    pedido.lineas[0].precio_neto = Decimal("82.6446280992")  # 100 with 21 %
     db.commit()
     db.expire_all()
-    assert pedido.lineas[0].precio_neto == Decimal("82.644628")
+    assert pedido.lineas[0].precio_neto == Decimal("82.6446280992")

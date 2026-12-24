@@ -40,6 +40,7 @@ Open on purpose, waiting for the owner:
 import uuid
 
 from sqlalchemy import (
+    Boolean,
     CheckConstraint,
     Column,
     Date,
@@ -55,12 +56,14 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
     Uuid,
+    false,
     text,
 )
 from sqlalchemy.orm import deferred, relationship
 from sqlalchemy.sql import func
 
 from app.core.database import Base
+from app.services.ventas_fuera_precios import MODOS
 
 FUERA = "fuera"
 CANALES = (FUERA, "ml", "tn")
@@ -212,9 +215,9 @@ class _Renglon:
     item_id = Column(Integer, nullable=False)
     descripcion = Column(String(500), nullable=False)
     cantidad = Column(Numeric(18, 2), nullable=False)
-    # Per unit, without VAT, in the pedido's currency. Six decimals: ML and Tienda Nube sell with VAT included, and its
-    # net rounded to cents does not give back what the buyer paid. The cost is not kept: it is always costo SI.
-    precio_neto = Column(Numeric(18, 6), nullable=False)
+    # Per unit, without VAT, in the pedido's currency. Ten decimals: a price with VAT included rounded to cents does not
+    # give back what was typed or paid (`services/ventas_fuera_precios`). Odoo keeps the whole unit price.
+    precio_neto = Column(Numeric(22, 10), nullable=False)
     iva = Column(Numeric(4, 2), nullable=False)
 
 
@@ -232,9 +235,21 @@ class VentaPedidoLinea(_Renglon, Base):
 
     id = Column(Integer, primary_key=True)
     pedido_id = Column(Integer, ForeignKey("ventas_pedidos.id", ondelete="CASCADE"), nullable=False)
+    # What the operator typed, which `precio_neto` comes from. NULL: the price came with the channel's order.
+    price_mode = Column(String(16), nullable=True)
+    price_entered = Column(Numeric(18, 6), nullable=True)
+    # The price of the whole order leaves it as it is.
+    price_fixed = Column(Boolean, nullable=False, default=False, server_default=false())
+    # Costo D in pesos per unit, and the dollar rate it was read with, when the price was typed: a later change of the
+    # cost does not move the price. NULL: it had no cost, or its cost is in pesos. The metrics never read them: their
+    # cost is always costo SI.
+    unit_cost = Column(Numeric(18, 6), nullable=True)
+    unit_cost_rate = Column(Numeric(18, 6), nullable=True)
 
     __table_args__ = (
         UniqueConstraint("pedido_id", "renglon", name="uq_ventas_pedido_lineas_renglon"),
+        CheckConstraint(f"price_mode IS NULL OR {_en('price_mode', MODOS)}", name="ck_ventas_pedido_lineas_price_mode"),
+        CheckConstraint("(price_mode IS NULL) = (price_entered IS NULL)", name="ck_ventas_pedido_lineas_price_entered"),
         *_checks_renglon("ventas_pedido_lineas"),
         Index("ix_ventas_pedido_lineas_item_id", "item_id"),
     )

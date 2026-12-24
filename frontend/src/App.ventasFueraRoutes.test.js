@@ -34,6 +34,12 @@ describe('Ventas por fuera routes', () => {
     expect(appSource).toMatch(/VentasFueraOperaciones = lazy\(\(\) => import\('\.\/pages\/VentasFueraOperaciones'\)\)/);
   });
 
+  it('odoo-migracion-plan P5: the sale entry opens on /ventas-fuera-pedidos only with its own permission', () => {
+    expect(appSource).toMatch(
+      /\{ path: '\/ventas-fuera-pedidos', component: VentaFueraPedidos, permiso: 'ventas_fuera\.enter_orders' \}/,
+    );
+  });
+
   it('S4: the excluded-salespeople admin keeps its own route with the old tab permission', () => {
     expect(appSource).toMatch(
       /\{ path: '\/dashboard-ventas-fuera\/vendedores-excluidos', component: VendedoresExcluidos, permiso: 'ventas_fuera\.ver_dashboard' \}/,

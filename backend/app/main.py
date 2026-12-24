@@ -79,6 +79,7 @@ from app.routers import (
     extension,
     api_docs,
     ventas_fuera_pdf,
+    ventas_fuera_pedidos,
     consultas,
     ml_bot,
     administracion_bancos,
@@ -403,6 +404,7 @@ app.include_router(clasica_auto_delete.router, prefix="/api", tags=["Pricing"])
 app.include_router(admin.router, prefix="/api", tags=["Admin"])
 app.include_router(api_docs.router, prefix="/api", tags=["API docs"])
 app.include_router(ventas_fuera_pdf.router, prefix="/api")
+app.include_router(ventas_fuera_pedidos.router, prefix="/api")
 app.include_router(extension.router, prefix="/api")
 app.include_router(usuarios.router, prefix="/api", tags=["usuarios"])
 app.include_router(auditoria.router, prefix="/api", tags=["auditoria"])

@@ -1,0 +1,624 @@
+"""The entry of ventas por fuera (odoo-migracion-plan P5): the customers, products and prices it offers, and its drafts.
+
+It only saves drafts (`ventas_pedidos` in `borrador`): it does not confirm, invoice nor touch GBP. The rules of what
+comes after are in `services/ventas_pedidos`.
+
+- A customer needs Pricing's own record (`odoo_clientes`), and a product its Odoo product and a rate ARCA has: those are
+  what the invoice is made with. The rest is found too, marked, so nobody thinks it does not exist.
+- Gremio and Sugerido are Tienda's, by its own SQL.
+- What a price typed is worth is in `ventas_fuera_precios`: the screen asks `calcular` and saving computes it again.
+- The cost never comes out of here, and a markup, which tells it, only for who has `ventas_fuera.ver_markup`. For the
+  rest the price of an order is never spread by cost either: a line without a price starts from its Gremio.
+- A user with a seller of their own and without `clientes.asignar_vendedor` sees and enters only their sales.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from decimal import Decimal
+from typing import Any, Optional
+
+from sqlalchemy import Integer, Numeric, column, func, or_, select, text
+from sqlalchemy.orm import Session, selectinload
+
+from app.api.endpoints.productos_listing import construir_orden_precios_derivados
+from app.models.odoo_cliente import OdooCliente
+from app.models.odoo_producto import OdooProducto
+from app.models.producto import ProductoERP, ProductoPricing
+from app.models.tb_customer import TBCustomer
+from app.models.usuario import Usuario
+from app.models.venta_pedido import BORRADOR, FUERA, VentaPedido, VentaPedidoLinea
+from app.schemas.ventas_fuera_pedidos import (
+    CalculoIn,
+    CalculoOut,
+    ClienteOut,
+    IvaOut,
+    LineaCalculadaOut,
+    LineaIn,
+    LineaOut,
+    PedidoIn,
+    PedidoOut,
+    PedidosOut,
+    ProductoOut,
+)
+from app.services import cliente_contacto, clientes_alta, costo_d
+from app.services import ventas_fuera_precios as precios
+from app.services.clientes_busqueda import condicion_busqueda
+from app.services.clientes_condicion_iva import candidatos
+from app.services.costo_si import lote
+from app.services.costo_si.overrides import hoy
+from app.services.ml_daily_metrics.visibilidad import PERMISO_MARKUP
+from app.services.permisos_service import PermisosService
+from app.services.pricing_calculator import (
+    obtener_constantes_pricing,
+    obtener_tipo_cambio_actual,
+    porcentaje_tienda,
+)
+from app.services.ventas_pedidos import tomar
+
+COMP_ID = 1
+LIMITE = 20
+LIMITE_LISTA = 100
+# ARCA's rates (`ck_ventas_pedido_lineas_iva`).
+TASAS_IVA = {Decimal(t) for t in ("2.5", "5", "10.5", "21", "27")}
+_COSTO = Decimal("0.000001")  # `unit_cost`
+
+
+class DatosInvalidos(ValueError):
+    """The sale cannot be saved like this; the message is for the operator."""
+
+
+class VendedorAjeno(PermissionError):
+    """The sale is another seller's."""
+
+
+class MarkupReservado(PermissionError):
+    """A markup tells the cost: only for who may see it."""
+
+
+class CambioAjeno(RuntimeError):
+    """It is not as the screen had read it, or it cannot be changed any more."""
+
+
+def _centavos(valor: Any) -> Decimal:
+    return precios.centavos(Decimal(str(valor)))
+
+
+def ve_markup(db: Session, usuario: Usuario) -> bool:
+    return PermisosService(db).tiene_permiso(usuario, PERMISO_MARKUP)
+
+
+# --- Customers ---------------------------------------------------------------------------------------------------
+
+
+def buscar_clientes(db: Session, texto: str) -> list[ClienteOut]:
+    """As in Clientes, active ones, those that can be chosen first."""
+    propio = OdooCliente.pricing_cust_id
+    ids = db.scalars(
+        select(TBCustomer.cust_id)
+        .outerjoin(OdooCliente, propio == TBCustomer.cust_id)
+        .where(
+            TBCustomer.comp_id == COMP_ID,
+            or_(TBCustomer.cust_inactive.is_(None), TBCustomer.cust_inactive.is_(False)),
+            condicion_busqueda(texto),
+        )
+        .order_by(propio.is_(None), TBCustomer.cust_name, TBCustomer.cust_id)
+        .limit(LIMITE)
+    ).all()
+    clientes = _clientes(db, ids)
+    return [clientes[i] for i in ids if i in clientes]
+
+
+def leer_cliente(db: Session, cust_id: int) -> Optional[ClienteOut]:
+    return _clientes(db, [cust_id]).get(cust_id)
+
+
+def _clientes(db: Session, cust_ids: Iterable[int]) -> dict[int, ClienteOut]:
+    datos = candidatos(db, cust_ids)
+    propios = dict(
+        db.execute(
+            select(OdooCliente.pricing_cust_id, OdooCliente.nombre).where(OdooCliente.pricing_cust_id.in_(datos))
+        )
+        .tuples()
+        .all()
+    )
+    espejo = {
+        fila.cust_id: fila
+        for fila in db.execute(
+            select(TBCustomer.cust_id, TBCustomer.cust_name, TBCustomer.cust_city, TBCustomer.cust_inactive).where(
+                TBCustomer.comp_id == COMP_ID, TBCustomer.cust_id.in_(datos)
+            )
+        )
+    }
+    return {
+        cust_id: ClienteOut(
+            cust_id=cust_id,
+            nombre=propios.get(cust_id) or getattr(espejo.get(cust_id), "cust_name", None),
+            documento_tipo=dato.documento_tipo,
+            documento=dato.documento or None,
+            condicion_iva=dato.condicion_fiscal,
+            localidad=getattr(espejo.get(cust_id), "cust_city", None),
+            motivo=_motivo_cliente(cust_id in propios, espejo.get(cust_id)),
+        )
+        for cust_id, dato in datos.items()
+    }
+
+
+def _motivo_cliente(en_odoo: bool, fila: Any) -> Optional[str]:
+    if fila is not None and fila.cust_inactive:
+        return "Está inactivo"
+    return None if en_odoo else "Falta pasarlo a Odoo"
+
+
+# --- Products ----------------------------------------------------------------------------------------------------
+
+
+def buscar_productos(db: Session, texto: str, con_markup: bool = False) -> list[ProductoOut]:
+    """By code or description, every word of it; an exact code first, then those that can be chosen."""
+    palabras = [
+        or_(ProductoERP.codigo.icontains(p, autoescape=True), ProductoERP.descripcion.icontains(p, autoescape=True))
+        for p in texto.split()
+    ]
+    consulta = (
+        select(ProductoERP.item_id)
+        .outerjoin(OdooProducto, OdooProducto.pricing_item_id == ProductoERP.item_id)
+        .where(ProductoERP.activo.is_(True), ProductoERP.oculto_por_categoria.is_(False), *palabras)
+        .order_by(
+            (func.lower(ProductoERP.codigo) == texto.strip().lower()).desc().nulls_last(),
+            OdooProducto.odoo_product_id.is_(None),
+            ProductoERP.descripcion,
+            ProductoERP.item_id,
+        )
+        .limit(LIMITE)
+    )
+    return leer_productos(db, db.scalars(consulta).all(), con_markup)
+
+
+def leer_productos(db: Session, ids: Sequence[int], con_markup: bool = False) -> list[ProductoOut]:
+    """These products with their prices of now, in the same order; the ones that do not exist are left out."""
+    de_tienda = _precios(db, ids)
+    costos = _costos(db, ids) if con_markup else {}
+    productos = _productos(db, ids)
+    for item_id, producto in productos.items():
+        costo = costos.get(item_id, _SIN_COSTO).unitario
+        for nombre, neto in zip(("gremio", "sugerido"), de_tienda.get(item_id, (None, None))):
+            setattr(producto, f"precio_{nombre}", neto)
+            if neto is not None and producto.iva is not None:
+                setattr(producto, f"precio_{nombre}_con_iva", _centavos(neto * precios.factor(producto.iva)))
+            setattr(producto, f"markup_{nombre}", precios.markup(neto, costo))
+    return [productos[i] for i in ids if i in productos]
+
+
+def _productos(db: Session, item_ids: Iterable[int]) -> dict[int, ProductoOut]:
+    """The products by id, without their prices."""
+    filas = db.execute(
+        select(
+            ProductoERP.item_id,
+            ProductoERP.codigo,
+            ProductoERP.descripcion,
+            ProductoERP.marca,
+            ProductoERP.iva,
+            ProductoERP.activo,
+            OdooProducto.odoo_product_id,
+        )
+        .outerjoin(OdooProducto, OdooProducto.pricing_item_id == ProductoERP.item_id)
+        .where(ProductoERP.item_id.in_(set(item_ids)))
+    )
+    productos = {}
+    for fila in filas:
+        iva = None if fila.iva is None else _centavos(fila.iva)
+        motivo = None
+        if not fila.activo:
+            motivo = "Está dado de baja"
+        elif fila.odoo_product_id is None:
+            motivo = "Falta pasarlo a Odoo"
+        elif iva not in TASAS_IVA:
+            motivo = "Su IVA no se puede facturar: revisalo en el producto"
+        productos[fila.item_id] = ProductoOut(
+            item_id=fila.item_id,
+            codigo=fila.codigo,
+            descripcion=fila.descripcion,
+            marca=fila.marca,
+            iva=iva,
+            motivo=motivo,
+        )
+    return productos
+
+
+def _precios(db: Session, item_ids: Iterable[int]) -> dict[int, tuple[Optional[Decimal], Optional[Decimal]]]:
+    """Tienda's Gremio and Sugerido without IVA, by its own SQL (`construir_orden_precios_derivados`)."""
+    ids = sorted({int(i) for i in item_ids})
+    if not ids:
+        return {}
+    tipo_cambio = obtener_tipo_cambio_actual(db, "USD")
+    conjunto = lote.sql_actual_conjunto(
+        f"SELECT item_id FROM productos_erp WHERE item_id IN ({', '.join(map(str, ids))})",
+        repr(float(tipo_cambio)) if tipo_cambio else "NULL",
+    )
+    costos = (
+        text(f"SELECT csi_vf.item_id, csi_vf.costo_si_ars FROM ({conjunto}) csi_vf")
+        .columns(column("item_id", Integer), column("costo_si_ars", Numeric))
+        .subquery("csi_ventas_fuera")
+    )
+    joins, precio = construir_orden_precios_derivados(
+        porcentaje_tienda(obtener_constantes_pricing(db)), tipo_cambio, costos=costos
+    )
+    consulta = (
+        select(ProductoERP.item_id, precio["precio_gremio"], precio["precio_sugerido"])
+        .select_from(ProductoERP)
+        .outerjoin(ProductoPricing, ProductoPricing.item_id == ProductoERP.item_id)
+        .outerjoin(costos, costos.c.item_id == ProductoERP.item_id)
+        .where(ProductoERP.item_id.in_(ids))
+    )
+    for destino, condicion in joins:
+        consulta = consulta.outerjoin(destino, condicion)
+    return {
+        item_id: tuple(None if p is None else _centavos(p) for p in (gremio, sugerido))
+        for item_id, gremio, sugerido in db.execute(consulta)
+    }
+
+
+# --- The price of each line and of the order ---------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class _Costo:
+    """Costo D in pesos per unit and the dollar rate it was read with."""
+
+    unitario: Optional[Decimal]
+    tipo_cambio: Optional[Decimal]
+
+
+_SIN_COSTO = _Costo(None, None)
+
+
+def _costos(db: Session, item_ids: Iterable[int]) -> dict[int, _Costo]:
+    """Today's Costo D, the one of the por fuera markups (`ventas_fuera_pdf/listado`)."""
+    del_dia = costo_d.factor(db, hoy())
+    return {
+        item_id: _Costo((costo.costo_ars * del_dia).quantize(_COSTO), costo.tipo_cambio)
+        for item_id, costo in lote.actuales(db, item_ids).items()
+        if costo.costo_ars and costo.costo_ars > 0
+    }
+
+
+@dataclass
+class _Renglon:
+    pedida: LineaIn
+    producto: ProductoOut
+    costo: _Costo
+    linea: precios.Linea
+
+
+def calcular(db: Session, usuario: Usuario, datos: CalculoIn) -> CalculoOut:
+    """What the lines are worth as they are typed, or with the price or markup given to the whole order."""
+    con_markup = ve_markup(db, usuario)
+    if datos.pedido and datos.pedido.modo == precios.MARKUP and not con_markup:
+        raise MarkupReservado("No tenés permiso para poner precios por markup.")
+    renglones = _renglones(db, usuario, datos.lineas, con_markup)
+    if datos.pedido:
+        de_hoy = _costos(db, [r.pedida.item_id for r in renglones])
+        for r in renglones:
+            if r.linea.fijo:
+                continue
+            # The order's price is a new one: from today's cost. What the line is worth now is only its weight.
+            if r.linea.modo == precios.MARKUP and r.linea.neto is not None:
+                r.linea.modo, r.linea.valor = precios.SIN_IVA, r.linea.neto
+            r.costo = de_hoy.get(r.pedida.item_id, _SIN_COSTO)
+            # Without it nothing of the spread can come from the cost: who may not see a markup could work it out.
+            r.linea.costo = r.costo.unitario if con_markup else None
+        if not con_markup and datos.pedido.modo != precios.MARKUP:
+            _partir_de_gremio(db, renglones)
+        antes = {id(r): (r.linea.modo, r.linea.valor) for r in renglones}
+        try:
+            precios.repartir([r.linea for r in renglones], datos.pedido.modo, datos.pedido.valor)
+        except precios.PrecioImposible as error:
+            raise DatosInvalidos(str(error)) from error
+        for r in renglones:
+            if (r.linea.modo, r.linea.valor) != antes[id(r)]:
+                r.pedida.linea_id = None
+    totales = precios.calcular([r.linea for r in renglones])
+    con_costo = [r.linea for r in renglones if r.linea.costo and r.linea.neto is not None]
+    return CalculoOut(
+        lineas=[_calculada(r, con_markup) for r in renglones],
+        neto=totales.neto,
+        iva=_iva(totales),
+        total=totales.total,
+        markup=precios.markup(
+            sum(ln.importe for ln in con_costo), sum((ln.costo * ln.cantidad for ln in con_costo), Decimal(0))
+        )
+        if con_markup and con_costo
+        else None,
+        sin_costo=list(dict.fromkeys(r.linea.nombre for r in renglones if not r.linea.costo)) if con_markup else [],
+    )
+
+
+def _partir_de_gremio(db: Session, renglones: Sequence[_Renglon]) -> None:
+    """The free lines without a price start from today's Gremio. Raises `DatosInvalidos` naming those without one."""
+    faltan = [r for r in renglones if not r.linea.fijo and r.linea.neto is None]
+    gremios = _precios(db, [r.pedida.item_id for r in faltan])
+    sin_gremio = []
+    for r in faltan:
+        gremio = gremios.get(r.pedida.item_id, (None, None))[0]
+        if gremio and gremio > 0:
+            r.linea.modo, r.linea.valor = precios.SIN_IVA, gremio
+        else:
+            sin_gremio.append(r.linea.nombre)
+    if sin_gremio:
+        nombres = ", ".join(dict.fromkeys(sin_gremio))
+        raise DatosInvalidos(f"Poné primero un precio en {nombres}: no tiene precio Gremio para calcularlo.")
+
+
+def _renglones(db: Session, usuario: Usuario, pedidas: Sequence[LineaIn], con_markup: bool) -> list[_Renglon]:
+    """The description and the rate are the product's, never what the screen sent. A saved line keeps the price it was
+    given and the cost of that moment."""
+    productos = _productos(db, [linea.item_id for linea in pedidas])
+    costos = _costos(db, [linea.item_id for linea in pedidas])
+    guardadas = _guardadas(db, usuario, [linea.linea_id for linea in pedidas if linea.linea_id is not None])
+    renglones = []
+    for numero, pedida in enumerate(pedidas, start=1):
+        producto = productos.get(pedida.item_id)
+        if producto is None:
+            raise DatosInvalidos(f"El producto de la línea {numero} no existe.")
+        nombre = (producto.descripcion or producto.codigo or f"Producto {producto.item_id}")[:500]
+        if producto.motivo:
+            raise DatosInvalidos(f"{nombre}: {producto.motivo[0].lower()}{producto.motivo[1:]}.")
+        modo, valor, costo = pedida.modo, pedida.valor, costos.get(pedida.item_id, _SIN_COSTO)
+        if pedida.linea_id is not None:
+            guardada = guardadas.get(pedida.linea_id)
+            if guardada is None or guardada.item_id != pedida.item_id or guardada.price_mode is None:
+                raise DatosInvalidos(f"{nombre}: el precio guardado ya no está. Volvé a abrir la venta.")
+            modo, valor = guardada.price_mode, guardada.price_entered
+            costo = _Costo(guardada.unit_cost, guardada.unit_cost_rate)
+            if modo in (precios.IMPORTE_CON_IVA, precios.IMPORTE_SIN_IVA) and guardada.cantidad != pedida.cantidad:
+                raise DatosInvalidos(f"{nombre}: cambió la cantidad, volvé a poner el precio.")
+        elif modo == precios.MARKUP:
+            if not con_markup:
+                raise MarkupReservado("No tenés permiso para poner precios por markup.")
+            if costo.unitario is None:
+                raise DatosInvalidos(f"{nombre}: no tiene costo, no se puede usar el markup.")
+        linea = precios.Linea(
+            nombre=nombre,
+            cantidad=Decimal(pedida.cantidad),
+            iva=producto.iva,
+            costo=costo.unitario,
+            modo=modo,
+            valor=valor,
+            fijo=pedida.fijo,
+        )
+        renglones.append(_Renglon(pedida, producto, costo, linea))
+    precios.calcular([r.linea for r in renglones])
+    for r in renglones:
+        if r.linea.neto is not None and r.linea.neto <= 0:
+            raise DatosInvalidos(f"{r.linea.nombre}: con ese precio queda en cero.")
+    return renglones
+
+
+def _guardadas(db: Session, usuario: Usuario, ids: Sequence[int]) -> dict[int, VentaPedidoLinea]:
+    """The saved lines of sales this user may see."""
+    if not ids:
+        return {}
+    consulta = (
+        select(VentaPedidoLinea)
+        .join(VentaPedido, VentaPedido.id == VentaPedidoLinea.pedido_id)
+        .where(VentaPedidoLinea.id.in_(ids), VentaPedido.canal == FUERA)
+    )
+    propio = clientes_alta.vendedor_forzado(db, usuario)
+    if propio is not None:
+        consulta = consulta.where(VentaPedido.sm_id == propio)
+    return {linea.id: linea for linea in db.scalars(consulta)}
+
+
+def _calculada(r: _Renglon, con_markup: bool) -> LineaCalculadaOut:
+    linea = r.linea
+    modo, valor = _a_la_vista(linea.modo, linea.valor, linea.neto, con_markup)
+    markup = precios.markup(linea.neto, linea.costo) if con_markup else None
+    return LineaCalculadaOut(
+        linea_id=r.pedida.linea_id,
+        modo=modo,
+        valor=valor,
+        fijo=linea.fijo,
+        markup=markup,
+        bajo_costo=markup is not None and linea.neto < linea.costo,
+        motivo_markup="Sin costo: no se puede usar el markup" if con_markup and not linea.costo else None,
+        **_cifras(linea),
+    )
+
+
+def _cifras(linea: precios.Linea) -> dict[str, Optional[Decimal]]:
+    """A line's figures as they are shown: what was typed with IVA is itself, not what comes back from its net."""
+    if linea.neto is None:
+        return {}
+    con_iva = linea.con_iva if linea.con_iva is not None else linea.importe * precios.factor(linea.iva)
+    unitario = con_iva / linea.cantidad if linea.con_iva is not None else linea.neto * precios.factor(linea.iva)
+    return {
+        "precio_neto": _centavos(linea.neto),
+        "precio_con_iva": _centavos(unitario),
+        "subtotal": _centavos(linea.importe),
+        "subtotal_con_iva": _centavos(con_iva),
+    }
+
+
+def _a_la_vista(
+    modo: Optional[str], valor: Optional[Decimal], neto: Optional[Decimal], con_markup: bool
+) -> tuple[Optional[str], Optional[Decimal]]:
+    """What was typed, or the price it gave when it is a markup and this user may not see it."""
+    if modo == precios.MARKUP and not con_markup:
+        return precios.SIN_IVA, None if neto is None else _centavos(neto)
+    return modo, None if valor is None else (valor if modo == precios.MARKUP else _centavos(valor))
+
+
+def _iva(totales: precios.Totales) -> list[IvaOut]:
+    return [IvaOut(tasa=tasa, importe=importe) for tasa, importe in totales.iva]
+
+
+# --- Drafts ------------------------------------------------------------------------------------------------------
+
+
+def listar(db: Session, usuario: Usuario) -> PedidosOut:
+    """The latest ones this user may see, newest first, and how many there are."""
+    condiciones = [VentaPedido.canal == FUERA]
+    propio = clientes_alta.vendedor_forzado(db, usuario)
+    if propio is not None:
+        condiciones.append(VentaPedido.sm_id == propio)
+    pedidos = db.scalars(
+        select(VentaPedido)
+        .where(*condiciones)
+        .options(selectinload(VentaPedido.lineas))
+        .order_by(VentaPedido.id.desc())
+        .limit(LIMITE_LISTA)
+    ).all()
+    total = db.scalar(select(func.count()).select_from(VentaPedido).where(*condiciones))
+    return PedidosOut(total=total, pedidos=_salida(db, usuario, pedidos))
+
+
+def crear(db: Session, usuario: Usuario, datos: PedidoIn) -> PedidoOut:
+    pedido = VentaPedido(canal=FUERA, creado_por_usuario_id=usuario.id)
+    _llenar(db, usuario, pedido, datos)
+    db.add(pedido)
+    db.commit()
+    return _salida(db, usuario, [pedido])[0]
+
+
+def corregir(db: Session, usuario: Usuario, pedido_id: int, datos: PedidoIn, leido_el: datetime) -> PedidoOut:
+    """Replace the content of a draft that is still as `leido_el`. Raises `PedidoNoEncontrado`."""
+    pedido = tomar(db, pedido_id)
+    propio = clientes_alta.vendedor_forzado(db, usuario)
+    if pedido.canal != FUERA or (propio is not None and pedido.sm_id != propio):
+        raise VendedorAjeno("Esa venta es de otro vendedor.")
+    if pedido.estado != BORRADOR:
+        raise CambioAjeno("Esa venta ya no es un borrador: no se puede cambiar.")
+    if pedido.actualizado_el != leido_el:
+        raise CambioAjeno("Alguien cambió esta venta mientras la tenías abierta. Volvé a abrirla.")
+    _llenar(db, usuario, pedido, datos)
+    db.commit()
+    return _salida(db, usuario, [pedido])[0]
+
+
+def _llenar(db: Session, usuario: Usuario, pedido: VentaPedido, datos: PedidoIn) -> None:
+    sm_id = _vendedor(db, usuario, datos.sm_id)
+    cliente = leer_cliente(db, datos.pricing_cust_id)
+    if cliente is None:
+        raise DatosInvalidos("Ese cliente no existe.")
+    if cliente.motivo:
+        raise DatosInvalidos(f"No se puede elegir ese cliente: {cliente.motivo}.")
+    lineas = _lineas(db, usuario, pedido, datos)
+    pedido.pricing_cust_id = datos.pricing_cust_id
+    pedido.sm_id = sm_id
+    if pedido.id is not None:
+        pedido.lineas.clear()
+        db.flush()  # out before the new ones, which have the same numbers
+    pedido.lineas.extend(lineas)
+    # By hand: a change of only the lines would not touch it, and it is what tells one version from another.
+    pedido.actualizado_el = datetime.now(UTC)
+
+
+def _vendedor(db: Session, usuario: Usuario, sm_id: Optional[int]) -> int:
+    try:
+        return clientes_alta.elegir_vendedor(db, usuario, sm_id)
+    except clientes_alta.AltaError as error:
+        if error.codigo == "vendedor_no_permitido":
+            raise VendedorAjeno("Solo podés cargar ventas con tu propio vendedor.") from error
+        raise DatosInvalidos(error.detail) from error
+
+
+def _lineas(db: Session, usuario: Usuario, pedido: VentaPedido, datos: PedidoIn) -> list[VentaPedidoLinea]:
+    """The lines with the net price of what was typed, if they total what the operator saw."""
+    propias = {linea.id for linea in pedido.lineas}
+    if any(linea.linea_id is not None and linea.linea_id not in propias for linea in datos.lineas):
+        raise DatosInvalidos("Uno de los precios guardados es de otra venta. Volvé a abrirla.")
+    renglones = _renglones(db, usuario, datos.lineas, ve_markup(db, usuario))
+    for r in renglones:
+        if r.linea.neto is None:
+            raise DatosInvalidos(f"{r.linea.nombre}: falta el precio.")
+    if precios.calcular([r.linea for r in renglones]).total != datos.total:
+        raise CambioAjeno("Los importes cambiaron mientras cargabas la venta. Revisalos y volvé a guardar.")
+    return [
+        VentaPedidoLinea(
+            renglon=numero,
+            item_id=r.pedida.item_id,
+            descripcion=r.linea.nombre,
+            cantidad=r.pedida.cantidad,
+            precio_neto=r.linea.neto,
+            iva=r.linea.iva,
+            price_mode=r.linea.modo,
+            price_entered=r.linea.valor,
+            price_fixed=r.linea.fijo,
+            unit_cost=r.costo.unitario,
+            unit_cost_rate=r.costo.tipo_cambio,
+        )
+        for numero, r in enumerate(renglones, start=1)
+    ]
+
+
+def _salida(db: Session, usuario: Usuario, pedidos: list[VentaPedido]) -> list[PedidoOut]:
+    clientes = _clientes(db, {p.pricing_cust_id for p in pedidos})
+    vendedores = cliente_contacto.nombres_vendedores(db, [p.sm_id for p in pedidos])
+    item_ids = {linea.item_id for p in pedidos for linea in p.lineas}
+    codigos = dict(
+        db.execute(select(ProductoERP.item_id, ProductoERP.codigo).where(ProductoERP.item_id.in_(item_ids)))
+        .tuples()
+        .all()
+    )
+    usuarios = dict(
+        db.execute(select(Usuario.id, Usuario.nombre).where(Usuario.id.in_({p.creado_por_usuario_id for p in pedidos})))
+        .tuples()
+        .all()
+    )
+    con_markup = ve_markup(db, usuario)
+    salida = []
+    for p in pedidos:
+        lineas, totales = _guardado(p, codigos, con_markup)
+        salida.append(
+            PedidoOut(
+                id=p.id,
+                estado=p.estado,
+                editable=p.estado == BORRADOR,
+                cliente=clientes[p.pricing_cust_id],
+                vendedor={"sm_id": p.sm_id, "nombre": vendedores.get(p.sm_id)},
+                lineas=lineas,
+                neto=totales.neto,
+                iva=_iva(totales),
+                total=totales.total,
+                creado_por=usuarios.get(p.creado_por_usuario_id),
+                creado_el=p.creado_el,
+                actualizado_el=p.actualizado_el,
+            )
+        )
+    return salida
+
+
+def _guardado(
+    pedido: VentaPedido, codigos: dict[int, Optional[str]], con_markup: bool
+) -> tuple[list[LineaOut], precios.Totales]:
+    """A saved sale's lines and the figures of its Odoo invoice, from the net prices that were saved."""
+    lineas, importes = [], []
+    for guardada in pedido.lineas:
+        linea = precios.Linea(
+            nombre=guardada.descripcion,
+            cantidad=guardada.cantidad,
+            iva=guardada.iva,
+            modo=guardada.price_mode,
+            valor=guardada.price_entered,
+            fijo=guardada.price_fixed,
+            neto=guardada.precio_neto,
+        )
+        importes.append((linea.iva, linea.importe))
+        modo, valor = _a_la_vista(linea.modo, linea.valor, linea.neto, con_markup)
+        lineas.append(
+            LineaOut(
+                id=guardada.id,
+                item_id=guardada.item_id,
+                codigo=codigos.get(guardada.item_id),
+                descripcion=guardada.descripcion,
+                cantidad=int(guardada.cantidad),
+                modo=modo,
+                valor=valor,
+                fijo=linea.fijo,
+                iva=_centavos(linea.iva),
+                **_cifras(linea),
+            )
+        )
+    return lineas, precios.sumar(importes)

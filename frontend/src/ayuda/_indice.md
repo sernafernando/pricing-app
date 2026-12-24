@@ -49,6 +49,7 @@ Este índice lista todas las pantallas de la aplicación, en el mismo orden en q
 | 26 | Ventas ML | `ventas-ml.md` | `/ml-ventas-listado` | Reportes → Ventas ML | Acceso a Ventas ML |
 | 28 | Dashboard TP-Link | `dashboard-tp-link.md` | `/dashboard-tplink` | Reportes → Dashboard TP-Link | Acceso al tablero de TP-Link |
 | 29 | Ventas por Fuera (Operaciones por Fuera y Cargas de PDF) | `ventas-por-fuera.md` | `/metricas-ml?canal=fuera`, `/ventas-fuera-listado` y `/metricas-ml/cargas` | Reportes → Métricas (canal Por fuera), Reportes → Operaciones por Fuera y Reportes → Cargas de PDF | Acceso a las métricas de ventas por fuera; subir PDF y corregir líneas pide ventas_fuera.subir_pdf |
+| 29b | Venta por fuera | `venta-por-fuera.md` | `/ventas-fuera-pedidos` | CRM → Venta por fuera | Cargar ventas por fuera (ventas_fuera.enter_orders); en pruebas, solo administradores |
 | 30 | Tienda Nube | `tienda-nube.md` | `/dashboard-tienda-nube` | Reportes → Tienda Nube | Acceso al tablero de Tienda Nube |
 | 30b | Mercado | `mercado.md` | `/mercado` | Reportes → Mercado | Ver datos de mercado (nubimetrics.ver) |
 | 31 | Cálculos | `calculos.md` | `/calculos` | Reportes → Cálculos | Acceso a la calculadora de reportes |

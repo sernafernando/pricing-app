@@ -1,0 +1,207 @@
+/** Invented data for the "Venta por fuera" page, as the API answers it. */
+
+export const COMERCIO = {
+  cust_id: 501,
+  nombre: 'Comercio Demo SA',
+  documento_tipo: 'CUIT',
+  documento: '30000000007',
+  condicion_iva: 'Responsable Inscripto',
+  localidad: 'Ciudad Demo',
+  motivo: null,
+};
+export const COMERCIO_VIEJO = {
+  ...COMERCIO,
+  cust_id: 502,
+  nombre: 'Comercio Viejo SRL',
+  documento: '30000000015',
+  motivo: 'Falta pasarlo a Odoo',
+};
+
+export const CABLE = {
+  item_id: 7001,
+  codigo: '7790000000017',
+  descripcion: 'Cable de red demo cat. 6, 3 metros, azul',
+  marca: 'DEMO',
+  iva: '21.00',
+  precio_gremio: '1278.00',
+  precio_sugerido: '1384.50',
+  precio_gremio_con_iva: '1546.38',
+  precio_sugerido_con_iva: '1675.25',
+  markup_gremio: '20.00',
+  markup_sugerido: '30.00',
+  motivo: null,
+};
+export const MOUSE = {
+  item_id: 7002,
+  codigo: '7790000000024',
+  descripcion: 'Mouse inalámbrico demo',
+  marca: 'DEMO',
+  iva: '10.50',
+  precio_gremio: null,
+  precio_sugerido: null,
+  precio_gremio_con_iva: null,
+  precio_sugerido_con_iva: null,
+  markup_gremio: null,
+  markup_sugerido: null,
+  motivo: null,
+};
+export const TECLADO = { ...CABLE, item_id: 7003, descripcion: 'Teclado demo', motivo: 'Falta pasarlo a Odoo' };
+
+export const OPCIONES = {
+  vendedores: [
+    { sm_id: 11, nombre: 'Ana Demo' },
+    { sm_id: 12, nombre: 'Beto Demo' },
+  ],
+  vendedor: null,
+  vendedor_editable: true,
+  ver_markup: true,
+};
+
+export const PEDIDO = {
+  id: 41,
+  estado: 'borrador',
+  editable: true,
+  cliente: COMERCIO,
+  vendedor: { sm_id: 11, nombre: 'Ana Demo' },
+  lineas: [
+    {
+      id: 901,
+      item_id: 7001,
+      codigo: CABLE.codigo,
+      descripcion: CABLE.descripcion,
+      cantidad: 3,
+      modo: 'sin_iva',
+      valor: '100.50',
+      fijo: false,
+      precio_neto: '100.50',
+      precio_con_iva: '121.61',
+      iva: '21.00',
+      subtotal: '301.50',
+      subtotal_con_iva: '364.82',
+    },
+    {
+      id: 902,
+      item_id: 7002,
+      codigo: MOUSE.codigo,
+      descripcion: MOUSE.descripcion,
+      cantidad: 1,
+      modo: 'con_iva',
+      valor: '1105.00',
+      fijo: false,
+      precio_neto: '1000.00',
+      precio_con_iva: '1105.00',
+      iva: '10.50',
+      subtotal: '1000.00',
+      subtotal_con_iva: '1105.00',
+    },
+  ],
+  neto: '1301.50',
+  iva: [
+    { tasa: '10.50', importe: '105.00' },
+    { tasa: '21.00', importe: '63.32' },
+  ],
+  total: '1469.82',
+  creado_por: 'Operador Demo',
+  creado_el: '2026-12-23T15:10:00-03:00',
+  actualizado_el: '2026-12-23T18:10:00.123456Z',
+};
+export const PEDIDO_CONFIRMADO = {
+  ...PEDIDO,
+  id: 40,
+  estado: 'confirmado',
+  editable: false,
+  cliente: { ...COMERCIO, cust_id: 503, nombre: 'Distribuidora Ejemplo de Nombre Bastante Largo SRL' },
+};
+
+export const LISTA = { total: 2, pedidos: [PEDIDO, PEDIDO_CONFIRMADO] };
+
+/** `api.get` over the data above; `cambios` replaces an answer by its path. */
+export function responder(cambios = {}) {
+  const respuestas = {
+    '': LISTA,
+    '/opciones': OPCIONES,
+    '/clientes': [COMERCIO, COMERCIO_VIEJO],
+    '/clientes/501': COMERCIO,
+    '/clientes/502': COMERCIO_VIEJO,
+    '/productos': [CABLE, MOUSE, TECLADO],
+    '/productos/elegidos': [CABLE, MOUSE],
+    ...cambios,
+  };
+  return (url) => {
+    const data = respuestas[url.replace('/ventas-fuera-pedidos', '')];
+    return data instanceof Error ? Promise.reject(data) : Promise.resolve({ data });
+  };
+}
+
+const COSTOS = { 7001: 1065 }; // the mouse has none
+const IVAS = { 7001: 21, 7002: 10.5 };
+const cent = (n) => (Math.round(n * 100 + 1e-6) / 100).toFixed(2);
+
+/** `POST .../calcular`, near enough for a screen: the exact arithmetic is the server's and has its own tests. */
+export function calcular({ lineas, pedido }) {
+  const cuentas = lineas.map((l) => {
+    const { modo = null, valor = null } = l.linea_id ? PEDIDO.lineas.find((g) => g.id === l.linea_id) : l;
+    return { ...l, linea_id: l.linea_id ?? null, modo, valor, iva: 1 + IVAS[l.item_id] / 100, costo: COSTOS[l.item_id] };
+  });
+  const netoDe = (l) =>
+    l.valor === null
+      ? null
+      : {
+          con_iva: () => l.valor / l.iva,
+          sin_iva: () => Number(l.valor),
+          markup: () => l.costo * (1 + l.valor / 100),
+          importe_con_iva: () => l.valor / l.iva / l.cantidad,
+        }[l.modo]();
+  if (pedido?.modo === 'markup') {
+    for (const l of cuentas.filter((c) => c.costo && !c.fijo)) Object.assign(l, pedido, { linea_id: null });
+  } else if (pedido) {
+    const bruto = (l) => netoDe(l) * l.iva * l.cantidad;
+    const libres = cuentas.filter((c) => !c.fijo);
+    const queda = pedido.valor - cuentas.filter((c) => c.fijo).reduce((s, l) => s + bruto(l), 0);
+    const suma = libres.reduce((s, l) => s + bruto(l), 0);
+    const partes = libres.map((l) => cent((queda * bruto(l)) / suma));
+    libres.forEach((l, i) => Object.assign(l, { modo: 'importe_con_iva', valor: partes[i], linea_id: null }));
+  }
+  const salida = cuentas.map((l) => {
+    const neto = netoDe(l);
+    const comun = { linea_id: l.linea_id, modo: l.modo, valor: l.valor, fijo: l.fijo };
+    const motivo = l.costo ? null : 'Sin costo: no se puede usar el markup';
+    if (neto === null) return { ...comun, precio_neto: null, markup: null, bajo_costo: false, motivo_markup: motivo };
+    return {
+      ...comun,
+      precio_neto: cent(neto),
+      precio_con_iva: cent(neto * l.iva),
+      subtotal: cent(neto * l.cantidad),
+      subtotal_con_iva: cent(neto * l.cantidad * l.iva),
+      markup: l.costo ? cent((neto / l.costo - 1) * 100) : null,
+      bajo_costo: Boolean(l.costo) && neto < l.costo,
+      motivo_markup: motivo,
+    };
+  });
+  const con = cuentas.map((l) => ({ ...l, neto: (netoDe(l) ?? 0) * l.cantidad })).filter((l) => l.neto);
+  const suma = (filas, de) => filas.reduce((s, l) => s + de(l), 0);
+  const neto = cent(suma(con, (l) => l.neto));
+  const iva = [...new Set(con.map((l) => l.iva))]
+    .sort()
+    .map((tasa) => ({
+      tasa: cent((tasa - 1) * 100),
+      importe: cent(suma(con.filter((l) => l.iva === tasa), (l) => l.neto * (tasa - 1))),
+    }));
+  const costeadas = con.filter((l) => l.costo);
+  const costo = suma(costeadas, (l) => l.costo * l.cantidad);
+  return {
+    lineas: salida,
+    neto,
+    iva,
+    total: cent(suma([{ importe: neto }, ...iva], (i) => Number(i.importe))),
+    markup: costo ? cent((suma(costeadas, (l) => l.neto) / costo - 1) * 100) : null,
+    sin_costo: [...new Set(cuentas.filter((l) => !l.costo).map((l) => NOMBRES[l.item_id]))],
+  };
+}
+const NOMBRES = { 7001: CABLE.descripcion, 7002: MOUSE.descripcion };
+
+/** `api.post`: the figures by `calcular`, and `guardada` for a sale that is saved. */
+export const responderPost =
+  (guardada = PEDIDO) =>
+  (url, cuerpo) =>
+    Promise.resolve({ data: url.endsWith('/calcular') ? calcular(cuerpo) : guardada });

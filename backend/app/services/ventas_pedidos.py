@@ -112,7 +112,10 @@ def abrir_para_editar(db: Session, pedido_id: int) -> VentaPedido:
     pedido = tomar(db, pedido_id)
     _exigir_sin_efectos(db, pedido)
     pedido.estado = BORRADOR
-    _volver_a_descontar(pedido)
+    if pedido.stock_estado == NO_APLICA:
+        # That no GBP document goes with it was said of the goods it had before.
+        pedido.stock_estado = PENDIENTE
+        pedido.stock_ultimo_error = None
     return pedido
 
 
@@ -128,20 +131,15 @@ def anular(db: Session, pedido_id: int) -> VentaPedido:
 
 def asignar_cliente(db: Session, pedido_id: int, pricing_cust_id: int) -> VentaPedido:
     """Who it will be invoiced to. An ML or Tienda Nube order may learn it after its stock went down, or change it
-    once all that was invoiced is credited."""
+    once all that was invoiced is credited. A venta por fuera changes it only as a borrador."""
     pedido = tomar(db, pedido_id)
+    if pedido.canal == FUERA:
+        _exigir(pedido.estado == BORRADOR, f"pedido {pedido_id} is {pedido.estado}, not {BORRADOR}")
     if not _todo_acreditado(db, pedido):
         _exigir_sin_documentos(db, pedido)
     pedido.pricing_cust_id = pricing_cust_id
     db.flush()
     return pedido
-
-
-def _volver_a_descontar(pedido: VentaPedido) -> None:
-    """That no GBP document goes with it was said of what it was before."""
-    if pedido.stock_estado == NO_APLICA:
-        pedido.stock_estado = PENDIENTE
-        pedido.stock_ultimo_error = None
 
 
 def _exigir(condicion: bool, mensaje: str) -> None:
@@ -300,8 +298,8 @@ def resolver_a_mano(
     **comprobante: Any,
 ) -> VentaDocumento:
     """A person found out what became of a document whose answer never came. With its data, it had been issued. Without
-    it, it was never issued or was undone in ARCA's own page: it is closed for good, Odoo will not send its `clave` again, and what it had can be
-    invoiced or credited with another document."""
+    it, it was never issued or was undone in ARCA's own page: it is closed for good, Odoo will not send its `clave`
+    again, and what it had can be invoiced or credited with another document."""
     if not nota.strip():
         raise ValueError("say what was found and done")
     if qr and not comprobante:
@@ -370,8 +368,6 @@ def _llenar_factura(
     if receptor.cotizacion is None and pedido.moneda != PESOS:
         raise ValueError(f"pedido {pedido.id} is in {pedido.moneda}: its rate is missing")
     pedidas = _elegir(por_facturar(db, pedido.id), cantidades, f"pedido {pedido.id} has nothing left to invoice")
-    if _cantidades(db, VentaDocumento.pedido_id == pedido.id, NOTA_CREDITO):
-        _volver_a_descontar(pedido)
     documento.receptor_cust_id = pedido.pricing_cust_id
     documento.receptor_documento_tipo = receptor.documento_tipo
     documento.receptor_documento = receptor.documento

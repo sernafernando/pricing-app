@@ -63,6 +63,7 @@ RUTAS_SIDEBAR: frozenset[str] = frozenset(
         "/ml-ventas-listado",
         "/dashboard-tplink",
         "/ventas-fuera-listado",
+        "/ventas-fuera-pedidos",
         "/dashboard-ventas-fuera",
         "/metricas-ml/cargas",
         "/dashboard-tienda-nube",

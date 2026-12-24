@@ -1,0 +1,130 @@
+"""The entry of ventas por fuera in Pricing (odoo-migracion-plan P5), all of it with `ventas_fuera.enter_orders`.
+
+- `GET /ventas-fuera-pedidos/opciones`: the sellers this user may choose, and theirs.
+- `GET /ventas-fuera-pedidos/clientes?q=` and `/clientes/{cust_id}`: customers, and whether they can be chosen.
+- `GET /ventas-fuera-pedidos/productos?q=`: products with Tienda's Gremio and Sugerido, never their cost;
+  `/productos/elegidos?item_id=`: the same for those of a draft that is opened again.
+- `POST /ventas-fuera-pedidos/calcular`: what the prices typed are worth, or the order's price or markup spread over
+  its lines. It saves nothing.
+- `GET /ventas-fuera-pedidos`: the loaded sales with their lines and totals.
+- `POST /ventas-fuera-pedidos` and `PUT /ventas-fuera-pedidos/{id}`: save a draft, or correct it whole. 403: another
+  seller's; 409: somebody else changed it, or it is not a draft any more; 422: what is wrong, for the operator.
+
+Nothing here invoices or writes in Odoo or GBP.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from contextlib import contextmanager
+
+from fastapi import APIRouter, Depends, Query, status
+from sqlalchemy.orm import Session
+
+from app.api.deps import require_permiso
+from app.core.database import get_db
+from app.core.exceptions import ErrorCode, api_error
+from app.models.usuario import Usuario
+from app.schemas.ventas_fuera_pedidos import (
+    CalculoIn,
+    CalculoOut,
+    ClienteOut,
+    Id,
+    OpcionesOut,
+    PedidoCambioIn,
+    PedidoIn,
+    PedidoOut,
+    PedidosOut,
+    ProductoOut,
+)
+from app.services import clientes_alta
+from app.services import ventas_fuera_pedidos as servicio
+from app.services.ventas_pedidos import PedidoNoEncontrado
+
+PERMISO = "ventas_fuera.enter_orders"
+
+router = APIRouter(prefix="/ventas-fuera-pedidos", tags=["Ventas por fuera (carga)"])
+_puede = require_permiso(PERMISO)
+_Busqueda = Query(min_length=2, max_length=100, description="At least two characters")
+
+
+@contextmanager
+def _errores() -> Iterator[None]:
+    try:
+        yield
+    except servicio.DatosInvalidos as error:
+        raise api_error(422, ErrorCode.VALIDATION_ERROR, str(error)) from error
+    except (servicio.VendedorAjeno, servicio.MarkupReservado) as error:
+        raise api_error(403, ErrorCode.INSUFFICIENT_PERMISSIONS, str(error)) from error
+    except servicio.CambioAjeno as error:
+        raise api_error(409, ErrorCode.CONFLICT, str(error)) from error
+    except PedidoNoEncontrado as error:
+        raise api_error(404, ErrorCode.NOT_FOUND, "Esa venta no existe.") from error
+
+
+@router.get("/opciones", response_model=OpcionesOut)
+def opciones(db: Session = Depends(get_db), usuario: Usuario = Depends(_puede)) -> OpcionesOut:
+    """The sellers this user may choose, by the same rule as the customer window."""
+    return OpcionesOut(**clientes_alta.opciones_vendedor(db, usuario), ver_markup=servicio.ve_markup(db, usuario))
+
+
+@router.get("/clientes", response_model=list[ClienteOut], dependencies=[Depends(_puede)])
+def clientes(q: str = _Busqueda, db: Session = Depends(get_db)) -> list[ClienteOut]:
+    """Customers by name, document, address or number, as in Clientes."""
+    return servicio.buscar_clientes(db, q)
+
+
+@router.get("/clientes/{cust_id}", response_model=ClienteOut, dependencies=[Depends(_puede)])
+def cliente(cust_id: Id, db: Session = Depends(get_db)) -> ClienteOut:
+    """One customer, as the search shows it: the one just created, or found by its document."""
+    encontrado = servicio.leer_cliente(db, cust_id)
+    if encontrado is None:
+        raise api_error(404, ErrorCode.NOT_FOUND, "Ese cliente no existe.")
+    return encontrado
+
+
+@router.get("/productos", response_model=list[ProductoOut])
+def productos(
+    q: str = _Busqueda, db: Session = Depends(get_db), usuario: Usuario = Depends(_puede)
+) -> list[ProductoOut]:
+    """Products by code or description, with today's prices of Tienda."""
+    return servicio.buscar_productos(db, q, servicio.ve_markup(db, usuario))
+
+
+@router.get("/productos/elegidos", response_model=list[ProductoOut])
+def productos_elegidos(
+    item_id: list[Id] = Query(min_length=1, max_length=200),
+    db: Session = Depends(get_db),
+    usuario: Usuario = Depends(_puede),
+) -> list[ProductoOut]:
+    """The products of a draft that is opened again, with their prices of now."""
+    return servicio.leer_productos(db, item_id, servicio.ve_markup(db, usuario))
+
+
+@router.post("/calcular", response_model=CalculoOut)
+def calcular(datos: CalculoIn, db: Session = Depends(get_db), usuario: Usuario = Depends(_puede)) -> CalculoOut:
+    """The lines' prices in every way and the order's totals, as they will be saved and invoiced."""
+    with _errores():
+        return servicio.calcular(db, usuario, datos)
+
+
+@router.get("", response_model=PedidosOut)
+def listar(db: Session = Depends(get_db), usuario: Usuario = Depends(_puede)) -> PedidosOut:
+    """The loaded sales, newest first; a user with a seller of their own sees only theirs."""
+    return servicio.listar(db, usuario)
+
+
+@router.post("", response_model=PedidoOut, status_code=status.HTTP_201_CREATED)
+def crear(datos: PedidoIn, db: Session = Depends(get_db), usuario: Usuario = Depends(_puede)) -> PedidoOut:
+    """Save a new draft."""
+    with _errores():
+        return servicio.crear(db, usuario, datos)
+
+
+@router.put("/{pedido_id}", response_model=PedidoOut)
+def corregir(
+    pedido_id: Id, datos: PedidoCambioIn, db: Session = Depends(get_db), usuario: Usuario = Depends(_puede)
+) -> PedidoOut:
+    """Replace a draft's customer, seller and lines, if nobody else changed it meanwhile."""
+    with _errores():
+        return servicio.corregir(db, usuario, pedido_id, datos, datos.actualizado_el)
