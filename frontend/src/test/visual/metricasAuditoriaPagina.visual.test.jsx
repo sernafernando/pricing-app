@@ -242,7 +242,7 @@ describe('Auditoría de stock, the whole page', () => {
 
     // owner 24/12: "sí, pero que aparezcan con algo que es de producción"
     for (const width of [WIDTH, PHONE]) {
-      it(`${width} ${theme}: a product of Producción says it, whole, in its row`, async () => {
+      it(`${width} ${theme}: a product of Producción and the notice of one without publications are whole in their rows`, async () => {
         const answer = api.get.getMockImplementation();
         const lost = { ...AUDIT_PRODUCTION, key: 'p9305', product_item_id: 9305, codigo: 'AUR-DEMO-01', descripcion: 'Auricular Demo sin publicaciones', production: false };
         const rows = [AUDIT_NOTEBOOK, AUDIT_CARTRIDGE, AUDIT_PRODUCTION, { ...AUDIT_PRODUCTION, key: 'p9306', product_item_id: 9306, codigo: 'PROD-DEMO-02', descripcion: 'Disco Demo 512GB para armado', not_for_sale: true }, lost];
@@ -257,10 +257,14 @@ describe('Auditoría de stock, the whole page', () => {
         for (const dense of [false, true]) {
           if (dense) await userEvent.click(screen.getByRole('button', { name: 'Filas finas' }));
           await frame();
-          const cell = mark.element().closest('td').getBoundingClientRect();
-          const box = mark.element().getBoundingClientRect();
-          expect(box.right).toBeLessThanOrEqual(Math.min(cell.right, width));
-          expect(box.bottom).toBeLessThanOrEqual(cell.bottom);
+          // the notice of the last row used to be cut at the edge of the cell on a phone
+          for (const said of [mark, screen.getByText('Con stock sin publicación activa', { exact: true }).last()]) {
+            const cell = said.element().closest('td').getBoundingClientRect();
+            const box = said.element().getBoundingClientRect();
+            expect(box.right).toBeLessThanOrEqual(Math.min(cell.right, width));
+            expect(box.bottom).toBeLessThanOrEqual(cell.bottom);
+            expect(said.element().scrollWidth).toBeLessThanOrEqual(said.element().clientWidth);
+          }
           if (SHOTS_DIR) await panel.screenshot({ path: `${SHOTS_DIR}/produccion-${width}-${theme}${dense ? '-filas-finas' : ''}.png` });
         }
         screen.unmount();
