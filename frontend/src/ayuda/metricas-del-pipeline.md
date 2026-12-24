@@ -18,3 +18,7 @@ Muestra, por vendedor y por mes, cuántas oportunidades se ganaron y cuántas se
 - **Embudo por etapa:** cuántas oportunidades de cada mes hay hoy en cada etapa, y por cuánto. Solo aparecen las etapas que tienen alguna.
 - Con el permiso para ver el equipo, cada mes suma una fila **Equipo** con el total de todos, y **Vendedor** muestra uno solo.
 - **Ver el tablero** vuelve a Oportunidades; desde Oportunidades, **Ver métricas** abre esta pantalla.
+
+## En el celular
+
+- Las dos tablas se deslizan con el vendedor fijo. Tocá una fila para verla completa, con su mes.

@@ -1,0 +1,1729 @@
+{
+ "/crm/vendedores": {
+  "items": [
+   {
+    "usuario_id": 1000,
+    "nombre": "Laura Gómez"
+   },
+   {
+    "usuario_id": 1001,
+    "nombre": "Martín Pereyra"
+   },
+   {
+    "usuario_id": 1002,
+    "nombre": "Distribuidora del Litoral SRL"
+   }
+  ]
+ },
+ "/crm/pipeline/metricas": {
+  "desde": "2026-12-22T14:30:00",
+  "hasta": "2026-12-22T14:30:00",
+  "etapas": [
+   {
+    "id": 1000,
+    "nombre": "Laura Gómez",
+    "orden": 3,
+    "probabilidad": 3,
+    "resultado": "abierta",
+    "activa": true
+   },
+   {
+    "id": 1001,
+    "nombre": "Martín Pereyra",
+    "orden": 4,
+    "probabilidad": 4,
+    "resultado": "ganada",
+    "activa": true
+   },
+   {
+    "id": 1002,
+    "nombre": "Distribuidora del Litoral SRL",
+    "orden": 5,
+    "probabilidad": 5,
+    "resultado": "perdida",
+    "activa": true
+   }
+  ],
+  "filas": [
+   {
+    "mes": "2026-12",
+    "total": 128,
+    "abiertas": 3,
+    "ganadas": 3,
+    "perdidas": 3,
+    "tasa_cierre": 12.35,
+    "monto_total": "Dato 1",
+    "monto_ganado": "Dato 1",
+    "monto_ponderado_abierto": "Dato 1",
+    "por_etapa": [
+     {
+      "etapa_id": 1000,
+      "cantidad": 3,
+      "monto": "Dato 1"
+     },
+     {
+      "etapa_id": 1001,
+      "cantidad": 4,
+      "monto": "Dato 2"
+     },
+     {
+      "etapa_id": 1002,
+      "cantidad": 5,
+      "monto": "Dato 3"
+     }
+    ],
+    "usuario_id": 1000,
+    "vendedor": "Laura Gómez"
+   },
+   {
+    "mes": "2026-11",
+    "total": 128,
+    "abiertas": 4,
+    "ganadas": 4,
+    "perdidas": 4,
+    "tasa_cierre": 13.35,
+    "monto_total": "Dato 2",
+    "monto_ganado": "Dato 2",
+    "monto_ponderado_abierto": "Dato 2",
+    "por_etapa": [
+     {
+      "etapa_id": 1000,
+      "cantidad": 3,
+      "monto": "Dato 1"
+     },
+     {
+      "etapa_id": 1001,
+      "cantidad": 4,
+      "monto": "Dato 2"
+     },
+     {
+      "etapa_id": 1002,
+      "cantidad": 5,
+      "monto": "Dato 3"
+     }
+    ],
+    "usuario_id": 1001,
+    "vendedor": "Martín Pereyra"
+   },
+   {
+    "mes": "2026-10",
+    "total": 128,
+    "abiertas": 5,
+    "ganadas": 5,
+    "perdidas": 5,
+    "tasa_cierre": 14.35,
+    "monto_total": "Dato 3",
+    "monto_ganado": "Dato 3",
+    "monto_ponderado_abierto": "Dato 3",
+    "por_etapa": [
+     {
+      "etapa_id": 1000,
+      "cantidad": 3,
+      "monto": "Dato 1"
+     },
+     {
+      "etapa_id": 1001,
+      "cantidad": 4,
+      "monto": "Dato 2"
+     },
+     {
+      "etapa_id": 1002,
+      "cantidad": 5,
+      "monto": "Dato 3"
+     }
+    ],
+    "usuario_id": 1002,
+    "vendedor": "Distribuidora del Litoral SRL"
+   }
+  ],
+  "totales": [
+   {
+    "mes": "2026-12",
+    "total": 128,
+    "abiertas": 3,
+    "ganadas": 3,
+    "perdidas": 3,
+    "tasa_cierre": 12.35,
+    "monto_total": "Dato 1",
+    "monto_ganado": "Dato 1",
+    "monto_ponderado_abierto": "Dato 1",
+    "por_etapa": [
+     {
+      "etapa_id": 1000,
+      "cantidad": 3,
+      "monto": "Dato 1"
+     },
+     {
+      "etapa_id": 1001,
+      "cantidad": 4,
+      "monto": "Dato 2"
+     },
+     {
+      "etapa_id": 1002,
+      "cantidad": 5,
+      "monto": "Dato 3"
+     }
+    ]
+   },
+   {
+    "mes": "2026-11",
+    "total": 128,
+    "abiertas": 4,
+    "ganadas": 4,
+    "perdidas": 4,
+    "tasa_cierre": 13.35,
+    "monto_total": "Dato 2",
+    "monto_ganado": "Dato 2",
+    "monto_ponderado_abierto": "Dato 2",
+    "por_etapa": [
+     {
+      "etapa_id": 1000,
+      "cantidad": 3,
+      "monto": "Dato 1"
+     },
+     {
+      "etapa_id": 1001,
+      "cantidad": 4,
+      "monto": "Dato 2"
+     },
+     {
+      "etapa_id": 1002,
+      "cantidad": 5,
+      "monto": "Dato 3"
+     }
+    ]
+   },
+   {
+    "mes": "2026-10",
+    "total": 128,
+    "abiertas": 5,
+    "ganadas": 5,
+    "perdidas": 5,
+    "tasa_cierre": 14.35,
+    "monto_total": "Dato 3",
+    "monto_ganado": "Dato 3",
+    "monto_ponderado_abierto": "Dato 3",
+    "por_etapa": [
+     {
+      "etapa_id": 1000,
+      "cantidad": 3,
+      "monto": "Dato 1"
+     },
+     {
+      "etapa_id": 1001,
+      "cantidad": 4,
+      "monto": "Dato 2"
+     },
+     {
+      "etapa_id": 1002,
+      "cantidad": 5,
+      "monto": "Dato 3"
+     }
+    ]
+   }
+  ]
+ },
+ "/ventas-fuera-pdf/cargas": [
+  {
+   "id": 1000,
+   "created_at": "2026-12-22T14:30:00",
+   "usuario": "Laura Gómez",
+   "empresa": "Laura Gómez",
+   "vendedor": "Laura Gómez",
+   "vendedores": [
+    "Laura Gómez",
+    "Martín Pereyra",
+    "Distribuidora del Litoral SRL"
+   ],
+   "desde": "2026-12-22",
+   "hasta": "2026-12-22",
+   "documentos": 3,
+   "lineas": 3,
+   "unidades": 3.5,
+   "total_lineas": 1284500.55,
+   "reemplazados": 3,
+   "sin_producto_lineas": 3,
+   "sin_producto_monto": 1284500.55,
+   "recargo_financiero": 3.5,
+   "archivo_detallado": "Dato 1",
+   "archivo_resumen": "Texto inventado para ver cómo entra un comentario de largo normal en la pantalla.",
+   "avisos": [
+    "Dato 1",
+    "Dato 2",
+    "Dato 3"
+   ],
+   "estado": "vigente",
+   "control": "ok",
+   "control_detalle": {
+    "resumen": true,
+    "documentos_coinciden": true,
+    "total_resumen": 1284500.55,
+    "total_lineas": 1284500.55,
+    "diferencia": 3.5,
+    "cheques": [
+     {
+      "tipo": "Dato 1",
+      "letra": "Dato 1",
+      "punto_venta": 3,
+      "numero": 3,
+      "cliente": "Laura Gómez",
+      "recargo": 3.5
+     },
+     {
+      "tipo": "Dato 2",
+      "letra": "Dato 2",
+      "punto_venta": 4,
+      "numero": 4,
+      "cliente": "Martín Pereyra",
+      "recargo": 4.5
+     }
+    ]
+   },
+   "documentos_por_tipo": [
+    {
+     "tipo": "Dato 1",
+     "letra": "Dato 1",
+     "cantidad": 3
+    },
+    {
+     "tipo": "Dato 2",
+     "letra": "Dato 2",
+     "cantidad": 4
+    },
+    {
+     "tipo": "Dato 3",
+     "letra": "Dato 3",
+     "cantidad": 5
+    }
+   ],
+   "carga_anterior_at": "2026-12-22T14:30:00"
+  },
+  {
+   "id": 1001,
+   "created_at": "2026-12-21T14:30:00",
+   "usuario": "Martín Pereyra",
+   "empresa": "Martín Pereyra",
+   "vendedor": "Martín Pereyra",
+   "vendedores": [
+    "Laura Gómez",
+    "Martín Pereyra",
+    "Distribuidora del Litoral SRL"
+   ],
+   "desde": "2026-12-21",
+   "hasta": "2026-12-21",
+   "documentos": 4,
+   "lineas": 4,
+   "unidades": 4.5,
+   "total_lineas": 1298277.55,
+   "reemplazados": 4,
+   "sin_producto_lineas": 4,
+   "sin_producto_monto": 1298277.55,
+   "recargo_financiero": 4.5,
+   "archivo_detallado": "Dato 2",
+   "archivo_resumen": "Texto inventado para ver cómo entra un comentario de largo normal en la pantalla.",
+   "avisos": [
+    "Dato 1",
+    "Dato 2",
+    "Dato 3"
+   ],
+   "estado": "reemplazada",
+   "control": "avisos",
+   "control_detalle": {
+    "resumen": false,
+    "documentos_coinciden": false,
+    "total_resumen": 1298277.55,
+    "total_lineas": 1298277.55,
+    "diferencia": 4.5,
+    "cheques": [
+     {
+      "tipo": "Dato 1",
+      "letra": "Dato 1",
+      "punto_venta": 3,
+      "numero": 3,
+      "cliente": "Laura Gómez",
+      "recargo": 3.5
+     },
+     {
+      "tipo": "Dato 2",
+      "letra": "Dato 2",
+      "punto_venta": 4,
+      "numero": 4,
+      "cliente": "Martín Pereyra",
+      "recargo": 4.5
+     }
+    ]
+   },
+   "documentos_por_tipo": [
+    {
+     "tipo": "Dato 1",
+     "letra": "Dato 1",
+     "cantidad": 3
+    },
+    {
+     "tipo": "Dato 2",
+     "letra": "Dato 2",
+     "cantidad": 4
+    },
+    {
+     "tipo": "Dato 3",
+     "letra": "Dato 3",
+     "cantidad": 5
+    }
+   ],
+   "carga_anterior_at": "2026-12-21T14:30:00"
+  },
+  {
+   "id": 1002,
+   "created_at": "2026-12-20T14:30:00",
+   "usuario": "Distribuidora del Litoral SRL",
+   "empresa": "Distribuidora del Litoral SRL",
+   "vendedor": "Distribuidora del Litoral SRL",
+   "vendedores": [
+    "Laura Gómez",
+    "Martín Pereyra",
+    "Distribuidora del Litoral SRL"
+   ],
+   "desde": "2026-12-20",
+   "hasta": "2026-12-20",
+   "documentos": 5,
+   "lineas": 5,
+   "unidades": 5.5,
+   "total_lineas": 1312054.55,
+   "reemplazados": 5,
+   "sin_producto_lineas": 5,
+   "sin_producto_monto": 1312054.55,
+   "recargo_financiero": 5.5,
+   "archivo_detallado": "Dato 3",
+   "archivo_resumen": "Texto inventado para ver cómo entra un comentario de largo normal en la pantalla.",
+   "avisos": [
+    "Dato 1",
+    "Dato 2",
+    "Dato 3"
+   ],
+   "estado": "vigente",
+   "control": "sin_resumen",
+   "control_detalle": {
+    "resumen": false,
+    "documentos_coinciden": false,
+    "total_resumen": 1312054.55,
+    "total_lineas": 1312054.55,
+    "diferencia": 5.5,
+    "cheques": [
+     {
+      "tipo": "Dato 1",
+      "letra": "Dato 1",
+      "punto_venta": 3,
+      "numero": 3,
+      "cliente": "Laura Gómez",
+      "recargo": 3.5
+     },
+     {
+      "tipo": "Dato 2",
+      "letra": "Dato 2",
+      "punto_venta": 4,
+      "numero": 4,
+      "cliente": "Martín Pereyra",
+      "recargo": 4.5
+     }
+    ]
+   },
+   "documentos_por_tipo": [
+    {
+     "tipo": "Dato 1",
+     "letra": "Dato 1",
+     "cantidad": 3
+    },
+    {
+     "tipo": "Dato 2",
+     "letra": "Dato 2",
+     "cantidad": 4
+    },
+    {
+     "tipo": "Dato 3",
+     "letra": "Dato 3",
+     "cantidad": 5
+    }
+   ],
+   "carga_anterior_at": "2026-12-20T14:30:00"
+  }
+ ],
+ "/ventas-fuera-pdf/alcances": [
+  {
+   "id": 1000,
+   "empresa": "Laura Gómez",
+   "vendedor": "Laura Gómez",
+   "desde": "2026-12-22",
+   "hasta": "2026-12-22",
+   "falta_detallada": true,
+   "falta_resumen": true,
+   "faltantes": [
+    {
+     "reporte": "detallada",
+     "vendedor": "Laura Gómez",
+     "desde": "2026-12-22",
+     "hasta": "2026-12-22"
+    },
+    {
+     "reporte": "resumen",
+     "vendedor": "Martín Pereyra",
+     "desde": "2026-12-21",
+     "hasta": "2026-12-21"
+    },
+    {
+     "reporte": "detallada",
+     "vendedor": "Distribuidora del Litoral SRL",
+     "desde": "2026-12-20",
+     "hasta": "2026-12-20"
+    }
+   ],
+   "avisos": [
+    "Dato 1",
+    "Dato 2",
+    "Dato 3"
+   ],
+   "updated_at": "2026-12-22T14:30:00"
+  },
+  {
+   "id": 1001,
+   "empresa": "Martín Pereyra",
+   "vendedor": "Martín Pereyra",
+   "desde": "2026-12-21",
+   "hasta": "2026-12-21",
+   "falta_detallada": false,
+   "falta_resumen": false,
+   "faltantes": [
+    {
+     "reporte": "detallada",
+     "vendedor": "Laura Gómez",
+     "desde": "2026-12-22",
+     "hasta": "2026-12-22"
+    },
+    {
+     "reporte": "resumen",
+     "vendedor": "Martín Pereyra",
+     "desde": "2026-12-21",
+     "hasta": "2026-12-21"
+    },
+    {
+     "reporte": "detallada",
+     "vendedor": "Distribuidora del Litoral SRL",
+     "desde": "2026-12-20",
+     "hasta": "2026-12-20"
+    }
+   ],
+   "avisos": [
+    "Dato 1",
+    "Dato 2",
+    "Dato 3"
+   ],
+   "updated_at": "2026-12-21T14:30:00"
+  },
+  {
+   "id": 1002,
+   "empresa": "Distribuidora del Litoral SRL",
+   "vendedor": "Distribuidora del Litoral SRL",
+   "desde": "2026-12-20",
+   "hasta": "2026-12-20",
+   "falta_detallada": false,
+   "falta_resumen": false,
+   "faltantes": [
+    {
+     "reporte": "detallada",
+     "vendedor": "Laura Gómez",
+     "desde": "2026-12-22",
+     "hasta": "2026-12-22"
+    },
+    {
+     "reporte": "resumen",
+     "vendedor": "Martín Pereyra",
+     "desde": "2026-12-21",
+     "hasta": "2026-12-21"
+    },
+    {
+     "reporte": "detallada",
+     "vendedor": "Distribuidora del Litoral SRL",
+     "desde": "2026-12-20",
+     "hasta": "2026-12-20"
+    }
+   ],
+   "avisos": [
+    "Dato 1",
+    "Dato 2",
+    "Dato 3"
+   ],
+   "updated_at": "2026-12-20T14:30:00"
+  }
+ ],
+ "/rrhh/horas-extras/resumen": {
+  "mes": "2026-12",
+  "estados": [
+   {
+    "estado": "pendiente",
+    "bloques": 3,
+    "empleados": 3
+   },
+   {
+    "estado": "activo",
+    "bloques": 4,
+    "empleados": 4
+   },
+   {
+    "estado": "cerrado",
+    "bloques": 5,
+    "empleados": 5
+   }
+  ],
+  "alertas_no_leidas": 3,
+  "empleados_con_alertas": 3
+ },
+ "/rrhh/horas-extras": {
+  "items": [
+   {
+    "id": 1000,
+    "empleado_id": 1000,
+    "empleado_nombre": "Laura Gómez",
+    "empleado_legajo": "Laura Gómez",
+    "fecha": "2026-12-22",
+    "turno_esperado_minutos": 3,
+    "trabajado_minutos": 3,
+    "extras_minutos": 3,
+    "tipo_dia": "habil",
+    "porcentaje_recargo": "Dato 1",
+    "estado": "detectada",
+    "error_tipo": "Dato 1",
+    "aprobado_por_nombre": "Laura Gómez",
+    "aprobado_at": "2026-12-22T14:30:00",
+    "motivo_rechazo": null,
+    "reabierto_por_nombre": "Laura Gómez",
+    "reabierto_at": "2026-12-22T14:30:00",
+    "motivo_reapertura": "Texto inventado para ver cómo entra un comentario de largo normal en la pantalla.",
+    "liquidacion_periodo": "Dato 1",
+    "liquidado_at": "2026-12-22T14:30:00",
+    "generada_por": "Dato 1",
+    "observaciones": "Texto inventado para ver cómo entra un comentario de largo normal en la pantalla.",
+    "fichada_entrada": {
+     "id": 1000,
+     "timestamp": "2026-12-22T14:30:00",
+     "tipo": "Dato 1",
+     "origen": "Dato 1"
+    },
+    "fichada_salida": {
+     "id": 1000,
+     "timestamp": "2026-12-22T14:30:00",
+     "tipo": "Dato 1",
+     "origen": "Dato 1"
+    },
+    "alertas_no_leidas": 3,
+    "created_at": "2026-12-22T14:30:00",
+    "updated_at": "2026-12-22T14:30:00"
+   },
+   {
+    "id": 1001,
+    "empleado_id": 1001,
+    "empleado_nombre": "Martín Pereyra",
+    "empleado_legajo": "Martín Pereyra",
+    "fecha": "2026-12-21",
+    "turno_esperado_minutos": 4,
+    "trabajado_minutos": 4,
+    "extras_minutos": 4,
+    "tipo_dia": "habil",
+    "porcentaje_recargo": "Dato 2",
+    "estado": "detectada",
+    "error_tipo": "Dato 2",
+    "aprobado_por_nombre": "Martín Pereyra",
+    "aprobado_at": "2026-12-21T14:30:00",
+    "motivo_rechazo": null,
+    "reabierto_por_nombre": "Martín Pereyra",
+    "reabierto_at": "2026-12-21T14:30:00",
+    "motivo_reapertura": "Texto inventado para ver cómo entra un comentario de largo normal en la pantalla.",
+    "liquidacion_periodo": "Dato 2",
+    "liquidado_at": "2026-12-21T14:30:00",
+    "generada_por": "Dato 2",
+    "observaciones": "Texto inventado para ver cómo entra un comentario de largo normal en la pantalla.",
+    "fichada_entrada": {
+     "id": 1001,
+     "timestamp": "2026-12-21T14:30:00",
+     "tipo": "Dato 2",
+     "origen": "Dato 2"
+    },
+    "fichada_salida": {
+     "id": 1001,
+     "timestamp": "2026-12-21T14:30:00",
+     "tipo": "Dato 2",
+     "origen": "Dato 2"
+    },
+    "alertas_no_leidas": 4,
+    "created_at": "2026-12-21T14:30:00",
+    "updated_at": "2026-12-21T14:30:00"
+   },
+   {
+    "id": 1002,
+    "empleado_id": 1002,
+    "empleado_nombre": "Distribuidora del Litoral SRL",
+    "empleado_legajo": "Distribuidora del Litoral SRL",
+    "fecha": "2026-12-20",
+    "turno_esperado_minutos": 5,
+    "trabajado_minutos": 5,
+    "extras_minutos": 5,
+    "tipo_dia": "habil",
+    "porcentaje_recargo": "Dato 3",
+    "estado": "detectada",
+    "error_tipo": "Dato 3",
+    "aprobado_por_nombre": "Distribuidora del Litoral SRL",
+    "aprobado_at": "2026-12-20T14:30:00",
+    "motivo_rechazo": null,
+    "reabierto_por_nombre": "Distribuidora del Litoral SRL",
+    "reabierto_at": "2026-12-20T14:30:00",
+    "motivo_reapertura": "Texto inventado para ver cómo entra un comentario de largo normal en la pantalla.",
+    "liquidacion_periodo": "Dato 3",
+    "liquidado_at": "2026-12-20T14:30:00",
+    "generada_por": "Dato 3",
+    "observaciones": "Texto inventado para ver cómo entra un comentario de largo normal en la pantalla.",
+    "fichada_entrada": {
+     "id": 1002,
+     "timestamp": "2026-12-20T14:30:00",
+     "tipo": "Dato 3",
+     "origen": "Dato 3"
+    },
+    "fichada_salida": {
+     "id": 1002,
+     "timestamp": "2026-12-20T14:30:00",
+     "tipo": "Dato 3",
+     "origen": "Dato 3"
+    },
+    "alertas_no_leidas": 5,
+    "created_at": "2026-12-20T14:30:00",
+    "updated_at": "2026-12-20T14:30:00"
+   }
+  ],
+  "total": 128,
+  "page": 1,
+  "page_size": 50
+ },
+ "/rrhh/horas-extras/alertas": {
+  "items": [
+   {
+    "id": 1000,
+    "he_id": 1000,
+    "tipo": "Dato 1",
+    "severidad": "Dato 1",
+    "mensaje": "Texto inventado para ver cómo entra un comentario de largo normal en la pantalla.",
+    "contexto": {},
+    "leida_at": "2026-12-22T14:30:00",
+    "leida_por_nombre": "Laura Gómez",
+    "created_at": "2026-12-22T14:30:00",
+    "empleado_id": 1000,
+    "empleado_nombre": "Laura Gómez",
+    "empleado_legajo": "Laura Gómez",
+    "fecha": "2026-12-22"
+   },
+   {
+    "id": 1001,
+    "he_id": 1001,
+    "tipo": "Dato 2",
+    "severidad": "Dato 2",
+    "mensaje": "Texto inventado para ver cómo entra un comentario de largo normal en la pantalla.",
+    "contexto": {},
+    "leida_at": "2026-12-21T14:30:00",
+    "leida_por_nombre": "Martín Pereyra",
+    "created_at": "2026-12-21T14:30:00",
+    "empleado_id": 1001,
+    "empleado_nombre": "Martín Pereyra",
+    "empleado_legajo": "Martín Pereyra",
+    "fecha": "2026-12-21"
+   },
+   {
+    "id": 1002,
+    "he_id": 1002,
+    "tipo": "Dato 3",
+    "severidad": "Dato 3",
+    "mensaje": "Texto inventado para ver cómo entra un comentario de largo normal en la pantalla.",
+    "contexto": {},
+    "leida_at": "2026-12-20T14:30:00",
+    "leida_por_nombre": "Distribuidora del Litoral SRL",
+    "created_at": "2026-12-20T14:30:00",
+    "empleado_id": 1002,
+    "empleado_nombre": "Distribuidora del Litoral SRL",
+    "empleado_legajo": "Distribuidora del Litoral SRL",
+    "fecha": "2026-12-20"
+   }
+  ],
+  "total": 128
+ },
+ "/vendedores-excluidos": [
+  {
+   "id": 1000,
+   "sm_id": 1000,
+   "sm_name": "Laura Gómez",
+   "motivo": "Texto inventado para ver cómo entra un comentario de largo normal en la pantalla.",
+   "created_at": "2026-12-22T14:30:00"
+  },
+  {
+   "id": 1001,
+   "sm_id": 1001,
+   "sm_name": "Martín Pereyra",
+   "motivo": "Texto inventado para ver cómo entra un comentario de largo normal en la pantalla.",
+   "created_at": "2026-12-21T14:30:00"
+  },
+  {
+   "id": 1002,
+   "sm_id": 1002,
+   "sm_name": "Distribuidora del Litoral SRL",
+   "motivo": "Texto inventado para ver cómo entra un comentario de largo normal en la pantalla.",
+   "created_at": "2026-12-20T14:30:00"
+  }
+ ],
+ "/free-shipping-alerts": {
+  "count": 128,
+  "items": [
+   {
+    "resource": "Dato 1",
+    "mla_id": "MLA1100000010",
+    "title": "Router Inalámbrico Archer AX55 AX3000 Doble Banda Gigabit Wi-Fi 6",
+    "price": 3.5,
+    "currency_id": "USD",
+    "brand": "TP-LINK",
+    "item_status": "pendiente",
+    "rebate_price": 3.5,
+    "logistic_type": "Dato 1",
+    "shipping_mode": "Dato 1",
+    "shipping_tags": [
+     {},
+     {}
+    ],
+    "mandatory_free_shipping": true,
+    "last_updated": "2026-12-22T14:30:00",
+    "ml_url": "",
+    "auto_fix": {
+     "attempted": true,
+     "success": true,
+     "skipped": true,
+     "skip_reason": "Dato 1",
+     "attempted_at": "2026-12-22T14:30:00"
+    }
+   },
+   {
+    "resource": "Dato 2",
+    "mla_id": "MLA1100000011",
+    "title": "Impresora Multifunción EcoTank L3250 Color Wi-Fi Negro",
+    "price": 4.5,
+    "currency_id": "ARS",
+    "brand": "EPSON",
+    "item_status": "activo",
+    "rebate_price": 4.5,
+    "logistic_type": "Dato 2",
+    "shipping_mode": "Dato 2",
+    "shipping_tags": [
+     {},
+     {}
+    ],
+    "mandatory_free_shipping": false,
+    "last_updated": "2026-12-21T14:31:00",
+    "ml_url": "",
+    "auto_fix": {
+     "attempted": false,
+     "success": false,
+     "skipped": false,
+     "skip_reason": "Dato 2",
+     "attempted_at": "2026-12-21T14:31:00"
+    }
+   },
+   {
+    "resource": "Dato 3",
+    "mla_id": "MLA1100000012",
+    "title": "Notebook 15.6\" Core i5 16GB 512GB SSD Full HD Gris",
+    "price": 5.5,
+    "currency_id": "ARS",
+    "brand": "LENOVO",
+    "item_status": "cerrado",
+    "rebate_price": 5.5,
+    "logistic_type": "Dato 3",
+    "shipping_mode": "Dato 3",
+    "shipping_tags": [
+     {},
+     {}
+    ],
+    "mandatory_free_shipping": false,
+    "last_updated": "2026-12-20T14:32:00",
+    "ml_url": "",
+    "auto_fix": {
+     "attempted": false,
+     "success": false,
+     "skipped": false,
+     "skip_reason": "Dato 3",
+     "attempted_at": "2026-12-20T14:32:00"
+    }
+   }
+  ]
+ },
+ "/claims-dashboard": {
+  "items": [
+   {
+    "id": 1000,
+    "claim_id": 1000,
+    "resource_id": 1000,
+    "claim_type": "mediations",
+    "claim_stage": "claim",
+    "status": "pendiente",
+    "reason_id": "Dato 1",
+    "reason_category": "Conectividad y Redes",
+    "reason_detail": "Dato 1",
+    "detail_title": "Router Inalámbrico Archer AX55 AX3000 Doble Banda Gigabit Wi-Fi 6",
+    "detail_problem": "Dato 1",
+    "action_responsible": "Dato 1",
+    "triage_tags": [
+     {},
+     {}
+    ],
+    "expected_resolutions": [
+     {},
+     {}
+    ],
+    "seller_actions": [
+     {},
+     {}
+    ],
+    "mandatory_actions": [
+     {},
+     {}
+    ],
+    "nearest_due_date": "2026-12-22T14:30:00",
+    "fulfilled": true,
+    "affects_reputation": true,
+    "has_incentive": true,
+    "resolution_reason": "Dato 1",
+    "resolution_closed_by": "Dato 1",
+    "messages_total": 128,
+    "ml_date_created": "2026-12-22T14:30:00",
+    "ml_last_updated": "2026-12-22T14:30:00",
+    "updated_at": "2026-12-22T14:30:00",
+    "rma_caso_id": 1000,
+    "rma_numero_caso": "Dato 1",
+    "return_status": "pendiente",
+    "return_shipment_status": "pendiente",
+    "return_destination": "Dato 1",
+    "return_tracking": "Dato 1",
+    "return_shipment_type": "Laura Gómez"
+   },
+   {
+    "id": 1001,
+    "claim_id": 1001,
+    "resource_id": 1001,
+    "claim_type": "mediations",
+    "claim_stage": "dispute",
+    "status": "activo",
+    "reason_id": "Dato 2",
+    "reason_category": "Impresión",
+    "reason_detail": "Dato 2",
+    "detail_title": "Impresora Multifunción EcoTank L3250 Color Wi-Fi Negro",
+    "detail_problem": "Dato 2",
+    "action_responsible": "Dato 2",
+    "triage_tags": [
+     {},
+     {}
+    ],
+    "expected_resolutions": [
+     {},
+     {}
+    ],
+    "seller_actions": [
+     {},
+     {}
+    ],
+    "mandatory_actions": [
+     {},
+     {}
+    ],
+    "nearest_due_date": "2026-12-21T14:31:00",
+    "fulfilled": false,
+    "affects_reputation": false,
+    "has_incentive": false,
+    "resolution_reason": "Dato 2",
+    "resolution_closed_by": "Dato 2",
+    "messages_total": 128,
+    "ml_date_created": "2026-12-21T14:31:00",
+    "ml_last_updated": "2026-12-21T14:31:00",
+    "updated_at": "2026-12-21T14:31:00",
+    "rma_caso_id": 1001,
+    "rma_numero_caso": "Dato 2",
+    "return_status": "activo",
+    "return_shipment_status": "activo",
+    "return_destination": "Dato 2",
+    "return_tracking": "Dato 2",
+    "return_shipment_type": "Martín Pereyra"
+   },
+   {
+    "id": 1002,
+    "claim_id": 1002,
+    "resource_id": 1002,
+    "claim_type": "mediations",
+    "claim_stage": "dispute",
+    "status": "cerrado",
+    "reason_id": "Dato 3",
+    "reason_category": "Notebooks",
+    "reason_detail": "Dato 3",
+    "detail_title": "Notebook 15.6\" Core i5 16GB 512GB SSD Full HD Gris",
+    "detail_problem": "Dato 3",
+    "action_responsible": "Dato 3",
+    "triage_tags": [
+     {},
+     {}
+    ],
+    "expected_resolutions": [
+     {},
+     {}
+    ],
+    "seller_actions": [
+     {},
+     {}
+    ],
+    "mandatory_actions": [
+     {},
+     {}
+    ],
+    "nearest_due_date": "2026-12-20T14:32:00",
+    "fulfilled": false,
+    "affects_reputation": false,
+    "has_incentive": false,
+    "resolution_reason": "Dato 3",
+    "resolution_closed_by": "Dato 3",
+    "messages_total": 128,
+    "ml_date_created": "2026-12-20T14:32:00",
+    "ml_last_updated": "2026-12-20T14:32:00",
+    "updated_at": "2026-12-20T14:32:00",
+    "rma_caso_id": 1002,
+    "rma_numero_caso": "Dato 3",
+    "return_status": "cerrado",
+    "return_shipment_status": "cerrado",
+    "return_destination": "Dato 3",
+    "return_tracking": "Dato 3",
+    "return_shipment_type": "Distribuidora del Litoral SRL"
+   }
+  ],
+  "total": 128,
+  "page": 1,
+  "page_size": 50,
+  "total_pages": 128
+ },
+ "/claims-dashboard/stats": {
+  "total_abiertos": 1284500,
+  "total_cerrados": 1284500,
+  "en_disputa": 3,
+  "accion_vendedor": 3,
+  "con_caso_rma": 3,
+  "sin_caso_rma": 3,
+  "devoluciones_al_local": 3,
+  "devoluciones_pendientes": 3,
+  "devoluciones_en_camino": 3,
+  "devoluciones_entregadas": 3,
+  "por_etapa": [
+   {},
+   {},
+   {}
+  ],
+  "por_tipo": [
+   {},
+   {},
+   {}
+  ],
+  "por_categoria": [
+   {},
+   {},
+   {}
+  ]
+ },
+ "/consultas/ranking": {
+  "items": [
+   {
+    "item_id": 1000,
+    "codigo": "7790000001210",
+    "descripcion": "Router Inalámbrico Archer AX55 AX3000 Doble Banda Gigabit Wi-Fi 6",
+    "marca": "TP-LINK",
+    "categoria": "Conectividad y Redes",
+    "pm": "Laura Gómez",
+    "dias_sin_venta": 3,
+    "erp_ageing_dias": 3,
+    "last_purchase_date": "2026-12-22",
+    "last_purchase_qty": 3,
+    "total_stock": 1284500,
+    "valor_costo_ars": 1284500.55,
+    "valor_costo_usd": 1284500.55,
+    "valor_venta": 1284500.55,
+    "moneda_costo": "USD"
+   },
+   {
+    "item_id": 1001,
+    "codigo": "7790000001211",
+    "descripcion": "Impresora Multifunción EcoTank L3250 Color Wi-Fi Negro",
+    "marca": "EPSON",
+    "categoria": "Impresión",
+    "pm": "Martín Pereyra",
+    "dias_sin_venta": 4,
+    "erp_ageing_dias": 4,
+    "last_purchase_date": "2026-12-21",
+    "last_purchase_qty": 4,
+    "total_stock": 1298277,
+    "valor_costo_ars": 1298277.55,
+    "valor_costo_usd": 1298277.55,
+    "valor_venta": 1298277.55,
+    "moneda_costo": "ARS"
+   },
+   {
+    "item_id": 1002,
+    "codigo": "7790000001212",
+    "descripcion": "Notebook 15.6\" Core i5 16GB 512GB SSD Full HD Gris",
+    "marca": "LENOVO",
+    "categoria": "Notebooks",
+    "pm": "Distribuidora del Litoral SRL",
+    "dias_sin_venta": 5,
+    "erp_ageing_dias": 5,
+    "last_purchase_date": "2026-12-20",
+    "last_purchase_qty": 5,
+    "total_stock": 1312054,
+    "valor_costo_ars": 1312054.55,
+    "valor_costo_usd": 1312054.55,
+    "valor_venta": 1312054.55,
+    "moneda_costo": "ARS"
+   }
+  ],
+  "total": 128,
+  "page": 1,
+  "page_size": 50
+ },
+ "/consultas/ranking/facets": {
+  "marcas": [
+   "TP-LINK",
+   "EPSON",
+   "LENOVO"
+  ],
+  "categorias": [
+   "Conectividad y Redes",
+   "Impresión",
+   "Notebooks"
+  ],
+  "pms": [
+   "Laura Gómez",
+   "Martín Pereyra",
+   "Distribuidora del Litoral SRL"
+  ],
+  "depositos": [
+   {
+    "id": 1000,
+    "label": "Laura Gómez"
+   },
+   {
+    "id": 1001,
+    "label": "Martín Pereyra"
+   },
+   {
+    "id": 1002,
+    "label": "Distribuidora del Litoral SRL"
+   }
+  ]
+ },
+ "/consultas/ranking/kpis": {
+  "total_productos": 1284500,
+  "stock_total": 128,
+  "capital_costo_ars": 1284500.55,
+  "capital_costo_usd": 1284500.55,
+  "capital_venta_ars": 3.5,
+  "productos_sin_costo": 1284500,
+  "productos_muertos_sin_costo": 1284500,
+  "capital_muerto_ars": 3.5,
+  "pct_capital_muerto": 12.35
+ },
+ "/consultas/ranking/stock-status": {
+  "last_updated": "2026-12-22T14:30:00",
+  "syncing": true
+ },
+ "/consultas/ranking/resumen": {
+  "items": [
+   {
+    "grupo": "Dato 1",
+    "pm": "Laura Gómez",
+    "num_productos": 3,
+    "stock_total": 128,
+    "valor_costo_ars": 1284500.55,
+    "valor_costo_usd": 1284500.55,
+    "valor_venta": 1284500.55,
+    "productos_sin_costo": 1284500
+   },
+   {
+    "grupo": "Dato 2",
+    "pm": "Martín Pereyra",
+    "num_productos": 4,
+    "stock_total": 128,
+    "valor_costo_ars": 1298277.55,
+    "valor_costo_usd": 1298277.55,
+    "valor_venta": 1298277.55,
+    "productos_sin_costo": 1298277
+   },
+   {
+    "grupo": "Dato 3",
+    "pm": "Distribuidora del Litoral SRL",
+    "num_productos": 5,
+    "stock_total": 128,
+    "valor_costo_ars": 1312054.55,
+    "valor_costo_usd": 1312054.55,
+    "valor_venta": 1312054.55,
+    "productos_sin_costo": 1312054
+   }
+  ],
+  "totales": {
+   "grupo": "Dato 1",
+   "pm": "Laura Gómez",
+   "num_productos": 3,
+   "stock_total": 128,
+   "valor_costo_ars": 1284500.55,
+   "valor_costo_usd": 1284500.55,
+   "valor_venta": 1284500.55,
+   "productos_sin_costo": 1284500
+  }
+ },
+ "/admin/mcp/escritura": {
+  "habilitado": true,
+  "fuente": "default"
+ },
+ "/admin/mcp/acciones": {
+  "total": 128,
+  "items": [
+   {
+    "id": 1000,
+    "plan_id": "Dato 1",
+    "created_at": "2026-12-22T14:30:00",
+    "usuario_id": 1000,
+    "usuario_nombre": "Laura Gómez",
+    "cliente": "Laura Gómez",
+    "tool": "Dato 1",
+    "accion": "Dato 1",
+    "objetivo": "Dato 1",
+    "objetivo_label": "Laura Gómez",
+    "antes": {
+     "precio": 1250000,
+     "markup": 12.4
+    },
+    "despues": {
+     "precio": 1290000,
+     "markup": 15.1
+    },
+    "motivo": "Texto inventado para ver cómo entra un comentario de largo normal en la pantalla.",
+    "resultado": "Dato 1",
+    "detalle": "Texto inventado para ver cómo entra un comentario de largo normal en la pantalla.",
+    "deshacible": true,
+    "deshecha": true,
+    "undo_of_id": 1000
+   },
+   {
+    "id": 1001,
+    "plan_id": "Dato 2",
+    "created_at": "2026-12-21T14:31:00",
+    "usuario_id": 1001,
+    "usuario_nombre": "Martín Pereyra",
+    "cliente": "Martín Pereyra",
+    "tool": "Dato 2",
+    "accion": "Dato 2",
+    "objetivo": "Dato 2",
+    "objetivo_label": "Martín Pereyra",
+    "antes": {
+     "precio": 1250000,
+     "markup": 12.4
+    },
+    "despues": {
+     "precio": 1290000,
+     "markup": 15.1
+    },
+    "motivo": "Texto inventado para ver cómo entra un comentario de largo normal en la pantalla.",
+    "resultado": "Dato 2",
+    "detalle": "Texto inventado para ver cómo entra un comentario de largo normal en la pantalla.",
+    "deshacible": false,
+    "deshecha": false,
+    "undo_of_id": 1001
+   },
+   {
+    "id": 1002,
+    "plan_id": "Dato 3",
+    "created_at": "2026-12-20T14:32:00",
+    "usuario_id": 1002,
+    "usuario_nombre": "Distribuidora del Litoral SRL",
+    "cliente": "Distribuidora del Litoral SRL",
+    "tool": "Dato 3",
+    "accion": "Dato 3",
+    "objetivo": "Dato 3",
+    "objetivo_label": "Distribuidora del Litoral SRL",
+    "antes": {
+     "precio": 1250000,
+     "markup": 12.4
+    },
+    "despues": {
+     "precio": 1290000,
+     "markup": 15.1
+    },
+    "motivo": "Texto inventado para ver cómo entra un comentario de largo normal en la pantalla.",
+    "resultado": "Dato 3",
+    "detalle": "Texto inventado para ver cómo entra un comentario de largo normal en la pantalla.",
+    "deshacible": false,
+    "deshecha": false,
+    "undo_of_id": 1002
+   }
+  ]
+ },
+ "/rrhh/reportes/presentismo-mensual": {
+  "mes": 12,
+  "anio": 2026,
+  "area": "Dato 1",
+  "fecha_desde": "2026-12-22T14:30:00",
+  "fecha_hasta": "2026-12-22T14:30:00",
+  "total_empleados": 1284500,
+  "items": [
+   {
+    "empleado_id": 1000,
+    "nombre": "Laura Gómez",
+    "legajo": "Dato 1",
+    "area": "Dato 1",
+    "puesto": "Dato 1",
+    "presente": 3,
+    "ausente": 3,
+    "home_office": 3,
+    "vacaciones": 3,
+    "art": 3,
+    "licencia": 3,
+    "franco": 3,
+    "feriado": 3,
+    "total_registrado": 1284500
+   },
+   {
+    "empleado_id": 1001,
+    "nombre": "Martín Pereyra",
+    "legajo": "Dato 2",
+    "area": "Dato 2",
+    "puesto": "Dato 2",
+    "presente": 4,
+    "ausente": 4,
+    "home_office": 4,
+    "vacaciones": 4,
+    "art": 4,
+    "licencia": 4,
+    "franco": 4,
+    "feriado": 4,
+    "total_registrado": 1298277
+   },
+   {
+    "empleado_id": 1002,
+    "nombre": "Distribuidora del Litoral SRL",
+    "legajo": "Dato 3",
+    "area": "Dato 3",
+    "puesto": "Dato 3",
+    "presente": 5,
+    "ausente": 5,
+    "home_office": 5,
+    "vacaciones": 5,
+    "art": 5,
+    "licencia": 5,
+    "franco": 5,
+    "feriado": 5,
+    "total_registrado": 1312054
+   }
+  ]
+ },
+ "/rrhh/reportes/sanciones-periodo": {
+  "fecha_desde": "2026-12-22T14:30:00",
+  "fecha_hasta": "2026-12-22T14:30:00",
+  "total": 128,
+  "total_vigentes": 1284500,
+  "total_anuladas": 1284500,
+  "items": [
+   {
+    "id": 1000,
+    "empleado_id": 1000,
+    "empleado_nombre": "Laura Gómez",
+    "tipo": "Dato 1",
+    "fecha": "2026-12-22T14:30:00",
+    "motivo": "Texto inventado para ver cómo entra un comentario de largo normal en la pantalla.",
+    "anulada": true,
+    "fecha_desde": "2026-12-22T14:30:00",
+    "fecha_hasta": "2026-12-22T14:30:00"
+   },
+   {
+    "id": 1001,
+    "empleado_id": 1001,
+    "empleado_nombre": "Martín Pereyra",
+    "tipo": "Dato 2",
+    "fecha": "2026-12-21T14:31:00",
+    "motivo": "Texto inventado para ver cómo entra un comentario de largo normal en la pantalla.",
+    "anulada": false,
+    "fecha_desde": "2026-12-21T14:31:00",
+    "fecha_hasta": "2026-12-21T14:31:00"
+   },
+   {
+    "id": 1002,
+    "empleado_id": 1002,
+    "empleado_nombre": "Distribuidora del Litoral SRL",
+    "tipo": "Dato 3",
+    "fecha": "2026-12-20T14:32:00",
+    "motivo": "Texto inventado para ver cómo entra un comentario de largo normal en la pantalla.",
+    "anulada": false,
+    "fecha_desde": "2026-12-20T14:32:00",
+    "fecha_hasta": "2026-12-20T14:32:00"
+   }
+  ],
+  "por_tipo": [
+   {
+    "tipo": "Dato 1",
+    "cantidad": 3
+   },
+   {
+    "tipo": "Dato 2",
+    "cantidad": 4
+   },
+   {
+    "tipo": "Dato 3",
+    "cantidad": 5
+   }
+  ],
+  "por_empleado": [
+   {
+    "empleado": "Laura Gómez",
+    "cantidad": 3
+   },
+   {
+    "empleado": "Martín Pereyra",
+    "cantidad": 4
+   },
+   {
+    "empleado": "Distribuidora del Litoral SRL",
+    "cantidad": 5
+   }
+  ]
+ },
+ "/rrhh/reportes/vacaciones-resumen": {
+  "anio": 2026,
+  "total_empleados": 1284500,
+  "total_dias_correspondientes": 1284500,
+  "total_dias_gozados": 1284500,
+  "total_dias_pendientes": 1284500,
+  "items": [
+   {
+    "empleado_id": 1000,
+    "nombre": "Laura Gómez",
+    "legajo": "Dato 1",
+    "area": "Dato 1",
+    "antiguedad_anios": 3,
+    "dias_correspondientes": 3,
+    "dias_gozados": 3,
+    "dias_pendientes": 3
+   },
+   {
+    "empleado_id": 1001,
+    "nombre": "Martín Pereyra",
+    "legajo": "Dato 2",
+    "area": "Dato 2",
+    "antiguedad_anios": 4,
+    "dias_correspondientes": 4,
+    "dias_gozados": 4,
+    "dias_pendientes": 4
+   },
+   {
+    "empleado_id": 1002,
+    "nombre": "Distribuidora del Litoral SRL",
+    "legajo": "Dato 3",
+    "area": "Dato 3",
+    "antiguedad_anios": 5,
+    "dias_correspondientes": 5,
+    "dias_gozados": 5,
+    "dias_pendientes": 5
+   }
+  ]
+ },
+ "/rrhh/reportes/cuenta-corriente-resumen": {
+  "total_cuentas": 1284500,
+  "total_saldo": 1284500.55,
+  "con_deuda": 3,
+  "con_credito": 3,
+  "sin_saldo": 1284500,
+  "items": [
+   {
+    "empleado_id": 1000,
+    "nombre": "Laura Gómez",
+    "legajo": "Dato 1",
+    "area": "Dato 1",
+    "saldo": 1284500.55
+   },
+   {
+    "empleado_id": 1001,
+    "nombre": "Martín Pereyra",
+    "legajo": "Dato 2",
+    "area": "Dato 2",
+    "saldo": 1298277.55
+   },
+   {
+    "empleado_id": 1002,
+    "nombre": "Distribuidora del Litoral SRL",
+    "legajo": "Dato 3",
+    "area": "Dato 3",
+    "saldo": 1312054.55
+   }
+  ]
+ },
+ "/rrhh/reportes/horas-trabajadas": {
+  "mes": 12,
+  "anio": 2026,
+  "empleado_id": 1000,
+  "fecha_desde": "2026-12-22T14:30:00",
+  "fecha_hasta": "2026-12-22T14:30:00",
+  "total_empleados": 1284500,
+  "items": [
+   {
+    "empleado_id": 1000,
+    "nombre": "Laura Gómez",
+    "legajo": "Dato 1",
+    "total_horas": 1284500.55,
+    "dias_trabajados": 3,
+    "dias_completos": 3,
+    "dias_incompletos": 3,
+    "detalle": [
+     {
+      "fecha": "2026-12-22T14:30:00",
+      "fichadas": 3,
+      "horas": 3.5,
+      "completo": true
+     },
+     {
+      "fecha": "2026-12-21T14:31:00",
+      "fichadas": 4,
+      "horas": 4.5,
+      "completo": false
+     },
+     {
+      "fecha": "2026-12-20T14:32:00",
+      "fichadas": 5,
+      "horas": 5.5,
+      "completo": false
+     }
+    ]
+   },
+   {
+    "empleado_id": 1001,
+    "nombre": "Martín Pereyra",
+    "legajo": "Dato 2",
+    "total_horas": 1298277.55,
+    "dias_trabajados": 4,
+    "dias_completos": 4,
+    "dias_incompletos": 4,
+    "detalle": [
+     {
+      "fecha": "2026-12-22T14:30:00",
+      "fichadas": 3,
+      "horas": 3.5,
+      "completo": true
+     },
+     {
+      "fecha": "2026-12-21T14:31:00",
+      "fichadas": 4,
+      "horas": 4.5,
+      "completo": false
+     },
+     {
+      "fecha": "2026-12-20T14:32:00",
+      "fichadas": 5,
+      "horas": 5.5,
+      "completo": false
+     }
+    ]
+   },
+   {
+    "empleado_id": 1002,
+    "nombre": "Distribuidora del Litoral SRL",
+    "legajo": "Dato 3",
+    "total_horas": 1312054.55,
+    "dias_trabajados": 5,
+    "dias_completos": 5,
+    "dias_incompletos": 5,
+    "detalle": [
+     {
+      "fecha": "2026-12-22T14:30:00",
+      "fichadas": 3,
+      "horas": 3.5,
+      "completo": true
+     },
+     {
+      "fecha": "2026-12-21T14:31:00",
+      "fichadas": 4,
+      "horas": 4.5,
+      "completo": false
+     },
+     {
+      "fecha": "2026-12-20T14:32:00",
+      "fichadas": 5,
+      "horas": 5.5,
+      "completo": false
+     }
+    ]
+   }
+  ]
+ },
+ "/mla-banlist": [
+  {
+   "id": 1000,
+   "mla": "MLA1100000010",
+   "motivo": "Texto inventado para ver cómo entra un comentario de largo normal en la pantalla.",
+   "usuario_id": 1000,
+   "usuario_nombre": "Laura Gómez",
+   "fecha_creacion": "2026-12-22T14:30:00",
+   "activo": true
+  },
+  {
+   "id": 1001,
+   "mla": "MLA1100000011",
+   "motivo": "Texto inventado para ver cómo entra un comentario de largo normal en la pantalla.",
+   "usuario_id": 1001,
+   "usuario_nombre": "Martín Pereyra",
+   "fecha_creacion": "2026-12-21T14:30:00",
+   "activo": true
+  },
+  {
+   "id": 1002,
+   "mla": "MLA1100000012",
+   "motivo": "Texto inventado para ver cómo entra un comentario de largo normal en la pantalla.",
+   "usuario_id": 1002,
+   "usuario_nombre": "Distribuidora del Litoral SRL",
+   "fecha_creacion": "2026-12-20T14:30:00",
+   "activo": true
+  }
+ ],
+ "/producto-banlist": [
+  {
+   "id": 1000,
+   "item_id": 1000,
+   "ean": "7790000001210",
+   "codigo": "7790000001210",
+   "descripcion": "Router Inalámbrico Archer AX55 AX3000 Doble Banda Gigabit Wi-Fi 6",
+   "motivo": "Texto inventado para ver cómo entra un comentario de largo normal en la pantalla.",
+   "usuario_id": 1000,
+   "usuario_nombre": "Laura Gómez",
+   "fecha_creacion": "2026-12-22T14:30:00",
+   "activo": true
+  },
+  {
+   "id": 1001,
+   "item_id": 1001,
+   "ean": "7790000001210",
+   "codigo": "7790000001210",
+   "descripcion": "Router Inalámbrico Archer AX55 AX3000 Doble Banda Gigabit Wi-Fi 6",
+   "motivo": "Texto inventado para ver cómo entra un comentario de largo normal en la pantalla.",
+   "usuario_id": 1000,
+   "usuario_nombre": "Laura Gómez",
+   "fecha_creacion": "2026-12-22T14:30:00",
+   "activo": true
+  }
+ ],
+ "por_aprobar": {
+  "items": [
+   {
+    "id": 1000,
+    "plan_id": "Dato 1",
+    "created_at": "2026-12-22T14:30:00",
+    "usuario_id": 1000,
+    "usuario_nombre": "Laura Gómez",
+    "cliente": "Laura Gómez",
+    "tool": "Dato 1",
+    "accion": "Dato 1",
+    "objetivo": "Dato 1",
+    "objetivo_label": "Laura Gómez",
+    "antes": {
+     "precio": 1250000,
+     "markup": 12.4
+    },
+    "despues": {
+     "precio": 1290000,
+     "markup": 15.1
+    },
+    "motivo": "Texto inventado para ver cómo entra un comentario de largo normal en la pantalla.",
+    "resultado": "Dato 1",
+    "detalle": "Texto inventado para ver cómo entra un comentario de largo normal en la pantalla.",
+    "deshacible": true,
+    "deshecha": true,
+    "undo_of_id": 1000,
+    "filas": [
+     {
+      "objetivo": "producto:1",
+      "objetivo_label": "Router Inalámbrico Archer AX55 AX3000 Doble Banda Gigabit Wi-Fi 6",
+      "accion": "tienda_clasica",
+      "estado": "lista",
+      "markup_previsto": 12.35,
+      "detalle": null,
+      "aviso": null,
+      "tambien_cambia": "Web Transf.",
+      "despues": {
+       "costo": 1284500.55,
+       "precio": 1684500.55,
+       "markup": 12.35,
+       "sugerido_precio": 1784500.55,
+       "sugerido_markup_total": 18.4
+      }
+     },
+     {
+      "objetivo": "producto:2",
+      "objetivo_label": "Impresora Multifunción EcoTank L3250 Color Wi-Fi Negro",
+      "accion": "tienda_clasica",
+      "estado": "salteada",
+      "markup_previsto": 12.35,
+      "detalle": "Ya tiene Clásica",
+      "aviso": null,
+      "tambien_cambia": "Web Transf.",
+      "despues": {
+       "costo": 1284500.55,
+       "precio": 1684500.55,
+       "markup": 12.35,
+       "sugerido_precio": 1784500.55,
+       "sugerido_markup_total": 18.4
+      }
+     }
+    ]
+   }
+  ]
+ },
+ "/claims-dashboard/1000": {
+  "claim": {
+   "id": 1000,
+   "claim_id": 1000,
+   "resource_id": 1000,
+   "claim_type": "mediations",
+   "claim_stage": "claim",
+   "status": "opened",
+   "reason_id": "Dato 1",
+   "reason_category": "Conectividad y Redes",
+   "reason_detail": "Dato 1",
+   "detail_title": "Router Inalámbrico Archer AX55 AX3000 Doble Banda Gigabit Wi-Fi 6",
+   "detail_problem": "Dato 1",
+   "action_responsible": "Dato 1",
+   "triage_tags": [],
+   "expected_resolutions": [],
+   "seller_actions": [],
+   "mandatory_actions": [],
+   "nearest_due_date": "2026-12-22T14:30:00",
+   "fulfilled": true,
+   "affects_reputation": true,
+   "has_incentive": true,
+   "resolution_reason": "Dato 1",
+   "resolution_closed_by": "Dato 1",
+   "messages_total": 128,
+   "ml_date_created": "2026-12-22T14:30:00",
+   "ml_last_updated": "2026-12-22T14:30:00",
+   "updated_at": "2026-12-22T14:30:00",
+   "rma_caso_id": 1000,
+   "rma_numero_caso": "Dato 1",
+   "return_status": "pendiente",
+   "return_shipment_status": "pendiente",
+   "return_destination": "Dato 1",
+   "return_tracking": "Dato 1",
+   "return_shipment_type": "Laura Gómez"
+  },
+  "rma": {
+   "numero_caso": "RMA-1000"
+  }
+ },
+ "/claims-dashboard/sync": {
+  "ok": true,
+  "mensaje": "Sincronización terminada: 128 reclamos actualizados, 3 nuevos y 5 cerrados desde ayer"
+ }
+}

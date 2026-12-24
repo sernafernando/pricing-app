@@ -18,6 +18,8 @@ import SearchInput from '../components/SearchInput';
 import { useConsultasRanking } from '../hooks/useConsultasRanking';
 import { getRankingFacets, getRankingKpis, getRankingResumen, getStockStatus, refreshStock } from '../services/consultasService';
 import styles from './ConsultasRanking.module.css';
+import PhoneTable from '../components/kit/PhoneTable';
+import phone from '../styles/phone.module.css';
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -770,7 +772,7 @@ function DetalleTable({ items, total, loading, error, ordenColumnas, handleOrden
 
   return (
     <>
-      <div className={styles.tableScroll}>
+      <PhoneTable className={styles.tableScroll} fixed={2}>
         <table className={styles.table}>
           <thead className={styles.thead}>
             <tr>
@@ -886,7 +888,7 @@ function DetalleTable({ items, total, loading, error, ordenColumnas, handleOrden
             ))}
           </tbody>
         </table>
-      </div>
+      </PhoneTable>
 
       {/* Pagination footer */}
       {total > 0 && (
@@ -977,7 +979,7 @@ function ResumenTable({ groupBy, onGroupByChange, data, loading, error }) {
       )}
 
       {!loading && !error && data && (
-        <div className={styles.tableScroll}>
+        <PhoneTable className={styles.tableScroll}>
           <table className={styles.table}>
             <thead className={styles.thead}>
               <tr>
@@ -1028,7 +1030,7 @@ function ResumenTable({ groupBy, onGroupByChange, data, loading, error }) {
               </tfoot>
             )}
           </table>
-        </div>
+        </PhoneTable>
       )}
     </div>
   );
@@ -1114,7 +1116,7 @@ export default function ConsultasRanking() {
   };
 
   return (
-    <div className={styles.page}>
+    <div className={`${styles.page} ${phone.screen}`}>
       {/* Page header */}
       <header className={styles.header}>
         <div className={styles.headerLeft}>

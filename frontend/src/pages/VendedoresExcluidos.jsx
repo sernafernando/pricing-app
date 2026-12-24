@@ -10,6 +10,7 @@ import { Link } from 'react-router-dom';
 import { useAuthStore } from '../store/authStore';
 import TabAdminVentasFuera from '../components/TabAdminVentasFuera';
 import styles from './CargasPdf.module.css';
+import phone from '../styles/phone.module.css';
 
 const ROLES_ADMIN = ['ADMIN', 'SUPERADMIN'];
 
@@ -18,7 +19,7 @@ export default function VendedoresExcluidos() {
   const esAdmin = ROLES_ADMIN.includes(user?.rol);
 
   return (
-    <div className={styles.container}>
+    <div className={`${styles.container} ${phone.screen}`}>
       <nav className={styles.migas} aria-label="Ruta">
         <Link to="/metricas-ml?canal=fuera">Ventas por fuera</Link>
         <span aria-hidden="true"> › </span>

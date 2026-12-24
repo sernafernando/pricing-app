@@ -44,13 +44,13 @@
     min-width: 40px;
   }
 
-  /* A switch drawn by its own size: that minimum would turn it into a circle. What grows is what the finger hits. */
-  .screen.screen button[role='switch']:empty {
+  /* A switch drawn by its own size (it has no text, only its `aria-label`): that minimum would turn it into a circle. What grows is what the finger hits. */
+  .screen.screen button[role='switch'][aria-label] {
     min-width: 0;
     min-height: 0;
   }
 
-  .screen.screen button[role='switch']:empty::before {
+  .screen.screen button[role='switch'][aria-label]::before {
     position: absolute;
     inset: -10px;
     content: '';

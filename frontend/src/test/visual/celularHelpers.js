@@ -59,8 +59,8 @@ export const nadaCortado = (caja) => {
     const r = e.getBoundingClientRect();
     return r.width > 0 && r.right > borde + 1 && !seDesliza(e);
   });
-  // A button shrunk under its own text.
-  const apretados = [...caja.querySelectorAll('button')].filter((e) => e.clientWidth > 0 && e.scrollWidth > e.clientWidth + 1);
+  // A button shrunk under its own text. A switch has none: what sticks out of it is the area the finger hits.
+  const apretados = [...caja.querySelectorAll("button:not([role='switch'][aria-label])")].filter((e) => e.clientWidth > 0 && e.scrollWidth > e.clientWidth + 1);
   expect(apretados.map((e) => e.textContent)).toEqual([]);
   expect(fuera.map((e) => `${e.tagName} ${e.textContent.slice(0, 30)}`)).toEqual([]);
 };

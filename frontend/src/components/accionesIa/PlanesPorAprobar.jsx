@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { accionesIaAPI } from '../../services/api';
+import PhoneTable from '../kit/PhoneTable';
 import { etiquetaHerramienta, formatearFecha, formatearFechaCompleta } from './formato';
 import styles from './PlanesPorAprobar.module.css';
 
@@ -128,7 +129,7 @@ export default function PlanesPorAprobar() {
               {aprobando === plan.plan_id ? 'Aprobando...' : 'Aprobar'}
             </button>
           </header>
-          <div className="table-container-tesla">
+          <PhoneTable className="table-container-tesla">
             <table className="table-tesla striped">
               <thead className="table-tesla-head">
                 <tr>
@@ -169,7 +170,7 @@ export default function PlanesPorAprobar() {
                 })}
               </tbody>
             </table>
-          </div>
+          </PhoneTable>
         </article>
       ))}
     </section>

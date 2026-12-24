@@ -27,6 +27,10 @@ Quien tiene el permiso para aprobar la primera Clásica (mcp.aprobar_primera_cla
 2. Por producto se ve el **costo**, la **Clásica propuesta**, el **markup** y el **Sugerido que resulta**. Los que dicen **No se carga** quedan afuera con el motivo (por ejemplo, ya tienen Clásica: esta vía nunca la pisa). Si el pedido era un Sugerido, con la aprobación se habilitan los dos precios. Debajo del estado aparecen los avisos del plan, por ejemplo si el precio queda por debajo del costo, y las cuotas que se cargan con la Clásica.
 3. Tocá **Aprobar**. Aprobar no cambia precios: avisale a quien lo pidió, que lo aplica desde su IA con el mismo plan.
 
+## En el celular
+
+- La tabla se desliza con el usuario fijo. Tocá una fila para verla completa, con sus botones.
+
 ## Filtros y columnas
 
 Filtros:

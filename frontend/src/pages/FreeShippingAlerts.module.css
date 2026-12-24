@@ -485,3 +485,10 @@
     min-width: 800px;
   }
 }
+
+/* Phone (tablas-celular): as wide as its columns. */
+@media (max-width: 768px) {
+  .table {
+    min-width: 0;
+  }
+}

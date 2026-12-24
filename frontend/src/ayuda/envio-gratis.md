@@ -14,6 +14,10 @@ Arriba dice **Alertas de Envío Gratis**. Se listan las publicaciones con error 
 
 El botón **Actualizar** recarga la lista. Para cada publicación hay un botón **Sacar envío** (título "Sacar envío gratis manualmente") que desactiva el envío gratis y muestra el progreso (cargando/éxito/fallo).
 
+## En el celular
+
+- La tabla se desliza con el título de la publicación fijo. Tocá una fila para verla completa, con sus botones.
+
 ## Filtros y columnas
 
 Sin filtros. Columnas: MLA, Título, Precio Publicado, Precio Rebate, Logística, Auto-Fix y Acciones.

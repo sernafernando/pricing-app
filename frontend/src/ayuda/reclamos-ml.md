@@ -20,6 +20,10 @@ En **Devoluciones al Local** ves las devoluciones que van al local, con tarjetas
 
 En el detalle se muestra el caso RMA asociado (si existe) y el reclamo completo, con botón para ir al caso o crearlo.
 
+## En el celular
+
+- Las dos tablas se deslizan con el número del reclamo fijo. Tocar una fila sigue abriendo el detalle del reclamo.
+
 ## Filtros y columnas
 
 Ver arriba. Columnas de Reclamos: Claim, Fecha, Tipo, Etapa, Motivo, Responsable, Vence, Msgs, RMA. Columnas de Devoluciones: Claim, Fecha, Motivo, Estado envío, Tracking, Tipo envío, Etapa, RMA.

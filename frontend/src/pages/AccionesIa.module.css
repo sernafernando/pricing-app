@@ -162,3 +162,16 @@ thead .fija {
   color: var(--error-text);
   font-size: var(--font-sm);
 }
+
+/* Phone (tablas-celular): the user stays in sight; the result, pinned too, would leave no room for the rest. */
+@media (max-width: 768px) {
+  .tabla .fija {
+    position: static;
+    box-shadow: none;
+  }
+
+  .tabla td.fija {
+    max-width: 50vw;
+    white-space: normal;
+  }
+}
