@@ -7,7 +7,11 @@ Muestra cuánto stock hay, cuánto vale y cómo rota, por marca, categoría o pr
 
 Es la pantalla de **Métricas** en vista de auditoría: la barra de arriba, el **Período**, los filtros, los paneles, **Indicadores** y **Columnas** funcionan igual que en Métricas. Cambia solo la tabla (con su **Ver por** en lugar de **Agrupar por**), y a los indicadores de Métricas se suman los del stock.
 
-En el **celular**, corré la tabla de costado: la primera columna (marca, categoría o producto) queda a la vista, más angosta que en la computadora.
+## En el celular
+
+- **Canal** queda a la vista. Los demás filtros están en el botón **Filtros**, que dice cuántos hay puestos. Se aplican al tocarlos, igual que en la computadora; **Limpiar** los saca, junto con la búsqueda y el período.
+- Dentro de **Filtros**, tocá **Producto**, **Publicación** o **Cálculo** para abrir esas opciones. **Comparar con**, **Costos TP** y **Publicidad** están en **Cálculo** y no se cuentan en el botón, porque no achican la lista.
+- Corré la tabla de costado: la primera columna (marca, categoría o producto) queda a la vista, más angosta que en la computadora.
 
 ## Qué hay en la pantalla
 

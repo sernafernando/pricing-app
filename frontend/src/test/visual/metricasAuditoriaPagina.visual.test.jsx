@@ -244,9 +244,6 @@ describe('Auditoría de stock, the whole page', () => {
       const screen = await renderPage(theme, PHONE, 2600);
       expectStripFits(PHONE);
       expectRankingUnderResumen(screen, PHONE);
-      // The controls of the KPIs scroll inside their own row.
-      const band = screen.getByRole('group', { name: 'Comparar con' }).element().closest('div[class*="auditControls"]');
-      for (const control of band.children) expect(control.getBoundingClientRect().right).toBeLessThanOrEqual(PHONE);
       await shoot(`auditoria-celular-${theme}`);
       screen.unmount();
 
@@ -255,5 +252,68 @@ describe('Auditoría de stock, the whole page', () => {
       await shoot(`metricas-celular-${theme}`);
       metricas.unmount();
     });
+
+    for (const [width, height] of [[360, 640], [PHONE, 844]]) {
+      it(`${width} ${theme}: the filters wait in a sheet, the button says how many are set`, async () => {
+        const screen = await renderPage(theme, width, height);
+        const boton = () => screen.getByRole('button', { name: /^Filtros/ });
+        const asked = () => api.get.mock.calls.filter(([url]) => url === '/ml-publications/view/stock-audit').at(-1)[1].params;
+        // On the page: the channel and the button. The filters, in the sheet.
+        await expect.element(boton()).toBeVisible();
+        expect(boton().element().textContent).toBe('Filtros');
+        await expect.element(screen.getByRole('group', { name: 'Canal' })).toBeVisible();
+        expect(screen.getByRole('group', { name: 'Alertas' }).query()).toBeNull();
+        expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(width);
+        await shoot(`auditoria-filtros-pagina-${width}-${theme}`);
+
+        await boton().click();
+        const hoja = screen.getByRole('dialog', { name: 'Filtros' });
+        await expect.element(hoja).toBeVisible();
+        for (const fold of ['Producto', 'Publicación', 'Cálculo']) await hoja.getByRole('button', { name: new RegExp(`^${fold}`) }).click();
+        // Every filter of the computer is here, inside the screen.
+        for (const legend of ['Tienda', 'Promo aplicada', 'Stock y ventas', 'Ageing', 'Alertas']) await expect.element(hoja.getByRole('group', { name: legend }).first()).toBeInTheDocument();
+        for (const name of ['Marca', 'Categoría', 'PM']) await expect.element(hoja.getByRole('button', { name: new RegExp(name) }).first()).toBeInTheDocument();
+        await expect.element(hoja.getByRole('group', { name: 'Comparar con' })).toBeInTheDocument();
+        for (const control of hoja.element().querySelectorAll('button, input, select')) expect(control.getBoundingClientRect().right, control.textContent).toBeLessThanOrEqual(width);
+        await shoot(`auditoria-filtros-hoja-${width}-${theme}`);
+        const cuerpo = hoja.element().querySelector('[class*="_body_"]');
+        cuerpo.scrollTop = cuerpo.scrollHeight;
+        await shoot(`auditoria-filtros-hoja-final-${width}-${theme}`);
+
+        // They apply as they are tapped, and the button counts them.
+        await hoja.getByRole('button', { name: /^Sin stock/ }).click();
+        await hoja.getByRole('button', { name: /^Con promo/ }).click();
+        await hoja.getByRole('switch', { name: /^Solo con ventas/ }).click();
+        await hoja.getByRole('button', { name: /^Ver \d+ / }).click();
+        await expect.element(hoja).not.toBeInTheDocument();
+        expect(boton().element().textContent).toBe('Filtros3');
+        await expect.poll(() => JSON.stringify(asked())).toContain('sin_stock');
+
+        await boton().click();
+        await screen.getByRole('button', { name: 'Limpiar', exact: true }).click();
+        await screen.getByRole('button', { name: /^Ver \d+ / }).click();
+        expect(boton().element().textContent).toBe('Filtros');
+        await expect.poll(() => JSON.stringify(asked())).not.toContain('sin_stock');
+        screen.unmount();
+      });
+
+      it(`${width} ${theme}: outside ML the sheet also has those sales' filters`, async () => {
+        const screen = await renderPage(theme, width, height);
+        // "Con IVA" is Por fuera's only, as on a computer.
+        for (const [canal, nombre, costo, conIva] of [['Todo', 'todo', 'Costo por fuera:', 0], ['Por fuera', 'fuera', 'Costo:', 1]]) {
+          await screen.getByRole('group', { name: 'Canal' }).getByRole('button', { name: canal }).click();
+          await screen.getByRole('button', { name: /^Filtros/ }).click();
+          const hoja = screen.getByRole('dialog', { name: 'Filtros' });
+          const seccion = hoja.getByRole('group', { name: 'Ventas por fuera' });
+          for (const text of ['Empresa:', 'Vendedor:', costo]) await expect.element(seccion.getByText(text, { exact: true })).toBeInTheDocument();
+          expect(seccion.getByRole('switch', { name: 'Con IVA' }).elements()).toHaveLength(conIva);
+          seccion.element().scrollIntoView();
+          for (const control of seccion.element().querySelectorAll('button, input')) expect(control.getBoundingClientRect().right, control.textContent).toBeLessThanOrEqual(width);
+          await shoot(`auditoria-filtros-${nombre}-${width}-${theme}`);
+          await hoja.getByRole('button', { name: 'Cerrar' }).click();
+        }
+        screen.unmount();
+      });
+    }
   }
 });

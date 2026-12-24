@@ -11,4 +11,4 @@
 - **Partes que no se venden sueltas.** Si tienen stock, ahora tienen su fila, con la marca **Parte de PC**, y su stock suma.
 - Las PCs que se compran hechas siguen con su stock, como cualquier producto.
 
-El **Valor stock** baja por lo que se contaba dos veces.
+El **Valor stock** cambia por dos motivos: baja por lo que se contaba dos veces y sube por las partes de PC que faltaban, unos USD 18.289. Por eso puede bajar menos de lo esperado.
