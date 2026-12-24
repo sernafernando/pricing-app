@@ -125,10 +125,16 @@ export default function SaleInvoices({ saleId, version, editable, unsaved, onCha
       return wrong;
     });
 
-  const credit = async (reason) => {
-    const wrong = await invoices.credit(dialog.credit, reason);
-    if (!wrong) setDialog(null);
-    return wrong;
+  const credit = (reason) =>
+    run(async () => {
+      const wrong = await invoices.credit(dialog.credit, reason);
+      if (!wrong) setDialog(null);
+      return wrong;
+    });
+
+  const open = (which) => {
+    setProblem(null);
+    setDialog(which);
   };
 
   const seePdf = (document) =>
@@ -148,6 +154,7 @@ export default function SaleInvoices({ saleId, version, editable, unsaved, onCha
   // What a window asks may have been done by somebody else while it was open: then it closes.
   const issuing = dialog?.issue === version && mayPress;
   const crediting = data?.documentos.find(({ id, puede_acreditar: may }) => may && id === dialog?.credit);
+  if (dialog && !issuing && !crediting && !busy) setDialog(null); // or it would come back by itself
   const issueLabel = `${refused ? 'Facturar de nuevo' : 'Facturar'}${data && isTest(data.ambiente) ? ' (prueba)' : ''}`;
 
   return (
@@ -171,7 +178,7 @@ export default function SaleInvoices({ saleId, version, editable, unsaved, onCha
               {document.estado === ISSUED && (
                 <div className={styles.buttons}>
                   {document.puede_acreditar && mayIssue && (
-                    <button type="button" className="btn-tesla ghost sm" disabled={busy} onClick={() => setDialog({ credit: document.id })}>
+                    <button type="button" className="btn-tesla ghost sm" disabled={busy} onClick={() => open({ credit: document.id })}>
                       Nota de crédito
                     </button>
                   )}
@@ -222,7 +229,7 @@ export default function SaleInvoices({ saleId, version, editable, unsaved, onCha
         </>
       )}
 
-      {problem && (
+      {problem && !crediting && (
         <p role="alert" className={styles.error}>
           {problem}
         </p>
@@ -240,7 +247,7 @@ export default function SaleInvoices({ saleId, version, editable, unsaved, onCha
               type="button"
               className="btn-tesla outline-subtle-primary"
               disabled={busy || !mayPress}
-              onClick={() => setDialog({ issue: version })}
+              onClick={() => open({ issue: version })}
             >
               {issueLabel}
             </button>
@@ -250,9 +257,16 @@ export default function SaleInvoices({ saleId, version, editable, unsaved, onCha
         </div>
       )}
 
-      {issuing && <IssueDialog data={data} onConfirm={issue} onClose={() => setDialog(null)} />}
+      {issuing && <IssueDialog data={data} sending={busy} onConfirm={issue} onClose={() => setDialog(null)} />}
       {crediting && (
-        <CreditDialog invoice={crediting} environment={data.ambiente} onConfirm={credit} onClose={() => setDialog(null)} />
+        <CreditDialog
+          invoice={crediting}
+          environment={data.ambiente}
+          sending={busy}
+          error={problem}
+          onConfirm={credit}
+          onClose={() => open(null)}
+        />
       )}
     </section>
   );

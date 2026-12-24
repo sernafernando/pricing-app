@@ -287,6 +287,25 @@ describe('an issued one', () => {
     await act(async () => live({ data: { document_kind: 'sales_order', document_id: 41 } }));
     expect(await screen.findByText('Nota de crédito A 00001-00000002')).toBeVisible();
     expect(screen.queryByRole('textbox', { name: 'Motivo' })).toBeNull();
+
+    // Theirs was refused: it can be credited again, and the window waits for a click.
+    answers(INVOICES.issued);
+    await act(async () => live({ data: { document_kind: 'sales_order', document_id: 41 } }));
+    expect(await screen.findByRole('button', { name: 'Nota de crédito' })).toBeVisible();
+    expect(screen.queryByRole('textbox', { name: 'Motivo' })).toBeNull();
+  });
+
+  it('when somebody else credited it first, the reason of the refusal is not lost with the window', async () => {
+    const user = userEvent.setup();
+    answers(INVOICES.issued);
+    show({ editable: false });
+    await user.click(await screen.findByRole('button', { name: 'Nota de crédito' }));
+    await user.type(screen.getByRole('textbox', { name: 'Motivo' }), 'Devolución');
+    answers(INVOICES.credited);
+    api.post.mockRejectedValue(failure(409, 'Esa factura ya tiene su nota de crédito.'));
+    await user.click(button('Hacer la nota de crédito (prueba)'));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Esa factura ya tiene su nota de crédito.');
+    expect(screen.queryByRole('textbox', { name: 'Motivo' })).toBeNull();
   });
 
   it('without its PDF yet, it says so and looks for it later', async () => {

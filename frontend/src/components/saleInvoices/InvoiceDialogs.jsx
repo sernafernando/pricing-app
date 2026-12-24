@@ -7,8 +7,7 @@ import styles from './SaleInvoices.module.css';
 const MAX_REASON = 200;
 
 /** Once: who it is for, how much, and that it is a test. */
-export function IssueDialog({ data, onConfirm, onClose }) {
-  const [sending, setSending] = useState(false);
+export function IssueDialog({ data, sending, onConfirm, onClose }) {
   const { receptor, total, ambiente } = data;
   const close = () => !sending && onClose();
   return (
@@ -20,10 +19,7 @@ export function IssueDialog({ data, onConfirm, onClose }) {
       footer={
         <ModalFooterButtons
           onCancel={close}
-          onConfirm={() => {
-            setSending(true);
-            onConfirm();
-          }}
+          onConfirm={onConfirm}
           confirmText={isTest(ambiente) ? 'Facturar (prueba)' : 'Facturar'}
           confirmLoading={sending}
         />
@@ -41,20 +37,9 @@ export function IssueDialog({ data, onConfirm, onClose }) {
 }
 
 /** The whole invoice, with its reason. It stays open, with what was typed, when it could not be asked. */
-export function CreditDialog({ invoice, environment, onConfirm, onClose }) {
+export function CreditDialog({ invoice, environment, sending, error, onConfirm, onClose }) {
   const [reason, setReason] = useState('');
-  const [sending, setSending] = useState(false);
-  const [error, setError] = useState(null);
   const close = () => !sending && onClose();
-
-  const confirm = async () => {
-    setSending(true);
-    setError(null);
-    const problem = await onConfirm(reason.trim());
-    if (!problem) return;
-    setSending(false);
-    setError(problem);
-  };
 
   return (
     <ModalTesla
@@ -65,7 +50,7 @@ export function CreditDialog({ invoice, environment, onConfirm, onClose }) {
       footer={
         <ModalFooterButtons
           onCancel={close}
-          onConfirm={confirm}
+          onConfirm={() => onConfirm(reason.trim())}
           confirmText={isTest(environment) ? 'Hacer la nota de crédito (prueba)' : 'Hacer la nota de crédito'}
           confirmLoading={sending}
           confirmDisabled={!reason.trim()}

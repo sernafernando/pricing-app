@@ -453,6 +453,25 @@ describe('Venta por fuera', () => {
     expect(screen.getByRole('heading', { name: 'Venta N° 41' })).toBeVisible();
   });
 
+  it('a reading of before a save does not replace what was saved', async () => {
+    const user = userEvent.setup();
+    render(<VentaFueraPedidos />);
+    await abrirBorrador(user);
+    await waitFor(() => expect(leidas(`${URL}/41/documentos`)).toBe(1));
+    let tarde;
+    const responde = responder({ '/41/documentos': INVOICES.refused });
+    api.get.mockImplementation((url) => (url === `${URL}/41` ? new Promise((resolve) => (tarde = resolve)) : responde(url)));
+    await llega(41);
+    await waitFor(() => expect(tarde).toBeDefined());
+    const cantidad = campo('Cantidad', CABLE.descripcion);
+    await user.clear(cantidad);
+    await user.type(cantidad, '8');
+    await user.click(guardar());
+    await screen.findByText('Se guardó el borrador N° 41.');
+    await act(async () => tarde({ data: { ...PEDIDO, actualizado_el: 'vieja' } }));
+    expect(campo('Cantidad', CABLE.descripcion)).toHaveValue('8');
+  });
+
   it('a product that is no longer in Pricing is marked and has to be removed', async () => {
     const user = userEvent.setup();
     api.get.mockImplementation(responder({ '/productos/elegidos': [CABLE] }));
