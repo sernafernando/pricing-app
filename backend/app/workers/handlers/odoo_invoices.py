@@ -30,13 +30,18 @@ class OdooInvoicesHandler:
 
     def __init__(self, *, sesion: Optional[envio.Sesion] = None) -> None:
         self._sesion = sesion or (lambda: database.get_background_db())
+        self._retenidos = 0
 
     def run(self, ctx: WorkerContext) -> JobResult:
         cuenta = envio.enviar_pendientes(
             self._sesion, lambda: not ctx.stop_requested() and datetime.now(UTC) < ctx.deadline
         )
-        if cuenta:
+        retenidos = cuenta.get("held", 0)
+        if retenidos and retenidos != self._retenidos:  # not every 5 seconds
+            logger.warning("%s: %s documents wait: Odoo is not set up, or not in homologation", HANDLER_NAME, retenidos)
+        elif cuenta and not retenidos:
             logger.info("%s: %s", HANDLER_NAME, cuenta)
+        self._retenidos = retenidos
         return JobResult(success="error" not in cuenta, detail=cuenta)
 
 

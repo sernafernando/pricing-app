@@ -15,7 +15,8 @@ Only customer numbers, reasons and totals are printed, never names or documents.
 `odoo.clientes_carga` worker. When too many customers already in Odoo changed at once it sends nothing, unless
 `--aceptar-cambios`. It needs the addon `pricing_bridge_links` 18.0.1.5.0, with the system operator in its group
 "Pricing: load customers". To turn the worker off: in `configuracion`, give the key `odoo.clientes_carga` any value other
-than `activa`. Exit code: 0 done, 1 something failed or could not start.
+than `activa`. While a run is being undone, no sales should be loaded: a customer with a sale cannot be taken out, and
+the batch it is in stops half way. Exit code: 0 done, 1 something failed or could not start.
 """
 
 from __future__ import annotations

@@ -38,7 +38,6 @@ Open on purpose, waiting for the owner:
 """
 
 import uuid
-
 from datetime import UTC, datetime
 
 from sqlalchemy import (

@@ -278,11 +278,43 @@ def test_a_document_is_taken_by_one_worker(client, db, venta) -> None:
     assert ventas_pedidos.apartar(db, documento_id, ahora + timedelta(minutes=5))
 
 
+def _muere(*args: object, **kwargs: object) -> None:
+    raise SystemExit
+
+
+def test_an_answer_that_cannot_be_saved_is_counted_and_somebody_is_told(
+    client, db, odoo, venta, worker, monkeypatch
+) -> None:
+    """ARCA issued it, and Pricing fails every time it writes it down."""
+    _facturar(client, venta)
+    with monkeypatch.context() as roto:
+        roto.setattr(envio.ventas_pedidos, "registrar_emision", lambda *a, **k: 1 / 0)
+        for intento in range(1, 6):
+            assert worker(16) == {"error": 1}
+            documento = _ultimo(client, venta)
+            assert (documento["estado"], documento["sin_respuesta"]) == ("enviando", True)
+            assert documento["necesita_persona"] is (intento == 5)
+    assert documento["error"] == "Pricing no pudo guardar la respuesta (ZeroDivisionError)"
+    assert db.query(Notificacion).count() == 1
+    assert worker(16) == {"issued": 1}
+    assert (_ultimo(client, venta)["numero"], odoo.emitidas) == ("00001-00000001", 1)
+
+
+def test_a_notice_that_fails_does_not_lose_the_count(client, odoo, venta, worker, monkeypatch) -> None:
+    _facturar(client, venta)
+    monkeypatch.setattr(envio, "crear_notificaciones_para_permisos", lambda *a, **k: 1 / 0)
+    odoo.antes[EMITIR] = OdooPermiso(EMITIR, "no podés")
+    assert worker() == {"unanswered": 1}
+    assert _ultimo(client, venta)["sin_respuesta"] is True
+    assert worker(1) == {"issued": 1}
+
+
 def test_a_worker_that_dies_after_sending_finds_the_same_invoice(client, odoo, venta, worker, monkeypatch) -> None:
     _facturar(client, venta)
     with monkeypatch.context() as muere:
-        muere.setattr(envio.ventas_pedidos, "registrar_emision", lambda *a, **k: 1 / 0)
-        assert worker() == {"error": 1}
+        muere.setattr(envio.ventas_pedidos, "registrar_emision", _muere)
+        with pytest.raises(SystemExit):
+            worker()
     assert (_ultimo(client, venta)["estado"], worker()) == ("enviando", {})
     assert worker(5) == {"issued": 1}
     assert (_ultimo(client, venta)["numero"], odoo.emitidas) == ("00001-00000001", 1)
@@ -478,7 +510,7 @@ def test_one_that_was_issued_is_found_even_if_its_customer_broke_since(client, d
 def test_only_in_homologation(client, db, odoo, venta, worker, monkeypatch, ambiente) -> None:
     _facturar(client, venta)
     monkeypatch.setattr(settings, "ODOO_ARCA_AMBIENTE", ambiente)
-    assert (worker(), odoo.llamadas) == ({}, [])
+    assert (worker(), odoo.llamadas) == ({"held": 1}, [])  # said by the job, not hidden
     db.query(VentaDocumento).delete()
     db.commit()
     vista = _ver(client, venta)
@@ -490,7 +522,7 @@ def test_only_in_homologation(client, db, odoo, venta, worker, monkeypatch, ambi
 def test_without_odoo_nothing_is_offered_nor_tried(client, odoo, venta, worker, monkeypatch) -> None:
     _facturar(client, venta)
     monkeypatch.setattr(clientes, "configurado", lambda: False)
-    assert (worker(), odoo.llamadas) == ({}, [])
+    assert (worker(), odoo.llamadas) == ({"held": 1}, [])
 
 
 # --- The PDF -----------------------------------------------------------------------------------------------------

@@ -29,19 +29,18 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any, Optional
 
-from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
 from app.core.config import settings
 from app.models.notificacion import EstadoNotificacion, Notificacion, SeveridadNotificacion
 from app.models.usuario import Usuario
-from app.models.venta_pedido import EMITIDO, ENVIANDO, FACTURA, HOMOLOGACION, PRODUCCION, VentaDocumento, VentaPedido
+from app.models.venta_pedido import EMITIDO, ENVIANDO, FACTURA, PRODUCCION, VentaDocumento, VentaPedido
 from app.services import document_history, ventas_fuera_motivos, ventas_pedidos
 from app.services import ventas_fuera_precios as precios
 from app.services.document_history import SALES_ORDER
 from app.services.notificacion_service import crear_notificaciones_para_permisos
 from app.services.notificacion_suscripciones import esta_silenciada
-from app.services.odoo import clientes, facturas
+from app.services.odoo import facturas
 from app.services.odoo.credenciales import PERMISO_GESTIONAR
 from app.services.odoo.facturas import (
     AmbienteInesperado,
@@ -89,11 +88,12 @@ def espera(intentos: int) -> timedelta:
 
 
 def enviar_pendientes(sesion: Sesion, seguir: Callable[[], bool]) -> dict[str, int]:
-    """Send every document that is due, while `seguir` says so. How many ended in each way."""
-    if settings.ODOO_ARCA_AMBIENTE != HOMOLOGACION or not clientes.configurado():
-        return {}
+    """Send every document that is due, while `seguir` says so. How many ended in each way; `held`: the ones that wait
+    for Odoo to be configured, or for ARCA's homologation."""
     with sesion() as db:
         ids = ventas_pedidos.documentos_pendientes(db, datetime.now(UTC))
+    if ids and ventas_fuera_motivos.sin_habilitar():
+        return {"held": len(ids)}
     cuenta: dict[str, int] = {}
     for documento_id in ids:
         if not seguir():
@@ -115,9 +115,26 @@ def _procesar(sesion: Sesion, documento_id: int) -> Optional[str]:
         return _traer_pdf(sesion, trabajo) if trabajo.emitido else _enviar(sesion, trabajo)
     except CambioInvalido:
         return None  # settled meanwhile, by another worker or by a person
-    except Exception as error:  # noqa: BLE001 - one document never stops the others; it is due again in 5 minutes
+    except Exception as error:  # noqa: BLE001 - one document never stops the others
         logger.error("document %s: %s", documento_id, type(error).__name__)
+        _contar_fallo(sesion, documento_id, error)
         return "error"
+
+
+def _contar_fallo(sesion: Sesion, documento_id: int, error: Exception) -> None:
+    """Pricing itself failed, maybe after ARCA issued it: it counts as an attempt without an answer, and is told as one.
+    If not even this can be saved, it is due again in 5 minutes."""
+    # The class only: a database error's text carries the row.
+    fallo = RuntimeError(f"Pricing no pudo guardar la respuesta ({type(error).__name__})")
+    try:
+        with sesion() as db:
+            emitido = db.get_one(VentaDocumento, documento_id).estado == EMITIDO
+        if emitido:
+            _sin_pdf(sesion, documento_id, fallo)
+        else:
+            _sin_respuesta(sesion, documento_id, fallo)
+    except Exception as otro:  # noqa: BLE001 - the database is not taking anything
+        logger.error("document %s: the failure was not counted: %s", documento_id, type(otro).__name__)
 
 
 def _leer(db: Session, documento_id: int) -> Optional[_Trabajo]:
@@ -178,7 +195,7 @@ def _enviar(sesion: Sesion, trabajo: _Trabajo) -> str:
         return "refused"
     except Exception as error:  # noqa: BLE001 - whatever it is, it may have been issued: it is asked again
         logger.warning("document %s has no answer: %s", trabajo.documento_id, type(error).__name__)
-        return _sin_respuesta(sesion, trabajo, error)
+        return _sin_respuesta(sesion, trabajo.documento_id, error)
     with sesion() as db:
         pedido_id = ventas_pedidos.registrar_emision(
             db, trabajo.documento_id, qr=comprobante.qr, **_datos(comprobante)
@@ -204,17 +221,21 @@ def _datos(c: Comprobante) -> dict[str, Any]:
     }
 
 
-def _sin_respuesta(sesion: Sesion, trabajo: _Trabajo, error: Exception) -> str:
+def _sin_respuesta(sesion: Sesion, documento_id: int, error: Exception) -> str:
     con_reintento = not isinstance(error, _SIN_REINTENTO)
     with sesion() as db:
-        documento = db.get_one(VentaDocumento, trabajo.documento_id)
+        documento = db.get_one(VentaDocumento, documento_id)
         intentos, anterior = documento.intentos + 1, documento.ultimo_error
         cuando = datetime.now(UTC) + espera(intentos) if con_reintento else None
         ventas_pedidos.reintentar_documento(db, documento.id, str(error), cuando)
         # One that a person has to solve is told at once, and once for each different problem.
         de_una_persona = isinstance(error, _SIN_REINTENTO + _DEL_USUARIO_DE_ODOO)
         if documento.ultimo_error != anterior if de_una_persona else intentos == INTENTOS_AVISO:
-            _avisar(db, documento, con_reintento)
+            try:
+                with db.begin_nested():
+                    _avisar(db, documento, con_reintento)
+            except Exception as fallo:  # noqa: BLE001 - the attempt is counted all the same: the page says it
+                logger.error("document %s: nobody was told: %s", documento_id, type(fallo).__name__)
         pedido_id = documento.pedido_id
     document_history.publish(SALES_ORDER, pedido_id)
     return "unanswered"
@@ -247,12 +268,14 @@ def _traer_pdf(sesion: Sesion, trabajo: _Trabajo) -> str:
             contenido = marcar(contenido, trabajo.nombre)  # never kept without it
     except Exception as error:  # noqa: BLE001 - the document is issued: only its PDF is missing
         logger.warning("the PDF of document %s did not come: %s", trabajo.documento_id, type(error).__name__)
-        with sesion() as db:
-            intentos = db.scalar(select(VentaDocumento.intentos).where(VentaDocumento.id == trabajo.documento_id)) + 1
-            ventas_pedidos.reintentar_pdf(
-                db, trabajo.documento_id, type(error).__name__, datetime.now(UTC) + espera(intentos)
-            )
-        return "without_pdf"
+        return _sin_pdf(sesion, trabajo.documento_id, error)
     with sesion() as db:
         ventas_pedidos.guardar_pdf(db, trabajo.documento_id, contenido)
     return "pdf"
+
+
+def _sin_pdf(sesion: Sesion, documento_id: int, error: Exception) -> str:
+    with sesion() as db:
+        intentos = db.get_one(VentaDocumento, documento_id).intentos + 1
+        ventas_pedidos.reintentar_pdf(db, documento_id, type(error).__name__, datetime.now(UTC) + espera(intentos))
+    return "without_pdf"
