@@ -155,3 +155,10 @@ class TestProduction:
             query = product_select(PublicationFilter(sin_mla=True), T.p.item_id)
             listed = {item for (item,) in session.execute(query)}
         assert 140 in listed and not {PRODUCTION, PRODUCTION_PART, PRODUCTION_UNLIMITED} & listed
+
+    @pytest.mark.parametrize("change", ["DELETE FROM tb_item", "UPDATE tb_item SET cat_id = NULL"])
+    def test_a_product_the_erp_gives_no_category_is_listed_without_the_mark(self, client, auditor, pg, change) -> None:
+        with pg.begin() as conn:
+            conn.execute(text(f"{change} WHERE item_id = :i"), {"i": MARKED})
+        row = rows(client, auditor)[MARKED]
+        assert row["production"] is False and row["erp"]["unidades"] == 3

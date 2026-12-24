@@ -1517,7 +1517,8 @@ def in_production() -> ColumnElement:
     it is (owner, 2026-12-24). The other categories `erp_sync` hides have no stock and are still left out."""
     item = aliased(TBItem, name="i_production")
     category = select(item.cat_id).where(item.item_id == T.p.item_id).order_by(item.comp_id).limit(1).scalar_subquery()
-    return and_(T.p.activo.isnot(False), category == CAT_PRODUCCION)
+    # IS TRUE: a product with no category in the ERP mirror is not of PRODUCCIÓN, never NULL
+    return and_(T.p.activo.isnot(False), (category == CAT_PRODUCCION).is_(true()))
 
 
 def product_banlisted() -> ColumnElement:
