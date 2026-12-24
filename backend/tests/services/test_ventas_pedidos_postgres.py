@@ -45,7 +45,11 @@ from tests.conftest import POSTGRES_TEST_URL, _postgres_reachable
 pytestmark = pytest.mark.postgres
 
 _VERSIONES = Path(__file__).parents[2] / "alembic" / "versions"
-_MIGRACIONES = ("20270189_ventas_pedidos", "20270190_ventas_fuera_enter_orders")
+_MIGRACIONES = (
+    "20270189_ventas_pedidos",
+    "20270190_ventas_fuera_enter_orders",
+    "20270194_ventas_fuera_invoices",
+)
 MODELOS = (VentaPedido, VentaPedidoLinea, VentaDocumento, VentaDocumentoLinea)
 RECEPTOR = Receptor("CUIT", "20000000001", "Responsable Inscripto")
 GBP = {"gbp_bra_id": 1, "gbp_soh_id": 5000}

@@ -4,6 +4,7 @@ tables' own rules. Invented data."""
 
 from __future__ import annotations
 
+import uuid
 from collections.abc import Iterator
 from datetime import UTC, date, datetime
 from decimal import Decimal
@@ -363,6 +364,38 @@ def test_a_draft_is_corrected_whole(client) -> None:
     assert [(ln["item_id"], ln["cantidad"]) for ln in r.json()["lineas"]] == [(MOUSE, 2)]
     assert (r.json()["total"], r.json()["vendedor"]["sm_id"]) == ("22.10", BETO)
     assert r.json()["creado_por"] == "Operador Demo"
+
+
+def test_a_new_sale_whose_answer_was_lost_is_not_saved_twice(client, db) -> None:
+    """A12: twice in the table, one sale could be invoiced twice."""
+    clave = str(uuid.uuid4())
+    primera = _guardar(client, request_key=clave)
+    assert _guardar(client, request_key=clave) == primera
+    # What was corrected before asking again is saved in that same sale, also when that answer is lost too.
+    for _ in range(2):
+        otra = _guardar(client, request_key=clave, lineas=[_linea("200")])
+        assert (otra["id"], [linea["item_id"] for linea in otra["lineas"]]) == (primera["id"], [CABLE])
+    assert db.query(VentaPedido).count() == 1
+    assert _guardar(client, request_key=str(uuid.uuid4()))["id"] != primera["id"]
+    # A page opened before the change sends no key.
+    assert _guardar(client)["id"] != _guardar(client)["id"]
+
+
+def test_the_key_of_a_new_sale_does_not_change_what_came_after(client, db, usuario) -> None:
+    clave = str(uuid.uuid4())
+    primera = _guardar(client, request_key=clave)
+    ruta = f"{URL}/{primera['id']}"
+    corregida = _con_total(client, _pedido(lineas=[_linea("300")])) | {"actualizado_el": primera["actualizado_el"]}
+    assert client.put(ruta, json=corregida).status_code == 200
+    r = client.post(URL, json=_pedido(request_key=clave))
+    assert r.status_code == 409 and f"N° {primera['id']}" in _mensaje(r)
+    assert client.get(ruta).json()["total"] == "363.00"
+    # The key is of who sent it.
+    db.get(VentaPedido, primera["id"]).creado_por_usuario_id = None
+    db.flush()
+    assert client.post(URL, json=_pedido(request_key=clave)).status_code == 409
+    assert client.put(ruta, json=corregida | {"request_key": clave}).status_code == 422
+    assert db.query(VentaPedido).count() == 1
 
 
 def test_what_somebody_else_saved_meanwhile_is_not_overwritten(client) -> None:

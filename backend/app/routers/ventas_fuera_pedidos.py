@@ -33,7 +33,7 @@ from app.schemas.ventas_fuera_pedidos import (
     Id,
     OpcionesOut,
     PedidoCambioIn,
-    PedidoIn,
+    PedidoNuevoIn,
     PedidoOut,
     PedidosOut,
     ProductoOut,
@@ -123,8 +123,8 @@ def leer(pedido_id: Id, db: Session = Depends(get_db), usuario: Usuario = Depend
 
 
 @router.post("", response_model=PedidoOut, status_code=status.HTTP_201_CREATED)
-def crear(datos: PedidoIn, db: Session = Depends(get_db), usuario: Usuario = Depends(_puede)) -> PedidoOut:
-    """Save a new draft."""
+def crear(datos: PedidoNuevoIn, db: Session = Depends(get_db), usuario: Usuario = Depends(_puede)) -> PedidoOut:
+    """Save a new draft. With the `request_key` of one that was saved, it is that one."""
     with _errores():
         return servicio.crear(db, usuario, datos)
 

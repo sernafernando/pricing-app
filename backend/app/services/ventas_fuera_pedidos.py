@@ -23,6 +23,7 @@ from itertools import zip_longest
 from typing import Any, Optional
 
 from sqlalchemy import Integer, Numeric, column, func, or_, select, text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 
 from app.api.endpoints.productos_listing import construir_orden_precios_derivados
@@ -31,7 +32,7 @@ from app.models.odoo_producto import OdooProducto
 from app.models.producto import ProductoERP, ProductoPricing
 from app.models.tb_customer import TBCustomer
 from app.models.usuario import Usuario
-from app.models.venta_pedido import BORRADOR, FUERA, VentaPedido, VentaPedidoLinea
+from app.models.venta_pedido import BORRADOR, FUERA, UNIQUE_REQUEST_KEY, VentaPedido, VentaPedidoLinea
 from app.schemas.ventas_fuera_pedidos import (
     CalculoIn,
     CalculoOut,
@@ -41,6 +42,7 @@ from app.schemas.ventas_fuera_pedidos import (
     LineaIn,
     LineaOut,
     PedidoIn,
+    PedidoNuevoIn,
     PedidoOut,
     PedidosOut,
     ProductoOut,
@@ -496,14 +498,36 @@ def _exigir_propio(db: Session, usuario: Usuario, pedido: VentaPedido) -> None:
         raise VendedorAjeno("Esa venta es de otro vendedor.")
 
 
-def crear(db: Session, usuario: Usuario, datos: PedidoIn) -> PedidoOut:
-    pedido = VentaPedido(canal=FUERA, creado_por_usuario_id=usuario.id)
+def crear(db: Session, usuario: Usuario, datos: PedidoNuevoIn) -> PedidoOut:
+    """Save a new draft. Its `request_key` again, after a lost answer, is the same sale."""
+    pedido = VentaPedido(canal=FUERA, creado_por_usuario_id=usuario.id, request_key=datos.request_key)
     _llenar(db, usuario, pedido, datos)
-    db.add(pedido)
-    db.flush()
+    pedido.creado_el = pedido.actualizado_el  # equal: nobody changed it since
+    contenido = _contenido(pedido)
+    try:
+        with db.begin_nested():
+            db.add(pedido)
+            db.flush()
+    except IntegrityError as error:
+        if getattr(getattr(error.orig, "diag", None), "constraint_name", None) != UNIQUE_REQUEST_KEY:
+            raise
+        return _ya_guardada(db, usuario, datos, contenido)
     document_history.record(db, SALES_ORDER, pedido.id, "Creó la venta", user_id=usuario.id)
     db.commit()
     return _salida(db, usuario, [pedido])[0]
+
+
+def _ya_guardada(db: Session, usuario: Usuario, datos: PedidoNuevoIn, contenido: _Contenido) -> PedidoOut:
+    """The sale that `datos.request_key` made, with what was changed on the screen before saving it again."""
+    pedido = db.scalars(select(VentaPedido).where(VentaPedido.request_key == datos.request_key)).one()
+    if pedido.creado_por_usuario_id != usuario.id:
+        raise CambioAjeno("Esa venta ya la guardó otra persona.")
+    _exigir_propio(db, usuario, pedido)
+    if _contenido(pedido) == contenido:
+        return _salida(db, usuario, [pedido])[0]
+    if pedido.actualizado_el != pedido.creado_el:
+        raise CambioAjeno(f"Esta venta ya se guardó como la N° {pedido.id} y después se cambió. Abrila de la lista.")
+    return corregir(db, usuario, pedido.id, datos, pedido.actualizado_el)
 
 
 def corregir(db: Session, usuario: Usuario, pedido_id: int, datos: PedidoIn, leido_el: datetime) -> PedidoOut:
@@ -542,18 +566,17 @@ def _llenar(db: Session, usuario: Usuario, pedido: VentaPedido, datos: PedidoIn)
 
 
 _Lineas = dict[int, list[tuple[str, Decimal, Decimal]]]
+_Contenido = tuple[int, int, _Lineas]
 
 
-def _contenido(pedido: VentaPedido) -> tuple[int, int, _Lineas]:
+def _contenido(pedido: VentaPedido) -> _Contenido:
     lineas: _Lineas = defaultdict(list)
     for linea in pedido.lineas:
         lineas[linea.item_id].append((linea.descripcion, Decimal(linea.cantidad), _centavos(linea.precio_neto)))
     return pedido.pricing_cust_id, pedido.sm_id, lineas
 
 
-def _cambios(
-    db: Session, antes: tuple[int, int, _Lineas], despues: tuple[int, int, _Lineas], moneda: str
-) -> list[Change]:
+def _cambios(db: Session, antes: _Contenido, despues: _Contenido, moneda: str) -> list[Change]:
     """What a correction changed, for its history. The lines of a product are told apart by their order."""
     cambios: list[Change] = []
     if antes[0] != despues[0]:

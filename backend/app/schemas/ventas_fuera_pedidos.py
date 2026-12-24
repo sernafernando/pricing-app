@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 from decimal import Decimal
 from typing import Annotated, Literal, Optional
+from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -117,6 +118,11 @@ class PedidoIn(BaseModel):
     lineas: list[LineaIn] = Field(min_length=1, max_length=200)
     # The total the operator saw: with another one, nothing is saved.
     total: Decimal
+
+
+class PedidoNuevoIn(PedidoIn):
+    # The page's own key: the same one again is the same sale, whose answer was lost.
+    request_key: Optional[UUID] = None
 
 
 class PedidoCambioIn(PedidoIn):

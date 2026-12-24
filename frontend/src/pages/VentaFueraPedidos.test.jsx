@@ -96,6 +96,7 @@ describe('Venta por fuera', () => {
             { item_id: 7002, cantidad: 1, fijo: false, modo: 'con_iva', valor: '110.50' },
           ],
           total: '10110.50',
+          request_key: expect.any(String),
         },
       ],
     ]);
@@ -105,6 +106,36 @@ describe('Venta por fuera', () => {
     await waitFor(() => expect(api.put).toHaveBeenCalledWith(`${URL}/42`, expect.anything()));
     expect(api.put.mock.calls[0][1].lineas[0]).toEqual({ item_id: 7001, cantidad: 10, fijo: false, linea_id: 901 });
     expect(guardados()).toHaveLength(1);
+  });
+
+  it('a new sale keeps its key until it is saved, so a lost answer does not save it twice', async () => {
+    const user = userEvent.setup();
+    render(<VentaFueraPedidos />);
+    const cargar = async () => {
+      await buscar(user, 'Cliente', 'comercio', /Comercio Demo SA/);
+      await user.selectOptions(await screen.findByRole('combobox', { name: 'Vendedor' }), 'Ana Demo');
+      await buscar(user, 'Producto', 'demo', /Cable de red/);
+      await user.type(campo('Precio con IVA', CABLE.descripcion), '1000');
+    };
+    await cargar();
+    const responde = responderPost({ ...PEDIDO, id: 42 });
+    let perdidas = 1;
+    api.post.mockImplementation((url, cuerpo) =>
+      url === URL && perdidas-- > 0 ? Promise.reject(new Error('Network Error')) : responde(url, cuerpo),
+    );
+    await user.click(guardar());
+    expect(await screen.findByRole('alert')).toBeVisible();
+    await user.click(guardar());
+    expect(await screen.findByRole('status')).toHaveTextContent('Se guardó el borrador N° 42.');
+
+    await user.click(screen.getByRole('button', { name: 'Nueva venta' }));
+    await cargar();
+    await user.click(guardar());
+    await waitFor(() => expect(guardados()).toHaveLength(3));
+    const claves = guardados().map(([, cuerpo]) => cuerpo.request_key);
+    expect(claves[0]).toMatch(/^[0-9a-f-]{36}$/);
+    expect(claves[1]).toBe(claves[0]);
+    expect(claves[2]).not.toBe(claves[0]);
   });
 
   it('the way of typing changes what is shown, not the price, and it is remembered', async () => {

@@ -13,6 +13,7 @@ import useCalculoVenta from '../hooks/useCalculoVenta';
 import useVentaDelAviso from '../hooks/useVentaDelAviso';
 import useVistaPrecio from '../hooks/useVistaPrecio';
 import api from '../services/api';
+import { newRequestKey } from '../utils/requestKey';
 import {
   ESTADOS,
   MARKUP,
@@ -194,6 +195,8 @@ export default function VentaFueraPedidos() {
   // The lines as they were before the last price or markup of the whole order, to go back.
   const [antes, setAntes] = useState(null);
   const vez = useRef(0);
+  // Of the new sale on screen, until it is saved: with a lost answer, saving again does not save it twice.
+  const claveNueva = useRef(null);
 
   const verMarkup = vendedores.ver_markup;
   const [vista, elegirVista] = useVistaPrecio(verMarkup);
@@ -279,6 +282,7 @@ export default function VentaFueraPedidos() {
   };
 
   const mostrar = (formulario) => {
+    claveNueva.current = null;
     setVenta(formulario);
     setAntes(null);
     setSinGuardar(false);
@@ -363,8 +367,9 @@ export default function VentaFueraPedidos() {
       };
       const { data } = venta.id
         ? await api.put(`${BASE_URL}/${venta.id}`, { ...cuerpo, actualizado_el: venta.actualizadoEl })
-        : await api.post(BASE_URL, cuerpo);
+        : await api.post(BASE_URL, { ...cuerpo, request_key: (claveNueva.current ??= newRequestKey()) });
       // From now on each price is the saved one, with the cost it was saved with; the lines of before are gone.
+      claveNueva.current = null;
       setAntes(null);
       setVenta((v) => ({
         ...v,
