@@ -130,6 +130,18 @@ def _no_status_reader_enqueue(monkeypatch):
     monkeypatch.setattr(ml_publication_status_service, "_enqueue", lambda entries, session=None: len(entries))
 
 
+@pytest.fixture(scope="session", autouse=True)
+def _own_write_turns():
+    """The turn to write a table belongs to the whole machine, and CI runs the tests in four processes at once: any
+    test that runs the orders sync or the export would wait for another process's. Each process gets its own."""
+    from app.scripts import _single_run
+
+    real = _single_run._turn_address
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(_single_run, "_turn_address", lambda table: f"{real(table)}-{os.getpid()}")
+        yield
+
+
 @pytest.fixture(autouse=True)
 def _no_pxq_shipping_proxy(monkeypatch):
     """Pin the PxQ shipping auto-fetch to the proxy-absent contract for every

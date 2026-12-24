@@ -131,8 +131,12 @@ def test_the_sync_and_the_export_at_once_both_write_everything(engine, failures,
 
 def _wait_until_blocked(engine: Engine) -> None:
     limit = time.monotonic() + 20
-    sql = "SELECT count(*) FROM pg_locks l JOIN pg_stat_activity a USING (pid) WHERE NOT l.granted AND a.query LIKE 'UPDATE tb_sale_order_header%'"
-    with engine.connect() as conn:
+    sql = (  # only this process's database: the others run this same test on the same server
+        "SELECT count(*) FROM pg_locks l JOIN pg_stat_activity a USING (pid) WHERE NOT l.granted"
+        " AND a.datname = current_database() AND a.query LIKE 'UPDATE tb_sale_order_header%'"
+    )
+    # Autocommit: inside one transaction pg_stat_activity keeps showing its first answer.
+    with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
         while not conn.execute(text(sql)).scalar():
             assert time.monotonic() < limit, "the writer never got blocked"
             time.sleep(0.02)
