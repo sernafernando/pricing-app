@@ -1,5 +1,6 @@
 /** Invented data for the "Venta por fuera" page, as the API answers it. */
 import { answerChat } from './documentMessagesFixtures';
+import { INVOICES, LIST_INVOICE } from './saleInvoicesFixtures';
 
 export const COMERCIO = {
   cust_id: 501,
@@ -112,6 +113,7 @@ export const PEDIDO_CONFIRMADO = {
   estado: 'confirmado',
   editable: false,
   cliente: { ...COMERCIO, cust_id: 503, nombre: 'Distribuidora Ejemplo de Nombre Bastante Largo SRL' },
+  factura: LIST_INVOICE,
 };
 
 export const LISTA = { total: 2, pedidos: [PEDIDO, PEDIDO_CONFIRMADO] };
@@ -126,12 +128,14 @@ export function responder(cambios = {}) {
     '/clientes/502': COMERCIO_VIEJO,
     '/productos': [CABLE, MOUSE, TECLADO],
     '/productos/elegidos': [CABLE, MOUSE],
+    '/40': PEDIDO_CONFIRMADO,
+    '/40/documentos': INVOICES.issued,
     ...cambios,
   };
   const chat = answerChat();
   return (url) => {
     if (url.startsWith('/document-messages/')) return chat(url);
-    const data = respuestas[url.replace('/ventas-fuera-pedidos', '')];
+    const data = respuestas[url.replace('/ventas-fuera-pedidos', '')] ?? (url.endsWith('/documentos') ? INVOICES.ready : undefined);
     return data instanceof Error ? Promise.reject(data) : Promise.resolve({ data });
   };
 }

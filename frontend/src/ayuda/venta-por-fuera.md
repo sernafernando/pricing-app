@@ -2,13 +2,13 @@
 
 Área: CRM
 Ruta: CRM → Venta por fuera
-Permiso: Pedile a un administrador permiso para cargar ventas por fuera. Mientras está en pruebas lo tienen solo los administradores.
+Permiso: Pedile a un administrador permiso para cargar ventas por fuera. Facturar y hacer notas de crédito es otro permiso. Mientras está en pruebas los tienen solo los administradores.
 
 ## Para qué sirve
 
-Sirve para cargar una venta por fuera con su cliente, su vendedor, sus productos y sus precios.
+Sirve para cargar una venta por fuera con su cliente, su vendedor, sus productos y sus precios, y facturarla.
 
-**Está en pruebas:** guarda borradores, no factura ni descuenta stock. Las ventas de verdad se siguen cargando como hasta ahora.
+**Está en pruebas:** las facturas salen de la homologación de ARCA y dicen **PRUEBA**: no tienen validez fiscal. No se descuenta stock. Las ventas de verdad se siguen cargando como hasta ahora: no factures acá una venta real.
 
 ## Cómo se usa
 
@@ -35,9 +35,22 @@ Junto a los totales podés escribir el **total del pedido** (con o sin IVA) o su
 - El **candado** de una línea la deja fija: el precio del pedido no la cambia y se ajusta el resto.
 - **Deshacer** vuelve atrás lo último que aplicaste, mientras no guardes. Si después corregís una línea, los totales se recalculan, pero no se vuelve a repartir.
 
+## Facturar
+
+Al abrir una venta guardada aparece la caja **Factura** (al costado en la computadora, debajo de la venta en el celular):
+
+1. Revisá el cliente, su documento, su condición de IVA y el total. Si algo impide facturar, ahí dice qué es.
+2. Tocá **Facturar (prueba)** y confirmá. Desde ese momento la venta no se puede cambiar.
+3. Esperá el **CAE**, el número con el que ARCA aprueba la factura. Podés salir de la página: sigue igual.
+4. Cuando está **Emitida** se ven el número, la fecha, el CAE y su vencimiento, y **Ver PDF**.
+
+- **Rechazada:** dice el motivo que dio ARCA u Odoo. Tocá **Corregir la venta** para que vuelva a ser un borrador, o **Facturar de nuevo** si no había nada que corregir en la venta.
+- **Sin respuesta:** todavía no se sabe si se emitió. Se sigue preguntando sola; si hace falta, le avisa a un administrador. **No la factures en otro lado**, porque podría quedar dos veces.
+- **Nota de crédito:** anula la factura completa y pide el motivo. Para corregir una venta ya facturada, hacé la nota de crédito y cargá una venta nueva.
+
 ## Ventas cargadas
 
-Al costado (abajo, en el celular) están las ventas cargadas, de la más nueva a la más vieja, con su número, cliente, total, estado, quién la cargó y cuándo. Tocá un borrador para abrirlo y corregirlo. Si tenés cambios sin guardar, primero te pregunta si querés descartarlos.
+Al costado (abajo, en el celular) están las ventas cargadas, de la más nueva a la más vieja, con su número, cliente, total, estado, quién la cargó y cuándo. Si tiene factura, también su número o cómo viene. Tocá una venta para abrirla: un borrador se puede corregir; una ya facturada se ve como quedó. Si tenés cambios sin guardar, primero te pregunta si querés descartarlos.
 
 Quien tiene un vendedor propio y no puede asignar otros ve solo sus ventas.
 
@@ -66,5 +79,11 @@ Al abrir una venta guardada aparece su chat, con lo más nuevo arriba. **Es inte
 **Dice que los importes cambiaron.** Cambió algo del producto mientras cargabas la venta, por ejemplo su costo o su IVA. Revisá los importes y volvé a guardar.
 
 **Dice que alguien cambió la venta.** Otra persona la guardó mientras la tenías abierta y tus cambios no se guardaron. Volvé a abrirla desde **Ventas cargadas** para ver cómo quedó.
+
+**Dice "Guardá los cambios antes de facturar".** Se factura lo que está guardado. Tocá **Guardar borrador** y después **Facturar**.
+
+**¿Por qué no aparece el botón Facturar?** Porque tu usuario no tiene ese permiso, o porque la venta ya tiene una factura emitida o en camino.
+
+**¿Por qué dice "La revisa un administrador"?** Porque no se pudo saber si la factura se emitió y tiene que mirarlo una persona. Ya se le avisó.
 
 **¿Por qué no puedo mencionar a una persona?** Porque no puede ver esa venta o no tiene permiso para ver las notificaciones.

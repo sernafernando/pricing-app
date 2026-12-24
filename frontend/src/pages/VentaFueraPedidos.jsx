@@ -4,6 +4,9 @@ import ClienteAltaModal from '../components/clientes/ClienteAltaModal';
 import DocumentMessages from '../components/documentMessages/DocumentMessages';
 import SegmentedControl from '../components/kit/SegmentedControl';
 import StatusPill from '../components/kit/StatusPill';
+import InvoiceBadge from '../components/saleInvoices/InvoiceBadge';
+import SaleInvoices from '../components/saleInvoices/SaleInvoices';
+import SaleSummary from '../components/saleInvoices/SaleSummary';
 import BuscadorOpciones from '../components/ventaFueraPedido/BuscadorOpciones';
 import LineaVenta from '../components/ventaFueraPedido/LineaVenta';
 import TotalesVenta from '../components/ventaFueraPedido/TotalesVenta';
@@ -28,7 +31,16 @@ import {
 import styles from './VentaFueraPedidos.module.css';
 
 const BASE_URL = '/ventas-fuera-pedidos';
-const VACIA = { id: null, actualizadoEl: null, cliente: null, vendedor: null, nombreVendedor: null, lineas: [] };
+// `leida`: the saved sale when it is no longer a draft. It is only shown.
+const VACIA = {
+  id: null,
+  actualizadoEl: null,
+  cliente: null,
+  vendedor: null,
+  nombreVendedor: null,
+  lineas: [],
+  leida: null,
+};
 const SIN_VENDEDORES = { vendedores: [], vendedor: null, vendedor_editable: false, ver_markup: false };
 
 const buscarClientes = (q) => api.get(`${BASE_URL}/clientes`, { params: { q } }).then((r) => r.data);
@@ -54,6 +66,7 @@ const opcionProducto = (p) => ({
 function aFormulario(pedido, productos) {
   const actuales = new Map(productos.map((p) => [p.item_id, p]));
   return {
+    ...VACIA,
     id: pedido.id,
     actualizadoEl: pedido.actualizado_el,
     cliente: pedido.cliente,
@@ -144,7 +157,7 @@ function Cargadas({ cargadas, abierta, ocupado, onAbrir, onReintentar }) {
                 className={styles.cargada}
                 aria-current={p.id === abierta ? 'true' : undefined}
                 aria-label={`Abrir la venta ${p.id} de ${p.cliente.nombre}`}
-                disabled={ocupado || !p.editable}
+                disabled={ocupado}
                 onClick={() => onAbrir(p)}
               >
                 <span className={styles.filaCargada}>
@@ -163,6 +176,7 @@ function Cargadas({ cargadas, abierta, ocupado, onAbrir, onReintentar }) {
                     </StatusPill>
                   </span>
                 </span>
+                <InvoiceBadge invoice={p.factura} />
               </button>
             </li>
           );
@@ -177,7 +191,8 @@ function Cargadas({ cargadas, abierta, ocupado, onAbrir, onReintentar }) {
   );
 }
 
-/** CRM → Venta por fuera (odoo-migracion-plan P5): a sale is entered and kept as a draft. It invoices nothing yet. */
+/** CRM → Venta por fuera (odoo-migracion-plan P5): a sale is entered, kept as a draft and invoiced. While it is in
+ * tests, only in ARCA's homologation. */
 export default function VentaFueraPedidos() {
   const { tienePermiso } = usePermisos();
   const [vendedores, setVendedores] = useState(SIN_VENDEDORES);
@@ -309,13 +324,15 @@ export default function VentaFueraPedidos() {
 
   const siSePuedePerder = (seguir) => (sinGuardar ? setPendiente(() => seguir) : seguir());
 
+  const mostrarGuardada = (pedido) =>
+    pedido.editable ? abrir(pedido) : mostrar({ ...VACIA, id: pedido.id, actualizadoEl: pedido.actualizado_el, leida: pedido });
+
   const abrirPorNumero = async (id) => {
     setPendiente(null);
     setOcupado(true);
     try {
       const { data } = await api.get(`${BASE_URL}/${id}`);
-      if (data.editable) await abrir(data);
-      else setMensaje({ tipo: 'error', texto: `La venta N° ${id} ya no es un borrador: por ahora no se puede abrir acá.` });
+      await mostrarGuardada(data);
     } catch (err) {
       setMensaje({ tipo: 'error', texto: mensajeError(err, 'No se pudo abrir la venta.') });
     } finally {
@@ -323,6 +340,24 @@ export default function VentaFueraPedidos() {
     }
   };
   useVentaDelAviso((id) => id !== venta.id && siSePuedePerder(() => abrirPorNumero(id)), !ocupado);
+
+  const enPantalla = useRef({});
+  useEffect(() => {
+    enPantalla.current = { id: venta.id, actualizadoEl: venta.actualizadoEl, libre: !sinGuardar && !ocupado };
+  });
+
+  /** Its invoice moved: the sale is read again, unless that would take away what is being typed or saved. */
+  const releer = async (id) => {
+    cargarLista();
+    try {
+      const { data } = await api.get(`${BASE_URL}/${id}`);
+      const { id: abierta, actualizadoEl, libre } = enPantalla.current;
+      if (abierta === id && libre && data.actualizado_el !== actualizadoEl) await mostrarGuardada(data);
+    } catch (err) {
+      if (enPantalla.current.id !== id) return;
+      setMensaje({ tipo: 'error', texto: mensajeError(err, 'No se pudo volver a leer la venta. Abrila de nuevo.') });
+    }
+  };
 
   const elegirPorNumero = async (custId) => {
     setCreando(false);
@@ -411,8 +446,8 @@ export default function VentaFueraPedidos() {
       </header>
 
       <p className={styles.pruebas}>
-        <strong>En pruebas.</strong> Guarda borradores: no factura ni descuenta stock. Las ventas de verdad se siguen
-        cargando como hasta ahora.
+        <strong>PRUEBA · ARCA homologación.</strong> Las facturas que se hacen acá no tienen validez fiscal y no se descuenta
+        stock. Las ventas de verdad se siguen cargando como hasta ahora.
       </p>
 
       {pendiente && (
@@ -429,99 +464,115 @@ export default function VentaFueraPedidos() {
 
       <div className={styles.columnas}>
         <section className={styles.tarjeta} aria-label="Datos de la venta">
-          <h2>{venta.id ? `Borrador N° ${venta.id}` : 'Venta nueva'}</h2>
+          <h2>{venta.id ? `${venta.leida ? 'Venta' : 'Borrador'} N° ${venta.id}` : 'Venta nueva'}</h2>
 
           {/* What is typed while it is being saved would look saved. */}
-          <fieldset disabled={ocupado} className={styles.campos}>
-            <h3>Cliente</h3>
-            <Cliente
-              cliente={venta.cliente}
-              puedeCrear={tienePermiso('clientes.crear')}
-              onElegir={(cliente) => cambiar({ cliente })}
-              onCrear={() => setCreando(true)}
-            />
-
-            <h3 id="venta-vendedor">Vendedor</h3>
-            <select
-              className={styles.vendedor}
-              aria-labelledby="venta-vendedor"
-              value={vendedor ?? ''}
-              disabled={!vendedores.vendedor_editable}
-              onChange={(e) => cambiar({ vendedor: e.target.value ? Number(e.target.value) : null })}
-            >
-              <option value="">Elegí el vendedor</option>
-              {opcionesDeVendedor(vendedores, venta).map((v) => (
-                <option key={v.sm_id} value={v.sm_id}>
-                  {v.nombre || `Vendedor ${v.sm_id}`}
-                </option>
-              ))}
-            </select>
-            {errorVendedores && <NoSePudoLeer error={errorVendedores} onReintentar={cargarVendedores} />}
-
-            <div className={styles.tituloProductos}>
-              <h3>Productos</h3>
-              <SegmentedControl
-                label="Cargar los precios"
-                options={VISTAS.filter((v) => v.value !== MARKUP || verMarkup)}
-                value={vista}
-                onChange={elegirVista}
+          {venta.leida ? (
+            <SaleSummary sale={venta.leida} />
+          ) : (
+            <fieldset disabled={ocupado} className={styles.campos}>
+              <h3>Cliente</h3>
+              <Cliente
+                cliente={venta.cliente}
+                puedeCrear={tienePermiso('clientes.crear')}
+                onElegir={(cliente) => cambiar({ cliente })}
+                onCrear={() => setCreando(true)}
               />
-            </div>
-            <BuscadorOpciones
-              etiqueta="Producto"
-              placeholder="Código o descripción"
-              buscar={buscarProductos}
-              opcion={opcionProducto}
-              onElegir={(producto) => cambiar({ lineas: [...venta.lineas, nuevaLinea(producto)] })}
-              vacio="No hay productos con ese código o descripción."
-            />
-            {venta.lineas.length === 0 ? (
-              <p className={styles.nota}>Buscá un producto para agregarlo a la venta.</p>
-            ) : (
-              <ul className={styles.lineas}>
-                {venta.lineas.map((linea) => (
-                  <LineaVenta
-                    key={linea.clave}
-                    linea={linea}
-                    vista={vista}
-                    verMarkup={verMarkup}
-                    calculada={calculo.lineaDe(linea)}
-                    mostrarProblema={intento}
-                    onCambiar={(cambio) => cambiarLinea(linea.clave, cambio)}
-                    onQuitar={() => cambiar({ lineas: venta.lineas.filter((l) => l.clave !== linea.clave) })}
-                  />
+
+              <h3 id="venta-vendedor">Vendedor</h3>
+              <select
+                className={styles.vendedor}
+                aria-labelledby="venta-vendedor"
+                value={vendedor ?? ''}
+                disabled={!vendedores.vendedor_editable}
+                onChange={(e) => cambiar({ vendedor: e.target.value ? Number(e.target.value) : null })}
+              >
+                <option value="">Elegí el vendedor</option>
+                {opcionesDeVendedor(vendedores, venta).map((v) => (
+                  <option key={v.sm_id} value={v.sm_id}>
+                    {v.nombre || `Vendedor ${v.sm_id}`}
+                  </option>
                 ))}
-              </ul>
-            )}
+              </select>
+              {errorVendedores && <NoSePudoLeer error={errorVendedores} onReintentar={cargarVendedores} />}
 
-            {venta.lineas.length > 0 && (
-              <TotalesVenta
-                calculo={calculo.data}
-                alDia={calculo.alDia}
-                incompletas={venta.lineas.filter((l) => !cuerpoDeLinea(l) || !tienePrecio(l)).length}
-                verMarkup={verMarkup}
-                vista={vista}
-                puedeDeshacer={antes !== null && venta.lineas.some((l) => l.delPedido === vez.current)}
-                onAplicar={aplicarAlPedido}
-                onDeshacer={deshacer}
+              <div className={styles.tituloProductos}>
+                <h3>Productos</h3>
+                <SegmentedControl
+                  label="Cargar los precios"
+                  options={VISTAS.filter((v) => v.value !== MARKUP || verMarkup)}
+                  value={vista}
+                  onChange={elegirVista}
+                />
+              </div>
+              <BuscadorOpciones
+                etiqueta="Producto"
+                placeholder="Código o descripción"
+                buscar={buscarProductos}
+                opcion={opcionProducto}
+                onElegir={(producto) => cambiar({ lineas: [...venta.lineas, nuevaLinea(producto)] })}
+                vacio="No hay productos con ese código o descripción."
               />
-            )}
-            {calculo.error && <NoSePudoLeer error={calculo.error} onReintentar={calculo.reintentar} />}
-          </fieldset>
+              {venta.lineas.length === 0 ? (
+                <p className={styles.nota}>Buscá un producto para agregarlo a la venta.</p>
+              ) : (
+                <ul className={styles.lineas}>
+                  {venta.lineas.map((linea) => (
+                    <LineaVenta
+                      key={linea.clave}
+                      linea={linea}
+                      vista={vista}
+                      verMarkup={verMarkup}
+                      calculada={calculo.lineaDe(linea)}
+                      mostrarProblema={intento}
+                      onCambiar={(cambio) => cambiarLinea(linea.clave, cambio)}
+                      onQuitar={() => cambiar({ lineas: venta.lineas.filter((l) => l.clave !== linea.clave) })}
+                    />
+                  ))}
+                </ul>
+              )}
+
+              {venta.lineas.length > 0 && (
+                <TotalesVenta
+                  calculo={calculo.data}
+                  alDia={calculo.alDia}
+                  incompletas={venta.lineas.filter((l) => !cuerpoDeLinea(l) || !tienePrecio(l)).length}
+                  verMarkup={verMarkup}
+                  vista={vista}
+                  puedeDeshacer={antes !== null && venta.lineas.some((l) => l.delPedido === vez.current)}
+                  onAplicar={aplicarAlPedido}
+                  onDeshacer={deshacer}
+                />
+              )}
+              {calculo.error && <NoSePudoLeer error={calculo.error} onReintentar={calculo.reintentar} />}
+            </fieldset>
+          )}
 
           {mensaje && (
             <p role={mensaje.tipo === 'error' ? 'alert' : 'status'} className={styles[mensaje.tipo]}>
               {mensaje.texto}
             </p>
           )}
-          <div className={styles.acciones}>
-            <button type="button" className="btn-tesla primary" disabled={ocupado} onClick={guardar}>
-              {ocupado ? 'Un momento…' : 'Guardar borrador'}
-            </button>
-          </div>
+          {!venta.leida && (
+            <div className={styles.acciones}>
+              <button type="button" className="btn-tesla primary" disabled={ocupado} onClick={guardar}>
+                {ocupado ? 'Un momento…' : 'Guardar borrador'}
+              </button>
+            </div>
+          )}
         </section>
 
         <div className={styles.lateral}>
+          {venta.id && (
+            <SaleInvoices
+              key={venta.id}
+              saleId={venta.id}
+              version={venta.actualizadoEl}
+              editable={!venta.leida}
+              unsaved={sinGuardar}
+              onChange={() => releer(venta.id)}
+            />
+          )}
           {venta.id && <DocumentMessages kind="sales_order" documentId={venta.id} version={venta.actualizadoEl} />}
           <section className={styles.tarjeta} aria-label="Ventas cargadas">
             <h2>Ventas cargadas</h2>
@@ -529,7 +580,7 @@ export default function VentaFueraPedidos() {
               cargadas={cargadas}
               abierta={venta.id}
               ocupado={ocupado}
-              onAbrir={(pedido) => siSePuedePerder(() => abrir(pedido))}
+              onAbrir={(p) => siSePuedePerder(() => (p.editable ? abrir(p) : abrirPorNumero(p.id)))}
               onReintentar={cargarLista}
             />
           </section>

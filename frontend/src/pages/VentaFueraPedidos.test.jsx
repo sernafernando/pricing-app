@@ -5,7 +5,17 @@ import { Link, MemoryRouter } from 'react-router-dom';
 import userEvent from '@testing-library/user-event';
 import VentaFueraPedidos from './VentaFueraPedidos';
 import api from '../services/api';
-import { CABLE, LISTA, MOUSE, OPCIONES, PEDIDO, responder, responderPost } from '../test/ventaFueraPedidosFixtures';
+import { INVOICES } from '../test/saleInvoicesFixtures';
+import {
+  CABLE,
+  LISTA,
+  MOUSE,
+  OPCIONES,
+  PEDIDO,
+  PEDIDO_CONFIRMADO,
+  responder,
+  responderPost,
+} from '../test/ventaFueraPedidosFixtures';
 
 let permisos;
 vi.mock('../contexts/PermisosContext', () => ({
@@ -30,7 +40,8 @@ const chat = () => screen.queryByRole('region', { name: 'Mensajes e historial' }
 const leidas = (url) => api.get.mock.calls.filter(([leida]) => leida === url).length;
 const guardados = () => api.post.mock.calls.filter(([url]) => url === URL);
 const campo = (nombre, de) => screen.getByRole('textbox', { name: `${nombre} de ${de}` });
-const total = () => screen.getByText('Total', { selector: 'dt' }).parentElement;
+const datosDeLaVenta = () => within(screen.getByRole('region', { name: 'Datos de la venta' }));
+const total = () => datosDeLaVenta().getByText('Total', { selector: 'dt' }).parentElement;
 const guardar = () => screen.getByRole('button', { name: 'Guardar borrador' });
 const error = (status, message) => Object.assign(new Error(message), { response: { status, data: { error: { message } } } });
 
@@ -351,9 +362,62 @@ describe('Venta por fuera', () => {
     expect(screen.getByRole('textbox', { name: /Cantidad de Mouse/ })).toBeVisible();
   });
 
-  it('a sale that is not a draft is not opened', async () => {
+  it('an invoiced sale is opened as it was saved, with its invoice and nothing to change', async () => {
+    const user = userEvent.setup();
     render(<VentaFueraPedidos />);
-    expect(await screen.findByRole('button', { name: /Abrir la venta 40/ })).toBeDisabled();
+    const fila = await screen.findByRole('button', { name: /Abrir la venta 40/ });
+    expect(within(fila).getByText('Factura A 00001-00000007')).toBeVisible();
+    expect(within(fila).getByText('PRUEBA · ARCA homologación')).toBeVisible();
+    await user.click(fila);
+    expect(await screen.findByRole('heading', { name: 'Venta N° 40' })).toBeVisible();
+    const datos = within(screen.getByRole('region', { name: 'Datos de la venta' }));
+    expect(datos.getByText(CABLE.descripcion)).toBeVisible();
+    expect(datos.getByText('$ 1.469,82')).toBeVisible();
+    expect(datos.queryAllByRole('textbox')).toHaveLength(0);
+    expect(datos.queryAllByRole('button')).toHaveLength(0);
+    const factura = within(screen.getByRole('region', { name: 'Factura' }));
+    expect(await factura.findByText('Factura A 00001-00000007')).toBeVisible();
+    expect(chat()).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Nueva venta' }));
+    expect(screen.getByRole('button', { name: 'Guardar borrador' })).toBeVisible();
+    expect(screen.queryByRole('region', { name: 'Factura' })).toBeNull();
+  });
+
+  it('a draft that is invoiced stops being one, and a refused one is opened again to correct it', async () => {
+    const user = userEvent.setup();
+    permisos.push('ventas_fuera.issue_invoices');
+    const enviada = { ...PEDIDO_CONFIRMADO, id: 41, actualizado_el: 'enviada' };
+    render(<VentaFueraPedidos />);
+    await abrirBorrador(user);
+    await user.click(await screen.findByRole('button', { name: 'Facturar (prueba)' }));
+    api.get.mockImplementation(responder({ '/41': enviada, '/41/documentos': INVOICES.refused }));
+    api.post.mockResolvedValue({ data: INVOICES.refused });
+    await user.click(screen.getAllByRole('button', { name: 'Facturar (prueba)' }).at(-1));
+    expect(api.post).toHaveBeenLastCalledWith(`${URL}/41/facturar`, { actualizado_el: PEDIDO.actualizado_el, total: PEDIDO.total });
+    expect(await screen.findByRole('heading', { name: 'Venta N° 41' })).toBeVisible();
+
+    api.get.mockImplementation(
+      responder({ '/41': { ...PEDIDO, actualizado_el: 'abierta' }, '/41/documentos': INVOICES.refused }),
+    );
+    await user.click(screen.getByRole('button', { name: 'Corregir la venta' }));
+    expect(await screen.findByRole('heading', { name: 'Borrador N° 41' })).toBeVisible();
+    expect(campo('Cantidad', CABLE.descripcion)).toHaveValue('3');
+    expect(screen.getByText(/El CUIT del receptor no figura/)).toBeVisible();
+  });
+
+  it('an invoice made by somebody else does not take away what is being typed', async () => {
+    const user = userEvent.setup();
+    render(<VentaFueraPedidos />);
+    await abrirBorrador(user);
+    await user.type(campo('Cantidad', CABLE.descripcion), '0');
+    expect(screen.getByText('Guardá los cambios antes de facturar.')).toBeVisible();
+    api.get.mockImplementation(
+      responder({ '/41': { ...PEDIDO_CONFIRMADO, id: 41, actualizado_el: 'otro' }, '/41/documentos': INVOICES.issued }),
+    );
+    api.put.mockRejectedValue(error(409, 'Alguien cambió la venta.'));
+    await user.click(guardar());
+    expect(await screen.findByText('Alguien cambió la venta.')).toBeVisible();
+    expect(campo('Cantidad', CABLE.descripcion)).toHaveValue('30');
   });
 
   it('a product that is no longer in Pricing is marked and has to be removed', async () => {
@@ -479,13 +543,16 @@ describe('Venta por fuera', () => {
     expect(await screen.findByRole('heading', { name: 'Borrador N° 7' })).toBeVisible();
   });
 
-  it.each([
-    ['is not theirs', error(403, 'Esa venta es de otro vendedor.'), 'Esa venta es de otro vendedor.'],
-    ['is not a draft any more', { ...PEDIDO, id: 7, editable: false }, 'La venta N° 7 ya no es un borrador: por ahora no se puede abrir acá.'],
-  ])('a notice of a sale that %s says so', async (_, respuesta, texto) => {
-    api.get.mockImplementation(responder({ '/7': respuesta }));
+  it('a notice of a sale that is not theirs says so', async () => {
+    api.get.mockImplementation(responder({ '/7': error(403, 'Esa venta es de otro vendedor.') }));
     render(<VentaFueraPedidos />, `${URL}?venta=7`);
-    expect(await screen.findByRole('alert')).toHaveTextContent(texto);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Esa venta es de otro vendedor.');
     expect(screen.getByRole('heading', { name: 'Venta nueva' })).toBeVisible();
+  });
+
+  it('a notice of a sale that was invoiced opens it as it was saved', async () => {
+    render(<VentaFueraPedidos />, `${URL}?venta=40`);
+    expect(await screen.findByRole('heading', { name: 'Venta N° 40' })).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Guardar borrador' })).toBeNull();
   });
 });

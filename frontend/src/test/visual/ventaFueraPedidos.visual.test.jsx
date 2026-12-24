@@ -60,6 +60,8 @@ describe.each([
     await expect.element(chat.getByText('¿Le confirmamos el precio?')).toBeInTheDocument();
     const caja = (nombre) => screen.getByRole('region', { name: nombre }).element().getBoundingClientRect();
     const [datos, mensajes, cargadas] = ['Datos de la venta', 'Mensajes e historial', 'Ventas cargadas'].map(caja);
+    const factura = caja('Factura');
+    expect(mensajes.top).toBeGreaterThanOrEqual(factura.bottom);
     if (width > 1024) expect(mensajes.left).toBeGreaterThanOrEqual(datos.right);
     else expect(mensajes.top).toBeGreaterThanOrEqual(datos.bottom);
     expect(cargadas.top).toBeGreaterThanOrEqual(mensajes.bottom);

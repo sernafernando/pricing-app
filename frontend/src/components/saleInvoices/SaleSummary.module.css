@@ -1,0 +1,70 @@
+/* A saved sale that cannot be changed. The titles are the card's of the page. Tokens only. */
+
+.summary {
+  font-size: 13px;
+}
+
+.summary p,
+.summary ul,
+.summary dl,
+.summary dd {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.summary p {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  overflow-wrap: anywhere;
+}
+
+.summary p span,
+.product span,
+.summary dt {
+  color: var(--cf-text-tertiary);
+}
+
+.summary li {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--spacing-md);
+  padding: var(--spacing-sm) 0;
+  border-bottom: 1px solid var(--cf-border-subtle);
+}
+
+.product {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.amount,
+.summary dd {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.summary dl {
+  margin-top: var(--spacing-sm);
+}
+
+.summary dl div {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--spacing-md);
+  padding: 2px 0;
+}
+
+.summary dd {
+  min-width: 110px;
+  text-align: right;
+}
+
+.summary .total {
+  font-size: 16px;
+  font-weight: var(--font-semibold);
+}
