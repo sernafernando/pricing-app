@@ -418,8 +418,11 @@ def aplicar(
         return SIN_CLASE_FISCAL
 
     fc_id, nueva = clase
-    estado.condicion_fiscal, estado.fc_id, estado.condicion_origen = nueva, fc_id, actual.condicion_origen
     propio = db.get(OdooCliente, cust_id)
+    if propio is None or not estado.condicion_fiscal or not _mismo(propio.condicion_fiscal, estado.condicion_fiscal):
+        estado.condicion_origen = actual.condicion_origen
+    # else Pricing's record holds our previous correction, not the source's value: the one noted then stays.
+    estado.condicion_fiscal, estado.fc_id = nueva, fc_id
     if propio is not None:
         propio.condicion_fiscal = nueva
     with registry.best_effort(db, "closing the review row"):
