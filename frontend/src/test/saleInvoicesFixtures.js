@@ -24,6 +24,9 @@ const DOCUMENT = {
   total: null,
   tiene_pdf: false,
   puede_acreditar: false,
+  puede_resolver: false,
+  nota: null,
+  resuelto_por: null,
   creado_por: 'Operador Demo',
   creado_el: '2026-12-24T10:05:00-03:00',
 };
@@ -61,6 +64,11 @@ export const INVOICES = {
   blocked: answer([], { motivos: REASONS }),
   sending: answer([DOCUMENT]),
   noAnswer: answer([{ ...DOCUMENT, sin_respuesta: true }]),
+  toSolve: answer([{ ...DOCUMENT, sin_respuesta: true, necesita_persona: true, puede_resolver: true }]),
+  closed: answer(
+    [{ ...DOCUMENT, estado: 'cerrado', nota: 'No está en ARCA: la busqué por importe y fecha.', resuelto_por: 'Admin Demo' }],
+    { puede_facturar: true },
+  ),
   needsPerson: answer([{ ...DOCUMENT, sin_respuesta: true, necesita_persona: true }]),
   refused: answer(
     [{ ...DOCUMENT, estado: 'rechazado', error: 'ARCA: 10015 - El CUIT del receptor no figura en el padrón.' }],

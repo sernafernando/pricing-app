@@ -23,6 +23,9 @@ export function stateOf({ estado, sin_respuesta: noAnswer, necesita_persona: nee
 export const nameOf = ({ clase = INVOICE, letra, numero }) =>
   [clase === INVOICE ? 'Factura' : 'Nota de crédito', letra, numero].filter(Boolean).join(' ');
 
+/** The button and the window that close one that waits for a person. */
+export const closeLabel = ({ clase }) => `Cerrar sin ${clase === INVOICE ? 'factura' : 'nota de crédito'}`;
+
 /** Only production is a real one: anything else, or not knowing, is marked. */
 export const isTest = (environment) => environment !== 'production';
 
