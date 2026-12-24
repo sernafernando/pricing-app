@@ -74,11 +74,13 @@ function readRow(row, fixed) {
  *   A page whose box is narrow sets its width with `--phone-table-fixed` (42vw by default).
  * @param {boolean} [props.rowSheet] false when the row already does something on a tap.
  * @param {boolean} [props.hint] Say above the table that a row opens. Off by default: one hint per screen is enough.
+ * @param {import('react').RefObject<HTMLDivElement>} [props.scrollRef] The page's own ref to the scroll box (a virtualized table).
  * @param {import('react').ReactNode} props.children
  */
-export default function PhoneTable({ className = '', fixed = 1, rowSheet = true, hint = false, children }) {
+export default function PhoneTable({ className = '', fixed = 1, rowSheet = true, hint = false, scrollRef, children }) {
   const isPhone = useIsPhone();
-  const boxRef = useRef(null);
+  const ownRef = useRef(null);
+  const boxRef = scrollRef ?? ownRef;
   const [row, setRow] = useState(null);
   const active = isPhone && rowSheet;
 
@@ -91,7 +93,7 @@ export default function PhoneTable({ className = '', fixed = 1, rowSheet = true,
     });
     observer.observe(boxRef.current, { childList: true, subtree: true, characterData: true, attributeFilter: ['disabled'] });
     return () => observer.disconnect();
-  }, [row]);
+  }, [row, boxRef]);
 
   const handleTap = (event) => {
     const tapped = event.target.closest('tbody > tr');

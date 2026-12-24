@@ -6,6 +6,7 @@ import {
 } from 'lucide-react';
 import api from '../services/api';
 import SearchInput from './SearchInput';
+import PhoneTable from './kit/PhoneTable';
 import { toLocalDateString } from '../utils/dateUtils';
 import { computeStats } from '../utils/envioStats';
 import { useSSEChannel } from '../hooks/useSSEChannel';
@@ -685,7 +686,7 @@ export default function EnviosVistaFlag() {
       {loading ? (
         <div className={styles.loading}>Cargando etiquetas...</div>
       ) : (
-        <div ref={tableContainerRef} className={styles.tableContainer}>
+        <PhoneTable scrollRef={tableContainerRef} className={styles.tableContainer} fixed={2} hint>
           <table className={styles.table}>
             <thead>
               <tr>
@@ -968,7 +969,7 @@ export default function EnviosVistaFlag() {
               )}
             </tbody>
           </table>
-        </div>
+        </PhoneTable>
       )}
 
       {/* Footer */}

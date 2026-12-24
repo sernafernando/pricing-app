@@ -7,6 +7,8 @@ Muestra cuánto stock hay, cuánto vale y cómo rota, por marca, categoría o pr
 
 Es la pantalla de **Métricas** en vista de auditoría: la barra de arriba, el **Período**, los filtros, los paneles, **Indicadores** y **Columnas** funcionan igual que en Métricas. Cambia solo la tabla (con su **Ver por** en lugar de **Agrupar por**), y a los indicadores de Métricas se suman los del stock.
 
+En el **celular**, corré la tabla de costado: la primera columna (marca, categoría o producto) queda a la vista, más angosta que en la computadora.
+
 ## Qué hay en la pantalla
 
 - Arriba, **Buscar** (título, MLA, SKU/EAN o producto) y el **Período**, igual que en Métricas. El período cambia las columnas de ventas (unidades, facturado, Total Gauss y markup del período; las ventanas 7D y 30D terminan en el último día del período). El stock y su valor son siempre los de hoy, y **Última venta**, **Ageing** y **Cobertura** se cuentan siempre hasta hoy.

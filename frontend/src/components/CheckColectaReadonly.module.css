@@ -66,3 +66,19 @@
   background: var(--cf-bg-hover);
   color: var(--cf-text-tertiary);
 }
+
+/* On a phone the products of a row stay on screen, as wide as the box, while the table slides under them. */
+@media (max-width: 768px) {
+  .tableWrapper {
+    container-type: inline-size;
+  }
+
+  .expandedContent.expandedContent,
+  .expandedRow :is(.expandedLoading, .expandedEmpty) {
+    position: sticky;
+    left: 0;
+    box-sizing: border-box;
+    width: 100cqw;
+    padding: var(--spacing-sm) var(--spacing-md);
+  }
+}

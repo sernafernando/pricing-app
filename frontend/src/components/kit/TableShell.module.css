@@ -331,3 +331,13 @@
     inset 3px 0 0 var(--tone-warning-border),
     inset -1px 0 0 var(--cf-border-default);
 }
+
+/* On a phone the pinned column is narrow (TableShell caps it): the tree's steps and the margins give way to the name. */
+@media (max-width: 768px) {
+  .cell[data-pinned] {
+    --table-shell-indent: 8px;
+
+    padding-right: var(--space-1);
+    padding-left: calc(var(--space-2) + var(--indent, 0) * var(--table-shell-indent));
+  }
+}

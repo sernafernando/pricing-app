@@ -115,3 +115,23 @@
 .syncErrorDismiss:hover {
   background: rgba(239, 68, 68, 0.15);
 }
+
+/* On a phone the components of a row stay on screen, as wide as the box, while the table slides under them. */
+@media (max-width: 768px) {
+  .cajaTabla {
+    container-type: inline-size;
+  }
+
+  /* The name tells one product from another: whole, on the lines it needs. */
+  .cajaTabla > table td > div > span {
+    white-space: normal;
+  }
+
+  .filaDetalleContent {
+    position: sticky;
+    left: 0;
+    box-sizing: border-box;
+    width: 100cqw;
+    padding: var(--spacing-sm) var(--spacing-md);
+  }
+}

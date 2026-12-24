@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback } from 'react';
 import { ChevronRight, ChevronDown, Maximize2, Minimize2, MinusCircle } from 'lucide-react';
 import api from '../services/api';
 import SearchInput from '../components/SearchInput';
+import PhoneTable from '../components/kit/PhoneTable';
 import { ProductoCard } from './PedidosPreparacion';
 import sharedStyles from './PedidosPreparacion.module.css';
 import styles from './Produccion.module.css';
@@ -263,7 +264,7 @@ export default function Produccion() {
       {loading ? (
         <div className={sharedStyles.loading}>Cargando pedidos...</div>
       ) : modoVista === 'lista' ? (
-        <div className={sharedStyles.tableContainer}>
+        <PhoneTable className={`${sharedStyles.tableContainer} ${styles.cajaTabla}`} fixed={2} hint>
           <table className={sharedStyles.table}>
             <thead>
               <tr>
@@ -325,7 +326,7 @@ export default function Produccion() {
               )}
             </tbody>
           </table>
-        </div>
+        </PhoneTable>
       ) : (
         <div className={sharedStyles.cardsContainer}>
           {resumen.length === 0 ? (

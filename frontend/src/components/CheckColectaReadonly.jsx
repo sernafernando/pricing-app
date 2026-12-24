@@ -7,6 +7,7 @@ import CalendarioEnvios from './CalendarioEnvios';
 import api from '../services/api';
 import { toLocalDateString } from '../utils/dateUtils';
 import SearchInput from './SearchInput';
+import PhoneTable from './kit/PhoneTable';
 import styles from './CheckColectaReadonly.module.css';
 
 const ML_STATUS_LABELS = {
@@ -393,7 +394,7 @@ export default function CheckColectaReadonly() {
           ) : etiquetas.length === 0 ? (
             <div className={styles.emptyMsg}>No hay etiquetas de colecta para este rango de fechas</div>
           ) : (
-            <div className={styles.tableWrapper}>
+            <PhoneTable className={styles.tableWrapper} fixed={2} rowSheet={false}>
               <table className={styles.table}>
                 <thead>
                   <tr>
@@ -501,7 +502,7 @@ export default function CheckColectaReadonly() {
                   })}
                 </tbody>
               </table>
-            </div>
+            </PhoneTable>
           )}
 
           {/* Footer count */}
