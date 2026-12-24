@@ -58,6 +58,7 @@ const KPIS_KEY = 'publicaciones-ml.auditoria.kpis-ocultos';
 const money = (value) => new Intl.NumberFormat('es-AR', { maximumFractionDigits: 0 }).format(value);
 const calls = (url) => api.get.mock.calls.filter(([called]) => called === url);
 const auditParams = () => calls(AUDIT_URL).at(-1)[1].params;
+const boardParams = () => calls('/ml-metricas/board').at(-1)[1].params;
 const strip = () => within(screen.getByRole('region', { name: KPIS }));
 const cardOf = (label) => within(strip().getByText(label).closest('div').parentElement);
 
@@ -81,8 +82,10 @@ const renderAudit = async (entry) => {
 
 let answer;
 let facetPromo;
+let presets;
 beforeEach(() => {
   facetPromo = { con_promo: 7, sin_promo: 5 };
+  presets = [];
   localStorage.clear();
   seedTiendasOficiales();
   granted.set = new Set([AUDIT, 'ml_metricas.ver', 'ml_metricas.ver_ganancia']);
@@ -90,10 +93,10 @@ beforeEach(() => {
   api.get.mockReset();
   api.get.mockImplementation((url) => {
     if (url === AUDIT_URL) return Promise.resolve({ data: answer });
-    if (url === FACETS_URL) return Promise.resolve({ data: { product: { marcas: ['Sony'], subcategorias: [] }, promo: facetPromo } });
+    if (url === FACETS_URL) return Promise.resolve({ data: { product: { marcas: ['Sony'], subcategorias: [] }, promo: facetPromo, stock: { con_stock: 11, sin_stock: 22, sin_dato: 3, anywhere: 14 } } });
     if (url === '/ml-metricas/board') return Promise.resolve({ data: BOARD_RESPONSE });
     if (url === '/ml-publications/layouts/auditoria') return Promise.resolve({ data: { columns: null, preset_activo_id: null } });
-    if (url === '/ml-publications/presets') return Promise.resolve({ data: [] });
+    if (url === '/ml-publications/presets') return Promise.resolve({ data: presets });
     return Promise.resolve({ data: url === '/usuarios/pms' ? [] : {} });
   });
 });
@@ -226,8 +229,7 @@ describe('the filters (S9)', () => {
   it('Tienda: a chip goes to the audit as tiendas, "Sin tienda" as none', async () => {
     await renderAudit();
     const tienda = within(screen.getByRole('group', { name: 'Filtrar por tienda oficial' }));
-    // The audit has no store counts: the chips carry none, never a false 0.
-    expect(tienda.getByRole('button', { name: 'Gauss' })).toBeInTheDocument();
+    expect(tienda.getByRole('button', { name: /^Gauss/ })).toBeInTheDocument();
     await userEvent.click(tienda.getByRole('button', { name: /^Gauss/ }));
     await waitFor(() => expect(auditParams().tiendas).toBe('57997'));
     await userEvent.click(tienda.getByRole('button', { name: /^Gauss/ }));
@@ -270,27 +272,50 @@ describe('the filters (S9)', () => {
     expect(auditParams().promo_aplicada).toBe('sin');
   });
 
-  it('Ocultar sin stock goes to the audit and survives in the URL; a link with it opens on, without redirecting away', async () => {
+  const stock = () => within(screen.getByRole('group', { name: 'Filtrar por stock' }));
+
+  it('Stock: "esté donde esté" goes to the table, the KPIs and the URL, each chip with the count of the audit rows and its meaning', async () => {
     await renderAudit();
-    expect(screen.getByRole('switch', { name: 'Ocultar sin stock' })).toHaveAttribute('aria-checked', 'false');
-    await userEvent.click(screen.getByRole('switch', { name: 'Ocultar sin stock' }));
-    await waitFor(() => expect(auditParams().ocultar_sin_stock).toBe(true));
-    expect(screen.getByLabelText('query')).toHaveTextContent('sin_stock=ocultar');
+    const anywhere = stock().getByRole('button', { name: /^Con stock, esté donde esté/ });
+    await waitFor(() => expect(anywhere).toHaveTextContent('14'));
+    expect(anywhere).toHaveAttribute('title', expect.stringContaining('Full'));
+    expect(stock().getByRole('button', { name: /^Sin stock/ })).toHaveTextContent('22');
+    await userEvent.click(anywhere);
+    await waitFor(() => expect(auditParams().product_stock).toBe('anywhere'));
+    await waitFor(() => expect(boardParams()).toMatchObject({ stock: 'anywhere', stock_by_row: true }));
+    expect(calls(FACETS_URL).at(-1)[1].params.product_stock).toBe('anywhere');
+    expect(screen.getByLabelText('query')).toHaveTextContent('stock=anywhere');
   });
 
-  it('a link with sin_stock=ocultar stays in the audit view (the board redirect never fires there)', async () => {
+  it('an old sin_stock=ocultar link opens with it on, and is rewritten', async () => {
     await renderAudit('/auditoria-stock?q=epson&sin_stock=ocultar');
-    expect(screen.getByRole('switch', { name: 'Ocultar sin stock' })).toHaveAttribute('aria-checked', 'true');
-    expect(auditParams()).toMatchObject({ q: 'epson', ocultar_sin_stock: true });
-    expect(screen.getByLabelText('query')).toHaveTextContent('sin_stock=ocultar');
+    expect(stock().getByRole('button', { name: /^Con stock, esté donde esté/ })).toHaveAttribute('aria-pressed', 'true');
+    expect(auditParams()).toMatchObject({ q: 'epson', product_stock: 'anywhere' });
+    expect(screen.getByLabelText('query')).toHaveTextContent('stock=anywhere');
+    expect(screen.getByLabelText('query')).not.toHaveTextContent('sin_stock');
+  });
+
+  it('Solo con ventas starts off, and Ageing and Alertas narrow the table and the KPIs alike', async () => {
+    await renderAudit();
+    expect(auditParams()).not.toHaveProperty('solo_con_ventas');
+    await userEvent.click(screen.getByText('Solo con ventas en el período'));
+    await waitFor(() => expect(auditParams().solo_con_ventas).toBe(true));
+    await waitFor(() => expect(boardParams().solo_con_ventas).toBe(true));
+    await userEvent.click(within(screen.getByRole('group', { name: 'Filtrar por ageing' })).getAllByRole('button')[0]);
+    await waitFor(() => expect(auditParams().ageing).toBeTruthy());
+    await waitFor(() => expect(boardParams().ageing).toBe(auditParams().ageing));
+    await userEvent.click(within(screen.getByRole('group', { name: 'Alertas' })).getAllByRole('button')[0]);
+    await waitFor(() => expect(auditParams().alerts).toBeTruthy());
+    await waitFor(() => expect(boardParams().alerts).toBe(auditParams().alerts));
+    expect(screen.queryByRole('button', { name: /^Sin producto/ })).toBeNull();
   });
 
   it('Limpiar filtros clears the audit filters too', async () => {
-    await renderAudit('/auditoria-stock?q=epson&sin_stock=ocultar&promo_aplicada=con&tienda=57997&tipo_excluir=full');
+    await renderAudit('/auditoria-stock?q=epson&stock=anywhere&solo_ventas=1&promo_aplicada=con&tienda=57997&tipo_excluir=full');
     await userEvent.click(screen.getByRole('button', { name: /Limpiar filtros/ }));
     await waitFor(() => {
       const params = auditParams();
-      for (const key of ['q', 'ocultar_sin_stock', 'promo_aplicada', 'tiendas', 'tipo_excluir']) expect(params).not.toHaveProperty(key);
+      for (const key of ['q', 'product_stock', 'solo_con_ventas', 'promo_aplicada', 'tiendas', 'tipo_excluir']) expect(params).not.toHaveProperty(key);
     });
     expect(screen.getByLabelText('query')).toHaveTextContent(/^$/);
   });
@@ -308,17 +333,96 @@ describe('the filters (S9)', () => {
     expect(auditParams()).not.toHaveProperty('canal');
   });
 
-  it('draws none of the board-only filters nor tools', async () => {
+  it('draws none of the board-only tools', async () => {
     await renderAudit();
-    for (const name of ['Agrupar por', 'Filtrar por stock', 'Filtrar por ageing', 'Alertas']) {
-      expect(screen.queryByRole('group', { name })).toBeNull();
-    }
+    expect(screen.queryByRole('group', { name: 'Agrupar por' })).toBeNull();
+    for (const name of [/Subir PDF/, 'Exportar CSV', 'Exportar a Sheets']) expect(screen.queryByRole('button', { name })).toBeNull();
+  });
+
+  it('with the audit permission alone: Stock, and none of the filters that need Métricas', async () => {
+    granted.set = new Set([AUDIT]);
+    await renderAudit('/auditoria-stock?solo_ventas=1&ageing=over_60&alertas=sin_costo&stock=anywhere');
+    stock();
+    for (const name of ['Filtrar por ageing', 'Alertas']) expect(screen.queryByRole('group', { name })).toBeNull();
     expect(screen.queryByText('Solo con ventas en el período')).toBeNull();
-    expect(screen.queryByText('Con IVA')).toBeNull();
-    expect(screen.queryByText(/Empresa:|Vendedor:/)).toBeNull();
-    for (const name of [/Subir PDF/, 'Filas finas', 'Exportar CSV', 'Exportar a Sheets']) {
-      expect(screen.queryByRole('button', { name })).toBeNull();
-    }
+    expect(auditParams().product_stock).toBe('anywhere');
+    for (const key of ['solo_con_ventas', 'ageing', 'alerts', 'costos_tp']) expect(auditParams()).not.toHaveProperty(key);
+  });
+});
+
+describe('the table tools of Métricas', () => {
+  it('a preset brings back its filters, level and sort; "Predeterminado" clears them, never "modificado" on entry', async () => {
+    presets = [{ id: 5, nombre: 'Parado', alcance: 'propio', payload: { columns: null, params: { nivel: 'producto', orden: 'unidades_total', dir: 'desc', stock: 'anywhere', ageing: 'over_60' } } }];
+    await renderAudit();
+    await userEvent.click(await screen.findByRole('button', { name: 'Preset: Predeterminado' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Aplicar Parado' }));
+    await waitFor(() => expect(auditParams()).toMatchObject({ nivel: 'producto', orden: 'unidades_total', product_stock: 'anywhere', ageing: 'over_60' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Preset: Parado' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Aplicar Predeterminado' }));
+    await waitFor(() => {
+      for (const key of ['product_stock', 'ageing']) expect(auditParams()).not.toHaveProperty(key);
+      expect(auditParams().nivel).toBe('marca');
+    });
+    await screen.findByRole('button', { name: 'Preset: Predeterminado' });
+  });
+
+  const remembered = () => {
+    presets = [{ id: 5, nombre: 'Parado', alcance: 'propio', payload: { columns: null, params: { nivel: 'producto', orden: 'unidades_total', dir: 'desc', stock: 'anywhere' } } }];
+    const answerAll = api.get.getMockImplementation();
+    api.get.mockImplementation((url, config) =>
+      url === '/ml-publications/layouts/auditoria' ? Promise.resolve({ data: { columns: null, preset_activo_id: 5 } }) : answerAll(url, config),
+    );
+  };
+
+  it('the remembered preset is applied on entry: filters, level and sort', async () => {
+    remembered();
+    await renderAudit();
+    // As in Métricas, a request may leave before the URL's filters arrive; the one shown is the last.
+    await waitFor(() => expect(auditParams()).toMatchObject({ nivel: 'producto', orden: 'unidades_total', product_stock: 'anywhere' }));
+    await screen.findByRole('button', { name: 'Preset: Parado' });
+  });
+
+  it('a link with filters wins over the remembered preset', async () => {
+    remembered();
+    await renderAudit('/auditoria-stock?ageing=over_60');
+    await waitFor(() => expect(auditParams().ageing).toBe('over_60'));
+    // The preset is known by now: it shows as modified, and none of its filters was asked.
+    await screen.findByRole('button', { name: /^Preset: Parado.*modificado/ });
+    for (const [, config] of calls(AUDIT_URL)) expect(config.params).not.toHaveProperty('product_stock');
+  });
+
+  it('Filas finas is kept under the key of Métricas', async () => {
+    await renderAudit();
+    await userEvent.click(screen.getByRole('button', { name: 'Filas finas' }));
+    expect(screen.getByRole('button', { name: 'Filas finas' })).toHaveAttribute('aria-pressed', 'true');
+    expect(localStorage.getItem('metricas-ml.filas-finas')).not.toBeNull();
+  });
+
+  it('Buscar en la tabla is there at Ver por Producto only', async () => {
+    await renderAudit();
+    await screen.findByRole('table', { name: 'Auditoría de stock' });
+    expect(screen.queryByRole('button', { name: /buscar en la tabla/i })).toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: 'Producto' }));
+    await userEvent.click(await screen.findByRole('button', { name: /buscar en la tabla/i }));
+    await userEvent.type(screen.getByRole('searchbox', { name: 'Buscar en toda la tabla' }), 'demo{Enter}');
+    await waitFor(() => expect(auditParams()).toMatchObject({ find: 'demo', nivel: 'producto' }));
+  });
+
+  it('Buscar en la tabla goes to the page of the match and marks its row', async () => {
+    const answerAll = api.get.getMockImplementation();
+    api.get.mockImplementation((url, config) =>
+      url === AUDIT_URL && config.params.find
+        ? Promise.resolve({ data: { find: { total: 1, matches: [{ index: 120, key: '9001' }] } } })
+        : answerAll(url, config),
+    );
+    answer = { ...answer, total: 300 };
+    await renderAudit();
+    await userEvent.click(screen.getByRole('button', { name: 'Producto' }));
+    await userEvent.click(await screen.findByRole('button', { name: /buscar en la tabla/i }));
+    await userEvent.type(screen.getByRole('searchbox', { name: 'Buscar en toda la tabla' }), 'demo{Enter}');
+    // Row 121 of the list, 50 a page: the third one.
+    await waitFor(() => expect(calls(AUDIT_URL).filter(([, config]) => !config.params.find).at(-1)[1].params.offset).toBe(100));
+    await waitFor(() => expect(document.querySelector('tr[data-find-match]')).toHaveTextContent('Notebook Demo 14'));
   });
 });
 
@@ -327,9 +431,8 @@ describe('the panels picker (S5)', () => {
     await renderAudit();
     await userEvent.click(screen.getByRole('button', { name: 'Paneles' }));
     const group = within(screen.getByRole('group', { name: 'Elegir y ordenar paneles' }));
-    expect(group.getAllByRole('checkbox').map((box) => box.getAttribute('aria-label') ?? box.closest('label')?.textContent)).toHaveLength(7);
-    for (const name of ['Filtros', 'Publicidad restada', 'Resumen', 'Ranking de marcas', 'Publicidad', 'Auditoría', 'Publicidad sin atribuir']) expect(group.getByRole('checkbox', { name })).toBeChecked();
-    expect(group.queryByRole('checkbox', { name: 'Ventas por día' })).toBeNull();
+    expect(group.getAllByRole('checkbox').map((box) => box.getAttribute('aria-label') ?? box.closest('label')?.textContent)).toHaveLength(9);
+    for (const name of ['Filtros', 'Publicidad restada', 'Resumen', 'Ranking de marcas', 'Ventas por día', 'Envíos', 'Publicidad', 'Auditoría', 'Publicidad sin atribuir']) expect(group.getByRole('checkbox', { name })).toBeChecked();
   });
 });
 
@@ -349,9 +452,9 @@ describe('Ranking de marcas (owner 23/12: "a la auditoría le falta el ranking d
   });
 
   it('is visible and under Resumen for who saved a layout before, even with the one of Métricas removed', async () => {
-    saved({ order: ['kpis', 'tabla', 'filtros', 'ranking_marcas'], visibility: { ranking_marcas: false }, plegados: ['ranking_marcas'] });
+    saved({ order: ['kpis', 'tabla', 'filtros', 'ranking_marcas', 'ventas_dia', 'envios'], visibility: { ranking_marcas: false, ventas_dia: false, envios: false }, plegados: ['ranking_marcas'] });
     await renderAudit();
-    await waitFor(() => expect(panels()).toEqual(['kpis', RANKING, 'tabla', 'filtros']));
+    await waitFor(() => expect(panels()).toEqual(['kpis', RANKING, 'ventas_dia_auditoria', 'envios_auditoria', 'tabla', 'filtros']));
     screen.getByRole('region', { name: 'Ranking de marcas' });
   });
 
@@ -401,11 +504,14 @@ describe('the table and its tools (S3)', () => {
 });
 
 describe('the view is the audit and nothing else (S5)', () => {
-  it('of the board it asks the KPIs and the brand ranking: no rotation, search nor board layout', async () => {
+  it('of the board it asks the KPIs and the panels: no rotation, search nor board layout', async () => {
     await renderAudit();
     await screen.findByRole('table', { name: 'Auditoría de stock' });
     const urls = api.get.mock.calls.map(([url]) => String(url));
-    expect([...new Set(urls.filter((url) => url.startsWith('/ml-metricas')))].sort()).toEqual(['/ml-metricas/board', '/ml-metricas/board/ranking-marcas']);
+    expect([...new Set(urls.filter((url) => url.startsWith('/ml-metricas')))]).toEqual(['/ml-metricas/board/ranking-marcas', '/ml-metricas/board']);
+    // Envíos asks once opened, under the same filters, as in Métricas.
+    await userEvent.click(screen.getByRole('button', { name: 'Por tipo de envío' }));
+    await waitFor(() => expect(calls('/ml-metricas/board/envios')).toHaveLength(1));
     expect(urls.filter((url) => url.includes('/view/rotacion'))).toEqual([]);
     expect(urls).not.toContain('/ml-publications/layouts/metricas');
     expect(api.get.mock.calls.filter(([url, config]) => url === '/ml-publications/presets' && config?.params?.vista === 'metricas')).toEqual([]);

@@ -130,6 +130,28 @@ describe('"Ocultar sin stock" left the board with the stock audit (own screen, o
   });
 });
 
+describe('the audit view of the URL', () => {
+  const audit = (search) => readMetricasUrl(new URLSearchParams(search), { sortKeys: SORT_KEYS, today: TODAY, auditoria: true });
+  const write = (view) => writeMetricasUrl(view, new URLSearchParams(), { auditoria: true }).toString();
+
+  it('starts with "Solo con ventas" off; turned on it is said in the link', () => {
+    expect(audit('').soloConVentas).toBe(false);
+    expect(write(audit(''))).toBe('');
+    expect(write({ ...audit(''), soloConVentas: true })).toBe('solo_ventas=1');
+    expect(audit('solo_ventas=1').soloConVentas).toBe(true);
+  });
+
+  it('an old "Ocultar sin stock" link is the stock anywhere, unless the link already says a Stock', () => {
+    expect(audit('sin_stock=ocultar').stock).toEqual(['anywhere']);
+    expect(audit('sin_stock=ocultar&stock=sin_dato').stock).toEqual(['sin_dato']);
+    expect(writeMetricasUrl(audit('sin_stock=ocultar'), new URLSearchParams('sin_stock=ocultar'), { auditoria: true }).toString()).toBe('stock=anywhere');
+  });
+
+  it('never reads what its table replaces, nor the alert of the sales without a product', () => {
+    expect(audit('agrupar=publication&dimension=marca&orden=units_30d&dir=asc&resumen=clientes&alertas=sin_producto')).toEqual(audit(''));
+  });
+});
+
 describe('sin-costo-filtro: the "Sin costo" filter', () => {
   it('round-trips the "Sin costo" alert, so a link to the filtered board opens it filtered', () => {
     const view = { ...DEFAULTS, alerts: ['sin_costo'] };

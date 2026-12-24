@@ -133,7 +133,7 @@ beforeEach(() => {
   api.get.mockImplementation((url, { params } = {}) => {
     if (url === '/ml-publications/view/stock-audit') return Promise.resolve({ data: { ...stockAuditLevelResponse(params), can_see_sales: true, can_see_margin: true } });
     if (url === '/ml-publications/view/stock-audit/facets') {
-      return Promise.resolve({ data: { product: { marcas: ['DEMO'], subcategorias: [] }, promo: { con_promo: 12, sin_promo: 31 } } });
+      return Promise.resolve({ data: { product: { marcas: ['DEMO'], subcategorias: [] }, promo: { con_promo: 12, sin_promo: 31 }, stock: { con_stock: 28, sin_stock: 13, sin_dato: 2, anywhere: 33 } } });
     }
     if (url === '/ml-publications/view/items') {
       return Promise.resolve({ data: BRANCHES[params?.item_ids] ?? { items: [], total: 0, limit: 100, offset: 0 } });
@@ -181,6 +181,19 @@ describe('Auditoría de stock, the whole page', () => {
       expect(cardTexts()).toEqual(audit);
       await shoot(`metricas-escritorio-${theme}`);
       metricas.unmount();
+    });
+
+    it(`${WIDTH} ${theme}: the Stock option for stock anywhere, picked, reads apart from the ERP ones in both screens`, async () => {
+      for (const vista of ['auditoria', null]) {
+        const screen = await mount(theme, vista);
+        await expect.poll(() => document.querySelector(`${STRIP} [data-kpi-value]`)).not.toBeNull();
+        const stock = screen.getByRole('group', { name: 'Filtrar por stock' });
+        await userEvent.click(stock.getByRole('button', { name: /^Con stock, esté donde esté/ }));
+        await expect.element(stock.getByRole('button', { name: /^Con stock, esté donde esté/ })).toHaveAttribute('aria-pressed', 'true');
+        for (const chip of stock.element().children) expect(chip.getBoundingClientRect().right).toBeLessThanOrEqual(WIDTH);
+        if (SHOTS_DIR) await screen.getByRole('region', { name: 'Filtros' }).screenshot({ path: `${SHOTS_DIR}/filtro-stock-${vista ?? 'metricas'}-${theme}.png` });
+        screen.unmount();
+      }
     });
 
     it(`${WIDTH} ${theme}: with Costos TP and Publicidad on, every card still fits`, async () => {

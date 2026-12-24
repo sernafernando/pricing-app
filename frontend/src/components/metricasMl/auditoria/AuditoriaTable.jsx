@@ -3,6 +3,7 @@ import { Download } from 'lucide-react';
 import { usePermisos } from '../../../contexts/PermisosContext';
 import { useLayoutStore } from '../../../hooks/useColumnLayout';
 import ColumnPicker from '../../ventasMl/ColumnPicker';
+import { TableFind } from '../../kit';
 import Pagination from '../../ventasMl/Pagination';
 import PresetMenu from '../../publicacionesMl/presets/PresetMenu';
 import usePresets from '../../publicacionesMl/presets/usePresets';
@@ -25,7 +26,8 @@ import styles from './StockAudit.module.css';
  * "Ver por" (brand, category, product) and its drill, the tree table with every column it had except Rotación
  * (veces), and its column system: the columns picker, the presets and the widths, saved per user under the `auditoria`
  * layout (the same one Publicaciones ML's audit used, so each user's columns carry over; it needs the audit
- * permission). A preset keeps the columns, the level and the sort. `audit` is `useMetricasAuditoria`'s.
+ * permission). A preset keeps the columns, the level, the sort and the page's filters. `audit` is `useMetricasAuditoria`'s;
+ * `find` (`useTableFind`'s) draws "Buscar en la tabla", `dense` the "Filas finas".
  */
 const SHARED_PRESETS_PERMISSION = 'ml_publicaciones.presets_compartidos';
 // What a row of the audit is at each level (auditoria-stock-niveles S1), for the pager's "de N …".
@@ -64,7 +66,7 @@ function StandaloneAuditoriaTable(props) {
   return <AuditoriaTableView columns={columns} tools={<AuditColumnTools presets={presets} columns={columns} />} {...props} />;
 }
 
-function AuditoriaTableView({ audit, columns, tools = null, onSelectItem, emptyMessage, periodLabel }) {
+function AuditoriaTableView({ audit, columns, tools = null, onSelectItem, emptyMessage, periodLabel, ivaLabel, find = null, dense = false }) {
   const { canSeeSales, canSeeMargin } = audit;
   const { columnLayout } = columns;
 
@@ -93,6 +95,7 @@ function AuditoriaTableView({ audit, columns, tools = null, onSelectItem, emptyM
       <div className={styles.auditoriaBar}>
         <AuditLevelBar filters={levelFilters} onChange={onLevelChange} names={audit.data?.grupo_nombres} />
         <div className={styles.auditoriaTools}>
+          {find && <TableFind find={find} />}
           {tools}
           <button
             type="button"
@@ -119,6 +122,9 @@ function AuditoriaTableView({ audit, columns, tools = null, onSelectItem, emptyM
         arrange={columnLayout.arrange}
         columnWidths={columnLayout.widths}
         periodLabel={periodLabel}
+        ivaLabel={ivaLabel}
+        dense={dense}
+        markedProduct={find?.marked?.key}
         onColumnResize={columnLayout.resize}
         nivel={audit.nivel}
         onDrill={(drill) => audit.setDrill(drill)}
@@ -126,7 +132,7 @@ function AuditoriaTableView({ audit, columns, tools = null, onSelectItem, emptyM
         onSort={(key) => audit.setSort(key)}
         onSelectItem={(item) => (onSelectItem ?? openAuditPublication)(item)}
         offset={0}
-        emptyMessage={emptyMessage ?? (audit.loading ? 'Cargando…' : auditEmptyMessage(Boolean(audit.exportParams?.ocultar_sin_stock)))}
+        emptyMessage={emptyMessage ?? (audit.loading ? 'Cargando…' : auditEmptyMessage(audit.exportParams))}
       />
       <Pagination
         total={audit.total}

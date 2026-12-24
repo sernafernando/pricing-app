@@ -56,12 +56,14 @@ const PERIOD_FIGURES = new Set(['markup_30d', 'facturado_30d', 'total_gauss_30d'
 
 /**
  * The columns the viewer may see. With a `periodLabel` (the audit inside Métricas, whose Período drives the sales)
- * Facturado / Total Gauss / Markup real are named by the period and the period's units column joins Ventas.
+ * Facturado / Total Gauss / Markup real are named by the period and the period's units column joins Ventas. `ivaLabel`
+ * ("sin IVA" / "con IVA", Por fuera's) follows Facturado, as on the Board.
  */
-export const auditColumnOptions = ({ canSeeSales, canSeeMargin, periodLabel = null }) =>
+export const auditColumnOptions = ({ canSeeSales, canSeeMargin, periodLabel = null, ivaLabel = null }) =>
   AUDIT_COLUMN_OPTIONS.flatMap((option) => {
     if ((option.sales && !canSeeSales) || (option.margin && !canSeeMargin)) return [];
-    const named = periodLabel && PERIOD_FIGURES.has(option.id) ? { ...option, label: option.label.replace('30D', periodLabel) } : option;
+    const label = periodLabel && PERIOD_FIGURES.has(option.id) ? option.label.replace('30D', periodLabel) : option.label;
+    const named = { ...option, label: ivaLabel && option.id === 'facturado_30d' ? `${label} ${ivaLabel}` : label };
     // The period's units lead the Ventas group, as the Board's units column does.
     return hasPeriodUnits(periodLabel) && option.id === 'unidades_7d'
       ? [{ id: 'unidades_periodo', label: periodUnitsLabel(periodLabel), group: VENTAS, sales: true }, named]

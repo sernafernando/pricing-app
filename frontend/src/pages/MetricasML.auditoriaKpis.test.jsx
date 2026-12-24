@@ -104,8 +104,9 @@ beforeEach(() => {
 afterEach(() => resetTiendasOficiales());
 
 describe('the same number in both screens', () => {
-  // What the board is asked about, without how its rows are paged and sorted.
-  const asked = () => Object.fromEntries(Object.entries(boardParams()).filter(([key]) => !['limit', 'offset', 'sort', 'sort_dir'].includes(key)));
+  // What the board is asked about, without how its rows are paged, sorted and counted.
+  const OWN = ['limit', 'offset', 'sort', 'sort_dir', 'stock_anywhere_count', 'stock_by_row'];
+  const asked = () => Object.fromEntries(Object.entries(boardParams()).filter(([key]) => !OWN.includes(key)));
   const visit = async (entry) => {
     const { unmount } = renderAt(entry);
     await loaded();
@@ -121,12 +122,17 @@ describe('the same number in both screens', () => {
     ['product, store, status and type filters', '?periodo=3m&marcas=EPSON&categorias=Impresoras&pms=7&tienda=57997&estado=active&tipo_excluir=full'],
     ['Todo', '?canal=todo&tienda=57997'],
     ['Por fuera', '?canal=fuera&marcas=EPSON'],
+    ['the row filters', '?stock=anywhere&ageing=over_60&alertas=sin_costo'],
   ])('%s', async (_, search) => {
     granted.set = new Set([AUDIT, ...ML, ...FUERA]);
+    // The one difference on entry: "Solo con ventas" starts off in the audit.
     const metricas = await visit(`/metricas-ml${search}`);
-    const audit = await visit(`/auditoria-stock${search}`);
+    const audit = await visit(`/auditoria-stock${search}${search ? '&' : '?'}solo_ventas=1`);
     expect(audit.params).toEqual(metricas.params);
-    expect(audit.ranking).toEqual(metricas.ranking);
+    // Stock is read by row in the audit, whose table counts so.
+    const { stock_by_row: byRow, ...ranking } = audit.ranking;
+    expect(byRow).toBe(search.includes('stock=') ? true : undefined);
+    expect(ranking).toEqual(metricas.ranking);
     expect(audit.cards).toEqual(metricas.cards);
   });
 
@@ -140,24 +146,39 @@ describe('the same number in both screens', () => {
     expect(audit.cards).not.toEqual(without.cards);
   });
 
-  it('a board filter the audit does not draw never changes its KPIs, not even from a link', async () => {
+  it.each([
+    [true, 'con IVA'],
+    [false, 'sin IVA'],
+  ])('Por fuera the table follows the same saved VAT choice as the KPIs (con_iva %s)', async (saved, label) => {
+    granted.set = new Set([AUDIT, ...ML, ...FUERA]);
+    conIva = saved;
+    renderAt('/auditoria-stock?canal=fuera');
+    await loaded();
+    await screen.findByRole('columnheader', { name: new RegExp(`^Facturado .* ${label}$`) });
+    // Never a first answer with the other choice.
+    for (const [, { params }] of calls(AUDIT_URL)) expect(params.con_iva).toBe(saved ? undefined : false);
+    await userEvent.click(screen.getByRole('switch', { name: /IVA/ }));
+    await waitFor(() => expect(calls(AUDIT_URL).at(-1)[1].params.con_iva).toBe(saved ? false : undefined));
+  });
+
+  it('what the table replaces never changes its KPIs, not even from a link', async () => {
     const plain = await visit('/auditoria-stock');
-    const linked = await visit('/auditoria-stock?alertas=sin_ventas_30d&stock=con_stock&ageing=over_60&solo_con_ventas=0&agrupar=publication');
+    const linked = await visit('/auditoria-stock?agrupar=publication&dimension=marca&orden=units_30d&dir=asc&alertas=sin_producto');
     expect(linked.params).toEqual(plain.params);
   });
 });
 
 describe("the audit's filters drive the Métricas KPIs", () => {
-  it('Ocultar sin stock and Promo aplicada go to both requests', async () => {
+  it('Stock and Promo aplicada go to both requests', async () => {
     renderAt();
     await loaded();
     expect(boardParams()).not.toHaveProperty('promo_aplicada');
-    expect(boardParams()).not.toHaveProperty('ocultar_sin_stock');
-    await userEvent.click(screen.getByRole('switch', { name: 'Ocultar sin stock' }));
+    expect(boardParams()).not.toHaveProperty('stock_by_row');
+    await userEvent.click(within(screen.getByRole('group', { name: 'Filtrar por stock' })).getByRole('button', { name: /^Con stock, esté/ }));
     await userEvent.click(within(screen.getByRole('group', { name: 'Filtrar por promo aplicada' })).getByRole('button', { name: /^Con promo aplicada/ }));
-    await waitFor(() => expect(boardParams()).toMatchObject({ promo_aplicada: 'con', ocultar_sin_stock: true }));
-    expect(calls(AUDIT_URL).at(-1)[1].params).toMatchObject({ promo_aplicada: 'con', ocultar_sin_stock: true });
-    await waitFor(() => expect(rankingParams()).toMatchObject({ promo_aplicada: 'con', ocultar_sin_stock: true }));
+    await waitFor(() => expect(boardParams()).toMatchObject({ promo_aplicada: 'con', stock: 'anywhere', stock_by_row: true }));
+    expect(calls(AUDIT_URL).at(-1)[1].params).toMatchObject({ promo_aplicada: 'con', product_stock: 'anywhere' });
+    await waitFor(() => expect(rankingParams()).toMatchObject({ promo_aplicada: 'con', stock: 'anywhere', stock_by_row: true }));
   });
 
   it('on Por fuera the store, status and type go by the products with such a publication', async () => {
@@ -171,7 +192,7 @@ describe("the audit's filters drive the Métricas KPIs", () => {
   it('Métricas itself never sends them', async () => {
     renderAt('/metricas-ml?promo_aplicada=con&tienda=57997');
     await loaded();
-    for (const key of ['promo_aplicada', 'ocultar_sin_stock', 'fuera_by_publication']) expect(boardParams()).not.toHaveProperty(key);
+    for (const key of ['promo_aplicada', 'stock_by_row', 'fuera_by_publication']) expect(boardParams()).not.toHaveProperty(key);
   });
 });
 
@@ -218,14 +239,16 @@ describe('Comparar con, Costos TP and Publicidad', () => {
     await waitFor(() => expect(boardParams().comparar_con).not.toBe(before));
   });
 
-  it('Costos TP brings the Total TP card, with its count as plain text (the audit has no alerts)', async () => {
+  it('Costos TP brings the Total TP card, whose count turns the "Sin costo" alert on for both', async () => {
     renderAt();
     await loaded();
     expect(labels()).not.toContain('Total TP');
     await userEvent.click(screen.getByRole('switch', { name: 'Costos TP' }));
     await waitFor(() => expect(labels()).toContain('Total TP'));
     expect(boardParams().costos_tp).toBe(true);
-    expect(within(strip()).queryAllByRole('button')).toEqual([]);
+    await userEvent.click(within(strip()).getAllByRole('button')[0]);
+    await waitFor(() => expect(boardParams().alerts).toBe('sin_costo'));
+    await waitFor(() => expect(calls(AUDIT_URL).at(-1)[1].params).toMatchObject({ alerts: 'sin_costo', costos_tp: true }));
   });
 
   it('a TP request the API refuses says why and turns the switch back off', async () => {

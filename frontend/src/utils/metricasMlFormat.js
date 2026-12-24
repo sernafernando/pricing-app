@@ -77,9 +77,22 @@ export const PUB_TYPE_OPTIONS = ['clasica', 'premium', 'catalogo', 'full'];
 export const PUB_TYPE_LABELS = { clasica: 'Clásica', premium: 'Premium', catalogo: 'Catálogo', full: 'Full' };
 
 /** The row's ERP stock buckets (`STOCK_BUCKETS` in the board service):
- * "Sin dato" = the product has no stock in the ERP mirror. */
-export const STOCK_OPTIONS = ['con_stock', 'sin_stock', 'sin_dato'];
-export const STOCK_LABELS = { con_stock: 'Con stock', sin_stock: 'Sin stock', sin_dato: 'Sin dato' };
+ * "Sin dato" = the product has no stock in the ERP mirror. `anywhere` is not one of them: it also counts Full,
+ * variants and packs, and overlaps the others. */
+export const STOCK_OPTIONS = ['con_stock', 'sin_stock', 'sin_dato', 'anywhere'];
+export const STOCK_LABELS = {
+  con_stock: 'Con stock',
+  sin_stock: 'Sin stock',
+  sin_dato: 'Sin dato',
+  // Owner 23/12: "no importa donde este el stock", "ponelo como un filtro más".
+  anywhere: 'Con stock, esté donde esté',
+};
+export const STOCK_HINTS = {
+  con_stock: 'Tiene stock en el ERP (depósito 1). No cuenta Full',
+  sin_stock: 'No tiene stock en el ERP (depósito 1). Puede tener en Full',
+  sin_dato: 'El ERP no informa el stock del producto',
+  anywhere: 'Tiene stock en el ERP (depósito 1) o en Full, contando sus variantes y packs: con uno alcanza',
+};
 
 /** The ageing KPI's buckets (`AGEING_BUCKETS` in the board service), with
  * the same tones as the Ageing column (`ageingTone`). */

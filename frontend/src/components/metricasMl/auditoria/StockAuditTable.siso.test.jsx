@@ -56,6 +56,21 @@ describe('Markup actual c/ SO on Auditoría de stock', () => {
     expect(within(sisoCell(container)).getByText('11,0% – 32,0%')).toBeInTheDocument();
   });
 
+  it('an ERP stock nobody knows reads "—", and the total is said only when Full has units', () => {
+    const cells = (full) => {
+      const node = { ...AUDIT_NOTEBOOK, erp_sin_dato: true, erp: { unidades: 0, usd: 0, ars: 0 }, full: { unidades: full, usd: full * 10, ars: full * 10000 }, total: { unidades: full, usd: full * 10, ars: full * 10000 } };
+      const { container, unmount } = renderAudit(flattenAudit([node], new Set(), {}));
+      const texts = ['unidades_erp', 'valor_erp', 'unidades_total', 'valor_total'].map((key) => container.querySelector(`tbody td[data-column="${key}"]`).textContent);
+      unmount();
+      return texts;
+    };
+    expect(cells(0)).toEqual(['—', '—', '—', '—']);
+    const [erp, erpValue, total, totalValue] = cells(7);
+    expect([erp, erpValue]).toEqual(['—', '—']);
+    expect(total).toBe('7');
+    expect(totalValue).toContain('70');
+  });
+
   it('a row without a value reads "—"', () => {
     const { container } = renderAudit(flattenAudit([{ ...AUDIT_NOTEBOOK, markup_siso: null }], new Set(), {}));
     expect(sisoCell(container)).toHaveTextContent('—');

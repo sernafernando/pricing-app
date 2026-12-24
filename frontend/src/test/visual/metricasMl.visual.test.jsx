@@ -237,7 +237,7 @@ describe('Métricas ML board (visual)', () => {
           document.querySelector(`[role="group"][aria-label="${name}"]`),
         );
         const chips = groups.flatMap((group) => [...group.querySelectorAll('button')]);
-        expect(chips).toHaveLength(6);
+        expect(chips).toHaveLength(7);
         // Every control on ONE line, whole, inside the page.
         for (const el of [toggle, hint, ...chips]) {
           expect(el.getClientRects(), el.textContent).toHaveLength(1);

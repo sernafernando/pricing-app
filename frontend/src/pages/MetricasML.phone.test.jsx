@@ -122,7 +122,8 @@ describe('MetricasML on a phone', () => {
 
   it('"Cargar 20 más" asks the next 20 with the same filters and appends them', async () => {
     await renderPhone();
-    const before = lastBoardParams();
+    const { stock_anywhere_count: counted, ...before } = lastBoardParams();
+    expect(counted).toBe(true);
 
     await userEvent.click(screen.getByRole('button', { name: 'Cargar 20 más' }));
 
@@ -136,7 +137,7 @@ describe('MetricasML on a phone', () => {
 
     await userEvent.click(screen.getByRole('button', { name: /^Filtros/ }));
     const sheet = screen.getByRole('dialog', { name: 'Filtros' });
-    await userEvent.click(within(within(sheet).getByRole('group', { name: 'Filtrar por stock' })).getByRole('button', { name: /Con stock/ }));
+    await userEvent.click(within(within(sheet).getByRole('group', { name: 'Filtrar por stock' })).getByRole('button', { name: /^Con stock ·/ }));
     await waitFor(() => expect(lastBoardParams().stock).toBe('con_stock'));
 
     await userEvent.click(within(sheet).getByRole('button', { name: 'Ver 471 productos' }));

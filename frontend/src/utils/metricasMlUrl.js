@@ -17,6 +17,10 @@ import { CANALES, COSTOS, DEFAULT_CANAL, DEFAULT_COSTO, canalInicial } from './m
  * The channel (vpf-metricas-canal-fe): `canal=fuera|todo` (ML, the default, is never written, so every existing link
  * keeps meaning what it meant), `costo=costo` (Costo D is the default) and the fuera filters `empresas` and
  * `vendedores` (free text, CSV). `canales` (the ones the viewer may use) moves a link to one it may.
+ *
+ * `auditoria`: the Auditoría de stock, the same view with another table. It lists the stock nobody sold too, so
+ * "Solo con ventas" starts off there (`solo_ventas=1` turns it on), and what its table replaces (grouping, dimension,
+ * the board's sort, Por fuera's summaries) is never read nor written. Its old `sin_stock=ocultar` is `stock=anywhere`.
  */
 
 export const DEFAULT_PRESET = 'mesActual';
@@ -30,7 +34,7 @@ const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 // The board's sets (`board.PUB_STATUSES`, `PUB_TYPES`, `STOCK_BUCKETS`, `AGEING_BUCKETS`, `ALERTS`).
 const PUB_STATUS = ['active', 'paused', 'closed', 'under_review'];
 const PUB_TYPE = ['clasica', 'premium', 'catalogo', 'full'];
-const STOCK = ['con_stock', 'sin_stock', 'sin_dato'];
+const STOCK = ['con_stock', 'sin_stock', 'sin_dato', 'anywhere'];
 const AGEING = ['up_to_30', 'from_31_to_60', 'over_60'];
 const LISTS = {
   pubStatus: ['estado', PUB_STATUS],
@@ -106,8 +110,16 @@ export function sortOnGroupChange(sort, from, to) {
   return sort;
 }
 
+// What the audit's own table replaces.
+const TABLE_PARAMS = ['agrupar', 'dimension', 'orden', 'dir', 'resumen'];
+/** The params an audit's preset keeps besides its level and sort: Métricas' filters and its own "Promo aplicada". */
+export const AUDIT_FILTER_PARAMS = [...OWN_PARAMS.filter((param) => !TABLE_PARAMS.includes(param)), 'promo_aplicada'];
+
+/** The alert of the sales with no product: the audit, a list of products, has no row for them. */
+export const SIN_PRODUCTO = 'sin_producto';
+
 /** The view with nothing chosen: the current month, by product, every filter off, by gross. */
-export function defaultView(today = businessToday()) {
+export function defaultView(today = businessToday(), { auditoria = false } = {}) {
   return {
     range: { ...calcularRangoPreset(DEFAULT_PRESET, today), filtro: DEFAULT_PRESET },
     compararCon: 'periodo_anterior',
@@ -117,7 +129,7 @@ export function defaultView(today = businessToday()) {
     productFilters: { marcas: [], categorias: [], subcategorias: [], pms: [] },
     storeFilter: '',
     ...Object.fromEntries(Object.keys(LISTS).map((key) => [key, []])),
-    soloConVentas: true,
+    soloConVentas: !auditoria,
     sort: { key: 'gross', desc: true },
     canal: DEFAULT_CANAL,
     costo: DEFAULT_COSTO,
@@ -153,24 +165,24 @@ function readRange(params, today) {
   return { ...calcularRangoPreset(periodo, today), filtro: periodo };
 }
 
-export function readMetricasUrl(params, { sortKeys, today = businessToday(), canales = CANALES }) {
-  const view = defaultView(today);
+export function readMetricasUrl(params, { sortKeys, today = businessToday(), canales = CANALES, auditoria = false }) {
+  const view = defaultView(today, { auditoria });
   view.canal = canalInicial(CANALES.includes(params.get('canal')) ? params.get('canal') : DEFAULT_CANAL, canales);
   if (COSTOS.includes(params.get('costo'))) view.costo = params.get('costo');
   view.empresas = csv(params, 'empresas');
   view.vendedores = csv(params, 'vendedores');
-  if (RESUMENES.includes(params.get('resumen'))) view.resumen = params.get('resumen');
+  if (!auditoria && RESUMENES.includes(params.get('resumen'))) view.resumen = params.get('resumen');
   const range = readRange(params, today);
   if (range) view.range = range;
   if (COMPARE.has(params.get('comparar'))) view.compararCon = params.get('comparar');
   // Por fuera has no publication view (the board answers 422): such a link opens by product.
-  if (GROUP_BY.has(params.get('agrupar')) && !(view.canal === 'fuera' && params.get('agrupar') === 'publication')) {
+  if (!auditoria && GROUP_BY.has(params.get('agrupar')) && !(view.canal === 'fuera' && params.get('agrupar') === 'publication')) {
     view.groupBy = params.get('agrupar');
   }
-  if (DIMENSIONS.has(params.get('dimension'))) view.dimension = params.get('dimension');
+  if (!auditoria && DIMENSIONS.has(params.get('dimension'))) view.dimension = params.get('dimension');
   if (params.get('q')) view.searchQuery = params.get('q');
   if (params.get('tienda')) view.storeFilter = params.get('tienda');
-  if (params.get('solo_ventas') === '0') view.soloConVentas = false;
+  if (['0', '1'].includes(params.get('solo_ventas'))) view.soloConVentas = params.get('solo_ventas') === '1';
 
   for (const [key, ids] of Object.entries(PRODUCT_LISTS)) {
     const values = csv(params, key);
@@ -178,6 +190,13 @@ export function readMetricasUrl(params, { sortKeys, today = businessToday(), can
   }
   for (const [key, [param, known]] of Object.entries(LISTS)) {
     view[key] = csv(params, param).filter((value) => known.includes(value));
+  }
+
+  if (auditoria) {
+    view.alerts = view.alerts.filter((alert) => alert !== SIN_PRODUCTO);
+    const old = params.get('sin_stock') === 'ocultar' && !view.stock.length && !view.stockExclude.length;
+    if (old) view.stock = ['anywhere'];
+    return view;
   }
 
   view.sort = defaultSortFor(view.groupBy);
@@ -190,10 +209,11 @@ export function readMetricasUrl(params, { sortKeys, today = businessToday(), can
 }
 
 /** `current` with the view's params rewritten: what is at its default goes, a param of someone else stays. */
-export function writeMetricasUrl(view, current = new URLSearchParams()) {
+export function writeMetricasUrl(view, current = new URLSearchParams(), { auditoria = false } = {}) {
   const params = new URLSearchParams(current);
   OWN_PARAMS.forEach((param) => params.delete(param));
-  const defaults = defaultView();
+  if (auditoria) params.delete('sin_stock');
+  const defaults = defaultView(undefined, { auditoria });
   const { range } = view;
   if (range.filtro === 'custom') {
     params.set('periodo', 'custom');
@@ -213,7 +233,7 @@ export function writeMetricasUrl(view, current = new URLSearchParams()) {
   for (const [key, [param]] of Object.entries(LISTS)) {
     if (view[key].length) params.set(param, view[key].join(','));
   }
-  if (!view.soloConVentas) params.set('solo_ventas', '0');
+  if (view.soloConVentas !== defaults.soloConVentas) params.set('solo_ventas', view.soloConVentas ? '1' : '0');
   if (view.canal && view.canal !== DEFAULT_CANAL) params.set('canal', view.canal);
   if (view.costo && view.costo !== DEFAULT_COSTO) params.set('costo', view.costo);
   if (view.empresas?.length) params.set('empresas', view.empresas.join(','));

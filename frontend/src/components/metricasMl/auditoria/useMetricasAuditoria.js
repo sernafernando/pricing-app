@@ -7,7 +7,7 @@ import {
   AUDIT_LEVELS,
   auditFilterParams,
   auditPermissions,
-  auditProductScopeParams,
+  auditPublicationParams,
   buildAuditoriaParams,
   effectiveAuditSort,
   nextAuditSort,
@@ -32,26 +32,27 @@ function publicationsParams(options, node, offset) {
   // The publications follow the page's period too: their figures are the same as their product's.
   const { date_from, date_to } = auditFilterParams(options);
   const period = { ...(date_from && { date_from }), ...(date_to && { date_to }) };
-  return { ...auditProductScopeParams(options), ...period, ...node.params, orden: 'tipo,actividad', dir: 'asc,desc', limit: BRANCH_PAGE, offset };
+  return { ...auditPublicationParams(options), ...period, ...node.params, orden: 'tipo,actividad', dir: 'asc,desc', limit: BRANCH_PAGE, offset };
 }
 
+const NO_ROW_PARAMS = {};
 const NO_DRILL = { grupo_marca: '', grupo_categoria: '' };
 
 /**
  * The Auditoría of Métricas ML (metricas-auditoria S1-S6): one page of `GET /view/stock-audit` (rows, KPIs, the BNA
- * rate) for Métricas' period, search, product, store and publication filters (`auditFilterParams`), the sales channel (`canal`) and "Ocultar sin stock", plus the
- * audit's own level ("Ver por"), drill, sort and page, kept here. A row the user opens brings what it holds: a
+ * rate) for Métricas' period, search, product, store and publication filters (`auditFilterParams`), the sales channel (`canal`) and
+ * Métricas' row filters (`rowParams`, `auditRowParams`' answer), plus the audit's own level ("Ver por"), drill, sort and page, kept here. A row the user opens brings what it holds: a
  * category its products, a product or a variant its publications. Changing any filter goes back to page 1 and closes
  * the opened rows; an answer to an older request is dropped (and its request aborted).
  *
- * Returns `{ data, rows, loading, error, total, toggle, loadMore, reload, sort, setSort, page, setPage, nivel,
+ * Returns `{ data, rows, loading, error, total, toggle, loadMore, reload, findRows, sort, setSort, page, setPage, nivel,
  * setNivel, drill, setDrill }`; `sort` is `{ key, dir }` as the table header reads it.
  */
 export default function useMetricasAuditoria({
   canal = 'ml',
   searchQuery = '',
   productFilters = {},
-  ocultarSinStock = false,
+  rowParams = NO_ROW_PARAMS,
   storeFilter = '',
   pubStatus,
   pubType,
@@ -73,7 +74,7 @@ export default function useMetricasAuditoria({
       canal,
       searchQuery,
       productFilters,
-      ocultarSinStock,
+      rowParams,
       storeFilter,
       pubStatus,
       pubType,
@@ -83,7 +84,7 @@ export default function useMetricasAuditoria({
       dateFrom,
       dateTo,
     }),
-    [canal, searchQuery, productFilters, ocultarSinStock, storeFilter, pubStatus, pubType, pubStatusExclude, pubTypeExclude, promoAplicada, dateFrom, dateTo],
+    [canal, searchQuery, productFilters, rowParams, storeFilter, pubStatus, pubType, pubStatusExclude, pubTypeExclude, promoAplicada, dateFrom, dateTo],
   );
   const filterKey = JSON.stringify(auditFilterParams(filterOptions));
   const [view, setView] = useState({ filterKey, nivel: AUDIT_LEVELS[0], drill: NO_DRILL, sort: null, page: 1, expanded: [] });
@@ -211,6 +212,8 @@ export default function useMetricasAuditoria({
 
   return {
     exportParams,
+    // buscar-en-tabla: where the products matching `text` sit in the whole list (`{ total, matches }`); by product only.
+    findRows: (text) => publicacionesMlAPI.stockAudit({ ...exportParams, find: text }).then((response) => response.data.find),
     canSeeSales,
     canSeeMargin,
     data,

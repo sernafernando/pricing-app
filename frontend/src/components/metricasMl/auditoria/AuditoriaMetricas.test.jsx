@@ -2,10 +2,9 @@ import { describe, it, expect, vi } from 'vitest';
 import { render, screen, within } from '@testing-library/react';
 import AuditoriaValorStock from './AuditoriaValorStock';
 import StockAuditTable from './StockAuditTable';
-import OcultarSinStock from './OcultarSinStock';
 import { flattenAudit } from './stockAuditRows';
 import { AUDIT_COLUMN_OPTIONS } from './auditOptions';
-import { AUDIT_SORTS, auditEmptyMessage, mayAuditSort, normalizeAuditPresetParams, auditPermissions, effectiveAuditSort, openAuditPublication } from './auditParams';
+import { AUDIT_SORTS, auditEmptyMessage, auditFacetParams, auditRowParams, mayAuditSort, normalizeAuditPresetParams, auditPermissions, effectiveAuditSort, openAuditPublication } from './auditParams';
 import { AUDIT_NOTEBOOK, stockAuditResponse } from '../../../test/visual/stockAuditFixtures';
 
 describe('the audit KPI cards (auditoria-stock S7)', () => {
@@ -120,16 +119,69 @@ describe('the period units sort', () => {
     expect(mayAuditSort('unidades_periodo', { canSeeSales: false })).toBe(false);
     expect(normalizeAuditPresetParams({ orden: 'unidades_periodo', dir: 'desc' })).toEqual({ orden: 'unidades_periodo', dir: 'desc' });
   });
+
+  it('a preset keeps the filters, and the sort and level of the entry are no choice', () => {
+    const entry = { nivel: 'marca', orden: 'valor_total', dir: 'desc' };
+    expect(normalizeAuditPresetParams(entry)).toEqual({});
+    expect(normalizeAuditPresetParams({ ...entry, dir: 'asc' })).toEqual({ orden: 'valor_total', dir: 'asc' });
+    expect(normalizeAuditPresetParams({ ...entry, stock: 'anywhere', solo_ventas: '1', agrupar: 'publication' })).toEqual({ stock: 'anywhere', solo_ventas: '1' });
+  });
 });
 
-describe('Ocultar sin stock (metricas-auditoria S6)', () => {
-  it('is a switch that asks for the other state', () => {
-    const onChange = vi.fn();
-    render(<OcultarSinStock value={false} onChange={onChange} />);
-    const chip = screen.getByRole('switch', { name: 'Ocultar sin stock' });
-    expect(chip).toHaveAttribute('aria-checked', 'false');
-    chip.click();
-    expect(onChange).toHaveBeenCalledWith(true);
+describe("Métricas' filters on the audit's rows (auditRowParams)", () => {
+  const BOARD = {
+    stock: 'anywhere',
+    stock_exclude: 'sin_dato',
+    solo_con_ventas: true,
+    ageing: 'over_60',
+    ageing_exclude: 'from_31_to_60',
+    alerts: 'pausada_con_stock',
+    costo: 'reposicion',
+    empresas: 'A',
+    vendedores: 'Ana',
+    comparar_con: 'anterior',
+    publicidad: 'mla',
+    costos_tp: true,
+  };
+
+  it('reads them off the params the KPIs are asked with, Stock under its own name', () => {
+    expect(auditRowParams(BOARD)).toEqual({
+      product_stock: 'anywhere',
+      product_stock_exclude: 'sin_dato',
+      solo_con_ventas: true,
+      ageing: 'over_60',
+      ageing_exclude: 'from_31_to_60',
+      alerts: 'pausada_con_stock',
+      costo: 'reposicion',
+      empresas: 'A',
+      vendedores: 'Ana',
+    });
+  });
+
+  it('sends what only the KPIs show with the alerts that read it', () => {
+    expect(auditRowParams({ ...BOARD, alerts: 'margen_cayendo' })).toMatchObject({ comparar_con: 'anterior', publicidad: 'mla', costos_tp: true });
+    const cost = auditRowParams({ ...BOARD, alerts: 'sin_costo' });
+    expect(cost.costos_tp).toBe(true);
+    expect(cost).not.toHaveProperty('comparar_con');
+  });
+
+  it('says the VAT only when it is off, and without Métricas asks for the stock alone', () => {
+    expect(auditRowParams({}, { sinIva: true })).toEqual({ con_iva: false });
+    expect(auditRowParams({ stock: 'anywhere', solo_con_ventas: true, alerts: 'sin_costo', costos_tp: true }, { canSeeRowFilters: false })).toEqual({
+      product_stock: 'anywhere',
+    });
+  });
+
+  it('the facets read the sales only while a row filter does', () => {
+    const period = { canal: 'fuera', dateFrom: '2026-12-01', dateTo: '2026-12-23' };
+    expect(auditFacetParams({ ...period, rowParams: { product_stock: 'anywhere', empresas: 'A', con_iva: false } })).toEqual({ product_stock: 'anywhere' });
+    expect(auditFacetParams({ ...period, rowParams: { solo_con_ventas: true, empresas: 'A', con_iva: false } })).toEqual({
+      canal: 'fuera',
+      date_from: '2026-12-01',
+      date_to: '2026-12-23',
+      solo_con_ventas: true,
+      empresas: 'A',
+    });
   });
 });
 
@@ -141,9 +193,10 @@ describe('a publication of the audit opens in Publicaciones ML (metricas-auditor
     open.mockRestore();
   });
 
-  it('with "Ocultar sin stock" off, the empty table does not speak of stock', () => {
-    expect(auditEmptyMessage(false)).toBe('Ningún producto coincide con los filtros');
-    expect(auditEmptyMessage(true)).toBe('Ningún producto con stock coincide con los filtros');
+  it('the empty table speaks of stock only while the products with it are asked for', () => {
+    expect(auditEmptyMessage(null)).toBe('Ningún producto coincide con los filtros');
+    expect(auditEmptyMessage({ product_stock: 'sin_stock' })).toBe('Ningún producto coincide con los filtros');
+    expect(auditEmptyMessage({ product_stock: 'anywhere' })).toBe('Ningún producto con stock coincide con los filtros');
   });
 });
 

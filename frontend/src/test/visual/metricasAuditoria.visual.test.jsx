@@ -1,17 +1,16 @@
 /**
- * The Auditoría of Métricas ML (metricas-auditoria S4-S6) -- its panels (KPI cards, "Ocultar sin stock", the
+ * The Auditoría of Métricas ML (metricas-auditoria S4-S6) -- its panels (KPI cards, the
  * audit table with "Ver por", presets, columns and export) with real CSS in real Chromium, over invented
  * `GET /view/stock-audit` and `/view/items` answers (`stockAuditFixtures`). Checks they fit a 1440 window in both
  * themes and, with `VITE_AUDITORIA_SHOTS_DIR`, takes the review screenshots.
  *
  *   VITE_AUDITORIA_SHOTS_DIR=<dir> run_tests.sh frontend src/test/visual/metricasAuditoria.visual.test.jsx
  */
-import { useState } from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render } from 'vitest-browser-react';
 import { page, userEvent } from 'vitest/browser';
 import { setTheme, tokenColor } from './visualHelpers';
-import { AuditoriaTable, AuditoriaValorStock, OcultarSinStock, useMetricasAuditoria } from '../../components/metricasMl/auditoria';
+import { AuditoriaTable, AuditoriaValorStock, useMetricasAuditoria } from '../../components/metricasMl/auditoria';
 import { publicacionesMlAPI } from '../../services/api';
 import { AUDIT_CARTRIDGE_ITEMS, AUDIT_NOTEBOOK_ITEMS, AUDIT_PACK_ITEMS, stockAuditLevelResponse } from './stockAuditFixtures';
 
@@ -53,8 +52,7 @@ const WIDTH = 1440;
 const NO_FILTERS = { marcas: [], categorias: [], subcategorias: [], pms: [] };
 
 function Harness() {
-  const [ocultar, setOcultar] = useState(false);
-  const audit = useMetricasAuditoria({ canal: 'todo', searchQuery: '', productFilters: NO_FILTERS, ocultarSinStock: ocultar, enabled: true });
+  const audit = useMetricasAuditoria({ canal: 'todo', searchQuery: '', productFilters: NO_FILTERS, enabled: true });
   return (
     <div
       data-shell
@@ -66,7 +64,6 @@ function Harness() {
         gap: 'var(--space-3)',
       }}
     >
-      <OcultarSinStock value={ocultar} onChange={setOcultar} />
       <AuditoriaValorStock audit={audit} />
       <AuditoriaTable audit={audit} />
     </div>
@@ -147,14 +144,6 @@ describe('Auditoría in Métricas ML', () => {
       screen.unmount();
     });
   }
-
-  it(`${WIDTH} light: "Ocultar sin stock" asks the server again (S6)`, async () => {
-    const screen = await renderAudit();
-    await userEvent.click(screen.getByRole('switch', { name: 'Ocultar sin stock' }));
-    await expect.element(screen.getByRole('switch', { name: 'Ocultar sin stock' })).toHaveAttribute('aria-checked', 'true');
-    expect(publicacionesMlAPI.stockAudit.mock.calls.at(-1)[0]).toMatchObject({ ocultar_sin_stock: true, canal: 'todo' });
-    screen.unmount();
-  });
 
   it(`${WIDTH} light: the column picker lists the audit's columns, without Rotación (veces)`, async () => {
     const screen = await renderAudit();

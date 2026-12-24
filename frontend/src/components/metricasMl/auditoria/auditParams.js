@@ -1,11 +1,12 @@
 /**
  * The Auditoría's request (metricas-auditoria S1-S6), out of Métricas ML's own state: the page's search and product
  * filters (marcas, categorías, subcategorías, PMs), the channel of its sales (`canal`, S1: only the sales columns
- * change), "Ocultar sin stock" (S6), and the audit's own level, drill, sort and page. The server narrows a PM to their
- * own products whatever is asked (S3).
+ * change), Métricas' row filters (`auditRowParams`), and the audit's own level, drill, sort and page. The server narrows
+ * a PM to their own products whatever is asked (S3).
  */
 
-import { DEFAULT_COSTO, figurasOcultas, margenPermitido } from '../../../utils/metricasMlCanal';
+import { figurasOcultas, margenPermitido } from '../../../utils/metricasMlCanal';
+import { AUDIT_FILTER_PARAMS } from '../../../utils/metricasMlUrl';
 
 // The level the table starts at (auditoria-stock-niveles S1): brands, categories or products, brands first.
 export const AUDIT_LEVELS = ['marca', 'categoria', 'producto'];
@@ -64,25 +65,20 @@ const storesParam = (stores) =>
     .join(',');
 
 /**
- * The filters every audit request carries (the page, its groups' products and the publications of a product), in the
+ * The filters on the PUBLICATIONS (a product's publications are asked under these alone), in the
  * audit's own vocabulary. Métricas' state names map one to one: its store chips (`storeFilter`, `sin_tienda` -> `none`)
  * to `tiendas`, `pubStatus` / `pubType` and their exclusions to `estado` / `tipo` / `estado_excluir` / `tipo_excluir`
- * (the same values: Métricas' sets are within the audit's), "Promo aplicada" (`con` | `sin`) as is, and the Período
- * (`dateFrom` / `dateTo`, YYYY-MM-DD) to `date_from` / `date_to`.
+ * (the same values: Métricas' sets are within the audit's), and "Promo aplicada" (`con` | `sin`) as is.
  */
-export function auditFilterParams({
-  canal = 'ml',
+export function auditPublicationParams({
   searchQuery = '',
   productFilters = {},
-  ocultarSinStock = false,
   storeFilter = '',
   pubStatus = [],
   pubType = [],
   pubStatusExclude = [],
   pubTypeExclude = [],
   promoAplicada = '',
-  dateFrom = '',
-  dateTo = '',
 }) {
   const params = {};
   const q = searchQuery.trim();
@@ -102,31 +98,52 @@ export function auditFilterParams({
     if (value) params[param] = value;
   }
   if (promoAplicada) params.promo_aplicada = promoAplicada;
+  return params;
+}
+
+/** The filters every audit request carries (the page, its groups' products, the export, the find): the publication
+ * ones, the sales channel, Métricas' row filters (`rowParams`, `auditRowParams`' own) and the Período (`dateFrom` /
+ * `dateTo`, YYYY-MM-DD). */
+export function auditFilterParams({ canal = 'ml', dateFrom = '', dateTo = '', rowParams = {}, ...filters }) {
+  const params = { ...auditPublicationParams(filters), ...rowParams };
   if (canal !== 'ml') params.canal = canal;
-  if (ocultarSinStock) params.ocultar_sin_stock = true;
   if (dateFrom) params.date_from = dateFrom;
   if (dateTo) params.date_to = dateTo;
   return params;
 }
 
-/** What the Métricas KPIs of the audit read whatever a link says: Métricas' own defaults for the controls this view
- * does not draw, so a filter that is not on screen never changes a number (`buildMetricasMLParams`' names). */
-export const AUDIT_BOARD_DEFAULTS = {
-  groupBy: 'product',
-  alerts: [],
-  stock: [],
-  stockExclude: [],
-  ageing: [],
-  ageingExclude: [],
-  soloConVentas: true,
-  costo: DEFAULT_COSTO,
-  empresas: [],
-  vendedores: [],
-};
+const ROW_FILTERS = ['solo_con_ventas', 'ageing', 'ageing_exclude', 'alerts'];
+
+/**
+ * Métricas' filters on the audit's rows, out of the very params its KPIs are asked with (`board`,
+ * `buildMetricasMLParams`), so the table and the KPIs can never read different ones. Stock is `product_stock` there
+ * (the audit's `stock` is Publicaciones ML's). What only the KPIs show (Comparar con, Publicidad, Costos TP) goes along
+ * just with an alert that reads it. `sinIva`: Por fuera's Facturado without VAT.
+ */
+export function auditRowParams(board, { canSeeRowFilters = true, sinIva = false } = {}) {
+  const params = {};
+  if (board.stock) params.product_stock = board.stock;
+  if (board.stock_exclude) params.product_stock_exclude = board.stock_exclude;
+  if (sinIva) params.con_iva = false;
+  for (const key of ['costo', 'empresas', 'vendedores']) if (board[key]) params[key] = board[key];
+  // They need Métricas' permission: the server answers 403 without it.
+  if (!canSeeRowFilters) return params;
+  for (const key of ROW_FILTERS) if (board[key]) params[key] = board[key];
+  const alerts = (board.alerts ?? '').split(',');
+  if (alerts.includes('margen_cayendo')) {
+    params.comparar_con = board.comparar_con;
+    if (board.publicidad) params.publicidad = board.publicidad;
+  }
+  if (board.costos_tp && (alerts.includes('margen_cayendo') || alerts.includes('sin_costo'))) params.costos_tp = true;
+  return params;
+}
+
+/** The grouping the audit's KPIs are asked with, whatever a link says: they count products. */
+export const AUDIT_BOARD_GROUP = 'product';
 
 /**
  * What the audit adds to Métricas' own board params (`buildMetricasMLParams`) so its KPIs follow every filter on
- * screen: "Promo aplicada" and "Ocultar sin stock" and, on Por fuera, the store, status and type of publication, which
+ * screen: "Promo aplicada", the Stock read on the table's rows and, on Por fuera, the store, status and type of publication, which
  * that channel's board has no use for: there they keep the sales of the products with such a publication.
  */
 export function auditBoardParams({
@@ -137,11 +154,12 @@ export function auditBoardParams({
   pubStatusExclude = [],
   pubTypeExclude = [],
   promoAplicada = '',
-  ocultarSinStock = false,
+  stock = [],
+  stockExclude = [],
 }) {
   const params = {};
   if (promoAplicada) params.promo_aplicada = promoAplicada;
-  if (ocultarSinStock) params.ocultar_sin_stock = true;
+  if (stock.length || stockExclude.length) params.stock_by_row = true;
   if (canal !== 'fuera') return params;
   for (const [param, value] of [
     ['stores', storeFilter || null],
@@ -155,11 +173,14 @@ export function auditBoardParams({
   return params;
 }
 
-/** The filters without the ones that are not a product filter (the period, the channel, "Ocultar sin stock"): what
- * `/stock-audit/facets` and a product's publications are asked under. */
-export function auditProductScopeParams(options) {
-  const { canal, ocultar_sin_stock, date_from, date_to, ...filters } = auditFilterParams(options);
-  void canal, ocultar_sin_stock, date_from, date_to;
+/** What `/stock-audit/facets` is asked under: every filter that changes which products are listed. The channel, the
+ * Período and what the ventas por fuera are read with only matter while a row filter reads the sales. */
+export function auditFacetParams(options) {
+  const { con_iva, ...params } = auditFilterParams(options);
+  void con_iva;
+  if (ROW_FILTERS.some((key) => key in params)) return params;
+  const { canal, date_from, date_to, costo, empresas, vendedores, ...filters } = params;
+  void canal, date_from, date_to, costo, empresas, vendedores;
   return filters;
 }
 
@@ -175,16 +196,21 @@ export function buildAuditoriaParams(options, { nivel = AUDIT_LEVELS[0], drill =
 // The layout and presets view (backend `PresetVista` 'auditoria', gated by `ml_publicaciones.ver_auditoria_stock`).
 export const AUDITORIA_LAYOUT_VISTA = 'auditoria';
 
-/** What a preset keeps besides the columns: the level and the sort, as strings (the store keeps them opaquely). */
+/** What a preset keeps besides the columns: the level, the sort (`orden` / `dir` are the audit's here) and the filters
+ * of the URL, as strings (the store keeps them opaquely). */
 export function normalizeAuditPresetParams(params) {
   const entries = params instanceof URLSearchParams ? [...params.entries()] : Object.entries(params ?? {});
+  const { orden, dir } = Object.fromEntries(entries);
+  // The sort the audit opens with is no choice: kept, "Predeterminado" would read as modified on entry.
+  const entrySort = orden === DEFAULT_AUDIT_SORT.key && (dir ?? DEFAULT_AUDIT_SORT.dir) === DEFAULT_AUDIT_SORT.dir;
   return Object.fromEntries(
     entries.filter(
       ([key, value]) =>
         typeof value === 'string' &&
-        ((key === 'nivel' && AUDIT_LEVELS.includes(value) && value !== AUDIT_LEVELS[0]) ||
-          (key === 'orden' && value in AUDIT_SORTS) ||
-          (key === 'dir' && (value === 'asc' || value === 'desc'))),
+        ((AUDIT_FILTER_PARAMS.includes(key) && value !== '') ||
+          (key === 'nivel' && AUDIT_LEVELS.includes(value) && value !== AUDIT_LEVELS[0]) ||
+          (key === 'orden' && !entrySort && value in AUDIT_SORTS) ||
+          (key === 'dir' && !entrySort && (value === 'asc' || value === 'desc'))),
     ),
   );
 }
@@ -194,9 +220,11 @@ export function openAuditPublication(item) {
   window.open(`/ml-publicaciones?sel=${encodeURIComponent(item.item_id)}`, '_blank', 'noopener');
 }
 
-/** The empty table's text: it speaks of stock only while "Ocultar sin stock" (S6) leaves the rows without it out. */
-export function auditEmptyMessage(ocultarSinStock) {
-  return ocultarSinStock ? 'Ningún producto con stock coincide con los filtros' : 'Ningún producto coincide con los filtros';
+/** The empty table's text: it speaks of stock only while the Stock filter asks for the products with it. */
+export function auditEmptyMessage(params) {
+  return params?.product_stock === 'anywhere' || params?.product_stock === 'con_stock'
+    ? 'Ningún producto con stock coincide con los filtros'
+    : 'Ningún producto coincide con los filtros';
 }
 
 /**

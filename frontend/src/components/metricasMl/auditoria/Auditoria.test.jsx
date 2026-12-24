@@ -80,7 +80,6 @@ function Harness({ periodLabel, ...props }) {
     canal: 'ml',
     searchQuery: '',
     productFilters: NO_FILTERS,
-    ocultarSinStock: false,
     enabled: true,
     ...props,
   });
