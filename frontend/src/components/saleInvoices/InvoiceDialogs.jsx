@@ -116,8 +116,8 @@ export function CloseDialog({ document, ...props }) {
       {...props}
     >
       <p>
-        Se cierra también en Odoo, para que no se pueda emitir más. Si allá figura emitida, queda emitida. Si no se sabe, primero hay que resolverla en
-        Odoo.{' '}
+        Se cierra también en Odoo, para que no se pueda emitir más. Si allá figura emitida, queda emitida. Si puede haberse emitido y todavía
+        no se resolvió, no la cierra: avisale a Sistemas.{' '}
         {invoice ? 'Después la venta se puede facturar de nuevo.' : 'Después se puede pedir otra.'}
       </p>
     </TextDialog>

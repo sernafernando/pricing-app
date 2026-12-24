@@ -418,8 +418,8 @@ def buscar_emitida(clave: str) -> Optional[Comprobante]:
 _NO_SE_CIERRA = {
     "ocupada": "Odoo la está mandando a ARCA en este momento, así que no se cerró. Esperá unos minutos y fijate cómo quedó.",
     "incierta": (
-        "Puede haberse emitido, así que no se cerró. Primero hay que resolverla en Odoo: quien la buscó en ARCA deja "
-        "asentado ahí qué encontró. Después se puede cerrar acá."
+        "Puede haberse emitido, así que no se cerró. Avisale a Sistemas: pasales el número de la venta y qué "
+        "encontraste en ARCA, y ellos lo resuelven en Odoo. Cuando te confirmen, cerrala acá."
     ),
     "publicada": "En Odoo está publicada sin CAE, así que no se cerró. Primero hay que corregirla allá.",
 }

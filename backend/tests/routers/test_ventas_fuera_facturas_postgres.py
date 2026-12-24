@@ -592,7 +592,7 @@ def test_one_being_sent_is_not_closed(client, db, odoo, venta, worker) -> None:
 def test_one_whose_answer_was_lost_is_first_solved_in_odoo(client, odoo, venta, worker) -> None:
     documento = _que_espera_a_alguien(client, odoo, venta, worker)
     r = _cerrar(client, venta, documento)
-    assert r.status_code == 409 and "Primero hay que resolverla en Odoo" in r.text
+    assert r.status_code == 409 and "Avisale a Sistemas" in r.text
     assert _ultimo(client, venta) == documento
     _facturar(client, client.get(f"{URL}/{venta['id']}").json())
     worker(60)
