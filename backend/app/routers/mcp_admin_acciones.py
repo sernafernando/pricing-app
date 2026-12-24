@@ -201,7 +201,7 @@ async def planear_deshacer(
     """Undo plan for some actions or a whole plan: rows ready to restore and rows blocked (changed since the action,
     already undone, not applied). 503 when AI writes are disabled."""
     if not body.accion_ids and not body.plan_id:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Indicá accion_ids o plan_id")
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="Indicá accion_ids o plan_id")
     try:
         plan = await service.plan_undo(_context(current_user), body.motivo, body.accion_ids, body.plan_id)
     except WriteError as exc:

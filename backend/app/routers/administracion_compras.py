@@ -4571,7 +4571,7 @@ def _parse_oc_match_statuses(raw: Optional[str]) -> tuple[str, ...]:
     invalid = [p for p in parts if p not in _OC_MATCH_STATUSES]
     if invalid:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=f"status inválido: {', '.join(invalid)}",
         )
     return tuple(parts)

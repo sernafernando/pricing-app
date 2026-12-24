@@ -109,7 +109,7 @@ def _errores_odoo() -> Iterator[None]:
     try:
         yield
     except servicio.InvitadosSinCuenta as error:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(error)) from error
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(error)) from error
     except servicio.SoloOrganizador as error:
         raise HTTPException(status.HTTP_403_FORBIDDEN, str(error)) from error
     except OdooSinAcceso as error:
@@ -120,7 +120,7 @@ def _errores_odoo() -> Iterator[None]:
     except OdooNoExiste as error:
         raise HTTPException(status.HTTP_404_NOT_FOUND, NO_EXISTE) from error
     except OdooValidacion as error:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, error.mensaje_odoo) from error
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, error.mensaje_odoo) from error
     except OdooNoResponde as error:
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, NO_RESPONDE) from error
     except OdooCredencialesInvalidas as error:
@@ -155,7 +155,7 @@ def _usuarios(texto: Optional[str]) -> Optional[list[int]]:
         return [int(parte) for parte in texto.split(",") if parte.strip()]
     except ValueError as error:
         raise HTTPException(
-            status.HTTP_422_UNPROCESSABLE_ENTITY, "usuarios: lista de ids separados por coma"
+            status.HTTP_422_UNPROCESSABLE_CONTENT, "usuarios: lista de ids separados por coma"
         ) from error
 
 
@@ -265,7 +265,7 @@ def listar_cumpleanos(
     own key, never the person's. Read-only rows (no organizer, attendees or edit rights). 503 when the system key or the
     "Cumpleaños" tag is missing; 422 for a range longer than 62 days."""
     if hasta - desde > timedelta(days=MAX_DIAS_CUMPLEANOS):
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, RANGO_LARGO)
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, RANGO_LARGO)
     with _errores_odoo():
         try:
             return cumpleanos.listar(desde, hasta)

@@ -769,7 +769,8 @@ def exportar_rebate(
     )
 
 
-@router.api_route("/exportar-web-transferencia", methods=["GET", "POST"])
+@router.get("/exportar-web-transferencia", operation_id="exportar_web_transferencia_get")
+@router.post("/exportar-web-transferencia", operation_id="exportar_web_transferencia_post")
 def exportar_web_transferencia(
     porcentaje_adicional: float = Query(0, description="Porcentaje adicional a sumar"),
     currency_id: int = Query(1, description="ID de moneda: 1=ARS, 2=USD"),
@@ -1169,7 +1170,8 @@ def exportar_web_transferencia(
     )
 
 
-@router.api_route("/exportar-clasica", methods=["GET", "POST"])
+@router.get("/exportar-clasica", operation_id="exportar_clasica_get")
+@router.post("/exportar-clasica", operation_id="exportar_clasica_post")
 def exportar_clasica(
     porcentaje_adicional: float = Query(0, description="Porcentaje adicional sobre rebate"),
     tipo_cuotas: str = Query(
@@ -1829,7 +1831,8 @@ def exportar_clasica(
     )
 
 
-@router.api_route("/exportar-vista-actual", methods=["GET", "POST"])
+@router.get("/exportar-vista-actual", operation_id="exportar_vista_actual_get")
+@router.post("/exportar-vista-actual", operation_id="exportar_vista_actual_post")
 def exportar_vista_actual(
     page: int = 1,
     page_size: int = 10000,

@@ -25,7 +25,7 @@ def parse_csv_strings(raw: Optional[str], field: str) -> Tuple[str, ...]:
         value = part.strip()
         if not value:
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail=f"{field} contiene un valor vacío: {raw!r}",
             )
         key = value.upper()
@@ -50,21 +50,21 @@ def parse_csv_ids(raw: Optional[str], field: str) -> Tuple[int, ...]:
         value = part.strip()
         if not value:
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail=f"{field} contiene un valor vacío: {raw!r}",
             )
         try:
             parsed = int(value)
         except ValueError as e:
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail=f"{field} inválido (esperado un entero): {value!r}",
             ) from e
         # An INT column raises a DataError on an out-of-range value, which
         # would surface as a 500 instead of the 422 the contract promises.
         if not (INT32_MIN <= parsed <= INT32_MAX):
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail=f"{field} contiene un id fuera de rango: {value!r}",
             )
         if parsed not in seen:

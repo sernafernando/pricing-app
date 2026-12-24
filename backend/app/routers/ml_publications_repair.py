@@ -175,7 +175,7 @@ def _parse_dt(value: Optional[str], *, end_of_day: bool = False) -> Optional[dat
         dt = datetime.fromisoformat(text.replace("Z", "+00:00"))
     except ValueError as exc:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=f"fecha inválida: {value}"
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=f"fecha inválida: {value}"
         ) from exc
     date_only = "T" not in text and " " not in text
     if dt.tzinfo is None:

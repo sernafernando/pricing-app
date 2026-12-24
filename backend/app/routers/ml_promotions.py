@@ -546,20 +546,20 @@ def _competencia_response(db: Session, mla: str, latest: Optional[Any]) -> Catal
 # are 200 — the write was attempted/confirmed, informational body.
 _WRITE_STATUS_TO_HTTP = {
     "disabled": status.HTTP_403_FORBIDDEN,
-    "rejected_out_of_range": status.HTTP_422_UNPROCESSABLE_ENTITY,
-    "rejected_unsupported_type": status.HTTP_422_UNPROCESSABLE_ENTITY,
-    "rejected_price_unresolved": status.HTTP_422_UNPROCESSABLE_ENTITY,
-    "rejected_promotion_not_found": status.HTTP_422_UNPROCESSABLE_ENTITY,
+    "rejected_out_of_range": status.HTTP_422_UNPROCESSABLE_CONTENT,
+    "rejected_unsupported_type": status.HTTP_422_UNPROCESSABLE_CONTENT,
+    "rejected_price_unresolved": status.HTTP_422_UNPROCESSABLE_CONTENT,
+    "rejected_promotion_not_found": status.HTTP_422_UNPROCESSABLE_CONTENT,
     "rejected_read_unavailable": status.HTTP_503_SERVICE_UNAVAILABLE,
-    "rejected_by_proxy": status.HTTP_422_UNPROCESSABLE_ENTITY,
+    "rejected_by_proxy": status.HTTP_422_UNPROCESSABLE_CONTENT,
     # Pre-apply guard for ML-priced offers (incident 2026-10-05).
-    "rejected_price_unconfirmed": status.HTTP_422_UNPROCESSABLE_ENTITY,
+    "rejected_price_unconfirmed": status.HTTP_422_UNPROCESSABLE_CONTENT,
     "rejected_not_candidate": status.HTTP_409_CONFLICT,
     "rejected_price_changed": status.HTTP_409_CONFLICT,
     # LIGHTNING (ofertas relámpago).
-    "rejected_stock_unresolved": status.HTTP_422_UNPROCESSABLE_ENTITY,
-    "rejected_stock_out_of_range": status.HTTP_422_UNPROCESSABLE_ENTITY,
-    "rejected_promotion_ambiguous": status.HTTP_422_UNPROCESSABLE_ENTITY,
+    "rejected_stock_unresolved": status.HTTP_422_UNPROCESSABLE_CONTENT,
+    "rejected_stock_out_of_range": status.HTTP_422_UNPROCESSABLE_CONTENT,
+    "rejected_promotion_ambiguous": status.HTTP_422_UNPROCESSABLE_CONTENT,
     "rejected_started_not_removable": status.HTTP_409_CONFLICT,
     "rejected_not_removable": status.HTTP_409_CONFLICT,
 }
@@ -1046,10 +1046,10 @@ def post_hay_mejores_exclusion_bulk(
 ) -> HayMejoresExclusionBulkResult:
     """Bulk exclude/include for hay_mejores (batches of item ids from the view resolver). Requires promos.escribir."""
     if not body.item_ids:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="item_ids vacío")
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="item_ids vacío")
     if len(body.item_ids) > 20:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="Como máximo 20 publicaciones por request",
         )
     touched = set_hay_mejores_excluido_bulk(db, body.item_ids, excluido=body.excluido)
@@ -1139,7 +1139,7 @@ def put_hay_mejores_criterios(
             puede_cambiar_auto=puede_auto,
         )
     except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)) from exc
     db.commit()
     return _criterios_response(view)
 
@@ -1175,10 +1175,10 @@ def post_hay_mejores_criterios_bulk(
     Changing Auto-aplicación needs ``promos.auto_aplicacion``; without it each MLA keeps its stored Auto value.
     """
     if not body.item_ids:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="item_ids vacío")
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="item_ids vacío")
     if len(body.item_ids) > 20:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="Como máximo 20 publicaciones por request",
         )
     puede_auto = PermisosService(db).tiene_permiso(current_user, PERMISO_AUTO_APLICACION)
@@ -1198,7 +1198,7 @@ def post_hay_mejores_criterios_bulk(
             puede_cambiar_auto=puede_auto,
         )
     except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)) from exc
     descartadas: List[str] = []
     omitidas: List[str] = []
     if body.descartar_sugerencias and touched:
