@@ -1,7 +1,7 @@
 """cliente_correcciones: contact data of a customer corrected in Pricing, field by field
 
 Revision ID: 20270192_cliente_correcciones
-Revises: 20270189_ventas_pedidos
+Revises: 20270191_document_messages
 Create Date: 2026-12-23
 
 One new table, nothing existing is touched. One row per corrected field with our value and the one GBP had then: the
@@ -19,7 +19,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "20270192_cliente_correcciones"
-down_revision: Union[str, None] = "20270189_ventas_pedidos"
+down_revision: Union[str, None] = "20270191_document_messages"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
