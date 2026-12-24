@@ -23,6 +23,7 @@ const TITULOS_POR_TIPO = {
   'tickets.vikunja_sync_error': 'Tickets: error de sincronización',
   'odoo.factura_sin_respuesta': 'Odoo: factura sin respuesta',
   'odoo.sync_error': 'Odoo: no se pudo sincronizar un usuario',
+  'odoo.message_error': 'Odoo: no se pudo copiar un mensaje',
   'odoo.reconcile_drift': 'Odoo: usuarios desalineados',
   'chat.sales_order': 'Te mencionaron en una venta',
   stock_bajo: 'Stock bajo',

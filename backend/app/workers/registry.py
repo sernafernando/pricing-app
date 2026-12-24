@@ -36,6 +36,7 @@ from app.workers.handlers.odoo_clientes import handler as _odoo_clientes
 from app.workers.handlers.odoo_clientes_carga import handler as _odoo_clientes_carga
 from app.workers.handlers.odoo_invoices import handler as _odoo_invoices
 from app.workers.handlers.odoo_cumpleanos import odoo_cumpleanos as _odoo_cumpleanos
+from app.workers.handlers.odoo_messages import handler as _odoo_messages
 from app.workers.handlers.odoo_productos import handler as _odoo_productos
 from app.workers.handlers.rrhh_horas_extras import horas_extras as _rrhh_horas_extras
 from app.workers.handlers.scheduled_jobs_watch import watch as _scheduled_jobs_watch
@@ -118,6 +119,7 @@ class JobHandler(Protocol):
 # crons-al-worker appends `item_taxes.sync` (own thread; 04:00 and hourly 06-21 h; replaces its two crontab lines).
 # odoo-roadmap P5 appends `odoo.clientes_carga` (what changed in the customers into Odoo, only after the first full load).
 # odoo-roadmap P6 appends `odoo.invoices` (own thread, every 5 s; sends the invoices of Venta por fuera to Odoo).
+# odoo-roadmap P6 appends `odoo.messages` (own thread, every minute; the messages of an invoiced sale into Odoo).
 REGISTRY: List[JobHandler] = [
     _order_metrics_drain,
     _order_metrics_reconcile,
@@ -156,6 +158,7 @@ REGISTRY: List[JobHandler] = [
     _item_taxes_sync,
     _scheduled_jobs_watch,
     _odoo_invoices,
+    _odoo_messages,
 ]
 
 # The ML publications store runs in its OWN process (`pricing-worker-ml.service`,
