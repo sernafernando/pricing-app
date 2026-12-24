@@ -97,6 +97,7 @@ from sqlalchemy import func, literal, null, select
 
 from app.core.config import settings
 from app.core.database import get_background_db
+from app.core.shutdown import ProcessStopping, is_stopping, raise_if_stopping
 from app.models.ml_orders_ops import MlOpsDivergence, MlOrdersOps, MlOrdersOpsCuarentena, MlShipmentOps
 from app.services.ml_orders_ingestion import shipment_refresh
 from app.services.ml_orders_ingestion.ingestion_service import (
@@ -178,6 +179,9 @@ MAX_ACTIVITY_ORDER_FETCHES_PER_PASS = 500
 # ours to raise, the clock means the fetches themselves got slow and
 # raising anything would not help.
 ACTIVITY_PAGE_LIMIT = 100
+
+# Notified shipments read from ML at once; a deploy waits for one of these reads, not for the whole page.
+SHIPMENTS_PER_READ = 8
 
 if ACTIVITY_PAGE_LIMIT >= MAX_ACTIVITY_ORDER_FETCHES_PER_PASS:
     raise RuntimeError(
@@ -652,6 +656,7 @@ def drain_activity() -> ActivityDrainResult:
             )
 
         while True:
+            raise_if_stopping()
             if _pass_deadline_reached(pass_started_at):
                 logger.warning("activity_receiver: pass deadline reached before the next page fetch; stopping")
                 complete = False
@@ -685,6 +690,7 @@ def drain_activity() -> ActivityDrainResult:
             page_seen: Dict[int, bool] = {}
             page_not_attempted = 0
             for order_id in new_order_ids:
+                raise_if_stopping()
                 out_of_budget = order_fetch_budget[0] <= 0
                 out_of_time = _pass_deadline_reached(pass_started_at)
                 if out_of_budget or out_of_time:
@@ -749,6 +755,7 @@ def drain_activity() -> ActivityDrainResult:
                     cost_budget,
                     pass_started_at,
                     payment_budget,
+                    stoppable=True,
                 )
 
             # Fold `process_batch`'s own accounting into ours. Without
@@ -774,15 +781,22 @@ def drain_activity() -> ActivityDrainResult:
                     db.commit()
             try:
                 page_shipments = [sid for sid in notified if sid not in refreshed_this_pass]
-                if page_shipments and not _pass_deadline_reached(pass_started_at):
-                    refreshed_this_pass.update(page_shipments)
+                for start in range(0, len(page_shipments), SHIPMENTS_PER_READ):
+                    if is_stopping() or _pass_deadline_reached(pass_started_at):
+                        break
+                    group = page_shipments[start : start + SHIPMENTS_PER_READ]
+                    refreshed_this_pass.update(group)
                     restante = (pass_started_at + PASS_TIME_BUDGET - datetime.now(timezone.utc)).total_seconds()
-                    lectura = shipment_refresh.refresh_shipments(page_shipments, restante)
+                    lectura = shipment_refresh.refresh_shipments(group, restante)
                     result.shipments_refreshed += len(lectura.payloads)
+                    if lectura.rate_limited:  # the periodic pass reads the rest
+                        break
             except Exception:
                 logger.warning(
                     "activity_receiver: direct shipment re-read failed; left to the periodic pass", exc_info=True
                 )
+
+            raise_if_stopping()
 
             if page_not_attempted:
                 # The budget (or the deadline) was spent before every new
@@ -839,6 +853,10 @@ def drain_activity() -> ActivityDrainResult:
 
             if not has_more:
                 break
+    except ProcessStopping:
+        # A deploy. The page in progress is not advanced past, so the next drain asks for it again.
+        logger.info("activity_receiver: the process is stopping; the next drain resumes from the same cursor")
+        complete = False
     except ActivityCursorRejected as e:
         # Deliberately NOT caught earlier: the bridge rejected the
         # cursor outright, which must be visible and operator-
@@ -860,7 +878,7 @@ def drain_activity() -> ActivityDrainResult:
     # move: the next pass re-asks the same page and runs short in the same
     # place. That is a stall, not slowness, and it has to say so -- a pass
     # that reports "stopped early" forever reads like a busy system.
-    if result.pages_walked and not result.pages_advanced and result.error is None:
+    if result.pages_walked and not result.pages_advanced and result.error is None and not is_stopping():
         logger.error(
             "activity_receiver: walked %d page(s) and advanced the cursor past NONE of them — the drain is "
             "stalled, not merely busy (events=%s resolved=%s not_attempted=%s). Ran out of: %s. A page that "

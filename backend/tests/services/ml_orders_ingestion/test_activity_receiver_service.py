@@ -26,6 +26,7 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 from sqlalchemy import JSON
 
+from app.core import shutdown
 from app.core.config import settings
 from app.models.ml_orders_ops import (
     MlOpsDivergence,
@@ -954,6 +955,113 @@ class TestTheStallAlarmNamesTheRightLever:
 
         assert "no usable next_cursor" in caplog.text
         assert "stalled" not in caplog.text
+
+
+class TestTheProcessIsStopping:
+    """A deploy asks the API to stop with a drain in progress (23/12: it held the stop 37 s). The drain ends before
+    its next call to ML, writes nothing by halves, and the next one asks the same page again."""
+
+    PAID = {"payment_id": 55, "order_id": 1, "status": "approved", "transaction_amount": 100}
+
+    def _with_payment(self, when: datetime) -> dict:
+        return {**_order(1, when=when), "payments": [{"id": 55}]}
+
+    @pytest.fixture()
+    def feed(self, monkeypatch):
+        monkeypatch.setattr(
+            ml_webhook_client,
+            "get_activity",
+            AsyncMock(return_value=_page([_event(1), _event(2)], has_more=False, next_cursor="c1")),
+        )
+
+    @staticmethod
+    def _stop_after(monkeypatch, name: str, answer) -> AsyncMock:
+        """The stop signal arrives while ML answers `name`."""
+
+        def call(*_args, **_kwargs):
+            monkeypatch.setattr(shutdown, "_stopping", True)
+            return answer
+
+        mock = AsyncMock(side_effect=call)
+        monkeypatch.setattr(ml_webhook_client, name, mock)
+        return mock
+
+    def _cursor(self, db) -> MlOpsSyncCursor:
+        db.commit()  # the fake session never does; it also expires what was read
+        return db.query(MlOpsSyncCursor).filter_by(name=service.CURSOR_NAME).one()
+
+    @pytest.mark.parametrize("during", ["get_activity", "get_order"])
+    def test_it_asks_ml_for_nothing_else_and_keeps_the_cursor(self, db, feed, monkeypatch, caplog, during):
+        orders = AsyncMock(return_value=_order(1))
+        monkeypatch.setattr(ml_webhook_client, "get_order", orders)
+        if during == "get_activity":
+            self._stop_after(monkeypatch, during, _page([_event(1)], has_more=False, next_cursor="c1"))
+        else:
+            orders = self._stop_after(monkeypatch, during, _order(1))
+
+        result = service.drain_activity()
+
+        assert orders.await_count == (0 if during == "get_activity" else 1)  # of two
+        assert result.error is None and result.pages_advanced == 0
+        assert db.query(MlOrdersOps).count() == 0 and _unresolved(db) == []
+        assert (self._cursor(db).state, self._cursor(db).activity_cursor) == ("idle", None)
+        assert "stalled" not in caplog.text and "ERROR" not in [r.levelname for r in caplog.records]
+
+    def test_the_notified_shipments_are_read_a_few_at_a_time(self, db, monkeypatch):
+        ids = range(900, 900 + 3 * service.SHIPMENTS_PER_READ)
+        db.add_all(MlShipmentOps(shipment_id=i, last_synced_at=datetime.now(timezone.utc)) for i in ids)
+        db.commit()
+        page = _page([_shipment_event(i) for i in ids], has_more=False, next_cursor="c1")
+        monkeypatch.setattr(ml_webhook_client, "get_activity", AsyncMock(return_value=page))
+        shipments = self._stop_after(monkeypatch, "get_shipment", None)
+
+        result = service.drain_activity()
+
+        assert shipments.await_count == service.SHIPMENTS_PER_READ
+        assert result.error is None and self._cursor(db).activity_cursor is None
+
+    @pytest.mark.parametrize("during, stored", [("get_shipment", 0), ("get_shipment_costs", 2)])
+    def test_it_stops_between_shipments_and_between_their_costs(self, db, feed, monkeypatch, during, stored):
+        orders = {i: {**_order(i), "shipping": {"id": 900 + i}} for i in (1, 2)}
+        monkeypatch.setattr(ml_webhook_client, "get_order", AsyncMock(side_effect=orders.get))
+        db.add_all(
+            MlShipmentOps(shipment_id=900 + i, order_id=i, last_synced_at=datetime.now(timezone.utc)) for i in (1, 2)
+        )
+        db.commit()
+        calls = self._stop_after(monkeypatch, during, None)
+
+        result = service.drain_activity()
+
+        assert calls.await_count == 1
+        assert db.query(MlOrdersOps).count() == stored
+        assert result.error is None and self._cursor(db).activity_cursor is None
+
+    def test_an_order_is_never_stored_without_the_payments_it_came_with(self, db, feed, monkeypatch):
+        """Its payments were already complete: stored with ML's new version and the old payments, nothing would ask
+        for them again and a refund would stay unseen."""
+        first, second = (datetime.now(timezone.utc) - timedelta(hours=h) for h in (5, 1))
+        monkeypatch.setattr(ml_webhook_client, "get_payment", AsyncMock(return_value=self.PAID))
+        monkeypatch.setattr(ml_webhook_client, "get_order", AsyncMock(return_value=self._with_payment(first)))
+        service.drain_activity()
+        stored = db.query(MlOrdersOps.ml_last_updated, MlOrdersOps.payments_synced_at).filter_by(order_id=1).one()
+        assert stored.payments_synced_at is not None
+
+        changed = self._with_payment(second)
+        changed["payments"].append({"id": 56})
+        monkeypatch.setattr(ml_webhook_client, "get_order", AsyncMock(return_value=changed))
+        self._stop_after(monkeypatch, "get_payment", self.PAID)
+        service.drain_activity()
+        db.commit()
+        assert db.query(MlOrdersOps.ml_last_updated).filter_by(order_id=1).scalar() == stored.ml_last_updated
+
+        # The new process asks again and gets everything.
+        monkeypatch.setattr(shutdown, "_stopping", False)
+        payment = AsyncMock(return_value=self.PAID)
+        monkeypatch.setattr(ml_webhook_client, "get_payment", payment)
+        assert service.drain_activity().error is None
+        db.commit()
+        assert db.query(MlOrdersOps.ml_last_updated).filter_by(order_id=1).scalar() > stored.ml_last_updated
+        assert [c.args for c in payment.await_args_list] == [(55,), (56,)]
 
 
 class TestBothCeilingsOnTheSamePage:

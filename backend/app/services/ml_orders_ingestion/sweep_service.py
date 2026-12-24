@@ -90,6 +90,7 @@ from sqlalchemy.exc import IntegrityError
 
 from app.core.config import settings
 from app.core.database import get_background_db
+from app.core.shutdown import raise_if_stopping
 from app.models.ml_orders_ops import (
     MlOpsSyncCursor,
     MlOrdersOps,
@@ -367,6 +368,7 @@ def _fetch_shipments(
     raw_orders: List[Dict[str, Any]],
     budget: Optional[List[int]] = None,
     started_at: Optional[datetime] = None,
+    stoppable: bool = False,
 ) -> Dict[int, Dict[str, Any]]:
     """Fetches the shipment payload for every order that carries a
     `shipping.id`, entirely BEFORE any DB session opens (same HTTP-before-
@@ -398,6 +400,8 @@ def _fetch_shipments(
             continue
         if shipping_id in shipments:
             continue
+        if stoppable:
+            raise_if_stopping()
         if _pass_deadline_reached(started_at):
             logger.warning("sweep: pass ran out of time before every shipment was read; the next one resumes")
             break
@@ -446,6 +450,7 @@ def _fetch_payments(
     started_at: Optional[datetime] = None,
     attempted_out: Optional[set] = None,
     deadline: Optional[datetime] = None,
+    stoppable: bool = False,
 ) -> Dict[int, Dict[str, Any]]:
     """Fetches every `order.payments[].id` on `raw_orders`, entirely
     BEFORE any DB session opens (same HTTP-before-write discipline as
@@ -478,6 +483,9 @@ def _fetch_payments(
         for payment_id in _extract_payment_ids(raw_order):
             if payment_id in payments:
                 continue
+            # Raises, unlike the clock below: a changed order stored without its payments keeps the old ones as final.
+            if stoppable:
+                raise_if_stopping()
             if _pass_deadline_reached(started_at):
                 logger.warning("sweep: pass ran out of time before every payment was read; the next one resumes")
                 return payments
@@ -1129,6 +1137,7 @@ def _sync_shipment_costs(
     budget: Optional[List[int]] = None,
     started_at: Optional[datetime] = None,
     attempted_out: Optional[Set[int]] = None,
+    stoppable: bool = False,
 ) -> int:
     """Fetches and persists `sender_cost`/`receiver_cost` for every shipment
     in `shipment_ids` whose `costs_synced_at` is still NULL.
@@ -1157,6 +1166,8 @@ def _sync_shipment_costs(
 
     fetched: Dict[int, Dict[str, Any]] = {}
     for shipment_id in to_sync:
+        if stoppable:
+            raise_if_stopping()
         if _pass_deadline_reached(started_at):
             logger.warning("sweep: pass ran out of time during cost sync; the next one resumes")
             break
@@ -1236,6 +1247,7 @@ def process_batch(
     cost_budget: Optional[List[int]] = None,
     pass_started_at: Optional[datetime] = None,
     payment_budget: Optional[List[int]] = None,
+    stoppable: bool = False,
 ) -> None:
     """Upserts one bounded batch in its OWN short-lived session. Every
     shipment payload was already fetched (HTTP-only, see `_fetch_shipments`)
@@ -1246,7 +1258,12 @@ def process_batch(
     the session exits cleanly. Incrementing `result` row by row inside the
     block would report writes that a rollback had undone -- the same
     "metric that lies by construction" this function already guards
-    against in its DISABLED branch."""
+    against in its DISABLED branch.
+
+    `stoppable`: for a caller that resumes by itself. It raises
+    `ProcessStopping` when the process is told to stop while ML answers:
+    before writing any order of the batch, or with only shipment costs left
+    (still NULL, so they are asked again)."""
     seen = upserted = skipped_stale = mapping_error = out_of_window = write_error = 0
 
     # Map and classify first: both are pure, so they cost nothing, and they
@@ -1285,7 +1302,9 @@ def process_batch(
         or mapped.ml_last_updated > stored_versions[mapped.order_id]
         or mapped.order_id not in settled_shipments
     ]
-    shipments = _fetch_shipments([raw for raw, _ in ingestable], budget, started_at=pass_started_at)
+    shipments = _fetch_shipments(
+        [raw for raw, _ in ingestable], budget, started_at=pass_started_at, stoppable=stoppable
+    )
 
     # Payments (corte 5, post-review fix) are gated by the UNION of two
     # triggers:
@@ -1331,6 +1350,7 @@ def process_batch(
         payment_budget,
         started_at=pass_started_at,
         attempted_out=in_window_attempted_ids,
+        stoppable=stoppable,
     )
     payment_candidate_ids = {mapped.order_id for _, mapped in payment_candidates}
 
@@ -1472,7 +1492,7 @@ def process_batch(
     shipping_ids_this_batch = sorted({mapped.shipping_id for _, mapped in classified if mapped.shipping_id is not None})
     if shipping_ids_this_batch:
         result.shipment_costs_synced += _sync_shipment_costs(
-            shipping_ids_this_batch, cost_budget, started_at=pass_started_at
+            shipping_ids_this_batch, cost_budget, started_at=pass_started_at, stoppable=stoppable
         )
 
 

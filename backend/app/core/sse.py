@@ -20,8 +20,6 @@ Usage:
 from __future__ import annotations
 
 import asyncio
-import signal
-import threading
 from collections import OrderedDict
 from datetime import UTC, datetime
 from typing import Any, Callable
@@ -33,6 +31,7 @@ from redis.asyncio import Redis
 
 from app.core.config import settings
 from app.core.logging import get_logger
+from app.core.shutdown import on_stop_signal
 
 logger = get_logger(__name__)
 
@@ -337,27 +336,5 @@ class SSEConnectionManager:
 def close_streams_on_sigterm(manager: SSEConnectionManager, loop: asyncio.AbstractEventLoop) -> Callable[[], None]:
     """End the open streams as soon as the process is told to stop. uvicorn waits for every connection to finish
     BEFORE it runs the lifespan's shutdown, so `manager.stop()` there comes too late: each deploy hung 90 s until
-    systemd killed the API (diagnosis 23/12). uvicorn installed its SIGTERM/SIGINT handlers before the lifespan starts;
-    they still run, after ours. Outside the main thread (tests) nothing is installed. Returns the undo."""
-    if threading.current_thread() is not threading.main_thread():
-        return lambda: None
-    previous: dict[int, Any] = {}
-
-    def handler(signum: int, frame: Any) -> None:
-        loop.call_soon_threadsafe(manager.close_streams)
-        if callable(previous[signum]):
-            previous[signum](signum, frame)
-        elif previous[signum] == signal.SIG_DFL:  # nobody else handles it: it still has to stop the process
-            signal.signal(signum, signal.SIG_DFL)
-            signal.raise_signal(signum)
-
-    for signum in (signal.SIGTERM, signal.SIGINT):
-        previous[signum] = signal.getsignal(signum)
-        signal.signal(signum, handler)
-
-    def undo() -> None:
-        for signum, anterior in previous.items():
-            if signal.getsignal(signum) is handler:
-                signal.signal(signum, anterior)
-
-    return undo
+    systemd killed the API (diagnosis 23/12). Returns the undo."""
+    return on_stop_signal(lambda: loop.call_soon_threadsafe(manager.close_streams))

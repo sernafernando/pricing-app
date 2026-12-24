@@ -18,6 +18,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
+from app.core import shutdown
 from app.core.config import settings
 from app.models.ml_order_metrics import MlOrderMetricsDirty
 from app.models.ml_orders_ops import MlOrdersOps, MlShipmentOps
@@ -138,6 +139,20 @@ class TestSuccessfulResync:
         assert db.query(MlPaymentOps).filter_by(payment_id=PAYMENT_ID).count() == 1
         assert db.query(MlShipmentOps).filter_by(shipment_id=SHIPMENT_ID).count() == 1
         assert enqueued == [([ORDER_ID], "resync")]
+
+    def test_a_deploy_does_not_cut_the_one_somebody_is_waiting_for(self, db, monkeypatch, enqueued):
+        """Only the activity drain leaves its work half way when the API is told to stop: it resumes by itself."""
+        _store_order(db, status="paid")
+        newer = STORED_AT + timedelta(hours=1)
+        order = _ml_order(status="cancelled", last_updated=newer)
+        _ml(monkeypatch, order=order, payment=_ml_payment(), shipment=_ml_shipment())
+        monkeypatch.setattr(shutdown, "_stopping", True)
+
+        resync_order(db, ORDER_ID)
+
+        assert db.query(MlOrdersOps).filter_by(order_id=ORDER_ID).one().status == "cancelled"
+        assert db.query(MlPaymentOps).filter_by(payment_id=PAYMENT_ID).count() == 1
+        assert db.query(MlShipmentOps).filter_by(shipment_id=SHIPMENT_ID).count() == 1
 
     def test_enqueues_even_when_ml_answers_exactly_what_is_stored(self, db, monkeypatch, enqueued):
         _store_order(db, status="paid")

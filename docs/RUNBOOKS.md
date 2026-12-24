@@ -701,11 +701,22 @@ cd frontend && mv -T --exchange dist.prev dist
 Pricing is down only between the stop of pricing-api and its first answer. Measured on the five deploys of
 2026-12-18 to 2026-12-22: 122 s each, 90 s stopping and 32 s starting.
 
-- **Stop.** uvicorn waits for every open connection, and the live-update (SSE) streams never end by themselves, so
-  systemd killed the API after its default 90 s. `TimeoutStopSec=60` in the pricing-api drop-in shortens that wait.
-  It is not lower on purpose: in 14 days of logs, 649 writes that succeeded took over 15 s and the longest took 57 s.
-  uvicorn's `--timeout-graceful-shutdown` is not used either: it cancels the request while its thread may still be
-  writing to the database.
+- **Stop.** uvicorn waits for every open connection and for the work left behind an answer already sent
+  (`BackgroundTasks`), and only then closes. Two things held it until systemd killed it:
+  - The live-update (SSE) streams never ended by themselves. They end on SIGTERM since 2026-12-23 (`app/core/sse.py`).
+  - The ML activity drain behind `POST /ml-ventas-ops/activity/ping` runs almost all the time: in the first stop with
+    the streams fixed (2026-12-23), three processes closed in 1 s and the one draining took 37 s. It now asks
+    `app/core/shutdown.py` between its calls to ML and stops there. The cursor does not move past the page in progress,
+    so the next drain asks for it again; an order is never stored without the payments it came with.
+  - A new long `BackgroundTasks` that can resume later has to ask `raise_if_stopping()` between two steps too.
+- **Limit of the stop: 60 s** (`TimeoutStopSec` in the pricing-api drop-in), a safety net: every request in progress may
+  finish. It is not lower on purpose: in 14 days of logs, 649 writes that succeeded took over 15 s and the longest took
+  57 s. uvicorn's `--timeout-graceful-shutdown` is not used: it cancels the request while its thread may still be
+  writing to the database. `deploy.sh` says the limit before it waits, and how long the stop took.
+- **What still can take long:** a supplier order being read by Gemini (its job is marked as failed after 45 minutes if
+  it is killed, and can be retried), and `sync_sale_orders`, which every 10 minutes keeps one process from noticing the
+  signal for some seconds (5 s in that same stop).
+- **Workers** (pricing-worker, pricing-worker-ml) do not wait: 6 s and 3 s in that deploy.
 - **Start.** Importing the app takes about 15 s. Generating the OpenAPI document, which the MCP tool catalog needs,
   took each worker another 15 s. `deploy.sh` now generates it once before the restart, into
   `backend/.openapi-cache.json` (`app/core/openapi_cache.py`).

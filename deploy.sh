@@ -602,8 +602,14 @@ La app puede quedar sin responder ~${RESTART_ETA_MIN} min.
 Les avisamos cuando esté todo arriba de nuevo."
 
   CURRENT_STEP="restart del backend"
-  log "Reiniciando backend..."
-  as_root systemctl restart pricing-api 2>/dev/null || warn "No se pudo reiniciar el servicio (¿existe pricing-api.service?)"
+  STOP_LIMIT="$(sed -n 's/^TimeoutStopSec=//p' "$PROJECT_DIR/deploy/systemd/pricing-api.service.d/memory.conf" 2>/dev/null || true)"
+  log "Cerrando el proceso anterior: espera hasta ${STOP_LIMIT:-60} s a que terminen los pedidos en curso. No lo cortes."
+  RESTART_START=$SECONDS
+  if as_root systemctl restart pricing-api 2>/dev/null; then
+    log "Proceso anterior cerrado en $((SECONDS - RESTART_START)) s, arrancando el nuevo"
+  else
+    warn "No se pudo reiniciar el servicio (¿existe pricing-api.service?)"
+  fi
 
   CURRENT_STEP="health check del backend"
   log "Esperando que el backend responda en $HEALTHCHECK_URL..."

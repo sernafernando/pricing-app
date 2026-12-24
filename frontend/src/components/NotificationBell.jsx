@@ -55,7 +55,7 @@ function NotificationBellContenido() {
   }, [familia]);
 
   // SSE-driven reload: instant notification updates
-  useSSEChannel('notificaciones:updated', fetchNotificaciones);
+  useSSEChannel('notificaciones:updated', fetchNotificaciones, { onOpen: fetchNotificaciones });
 
   // Fallback polling: re-activate 120s polling when SSE is degraded
   useEffect(() => {
