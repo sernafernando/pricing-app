@@ -48,11 +48,16 @@ CONTACTO = {
 }
 
 
+@pytest.fixture(autouse=True)
+def editor(db: Session) -> None:
+    """Who corrects, for every test. Saved: the syncs roll back before asking GBP."""
+    db.execute(text("INSERT INTO usuarios (id) VALUES (7) ON CONFLICT DO NOTHING"))
+    db.commit()
+
+
 @pytest.fixture()
 def traido(db: Session, gbp: Gbp) -> None:
     """Customer 100, brought from GBP by the sync, with the rule in force (a full ran)."""
-    db.execute(text("INSERT INTO usuarios (id) VALUES (7) ON CONFLICT DO NOTHING"))
-    db.commit()
     gbp.alta(100, hace(hours=20), **CONTACTO)
     por_cambios(db)
     completo(db)
@@ -189,7 +194,6 @@ def test_volver_a_corregir_despues_de_un_cambio_sin_leer_tampoco_se_pierde(db: S
 
 
 def atrasado(db: Session, gbp: Gbp) -> None:
-    db.execute(text("INSERT INTO usuarios (id) VALUES (7) ON CONFLICT DO NOTHING"))
     gbp.alta(100, hace(days=60), cambio=hace(days=30), **CONTACTO)
     tenemos(db, 100, hace(days=60), **({c.lower(): v for c, v in CONTACTO.items()} | {"cust_city": "Vieja"}))
 
@@ -214,7 +218,6 @@ def test_corregir_a_un_atrasado_antes_del_completo_no_toma_como_nuevo_lo_viejo_d
 
 def test_el_completo_averigua_lo_que_tenia_gbp_de_lo_corregido_antes_de_el(db: Session, gbp: Gbp) -> None:
     gbp.alta(100, hace(hours=20), **CONTACTO)
-    db.execute(text("INSERT INTO usuarios (id) VALUES (7) ON CONFLICT DO NOTHING"))
     por_cambios(db)
     editar(db, cust_city="Corregida")
     completo(db)
@@ -226,7 +229,6 @@ def test_el_completo_averigua_lo_que_tenia_gbp_de_lo_corregido_antes_de_el(db: S
 
 def test_la_regla_no_empieza_con_un_completo_que_no_leyo_todo(db: Session, gbp: Gbp, monkeypatch) -> None:
     gbp.alta(100, hace(hours=20), **CONTACTO)
-    db.execute(text("INSERT INTO usuarios (id) VALUES (7) ON CONFLICT DO NOTHING"))
     por_cambios(db)
     with monkeypatch.context() as m:
         m.setattr(servicio, "_leer", AsyncMock(side_effect=TimeoutError))
@@ -269,7 +271,6 @@ def test_que_gbp_vacie_el_campo_es_un_cambio(db: Session, gbp: Gbp, traido: None
 def test_un_cliente_dado_de_alta_en_pricing_y_corregido_antes_de_leerlo_de_gbp(db: Session, gbp: Gbp) -> None:
     """Until the first read, what GBP has is not known: GBP may have stored the name its own way."""
     tenemos(db, 100, hace(minutes=9), cust_name="Juan Perez", cust_lastupdate=None)
-    db.execute(text("INSERT INTO usuarios (id) VALUES (7) ON CONFLICT DO NOTHING"))
     editar(db, cust_name="Juan Pérez")
     assert correcciones(db)["cust_name"].valor_gbp is None
     gbp.alta(100, hace(minutes=9), cust_name="JUAN PEREZ")
@@ -321,7 +322,6 @@ def test_antes_del_completo_no_se_pisa_nada_de_lo_corregido_antes(db: Session, g
 
 
 def test_volver_a_editar_a_uno_corregido_antes_no_da_por_bueno_un_valor_viejo(db: Session, gbp: Gbp) -> None:
-    db.execute(text("INSERT INTO usuarios (id) VALUES (7) ON CONFLICT DO NOTHING"))
     gbp.alta(100, hace(days=30), **CONTACTO)
     editado_antes(db, hace(days=30), cust_city="Corregida")
     editar(db, cust_city="Corregida otra vez")
@@ -362,7 +362,6 @@ def test_la_ficha_devuelve_lo_guardado(db: Session, gbp: Gbp, traido: None) -> N
 
 def test_uno_corregido_antes_y_otra_vez_ahora_toma_lo_que_gbp_cambie_despues(db: Session, gbp: Gbp) -> None:
     """Before the first full, and without waiting for it."""
-    db.execute(text("INSERT INTO usuarios (id) VALUES (7) ON CONFLICT DO NOTHING"))
     gbp.alta(100, hace(days=30), **CONTACTO)
     editado_antes(db, hace(days=30), cust_city="Corregida", cust_zip="9999")
     editar(db, cust_city="Corregida otra vez")
