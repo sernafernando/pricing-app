@@ -1785,7 +1785,8 @@
   .btnUpload,
   .btnExport,
   .btnLogisticas {
-    flex: 1;
+    /* Never under its own text, now that a phone's button has a minimum width of its own. */
+    flex: 1 0 auto;
     justify-content: center;
   }
 

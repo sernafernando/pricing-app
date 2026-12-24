@@ -16,6 +16,11 @@ En **Presentismo** se elige un rango de fechas (por defecto la semana actual, lu
 
 En **Casos ART** se gestionan los casos de ART: fecha, empleado, estado (Abierto, En tratamiento, Alta médica, Cerrado) y otros datos.
 
+## En el celular
+
+- La grilla se desliza de costado con el empleado fijo. Tocá un día para elegir el estado: las opciones se abren abajo de la pantalla.
+- En **Casos ART**, la tabla se desliza con el empleado fijo.
+
 ## Filtros y columnas
 
 Filtros: rango de fechas. Sin columnas en presentismo (grilla).

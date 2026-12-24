@@ -22,6 +22,11 @@ En **Pendientes** se gestionan las solicitudes administrativas (CUIT, etc.) con 
 
 En **Configuración** (si tenés permiso) se editan los parámetros del bot, los proveedores LLM y los ejemplos de entrenamiento (few-shot).
 
+## En el celular
+
+- Las pestañas se deslizan de costado: **Configuración** está al final.
+- **Pendientes** se desliza con el comprador a la vista. Tocá una fila para verla completa, con sus botones.
+
 ## Filtros y columnas
 
 Preguntas: filtro por estado y razón de fallback. Mensajes: filtro por comprador, pack, sin pack, leídos, estado del bot, incluir moderados. Pendientes: filtro por estado, origen y validez de CUIT.

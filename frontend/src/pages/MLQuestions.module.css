@@ -1007,6 +1007,7 @@ table.resizableTable {
 }
 
 .resizableTable th {
+  /* The grip's reference; on a phone PhoneTable pins one of them. */
   position: relative;
 }
 
@@ -1674,4 +1675,16 @@ table.resizableTable {
 .supersededList {
   margin: var(--spacing-sm) 0 0;
   padding-left: var(--spacing-md);
+}
+
+/* A phone (tablas-celular): a filter's list takes the width that is left, not the one of its longest option. */
+@media (max-width: 768px) {
+  .toolbarField {
+    max-width: 100%;
+  }
+
+  .toolbarField :is(select, input) {
+    flex: 1;
+    min-width: 0;
+  }
 }

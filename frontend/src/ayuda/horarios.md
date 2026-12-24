@@ -29,6 +29,11 @@ En **Excepciones** se gestionan las excepciones de horario.
 
 En **Hikvision** se sincronizan los usuarios del dispositivo y se vinculan con los empleados.
 
+## En el celular
+
+- Las pestañas y las tablas se deslizan de costado, con el empleado a la vista (en **Excepciones**, la descripción). Tocá una fila para verla completa, con sus botones.
+- Los horarios se ven de a uno por renglón. **Fichada Manual**, **Nuevo Horario** y **Nueva Excepción** entran enteras.
+
 ## Filtros y columnas
 
 Filtros: empleado, fecha.

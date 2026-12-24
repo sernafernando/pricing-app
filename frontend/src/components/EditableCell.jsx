@@ -96,6 +96,9 @@ export default function EditableCell({
     return value || placeholder;
   };
 
+  // A tap on this cell edits it: a phone's table must not open the row over it (PhoneTable).
+  const tap = disabled || readOnly ? undefined : '';
+
   const wrapperClasses = `${styles.editableCell} ${
     isEditing ? styles.editing : ''
   } ${disabled ? styles.disabled : ''} ${
@@ -104,7 +107,7 @@ export default function EditableCell({
 
   if (type === 'select') {
     return (
-      <div className={wrapperClasses} style={style}>
+      <div className={wrapperClasses} style={style} data-tap={tap}>
         {isEditing && !disabled && !readOnly ? (
           <select
             ref={inputRef}
@@ -136,7 +139,7 @@ export default function EditableCell({
   }
 
   return (
-    <div className={wrapperClasses} style={style}>
+    <div className={wrapperClasses} style={style} data-tap={tap}>
       {isEditing && !disabled && !readOnly ? (
         <input
           ref={inputRef}

@@ -18,6 +18,8 @@
   .box.box > table {
     width: max-content;
     min-width: 100%;
+    /* A table that clips its corners would hold the pinned column. */
+    overflow: visible;
   }
 
   .box.box > table > tbody > tr > td:not([colspan], :last-child) {
@@ -27,7 +29,9 @@
   .box.box[data-fixed='1'] > table > :is(thead, tbody, tfoot) > tr > :nth-child(1):not([colspan]),
   .box.box[data-fixed='2'] > table > :is(thead, tbody, tfoot) > tr > :nth-child(2):not([colspan]),
   .box.box[data-fixed='3'] > table > :is(thead, tbody, tfoot) > tr > :nth-child(3):not([colspan]),
-  .box.box[data-fixed='4'] > table > :is(thead, tbody, tfoot) > tr > :nth-child(4):not([colspan]) {
+  .box.box[data-fixed='4'] > table > :is(thead, tbody, tfoot) > tr > :nth-child(4):not([colspan]),
+  .box.box[data-fixed='5'] > table > :is(thead, tbody, tfoot) > tr > :nth-child(5):not([colspan]),
+  .box.box[data-fixed='6'] > table > :is(thead, tbody, tfoot) > tr > :nth-child(6):not([colspan]) {
     position: sticky;
     left: 0;
     z-index: 1;
@@ -47,7 +51,9 @@
   .box.box[data-fixed='1'] > table > thead > tr > :nth-child(1):not([colspan]),
   .box.box[data-fixed='2'] > table > thead > tr > :nth-child(2):not([colspan]),
   .box.box[data-fixed='3'] > table > thead > tr > :nth-child(3):not([colspan]),
-  .box.box[data-fixed='4'] > table > thead > tr > :nth-child(4):not([colspan]) {
+  .box.box[data-fixed='4'] > table > thead > tr > :nth-child(4):not([colspan]),
+  .box.box[data-fixed='5'] > table > thead > tr > :nth-child(5):not([colspan]),
+  .box.box[data-fixed='6'] > table > thead > tr > :nth-child(6):not([colspan]) {
     z-index: 3;
     background: var(--cf-bg-hover);
   }

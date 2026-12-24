@@ -24,6 +24,11 @@ Si tenés permiso de gestión de proveedores, podés crear, editar y deshabilita
 
 Los clientes de la lista los ven quienes tienen acceso a Clientes. Encender la consulta, cambiar los días y marcar diferencias necesita el permiso **Gestionar el padrón de ARCA**.
 
+## En el celular
+
+- Las tablas de impuestos y la de **Padrón ARCA** se deslizan de costado con el nombre fijo. Tocá una fila para verla completa, con sus botones.
+- **Nuevo** muestra un campo debajo del otro.
+
 ## Filtros y columnas
 
 Filtros: tipo, solo activos.

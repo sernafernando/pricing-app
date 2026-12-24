@@ -9,11 +9,14 @@
  * `children` is the `<tbody>` (or, for Mensajes, more than one `<tbody>`
  * depending on loading state) — row/cell logic is NOT touched by this
  * extraction, it stays at each call site.
+ *
+ * `fixed` is the column that stays in sight on a phone (`PhoneTable`).
  */
 import { flexRender } from '@tanstack/react-table';
+import PhoneTable from '../kit/PhoneTable';
 import styles from '../../pages/MLQuestions.module.css';
 
-export function ResizableTableShell({ table, hasCustomSizing, onResetSizing, striped = true, children }) {
+export function ResizableTableShell({ table, hasCustomSizing, onResetSizing, striped = true, fixed = 1, children }) {
   return (
     <>
       {hasCustomSizing && (
@@ -24,7 +27,7 @@ export function ResizableTableShell({ table, hasCustomSizing, onResetSizing, str
         </div>
       )}
 
-      <div className="table-container-tesla">
+      <PhoneTable className="table-container-tesla" fixed={fixed}>
         <table
           className={striped ? `table-tesla striped ${styles.resizableTable}` : `table-tesla ${styles.resizableTable}`}
           style={{ width: table.getTotalSize() }}
@@ -37,7 +40,7 @@ export function ResizableTableShell({ table, hasCustomSizing, onResetSizing, str
           <thead className="table-tesla-head">
             <tr>
               {table.getFlatHeaders().map((h) => (
-                <th key={h.id} style={{ position: 'relative' }}>
+                <th key={h.id}>
                   {flexRender(h.column.columnDef.header, h.getContext())}
                   {h.column.getCanResize() && (
                     <span
@@ -55,7 +58,7 @@ export function ResizableTableShell({ table, hasCustomSizing, onResetSizing, str
           </thead>
           {children}
         </table>
-      </div>
+      </PhoneTable>
     </>
   );
 }

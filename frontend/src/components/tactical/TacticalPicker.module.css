@@ -146,3 +146,37 @@
 .primary {
   composes: btn-tesla primary sm from '../../styles/buttons-tesla.css';
 }
+
+/* A phone (tablas-celular): the picker takes the screen. Under its line it was wider than the screen, with its buttons out of reach. */
+@media (max-width: 768px) {
+  .picker {
+    position: fixed;
+    inset: var(--spacing-sm);
+    z-index: var(--z-modal);
+    display: flex;
+    flex-direction: column;
+    width: auto;
+  }
+
+  .list {
+    flex: 1 1 auto;
+    min-height: 0;
+    max-height: none;
+  }
+
+  .search .input {
+    font-size: 16px;
+  }
+
+  .item {
+    min-height: 44px;
+  }
+
+  .foot {
+    flex-wrap: wrap;
+  }
+
+  .foot button {
+    min-height: 40px;
+  }
+}

@@ -16,6 +16,11 @@ En **Cuentas Corrientes** se listan las cuentas de los empleados, con filtro **S
 
 En **Herramientas** se gestionan las herramientas asignadas a los empleados, con estado (asignado, devuelto, perdido, roto).
 
+## En el celular
+
+- Las pestañas y las tablas se deslizan de costado, con el empleado o la herramienta a la vista. En **Cuentas Corrientes**, tocar una fila abre el detalle, como siempre; en las demás la muestra completa.
+- Las ventanas entran enteras, con **Cancelar** y el botón de confirmar siempre a la vista.
+
 ## Filtros y columnas
 
 Cuentas Corrientes: solo con saldo, búsqueda por nombre o legajo.

@@ -22,6 +22,11 @@ En **Detalle de Operaciones**, corregir los datos de una venta (cliente, código
 
 Si hay productos sin costo, se muestra un aviso en la pestaña Resumen.
 
+## En el celular
+
+- En **Operaciones**, la tabla se desliza de costado con el producto fijo. Si podés editar las ventas, tocar uno de los datos que se corrigen (cliente, producto, costo…) lo edita ahí mismo; tocá otro dato de la fila, como la fecha, para verla completa.
+- En **Rentabilidad**, **Gestionar Offsets** muestra un campo debajo del otro y la tabla de offsets se desliza dentro de la ventana.
+
 ## Filtros y columnas
 
 Una marca sin ningún producto en stock no aparece en el filtro de marca, salvo que esté en **Admin → Marcas sin stock**. Si ya la tenías elegida, el filtro sigue funcionando y la marca se ve tildada.

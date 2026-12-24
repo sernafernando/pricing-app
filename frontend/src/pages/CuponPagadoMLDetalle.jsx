@@ -13,6 +13,7 @@ import { apiErrorMessage } from '../utils/apiErrorMessage';
 import ModalTesla from '../components/ModalTesla';
 import { SegmentedControl } from '../components/kit';
 import { SIN_TIENDA, formatWhen, money } from './cuponesFormat';
+import PhoneTable from '../components/kit/PhoneTable';
 import shell from './AportesAdsML.module.css';
 import styles from './CuponesAdsML.module.css';
 
@@ -125,7 +126,7 @@ export default function CuponPagadoMLDetalle({ desde, hasta, tienda, sinTienda =
             <AlertTriangle size={16} /> {error}
           </div>
         )}
-        <div className={shell.tableCard}>
+        <PhoneTable className={shell.tableCard}>
           <table className={shell.table}>
             <thead>
               <tr>
@@ -177,7 +178,7 @@ export default function CuponPagadoMLDetalle({ desde, hasta, tienda, sinTienda =
                 ))}
             </tbody>
           </table>
-        </div>
+        </PhoneTable>
       </div>
     </ModalTesla>
   );

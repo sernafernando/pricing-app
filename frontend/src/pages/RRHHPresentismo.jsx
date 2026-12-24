@@ -16,7 +16,10 @@ import {
   X,
 } from 'lucide-react';
 import HorariosDocumentoModal from '../components/HorariosDocumentoModal';
+import useIsPhone from '../hooks/useIsPhone';
+import PhoneTable from '../components/kit/PhoneTable';
 import styles from './RRHHPresentismo.module.css';
+import phone from '../styles/phone.module.css';
 
 const ESTADOS_PRESENTISMO = [
   { value: 'presente', label: 'P', fullLabel: 'Presente' },
@@ -67,6 +70,7 @@ const getWeekRange = () => {
 };
 
 export default function RRHHPresentismo() {
+  const isPhone = useIsPhone();
   const { tienePermiso } = usePermisos();
   const puedeGestionar = tienePermiso('rrhh.gestionar');
   const puedeImprimir = tienePermiso('documentos.imprimir');
@@ -353,7 +357,7 @@ export default function RRHHPresentismo() {
 
     return (
       <>
-        <div className={styles.gridWrapper}>
+        <PhoneTable className={styles.gridWrapper} rowSheet={false}>
           <table className={styles.grid}>
             <thead>
               <tr>
@@ -446,7 +450,7 @@ export default function RRHHPresentismo() {
               })}
             </tbody>
           </table>
-        </div>
+        </PhoneTable>
 
         {/* Legend */}
         <div className={styles.legend}>
@@ -471,7 +475,7 @@ export default function RRHHPresentismo() {
 
     return (
       <div className={styles.artSection}>
-        <div className={styles.artHeader}>
+        <div className={`${styles.artHeader} ${phone.wrap}`}>
           <h2>Casos ART</h2>
           {puedeGestionar && (
             <button className={styles.btnCreate} onClick={openArtCreate}>
@@ -483,7 +487,7 @@ export default function RRHHPresentismo() {
         {artCasos.length === 0 ? (
           <div className={styles.empty}>No hay casos ART registrados</div>
         ) : (
-          <div className={styles.gridWrapper}>
+          <PhoneTable className={styles.gridWrapper} fixed={2}>
             <table className={styles.table}>
               <thead>
                 <tr>
@@ -529,7 +533,7 @@ export default function RRHHPresentismo() {
                 ))}
               </tbody>
             </table>
-          </div>
+          </PhoneTable>
         )}
 
         {artCasos.length > 0 && (
@@ -552,12 +556,12 @@ export default function RRHHPresentismo() {
     if (!artDetalle) return null;
     return (
       <div className="modal-overlay-tesla" onClick={() => setArtDetalle(null)}>
-        <div className="modal-tesla lg" onClick={(e) => e.stopPropagation()}>
+        <div className={`modal-tesla lg ${styles.ventana} ${phone.modal}`} onClick={(e) => e.stopPropagation()}>
           <div className="modal-header-tesla">
             <h3 className="modal-title-tesla">Caso ART #{artDetalle.id}</h3>
             <button className="btn-close-tesla" onClick={() => setArtDetalle(null)} aria-label="Cerrar"><X size={14} /></button>
           </div>
-          <div className="modal-body-tesla">
+          <div className={`modal-body-tesla ${phone.modalBody}`}>
             <div className={styles.formRow}>
               <div className={styles.formGroup}>
                 <label>Siniestro</label>
@@ -659,13 +663,13 @@ export default function RRHHPresentismo() {
     if (!artModalOpen) return null;
     return (
       <div className="modal-overlay-tesla" onClick={() => setArtModalOpen(false)}>
-        <div className="modal-tesla lg" onClick={(e) => e.stopPropagation()}>
+        <div className={`modal-tesla lg ${styles.ventana} ${phone.modal}`} onClick={(e) => e.stopPropagation()}>
           <div className="modal-header-tesla">
             <h3 className="modal-title-tesla">{artForm.id ? 'Editar Caso ART' : 'Nuevo Caso ART'}</h3>
             <button className="btn-close-tesla" onClick={() => setArtModalOpen(false)} aria-label="Cerrar"><X size={14} /></button>
           </div>
-          <form onSubmit={handleArtSubmit}>
-            <div className="modal-body-tesla">
+          <form className={styles.ventanaForm} onSubmit={handleArtSubmit}>
+            <div className={`modal-body-tesla ${phone.modalBody}`}>
               {artFormError && <div className={styles.formError}>{artFormError}</div>}
 
               {!artForm.id && (
@@ -833,7 +837,7 @@ export default function RRHHPresentismo() {
   };
 
   return (
-    <div className={styles.container}>
+    <div className={`${styles.container} ${phone.screen}`}>
       {/* Header */}
       <div className={styles.header}>
         <div className={styles.headerTitle}>
@@ -843,7 +847,7 @@ export default function RRHHPresentismo() {
       </div>
 
       {/* Tabs */}
-      <div className={styles.tabs}>
+      <div className={`${styles.tabs} ${phone.slide}`}>
         <button
           className={activeTab === 'presentismo' ? styles.tabActive : styles.tab}
           onClick={() => setActiveTab('presentismo')}
@@ -938,8 +942,8 @@ export default function RRHHPresentismo() {
       {dropdown && (
         <div
           ref={dropdownRef}
-          className={styles.dropdown}
-          style={{ position: 'fixed', left: dropdown.x, top: dropdown.y }}
+          className={isPhone ? styles.dropdownPhone : styles.dropdown}
+          style={isPhone ? undefined : { position: 'fixed', left: dropdown.x, top: dropdown.y }}
         >
           {ESTADOS_PRESENTISMO.map((e) => (
             <button
@@ -973,14 +977,14 @@ export default function RRHHPresentismo() {
       {/* Range marking modal */}
       {rangoModalOpen && (
         <div className="modal-overlay-tesla" onClick={() => setRangoModalOpen(false)}>
-          <div className="modal-tesla lg" onClick={(e) => e.stopPropagation()}>
+          <div className={`modal-tesla lg ${styles.ventana} ${phone.modal}`} onClick={(e) => e.stopPropagation()}>
             <div className="modal-header-tesla">
               <h2 className="modal-title-tesla">Cargar por rango de fechas</h2>
               <button className="btn-close-tesla" onClick={() => setRangoModalOpen(false)} aria-label="Cerrar modal">
                 <X size={14} />
               </button>
             </div>
-            <div className="modal-body-tesla">
+            <div className={`modal-body-tesla ${phone.modalBody}`}>
               <p
                 style={{
                   color: 'var(--cf-text-secondary)',
@@ -1081,14 +1085,14 @@ export default function RRHHPresentismo() {
       {/* Motivo de ausencia modal */}
       {ausenteModal && (
         <div className="modal-overlay-tesla">
-          <div className="modal-tesla">
+          <div className={`modal-tesla ${styles.ventana} ${phone.modal}`}>
             <div className="modal-header-tesla">
               <h2 className="modal-title-tesla">Marcar ausencia</h2>
               <button className="btn-close-tesla" onClick={() => setAusenteModal(null)} aria-label="Cerrar">
                 <X size={14} />
               </button>
             </div>
-            <div className="modal-body-tesla">
+            <div className={`modal-body-tesla ${phone.modalBody}`}>
               <div className={styles.formGroup}>
                 <label>Motivo de ausencia</label>
                 <select

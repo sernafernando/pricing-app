@@ -282,4 +282,47 @@ describe('PhoneTable', () => {
     fireEvent.click(screen.getByText('Línea inventada'));
     expect(screen.getAllByRole('dialog')).toHaveLength(1);
   });
+
+  // Review of phones 9, B1 and B2: the sheet took the focus from the field that the same tap had just opened.
+  it.each([['the text', 'texto'], ['the rest of the cell', 'celda']])('a tap on %s of a cell edited by a tap opens no sheet', (_caso, donde) => {
+    const editar = vi.fn();
+    render(
+      <PhoneTable>
+        <table>
+          <thead><tr><th>Producto</th><th>Costo</th><th>Stock</th></tr></thead>
+          <tbody>
+            <tr><td>Router</td><td data-testid="celda"><div data-tap="" data-testid="texto" onClick={editar}>$ 100</div></td><td>7</td></tr>
+          </tbody>
+        </table>
+      </PhoneTable>,
+    );
+    fireEvent.click(screen.getByTestId(donde));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    // The other cells still open the row.
+    fireEvent.click(screen.getByText('7'));
+    expect(screen.getByRole('dialog', { name: 'Router' })).toHaveTextContent('$ 100');
+  });
+
+  it('a value drawn as a button is data too, and a plain button is only an action', () => {
+    render(
+      <PhoneTable>
+        <table>
+          <thead><tr><th>Venta</th><th>Cliente</th><th>Detalle</th><th>Quitar</th></tr></thead>
+          <tbody>
+            <tr>
+              <td>V-1</td>
+              <td><button type="button" aria-label="Editar cliente">Persona Inventada</button></td>
+              <td><button type="button" aria-label="Ver V-1">Ver</button></td>
+              <td><button type="button" aria-label="Quitar">×</button></td>
+            </tr>
+          </tbody>
+        </table>
+      </PhoneTable>,
+    );
+    fireEvent.click(screen.getByText('V-1'));
+    const datos = screen.getByRole('dialog').querySelector('dl');
+    expect(datos).toHaveTextContent('ClientePersona Inventada');
+    expect(datos).not.toHaveTextContent('Ver');
+    expect(datos).not.toHaveTextContent('×');
+  });
 });

@@ -4,6 +4,7 @@ import { Pagination } from '../kit';
 import { vinculacionesTNAPI } from '../../services/vinculacionesTNAPI';
 import Historial from './Historial';
 import { AVISO_GBP, MOTIVO_ESTADO, ORIGEN, formatPrecio, itemTexto, mensajeError } from './vinculacionesFormat';
+import PhoneTable from '../kit/PhoneTable';
 import styles from './VinculacionesTN.module.css';
 
 const PAGE_SIZES = [25, 50, 100, 200];
@@ -242,7 +243,7 @@ export default function VinculosTabla({
         ) : filas.length === 0 ? (
           <p className={styles.nota}>{q ? 'Ninguna variante coincide con la búsqueda.' : 'No hay variantes en esta solapa.'}</p>
         ) : (
-          <div className={styles.scroller}>
+          <PhoneTable className={styles.scroller} fixed={seleccion ? 2 : 1}>
             <table className={styles.table} aria-label={ariaLabel}>
               <thead>
                 <tr>
@@ -293,7 +294,7 @@ export default function VinculosTabla({
                   : filas.map(renderFila)}
               </tbody>
             </table>
-          </div>
+          </PhoneTable>
         )}
         {lectura.total > 0 && (
           <Pagination

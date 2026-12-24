@@ -8,6 +8,8 @@ const ACTIONS = 'button, a[href], [role="button"]';
 const FIELDS = 'input, select, textarea';
 /** What a tap runs by itself, so it does not open the row. */
 const CONTROLS = `${ACTIONS}, ${FIELDS}, label`;
+/** What a page marks when a tap on plain text starts an edit there. */
+const TAP = '[data-tap]';
 
 const clean = (text) => (text || '').replace(/[ \t]+/g, ' ').trim();
 /** `innerText` keeps the line breaks between a cell's blocks; jsdom has only `textContent`. */
@@ -23,6 +25,13 @@ function fieldValue(field) {
 /** A checkbox with its name beside it ("Verificado"): the name, or nothing for any other field. */
 const checkName = (field) => (/checkbox|radio/.test(field.type) ? clean(field.closest('label')?.textContent) : '');
 
+/** A value drawn as a button ("Persona", named "Editar cliente"): its text is data, not the name of an action. */
+function isValue(button) {
+  const text = textOf(button);
+  const name = clean(button.getAttribute('aria-label'));
+  return name !== '' && /[\p{L}\d]/u.test(text) && !name.toLowerCase().includes(text.toLowerCase());
+}
+
 /** The cell as text: the values of its fields and then its other text. Its actions are listed apart. A named checkbox
  * reads by its name, last: "Cobrado" and "Verificado: No", never "No Cobrado". */
 function cellText(cell) {
@@ -35,7 +44,7 @@ function cellText(cell) {
     const checks = fields.filter(checkName).map((field) => `${checkName(field)}: ${fieldValue(field)}`);
     return [`${values.join(' / ')} ${rest.textContent.replace(/\s+/g, ' ')}`.trim(), ...checks].filter(Boolean).join('\n');
   }
-  const buttons = [...cell.querySelectorAll(ACTIONS)].map(textOf).filter(Boolean);
+  const buttons = [...cell.querySelectorAll(ACTIONS)].filter((button) => !isValue(button)).map(textOf).filter(Boolean);
   const text = textOf(cell);
   // Side by side, two buttons read as one word.
   return buttons.length > 0 && buttons.join('').replace(/\s/g, '') === text.replace(/\s/g, '') ? '' : text;
@@ -77,17 +86,19 @@ function readRow(row, fixed) {
  *
  * The `<table>` must be a direct child: that is how the pinned column is found. A row that opens something of its own
  * on a tap says so with `data-opens`, and gets no sheet; a PhoneTable inside another one opens its own rows.
+ * A cell that is edited by tapping its text (no button) carries `data-tap`, on it or inside it: there a tap only edits.
  *
  * @param {object} props
  * @param {string} [props.className] The page's own wrapper class.
- * @param {1 | 2 | 3 | 4} [props.fixed] The column that names the row, which stays pinned.
+ * @param {1 | 2 | 3 | 4 | 5 | 6} [props.fixed] The column that names the row, which stays pinned.
  *   A page whose box is narrow sets its width with `--phone-table-fixed` (42vw by default).
  * @param {boolean} [props.rowSheet] false when the row already does something on a tap.
  * @param {boolean} [props.hint] Say above the table that a row opens. Off by default: one hint per screen is enough.
  * @param {import('react').RefObject<HTMLDivElement>} [props.scrollRef] The page's own ref to the scroll box (a virtualized table).
  * @param {import('react').ReactNode} props.children
+ *   Anything else (`onScroll`, `tabIndex`, `aria-label`) goes to the scroll box.
  */
-export default function PhoneTable({ className = '', fixed = 1, rowSheet = true, hint = false, scrollRef, children }) {
+export default function PhoneTable({ className = '', fixed = 1, rowSheet = true, hint = false, scrollRef, children, ...rest }) {
   const isPhone = useIsPhone();
   const ownRef = useRef(null);
   const boxRef = scrollRef ?? ownRef;
@@ -109,6 +120,9 @@ export default function PhoneTable({ className = '', fixed = 1, rowSheet = true,
     const tapped = event.target.closest('tbody > tr');
     if (!tapped || event.target.closest(CONTROLS) || tapped.closest('[data-fixed]') !== boxRef.current) return;
     if (tapped.dataset.opens !== undefined) return;
+    // The whole cell, not only its text: the sheet would take the focus from the field that is open there.
+    const cell = event.target.closest('td, th');
+    if (cell?.matches(TAP) || cell?.querySelector(TAP)) return;
     const data = readRow(tapped, fixed);
     if (data) setRow(data);
   };
@@ -121,7 +135,7 @@ export default function PhoneTable({ className = '', fixed = 1, rowSheet = true,
   return (
     <>
       {active && hint && <p className={styles.hint}>Tocá una fila para verla completa.</p>}
-      <div ref={boxRef} className={`${className} ${styles.box}`} data-fixed={fixed} onClick={active ? handleTap : undefined}>
+      <div {...rest} ref={boxRef} className={`${className} ${styles.box}`} data-fixed={fixed} onClick={active ? handleTap : undefined}>
         {children}
       </div>
       {active &&

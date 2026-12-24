@@ -1,7 +1,9 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { usePermisos } from '../contexts/PermisosContext';
 import api from '../services/api';
+import PhoneTable from '../components/kit/PhoneTable';
 import styles from './AdministracionProveedores.module.css';
+import phone from '../styles/phone.module.css';
 import { registrarPagina } from '../registry/tabRegistry';
 import {
   Building2,
@@ -349,14 +351,14 @@ export default function AdministracionProveedores() {
 
   // ── Render ─────────────────────────────────────────────────────
   return (
-    <div className={styles.container}>
+    <div className={`${styles.container} ${phone.screen}`}>
       <div className={styles.header}>
         <div className={styles.headerLeft}>
           <Building2 size={28} />
           <h1 className={styles.title}>Proveedores</h1>
           <span className={styles.badge}>{total}</span>
         </div>
-        <div className={styles.headerActions}>
+        <div className={`${styles.headerActions} ${phone.wrap}`}>
           {tienePermiso('administracion.gestionar_proveedores') && (
             <>
               <button
@@ -657,15 +659,15 @@ export default function AdministracionProveedores() {
 
       {/* ── MODAL CREAR ──────────────────────────────────── */}
       {showCrear && (
-        <div className={styles.modalOverlay}>
-          <div className={styles.modalContent}>
+        <div className={`${styles.modalOverlay} ${phone.overlay}`}>
+          <div className={`${styles.modalContent} ${phone.modal}`}>
             <div className={styles.modalHeader}>
               <h2>Nuevo Proveedor</h2>
               <button className={styles.modalClose} onClick={() => setShowCrear(false)}>
                 <X size={20} />
               </button>
             </div>
-            <form onSubmit={handleCrear} className={styles.modalBody}>
+            <form onSubmit={handleCrear} className={`${styles.modalBody} ${phone.modalBody}`}>
               {crearError && (
                 <div className={styles.alertError}>
                   <AlertCircle size={16} /> {crearError}
@@ -815,24 +817,26 @@ function DatosFiscalesView({ datos }) {
       {regimenesActivos.length > 0 && (
         <div className={styles.subSection}>
           <h4 className={styles.subSectionTitle}>Regímenes Retención/Percepción (Activos)</h4>
-          <table className={styles.miniTable}>
-            <thead>
-              <tr>
-                <th>Régimen</th>
-                <th>Tipo</th>
-                <th>Impuesto</th>
-              </tr>
-            </thead>
-            <tbody>
-              {regimenesActivos.map((reg, i) => (
-                <tr key={i}>
-                  <td>{reg.descripcionRegimen || `ID ${reg.idRegimen}`}</td>
-                  <td>{reg.tipoRegimen || '—'}</td>
-                  <td>{reg.idImpuesto}</td>
+          <PhoneTable>
+            <table className={styles.miniTable}>
+              <thead>
+                <tr>
+                  <th>Régimen</th>
+                  <th>Tipo</th>
+                  <th>Impuesto</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {regimenesActivos.map((reg, i) => (
+                  <tr key={i}>
+                    <td>{reg.descripcionRegimen || `ID ${reg.idRegimen}`}</td>
+                    <td>{reg.tipoRegimen || '—'}</td>
+                    <td>{reg.idImpuesto}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </PhoneTable>
         </div>
       )}
     </div>

@@ -36,6 +36,7 @@ import { TableFind, useFindNavigation, useTableFind } from '../components/kit';
 import TiendaPanel from '../components/tienda/TiendaPanel';
 import FiltrosEquipos from '../components/tienda/FiltrosEquipos';
 import { abiertosDe, filasDeEquipos, idsDeEquipos } from '../components/tienda/catalogoEquipos';
+import PhoneTable from '../components/kit/PhoneTable';
 import equiposStyles from '../components/tienda/CatalogoEquipos.module.css';
 import { GRUPOS_POR_PAGINA, useCatalogoEquipos } from '../hooks/useCatalogoEquipos';
 import { HistorialCambios } from '../components/tienda/HistorialCambios';
@@ -1793,165 +1794,167 @@ export default function Tienda() {
         ) : (
           <>
             {!vistaNueva && (
-            <table className="table-tesla striped">
-              <thead className="table-tesla-head">
-                <tr>
-                  <th className="w-40 text-center">
-                    <input
-                      type="checkbox"
-                      checked={productosSeleccionados.size === productos.length && productos.length > 0}
-                      onChange={seleccionarTodos}
-                      className="cursor-pointer"
-                    />
-                  </th>
-                  <th onClick={(e) => handleOrdenar('codigo', e)}>
-                    Código {getIconoOrden('codigo')} {getNumeroOrden('codigo') && <span>{getNumeroOrden('codigo')}</span>}
-                  </th>
-                  <th onClick={(e) => handleOrdenar('descripcion', e)}>
-                    Descripción {getIconoOrden('descripcion')} {getNumeroOrden('descripcion') && <span>{getNumeroOrden('descripcion')}</span>}
-                  </th>
-                  <th onClick={(e) => handleOrdenar('marca', e)}>
-                    Marca {getIconoOrden('marca')} {getNumeroOrden('marca') && <span>{getNumeroOrden('marca')}</span>}
-                  </th>
-                  <th className="tienda-stock-cell" onClick={(e) => handleOrdenar('stock', e)}>
-                    Stock {getIconoOrden('stock')} {getNumeroOrden('stock') && <span>{getNumeroOrden('stock')}</span>}
-                  </th>
-                  {puedeVerCostos ? (
-                    <th onClick={(e) => handleOrdenar('costo', e)}>
-                      Costo {getIconoOrden('costo')} {getNumeroOrden('costo') && <span>{getNumeroOrden('costo')}</span>}
-                    </th>
-                  ) : (
-                    <th>Costo</th>
-                  )}
-                  <th onClick={(e) => handleOrdenar('costo_si', e)}>
-                    Costo SI {getIconoOrden('costo_si')} {getNumeroOrden('costo_si') && <span>{getNumeroOrden('costo_si')}</span>}
-                  </th>
-                  <th onClick={(e) => handleOrdenar('precio_clasica', e)}>
-                    Precio Clásica {getIconoOrden('precio_clasica')} {getNumeroOrden('precio_clasica') && <span>{getNumeroOrden('precio_clasica')}</span>}
-                  </th>
-
-                  {!vistaModoCuotas ? (
-                    <>
-                      <th onClick={(e) => handleOrdenar('precio_sugerido', e)}>
-                        Precio Sugerido {enDolares(vistaModoPrecioSugeridoUSD, dolarVenta) ? 'USD' : 'ARS'} {getIconoOrden('precio_sugerido')} {getNumeroOrden('precio_sugerido') && <span>{getNumeroOrden('precio_sugerido')}</span>}
-                      </th>
-                      <th onClick={(e) => handleOrdenar('precio_gremio', e)}>
-                        Precio Gremio {vistaModoPrecioGremioUSD ? 'USD' : 'ARS'} {getIconoOrden('precio_gremio')} {getNumeroOrden('precio_gremio') && <span>{getNumeroOrden('precio_gremio')}</span>}
-                      </th>
-                      <th onClick={(e) => handleOrdenar('web_transf', e)}>
-                        Web Transf. {getIconoOrden('web_transf')} {getNumeroOrden('web_transf') && <span>{getNumeroOrden('web_transf')}</span>}
-                      </th>
-                      {/* Mismo guard que el <td> de Web Tarjeta en el body:
-                          si se cambia uno hay que cambiar el otro o las
-                          columnas se desalinean. */}
-                      {puedeVerWebTarjeta && (
-                        <th onClick={(e) => handleOrdenar('web_tarjeta', e)}>
-                          Web Tarjeta {getIconoOrden('web_tarjeta')} {getNumeroOrden('web_tarjeta') && <span>{getNumeroOrden('web_tarjeta')}</span>}
-                        </th>
-                      )}
-                    </>
-                  ) : (
-                    <>
-                      <th onClick={(e) => handleOrdenar('precio_3_cuotas', e)}>
-                        3 Cuotas {getIconoOrden('precio_3_cuotas')} {getNumeroOrden('precio_3_cuotas') && <span>{getNumeroOrden('precio_3_cuotas')}</span>}
-                      </th>
-                      <th onClick={(e) => handleOrdenar('precio_6_cuotas', e)}>
-                        6 Cuotas {getIconoOrden('precio_6_cuotas')} {getNumeroOrden('precio_6_cuotas') && <span>{getNumeroOrden('precio_6_cuotas')}</span>}
-                      </th>
-                      <th onClick={(e) => handleOrdenar('precio_9_cuotas', e)}>
-                        9 Cuotas {getIconoOrden('precio_9_cuotas')} {getNumeroOrden('precio_9_cuotas') && <span>{getNumeroOrden('precio_9_cuotas')}</span>}
-                      </th>
-                      <th onClick={(e) => handleOrdenar('precio_12_cuotas', e)}>
-                        12 Cuotas {getIconoOrden('precio_12_cuotas')} {getNumeroOrden('precio_12_cuotas') && <span>{getNumeroOrden('precio_12_cuotas')}</span>}
-                      </th>
-                    </>
-                  )}
-
-                  <th>Acciones</th>
-                </tr>
-              </thead>
-              <tbody className="table-tesla-body">
-                {productosOrdenados.map((p, rowIndex) => {
-                  const isRowActive = modoNavegacion && celdaActiva?.rowIndex === rowIndex;
-                  const colorClass = p.color_marcado_tienda ? `row-color-${p.color_marcado_tienda}` : '';
-                  return (
-                  <tr
-                    key={p.item_id}
-                    className={`${colorClass} ${p.color_marcado_tienda ? 'row-colored' : ''} ${isRowActive ? 'keyboard-row-active' : ''}`}
-                    data-find-match={markedKey === String(p.item_id) || undefined}
-                  >
-                    <td className="text-center">
+            <PhoneTable fixed={3}>
+              <table className="table-tesla striped">
+                <thead className="table-tesla-head">
+                  <tr>
+                    <th className="w-40 text-center">
                       <input
                         type="checkbox"
-                        checked={productosSeleccionados.has(p.item_id)}
-                        onChange={(e) => toggleSeleccion(p.item_id, e.shiftKey)}
-                        onClick={(e) => e.stopPropagation()}
+                        checked={productosSeleccionados.size === productos.length && productos.length > 0}
+                        onChange={seleccionarTodos}
                         className="cursor-pointer"
                       />
-                    </td>
-                    <td>{p.codigo}</td>
-                    <td>
-                      <DescripcionCell p={p} />
-                    </td>
-                    <td>{p.marca}</td>
-                    <td className="tienda-stock-cell"><StockConOc stock={p.stock} ocPendiente={p.oc_pendiente} /></td>
-                    <td>
-                      <CostoListaCell p={p} />
-                    </td>
-                    <td>
-                      <CostoSiListaCell p={p} />
-                    </td>
-                    <td className={isRowActive && celdaActiva?.colIndex === 0 ? 'keyboard-cell-active' : ''}>
-                      <ClasicaCell p={p} />
-                    </td>
+                    </th>
+                    <th onClick={(e) => handleOrdenar('codigo', e)}>
+                      Código {getIconoOrden('codigo')} {getNumeroOrden('codigo') && <span>{getNumeroOrden('codigo')}</span>}
+                    </th>
+                    <th onClick={(e) => handleOrdenar('descripcion', e)}>
+                      Descripción {getIconoOrden('descripcion')} {getNumeroOrden('descripcion') && <span>{getNumeroOrden('descripcion')}</span>}
+                    </th>
+                    <th onClick={(e) => handleOrdenar('marca', e)}>
+                      Marca {getIconoOrden('marca')} {getNumeroOrden('marca') && <span>{getNumeroOrden('marca')}</span>}
+                    </th>
+                    <th className="tienda-stock-cell" onClick={(e) => handleOrdenar('stock', e)}>
+                      Stock {getIconoOrden('stock')} {getNumeroOrden('stock') && <span>{getNumeroOrden('stock')}</span>}
+                    </th>
+                    {puedeVerCostos ? (
+                      <th onClick={(e) => handleOrdenar('costo', e)}>
+                        Costo {getIconoOrden('costo')} {getNumeroOrden('costo') && <span>{getNumeroOrden('costo')}</span>}
+                      </th>
+                    ) : (
+                      <th>Costo</th>
+                    )}
+                    <th onClick={(e) => handleOrdenar('costo_si', e)}>
+                      Costo SI {getIconoOrden('costo_si')} {getNumeroOrden('costo_si') && <span>{getNumeroOrden('costo_si')}</span>}
+                    </th>
+                    <th onClick={(e) => handleOrdenar('precio_clasica', e)}>
+                      Precio Clásica {getIconoOrden('precio_clasica')} {getNumeroOrden('precio_clasica') && <span>{getNumeroOrden('precio_clasica')}</span>}
+                    </th>
 
-                    {/* Vista Normal: Sugerido, Gremio, Web Transf, Web Tarjeta */}
                     {!vistaModoCuotas ? (
                       <>
-                    <td className={isRowActive && celdaActiva?.colIndex === 1 ? 'keyboard-cell-active' : ''}>
-                      <SugeridoCell p={p} ctx={cellCtx} />
-                    </td>
-                    <td className={isRowActive && celdaActiva?.colIndex === 2 ? 'keyboard-cell-active' : ''}>
-                      <GremioCell p={p} ctx={cellCtx} />
-                    </td>
-                    <td className={isRowActive && celdaActiva?.colIndex === 3 ? 'keyboard-cell-active' : ''}>
-                      <WebTransfCell p={p} ctx={cellCtx} />
-                    </td>
-                    {/* Mismo guard que el <th> de Web Tarjeta en el header:
-                        si se cambia uno hay que cambiar el otro o las
-                        columnas se desalinean. */}
-                    {puedeVerWebTarjeta && (
-                    <td className={isRowActive && celdaActiva?.colIndex === 4 ? 'keyboard-cell-active' : ''}>
-                      <WebTarjetaCell p={p} ctx={cellCtx} />
-                    </td>
-                    )}
-                    </>
+                        <th onClick={(e) => handleOrdenar('precio_sugerido', e)}>
+                          Precio Sugerido {enDolares(vistaModoPrecioSugeridoUSD, dolarVenta) ? 'USD' : 'ARS'} {getIconoOrden('precio_sugerido')} {getNumeroOrden('precio_sugerido') && <span>{getNumeroOrden('precio_sugerido')}</span>}
+                        </th>
+                        <th onClick={(e) => handleOrdenar('precio_gremio', e)}>
+                          Precio Gremio {vistaModoPrecioGremioUSD ? 'USD' : 'ARS'} {getIconoOrden('precio_gremio')} {getNumeroOrden('precio_gremio') && <span>{getNumeroOrden('precio_gremio')}</span>}
+                        </th>
+                        <th onClick={(e) => handleOrdenar('web_transf', e)}>
+                          Web Transf. {getIconoOrden('web_transf')} {getNumeroOrden('web_transf') && <span>{getNumeroOrden('web_transf')}</span>}
+                        </th>
+                        {/* Mismo guard que el <td> de Web Tarjeta en el body:
+                            si se cambia uno hay que cambiar el otro o las
+                            columnas se desalinean. */}
+                        {puedeVerWebTarjeta && (
+                          <th onClick={(e) => handleOrdenar('web_tarjeta', e)}>
+                            Web Tarjeta {getIconoOrden('web_tarjeta')} {getNumeroOrden('web_tarjeta') && <span>{getNumeroOrden('web_tarjeta')}</span>}
+                          </th>
+                        )}
+                      </>
                     ) : (
-                      /* Vista Cuotas: 3, 6, 9, 12 cuotas */
                       <>
-                        <td className={isRowActive && celdaActiva?.colIndex === 1 ? 'keyboard-cell-active' : ''}>
-                          <CuotaCell p={p} ctx={cellCtx} cuotas="3" />
-                        </td>
-                        <td className={isRowActive && celdaActiva?.colIndex === 2 ? 'keyboard-cell-active' : ''}>
-                          <CuotaCell p={p} ctx={cellCtx} cuotas="6" />
-                        </td>
-                        <td className={isRowActive && celdaActiva?.colIndex === 3 ? 'keyboard-cell-active' : ''}>
-                          <CuotaCell p={p} ctx={cellCtx} cuotas="9" />
-                        </td>
-                        <td className={isRowActive && celdaActiva?.colIndex === 4 ? 'keyboard-cell-active' : ''}>
-                          <CuotaCell p={p} ctx={cellCtx} cuotas="12" />
-                        </td>
+                        <th onClick={(e) => handleOrdenar('precio_3_cuotas', e)}>
+                          3 Cuotas {getIconoOrden('precio_3_cuotas')} {getNumeroOrden('precio_3_cuotas') && <span>{getNumeroOrden('precio_3_cuotas')}</span>}
+                        </th>
+                        <th onClick={(e) => handleOrdenar('precio_6_cuotas', e)}>
+                          6 Cuotas {getIconoOrden('precio_6_cuotas')} {getNumeroOrden('precio_6_cuotas') && <span>{getNumeroOrden('precio_6_cuotas')}</span>}
+                        </th>
+                        <th onClick={(e) => handleOrdenar('precio_9_cuotas', e)}>
+                          9 Cuotas {getIconoOrden('precio_9_cuotas')} {getNumeroOrden('precio_9_cuotas') && <span>{getNumeroOrden('precio_9_cuotas')}</span>}
+                        </th>
+                        <th onClick={(e) => handleOrdenar('precio_12_cuotas', e)}>
+                          12 Cuotas {getIconoOrden('precio_12_cuotas')} {getNumeroOrden('precio_12_cuotas') && <span>{getNumeroOrden('precio_12_cuotas')}</span>}
+                        </th>
                       </>
                     )}
 
-                    <td className="table-actions">
-                      <AccionesCell p={p} ctx={cellCtx} />
-                    </td>
+                    <th>Acciones</th>
                   </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+                </thead>
+                <tbody className="table-tesla-body">
+                  {productosOrdenados.map((p, rowIndex) => {
+                    const isRowActive = modoNavegacion && celdaActiva?.rowIndex === rowIndex;
+                    const colorClass = p.color_marcado_tienda ? `row-color-${p.color_marcado_tienda}` : '';
+                    return (
+                    <tr
+                      key={p.item_id}
+                      className={`${colorClass} ${p.color_marcado_tienda ? 'row-colored' : ''} ${isRowActive ? 'keyboard-row-active' : ''}`}
+                      data-find-match={markedKey === String(p.item_id) || undefined}
+                    >
+                      <td className="text-center">
+                        <input
+                          type="checkbox"
+                          checked={productosSeleccionados.has(p.item_id)}
+                          onChange={(e) => toggleSeleccion(p.item_id, e.shiftKey)}
+                          onClick={(e) => e.stopPropagation()}
+                          className="cursor-pointer"
+                        />
+                      </td>
+                      <td>{p.codigo}</td>
+                      <td>
+                        <DescripcionCell p={p} />
+                      </td>
+                      <td>{p.marca}</td>
+                      <td className="tienda-stock-cell"><StockConOc stock={p.stock} ocPendiente={p.oc_pendiente} /></td>
+                      <td>
+                        <CostoListaCell p={p} />
+                      </td>
+                      <td>
+                        <CostoSiListaCell p={p} />
+                      </td>
+                      <td className={isRowActive && celdaActiva?.colIndex === 0 ? 'keyboard-cell-active' : ''}>
+                        <ClasicaCell p={p} />
+                      </td>
+
+                      {/* Vista Normal: Sugerido, Gremio, Web Transf, Web Tarjeta */}
+                      {!vistaModoCuotas ? (
+                        <>
+                      <td className={isRowActive && celdaActiva?.colIndex === 1 ? 'keyboard-cell-active' : ''} data-tap={puedeEditarMarkupSugerido ? '' : undefined}>
+                        <SugeridoCell p={p} ctx={cellCtx} />
+                      </td>
+                      <td className={isRowActive && celdaActiva?.colIndex === 2 ? 'keyboard-cell-active' : ''} data-tap={puedeEditarPrecioGremioManual ? '' : undefined}>
+                        <GremioCell p={p} ctx={cellCtx} />
+                      </td>
+                      <td className={isRowActive && celdaActiva?.colIndex === 3 ? 'keyboard-cell-active' : ''} data-tap={puedeEditarWebTransf ? '' : undefined}>
+                        <WebTransfCell p={p} ctx={cellCtx} />
+                      </td>
+                      {/* Mismo guard que el <th> de Web Tarjeta en el header:
+                          si se cambia uno hay que cambiar el otro o las
+                          columnas se desalinean. */}
+                      {puedeVerWebTarjeta && (
+                      <td className={isRowActive && celdaActiva?.colIndex === 4 ? 'keyboard-cell-active' : ''}>
+                        <WebTarjetaCell p={p} ctx={cellCtx} />
+                      </td>
+                      )}
+                      </>
+                      ) : (
+                        /* Vista Cuotas: 3, 6, 9, 12 cuotas */
+                        <>
+                          <td className={isRowActive && celdaActiva?.colIndex === 1 ? 'keyboard-cell-active' : ''} data-tap={puedeEditar ? '' : undefined}>
+                            <CuotaCell p={p} ctx={cellCtx} cuotas="3" />
+                          </td>
+                          <td className={isRowActive && celdaActiva?.colIndex === 2 ? 'keyboard-cell-active' : ''} data-tap={puedeEditar ? '' : undefined}>
+                            <CuotaCell p={p} ctx={cellCtx} cuotas="6" />
+                          </td>
+                          <td className={isRowActive && celdaActiva?.colIndex === 3 ? 'keyboard-cell-active' : ''} data-tap={puedeEditar ? '' : undefined}>
+                            <CuotaCell p={p} ctx={cellCtx} cuotas="9" />
+                          </td>
+                          <td className={isRowActive && celdaActiva?.colIndex === 4 ? 'keyboard-cell-active' : ''} data-tap={puedeEditar ? '' : undefined}>
+                            <CuotaCell p={p} ctx={cellCtx} cuotas="12" />
+                          </td>
+                        </>
+                      )}
+
+                      <td className="table-actions">
+                        <AccionesCell p={p} ctx={cellCtx} />
+                      </td>
+                    </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </PhoneTable>
             )}
 
 {auditoriaVisible && (

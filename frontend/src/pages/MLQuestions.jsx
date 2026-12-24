@@ -66,6 +66,7 @@ import {
   Undo2,
 } from 'lucide-react';
 import styles from './MLQuestions.module.css';
+import phone from '../styles/phone.module.css';
 
 // 60s polling fallback (panel-v2 requirement #4b) — the panel must never
 // depend solely on SSE for reload; this is a safety net regardless of the
@@ -1547,7 +1548,7 @@ export default function MLQuestions() {
       : fallbackLink;
     return (
       <div className={styles.questionDrawer}>
-        <div className={styles.detailTabBar}>
+        <div className={`${styles.detailTabBar} ${phone.slide}`}>
           <button
             type="button"
             className={`${styles.detailTab} ${expandedTab === 'detalle' ? styles.detailTabActive : ''}`}
@@ -1622,6 +1623,7 @@ export default function MLQuestions() {
             ) : (
               <ResizableTableShell
                 table={historialTable}
+                fixed={2}
                 hasCustomSizing={hasCustomHistorialColumnSizing}
                 onResetSizing={handleResetHistorialColumnSizing}
               >
@@ -1652,7 +1654,7 @@ export default function MLQuestions() {
 
   if (!puedeVer) {
     return (
-      <div className={styles.container}>
+      <div className={`${styles.container} ${phone.screen}`}>
         <div className={styles.errorBar}>
           <ShieldAlert size={14} />
           No tenés permiso para ver el panel del bot de preguntas.
@@ -1662,7 +1664,7 @@ export default function MLQuestions() {
   }
 
   return (
-    <div className={styles.container}>
+    <div className={`${styles.container} ${phone.screen}`}>
       {/* Header */}
       <div className={styles.header}>
         <div className={styles.headerLeft}>
@@ -1712,7 +1714,7 @@ export default function MLQuestions() {
       </div>
 
       {/* Tabs */}
-      <div className={styles.tabBar}>
+      <div className={`${styles.tabBar} ${phone.slide}`}>
         <button
           type="button"
           className={`${styles.tab} ${activeTab === 'preguntas' ? styles.tabActive : ''}`}
@@ -2697,7 +2699,7 @@ export default function MLQuestions() {
         size="md"
       >
         {editQuestion && (
-          <div className={styles.editBody}>
+          <div className={`${styles.editBody} ${phone.fields}`}>
             <p className={styles.editQuestionText}>{editQuestion.question_text}</p>
             <textarea
               className={styles.editTextarea}
@@ -2751,7 +2753,7 @@ export default function MLQuestions() {
         size="md"
       >
         {editMessage && (
-          <div className={styles.editBody}>
+          <div className={`${styles.editBody} ${phone.fields}`}>
             <p className={styles.editQuestionText}>{editMessage.text}</p>
             <textarea
               className={styles.editTextarea}
@@ -2798,7 +2800,7 @@ export default function MLQuestions() {
         size="sm"
       >
         {doneModalRow && (
-          <div className={styles.editBody}>
+          <div className={`${styles.editBody} ${phone.fields}`}>
             <label htmlFor="resolved-cuit-input">CUIT efectivamente facturado</label>
             <input
               id="resolved-cuit-input"
@@ -2843,7 +2845,7 @@ export default function MLQuestions() {
         size="sm"
       >
         {cancelModalRow && (
-          <div className={styles.editBody}>
+          <div className={`${styles.editBody} ${phone.fields}`}>
             <label htmlFor="cancel-reason-input">Motivo (opcional)</label>
             <textarea
               id="cancel-reason-input"
@@ -2887,7 +2889,7 @@ export default function MLQuestions() {
         closeOnOverlay
         size="md"
       >
-        <div className={styles.editBody}>
+        <div className={`${styles.editBody} ${phone.fields}`}>
           <label htmlFor="manual-pack-id">Pack ID</label>
           <input
             id="manual-pack-id"

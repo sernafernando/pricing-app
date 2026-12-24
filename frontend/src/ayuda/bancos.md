@@ -16,6 +16,11 @@ Al seleccionar una cuenta se abre el panel de movimientos con paginación.
 
 El filtro **Solo activos** muestra u oculta las cuentas inactivas.
 
+## En el celular
+
+- Las cuentas se ven de a una por renglón, a todo el ancho.
+- **Nueva Cuenta** muestra un campo debajo del otro, y la ventana se desliza hasta **Crear Cuenta**.
+
 ## Filtros y columnas
 
 Filtro: solo activos.

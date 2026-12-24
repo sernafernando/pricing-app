@@ -89,3 +89,7 @@ Arriba de la lista está el interruptor **Crear los pedidos de Tienda Nube en GB
 Encender pide confirmación; apagar es inmediato y frena el próximo envío. Para cambiarlo hace falta el permiso **Enviar pedidos de Tienda Nube a GBP** (tienda_nube.enviar_pedidos_gbp, administradores). Cada cambio queda en **Cambios del envío**, con quién y cuándo. Antes de encenderlo, el canal Tienda Nube tiene que tener su usuario de GBP en **Admin → Usuarios GBP**.
 
 **Comparación del backlog** muestra todos los pedidos desde el 1 de octubre comparados con lo que hizo GBP, antes y desde el 30/11 (antes de esa fecha el módulo de GBP creaba solo algunos pedidos), las diferencias por campo (iguales, explicadas y sin explicar) y la lista de pedidos con diferencias sin explicar, que conviene mirar antes de encender el envío.
+
+## En el celular
+
+- Las pestañas y las tablas se deslizan de costado, con el producto o el pedido fijo. Tocá una fila para verla completa, con sus botones.

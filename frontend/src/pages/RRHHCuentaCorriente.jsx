@@ -6,7 +6,9 @@ import {
   Calendar, RefreshCw, ArrowUpCircle, ArrowDownCircle,
 } from 'lucide-react';
 import SearchInput from '../components/SearchInput';
+import PhoneTable from '../components/kit/PhoneTable';
 import styles from './RRHHCuentaCorriente.module.css';
+import phone from '../styles/phone.module.css';
 
 const formatDate = (dateStr) => {
   if (!dateStr) return '-';
@@ -321,14 +323,14 @@ export default function RRHHCuentaCorriente() {
 
   // ── RENDER ──
   return (
-    <div className={styles.container}>
+    <div className={`${styles.container} ${phone.screen}`}>
       {/* Header */}
       <div className={styles.header}>
         <div className={styles.headerTitle}>
           <Wallet size={24} />
           <h1>Materiales a Cargo</h1>
         </div>
-        <div className={styles.headerActions}>
+        <div className={`${styles.headerActions} ${phone.wrap}`}>
           {puedeGestionar && activeTab === 'cuentas' && !detalleEmpleadoId && (
             <button
               className={styles.btnLiquidacion}
@@ -346,7 +348,7 @@ export default function RRHHCuentaCorriente() {
 
       {/* Tabs */}
       {!detalleEmpleadoId && (
-        <div className={styles.tabs}>
+        <div className={`${styles.tabs} ${phone.slide}`}>
           <button
             className={`${styles.tab} ${activeTab === 'cuentas' ? styles.tabActive : ''}`}
             onClick={() => setActiveTab('cuentas')}
@@ -392,7 +394,7 @@ export default function RRHHCuentaCorriente() {
           ) : cuentas.length === 0 ? (
             <div className={styles.empty}>No hay cuentas corrientes registradas</div>
           ) : (
-            <div className={styles.tableContainer}>
+            <PhoneTable className={styles.tableContainer} fixed={2} rowSheet={false}>
               <table className={styles.table}>
                 <thead>
                   <tr>
@@ -421,7 +423,7 @@ export default function RRHHCuentaCorriente() {
                   ))}
                 </tbody>
               </table>
-            </div>
+            </PhoneTable>
           )}
         </>
       )}
@@ -449,7 +451,7 @@ export default function RRHHCuentaCorriente() {
                   </div>
                 </div>
                 {puedeGestionar && (
-                  <div className={styles.headerActions}>
+                  <div className={`${styles.headerActions} ${phone.wrap}`}>
                     <button className={styles.btnCargo} onClick={handleOpenCargo}>
                       <ArrowUpCircle size={16} /> Registrar Cargo
                     </button>
@@ -462,70 +464,72 @@ export default function RRHHCuentaCorriente() {
 
               {/* Movimientos table */}
               <div className={styles.tableContainer}>
-                <table className={styles.table}>
-                  <thead>
-                    <tr>
-                      <th>Fecha</th>
-                      <th>Tipo</th>
-                      <th>Concepto</th>
-                      <th>Monto</th>
-                      <th>Saldo</th>
-                      <th>Cuota</th>
-                      <th>Registrado por</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {detalle.movimientos.length === 0 ? (
+                <PhoneTable fixed={3}>
+                  <table className={styles.table}>
+                    <thead>
                       <tr>
-                        <td colSpan={7} className={styles.empty}>Sin movimientos</td>
+                        <th>Fecha</th>
+                        <th>Tipo</th>
+                        <th>Concepto</th>
+                        <th>Monto</th>
+                        <th>Saldo</th>
+                        <th>Cuota</th>
+                        <th>Registrado por</th>
                       </tr>
-                    ) : (
-                      detalle.movimientos.map((m) => (
-                        <tr key={m.id}>
-                          <td>{formatDate(m.fecha)}</td>
-                          <td>
-                            <span className={m.tipo === 'cargo' ? styles.tipoCargo : styles.tipoAbono}>
-                              {m.tipo === 'cargo' ? <Plus size={12} /> : <Minus size={12} />}
-                              {m.tipo === 'cargo' ? 'Cargo' : 'Abono'}
-                            </span>
-                          </td>
-                          <td>
-                            {m.concepto}
-                            {m.descripcion && (
-                              <div style={{ fontSize: 'var(--font-xs)', color: 'var(--cf-text-tertiary)' }}>
-                                {m.descripcion}
-                              </div>
-                            )}
-                          </td>
-                          <td style={{ textAlign: 'right' }}>
-                            <span className={m.tipo === 'cargo' ? styles.saldoPositivo : styles.saldoNegativo}>
-                              {m.tipo === 'cargo' ? '+' : '-'}{formatMonto(m.monto)}
-                            </span>
-                          </td>
-                          <td style={{ textAlign: 'right' }}>
-                            <span className={getSaldoClass(m.saldo_posterior)}>
-                              {formatMonto(m.saldo_posterior)}
-                            </span>
-                          </td>
-                          <td>
-                            {m.cuota_numero && m.cuota_total ? (
-                              <span className={styles.cuotaInfo}>
-                                {m.cuota_numero}/{m.cuota_total}
-                              </span>
-                            ) : m.cuota_total && m.cuota_total > 1 ? (
-                              <span className={styles.cuotaInfo}>
-                                {m.cuota_total} cuotas
-                              </span>
-                            ) : '-'}
-                          </td>
-                          <td>{m.registrado_por_nombre}</td>
+                    </thead>
+                    <tbody>
+                      {detalle.movimientos.length === 0 ? (
+                        <tr>
+                          <td colSpan={7} className={styles.empty}>Sin movimientos</td>
                         </tr>
-                      ))
-                    )}
-                  </tbody>
-                </table>
+                      ) : (
+                        detalle.movimientos.map((m) => (
+                          <tr key={m.id}>
+                            <td>{formatDate(m.fecha)}</td>
+                            <td>
+                              <span className={m.tipo === 'cargo' ? styles.tipoCargo : styles.tipoAbono}>
+                                {m.tipo === 'cargo' ? <Plus size={12} /> : <Minus size={12} />}
+                                {m.tipo === 'cargo' ? 'Cargo' : 'Abono'}
+                              </span>
+                            </td>
+                            <td>
+                              {m.concepto}
+                              {m.descripcion && (
+                                <div style={{ fontSize: 'var(--font-xs)', color: 'var(--cf-text-tertiary)' }}>
+                                  {m.descripcion}
+                                </div>
+                              )}
+                            </td>
+                            <td style={{ textAlign: 'right' }}>
+                              <span className={m.tipo === 'cargo' ? styles.saldoPositivo : styles.saldoNegativo}>
+                                {m.tipo === 'cargo' ? '+' : '-'}{formatMonto(m.monto)}
+                              </span>
+                            </td>
+                            <td style={{ textAlign: 'right' }}>
+                              <span className={getSaldoClass(m.saldo_posterior)}>
+                                {formatMonto(m.saldo_posterior)}
+                              </span>
+                            </td>
+                            <td>
+                              {m.cuota_numero && m.cuota_total ? (
+                                <span className={styles.cuotaInfo}>
+                                  {m.cuota_numero}/{m.cuota_total}
+                                </span>
+                              ) : m.cuota_total && m.cuota_total > 1 ? (
+                                <span className={styles.cuotaInfo}>
+                                  {m.cuota_total} cuotas
+                                </span>
+                              ) : '-'}
+                            </td>
+                            <td>{m.registrado_por_nombre}</td>
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                  </table>
+                </PhoneTable>
                 {detalle.total_movimientos > DETAIL_PAGE_SIZE && (
-                  <div className={styles.pagination}>
+                  <div className={`${styles.pagination} ${phone.wrap}`}>
                     <span className={styles.paginationInfo}>
                       Mostrando {Math.min(detallePage * DETAIL_PAGE_SIZE, detalle.total_movimientos)} de {detalle.total_movimientos}
                     </span>
@@ -585,7 +589,7 @@ export default function RRHHCuentaCorriente() {
           ) : herramientas.length === 0 ? (
             <div className={styles.empty}>El empleado no tiene herramientas asignadas</div>
           ) : (
-            <div className={styles.tableContainer}>
+            <PhoneTable className={styles.tableContainer}>
               <table className={styles.table}>
                 <thead>
                   <tr>
@@ -627,7 +631,7 @@ export default function RRHHCuentaCorriente() {
                   ))}
                 </tbody>
               </table>
-            </div>
+            </PhoneTable>
           )}
         </>
       )}
@@ -635,13 +639,13 @@ export default function RRHHCuentaCorriente() {
       {/* ─── MODAL: Cargo ─── */}
       {cargoModalOpen && (
         <div className="modal-overlay-tesla" onClick={() => setCargoModalOpen(false)}>
-          <div className="modal-tesla lg" onClick={(e) => e.stopPropagation()}>
+          <div className={`modal-tesla lg ${styles.ventana} ${phone.modal}`} onClick={(e) => e.stopPropagation()}>
             <div className="modal-header-tesla">
               <h2 className="modal-title-tesla">Registrar Cargo</h2>
               <button className="btn-close-tesla" onClick={() => setCargoModalOpen(false)} aria-label="Cerrar">✕</button>
             </div>
-            <form onSubmit={handleSubmitCargo}>
-              <div className="modal-body-tesla">
+            <form className={styles.ventanaForm} onSubmit={handleSubmitCargo}>
+              <div className={`modal-body-tesla ${phone.modalBody}`}>
                 {cargoError && <div className={styles.formError}>{cargoError}</div>}
                 <div className={styles.formGroup}>
                   <label>Monto ($)</label>
@@ -708,13 +712,13 @@ export default function RRHHCuentaCorriente() {
       {/* ─── MODAL: Abono ─── */}
       {abonoModalOpen && (
         <div className="modal-overlay-tesla" onClick={() => setAbonoModalOpen(false)}>
-          <div className="modal-tesla lg" onClick={(e) => e.stopPropagation()}>
+          <div className={`modal-tesla lg ${styles.ventana} ${phone.modal}`} onClick={(e) => e.stopPropagation()}>
             <div className="modal-header-tesla">
               <h2 className="modal-title-tesla">Registrar Abono</h2>
               <button className="btn-close-tesla" onClick={() => setAbonoModalOpen(false)} aria-label="Cerrar">✕</button>
             </div>
-            <form onSubmit={handleSubmitAbono}>
-              <div className="modal-body-tesla">
+            <form className={styles.ventanaForm} onSubmit={handleSubmitAbono}>
+              <div className={`modal-body-tesla ${phone.modalBody}`}>
                 {abonoError && <div className={styles.formError}>{abonoError}</div>}
                 <div className={styles.formGroup}>
                   <label>Monto ($)</label>
@@ -770,13 +774,13 @@ export default function RRHHCuentaCorriente() {
       {/* ─── MODAL: Liquidación Mensual ─── */}
       {liquidacionModalOpen && (
         <div className="modal-overlay-tesla" onClick={() => setLiquidacionModalOpen(false)}>
-          <div className="modal-tesla lg" onClick={(e) => e.stopPropagation()}>
+          <div className={`modal-tesla lg ${styles.ventana} ${phone.modal}`} onClick={(e) => e.stopPropagation()}>
             <div className="modal-header-tesla">
               <h2 className="modal-title-tesla">Liquidación Mensual</h2>
               <button className="btn-close-tesla" onClick={() => setLiquidacionModalOpen(false)} aria-label="Cerrar">✕</button>
             </div>
-            <form onSubmit={handleSubmitLiquidacion}>
-              <div className="modal-body-tesla">
+            <form className={styles.ventanaForm} onSubmit={handleSubmitLiquidacion}>
+              <div className={`modal-body-tesla ${phone.modalBody}`}>
                 <p style={{ fontSize: 'var(--font-sm)', color: 'var(--cf-text-secondary)', marginBottom: 'var(--spacing-md)' }}>
                   Genera abonos automáticos para empleados con cuotas pendientes.
                 </p>
@@ -838,13 +842,13 @@ export default function RRHHCuentaCorriente() {
       {/* ─── MODAL: Asignar Herramienta ─── */}
       {herrModalOpen && (
         <div className="modal-overlay-tesla" onClick={() => setHerrModalOpen(false)}>
-          <div className="modal-tesla lg" onClick={(e) => e.stopPropagation()}>
+          <div className={`modal-tesla lg ${styles.ventana} ${phone.modal}`} onClick={(e) => e.stopPropagation()}>
             <div className="modal-header-tesla">
               <h2 className="modal-title-tesla">Asignar Herramienta</h2>
               <button className="btn-close-tesla" onClick={() => setHerrModalOpen(false)} aria-label="Cerrar">✕</button>
             </div>
-            <form onSubmit={handleSubmitHerr}>
-              <div className="modal-body-tesla">
+            <form className={styles.ventanaForm} onSubmit={handleSubmitHerr}>
+              <div className={`modal-body-tesla ${phone.modalBody}`}>
                 {herrError && <div className={styles.formError}>{herrError}</div>}
                 <div className={styles.formGroup}>
                   <label>Empleado</label>
@@ -934,12 +938,12 @@ export default function RRHHCuentaCorriente() {
       {/* ─── MODAL: Confirmación ─── */}
       {confirmAction && (
         <div className="modal-overlay-tesla" onClick={() => setConfirmAction(null)}>
-          <div className="modal-tesla" onClick={(e) => e.stopPropagation()}>
+          <div className={`modal-tesla ${styles.ventana} ${phone.modal}`} onClick={(e) => e.stopPropagation()}>
             <div className="modal-header-tesla">
               <h2 className="modal-title-tesla">{confirmAction.title}</h2>
               <button className="btn-close-tesla" onClick={() => setConfirmAction(null)} aria-label="Cerrar">✕</button>
             </div>
-            <div className="modal-body-tesla">
+            <div className={`modal-body-tesla ${phone.modalBody}`}>
               <p style={{ color: 'var(--cf-text-secondary)', fontSize: 'var(--font-sm)' }}>
                 {confirmAction.message}
               </p>

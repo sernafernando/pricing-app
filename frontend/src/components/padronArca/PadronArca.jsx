@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { padronArcaAPI } from './padronArcaApi';
+import PhoneTable from '../kit/PhoneTable';
 import styles from './PadronArca.module.css';
 
 const POR_PAGINA = 50;
@@ -236,7 +237,7 @@ function Diferencias({ puedeGestionar, veClientes }) {
         <p className={styles.nota}>{lista.status === 'open' ? 'No hay diferencias pendientes.' : 'No hay diferencias revisadas.'}</p>
       )}
       {lista?.items.length > 0 && (
-        <div className={styles.tablaScroll}>
+        <PhoneTable className={styles.tablaScroll} fixed={2}>
           <table className={styles.tabla} aria-label="Diferencias con ARCA">
             <thead>
               <tr>
@@ -280,7 +281,7 @@ function Diferencias({ puedeGestionar, veClientes }) {
               ))}
             </tbody>
           </table>
-        </div>
+        </PhoneTable>
       )}
       {lista && paginas > 1 && (
         <div className={styles.paginas}>

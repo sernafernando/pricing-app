@@ -350,6 +350,16 @@
   min-width: 160px;
 }
 
+/* On a phone the menu of a day takes the bottom of the screen: beside its cell it would fall outside. */
+.dropdownPhone {
+  composes: dropdown;
+  position: fixed;
+  z-index: var(--z-modal);
+  right: var(--spacing-sm);
+  bottom: var(--spacing-sm);
+  left: var(--spacing-sm);
+}
+
 .dropdownItem {
   display: flex;
   align-items: center;
@@ -633,5 +643,24 @@
 
   .legendItem {
     font-size: 9px;
+  }
+}
+
+/* A phone (tablas-celular): the form holds the fields and the buttons, so the fields scroll and the buttons stay. */
+@media (max-width: 768px) {
+  .ventana > .ventanaForm.ventanaForm {
+    display: flex;
+    flex: 0 1 auto;
+    flex-direction: column;
+    min-height: 0;
+  }
+
+  .formGroup :is(.input, .select) {
+    box-sizing: border-box;
+    width: 100%;
+  }
+
+  .formRow {
+    grid-template-columns: minmax(0, 1fr);
   }
 }

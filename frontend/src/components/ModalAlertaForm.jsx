@@ -5,6 +5,7 @@ import { useToast } from '../hooks/useToast';
 import Toast from './Toast';
 import { toLocalDateTimeString } from '../utils/dateUtils';
 import styles from './ModalAlertaForm.module.css';
+import phone from '../styles/phone.module.css';
 import AlertBanner from './AlertBanner';
 
 export default function ModalAlertaForm({ alerta, onClose }) {
@@ -162,13 +163,13 @@ export default function ModalAlertaForm({ alerta, onClose }) {
 
   return (
     <div className="modal-overlay-tesla">
-      <div className="modal-tesla lg">
+      <div className={`modal-tesla lg ${phone.modal}`}>
         <div className="modal-header-tesla">
           <h2 className="modal-title-tesla">{isEdit ? 'Editar Alerta' : 'Nueva Alerta'}</h2>
           <button className="btn-close-tesla" onClick={() => onClose(false)}>✕</button>
         </div>
 
-        <form onSubmit={handleSubmit} className="modal-body-tesla">
+        <form onSubmit={handleSubmit} className={`modal-body-tesla ${phone.modalBody}`}>
           {/* Título */}
           <div className={styles.formGroup}>
             <label htmlFor="titulo">Título *</label>

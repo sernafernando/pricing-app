@@ -17,6 +17,7 @@ import {
   textoAccion,
 } from './pedidosFormat';
 import { formatEntero, formatFecha, formatPrecio, mensajeError } from './vinculacionesFormat';
+import PhoneTable from '../kit/PhoneTable';
 import styles from './Pedidos.module.css';
 
 const PAGE_SIZES = [25, 50, 100, 200];
@@ -91,26 +92,28 @@ function StPorFormaPago({ resumen }) {
       {filas.length === 0 ? (
         <p className={styles.nota}>{resumen.error ? 'No se pudo cargar el resumen.' : 'Todavía no hay pedidos de GBP para comparar.'}</p>
       ) : (
-        <table className={styles.tablaCampos} aria-label="st_id por forma de pago">
-          <thead>
-            <tr>
-              <th scope="col">Forma de pago en Tienda Nube</th>
-              <th scope="col">st_id de GBP</th>
-              <th scope="col" className={styles.num}>
-                Pedidos
-              </th>
-            </tr>
-          </thead>
-          <tbody>
-            {filas.map((fila) => (
-              <tr key={`${fila.payment_kind}-${fila.gbp_st_id}`}>
-                <th scope="row">{FORMA_PAGO[fila.payment_kind] ?? fila.payment_kind}</th>
-                <td>{fila.gbp_st_id ?? '—'}</td>
-                <td className={styles.num}>{formatEntero(fila.orders)}</td>
+        <PhoneTable>
+          <table className={styles.tablaCampos} aria-label="st_id por forma de pago">
+            <thead>
+              <tr>
+                <th scope="col">Forma de pago en Tienda Nube</th>
+                <th scope="col">st_id de GBP</th>
+                <th scope="col" className={styles.num}>
+                  Pedidos
+                </th>
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {filas.map((fila) => (
+                <tr key={`${fila.payment_kind}-${fila.gbp_st_id}`}>
+                  <th scope="row">{FORMA_PAGO[fila.payment_kind] ?? fila.payment_kind}</th>
+                  <td>{fila.gbp_st_id ?? '—'}</td>
+                  <td className={styles.num}>{formatEntero(fila.orders)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </PhoneTable>
       )}
     </section>
   );
@@ -215,7 +218,7 @@ export default function PedidosTab({ version, resumen }) {
         ) : filas.length === 0 ? (
           <p className={styles.nota}>No hay pedidos con ese filtro.</p>
         ) : (
-          <div className={styles.scroller}>
+          <PhoneTable className={styles.scroller}>
             <table className={styles.table} aria-label="Pedidos">
               <thead>
                 <tr>
@@ -240,7 +243,7 @@ export default function PedidosTab({ version, resumen }) {
                 ))}
               </tbody>
             </table>
-          </div>
+          </PhoneTable>
         )}
         {lectura.total > 0 && (
           <Pagination

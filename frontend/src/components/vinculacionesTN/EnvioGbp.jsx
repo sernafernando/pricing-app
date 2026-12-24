@@ -3,6 +3,7 @@ import ModalTesla from '../ModalTesla';
 import { envioGbpAPI } from './envioGbpApi';
 import { CAMPO } from './pedidosFormat';
 import { formatEntero, formatFecha, mensajeError } from './vinculacionesFormat';
+import PhoneTable from '../kit/PhoneTable';
 import pedidos from './Pedidos.module.css';
 import styles from './EnvioGbp.module.css';
 
@@ -69,28 +70,30 @@ function textoError(error) {
 function Historial({ cambios }) {
   if (cambios.length === 0) return <p className={pedidos.nota}>Todavía no hubo cambios.</p>;
   return (
-    <table className={pedidos.tablaCampos} aria-label="Cambios del envío">
-      <thead>
-        <tr>
-          <th scope="col">Cuándo</th>
-          <th scope="col">Quién</th>
-          <th scope="col">Envío</th>
-          <th scope="col">Solo estos pedidos</th>
-          <th scope="col">Desde</th>
-        </tr>
-      </thead>
-      <tbody>
-        {cambios.map((c) => (
-          <tr key={c.id}>
-            <td>{formatFecha(c.cambiado_at)}</td>
-            <td>{c.usuario ?? '—'}</td>
-            <td>{c.despues?.enabled ? 'Encendido' : 'Apagado'}</td>
-            <td>{c.despues?.only_orders?.length ? c.despues.only_orders.join(', ') : 'Todos'}</td>
-            <td>{c.despues?.send_from ? formatFecha(c.despues.send_from) : '—'}</td>
+    <PhoneTable>
+      <table className={pedidos.tablaCampos} aria-label="Cambios del envío">
+        <thead>
+          <tr>
+            <th scope="col">Cuándo</th>
+            <th scope="col">Quién</th>
+            <th scope="col">Envío</th>
+            <th scope="col">Solo estos pedidos</th>
+            <th scope="col">Desde</th>
           </tr>
-        ))}
-      </tbody>
-    </table>
+        </thead>
+        <tbody>
+          {cambios.map((c) => (
+            <tr key={c.id}>
+              <td>{formatFecha(c.cambiado_at)}</td>
+              <td>{c.usuario ?? '—'}</td>
+              <td>{c.despues?.enabled ? 'Encendido' : 'Apagado'}</td>
+              <td>{c.despues?.only_orders?.length ? c.despues.only_orders.join(', ') : 'Todos'}</td>
+              <td>{c.despues?.send_from ? formatFecha(c.despues.send_from) : '—'}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </PhoneTable>
   );
 }
 
@@ -102,81 +105,87 @@ function Comparacion({ datos }) {
         mandaría contra lo que hizo GBP. Antes del 30/11 el módulo de GBP creaba solo algunos pedidos, así que ahí "sin pedido
         de GBP" es esperable.
       </p>
-      <table className={pedidos.tablaCampos} aria-label="Comparación por período">
-        <thead>
-          <tr>
-            <th scope="col">Período</th>
-            <th scope="col" className={pedidos.num}>
-              Pedidos
-            </th>
-            {COLUMNAS.map(([id, etiqueta]) => (
-              <th key={id} scope="col" className={pedidos.num}>
-                {etiqueta}
-              </th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {datos.periodos.map((p) => (
-            <tr key={p.nombre}>
-              <th scope="row">{PERIODO[p.nombre] ?? p.nombre}</th>
-              <td className={pedidos.num}>{formatEntero(p.total)}</td>
-              {COLUMNAS.map(([id]) => (
-                <td key={id} className={pedidos.num}>
-                  {formatEntero(p.por_estado?.[id] ?? 0)}
-                </td>
-              ))}
-            </tr>
-          ))}
-        </tbody>
-      </table>
-      <table className={pedidos.tablaCampos} aria-label="Diferencias por campo">
-        <thead>
-          <tr>
-            <th scope="col">Campo</th>
-            <th scope="col" className={pedidos.num}>
-              Iguales
-            </th>
-            <th scope="col" className={pedidos.num}>
-              Diferencias explicadas
-            </th>
-            <th scope="col" className={pedidos.num}>
-              Sin explicar
-            </th>
-          </tr>
-        </thead>
-        <tbody>
-          {datos.campos.map((c) => (
-            <tr key={c.campo}>
-              <th scope="row">{CAMPO[c.campo] ?? c.campo}</th>
-              <td className={pedidos.num}>{formatEntero(c.iguales)}</td>
-              <td className={pedidos.num}>{formatEntero(c.explicadas)}</td>
-              <td className={pedidos.num}>{formatEntero(c.sin_explicar)}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-      {datos.sin_explicar.length === 0 ? (
-        <p className={pedidos.nota}>Ningún pedido tiene diferencias sin explicar.</p>
-      ) : (
-        <table className={pedidos.tablaCampos} aria-label="Pedidos con diferencias sin explicar">
+      <PhoneTable>
+        <table className={pedidos.tablaCampos} aria-label="Comparación por período">
           <thead>
             <tr>
-              <th scope="col">Pedido</th>
-              <th scope="col">Fecha</th>
-              <th scope="col">Campos</th>
+              <th scope="col">Período</th>
+              <th scope="col" className={pedidos.num}>
+                Pedidos
+              </th>
+              {COLUMNAS.map(([id, etiqueta]) => (
+                <th key={id} scope="col" className={pedidos.num}>
+                  {etiqueta}
+                </th>
+              ))}
             </tr>
           </thead>
           <tbody>
-            {datos.sin_explicar.map((p) => (
-              <tr key={p.tn_order_id}>
-                <th scope="row">#{p.number ?? p.tn_order_id}</th>
-                <td>{formatFecha(p.tn_created_at)}</td>
-                <td>{p.campos.map((c) => CAMPO[c] ?? c).join(', ')}</td>
+            {datos.periodos.map((p) => (
+              <tr key={p.nombre}>
+                <th scope="row">{PERIODO[p.nombre] ?? p.nombre}</th>
+                <td className={pedidos.num}>{formatEntero(p.total)}</td>
+                {COLUMNAS.map(([id]) => (
+                  <td key={id} className={pedidos.num}>
+                    {formatEntero(p.por_estado?.[id] ?? 0)}
+                  </td>
+                ))}
               </tr>
             ))}
           </tbody>
         </table>
+      </PhoneTable>
+      <PhoneTable>
+        <table className={pedidos.tablaCampos} aria-label="Diferencias por campo">
+          <thead>
+            <tr>
+              <th scope="col">Campo</th>
+              <th scope="col" className={pedidos.num}>
+                Iguales
+              </th>
+              <th scope="col" className={pedidos.num}>
+                Diferencias explicadas
+              </th>
+              <th scope="col" className={pedidos.num}>
+                Sin explicar
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {datos.campos.map((c) => (
+              <tr key={c.campo}>
+                <th scope="row">{CAMPO[c.campo] ?? c.campo}</th>
+                <td className={pedidos.num}>{formatEntero(c.iguales)}</td>
+                <td className={pedidos.num}>{formatEntero(c.explicadas)}</td>
+                <td className={pedidos.num}>{formatEntero(c.sin_explicar)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </PhoneTable>
+      {datos.sin_explicar.length === 0 ? (
+        <p className={pedidos.nota}>Ningún pedido tiene diferencias sin explicar.</p>
+      ) : (
+        <PhoneTable>
+          <table className={pedidos.tablaCampos} aria-label="Pedidos con diferencias sin explicar">
+            <thead>
+              <tr>
+                <th scope="col">Pedido</th>
+                <th scope="col">Fecha</th>
+                <th scope="col">Campos</th>
+              </tr>
+            </thead>
+            <tbody>
+              {datos.sin_explicar.map((p) => (
+                <tr key={p.tn_order_id}>
+                  <th scope="row">#{p.number ?? p.tn_order_id}</th>
+                  <td>{formatFecha(p.tn_created_at)}</td>
+                  <td>{p.campos.map((c) => CAMPO[c] ?? c).join(', ')}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </PhoneTable>
       )}
     </>
   );
@@ -354,28 +363,30 @@ export default function EnvioGbp() {
         ))}
       </div>
       {estado.filas.length > 0 && (
-        <table className={pedidos.tablaCampos} aria-label="Envíos a GBP">
-          <thead>
-            <tr>
-              <th scope="col">Pedido</th>
-              <th scope="col">Estado</th>
-              <th scope="col">Pedido de GBP</th>
-              <th scope="col">Intentos</th>
-              <th scope="col">Detalle</th>
-            </tr>
-          </thead>
-          <tbody>
-            {estado.filas.map((f) => (
-              <tr key={f.tn_order_id}>
-                <th scope="row">#{f.number ?? f.tn_order_id}</th>
-                <td>{ESTADO_ENVIO[f.state] ?? f.state}</td>
-                <td>{f.soh_id ?? '—'}</td>
-                <td>{formatEntero(f.attempts)}</td>
-                <td>{textoError(f.error)}</td>
+        <PhoneTable>
+          <table className={pedidos.tablaCampos} aria-label="Envíos a GBP">
+            <thead>
+              <tr>
+                <th scope="col">Pedido</th>
+                <th scope="col">Estado</th>
+                <th scope="col">Pedido de GBP</th>
+                <th scope="col">Intentos</th>
+                <th scope="col">Detalle</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {estado.filas.map((f) => (
+                <tr key={f.tn_order_id}>
+                  <th scope="row">#{f.number ?? f.tn_order_id}</th>
+                  <td>{ESTADO_ENVIO[f.state] ?? f.state}</td>
+                  <td>{f.soh_id ?? '—'}</td>
+                  <td>{formatEntero(f.attempts)}</td>
+                  <td>{textoError(f.error)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </PhoneTable>
       )}
 
       <h2 className={pedidos.titulo}>Cambios del envío</h2>

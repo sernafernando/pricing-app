@@ -1,6 +1,8 @@
 import { useState, useEffect } from 'react';
 import api from '../services/api';
+import PhoneTable from '../components/kit/PhoneTable';
 import styles from './GestionAlertas.module.css';
+import phone from '../styles/phone.module.css';
 import ModalAlertaForm from '../components/ModalAlertaForm';
 import { usePermisos } from '../contexts/PermisosContext';
 
@@ -142,8 +144,8 @@ export default function GestionAlertas() {
   }
 
   return (
-    <div className={styles.container}>
-      <div className={styles.header}>
+    <div className={`${styles.container} ${phone.screen}`}>
+      <div className={`${styles.header} ${phone.wrap}`}>
         <h1>Gestión de Alertas</h1>
         <button className="btn-tesla outline-subtle-primary" onClick={handleCrear}>
           + Nueva Alerta
@@ -154,7 +156,7 @@ export default function GestionAlertas() {
       {puedeConfigurar && (
         <div className={styles.configPanel}>
           <h3>⚙️ Configuración Global</h3>
-          <div className={styles.configRow}>
+          <div className={`${styles.configRow} ${phone.wrap}`}>
             <label htmlFor="maxAlertas">Máximo de alertas visibles simultáneamente:</label>
             <select
               id="maxAlertas"
@@ -183,7 +185,7 @@ export default function GestionAlertas() {
         </div>
       )}
 
-      <div className={styles.filtros}>
+      <div className={`${styles.filtros} ${phone.wrap}`}>
         <button
           className={`btn-tesla ${filtroActivo === null ? 'outline-subtle-primary' : 'secondary'} sm`}
           onClick={() => setFiltroActivo(null)}
@@ -211,7 +213,7 @@ export default function GestionAlertas() {
           No hay alertas {filtroActivo === true ? 'activas' : filtroActivo === false ? 'inactivas' : ''}.
         </div>
       ) : (
-        <div className="table-container-tesla">
+        <PhoneTable className="table-container-tesla" fixed={2}>
           <table className="table-tesla striped">
             <thead className="table-tesla-head">
               <tr>
@@ -307,7 +309,7 @@ export default function GestionAlertas() {
               ))}
             </tbody>
           </table>
-        </div>
+        </PhoneTable>
       )}
 
       {modalOpen && (

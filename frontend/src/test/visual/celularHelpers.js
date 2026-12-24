@@ -1,13 +1,26 @@
 /** Checks shared by the phone tests (tablas-celular). They read the rendered page: real CSS, real Chromium. */
 import { expect } from 'vitest';
 
+// The app has no box-sizing reset of its own: the only `* { box-sizing }` is in a stylesheet that loads with other
+// pages (ModalInfoProducto.css). A page opened first, straight from its link, does not have it: that is what is tested.
+document.head.append(Object.assign(document.createElement('style'), { textContent: 'html * { box-sizing: revert }' }));
 export const quieto = () => Promise.all(document.getAnimations().filter((a) => a.effect.getComputedTiming().endTime !== Infinity).map((a) => a.finished.catch(() => {})));
 export const sinAnchoDeMas = () => {
   const ancho = window.innerWidth;
   if (document.documentElement.scrollWidth <= ancho) return;
-  // The culprits by name, so a failure says what to fix.
-  const fuera = [...document.body.querySelectorAll('*')].filter((e) => e.getBoundingClientRect().right > ancho + 1).slice(0, 12);
-  expect(fuera.map((e) => `${e.tagName}.${e.className} ${Math.round(e.getBoundingClientRect().right)}`), `the page is ${document.documentElement.scrollWidth} px wide`).toEqual([]);
+  // The culprits by name, so a failure says what to fix: not what slides inside a box that fits.
+  const adentro = (e) => {
+    let suelto = getComputedStyle(e).position === 'absolute';
+    for (let p = e.parentElement; p && p !== document.body; p = p.parentElement) {
+      const { overflowX, position } = getComputedStyle(p);
+      if (suelto && position === 'static') continue; // an absolute child escapes a box that is not its reference
+      if (overflowX !== 'visible' && p.getBoundingClientRect().right <= ancho) return true;
+      suelto = position === 'absolute';
+    }
+    return false;
+  };
+  const fuera = [...document.body.querySelectorAll('*')].filter((e) => e.getBoundingClientRect().right > ancho && !adentro(e)).slice(0, 12);
+  expect(fuera.map((e) => `${e.tagName}.${e.className} ${Math.round(e.getBoundingClientRect().right)}`).join('\n'), `the page is ${document.documentElement.scrollWidth} px wide`).toBe('');
   expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(ancho);
 };
 /** On screen, whole, and with nothing over it. */
@@ -24,7 +37,7 @@ export const seToca = (el) => {
 export function llegaAlFinal(nombre, tabla = document.querySelector('table')) {
   const caja = tabla.parentElement;
   caja.scrollIntoView({ block: 'center' });
-  caja.scrollLeft = caja.scrollWidth;
+  caja.scrollTo({ left: caja.scrollWidth, behavior: 'instant' });
   const borde = caja.getBoundingClientRect();
   const titulos = [...tabla.querySelectorAll('thead th')];
   expect(titulos.at(-1).getBoundingClientRect().right).toBeLessThanOrEqual(borde.right + 1);
