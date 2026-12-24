@@ -32,6 +32,7 @@ from sqlalchemy import func
 from app.core.database import SessionLocal
 from app.models.ml_publication_snapshot import MLPublicationSnapshot
 from app.models.mercadolibre_item_publicado import MercadoLibreItemPublicado
+from app.scripts._single_run import record_rows, single_run
 from app.services.ml_api_client import MercadoLibreAPIClient
 from app.services.ml_multiget import BULK_ITEMS_PATH, MAX_IDS_PER_CALL, parse_multiget
 from app.services.ml_publications.mappers import attribute_value_name
@@ -420,6 +421,8 @@ async def sync_ml_publications_full(db: Session = None):
         print(f"Fin: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
         print("=" * 70)
 
+        record_rows("publicaciones de ML (completo)", total_errors, total_errors + total_saved + total_updated)
+
         # Fail-closed: si TODO falló (nada guardado/actualizado y hubo
         # errores), no reportar como si hubiera sido un éxito silencioso.
         if total_errors > 0 and (total_saved + total_updated) == 0:
@@ -440,4 +443,5 @@ async def sync_ml_publications_full(db: Session = None):
 
 
 if __name__ == "__main__":
-    asyncio.run(sync_ml_publications_full())
+    with single_run(__file__):
+        asyncio.run(sync_ml_publications_full())

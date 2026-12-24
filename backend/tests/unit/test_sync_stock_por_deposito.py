@@ -262,7 +262,9 @@ class TestRunSync:
         assert 1 in sync_calls
         assert 2 in sync_calls
         assert 3 in sync_calls
-        mock_db.commit.assert_called_once()
+        # one commit for the list of depots and one per depot read, so no transaction is open during an ERP call
+        assert mock_db.commit.call_count == 1 + 2
+        mock_db.rollback.assert_called_once()
 
     def test_no_depots_exits_gracefully(self) -> None:
         """If tb_item_storage has no depot rows, sync exits without error."""

@@ -12,10 +12,7 @@ Modos de uso::
 
     python -m app.scripts.sync_stock_por_deposito
 
-Cron recomendado (diario fuera de horario pico, después de sync_ageing)::
-
-    0 3 * * * /path/to/venv/bin/python -m app.scripts.sync_stock_por_deposito \\
-        >> /var/log/pricing/sync_stock_por_deposito.log 2>&1
+Corre todas las noches en ``pricing-worker-jobs`` (``app/workers/scheduled/jobs.py``).
 
 El timeout HTTP por depósito es 300 s (igual que ERP_FETCH_TIMEOUT en erp_sync).
 Errores por depósito individual se loguean y el script continúa con el siguiente.
@@ -40,6 +37,8 @@ from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.core.database import SessionLocal
 from app.models.stock_por_deposito import StockPorDeposito
+from app.scripts._single_run import record_failure, single_run
+from app.services.gbp.lectura import erp_rows
 
 logging.basicConfig(
     level=logging.INFO,
@@ -84,6 +83,7 @@ async def _fetch_stock_for_depot(stor_id: int) -> list[dict]:
     Raises:
         httpx.HTTPError: On network or non-2xx response.
         RuntimeError: If response is not a list.
+        ValueError: If the ERP answered with an error. A depot with nothing is `[]`.
     """
     params = {
         "opName": "ItemStorage_funGetXMLData",
@@ -96,7 +96,7 @@ async def _fetch_stock_for_depot(stor_id: int) -> list[dict]:
     data = resp.json()
     if not isinstance(data, list):
         raise RuntimeError(f"Unexpected gbp-parser response for stor_id={stor_id}: {data!r}")
-    return data
+    return erp_rows(data)
 
 
 # ---------------------------------------------------------------------------
@@ -173,13 +173,16 @@ async def sync_depot(db: Session, stor_id: int) -> int:
 
 
 async def run_sync() -> None:
-    """Main entry point: sync all depots, commit once, rollback on fatal error."""
+    """Main entry point: sync all depots, one commit per depot, so no transaction stays open while the ERP
+    answers (Postgres closes one left idle for 2 minutes)."""
     db = SessionLocal()
     try:
         depot_ids = _get_depot_ids(db)
         if not depot_ids:
             logger.warning("⚠️ No se encontraron depósitos en tb_item_storage — nada que sincronizar")
+            record_failure("stock por depósito: no hay depósitos en tb_item_storage")
             return
+        db.commit()
 
         logger.info("🔄 Iniciando sync de stock por depósito para %d depósitos: %s", len(depot_ids), depot_ids)
         grand_total = 0
@@ -187,13 +190,17 @@ async def run_sync() -> None:
         for stor_id in depot_ids:
             try:
                 count = await sync_depot(db, stor_id)
+                db.commit()
                 grand_total += count
             except httpx.HTTPError as exc:
+                db.rollback()
+                record_failure(f"stock por depósito: el depósito {stor_id} no se leyó ({type(exc).__name__})")
                 logger.error("❌ Error HTTP al obtener stock para stor_id=%d: %s — continuando", stor_id, exc)
-            except RuntimeError as exc:
+            except (RuntimeError, ValueError) as exc:
+                db.rollback()
+                record_failure(f"stock por depósito: el depósito {stor_id} no se leyó ({exc})")
                 logger.error("❌ Error de formato para stor_id=%d: %s — continuando", stor_id, exc)
 
-        db.commit()
         logger.info("✅ Sync completado: %d filas upsertadas en total", grand_total)
 
     except Exception as exc:
@@ -205,4 +212,5 @@ async def run_sync() -> None:
 
 
 if __name__ == "__main__":
-    asyncio.run(run_sync())
+    with single_run(__file__):
+        asyncio.run(run_sync())

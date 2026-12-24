@@ -17,13 +17,19 @@ from pathlib import Path
 import pytest
 
 from app.scripts import _single_run
-from app.workers.scheduled.jobs import BACKEND_DIR, SCHEDULED_JOBS, ScheduledJob
+from app.workers.scheduled.jobs import BACKEND_DIR, ML_WEBHOOK_DIR, SCHEDULED_JOBS, ScheduledJob
 from app.workers.scheduled.schedule import Schedule
 from app.workers.scheduling import ARGENTINA_TZ
 
 LINES = Path(__file__).with_name("server_cron_lines_2026_12_23.txt").read_text(encoding="utf-8").splitlines()
-CRON_LINES = [line for line in LINES if line and not line.startswith("#")]
+RETIRED_FROM = next(number for number, line in enumerate(LINES) if line.startswith("# Retired"))
+CRON_LINES = [line for line in LINES[:RETIRED_FROM] if line and not line.startswith("#")]
+RETIRED_LINES = [line for line in LINES[RETIRED_FROM:] if line and not line.startswith("#")]
 LOW_PRIORITY = "nice -n 15 ionice -c2 -n7 "
+# Approved by the owner on 2026-12-23; no cron line ran them.
+NEW_JOBS = {"stock_por_deposito", "shipping_costs"}
+JOBS_OF_CRON = [job for job in SCHEDULED_JOBS if job.name not in NEW_JOBS]
+JOBS_OF_THIS_REPO = [job for job in SCHEDULED_JOBS if job.cwd == str(BACKEND_DIR)]
 
 
 def cron_job(line: str) -> tuple[str, str]:
@@ -31,13 +37,14 @@ def cron_job(line: str) -> tuple[str, str]:
     fields = line.split(" ", 5)
     command = re.sub(r'^flock -n \S+ -c "(.*)"$', r"\1", fields[5])
     command = re.sub(r"^cd \S+ && ", "", command)
-    command = re.sub(r"\S+/venv/bin/python", "python", command)
+    command = re.sub(r"\S*venv/bin/python", "python", command)
     command = re.sub(r"\$\(date -d '(\d+) days ago' \+\\%Y-\\%m-\\%d\)", r"{days_ago:\1}", command)
     return " ".join(fields[:5]), command.replace("/srv/apps/pricing-app/backend/", "")
 
 
 def our_command(job: ScheduledJob) -> str:
-    return " ".join(job.command).replace(sys.executable, "python").replace(f"{BACKEND_DIR}/", "")
+    command = " ".join(job.command).replace(f"{ML_WEBHOOK_DIR}/venv/bin/python", "python")
+    return command.replace(sys.executable, "python").replace(f"{BACKEND_DIR}/", "")
 
 
 def slots(expression: str, *, utc: bool) -> set[datetime]:
@@ -51,12 +58,22 @@ def slots(expression: str, *, utc: bool) -> set[datetime]:
     return found
 
 
-def test_the_list_has_the_lines_of_the_first_two_prs() -> None:
-    assert len(CRON_LINES) == 16 + 27
+def test_the_list_has_every_line_and_the_two_new_jobs() -> None:
+    assert len(CRON_LINES) == 16 + 27 + 10
+    assert {job.name for job in SCHEDULED_JOBS} >= NEW_JOBS
+    assert len(SCHEDULED_JOBS) == 16 + 27 + 10 + 2
+
+
+def test_the_retired_line_has_no_job_and_its_replacement_does() -> None:
+    (line,) = RETIRED_LINES
+    commands = {our_command(job) for job in SCHEDULED_JOBS}
+    assert cron_job(line)[1] == "python -m app.scripts.sync_ml_publications_incremental"
+    assert cron_job(line)[1] not in commands
+    assert f"{LOW_PRIORITY}python -m app.scripts.sync_ml_publications_full" in commands
 
 
 def test_every_cron_line_has_its_job_and_no_job_is_extra() -> None:
-    assert sorted(our_command(job) for job in SCHEDULED_JOBS) == sorted(cron_job(line)[1] for line in CRON_LINES)
+    assert sorted(our_command(job) for job in JOBS_OF_CRON) == sorted(cron_job(line)[1] for line in CRON_LINES)
 
 
 @pytest.mark.parametrize("line", CRON_LINES, ids=lambda line: cron_job(line)[1].removeprefix(LOW_PRIORITY)[:60])
@@ -64,12 +81,29 @@ def test_it_runs_at_the_same_minutes(line) -> None:
     schedule, command = cron_job(line)
     (job,) = [job for job in SCHEDULED_JOBS if our_command(job) == command]
     assert slots(job.schedule, utc=False) == slots(schedule, utc=True)
+    folder = re.search(r"cd (\S+) && ", line)
+    in_ml_webhook = folder is not None and folder[1].endswith("/ml-webhook")
+    assert job.cwd == str(ML_WEBHOOK_DIR if in_ml_webhook else BACKEND_DIR)
 
 
-@pytest.mark.parametrize("job", SCHEDULED_JOBS, ids=lambda job: job.name)
+def test_the_jobs_of_ml_webhook_run_in_the_folder_next_to_this_repo_with_their_own_python() -> None:
+    assert ML_WEBHOOK_DIR == BACKEND_DIR.parent.parent / "ml-webhook"
+    theirs = [job for job in SCHEDULED_JOBS if job.cwd == str(ML_WEBHOOK_DIR)]
+    assert {job.name for job in theirs} == {"backfill_promotions", "pxq_tiers", "shipping_costs"}
+    assert all(f"{ML_WEBHOOK_DIR}/venv/bin/python" in job.command for job in theirs)
+
+
+def test_shipping_costs_go_in_small_batches_along_the_day() -> None:
+    """Oldest first and only what is over 3 days old: a batch an hour covers every active publication in 4 days."""
+    (job,) = [job for job in SCHEDULED_JOBS if job.name == "shipping_costs"]
+    assert our_command(job).endswith("sweep_shipping_costs.py --limit 100 --min-age-hours 72 --timeout-min 25")
+    assert len(slots(job.schedule, utc=False)) == 14 * 24
+
+
+@pytest.mark.parametrize("job", JOBS_OF_THIS_REPO, ids=lambda job: job.name)
 def test_every_job_is_runnable_and_shares_its_lock_with_cron(job) -> None:
     text = " ".join(job.command)
-    script = re.search(r"((?:app[./])?scripts[./]\w+)(?:\.py)?(?: |$)", text)[1].replace(".", "/")
+    script = re.search(r"((?:(?:app[./])?scripts[./])?\w+)(?:\.py)?(?: --.*)?$", text)[1].replace(".", "/")
     source = (BACKEND_DIR / f"{script}.py").read_text(encoding="utf-8")
     assert re.search(r"^ +with single_run\(__file__(, group=METRICS_LOCK)?\):$", source, re.M)
     assert job.timeout_seconds > _single_run.WAIT_SECONDS, "it would be killed while it waits for the other copy"
@@ -101,7 +135,7 @@ def test_now_and_today_are_argentine_although_the_worker_is_in_utc(job, monkeypa
 
 
 @pytest.mark.parametrize(
-    "path", sorted({part for job in SCHEDULED_JOBS for part in job.command if part.endswith(".py")})
+    "path", sorted({part for job in JOBS_OF_THIS_REPO for part in job.command if part.endswith(".py")})
 )
 def test_a_script_run_by_its_path_finds_the_app_and_takes_the_lock_before_any_work(path) -> None:
     """As the worker starts it, with only the script's own folder in the import path. It is cut when it asks for the

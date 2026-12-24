@@ -48,6 +48,7 @@ from datetime import datetime, timezone  # noqa: E402
 from app.core import advisory_lock  # noqa: E402
 from app.core.database import get_background_db  # noqa: E402
 from app.models.ml_publication_link import MlPublicationLink  # noqa: E402
+from app.scripts._single_run import record_failure, record_rows, single_run  # noqa: E402
 from app.services.ml_publication_link_service import replace_relations, upsert_link  # noqa: E402
 from app.services.ml_webhook_client import ml_webhook_client  # noqa: E402
 from app.utils.async_bridge import resolve_maybe_async as _resolve  # noqa: E402
@@ -94,6 +95,7 @@ def run_sweep() -> None:
     with advisory_lock.single_flight(_SWEEP_LOCK_KEY, postgres=postgres) as blocked:
         if blocked is not None:
             logger.info("sync_publication_links: not sweeping (%s)", blocked)
+            record_failure(f"vínculos de publicaciones: no corrió ({blocked})")
             return
 
         # The due rows are read in a short session, closed before the ML call: nothing is held across the HTTP
@@ -128,6 +130,7 @@ def run_sweep() -> None:
             persisted,
             len(mlas) - len(fetched),
         )
+        record_rows("vínculos de publicaciones", len(mlas) - persisted, len(mlas))
 
 
 def main() -> None:
@@ -136,4 +139,5 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    with single_run(__file__):
+        main()

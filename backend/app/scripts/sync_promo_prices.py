@@ -65,6 +65,7 @@ from app.core.config import settings  # noqa: E402
 from app.core.database import get_background_db, get_mlwebhook_engine  # noqa: E402
 from app.models.promo_sync_watermark import get_watermark, set_watermark  # noqa: E402
 from app.models.publicacion_ml import PublicacionML  # noqa: E402
+from app.scripts._single_run import record_failure, single_run  # noqa: E402
 from app.services.promo_price_propagation import recompute_item  # noqa: E402
 
 logger = logging.getLogger(__name__)
@@ -177,6 +178,9 @@ def run_sync() -> None:
         else:
             quarantined.append(item_id)
 
+    if quarantined:
+        record_failure(f"precios de promos: no se calcularon {len(quarantined)} de {len(activation_by_item)} productos")
+
     if succeeded_count == 0:
         logger.warning(
             "sync_promo_prices: ALL %s affected item(s) failed this run (systemic outage suspected) — "
@@ -209,4 +213,5 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    with single_run(__file__):
+        main()

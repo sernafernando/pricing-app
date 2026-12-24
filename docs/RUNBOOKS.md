@@ -784,7 +784,7 @@ fix. These limits are only the safety net under it.
   creates or enables a unit.
 - **A copy that fails** only warns: the service keeps its previous settings.
 - **Removing a drop-in from the repo** does not remove it from the server:
-  `sudo rm /etc/systemd/system/<unit>.service.d/memory.conf && sudo systemctl daemon-reload`, then
+  `rm /etc/systemd/system/<unit>.service.d/memory.conf && systemctl daemon-reload`, then
   restart the unit.
 
 **Check them on the server:**
@@ -898,7 +898,7 @@ port anything worth keeping into the repo instead of discarding it. Never
 curl -s http://192.168.1.232:3000/health
 
 # Deploy silent but succeeding? The reason is on stderr
-sudo cat /etc/wabot-client.env >/dev/null && echo "token file present"
+cat /etc/wabot-client.env >/dev/null && echo "token file present"
 ```
 
 ### Escalation
@@ -1077,10 +1077,10 @@ correctness-neutral); PR3 registers the first real handler
 ### Install / enable (owner task — see `openspec/changes/ventas-ml-rediseno/tasks.md` PR2.T9 / PR3.T10)
 
 ```bash
-sudo cp deploy/systemd/pricing-worker.service /etc/systemd/system/
-sudo systemctl daemon-reload
-sudo systemctl enable --now pricing-worker
-sudo systemctl status pricing-worker
+cp deploy/systemd/pricing-worker.service /etc/systemd/system/
+systemctl daemon-reload
+systemctl enable --now pricing-worker
+systemctl status pricing-worker
 ```
 
 The unit's `User`, `Group`, `WorkingDirectory`, `EnvironmentFile` and the
@@ -1325,6 +1325,8 @@ The old cron lines, run by our own worker: same command, arguments, Argentina ti
 - Two copies of the same script never run at once, whoever starts them (cron, the worker or a person): the second waits up
   to 10 minutes for the first. So do different scripts that insert into the same table: the ML metrics (incremental, daily,
   7 and 30 days) and the TP-Link ones.
+- `backfill_promotions`, `pxq_tiers` and `shipping_costs` are scripts of ml-webhook: they run in the `ml-webhook` folder next
+  to this repo, with its own Python. Two of them never overlap either: the script or ml-webhook itself refuses the second.
 - After a restart, a run that was missed or cut runs once.
 - The command gets the time it was scheduled for in `SCHEDULED_FOR`. `reprogramar_envios` (23:45) uses its date: retried
   after midnight, it still moves the shipments to the day after that date, not one day further.
@@ -1346,7 +1348,7 @@ and windows of 30 days or more that is impossible, so the run fails and is retri
 it is a quiet period and the run is good. Any other negative code is a failure.
 
 **Install (once, with the owner's go, after the deploy that brings it).** Until then a deploy only warns that the unit is
-missing, and cron goes on as today. No cron line is touched here.
+missing, and cron goes on as today. No cron line is touched here. Run it as root: the server has no `sudo`.
 
 The new unit is made from the one already running on the server, because its paths and user can differ from the repo's
 copy. Same user means both take the same lock as cron.
@@ -1365,8 +1367,8 @@ copy. Same user means both take the same lock as cron.
    ```bash
    sed -e 's/^Description=.*/Description=Pricing App - scheduled jobs/' \
      -e '/^ExecStart=/s/ -m app\.workers\.run.*/ -m app.workers.run --registry scheduled_jobs --worker-name worker-jobs/' \
-     "$UNIT" | sudo tee /etc/systemd/system/pricing-worker-jobs.service >/dev/null
-   sudo install -D -m 644 deploy/systemd/pricing-worker-jobs.service.d/memory.conf \
+     "$UNIT" > /etc/systemd/system/pricing-worker-jobs.service
+   install -D -m 644 deploy/systemd/pricing-worker-jobs.service.d/memory.conf \
      /etc/systemd/system/pricing-worker-jobs.service.d/memory.conf
    ```
 
@@ -1375,7 +1377,7 @@ copy. Same user means both take the same lock as cron.
 
    ```bash
    diff "$UNIT" /etc/systemd/system/pricing-worker-jobs.service
-   sudo systemd-analyze verify /etc/systemd/system/pricing-worker-jobs.service
+   systemd-analyze verify /etc/systemd/system/pricing-worker-jobs.service
    ls "$UNIT.d"
    ```
 
@@ -1384,17 +1386,17 @@ copy. Same user means both take the same lock as cron.
 4. Start it:
 
    ```bash
-   sudo systemctl daemon-reload
-   sudo systemctl enable --now pricing-worker-jobs
+   systemctl daemon-reload
+   systemctl enable --now pricing-worker-jobs
    ```
 
 5. Check it, one minute later. It must say `active`, and the heartbeat must be within 15 seconds of the clock:
 
    ```bash
    systemctl is-active pricing-worker-jobs
-   (cd "$BACKEND" && sudo -u "$(systemctl show -p User --value pricing-worker)" \
+   (cd "$BACKEND" && runuser -u "$(systemctl show -p User --value pricing-worker)" -- \
      venv/bin/python -m app.scripts.worker_heartbeat worker-jobs); date +%s
-   sudo journalctl -u pricing-worker-jobs -n 30 --no-pager
+   journalctl -u pricing-worker-jobs -n 30 --no-pager
    ```
 
    Starting does not run every job: each one waits for its next time. Between 6 and 22 the first ones run within 10
@@ -1403,12 +1405,26 @@ copy. Same user means both take the same lock as cron.
 6. From now on every deploy restarts and checks it with the other workers.
 
 **A deploy that adds a group of jobs** needs no installation: they start at their next time, next to their cron lines.
-At the start of an hour up to 15 jobs run together. Before such a deploy, read the process's real peak and compare it with
+At the start of an hour up to 18 jobs run together. Before such a deploy, read the process's real peak and compare it with
 its `MemoryMax`; with less than half free, raise the limit first (`memory.conf` in the repo):
 
 ```bash
 systemctl show pricing-worker-jobs -p MemoryPeak -p MemoryMax
 ```
+
+**The jobs that never had a cron line** (approved on 2026-12-23):
+
+- `stock_por_deposito`, every night at 3: the stock per depot of Consultas. One commit per depot; a depot the ERP does not
+  answer keeps its last stock and the run fails.
+- `shipping_costs`, every hour at :50: 100 active publications, the ones without a cost first and then the oldest, only if
+  their cost is over 3 days old. It stops at ML's first 429: a good run with a
+  warning, so there is no retry and the next hour goes on. All the active ones (about 8,700) take 4 days. Deploy
+  ml-webhook first: the order and the stop at a 429 are there. In the other order nothing breaks, but until then the job
+  asks ML for the same 100 every hour and does not stop at a 429.
+
+**Retired:** the hourly `sync_ml_publications_incremental` has no job. Its line has no `cd`, so it never ran since 04/11,
+and the 03:30 full run (`ml_publications_full`) covers that snapshot. Its line goes once `ml_publications_full` has a
+good run.
 
 **Take a line out of cron, one at a time.** The line and the job can run together, so there is never a gap.
 
@@ -1416,7 +1432,7 @@ systemctl show pricing-worker-jobs -p MemoryPeak -p MemoryMax
 2. Back up the cron file, remove only that line, and count the lines that are left.
 3. Check that the job runs well again at its next time.
 
-**Go back:** put the cron file's backup in place first, then `sudo systemctl disable --now pricing-worker-jobs`. The owner
+**Go back:** put the cron file's backup in place first, then `systemctl disable --now pricing-worker-jobs`. The owner
 gets one message saying the scheduled jobs stopped: expected.
 
 ### ML publications worker (`pricing-worker-ml`)
@@ -1426,12 +1442,12 @@ Same code as `pricing-worker`, its own registry
 so ML pacing sleeps never delay the sales drain. Inert until an owner installs
 it AND turns a flag on: with every flag off, each handler returns the disabled
 outcome (no ML call, no write). Cost: about +90 MB RSS and one more DB
-connection. Install: `sudo cp deploy/systemd/pricing-worker-ml.service
-/etc/systemd/system/ && sudo systemctl daemon-reload && sudo systemctl enable
+connection. Install: `cp deploy/systemd/pricing-worker-ml.service
+/etc/systemd/system/ && systemctl daemon-reload && systemctl enable
 --now pricing-worker-ml`. Operate it with `python -m
 app.scripts.ml_publications_settings get|set`, `ml_publications_enqueue` and
 `ml_publications_request` (run from `backend/`). Roll back: set the flag off,
-then `sudo systemctl disable --now pricing-worker-ml`.
+then `systemctl disable --now pricing-worker-ml`.
 The scan (first backfill, rescans, pause): see
 `docs/ml-publications-scan-runbook.md`.
 
@@ -1653,7 +1669,7 @@ run resumes where it stopped.
   are marked `final` and never called again.
 - **Flag:** `ML_ADS_ENABLED` in the worker environment (default off). With it off the
   handler makes no ML call and writes nothing. The env is read at process
-  start: after changing it run `sudo systemctl restart pricing-worker-ml`.
+  start: after changing it run `systemctl restart pricing-worker-ml`.
   Turning it off keeps all stored data.
 - **Read the last run:** `select detail from worker_job_state where name =
   'ml_ads.ingest';` has `complete` (false = the 60 s catch-up keeps going),
@@ -1679,7 +1695,7 @@ allows 5 requests/minute per account for all of billing), so a lap takes hours o
 
 - **Deploy action (owner):** the repo's `crontab_fixed.txt` is not the live crontab. Remove the
   `app.scripts.sync_ml_billing` line from the server's crontab (`crontab -e`) and restart the
-  worker: `sudo systemctl restart pricing-worker-ml`. The script is deleted, so a leftover line
+  worker: `systemctl restart pricing-worker-ml`. The script is deleted, so a leftover line
   only logs `No module named app.scripts.sync_ml_billing` every day until it is removed.
 - **First lap after the deploy:** every unsettled period is re-swept at one request per 15 s. The
   measured 2026-09 period is about 40 requests (about 10 minutes); the other 11 were not measured,
@@ -1770,7 +1786,7 @@ The script refuses (exit 1, nothing deleted) when any tactical exists, so it
 only works before the first tactical is loaded.
 
 1. **Stop the sell out drain.** It runs inside `pricing-worker`:
-   `sudo systemctl stop pricing-worker`, and make sure nobody is loading
+   `systemctl stop pricing-worker`, and make sure nobody is loading
    campaigns or tacticals. The script also takes the drain's per-campaign lock
    and gives up after 5 s, or on a deadlock, if the drain or a load in progress
    still holds one ("Otro proceso está usando las campañas: pará el worker de
@@ -1793,7 +1809,7 @@ only works before the first tactical is loaded.
 
    `despues` must be all zeros. A missing or different confirmation exits 2
    and deletes nothing. A second run is a no-op.
-5. **Start the worker again**: `sudo systemctl start pricing-worker`.
+5. **Start the worker again**: `systemctl start pricing-worker`.
 
 Sequences are kept (new ids continue after the old ones).
 `sell_in_bonos_marca.offset_origen_id` keeps the id of an offset that no

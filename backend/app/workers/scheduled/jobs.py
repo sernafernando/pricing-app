@@ -15,6 +15,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 BACKEND_DIR = Path(__file__).resolve().parents[3]
+ML_WEBHOOK_DIR = BACKEND_DIR.parents[1] / "ml-webhook"  # the other repo, next to this one on the server
 
 # What cron gave them. The worker's own environment is not passed on: the scripts read `backend/.env` themselves.
 CRON_ENV: Mapping[str, str] = {
@@ -55,6 +56,11 @@ def _module(script: str, *arguments: str, low_priority: bool = False) -> tuple[s
 def _file(script: str, *arguments: str, folder: str = "app/scripts", low_priority: bool = False) -> tuple[str, ...]:
     path = str(BACKEND_DIR / folder / f"{script}.py")
     return (*(LOW_PRIORITY if low_priority else ()), sys.executable, path, *arguments)
+
+
+def _ml_webhook(*arguments: str, low_priority: bool = False) -> tuple[str, ...]:
+    """A script of ml-webhook, with that repo's own Python; its job needs `cwd=str(ML_WEBHOOK_DIR)`."""
+    return (*(LOW_PRIORITY if low_priority else ()), str(ML_WEBHOOK_DIR / "venv/bin/python"), *arguments)
 
 
 # Each limit is well over the script's real time and over the 10 minutes it may wait for another copy (`single_run`).
@@ -212,4 +218,41 @@ SCHEDULED_JOBS: tuple[ScheduledJob, ...] = (
         "hikvision_fichadas", "0 1-23/2 * * *", _module("sync_hikvision_fichadas", low_priority=True), 45 * _MINUTE
     ),
     ScheduledJob("reprogramar_envios", "45 23 * * *", _module("cron_reprogramar_envios_no_entregados"), 20 * _MINUTE),
+    # Mercado Libre: publications, orders, promotions
+    ScheduledJob("catalog_status", "0 6-21 * * *", _file("sync_catalog_status", folder="scripts"), 30 * _MINUTE),
+    ScheduledJob(
+        "ml_publications_full", "30 3 * * *", _module("sync_ml_publications_full", low_priority=True), 180 * _MINUTE
+    ),
+    ScheduledJob("publication_links", "0 1,5,9,13,17,21 * * *", _module("sync_publication_links"), 30 * _MINUTE),
+    ScheduledJob("ml_orders_sweep", "47 4 * * *", _module("sync_ml_orders_ops"), 120 * _MINUTE),
+    ScheduledJob("ml_activity_drain", "27 4 * * *", _module("drain_ml_activity"), 60 * _MINUTE),
+    ScheduledJob("promo_prices", "0 8,14,20 * * *", _module("sync_promo_prices"), 60 * _MINUTE),
+    ScheduledJob("promo_refresh", "* * * * *", _module("drain_promo_refresh"), 20 * _MINUTE),
+    ScheduledJob(
+        "backfill_promotions",
+        "40 7,13,19 * * *",
+        _ml_webhook("-u", "backfill_promotions.py", low_priority=True),
+        120 * _MINUTE,
+        cwd=str(ML_WEBHOOK_DIR),
+    ),
+    ScheduledJob(
+        "pxq_tiers",
+        "20 4 * * *",
+        _ml_webhook("sweep_pxq_tiers.py", "--min-age-hours", "20"),
+        130 * _MINUTE,  # the script itself gives up after 120
+        cwd=str(ML_WEBHOOK_DIR),
+    ),
+    ScheduledJob("clear_notis", "30 2 1,15 * *", _file("clear_notis", folder="."), 20 * _MINUTE),
+    # New on 2026-12-23 (they had no cron line)
+    ScheduledJob(
+        "stock_por_deposito", "0 3 * * *", _module("sync_stock_por_deposito", low_priority=True), 90 * _MINUTE
+    ),
+    # A small batch an hour, the oldest first, so it never takes the ML calls the sales need.
+    ScheduledJob(
+        "shipping_costs",
+        "50 * * * *",
+        _ml_webhook("sweep_shipping_costs.py", "--limit", "100", "--min-age-hours", "72", "--timeout-min", "25"),
+        30 * _MINUTE,
+        cwd=str(ML_WEBHOOK_DIR),
+    ),
 )

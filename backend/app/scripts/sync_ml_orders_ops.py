@@ -28,6 +28,7 @@ from dotenv import load_dotenv  # noqa: E402
 env_path = backend_path / ".env"
 load_dotenv(dotenv_path=env_path)
 
+from app.scripts._single_run import record_failure, record_rows, single_run  # noqa: E402
 from app.services.ml_orders_ingestion.sweep_service import SweepResult, run_sweep  # noqa: E402
 
 logger = logging.getLogger(__name__)
@@ -43,6 +44,11 @@ def main() -> None:
     for _ in range(MAX_PASSES_PER_RUN):
         result = run_sweep()
         _log_result(result)
+        if result.error:  # with the flag off there is no error: nothing to do
+            record_failure(f"barrido de órdenes de ML: {result.error}")
+        record_rows(
+            "barrido de órdenes de ML", result.orders_mapping_error + result.orders_write_error, result.orders_seen
+        )
         if not result.ran or result.error or not result.budget_exhausted:
             return
 
@@ -77,4 +83,5 @@ def _log_result(result: SweepResult) -> None:
 
 
 if __name__ == "__main__":
-    main()
+    with single_run(__file__):
+        main()

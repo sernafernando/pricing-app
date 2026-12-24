@@ -6,8 +6,7 @@ Ejecutar manualmente:
     cd backend
     python clear_notis.py
 
-Cron (cada 15 días, domingos alternos a las 2:30 AM):
-    30 2 1,15 * * cd /var/www/html/pricing-app/backend && /var/www/html/pricing-app/backend/venv/bin/python clear_notis.py >> /var/log/pricing-app/clear_notis.log 2>&1
+Corre los días 1 y 15 a las 2:30 en `pricing-worker-jobs` (app/workers/scheduled/jobs.py).
 """
 
 import sys
@@ -25,6 +24,7 @@ from datetime import datetime, timedelta, UTC
 
 from app.core.database import SessionLocal
 from app.models.notificacion import Notificacion
+from app.scripts._single_run import single_run
 
 DIAS_RETENER = 15
 
@@ -59,4 +59,5 @@ def limpiar_notificaciones_antiguas() -> None:
 
 
 if __name__ == "__main__":
-    limpiar_notificaciones_antiguas()
+    with single_run(__file__):
+        limpiar_notificaciones_antiguas()

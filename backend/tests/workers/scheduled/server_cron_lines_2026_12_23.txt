@@ -45,3 +45,18 @@
 10 8 * * * cd /srv/apps/pricing-app/backend && nice -n 15 ionice -c2 -n7 /srv/apps/pricing-app/backend/venv/bin/python -m app.scripts.agregar_metricas_tplink --from-date $(date -d '30 days ago' +\%Y-\%m-\%d)
 10 7 * * 0 cd /srv/apps/pricing-app/backend && nice -n 15 ionice -c2 -n7 /srv/apps/pricing-app/backend/venv/bin/python -m app.scripts.agregar_metricas_tplink --from-date $(date -d '90 days ago' +\%Y-\%m-\%d)
 45 2 * * * cd /srv/apps/pricing-app/backend && /srv/apps/pricing-app/backend/venv/bin/python -m app.scripts.cron_reprogramar_envios_no_entregados
+
+# PR 3: 10 lines.
+0 9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,0 * * * cd /srv/apps/pricing-app/backend && /srv/apps/pricing-app/backend/venv/bin/python scripts/sync_catalog_status.py
+0 */4 * * * cd /srv/apps/pricing-app/backend && /srv/apps/pricing-app/backend/venv/bin/python -m app.scripts.sync_publication_links
+47 7 * * * cd /srv/apps/pricing-app/backend && /srv/apps/pricing-app/backend/venv/bin/python -m app.scripts.sync_ml_orders_ops
+27 7 * * * cd /srv/apps/pricing-app/backend && /srv/apps/pricing-app/backend/venv/bin/python -m app.scripts.drain_ml_activity
+30 5 1,15 * * cd /srv/apps/pricing-app/backend && /srv/apps/pricing-app/backend/venv/bin/python clear_notis.py
+0 11,17,23 * * * cd /srv/apps/pricing-app/backend && /srv/apps/pricing-app/backend/venv/bin/python -m app.scripts.sync_promo_prices
+* * * * * cd /srv/apps/pricing-app/backend && /srv/apps/pricing-app/backend/venv/bin/python -m app.scripts.drain_promo_refresh
+30 6 * * * cd /srv/apps/pricing-app/backend && nice -n 15 ionice -c2 -n7 /srv/apps/pricing-app/backend/venv/bin/python -m app.scripts.sync_ml_publications_full
+40 10,16,22 * * * cd /srv/apps/ml-webhook && nice -n 15 ionice -c2 -n7 venv/bin/python -u backfill_promotions.py
+20 7 * * * cd /srv/apps/ml-webhook && venv/bin/python sweep_pxq_tiers.py --min-age-hours 20
+
+# Retired, replaced by the 03:30 full run (sync_ml_publications_full): 1 line. It has no `cd`, so it never ran.
+0 9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,0 * * * /srv/apps/pricing-app/backend/venv/bin/python -m app.scripts.sync_ml_publications_incremental
