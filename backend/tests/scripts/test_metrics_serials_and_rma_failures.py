@@ -25,6 +25,7 @@ from app.scripts import (
     agregar_metricas_tplink,
     agregar_metricas_tplink_incremental,
     cron_reprogramar_envios_no_entregados,
+    reconciliar_ml_cancelaciones,
     sync_hikvision_fichadas,
     sync_item_serials,
     sync_item_transaction_serials,
@@ -259,6 +260,48 @@ def test_a_database_error_is_told_without_its_data() -> None:
     error = DataError("INSERT ...", {"email": "PRIVATE"}, ValueError("too long: PRIVATE"))
     assert error_text(error) == "ValueError"
     assert error_text(RuntimeError("sin conexión")) == "RuntimeError: sin conexión"
+
+
+@pytest.mark.parametrize(
+    ("module", "work", "option"),
+    [(table, "sync_incremental", "--incremental") for table in CURSOR_TABLES]
+    + [
+        (sync_item_serials, "sync_incremental", "--incremental"),
+        (sync_item_transaction_serials, "sync_incremental", "--incremental"),
+        (reconciliar_ml_cancelaciones, "reconciliar_cancelaciones", "--dry-run"),
+    ],
+    ids=lambda value: getattr(value, "__name__", value).rsplit(".", 1)[-1],
+)
+def test_a_run_stopped_by_the_database_tells_why_without_its_data(module, work, option, monkeypatch, capsys) -> None:
+    error = DataError("INSERT ...", {"nota": "PRIVATE"}, ValueError("too long: PRIVATE"))
+    monkeypatch.setattr(module, "SessionLocal", MagicMock())
+    monkeypatch.setattr(module, work, MagicMock(side_effect=error))
+    monkeypatch.setattr("sys.argv", ["job", option])
+    with pytest.raises(SystemExit) as stop:
+        module.main()
+    printed = capsys.readouterr()
+    assert stop.value.code == 1
+    assert "PRIVATE" not in printed.out + printed.err
+    assert "ValueError" in printed.err  # sync_rma_all shows a step's stderr
+
+
+def test_item_transaction_serials_not_saved_tells_why_without_its_data(monkeypatch, capsys) -> None:
+    error = DataError("INSERT ...", {"serial": "PRIVATE"}, ValueError("too long: PRIVATE"))
+    monkeypatch.setattr(sync_item_transaction_serials, "_fetch_from_erp", AsyncMock(side_effect=error))
+    with pytest.raises(sync_item_transaction_serials.SyncAbortedError) as stop:
+        sync_item_transaction_serials.sync_full(table_with(10))
+    printed = capsys.readouterr()
+    assert "PRIVATE" not in printed.out + printed.err + str(stop.value)
+    assert "ValueError" in str(stop.value)
+
+
+def test_a_failed_reschedule_tells_why_without_its_data(monkeypatch, caplog) -> None:
+    error = DataError("UPDATE ...", {"cliente": "PRIVATE"}, ValueError("too long: PRIVATE"))
+    monkeypatch.setattr(cron_reprogramar_envios_no_entregados, "SessionLocal", MagicMock())
+    monkeypatch.setattr(cron_reprogramar_envios_no_entregados, "_reprogramar", MagicMock(side_effect=error))
+    assert cron_reprogramar_envios_no_entregados.main() == 2
+    assert "PRIVATE" not in caplog.text
+    assert "ValueError" in caplog.text
 
 
 @pytest.mark.parametrize(

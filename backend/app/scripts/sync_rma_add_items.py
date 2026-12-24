@@ -279,10 +279,7 @@ def main() -> None:
             sync_by_filter(db, "rmadID", args.rmad_id)
 
     except Exception as e:
-        print(f"\n❌ Error: {str(e)}")
-        import traceback
-
-        traceback.print_exc()
+        print(f"\n❌ Error: {error_text(e)}", file=sys.stderr)
         sys.exit(1)
     finally:
         db.close()

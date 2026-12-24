@@ -73,7 +73,7 @@ from app.core.database import SessionLocal  # noqa: E402
 from app.core.logging import get_logger  # noqa: E402
 from app.models.etiqueta_envio import EtiquetaEnvio  # noqa: E402
 from app.models.mercadolibre_order_shipping import MercadoLibreOrderShipping  # noqa: E402
-from app.scripts._single_run import single_run  # noqa: E402
+from app.scripts._single_run import error_text, single_run  # noqa: E402
 from app.utils.business_day import next_business_day  # noqa: E402
 
 logger = get_logger("scripts.cron_reprogramar_envios_no_entregados")
@@ -224,9 +224,9 @@ def main() -> int:
             try:
                 try:
                     _reprogramar(db)
-                except Exception:
+                except Exception as exc:
                     db.rollback()
-                    logger.exception("❌ Error fatal en reprogramación de envíos")
+                    logger.error("❌ Error fatal en reprogramación de envíos: %s", error_text(exc))
                     return 2
                 return 0
             finally:
