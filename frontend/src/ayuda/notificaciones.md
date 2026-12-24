@@ -20,6 +20,10 @@ En la vista agrupada, cada acción se aplica a todo el grupo de una sola vez, au
 
 Arriba de las pestañas, **Bandeja** muestra las notificaciones y **Preferencias** muestra qué tipos de notificación recibís, agrupados por familia. Cada tipo dice si lo recibís por tu rol o permisos, si alguien lo activó o lo silenció a mano, o si solo llega cuando te toca (por ejemplo, el pedido a tu cargo). Solo podés cambiarlo si tenés el permiso **Gestionar mis notificaciones** (notificaciones.gestionar_propias); si no, la lista es de solo lectura. Al silenciar un tipo dejan de crearse esas notificaciones para vos y las que tenías sin leer de ese tipo se marcan como leídas.
 
+## En el celular
+
+- Cada filtro ocupa su renglón, y los botones de una notificación bajan de línea cuando no entran.
+
 ## Filtros y columnas
 
 Filtros: pestaña de familia (Todas, Compras, Markup, Técnicas, Otras), PM, urgencia, solo no leídas, agrupada/lista, ordenamiento.

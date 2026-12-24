@@ -553,3 +553,48 @@
   color: var(--cf-accent-blue);
   text-decoration: underline;
 }
+
+/* Phone (tablas-celular): each filter takes its own line. */
+@media (max-width: 768px) {
+  .filters {
+    gap: var(--spacing-md);
+  }
+
+  .filterGroup {
+    max-width: 100%;
+  }
+
+  .filterGroup:has(select) {
+    width: 100%;
+  }
+
+  .filterGroup select {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .actions {
+    margin-left: 0;
+  }
+
+  /* The date goes below the text, not beside it. */
+  .notifHeader {
+    flex-wrap: wrap;
+    row-gap: var(--spacing-sm);
+  }
+
+  .notifMeta {
+    order: 1;
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    width: 100%;
+  }
+
+  /* A notice can carry a file's name, with no spaces to break at. */
+  .grupoMensaje,
+  .notifMensaje {
+    overflow-wrap: anywhere;
+  }
+}

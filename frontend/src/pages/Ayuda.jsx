@@ -4,6 +4,7 @@ import { marked } from 'marked';
 import { loadAyuda, filtrarAyuda } from '../ayuda/loadAyuda';
 import { sanitizeHtml } from '../utils/sanitizeHtml';
 import styles from './Ayuda.module.css';
+import phone from '../styles/phone.module.css';
 
 // Prose tags a help section needs beyond the shared sanitizeHtml default
 // allowlist (strong/b/em/i/u/br/p/ul/ol/li/a). Body headings are demoted by
@@ -62,7 +63,7 @@ export default function Ayuda() {
   }, []);
 
   return (
-    <div className={styles.page}>
+    <div className={`${styles.page} ${phone.screen}`}>
       <div className={styles.header}>
         <p className={styles.eyebrow}>
           <BookOpen size={14} aria-hidden="true" />

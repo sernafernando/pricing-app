@@ -22,6 +22,11 @@ En **Stock** se muestra el stock de TP-Link.
 
 Si no tenés permiso para ver la ganancia, las tarjetas y columnas de ganancia y markup no se muestran.
 
+## En el celular
+
+- Las pestañas se corren de costado y los períodos ocupan los renglones que necesitan.
+- Las tablas se deslizan con el producto fijo. Tocá una fila para verla completa.
+
 ## Filtros y columnas
 
 Filtros: fecha, categorías.

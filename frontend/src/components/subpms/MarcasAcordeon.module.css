@@ -203,3 +203,30 @@
   font-size: var(--font-xs);
   color: var(--cf-text-tertiary);
 }
+
+/* Phone (tablas-celular): the category on the first line, with its badge; the PM and the sub-PMs below it. */
+@media (max-width: 768px) {
+  .fila,
+  .filaAgrega,
+  .filaQuita {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    gap: 4px 12px;
+    padding-left: 12px;
+  }
+
+  .titular,
+  .otros {
+    grid-column: 2 / -1;
+  }
+
+  .otros {
+    white-space: normal;
+  }
+
+  .badgePm,
+  .badgeAgrega,
+  .badgeQuita {
+    grid-row: 1;
+    grid-column: 3;
+  }
+}

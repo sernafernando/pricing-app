@@ -16,6 +16,11 @@ Hay un filtro por sucursal y por saldo (todos, con pendiente, con deuda, a favor
 
 Si falla la carga aparece un error.
 
+## En el celular
+
+- Los totales se ven uno debajo del otro.
+- La tabla se desliza con el proveedor o el cliente fijo. Tocá una fila para verla completa.
+
 ## Filtros y columnas
 
 Filtros: sucursal, saldo (todos, con pendiente, con deuda, a favor o sin deuda), búsqueda por nombre.

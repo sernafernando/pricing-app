@@ -149,3 +149,16 @@
   font-size: var(--font-sm);
   color: var(--cf-danger);
 }
+
+/* Phone (tablas-celular): the seven days fit side by side. */
+@media (max-width: 768px) {
+  .uso {
+    table-layout: fixed;
+  }
+
+  .uso th,
+  .uso td {
+    padding: 6px 2px;
+    font-size: var(--font-xs);
+  }
+}

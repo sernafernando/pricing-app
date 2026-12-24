@@ -50,7 +50,7 @@ export function llegaAlFinal(nombre, tabla = document.querySelector('table')) {
 }
 export const filas = () => document.querySelectorAll('table tbody tr').length;
 /** What slides sideways on purpose. A window's body also has `overflow: auto`, and there a cut field is a fault. */
-const DESLIZAN = /_(\w*[tT]abs|board|tablero)_|modal-tabs/;
+const DESLIZAN = /_(\w*[tT]abs(Container)?|board|tablero)_|modal-tabs/;
 /** Nothing inside the box goes past its right edge, except what slides by itself. */
 export const nadaCortado = (caja) => {
   const borde = caja.getBoundingClientRect().right;

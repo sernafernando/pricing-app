@@ -268,7 +268,8 @@
     flex-direction: column;
   }
 
-  .buscador {
+  .buscador,
+  .selectSucursal {
     width: 100%;
   }
 
@@ -279,7 +280,13 @@
   }
 
   .statsCard {
-    grid-template-columns: repeat(2, 1fr);
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--spacing-sm);
+  }
+
+  /* One figure per line: two millions side by side do not fit. */
+  .statItem {
+    padding: var(--spacing-sm) var(--spacing-md);
   }
 
   .tableWrapper {

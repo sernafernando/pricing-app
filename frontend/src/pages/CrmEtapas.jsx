@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react';
 import api from '../services/api';
 import { motivo } from '../components/crmOportunidades/formato';
+import PhoneTable from '../components/kit/PhoneTable';
 import styles from '../components/crmOportunidades/Oportunidades.module.css';
+import phone from '../styles/phone.module.css';
 
 const RESULTADOS = [
   { valor: 'abierta', texto: 'Abierta' },
@@ -132,7 +134,7 @@ export default function CrmEtapas() {
   const cambiarNueva = (campo) => (ev) => setNueva({ ...nueva, [campo]: ev.target.value });
 
   return (
-    <div className={styles.pagina}>
+    <div className={`${styles.pagina} ${phone.screen}`}>
       <header>
         <h1 className={styles.tituloPagina}>Etapas del pipeline</h1>
         <p className={styles.nota}>
@@ -153,25 +155,27 @@ export default function CrmEtapas() {
       {!etapas ? (
         !error && <p className={styles.nota}>Cargando…</p>
       ) : (
-        <table className={styles.etapas} aria-label="Etapas">
-          <thead>
-            <tr>
-              <th scope="col">Nombre</th>
-              <th scope="col">Orden</th>
-              <th scope="col">Probabilidad (%)</th>
-              <th scope="col">Resultado</th>
-              <th scope="col">Estado</th>
-              <th scope="col">
-                <span className={styles.oculto}>Acciones</span>
-              </th>
-            </tr>
-          </thead>
-          <tbody>
-            {etapas.map((e) => (
-              <Fila key={e.id} etapa={e} ocupado={ocupado} onGuardar={guardar} />
-            ))}
-          </tbody>
-        </table>
+        <PhoneTable>
+          <table className={styles.etapas} aria-label="Etapas">
+            <thead>
+              <tr>
+                <th scope="col">Nombre</th>
+                <th scope="col">Orden</th>
+                <th scope="col">Probabilidad (%)</th>
+                <th scope="col">Resultado</th>
+                <th scope="col">Estado</th>
+                <th scope="col">
+                  <span className={styles.oculto}>Acciones</span>
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {etapas.map((e) => (
+                <Fila key={e.id} etapa={e} ocupado={ocupado} onGuardar={guardar} />
+              ))}
+            </tbody>
+          </table>
+        </PhoneTable>
       )}
       <fieldset className={styles.nueva} aria-label="Nueva etapa">
         <legend>Nueva etapa</legend>

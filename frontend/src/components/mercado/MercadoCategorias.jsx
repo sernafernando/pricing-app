@@ -11,6 +11,7 @@ import { useEffect, useRef, useState } from 'react';
 import { ArrowDown, ArrowLeft, ArrowUp, Info, Minus, RefreshCw, Search } from 'lucide-react';
 import { nubimetricsAPI } from '../../services/api';
 import { crecimiento, entero, mensajeDeError, mesesHasta, mesLargo, participacion, pesos } from './mercadoFormato';
+import PhoneTable from '../kit/PhoneTable';
 import base from '../../pages/Mercado.module.css';
 import styles from './MercadoCategorias.module.css';
 
@@ -151,7 +152,7 @@ function Ranking({ categoria, refresco }) {
       {datos && !datos.sin_datos && filas.length > 0 && (
         <>
           <Datos datos={datos} extra={`${periodo(datos)} · Top ${entero(datos.total)}`} />
-          <div className="table-container-tesla">
+          <PhoneTable className="table-container-tesla" fixed={2}>
             <table className={`table-tesla striped ${base.tabla}`} aria-label={`Ranking de ${categoria.nombre}`}>
               <thead className="table-tesla-head">
                 <tr>
@@ -194,7 +195,7 @@ function Ranking({ categoria, refresco }) {
                 ))}
               </tbody>
             </table>
-          </div>
+          </PhoneTable>
         </>
       )}
     </>
@@ -294,7 +295,7 @@ export default function MercadoCategorias() {
       {categorias.length > 0 && (
         <>
           <Datos datos={resultado} extra="Unidades y ticket: promedio por mes de los últimos 12 meses cerrados" />
-          <div className="table-container-tesla">
+          <PhoneTable className="table-container-tesla">
             <table className={`table-tesla striped ${base.tabla}`} aria-label="Categorías encontradas">
               <thead className="table-tesla-head">
                 <tr>
@@ -328,7 +329,7 @@ export default function MercadoCategorias() {
                 ))}
               </tbody>
             </table>
-          </div>
+          </PhoneTable>
         </>
       )}
     </div>

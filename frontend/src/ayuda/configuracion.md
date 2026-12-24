@@ -76,6 +76,12 @@ Define cómo la pestaña **Etiquetas ML** de Preparación clasifica cada envío 
 
 Usá **Guardar**. Cada cambio queda registrado con quién lo hizo y cuándo.
 
+## En el celular
+
+- Las pestañas se corren de costado: deslizalas para llegar a **Tamaños de bulto**.
+- Las tablas se deslizan con el nombre fijo. Tocá una fila para verla completa, con sus botones.
+- En **Costos Envío** queda fija la logística mientras corrés los cordones. Deslizar no cambia ningún costo.
+
 ## Filtros y columnas
 
 | Pestaña | Filtros | Columnas o tablas |

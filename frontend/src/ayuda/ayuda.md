@@ -16,6 +16,10 @@ Es el manual de uso de la aplicación: para qué sirve cada pantalla, dónde est
 
 > Si a una pantalla le falta ayuda o algo no coincide con lo que ves, avisale a un administrador.
 
+## En el celular
+
+- El índice queda arriba de las secciones. Para ir directo, usá el buscador.
+
 ## Buscar en el menú
 
 Arriba del menú hay una caja **Buscar en el menú**. Escribí parte del nombre de la pantalla, de su sección o de lo que hace (por ejemplo "chats", "sueldos" o "garantías"); no importan las tildes ni las mayúsculas.

@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import api from '../services/api';
 import './Productos.css';
+import phone from '../styles/phone.module.css';
 
 const TestStatsDinamicos = () => {
   const [statsGlobales, setStatsGlobales] = useState(null);
@@ -45,7 +46,7 @@ const TestStatsDinamicos = () => {
   };
 
   return (
-    <div style={{ padding: '20px', maxWidth: '1400px', margin: '0 auto', color: 'var(--text-primary)' }}>
+    <div className={phone.screen} style={{ padding: '20px', maxWidth: '1400px', margin: '0 auto', color: 'var(--text-primary)' }}>
       <h1 style={{ color: 'var(--text-primary)' }}>🧪 Test: Estadísticas Dinámicas</h1>
 
       <div style={{ marginBottom: '30px', padding: '20px', background: 'var(--bg-secondary)', borderRadius: '8px', border: '1px solid var(--border-color)' }}>
@@ -111,7 +112,7 @@ const TestStatsDinamicos = () => {
         </button>
       </div>
 
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '20px' }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 300px), 1fr))', gap: '20px' }}>
         {/* Stats Globales */}
         <div style={{ padding: '20px', background: 'var(--bg-primary)', border: '2px solid #007bff', borderRadius: '8px' }}>
           <h2 style={{ color: '#007bff' }}>📊 Stats Globales (Sin Filtros)</h2>

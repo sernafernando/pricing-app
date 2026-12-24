@@ -15,3 +15,7 @@ Define las columnas de **Oportunidades**: su nombre, su orden en el embudo, la p
 - **Resultado:** las etapas **ganada** y **perdida** cierran la oportunidad, que deja de sumar en el ponderado por vendedor.
 - Una etapa no se borra: **Desactivar** la saca del tablero cuando queda vacía y ya no se puede mover nada a ella. Las oportunidades que tiene y el historial la conservan. **Reactivar** la vuelve a ofrecer.
 - **Nueva etapa:** nombre, orden (un número: las etapas se muestran de menor a mayor), probabilidad y resultado; tocá **Agregar**. No puede haber dos etapas con el mismo nombre.
+
+## En el celular
+
+- La tabla se desliza de costado con el nombre de la etapa fijo, hasta **Guardar** y **Desactivar**.
