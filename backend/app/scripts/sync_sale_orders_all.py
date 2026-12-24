@@ -31,6 +31,7 @@ if __name__ == "__main__":
 
 import argparse
 import httpx
+from collections.abc import Awaitable, Callable
 from datetime import datetime, timedelta, date
 from sqlalchemy.orm import Session
 from sqlalchemy import and_
@@ -196,7 +197,9 @@ async def sync_sale_order_header(db: Session, days: int = 7):
             print("✓ (sin datos)")
             return (0, 0, 0)
 
-        nuevos, actualizados, errores = retry_deadlock_once(db, lambda: _write_headers(db, data))
+        # The orders export writes this table too: the turn starts after GBP's answer, which can take minutes.
+        async with async_write_turn("tb_sale_order_header"):
+            nuevos, actualizados, errores = retry_deadlock_once(db, lambda: _write_headers(db, data))
         print(f"✓ ({nuevos} nuevos, {actualizados} actualizados, {errores} errores)")
         record_rows("sync_sale_order_header", errores, len(data))
         return (nuevos, actualizados, errores)
@@ -642,6 +645,17 @@ async def sync_sale_order_detail_history(db: Session, days: int = 7):
         return (0, 0, 0)
 
 
+async def _in_turn(table: str, step: Callable[[], Awaitable[tuple[int, int, int]]]) -> tuple[int, int, int]:
+    """Runs a step in the turn of its table. If the turn does not come only this step fails: the others still run."""
+    try:
+        async with async_write_turn(table):
+            return await step()
+    except TimeoutError as e:
+        print(f"❌ {e}")
+        record_failure(str(e))
+        return (0, 0, 0)
+
+
 async def main_async(days: int = 7):
     """
     Función principal async.
@@ -667,14 +681,14 @@ async def main_async(days: int = 7):
         # Script standalone: una sola sesión (NullPool, no compite con nadie)
         db = SessionLocal()
         try:
-            async with async_write_turn("tb_sale_order_header"):
-                result_header = await sync_sale_order_header(db, days)
-            async with async_write_turn("tb_sale_order_detail"):
-                result_detail = await sync_sale_order_detail(db, days)
-            async with async_write_turn("tb_sale_order_header_history"):
-                result_header_hist = await sync_sale_order_header_history(db, days)
-            async with async_write_turn("tb_sale_order_detail_history"):
-                result_detail_hist = await sync_sale_order_detail_history(db, days)
+            result_header = await sync_sale_order_header(db, days)
+            result_detail = await _in_turn("tb_sale_order_detail", lambda: sync_sale_order_detail(db, days))
+            result_header_hist = await _in_turn(
+                "tb_sale_order_header_history", lambda: sync_sale_order_header_history(db, days)
+            )
+            result_detail_hist = await _in_turn(
+                "tb_sale_order_detail_history", lambda: sync_sale_order_detail_history(db, days)
+            )
         except Exception as e:
             print(f"\n❌ Error durante la sincronización: {error_text(e)}", file=sys.stderr)
             db.rollback()
@@ -683,21 +697,21 @@ async def main_async(days: int = 7):
             db.close()
     else:
         # Background task en uvicorn: sesión corta por tabla para no drenar el pool
-        async with async_write_turn("tb_sale_order_header"):
-            with get_background_db() as db:
-                result_header = await sync_sale_order_header(db, days)
+        with get_background_db() as db:
+            result_header = await sync_sale_order_header(db, days)
 
-        async with async_write_turn("tb_sale_order_detail"):
-            with get_background_db() as db:
-                result_detail = await sync_sale_order_detail(db, days)
+        with get_background_db() as db:
+            result_detail = await _in_turn("tb_sale_order_detail", lambda: sync_sale_order_detail(db, days))
 
-        async with async_write_turn("tb_sale_order_header_history"):
-            with get_background_db() as db:
-                result_header_hist = await sync_sale_order_header_history(db, days)
+        with get_background_db() as db:
+            result_header_hist = await _in_turn(
+                "tb_sale_order_header_history", lambda: sync_sale_order_header_history(db, days)
+            )
 
-        async with async_write_turn("tb_sale_order_detail_history"):
-            with get_background_db() as db:
-                result_detail_hist = await sync_sale_order_detail_history(db, days)
+        with get_background_db() as db:
+            result_detail_hist = await _in_turn(
+                "tb_sale_order_detail_history", lambda: sync_sale_order_detail_history(db, days)
+            )
 
     print("\n" + "=" * 60)
     print("✅ SINCRONIZACIÓN COMPLETADA")
