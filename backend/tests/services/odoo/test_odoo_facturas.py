@@ -7,6 +7,7 @@ import base64
 from dataclasses import replace
 from datetime import date
 from decimal import Decimal
+from collections.abc import Callable
 from typing import Any, Optional
 
 import pytest
@@ -21,7 +22,14 @@ from app.services.odoo.facturas import (
     Receptor,
     Renglon,
 )
-from app.services.odoo.rpc import Identidad, OdooError, OdooNoResponde, OdooPermiso, OdooValidacion
+from app.services.odoo.rpc import (
+    Identidad,
+    OdooError,
+    OdooMetodoInexistente,
+    OdooNoResponde,
+    OdooPermiso,
+    OdooValidacion,
+)
 
 M = "account.move"
 FACTURA = Factura(
@@ -63,6 +71,9 @@ class FakeOdoo:
         self.emitidas = 0
         self.llamadas: list[str] = []
         self.timeouts: dict[str, Optional[float]] = {}
+        self.cerradas: set[str] = set()
+        self.addon_viejo = self.mandando = False
+        self.al_mandar: Optional[Callable[[], None]] = None  # run while it is being sent to ARCA
 
     def execute_kw(self, identidad, model, method, args=(), kwargs=None, timeout=None) -> Any:
         operacion = f"{model}.{method}"
@@ -92,6 +103,7 @@ class FakeOdoo:
 
     def _account_move_create(self, valores) -> list[int]:
         (nuevo,) = valores
+        self._exigir_abierta(nuevo["pricing_clave"])
         if nuevo["pricing_clave"] in self.movimientos:
             raise OdooValidacion("account.move.create", "The operation cannot be completed: repeated key")
         self.movimientos[nuevo["pricing_clave"]] = {**nuevo, "id": len(self.movimientos) + 1, "estado": "borrador"}
@@ -104,8 +116,31 @@ class FakeOdoo:
         movimiento.update(valores, invoice_line_ids=lineas)
         return True
 
+    def _exigir_abierta(self, clave) -> None:
+        if clave in self.cerradas:
+            raise OdooValidacion("account.move", "It was closed from Pricing")
+
+    def _account_move_pricing_cerrar(self, clave, nota) -> str:
+        """As the addon: see `pricing_cerrar` and `arca.may_close`."""
+        if self.addon_viejo:
+            raise OdooMetodoInexistente("account.move.pricing_cerrar", "does not exist")
+        m = self.movimientos.get(clave, {"estado": "inexistente"})
+        if self.mandando:
+            return "ocupada"
+        if m["estado"] == "emitida" or (m["estado"] == "incierta" and not m.get("resuelta")):
+            return m["estado"]
+        self.cerradas.add(clave)
+        return "cerrada"
+
+    def _account_move_action_post(self, ids) -> None:
+        """The button in Odoo."""
+        (clave,) = [c for c, m in self.movimientos.items() if m["id"] in ids]
+        self._account_move_pricing_emitir(clave, self.ambiente)
+
     def _account_move_pricing_estado(self, clave) -> dict:
         m = self.movimientos.get(clave)
+        if clave in self.cerradas and (m is None or m["estado"] != "emitida"):
+            return {"estado": "cerrada", "ambiente": self.ambiente}
         if m is None:
             return {"estado": "inexistente", "ambiente": self.ambiente}
         lineas = [linea[2] for linea in m["invoice_line_ids"]]
@@ -134,7 +169,12 @@ class FakeOdoo:
     def _account_move_pricing_emitir(self, clave, ambiente) -> dict:
         if ambiente != self.ambiente:
             raise OdooValidacion("account.move.pricing_emitir", "Nothing was sent to ARCA")
+        self._exigir_abierta(clave)
         m = self.movimientos[clave]
+        if self.al_mandar:
+            self.mandando = True
+            self.al_mandar()
+            self.mandando = False
         if m["estado"] == "incierta":  # asks ARCA for the lost one
             m.update(estado="emitida")
         elif m["estado"] != "emitida":

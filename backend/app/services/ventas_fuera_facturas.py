@@ -56,8 +56,9 @@ from app.services.afip_service import canonical_condicion_iva
 from app.services.document_history import SALES_ORDER
 from app.services.odoo import clientes_reglas
 from app.services.odoo.credenciales import PERMISO_GESTIONAR
-from app.services.odoo.facturas import AmbienteInesperado, buscar_emitida
-from app.services.odoo.rpc import OdooError, OdooNoConfigurado
+from app.services.odoo import facturas as facturas_odoo
+from app.services.odoo.facturas import AmbienteInesperado, NoSeCierra
+from app.services.odoo.rpc import OdooError, OdooMetodoInexistente, OdooNoConfigurado
 from app.services.permisos_service import PermisosService
 from app.services.ventas_fuera_pedidos import CambioAjeno, DatosInvalidos
 from app.services.ventas_pedidos import CambioInvalido, PedidoNoEncontrado, Receptor
@@ -255,17 +256,20 @@ def preguntar(db: Session, usuario: Usuario, pedido_id: int, documento_id: int) 
 
 
 def cerrar(db: Session, usuario: Usuario, pedido_id: int, documento_id: int, nota: str) -> DocumentosOut:
-    """Close one that waits for a person, who found that it was not issued: the sale can be invoiced again. Odoo is
-    asked first, and one it has as issued is recorded as issued."""
+    """Close one that waits for a person, who found that it was not issued: the sale can be invoiced again. It is closed
+    in Odoo first, where nothing can send it afterwards, and here only if Odoo says so. One it has as issued is recorded
+    as issued. If this ends before saving, pressing again finds it closed there."""
     _, documento = _tomar_sin_respuesta(db, usuario, pedido_id, documento_id)
     clave = str(documento.clave)
     db.commit()  # nothing is held while Odoo answers
     try:
-        comprobante = buscar_emitida(clave)
+        comprobante = facturas_odoo.cerrar(clave, nota)
+    except NoSeCierra as error:
+        raise CambioAjeno(str(error)) from error
+    except OdooMetodoInexistente as error:
+        raise OdooNoContesta("Falta actualizar Odoo para poder cerrarla desde acá: no se cerró nada.") from error
     except (OdooError, OdooNoConfigurado, AmbienteInesperado) as error:
-        raise OdooNoContesta(
-            "No le pudimos preguntar a Odoo si se emitió, así que no se cerró. Probá de nuevo en unos minutos."
-        ) from error
+        raise OdooNoContesta("Odoo no contestó, así que no se cerró. Probá de nuevo en unos minutos.") from error
     pedido, _ = _tomar_sin_respuesta(db, usuario, pedido_id, documento_id)
     if comprobante is None:
         ventas_pedidos.resolver_a_mano(db, documento_id, nota, usuario.id)

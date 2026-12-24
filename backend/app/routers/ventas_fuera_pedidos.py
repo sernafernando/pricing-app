@@ -17,9 +17,10 @@
 - `GET /ventas-fuera-pedidos/{id}/documentos/{doc}/pdf`: as it was printed, with the mark of a test.
 
 - `POST /ventas-fuera-pedidos/{id}/documentos/{doc}/preguntar` and `.../cerrar`, with `usuarios.gestionar_odoo`: the
-  way out of one whose answer never came. 503: Odoo could not be asked, and nothing was closed.
+  way out of one whose answer never came. 409: Odoo refuses to close it, and says why. 503: Odoo did not answer, or its
+  addon is too old. Neither closes anything.
 
-Only `cerrar` calls Odoo, to read. Nothing writes in GBP.
+Only `cerrar` calls Odoo, to close the document there. Nothing writes in GBP.
 """
 
 from __future__ import annotations
@@ -209,7 +210,7 @@ def cerrar(
     db: Session = Depends(get_db),
     usuario: Usuario = Depends(_puede_resolver),
 ) -> DocumentosOut:
-    """Close a document that waits for a person and was not issued. One that Odoo has as issued comes back `emitido`."""
+    """Close a document that waits for a person and was not issued, in Odoo and here. One that Odoo has as issued comes back `emitido`."""
     with _errores():
         return facturas.cerrar(db, usuario, pedido_id, documento_id, datos.nota)
 

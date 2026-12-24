@@ -15,6 +15,7 @@ One document at a time, with no session open while Odoo is called (up to a coupl
    |                                               |                    | bell at the 5th                               |
    | the operator's key or rights are wrong        | stays `enviando`   | the same, with the bell at once               |
    | another ARCA, or the key has other content    | stays `enviando`   | nothing by itself: a bell at once             |
+   | a person closed it there, and not here        | stays `enviando`   | the same: the person closes it here too       |
 
 One that was refused, or closed by a person, is looked for in Odoo for about a month (`espera_control`): it is never sent,
 but its answer may have come late, or somebody may have issued it in Odoo. If it is there, it is recorded as issued and
@@ -62,6 +63,7 @@ from app.services.odoo.facturas import (
     ClaveReutilizada,
     Comprobante,
     Factura,
+    FacturaCerrada,
     FacturaNoEmitida,
     Receptor,
     Renglon,
@@ -79,7 +81,7 @@ TIPO_AVISO_INESPERADA = "odoo.factura_inesperada"
 TOPE = timedelta(hours=1)
 CONTROLES = 33  # of a refused or closed one: about a month
 _ANTES = {RECHAZADO: "rechazada", CERRADO: "cerrada"}
-_SIN_REINTENTO = (AmbienteInesperado, ClaveReutilizada)
+_SIN_REINTENTO = (AmbienteInesperado, ClaveReutilizada, FacturaCerrada)
 _DEL_USUARIO_DE_ODOO = (OdooCredencialesInvalidas, OdooPermiso)
 
 
@@ -324,7 +326,7 @@ def _sin_respuesta(sesion: Sesion, documento_id: int, error: Exception) -> str:
         if documento.ultimo_error != anterior if de_una_persona else intentos == INTENTOS_AVISO:
             try:
                 with db.begin_nested():
-                    _avisar(db, documento, _sin_noticias(documento, con_reintento), TIPO_AVISO)
+                    _avisar(db, documento, _sin_noticias(documento, error), TIPO_AVISO)
             except Exception as fallo:  # noqa: BLE001 - the attempt is counted all the same: the page says it
                 logger.error("document %s: nobody was told: %s", documento_id, type(fallo).__name__)
         pedido_id = documento.pedido_id
@@ -332,7 +334,13 @@ def _sin_respuesta(sesion: Sesion, documento_id: int, error: Exception) -> str:
     return "unanswered"
 
 
-def _sin_noticias(documento: VentaDocumento, con_reintento: bool) -> str:
+def _sin_noticias(documento: VentaDocumento, error: Exception) -> str:
+    con_reintento = not isinstance(error, _SIN_REINTENTO)
+    if isinstance(error, FacturaCerrada):
+        return (
+            f"La {ventas_pedidos.nombre(documento)} de la venta por fuera N° {documento.pedido_id} quedó a medio cerrar. "
+            f"{error}."
+        )
     return (
         f"No sabemos si se emitió la {ventas_pedidos.nombre(documento)} de la venta por fuera "
         f"N° {documento.pedido_id}: {documento.ultimo_error}. "

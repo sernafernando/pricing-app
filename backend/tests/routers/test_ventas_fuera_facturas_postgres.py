@@ -414,6 +414,15 @@ def _que_espera_a_alguien(client: TestClient, odoo: FakeOdoo, venta: dict, worke
     return documento
 
 
+def _se_resuelve_en_odoo(odoo: FakeOdoo) -> None:
+    """The person who looked for it in ARCA says so there (`solve`)."""
+    next(iter(odoo.movimientos.values()))["resuelta"] = True
+
+
+def _emitidas(odoo: FakeOdoo) -> int:
+    return sum(m["estado"] == "emitida" or bool(m.get("numero")) for m in odoo.movimientos.values())
+
+
 def _se_emite_en_odoo(odoo: FakeOdoo, numero: str = "00001-00000099") -> None:
     next(iter(odoo.movimientos.values())).update(
         estado="emitida", numero=numero, cae="86000000000099", ambiente="homologation"
@@ -468,9 +477,10 @@ def test_odoo_down_does_not_change_a_refused_one(client, db, odoo, venta, worker
     assert (_ultimo(client, venta), db.query(Notificacion).count()) == (antes, 0)
 
 
-def test_an_answer_that_arrives_after_closing_is_not_lost(client, db, odoo, venta, worker, monkeypatch) -> None:
-    """The worker was asking ARCA while a person closed it, and the sale was invoiced again."""
+def test_a_closed_one_that_is_issued_all_the_same_is_told(client, db, odoo, venta, worker) -> None:
+    """Odoo refuses to send a closed one. If its number ever appears there, it is not hidden."""
     documento = _que_espera_a_alguien(client, odoo, venta, worker)
+    _se_resuelve_en_odoo(odoo)
     assert _cerrar(client, venta, documento).status_code == 200
     _facturar(client, client.get(f"{URL}/{venta['id']}").json())
     assert worker() == {"issued": 1}
@@ -501,6 +511,7 @@ def test_a_total_that_is_not_the_one_of_pricing_is_told(client, db, odoo, venta,
 
 def test_closing_it_lets_the_sale_be_invoiced_again(client, db, odoo, venta, worker) -> None:
     documento = _que_espera_a_alguien(client, odoo, venta, worker)
+    _se_resuelve_en_odoo(odoo)
     assert documento["puede_resolver"] is True
     assert _cerrar(client, venta, documento, "  ").status_code == 422
     r = _cerrar(client, venta, documento)
@@ -520,6 +531,7 @@ def test_closing_it_lets_the_sale_be_invoiced_again(client, db, odoo, venta, wor
 
 def test_one_closed_after_many_attempts_is_still_looked_for(client, db, odoo, venta, worker) -> None:
     documento = _que_espera_a_alguien(client, odoo, venta, worker)
+    _se_resuelve_en_odoo(odoo)
     db.execute(text("UPDATE ventas_documentos SET intentos = 200"))
     db.commit()
     assert _cerrar(client, venta, documento).status_code == 200
@@ -544,10 +556,94 @@ def test_one_that_odoo_has_issued_is_not_closed(client, db, odoo, venta, worker)
 @pytest.mark.parametrize("error", [OdooNoResponde("x", "timeout"), OdooCredencialesInvalidas("x", "clave vencida")])
 def test_without_an_answer_from_odoo_nothing_is_closed(client, odoo, venta, worker, error) -> None:
     documento = _que_espera_a_alguien(client, odoo, venta, worker)
-    odoo.antes["account.move.pricing_estado"] = error
+    _se_resuelve_en_odoo(odoo)
+    odoo.antes["account.move.pricing_cerrar"] = error
     r = _cerrar(client, venta, documento)
     assert r.status_code == 503 and "no se cerró" in r.text
     assert _ultimo(client, venta) == documento
+
+
+# Closing must never end in two invoices of the same sale.
+
+
+def test_one_being_sent_is_not_closed(client, db, odoo, venta, worker) -> None:
+    documento = _que_espera_a_alguien(client, odoo, venta, worker)
+    next(iter(odoo.movimientos.values())).update(estado="borrador", numero=None)
+    db.execute(text("UPDATE ventas_documentos SET intentos = 5"))
+    db.commit()
+    assert client.post(f"{URL}/{venta['id']}/documentos/{documento['id']}/preguntar").status_code == 202
+    respuestas = []
+    odoo.al_mandar = lambda: respuestas.append(_cerrar(client, venta, documento))
+    assert worker() == {"issued": 1}
+    assert respuestas[0].status_code == 409 and "mandando" in respuestas[0].text
+    _facturar(client, client.get(f"{URL}/{venta['id']}").json())  # it finds the one there is
+    worker()
+    assert [d["estado"] for d in _ver(client, venta)["documentos"]] == ["emitido"]
+    assert _emitidas(odoo) == 1
+
+
+def test_one_whose_answer_was_lost_is_first_solved_in_odoo(client, odoo, venta, worker) -> None:
+    documento = _que_espera_a_alguien(client, odoo, venta, worker)
+    r = _cerrar(client, venta, documento)
+    assert r.status_code == 409 and "Primero hay que resolverla en Odoo" in r.text
+    assert _ultimo(client, venta) == documento
+    _facturar(client, client.get(f"{URL}/{venta['id']}").json())
+    worker(60)
+    assert (len(_ver(client, venta)["documentos"]), _emitidas(odoo)) == (1, 1)
+
+
+def test_a_closed_draft_cannot_be_posted_later_in_odoo(client, odoo, venta, worker) -> None:
+    documento = _que_espera_a_alguien(client, odoo, venta, worker)
+    (borrador,) = odoo.movimientos.values()
+    borrador.update(estado="borrador", numero=None)
+    assert _cerrar(client, venta, documento).status_code == 200
+    with pytest.raises(OdooValidacion):
+        odoo.execute_kw(None, "account.move", "action_post", ([borrador["id"]],))
+    assert _facturar(client, client.get(f"{URL}/{venta['id']}").json()).status_code == 202
+    assert worker() == {"issued": 1}
+    assert _emitidas(odoo) == 1
+
+
+def test_one_that_is_posted_without_a_cae_is_not_closed(client, odoo, venta, worker, monkeypatch) -> None:
+    documento = _que_espera_a_alguien(client, odoo, venta, worker)
+    monkeypatch.setattr(odoo, "_account_move_pricing_cerrar", lambda clave, nota: "publicada", raising=False)
+    r = _cerrar(client, venta, documento)
+    assert r.status_code == 409 and "sin CAE" in r.text
+    assert _ultimo(client, venta) == documento
+
+
+@pytest.mark.parametrize("respuesta", [None, True, "otra cosa"])
+def test_an_unknown_answer_closes_nothing(client, odoo, venta, worker, monkeypatch, respuesta) -> None:
+    documento = _que_espera_a_alguien(client, odoo, venta, worker)
+    monkeypatch.setattr(odoo, "_account_move_pricing_cerrar", lambda clave, nota: respuesta, raising=False)
+    assert _cerrar(client, venta, documento).status_code == 503
+    assert _ultimo(client, venta) == documento
+
+
+def test_with_the_old_addon_nothing_is_closed(client, odoo, venta, worker) -> None:
+    documento = _que_espera_a_alguien(client, odoo, venta, worker)
+    _se_resuelve_en_odoo(odoo)
+    odoo.addon_viejo = True
+    r = _cerrar(client, venta, documento)
+    assert r.status_code == 503 and "Falta actualizar Odoo" in r.text
+    assert _ultimo(client, venta) == documento
+
+
+def test_closed_in_odoo_and_its_answer_lost_is_closed_again(client, db, odoo, venta, worker) -> None:
+    documento = _que_espera_a_alguien(client, odoo, venta, worker)
+    _se_resuelve_en_odoo(odoo)
+    odoo.despues["account.move.pricing_cerrar"] = OdooNoResponde("x", "timeout")
+    assert _cerrar(client, venta, documento).status_code == 503
+    # Meanwhile the job asks: it is not refused, which would offer to send the same one again.
+    assert worker(60) == {}  # it was waiting for a person
+    assert client.post(f"{URL}/{venta['id']}/documentos/{documento['id']}/preguntar").status_code == 202
+    assert worker() == {"unanswered": 1}
+    espera = _ultimo(client, venta)
+    assert (espera["estado"], espera["necesita_persona"]) == ("enviando", True) and "cerrada en Odoo" in espera["error"]
+    aviso = db.scalars(select(Notificacion.mensaje).order_by(Notificacion.id.desc())).first()
+    assert "Cerrala también en Pricing" in aviso and "No sabemos" not in aviso
+    assert _cerrar(client, venta, documento).status_code == 200
+    assert _emitidas(odoo) == 1  # the one lost at first, which a person solved
 
 
 def test_asking_again_once_the_cause_is_fixed(client, db, odoo, venta, worker) -> None:

@@ -257,6 +257,7 @@ describe('one that waits for a person', () => {
     const { onChange } = show({ editable: false });
     await user.click(await screen.findByRole('button', { name: 'Cerrar sin factura' }));
     expect(screen.getByText(/Cerrala solo si ya comprobaste en ARCA que no se emitió/)).toBeVisible();
+    expect(screen.getByText(/Se cierra también en Odoo.*primero hay que resolverla en Odoo/)).toBeVisible();
     await user.type(screen.getByRole('textbox', { name: 'Qué encontraste' }), 'no ');
     expect(sendButton()).toBeDisabled();
     await user.clear(screen.getByRole('textbox', { name: 'Qué encontraste' }));
