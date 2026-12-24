@@ -10,6 +10,7 @@ const DOCUMENT = {
   clase: 'factura',
   origen_id: null,
   estado: 'enviando',
+  ambiente: null, // until ARCA answers
   sin_respuesta: false,
   necesita_persona: false,
   error: null,
@@ -29,6 +30,7 @@ const DOCUMENT = {
 const ISSUED = {
   ...DOCUMENT,
   estado: 'emitido',
+  ambiente: 'homologation',
   letra: 'A',
   numero: '00001-00000007',
   fecha: '2026-12-24',

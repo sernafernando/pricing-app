@@ -244,6 +244,38 @@ describe('a refused one', () => {
 });
 
 describe('an issued one', () => {
+  it('stays a test after the switch to production, and a new one is not a test', async () => {
+    const user = userEvent.setup();
+    const [test] = INVOICES.issued.documentos;
+    const inEnvironment = (ambiente) => ({ ...INVOICES.issued, ambiente: 'production', documentos: [{ ...test, ambiente }] });
+    answers(inEnvironment('homologation'));
+    show({ editable: false });
+    expect(await screen.findByText('PRUEBA · ARCA homologación')).toBeVisible();
+    await user.click(button('Nota de crédito'));
+    expect(button('Hacer la nota de crédito (prueba)')).toBeVisible();
+    cleanup();
+
+    answers(inEnvironment('production'));
+    show({ editable: false });
+    expect(await screen.findByRole('button', { name: 'Nota de crédito' })).toBeVisible();
+    expect(screen.queryByText(/PRUEBA/)).toBeNull();
+    cleanup();
+
+    // One that does not say it yet follows today's.
+    answers(inEnvironment(null));
+    show({ editable: false });
+    expect(await screen.findByRole('button', { name: 'Nota de crédito' })).toBeVisible();
+    expect(screen.queryByText(/PRUEBA/)).toBeNull();
+  });
+
+  it('a real one is not a test because Pricing went back to homologation', async () => {
+    const [document] = INVOICES.issued.documentos;
+    answers({ ...INVOICES.issued, documentos: [{ ...document, ambiente: 'production' }] });
+    show({ editable: false });
+    expect(await screen.findByRole('button', { name: 'Nota de crédito' })).toBeVisible();
+    expect(screen.queryByText(/PRUEBA/)).toBeNull();
+  });
+
   it('has its figures, the mark of a test, and its PDF', async () => {
     const user = userEvent.setup();
     const createObjectURL = vi.fn(() => 'blob:demo');

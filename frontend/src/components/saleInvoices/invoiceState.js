@@ -26,5 +26,8 @@ export const nameOf = ({ clase = INVOICE, letra, numero }) =>
 /** Only production is a real one: anything else, or not knowing, is marked. */
 export const isTest = (environment) => environment !== 'production';
 
+/** Where a document was issued, whatever Pricing uses today. Until ARCA answers, today's. */
+export const environmentOf = (document, today) => document.ambiente ?? today;
+
 /** It was issued, or it may have been. */
 export const isLive = ({ estado }) => estado === SENDING || estado === ISSUED;

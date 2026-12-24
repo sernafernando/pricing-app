@@ -7,7 +7,7 @@ import StatusPill from '../kit/StatusPill';
 import { dinero, fecha } from '../ventasFueraPdf/formato';
 import { CreditDialog, IssueDialog } from './InvoiceDialogs';
 import TestMark from './TestMark';
-import { CLOSED, INVOICE, ISSUED, REFUSED, SENDING, isTest, nameOf, stateOf } from './invoiceState';
+import { CLOSED, INVOICE, ISSUED, REFUSED, SENDING, environmentOf, isTest, nameOf, stateOf } from './invoiceState';
 import { useSaleInvoices } from './useSaleInvoices';
 import styles from './SaleInvoices.module.css';
 
@@ -175,7 +175,7 @@ export default function SaleInvoices({ saleId, version, editable, unsaved, onCha
       {data?.documentos.length > 0 && (
         <ul className={styles.documents} aria-live="polite">
           {data.documentos.map((document) => (
-            <Document key={document.id} document={document} environment={data.ambiente}>
+            <Document key={document.id} document={document} environment={environmentOf(document, data.ambiente)}>
               {document.estado === ISSUED && (
                 <div className={styles.buttons}>
                   {document.puede_acreditar && mayIssue && (
@@ -262,7 +262,7 @@ export default function SaleInvoices({ saleId, version, editable, unsaved, onCha
       {crediting && (
         <CreditDialog
           invoice={crediting}
-          environment={data.ambiente}
+          environment={environmentOf(crediting, data.ambiente)}
           sending={busy}
           error={problem}
           onConfirm={credit}
