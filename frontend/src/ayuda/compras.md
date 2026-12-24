@@ -57,6 +57,12 @@ Sí. En **Ver detalle**, con permiso de gestionar órdenes de compra, **Editar**
 **¿Qué es “Pendiente vínculo ERP”?**
 Cuando marcás **Cargada en ERP**, tras la ventana de arrepentimiento el sistema refresca el espejo de facturas y trata de vincular por número. Acepta formas equivalentes (p. ej. `0047-00289132` en la constancia y `00289132` en el ERP). Si no hay una CT única (todavía no llegó al espejo, o el número es ambiguo), la constancia queda pendiente. Filtralo en Pedidos → Estado → **Pendiente vínculo ERP**, o usá el badge en el detalle para abrir **Vincular** a mano; al vincular la CT correcta el badge se limpia aunque el formato del número no sea idéntico.
 
+**¿Por qué no me deja pagar un pedido?**
+Porque está **cancelado**: no se le puede imputar plata, ni desde una orden de pago que ya estaba cargada, ni moviendo una imputación. Si se corrigió, editá la orden de pago y elegí el pedido nuevo. Si alguien lo cancela o lo corrige justo mientras lo pagás, se hace una cosa por vez: la segunda persona ve el motivo y no se mueve plata.
+
+**¿Por qué me dice que la orden de pago “ya está distribuida”?**
+Porque **Distribuir automáticamente** ya repartió todo su importe: un segundo clic no reparte nada, y tampoco se puede pagar así, para que la misma plata no quede imputada dos veces. Para pagarla, **cancelala** (libera lo que se había distribuido, en los pedidos y a cuenta) y cargá una nueva. Solo se distribuye una orden de pago **pendiente**.
+
 **¿Qué pedidos se pueden eliminar definitivamente?**
 Con el permiso **administracion.eliminar_compras_basura**, los que están en borrador, y los cancelados una vez cumplido el período de retención, si nunca se aprobaron ni tienen imputaciones o movimientos en la cuenta corriente del proveedor. Sus lecturas de **OC Match** se borran con el pedido, también si hay una en curso. Si tiene sell in, se anula al eliminarlo, salvo que ya esté cobrado o compartido con otro pedido vigente: en ese caso no se puede eliminar. Tampoco se puede eliminar un pedido con etiqueta de retiro, mercadería recibida o parciales cargados en **Depósito**, ni una orden de pago anulada que generó dinero a cuenta o tiene cheques asociados: en esos casos no aparece el botón y, si el dato se cargó mientras tanto, el mensaje dice cuál es el motivo.
 

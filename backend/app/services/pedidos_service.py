@@ -29,6 +29,7 @@ from __future__ import annotations
 from datetime import date, datetime, timedelta, timezone
 from decimal import ROUND_HALF_UP, Decimal
 from dataclasses import dataclass
+from collections.abc import Iterable
 from typing import Any, Final, Literal, Optional
 
 from fastapi import HTTPException, status
@@ -49,7 +50,7 @@ from app.services import (
     numeracion_service,
 )
 from app.services.sell_in import order_sell_ins
-from app.services.sell_in.pedidos_anulados import paused
+from app.services.sell_in.pedidos_anulados import hold, paused
 
 logger = get_logger("services.pedidos_service")
 
@@ -1328,6 +1329,7 @@ def transicionar(
     # congeladas en el original (opción Z). Si la aprobación viene sobre un
     # pedido NO-clon, es no-op.
     if accion == "aprobar" and pedido.corregido_desde_id is not None:
+        take_payment_turn(session, [pedido.corregido_desde_id])  # nadie le desimputa un pago mientras se transfiere
         _aplicar_transferencia_correccion_al_aprobar(session, clon=pedido, user_id=user_id)
 
     return pedido
@@ -2180,6 +2182,32 @@ def listar_pedido_ids_con_caso_b(
     return [int(row[0]) for row in rows]
 
 
+def take_payment_turn(session: Session, order_ids: Iterable[Optional[int]]) -> None:
+    """
+    Before money is put on these orders or taken off them: waits for whoever is taking a step on one (cancel, correct,
+    mark...) and reads them again. Taken by id and BEFORE the payment order's row, as `revertir_cuenta_corriente` does:
+    the other way round they would deadlock.
+    """
+    ids = sorted({int(i) for i in order_ids if i is not None})
+    if not ids:
+        return
+    session.flush()  # what this transaction already changed is not lost by reading again
+    hold(session, ids, exclusive=True)
+    session.query(PedidoCompra).populate_existing().filter(PedidoCompra.id.in_(ids)).all()
+
+
+def refuse_cancelled(session: Session, order_ids: Iterable[Optional[int]]) -> None:
+    """No money is put on a cancelled order: it owes nothing, and nobody would see that payment again."""
+    ids = {int(i) for i in order_ids if i is not None}
+    cancelled = session.query(PedidoCompra.numero).filter(PedidoCompra.id.in_(ids), PedidoCompra.estado == "cancelado")
+    numero = cancelled.order_by(PedidoCompra.id).limit(1).scalar()
+    if numero is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"El pedido {numero} está cancelado: no se le puede imputar un pago. Si se corrigió, usá el nuevo.",
+        )
+
+
 def aplicar_imputacion_a_pedido(
     session: Session,
     *,
@@ -2444,6 +2472,9 @@ def revertir_transicion_por_anulacion_op(
         # solo debe limpiar/registrar `pagado_en`, jamás forzar el estado
         # de vuelta a aprobado/pagado_parcial (clobbearía la recepción).
         return _registrar_pagado_en(session, pedido=pedido, saldo=saldo)
+
+    if pedido.estado not in PAYMENT_AXIS:
+        return pedido  # cancelado (su corrección espera aprobación): no revive
 
     estado_previo = pedido.estado
 

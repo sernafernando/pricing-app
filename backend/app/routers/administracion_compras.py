@@ -188,6 +188,7 @@ SELL_IN_PERMISOS = [
     "administracion.aprobar_ordenes_compra",
     "administracion.eliminar_compras_basura",
 ]
+PAGO_OCUPADO = "Alguien está modificando un pedido de este pago. Reintentá en unos segundos."
 SELL_IN_OCUPADO = "Alguien está modificando el sell in de este pedido. Reintentá en unos segundos."
 
 router = APIRouter(
@@ -2331,6 +2332,8 @@ def crear_y_pagar_orden_pago(
         raise
     except Exception as exc:
         db.rollback()
+        if es_deadlock(exc):
+            raise HTTPException(status_code=409, detail=PAGO_OCUPADO) from exc
         logger.exception("crear_y_pagar_orden_pago falló: %s", exc)
         raise HTTPException(status_code=500, detail="Error al crear y pagar la OP.") from exc
 
@@ -2385,6 +2388,8 @@ def aplicar_nc_desde_op(
         raise
     except Exception as exc:
         db.rollback()
+        if es_deadlock(exc):
+            raise HTTPException(status_code=409, detail=PAGO_OCUPADO) from exc
         logger.exception("aplicar_nc_desde_op falló op_id=%s: %s", op_id, exc)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -2480,6 +2485,8 @@ def crear_orden_pago(
         raise
     except Exception as exc:
         db.rollback()
+        if es_deadlock(exc):
+            raise HTTPException(status_code=409, detail=PAGO_OCUPADO) from exc
         logger.exception("crear_orden_pago falló: %s", exc)
         raise HTTPException(status_code=500, detail="Error al crear la OP.") from exc
 
@@ -2551,7 +2558,7 @@ def editar_orden_pago(
 @router.post(
     "/ordenes-pago/{op_id}/cancelar-pendiente",
     response_model=OrdenPagoResponse,
-    summary="Cancelar OP pendiente (estado terminal, sin efectos colaterales)",
+    summary="Cancelar OP pendiente (estado terminal; libera lo que se había distribuido)",
 )
 def cancelar_orden_pago_pendiente(
     op_id: int,
@@ -2561,8 +2568,8 @@ def cancelar_orden_pago_pendiente(
 ) -> OrdenPagoResponse:
     """Cancelar OP pendiente — sub-batch 1.2.
 
-    Transición segura `pendiente → cancelado` porque no hay imputaciones
-    físicas, caja ni CC. Solo UPDATE + evento auditado.
+    Transición `pendiente → cancelado`: no hubo caja ni banco. Si se había
+    distribuido, libera esas imputaciones en la misma transacción.
 
     Raises:
         409 si OP no está en estado 'pendiente'.
@@ -2581,6 +2588,8 @@ def cancelar_orden_pago_pendiente(
         raise
     except Exception as exc:
         db.rollback()
+        if es_deadlock(exc):
+            raise HTTPException(status_code=409, detail=PAGO_OCUPADO) from exc
         logger.exception("cancelar_orden_pago_pendiente falló: %s", exc)
         raise HTTPException(status_code=500, detail="Error al cancelar la OP.") from exc
 
@@ -2715,6 +2724,8 @@ def pagar_orden_pago(
         raise
     except Exception as exc:
         db.rollback()
+        if es_deadlock(exc):
+            raise HTTPException(status_code=409, detail=PAGO_OCUPADO) from exc
         logger.exception("pagar_orden_pago falló: %s", exc)
         raise HTTPException(status_code=500, detail="Error al ejecutar el pago.") from exc
 
@@ -2754,6 +2765,8 @@ def anular_orden_pago(
         raise
     except Exception as exc:
         db.rollback()
+        if es_deadlock(exc):
+            raise HTTPException(status_code=409, detail=PAGO_OCUPADO) from exc
         logger.exception("anular_orden_pago falló: %s", exc)
         raise HTTPException(status_code=500, detail="Error al anular la OP.") from exc
 
@@ -2789,6 +2802,8 @@ def distribuir_automatico(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
         db.rollback()
+        if es_deadlock(exc):
+            raise HTTPException(status_code=409, detail=PAGO_OCUPADO) from exc
         logger.exception("distribuir_automatico falló: %s", exc)
         raise HTTPException(status_code=500, detail="Error al distribuir la OP.") from exc
 
@@ -3225,6 +3240,8 @@ def desimputar_imputacion(
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except Exception as exc:
         db.rollback()
+        if es_deadlock(exc):
+            raise HTTPException(status_code=409, detail=PAGO_OCUPADO) from exc
         logger.exception("desimputar falló: %s", exc)
         raise HTTPException(status_code=500, detail="Error al desimputar.") from exc
 
@@ -3261,6 +3278,8 @@ def reimputar_imputacion(
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except Exception as exc:
         db.rollback()
+        if es_deadlock(exc):
+            raise HTTPException(status_code=409, detail=PAGO_OCUPADO) from exc
         logger.exception("reimputar falló: %s", exc)
         raise HTTPException(status_code=500, detail="Error al reimputar.") from exc
 
@@ -5569,6 +5588,8 @@ def _transicionar_nc_y_commit(
         raise
     except Exception as exc:
         db.rollback()
+        if es_deadlock(exc):
+            raise HTTPException(status_code=409, detail=PAGO_OCUPADO) from exc
         logger.exception("%s falló: %s", operacion, exc)
         raise HTTPException(status_code=500, detail=f"Error en transición {accion}.") from exc
 
@@ -5963,6 +5984,13 @@ def aplicar_nc_local(
     # Validaciones específicas por tipo de destino (pre-chequeos de integridad
     # de negocio que el service de imputaciones no hace por ser polimórfico).
     if body.destino_tipo == "pedido_compra":
+        try:
+            pedidos_service.take_payment_turn(db, [body.destino_id])
+        except Exception as exc:
+            db.rollback()
+            if es_deadlock(exc):
+                raise HTTPException(status_code=409, detail=PAGO_OCUPADO) from exc
+            raise
         pedido = db.get(PedidoCompra, body.destino_id)
         if pedido is None:
             raise HTTPException(
@@ -6027,6 +6055,8 @@ def aplicar_nc_local(
         raise
     except Exception as exc:  # noqa: BLE001
         db.rollback()
+        if es_deadlock(exc):
+            raise HTTPException(status_code=409, detail=PAGO_OCUPADO) from exc
         logger.exception("aplicar_nc_local falló: %s", exc)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,

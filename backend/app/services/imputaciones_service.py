@@ -32,7 +32,7 @@ from decimal import Decimal
 from typing import Final, Literal, Optional
 
 from fastapi import HTTPException, status
-from sqlalchemy import func, select
+from sqlalchemy import case, func, select
 from sqlalchemy.orm import Session
 
 from app.core.logging import get_logger
@@ -593,6 +593,17 @@ def revertir_imputaciones_de_origen(
     return reversals
 
 
+def allocated_from_payment_order(session: Session, orden_pago_id: int) -> Decimal:
+    """Lo que hoy está imputado desde la OP, en su moneda: lo desimputado no cuenta."""
+    consumido = monto_origen_efectivo()
+    total = session.execute(
+        select(func.coalesce(func.sum(case((Imputacion.es_reversal, -consumido), else_=consumido)), 0)).where(
+            Imputacion.origen_tipo == "orden_pago", Imputacion.origen_id == orden_pago_id
+        )
+    ).scalar_one()
+    return Decimal(total)
+
+
 def distribuir_fifo(
     session: Session,
     *,
@@ -607,10 +618,10 @@ def distribuir_fifo(
       - Lista las deudas pendientes ordenadas por `created_at ASC`:
           (a) Pedidos de compra en estados `aprobado` / `pagado_parcial`
               del mismo proveedor y **misma moneda que la OP**, con saldo
-              pendiente (monto - sum(imputaciones no-reversal al pedido)).
+              pendiente (lo desimputado vuelve a contar como deuda).
           (b) Facturas ERP vigentes (desde `v_facturas_compra_vigentes`)
               del mismo proveedor y misma moneda, sin imputación previa.
-      - Aplica el monto de la OP a cada deuda en orden.
+      - Aplica a cada deuda, en orden, lo que la OP todavía no tiene imputado.
       - Si sobra remanente → crea imputación `(orden_pago, saldo)` por el
         excedente.
       - Cada imputación dispara `cc_proveedor_service.aplicar_imputacion`.
@@ -618,7 +629,7 @@ def distribuir_fifo(
     Args:
         session: tx activa.
         orden_pago_id: PK de la OP a distribuir. Debe ser `modo='a_cuenta'`
-            y estar en estado `pendiente` (validación del caller).
+            y estar en estado `pendiente`.
         user_id: usuario que ejecuta la distribución.
 
     Returns:
@@ -626,6 +637,7 @@ def distribuir_fifo(
 
     Raises:
         ValueError: si `orden_pago_id` no existe.
+        HTTPException 409: si la OP no está pendiente o ya se distribuyó entera.
     """
     # Imports locales para evitar ciclos (orden_pago_service importa este módulo).
     from app.models.orden_pago import OrdenPago  # noqa: PLC0415
@@ -636,7 +648,6 @@ def distribuir_fifo(
     if op is None:
         raise ValueError(f"orden_pago_id={orden_pago_id} no existe.")
 
-    remanente = Decimal(op.monto_total)
     creadas: list[Imputacion] = []
 
     # (a) Pedidos aprobados / pagado_parcial del mismo proveedor + moneda
@@ -649,18 +660,36 @@ def distribuir_fifo(
         )
         .order_by(PedidoCompra.created_at.asc(), PedidoCompra.id.asc())
     )
-    pedidos_pendientes = list(session.execute(stmt_pedidos).scalars().all())
+    from app.services import pedidos_service  # noqa: PLC0415
+
+    en_turno = {p.id for p in session.execute(stmt_pedidos).scalars()}
+    pedidos_service.take_payment_turn(session, en_turno)
+    # Otra vez, por si alguno cambió; uno aprobado mientras esperaba no tiene el turno tomado y queda para la próxima.
+    pedidos_pendientes = [p for p in session.execute(stmt_pedidos).scalars() if p.id in en_turno]
+
+    # Después del turno de los pedidos: quien distribuya o pague esta OP a la vez espera acá, y se lee lo que dejó.
+    op = session.execute(
+        select(OrdenPago)
+        .where(OrdenPago.id == orden_pago_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    ).scalar_one()
+    if op.estado != "pendiente":
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"La orden de pago {op.numero} está en estado '{op.estado}': solo se distribuye una pendiente.",
+        )
+    remanente = Decimal(op.monto_total) - allocated_from_payment_order(session, op.id)
+    if remanente <= Decimal("0"):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"La orden de pago {op.numero} ya está distribuida. Actualizá la página.",
+        )
 
     for pedido in pedidos_pendientes:
         if remanente <= Decimal("0"):
             break
-        imputado = monto_imputado_total_al_destino(
-            session,
-            destino_tipo="pedido_compra",
-            destino_id=pedido.id,
-            moneda=op.moneda,  # type: ignore[arg-type]
-        )
-        saldo_pendiente = Decimal(pedido.monto) - imputado
+        saldo_pendiente = pedidos_service.calcular_saldo_pendiente_pedido(session, pedido.id)
         if saldo_pendiente <= Decimal("0"):
             continue
 
@@ -724,6 +753,12 @@ def distribuir_fifo(
     return creadas
 
 
+def _hold_row(session: Session, imputacion_id: int) -> None:
+    """Before asking whether it was already undone or moved: money on account has no order whose turn to wait for. After
+    the orders' turn, never before."""
+    session.execute(select(Imputacion.id).where(Imputacion.id == imputacion_id).with_for_update())
+
+
 def desimputar(
     session: Session,
     *,
@@ -768,6 +803,16 @@ def desimputar(
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=(f"No se puede desimputar un reversal (imputacion_id={imputacion_id} ya tiene es_reversal=True)."),
+        )
+    if original.destino_tipo == "pedido_compra":
+        from app.services import pedidos_service  # noqa: PLC0415
+
+        pedidos_service.take_payment_turn(session, [original.destino_id])
+    _hold_row(session, original.id)
+    if session.execute(select(Imputacion.id).where(Imputacion.reimputada_desde_id == original.id).limit(1)).first():
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Esta imputación ya se desimputó o se movió. Actualizá la página.",
         )
 
     # Un reversal devuelve el importe ORIGEN al origen y el importe DESTINO al
@@ -882,6 +927,15 @@ def reimputar(
                 f"{original.reimputada_desde_id}. D13: reimputación en cadena prohibida."
             ),
         )
+
+    from app.services import pedidos_service  # noqa: PLC0415
+
+    nuevo_pedido = nuevo_destino_id if nuevo_destino_tipo == "pedido_compra" else None
+    pedidos_service.take_payment_turn(
+        session, [original.destino_id if original.destino_tipo == "pedido_compra" else None, nuevo_pedido]
+    )
+    pedidos_service.refuse_cancelled(session, [nuevo_pedido])
+    _hold_row(session, original.id)
 
     # También: si YA existe un reversal apuntando a esta imputación, no
     # permitimos reimputar tampoco (el origen ya fue "consumido" por
@@ -1037,6 +1091,7 @@ def monto_imputado_total_al_destino(
 __all__ = [
     "COMBOS_VALIDOS_V1",
     "Moneda",
+    "allocated_from_payment_order",
     "crear_imputacion",
     "desimputar",
     "distribuir_fifo",

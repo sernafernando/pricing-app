@@ -29,10 +29,11 @@ from __future__ import annotations
 
 from datetime import date, datetime, timezone
 from decimal import Decimal
+from collections.abc import Iterable
 from typing import Any, Final, Literal, Optional
 
 from fastapi import HTTPException, status
-from sqlalchemy import select, text
+from sqlalchemy import and_, or_, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -743,6 +744,9 @@ def crear(
             },
         )
 
+    if ncs_aplicadas:  # imputan ya mismo; sin NCs, crear la OP no toca los pedidos
+        pedidos_service.take_payment_turn(session, _orders_in(items_norm, ncs_aplicadas))
+
     # Generar número correlativo
     numero, _ = numeracion_service.generar_siguiente_numero(
         session,
@@ -972,6 +976,42 @@ def _leer_items_de_op(session: Session, op_id: int) -> list[dict]:
 # ──────────────────────────────────────────────────────────────────────────
 # ejecutar_pago (COMPRAS-4.6) — LA transacción crítica
 # ──────────────────────────────────────────────────────────────────────────
+
+
+def _orders_in(items: Iterable[dict], *others: Iterable[dict]) -> set[int]:
+    """The purchase orders that a payment order's items, and its cheques or credit notes (`others`), put money on."""
+    ids = {item.get("id") for item in items if item.get("tipo") == "pedido_compra"}
+    ids |= {
+        item.get("destino_id")
+        for item in items
+        if item.get("tipo") == "dinero_a_cuenta" and (item.get("destino_tipo") or "pedido_compra") == "pedido_compra"
+    }
+    ids |= {row.get("pedido_id") for rows in others for row in rows}
+    return {int(i) for i in ids if i is not None}
+
+
+def _orders_of(session: Session, op_id: int, cheques: Iterable[dict]) -> set[int]:
+    """The purchase orders that paying this payment order touches, its reserved cheques included."""
+    from app.models.cheque import OrdenPagoCheque  # noqa: PLC0415
+
+    reserved = session.execute(select(OrdenPagoCheque.cheque_id).where(OrdenPagoCheque.orden_pago_id == op_id))
+    applied = [_resolver_aplicacion_preexistente(session, cheque_id=int(i)) or {} for i in reserved.scalars().all()]
+    return _orders_in(_leer_items_de_op(session, op_id), cheques, applied)
+
+
+def _orders_paid_by(session: Session, op_id: int) -> set[int]:
+    """The purchase orders that this payment order, or one of its cheques, already put money on."""
+    from app.models.cheque import OrdenPagoCheque  # noqa: PLC0415
+
+    cheques = select(OrdenPagoCheque.cheque_id).where(OrdenPagoCheque.orden_pago_id == op_id)
+    paid = select(Imputacion.destino_id).where(
+        Imputacion.destino_tipo == "pedido_compra",
+        or_(
+            and_(Imputacion.origen_tipo == "orden_pago", Imputacion.origen_id == op_id),
+            and_(Imputacion.origen_tipo == "cheque", Imputacion.origen_id.in_(cheques)),
+        ),
+    )
+    return {int(i) for i in session.execute(paid).scalars().all()}
 
 
 def _imputar_cheque_en_op(
@@ -1415,8 +1455,12 @@ def ejecutar_pago(
         HTTPException 400: OP en estado distinto a `pendiente`.
         HTTPException 404: OP o fuente inexistente.
         HTTPException 422: banco inactivo, sin empresa, fuente moneda mismatch sin TC, o sin fuente.
-        HTTPException 409: fuente.empresa_id != op.empresa_id (caja o banco).
+        HTTPException 409: fuente.empresa_id != op.empresa_id (caja o banco), u OP ya distribuida.
     """
+    # Paso 0: el turno de los pedidos, SIEMPRE antes que la fila de la OP (ver `take_payment_turn`).
+    pedidos_en_turno = _orders_of(session, orden_pago_id, cheques or [])
+    pedidos_service.take_payment_turn(session, pedidos_en_turno)
+
     # Paso 1: SELECT FOR UPDATE y validación de estado
     stmt = select(OrdenPago).where(OrdenPago.id == orden_pago_id).with_for_update()
     op = session.execute(stmt).scalar_one_or_none()
@@ -1430,6 +1474,24 @@ def ejecutar_pago(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"OP {op.numero} en estado '{op.estado}' — solo se pueden pagar OPs en 'pendiente'.",
         )
+
+    if imputaciones_service.allocated_from_payment_order(session, op.id) > Decimal("0"):
+        # Pagar imputa los ítems: sobre lo que repartió "Distribuir", la misma plata quedaría imputada dos veces.
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                f"La orden de pago {op.numero} ya está distribuida: pagarla imputaría la misma plata dos veces. "
+                "Cancelala, que libera lo distribuido, y cargá una nueva."
+            ),
+        )
+
+    pedidos_a_pagar = _orders_of(session, op.id, cheques or [])
+    if not pedidos_a_pagar <= pedidos_en_turno:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"La OP {op.numero} cambió mientras la pagabas. Reintentá.",
+        )
+    pedidos_service.refuse_cancelled(session, pedidos_a_pagar)
 
     # Service-level XOR guard (duplica la validación del schema para callers directos).
     if (caja_id is not None) and (banco_id is not None):
@@ -2456,7 +2518,7 @@ def editar(
 
 
 # ──────────────────────────────────────────────────────────────────────────
-# cancelar_pendiente (sub-batch 1.2) — transición terminal sin efectos
+# cancelar_pendiente (sub-batch 1.2) — transición terminal
 # ──────────────────────────────────────────────────────────────────────────
 
 
@@ -2473,16 +2535,18 @@ def cancelar_pendiente(
     Es seguro en cuanto a movimientos de fondos porque en `pendiente`:
       - NO hay `caja_movimiento` asociado.
       - NO hay `caja_documento` asociado.
-      - NO hay imputaciones físicas (los items viven solo como payload
-        en `compras_eventos.items_registrados` / `items_editados`).
-      - NO se movió la CC del proveedor.
+      - Los items viven solo como payload en
+        `compras_eventos.items_registrados` / `items_editados`.
 
-    SÍ tiene un efecto colateral sobre cheques: si la OP tiene cheques
+    Si se usó "Distribuir", SÍ hay imputaciones y movimientos en la CC del
+    proveedor: se revierten acá, en la misma transacción.
+
+    También tiene un efecto colateral sobre cheques: si la OP tiene cheques
     (propios) reservados/aplicados (ver `_liberar_cheques_de_op`), cada uno
     se LIBERA — se desvincula (orden_pago_id/proveedor_id se limpian según
     corresponda, el link OrdenPagoCheque se borra) y se registra evento
-    'liberado_de_op'. El cheque sigue siendo un instrumento válido; ningún
-    movimiento de CC se toca porque nunca existió ninguno en `pendiente`.
+    'liberado_de_op'. El cheque sigue siendo un instrumento válido y no tiene
+    movimientos de CC en `pendiente`.
 
     Args:
         session: tx activa.
@@ -2504,6 +2568,10 @@ def cancelar_pendiente(
             detail="motivo es requerido para cancelar una OP pendiente.",
         )
 
+    # El turno de los pedidos, SIEMPRE antes que la fila de la OP (ver `take_payment_turn`).
+    pedidos_en_turno = _orders_paid_by(session, op_id)
+    pedidos_service.take_payment_turn(session, pedidos_en_turno)
+
     op = session.execute(select(OrdenPago).where(OrdenPago.id == op_id).with_for_update()).scalar_one_or_none()
     if op is None:
         raise HTTPException(
@@ -2519,6 +2587,23 @@ def cancelar_pendiente(
             ),
         )
 
+    if not _orders_paid_by(session, op.id) <= pedidos_en_turno:  # se distribuyó mientras esperaba
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"La OP {op.numero} cambió mientras la cancelabas. Reintentá.",
+        )
+
+    # Lo que repartió "Distribuir" vuelve atrás con ella: `desimputar` corrige la cuenta corriente y cada pedido.
+    revertidas = imputaciones_service.revertir_imputaciones_de_origen(
+        session,
+        origen_tipo="orden_pago",
+        origen_id=op.id,
+        user_id=user_id,
+        motivo=f"cancelacion_op: {motivo.strip()}",
+    )
+    pedidos_liberados = {int(r.destino_id) for r in revertidas if r.destino_tipo == "pedido_compra"}
+    _actualizar_tc_efectivo_pedidos_afectados(session, pedidos_liberados, user_id)
+
     _liberar_cheques_de_op(session, op=op, user_id=user_id, motivo=f"Cancelación de OP {op.numero} pendiente")
 
     op.estado = "cancelado"
@@ -2529,7 +2614,11 @@ def cancelar_pendiente(
         op_id=op.id,
         tipo=EVENTO_OP_CANCELADA_PENDIENTE,
         usuario_id=user_id,
-        payload={"motivo": motivo.strip()},
+        payload={
+            "motivo": motivo.strip(),
+            "imputaciones_revertidas": [r.reimputada_desde_id for r in revertidas],
+            "pedidos_afectados": sorted(pedidos_liberados),
+        },
     )
 
     logger.info(
@@ -2940,6 +3029,10 @@ def anular(
             detail="motivo es requerido para anular una OP.",
         )
 
+    # El turno de los pedidos que pagó, antes que la fila de la OP (ver `take_payment_turn`).
+    pedidos_en_turno = _orders_paid_by(session, orden_pago_id)
+    pedidos_service.take_payment_turn(session, pedidos_en_turno)
+
     stmt = select(OrdenPago).where(OrdenPago.id == orden_pago_id).with_for_update()
     op = session.execute(stmt).scalar_one_or_none()
     if op is None:
@@ -2951,6 +3044,12 @@ def anular(
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"OP {op.numero} en estado '{op.estado}' — solo se pueden anular OPs 'pagadas'.",
+        )
+
+    if not _orders_paid_by(session, op.id) <= pedidos_en_turno:  # se pagó o se reimputó mientras esperaba
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"La OP {op.numero} cambió mientras la anulabas. Reintentá.",
         )
 
     # Bloqueo temprano: cheques ya cobrados por el banco → la OP se pagó de verdad.
@@ -3191,6 +3290,9 @@ def crear_y_pagar(
             `crear()`, `ejecutar_pago()`, o de la aplicación de NCs.
             El caller debe hacer rollback.
     """
+    # El turno de todos los pedidos de una vez, antes de numerar la OP.
+    pedidos_service.take_payment_turn(session, _orders_in(items, ncs_aplicadas or [], cheques or []))
+
     # Paso 1: crear la OP (sin NCs — se aplican después del pago).
     op = crear(
         session,
@@ -3607,6 +3709,7 @@ def aplicar_nc_desde_op(
         )
 
     # Cargar pedido destino.
+    pedidos_service.take_payment_turn(session, [target_pedido_id])
     pedido = session.get(PedidoCompra, target_pedido_id)
     if pedido is None:
         raise HTTPException(
