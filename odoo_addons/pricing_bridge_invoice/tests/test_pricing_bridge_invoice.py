@@ -228,6 +228,19 @@ class TestPricingBridgeInvoice(TestArCommon):
         self.assertEqual((self._state("ARS-1"), self._close("ARS-1")), ("emitida", "emitida"))
         self.assertEqual((move.state, request.state, len(self.issued)), ("posted", "issued", 1))
 
+    def test_a_number_another_invoice_may_have_is_not_given_away(self):
+        """The first one was not issued and was closed; the sale's second one took its number, and its answer was lost."""
+        first, request = self._lost("ARS-1")
+        request.solve("Not in ARCA", False)
+        self._close("ARS-1")
+        second, other = self._lost("ARS-2")
+        self.issued.pop()  # it is one voucher
+        with self.assertRaisesRegex(UserError, "ARS-2"):
+            request.solve("Found in ARCA", True)
+        self.assertEqual((self._state("ARS-1"), first.state, request.state), ("cerrada", "cancel", "solved"))
+        other.solve("Found in ARCA", True)
+        self.assertEqual((self._state("ARS-2"), second.state, len(self.issued)), ("emitida", "posted", 1))
+
     def test_the_word_of_a_person_is_checked_in_arca(self):
         move, request = self._lost("ARS-1", total=242.0)
         with self.assertRaisesRegex(UserError, "another voucher"):

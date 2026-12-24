@@ -195,6 +195,17 @@ def is_closed(cr: Any, clave: str) -> bool:
     return cr.fetchone() is not None
 
 
+def rival(cr: Any, move_id: int, request: dict[str, Any]) -> int | None:
+    """Another invoice that may be the owner of this request's number. A number that was free is sent again, with the
+    next invoice: if both say the same (one sale invoiced twice in a day), ARCA's voucher cannot tell whose it is."""
+    cr.execute(
+        "SELECT move_id FROM pricing_afip_request WHERE move_id <> %s AND journal_id = %s AND doc_type = %s "
+        "AND environment = %s AND number = %s AND state IN ('open', 'absent', 'issued') ORDER BY id LIMIT 1",
+        (move_id, *(request[name] for name in ("journal_id", "doc_type", "environment", "number"))),
+    )
+    return (cr.fetchone() or [None])[0]
+
+
 def refuse_closed(cr: Any, fresh: Callable[[], AbstractContextManager[Any]], clave: str) -> None:
     """Before `cr` gives `clave` to a draft, posts it or sends it. Nobody closes it from now until `cr` ends.
 

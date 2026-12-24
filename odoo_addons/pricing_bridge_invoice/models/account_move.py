@@ -408,6 +408,17 @@ class AccountMove(models.Model):
         self._pricing_check_unchanged(request)
         number = request["number"]
         with self._pricing_series():
+            with self._pricing_cursor() as cr:
+                other = arca.rival(cr, self.id, request)
+            if other:
+                name = self.browse(other).exists().pricing_clave or f"id {other}"
+                raise UserError(
+                    _(
+                        "Number %s was also sent for the invoice %s, and it is not known whose it is. Solve that one first.",
+                        number,
+                        name,
+                    )
+                )
             ws = self.company_id.get_connection("wsfe").connect()
             try:
                 voucher = arca.voucher(ws, request["doc_type"], request["pos"], number)
@@ -415,6 +426,8 @@ class AccountMove(models.Model):
                 raise UserError(_("ARCA does not say that it issued number %s: %s", number, error)) from error
             if not arca.same(request, voucher):
                 raise UserError(_("Number %s is another voucher in ARCA, not this invoice.", number))
+            if self.afip_auth_code and self.afip_auth_code != voucher["cae"]:
+                raise UserError(_("This invoice already has the CAE %s.", self.afip_auth_code))
             holder = self.search([("afip_auth_code", "=", voucher["cae"])], limit=1)
             if holder and holder != self:
                 raise UserError(_("Number %s already belongs to the invoice %s.", number, holder.display_name))

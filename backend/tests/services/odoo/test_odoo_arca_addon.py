@@ -902,6 +902,8 @@ def buscada(enviada, monkeypatch: pytest.MonkeyPatch):
     enviada.company_id.get_connection = lambda servicio: conexion
     enviada.search = lambda dominio, limit: None
     enviada.exists = lambda: enviada
+    monkeypatch.setattr(arca, "rival", lambda *a: None)
+    enviada.browse = lambda i: SimpleNamespace(exists=lambda: SimpleNamespace(pricing_clave=False))
     enviada.button_draft = lambda: enviada.hechos.append("draft")
     enviada._pricing_recover = lambda comprobante, de: enviada.hechos.append(comprobante["cae"])
 
@@ -977,6 +979,21 @@ def test_a_person_saying_it_was_issued_is_not_enough(buscada, cambio, mensaje) -
     with pytest.raises(Exception, match=mensaje):
         buscada.pedido.solve("found in ARCA", True)
     assert (buscada.factura.hechos, (buscada.pedido.state, buscada.pedido.message)) == ([], antes)
+
+
+def test_a_number_that_another_invoice_may_have_is_not_given_away(buscada, monkeypatch) -> None:
+    """Same customer, day and amounts: ARCA's voucher matches both, and only one of them was issued."""
+    monkeypatch.setattr(arca, "rival", lambda cr, move_id, request: 77 if request["number"] == 1 else None)
+    with pytest.raises(Exception, match="also sent for the invoice id 77"):
+        buscada.pedido.solve("found in ARCA", True)
+    assert (buscada.factura.hechos, buscada.pedido.state) == ([], arca.OPEN)
+
+
+def test_an_invoice_with_another_cae_keeps_it(buscada) -> None:
+    buscada.factura.afip_auth_code = "86000000000099"
+    with pytest.raises(Exception, match="already has the CAE 86000000000099"):
+        buscada.pedido.solve("found in ARCA", True)
+    assert (buscada.factura.hechos, buscada.pedido.state) == ([], arca.OPEN)
 
 
 @pytest.mark.parametrize("respuesta", [(), (None,), ("yes",)])
