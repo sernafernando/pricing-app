@@ -58,6 +58,24 @@ env.cr.commit()
 That invoice is closed for good, whatever was found: its draft is never sent nor deleted, and Pricing keeps seeing its key
 as `incierta`, with the note. If the sale turned out not to be invoiced, it is invoiced again with another key.
 
+## Customers Pricing does not invoice
+
+A contact with `pricing_block` (from `pricing_bridge_links`: its document is missing or wrong, for example) gets no new
+invoice, from Pricing or by hand, electronic or not, nor do the contacts under it. The error says why. Pricing removes
+the mark when the customer is corrected. Credit notes, and invoices ARCA already approved, go through.
+
+## Taxes: only VAT of 27, 21 and 10.5 %, for now
+
+Alone or together, and with BCentral's mark on their tax group ("Tipo de Impuestos": IVA), which Odoo's chart of accounts
+leaves empty: without it, VAT is sent as another tax ("tributo"). With any other tax in the document, nothing is sent,
+invoice or credit note.
+
+- **"No Gravado", "Exento" and 0 %:** Odoo deletes the tax entries of zero, and BCentral takes its amounts from them. A B
+  with only "Exento" would add up as "No Gravado", so ARCA would probably approve it wrong.
+- **The rest** (5 and 2.5 %, "No Corresponde", perceptions): never tried.
+
+To enable one: try it in homologation, and add its code to `arca.VAT_RATES` only if what ARCA gets is right.
+
 ## Credit notes
 
 - Always with the letter, the customer's document and VAT condition, and the number ARCA approved in the invoice. If the
@@ -97,6 +115,21 @@ Only after the owner's OK, in homologation first, with a fresh backup. Update th
 
 ## Tests
 
-Odoo `TransactionCase`, tag `/pricing_bridge_invoice`; ARCA is a stand-in. Never run them on the real database.
+Odoo `TransactionCase`, tag `/pricing_bridge_invoice`; ARCA is a stand-in. Do not run them on the real database
+(one exception, below).
 `arca.py` and the foreign currency fix also run in Pricing's own CI
 (`backend/tests/services/odoo/test_odoo_arca_addon*.py`), and the credit limit there on Postgres with two sessions.
+
+**One exception on the real database**, agreed on 23/12/2026 because this Odoo has no test copy: the runs before the
+pilot of the customers' load. All of this has to hold:
+
+- inside the installation window, with Odoo stopped, after that window's backup and after installing this version;
+- before the pilot, and before Odoo is started again;
+- only `--test-tags pricing_bridge_invoice`, without `-i` or `-u`, with `--no-http --workers=0 --stop-after-init`;
+- everything is rolled back: Odoo undoes each test and forbids saving inside one. The rows are counted before and after,
+  and if they differ the backup is restored;
+- the run says how many tests passed, and it is all of them;
+- somebody read the tests of the exact commit installed and confirmed that they call neither ARCA nor mail and use up no
+  real numbering. A change in the tests, in BCentral or in Odoo asks for reading them again.
+
+Any other time, use a throwaway database.

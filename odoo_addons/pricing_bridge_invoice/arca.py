@@ -44,6 +44,9 @@ NUMBER_TAKEN = "10016"
 # A, B, C, M and the MiPyME ones: each letter's invoice and debit note are the two codes before its credit note.
 CREDIT_NOTES = (3, 8, 13, 53, 203, 208, 213)
 
+# ARCA's codes of the VAT rates that go through: 10.5, 21 and 27 %. The rest waits for a trial in homologation.
+VAT_RATES = ("4", "5", "6")
+
 HOMOLOGATION, PRODUCTION = "homologation", "production"
 INVOICE_SERVICES = ("wsfe", "wsfex", "wsbfe", "wsmtxca")
 
@@ -113,6 +116,19 @@ def check(invoice: dict[str, Any], receiver: tuple[int, int] | None, credited: d
     linked = [(int(v["tipo"]), int(v["pto_vta"]), int(v["nro"])) for v in invoice["cbtes_asoc"]]
     if linked != [(credited["type"], credited["pos"], credited["number"])] or invoice.get("periodo_cbtes_asoc"):
         raise Mismatch("the credit note does not name its invoice")
+
+
+def tax_problem(mark: str | bool, vat_code: str | bool) -> str:
+    """Why an invoice with this tax is not sent; empty when it is. `mark` is BCentral's own `tax_type` of the tax group.
+
+    BCentral sends every group not marked `vat` as another tax ("tributo"). And it takes its amounts from the entries of
+    the taxes, which Odoo deletes when they are zero: "No Gravado", "Exento" and 0 % would go in the wrong place, or none.
+    """
+    if vat_code not in VAT_RATES:
+        return (
+            "is not enabled yet: only VAT of 27, 21 and 10.5 % goes through until the others are tried in homologation"
+        )
+    return "" if mark == "vat" else "is VAT and its tax group is not marked as VAT: it has to be corrected in Odoo"
 
 
 def take_credit(cr: Any, invoice_id: int, credit_id: int, amount: Any) -> None:

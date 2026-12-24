@@ -236,6 +236,17 @@ class TestCard:
         own_record(db, 1, CUIT_2)
         document(db, 1, cust_id=1)
 
+        # GBP's, as the condition: our record is an older copy.
+        assert refresh.card_cuit_due(db, 1, now=NOW) == CUIT
+        assert set(refresh.active_numbers(db, today=TODAY, active_days=90)) == {CUIT}
+
+    @pytest.mark.parametrize("in_gbp", [None, "", "-"])
+    def test_the_document_is_our_records_when_gbp_has_none(self, db, in_gbp) -> None:
+        switch_on(db)
+        customer(db, 1, in_gbp)
+        own_record(db, 1, CUIT_2)
+        document(db, 1, cust_id=1)
+
         assert refresh.card_cuit_due(db, 1, now=NOW) == CUIT_2
         assert set(refresh.active_numbers(db, today=TODAY, active_days=90)) == {CUIT_2}
 

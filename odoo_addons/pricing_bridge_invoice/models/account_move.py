@@ -123,6 +123,19 @@ class AccountMove(models.Model):
             move._pricing_issue()
         return result
 
+    def _post(self, soft=True):
+        # Here and not in `action_post`: Odoo's scheduled posting only comes this way. A credit note is let through, and
+        # so is an invoice ARCA already approved: what was issued must be possible to finish and to credit.
+        for move in self:
+            if move.move_type == "out_invoice" and not move.afip_auth_code:
+                why = move.partner_id._pricing_block_text() if move.partner_id else ""
+                if why:
+                    name = move.partner_id.display_name
+                    raise UserError(
+                        _("%(name)s cannot be invoiced: %(why)s. Correct it in Pricing.", name=name, why=why)
+                    )
+        return super()._post(soft=soft)
+
     def do_pyafipws_request_cae(self):
         self._pricing_refuse_elsewhere()
         # It is public in BCentral: called directly, ARCA would issue without the request being written down.
@@ -161,6 +174,7 @@ class AccountMove(models.Model):
             next_number = self._pricing_settle()
             if self.afip_auth_code:
                 return  # recovered
+            self._pricing_check_taxes()
             if not self.invoice_date:
                 self.invoice_date = self._pricing_today()
             if self.move_type == "out_refund":
@@ -175,6 +189,15 @@ class AccountMove(models.Model):
                 self.invalidate_recordset()
                 return
             self.with_context(pricing_afip_move=self.id, pricing_afip_number=next_number).action_post()
+
+    def _pricing_check_taxes(self):
+        """Those of the lines too, also inside a group of taxes: one with no rate may have no entry of its own."""
+        taxes = self.invoice_line_ids.tax_ids
+        taxes = taxes | taxes.children_tax_ids | self.line_ids.tax_line_id
+        for tax in taxes.filtered(lambda tax: tax.amount_type != "group"):
+            why = arca.tax_problem(tax.tax_group_id.tax_type, tax.tax_group_id.l10n_ar_vat_afip_code)
+            if why:
+                raise UserError(_("Nothing was sent to ARCA: the tax %s %s.", tax.name, why))
 
     @api.model
     def _pricing_today(self):

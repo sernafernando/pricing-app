@@ -131,13 +131,21 @@ class TestReview:
 
         assert review.compare(db, [CUIT], now=NOW) == 0
 
-    def test_compares_the_document_of_pricings_own_record(self, db) -> None:
+    def test_compares_the_document_gbp_has_now_not_our_older_copy(self, db) -> None:
         customer(db, 1, CUIT)
         own_record(db, 1, CUIT_2)
-        _known(db, RI, CUIT)
-        assert review.compare(db, [CUIT], now=NOW) == 0  # that CUIT is not this record's
-
         _known(db, RI, CUIT_2)
+        assert review.compare(db, [CUIT_2], now=NOW) == 0  # that CUIT is not this customer's any more
+
+        _known(db, RI, CUIT)
+        assert review.compare(db, [CUIT], now=NOW) == 1
+        assert _reviews(db)[0].cuit == CUIT
+
+    def test_compares_the_document_of_pricings_own_record_when_gbp_has_none(self, db) -> None:
+        customer(db, 1, None)
+        own_record(db, 1, CUIT_2)
+        _known(db, RI, CUIT_2)
+
         assert review.compare(db, [CUIT_2], now=NOW) == 1
         assert _reviews(db)[0].cuit == CUIT_2
 

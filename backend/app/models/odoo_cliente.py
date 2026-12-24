@@ -18,8 +18,9 @@ en odoo, tendrían que tener el mismo número igual"): GBP first (its cust_id), 
 `pendiente` and a retry creates only the Odoo partner, never a second GBP customer. `creado` always comes with its
 `odoo_partner_id` (database CHECK).
 
-The document is required (S3: "siempre con documento") and kept as digits only, on write and on search. It is NOT
-unique: GBP has customers that share a document. New customers are checked against it before they are created
+The document is required for a customer created here (S3: "siempre con documento"); one loaded from GBP may have none
+or a wrong one, which stays out of this table, with its `block_reason`. It is kept as digits only, on write and on
+search. It is NOT unique: GBP has customers that share a document. New customers are checked against it before they are created
 (the create flow, cargador-clientes PR3).
 """
 
@@ -28,6 +29,7 @@ from __future__ import annotations
 import re
 
 from sqlalchemy import (
+    Boolean,
     CheckConstraint,
     Column,
     DateTime,
@@ -151,8 +153,8 @@ class OdooCliente(Base):
     odoo_partner_id = Column(Integer, nullable=True)
 
     nombre = Column(String(500), nullable=False)
-    documento_tipo = Column(String(4), nullable=False)
-    documento = Column(String(20), nullable=False, index=True)
+    documento_tipo = Column(String(4), nullable=True)
+    documento = Column(String(20), nullable=True, index=True)
 
     # Optional (S2): the address only matters for shipping; phone and email link the customer.
     email = Column(String(255), nullable=True)
@@ -170,6 +172,16 @@ class OdooCliente(Base):
     odoo_ultimo_error = Column(String(300), nullable=True)
 
     origen = Column(String(10), nullable=False)
+    # Disabled in GBP: archived in Odoo.
+    active = Column(Boolean, nullable=False, server_default="true", default=True)
+    # Why it cannot be invoiced (`services/odoo/clientes_reglas.BLOCKS`), NULL when it can.
+    block_reason = Column(String(20), nullable=True)
+    # What Odoo last accepted (`services/odoo/clientes_carga`), and when.
+    sent_hash = Column(String(64), nullable=True)
+    synced_at = Column(DateTime(timezone=True), nullable=True)
+    # The run of the load that linked it to its Odoo contact, and whether that run created the contact.
+    load_run = Column(DateTime(timezone=True), nullable=True)
+    created_by_load = Column(Boolean, nullable=False, server_default="false", default=False)
     creado_por_usuario_id = Column(Integer, ForeignKey("usuarios.id", ondelete="SET NULL"), nullable=True)
     creado_el = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
     actualizado_el = Column(DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now())
@@ -190,12 +202,21 @@ class OdooCliente(Base):
             "documento_tipo IN (" + ", ".join(f"'{t}'" for t in TIPOS_DOCUMENTO) + ")",
             name="ck_odoo_clientes_documento_tipo",
         ),
+        CheckConstraint("(documento IS NULL) = (documento_tipo IS NULL)", name="ck_odoo_clientes_documento_completo"),
+        CheckConstraint("origen <> 'alta' OR documento IS NOT NULL", name="ck_odoo_clientes_alta_con_documento"),
+        CheckConstraint(
+            "block_reason IS NULL OR block_reason IN "
+            "('no_name', 'no_document', 'bad_document', 'no_condition', 'needs_cuit')",
+            name="ck_odoo_clientes_block_reason",
+        ),
         CheckConstraint("origen IN (" + ", ".join(f"'{o}'" for o in ORIGENES) + ")", name="ck_odoo_clientes_origen"),
         CheckConstraint(
             f"(odoo_estado = '{ODOO_PENDIENTE}' AND odoo_partner_id IS NULL) "
             f"OR (odoo_estado = '{ODOO_CREADO}' AND odoo_partner_id IS NOT NULL)",
             name="ck_odoo_clientes_odoo_estado",
         ),
+        Index("ix_odoo_clientes_block_reason", "block_reason", postgresql_where=text("block_reason IS NOT NULL")),
+        Index("ix_odoo_clientes_load_run", "load_run", postgresql_where=text("load_run IS NOT NULL")),
         Index(
             "ix_odoo_clientes_odoo_pendientes",
             "odoo_proximo_intento_el",
@@ -204,8 +225,9 @@ class OdooCliente(Base):
     )
 
     @validates("documento")
-    def _normaliza_documento(self, _key: str, valor: str | None) -> str:
-        return normalizar_documento(valor)
+    def _normaliza_documento(self, _key: str, valor: str | None) -> str | None:
+        # None: a loaded customer without a usable one. An empty text is still refused.
+        return None if valor is None else normalizar_documento(valor)
 
     @validates("gbp_cust_id", "pricing_cust_id")
     def _numero_positivo(self, key: str, valor: int | None) -> int | None:

@@ -720,6 +720,79 @@ def test_the_message_names_the_invoice_that_changed(enviada) -> None:
         enviada._pricing_check_unchanged({**ENVIADA, "number": 5})
 
 
+# (BCentral's mark on the tax group, its VAT code of ARCA, why it is refused)
+IMPUESTOS = [
+    ("vat", "4", None),  # 10.5 %
+    ("vat", "5", None),  # 21 %
+    ("vat", "6", None),  # 27 %
+    (False, "5", "not marked as VAT"),
+    ("withholdings", "4", "not marked as VAT"),
+    ("vat", "0", "not enabled yet"),  # No Corresponde
+    ("exempt", "1", "not enabled yet"),  # No Gravado
+    ("exempt", "2", "not enabled yet"),  # Exento
+    ("vat", "3", "not enabled yet"),  # 0 %
+    ("vat", "8", "not enabled yet"),  # 5 %
+    ("withholdings", False, "not enabled yet"),  # a perception
+    (False, False, "not enabled yet"),
+]
+
+
+@pytest.mark.parametrize(("marca", "iva", "motivo"), IMPUESTOS)
+@pytest.mark.parametrize("donde", ["line", "entry", "group of taxes", "with 21 %"])
+def test_a_tax_arca_would_get_wrong_stops_the_invoice(enviada, marca, iva, motivo, donde) -> None:
+    """BCentral sends every tax not marked as VAT as another tax, and Odoo keeps no entry of the ones with no amount."""
+
+    class Impuestos(set):
+        def filtered(self, condicion) -> "Impuestos":
+            return Impuestos(impuesto for impuesto in self if condicion(impuesto))
+
+        def __or__(self, otros) -> "Impuestos":
+            return Impuestos({*self, *otros})
+
+        @property
+        def children_tax_ids(self) -> "Impuestos":
+            return Impuestos(hijo for impuesto in self for hijo in impuesto.children)
+
+    class Impuesto(SimpleNamespace):
+        __hash__ = object.__hash__
+
+    class Enviada(Exception):
+        pass
+
+    def enviar() -> None:
+        raise Enviada
+
+    grupo = SimpleNamespace(tax_type=marca, l10n_ar_vat_afip_code=iva)
+    impuesto = Impuesto(name="Demo", children=(), amount_type="percent", tax_group_id=grupo)
+    varios = Impuesto(amount_type="group", tax_group_id=None, children=[impuesto] if donde == "group of taxes" else ())
+    veintiuno = Impuesto(
+        name="21",
+        children=(),
+        amount_type="percent",
+        tax_group_id=SimpleNamespace(tax_type="vat", l10n_ar_vat_afip_code="5"),
+    )
+    of_line = {"line": {impuesto}, "with 21 %": {veintiuno, impuesto}}.get(donde, set())
+    of_entry = {"entry": {impuesto}, "with 21 %": {veintiuno}}.get(donde, set())
+    enviada.invoice_line_ids = SimpleNamespace(tax_ids=Impuestos({varios, *of_line}))
+    enviada.line_ids = SimpleNamespace(tax_line_id=Impuestos(of_entry))
+    enviada.afip_auth_code, enviada.invoice_date = False, "2026-12-24"
+    pedidos = enviada.env
+
+    class Entorno:
+        flush_all = staticmethod(enviar)  # the step right before sending
+
+        def __call__(self, cr):
+            return pedidos(cr)
+
+    enviada.env = Entorno()
+    if motivo is None:
+        with pytest.raises(Enviada):
+            enviada._pricing_issue()
+    else:
+        with pytest.raises(Exception, match=f"Nothing was sent to ARCA.*Demo.*{motivo}"):
+            enviada._pricing_issue()
+
+
 @pytest.fixture()
 def en_otro_diario(enviada):
     """The same invoice in a journal that does not ask WSFE, and BCentral's own way of posting it."""

@@ -3,6 +3,7 @@
 
 from datetime import datetime, timedelta
 
+from odoo.exceptions import AccessError
 from odoo.tests import new_test_user, tagged
 from odoo.tests.common import TransactionCase
 from odoo.tools import mute_logger
@@ -229,6 +230,115 @@ class TestPartnerCustomerNumber(TransactionCase):
         self.assertTrue(field.index)
         self.assertFalse(field.copy)
         self.assertEqual(self._partner(pricing_cust_id=427003).copy().pricing_cust_id, 0)
+
+
+@tagged("post_install", "-at_install", "pricing_bridge_links")
+class TestLoadCustomers(TransactionCase):
+    """The rules one by one are in Pricing's `backend/tests/services/odoo/test_odoo_clientes_addon*.py`; here, that
+    Odoo is wired to them."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        groups = "base.group_user,base.group_partner_manager"
+        cls.loader = new_test_user(
+            cls.env, login="pbl_loader", groups=f"{groups},pricing_bridge_links.group_customer_loader"
+        )
+        cls.person = new_test_user(cls.env, login="pbl_person", groups=groups)
+        cls.manager = new_test_user(cls.env, login="pbl_manager", groups=f"{groups},base.group_system")
+        cls.partners = cls.env["res.partner"].with_user(cls.loader)
+
+    def _customer(self, number, **values):
+        return {"pricing_cust_id": number, "name": f"Demo {number}", "ref": str(number), "active": True, **values}
+
+    def _contact(self, number):
+        return self.env["res.partner"].with_context(active_test=False).search([("pricing_cust_id", "=", number)])
+
+    def test_creates_updates_and_repeats_without_changing_anything(self):
+        batch = [self._customer(900001, email="demo@example.com"), self._customer(900002, active=False)]
+        first = self.partners.pricing_load_customers(batch)
+        self.assertEqual([r["created"] for r in first], [True, True])
+        self.assertFalse(self._contact(900002).active)
+        self.assertFalse(self._contact(900001).message_ids)
+        self.assertFalse(self._contact(900001).message_follower_ids)
+        again = self.partners.pricing_load_customers(batch)
+        self.assertEqual(
+            [(r["id"], r["created"], r["changed"]) for r in again], [(r["id"], False, False) for r in first]
+        )
+        batch[1].update(active=True, pricing_block="no_document")
+        self.assertEqual([r["changed"] for r in self.partners.pricing_load_customers(batch)], [False, True])
+        self.assertTrue(self._contact(900002).active)
+        self.assertIn("no document", self._contact(900002)._pricing_block_text())
+
+    def test_a_refused_customer_does_not_stop_the_others(self):
+        batch = [self._customer(900001), self._customer(900002, name=False), self._customer(900003)]
+        with mute_logger("odoo.sql_db"):
+            results = self.partners.pricing_load_customers(batch)
+        self.assertEqual(["error" in r for r in results], [False, True, False])
+        self.assertTrue(self._contact(900003))
+
+    def test_only_the_loader_group(self):
+        for method, argument in (("pricing_load_customers", []), ("pricing_unload_customers", [])):
+            with self.assertRaises(AccessError):
+                getattr(self.env["res.partner"].with_user(self.person), method)(argument)
+
+    def test_undoing_deletes_what_nobody_used_and_archives_the_rest(self):
+        results = self.partners.pricing_load_customers([self._customer(n) for n in (900001, 900002, 900003)])
+        ids = {r["pricing_cust_id"]: r["id"] for r in results}
+        self.env["res.partner"].create({"name": "Demo child", "parent_id": ids[900002]})
+        undone = self.partners.pricing_unload_customers([*map(list, ids.items()), [900004, ids[900003]]])
+        self.assertEqual([r["result"] for r in undone], ["deleted", "archived", "deleted", "missing"])
+        self.assertFalse(self._contact(900001))
+        self.assertFalse(self._contact(900002).active)
+
+    def test_undoing_keeps_a_contact_somebody_signs_in_with(self):
+        (result,) = self.partners.pricing_load_customers([self._customer(900001)])
+        contact = self._contact(900001)
+        self.env["res.users"].create({"name": "Demo", "login": "pbl_customer", "partner_id": contact.id})
+        undone = self.partners.pricing_unload_customers([[900001, result["id"]]])
+        self.assertEqual([r["result"] for r in undone], ["kept"])
+        self.assertTrue(contact.active)
+
+    def test_only_pricing_says_who_cannot_be_invoiced(self):
+        self.partners.pricing_load_customers([self._customer(900001, pricing_block="no_document")])
+        contact = self._contact(900001).with_user(self.person)
+        contact.name = "Demo renamed"
+        with self.assertRaises(AccessError):
+            contact.pricing_block = False
+
+    def test_merging_a_duplicate_leaves_the_block_of_the_contact_that_stays(self):
+        by_hand = self.env["res.partner"].with_user(self.person).create({"name": "Demo", "pricing_load_created": True})
+        self.assertFalse(by_hand.pricing_load_created)
+        defaults = {"default_pricing_block": "no_document", "default_pricing_load_created": True}
+        by_api = self.env["res.partner"].with_user(self.person).with_context(**defaults).create({"name": "Demo"})
+        self.assertEqual((by_api.pricing_block, by_api.pricing_load_created), (False, False))
+        blocked = {"pricing_block": "no_document", "pricing_load_created": True}
+        # What each one has: the contact that stays, and its duplicate.
+        cases = (blocked, {}), ({}, blocked), ({"pricing_block": "bad_document"}, blocked)
+        for user in (self.person, self.manager):
+            for stays, goes in cases:
+                with self.subTest(user=user.login, stays=stays, goes=goes):
+                    self._check_merge(user, stays, goes)
+
+    def _check_merge(self, user, stays, goes):
+        """With the button of Odoo's own screen, which reads and writes both contacts as the person who merges."""
+        good, duplicate = self.env["res.partner"].create(
+            [{"name": "Demo", **stays}, {"name": "Demo duplicate", "function": "Demo role", **goes}]
+        )
+        wizard = self.env["base.partner.merge.automatic.wizard"].with_user(user)
+        wizard.create(
+            {"state": "selection", "partner_ids": [(6, 0, [good.id, duplicate.id])], "dst_partner_id": good.id}
+        ).action_merge()
+        self.assertFalse(duplicate.exists())
+        self.assertEqual((good.name, good.function), ("Demo", "Demo role"))  # it was merged, not only left alone
+        self.assertEqual(
+            (good.pricing_block, good.pricing_load_created),
+            (stays.get("pricing_block", False), stays.get("pricing_load_created", False)),
+        )
+
+    def test_the_contact_search_has_its_text_indexes(self):
+        self.env.cr.execute("SELECT indexname FROM pg_indexes WHERE indexname LIKE 'res_partner_pricing_%_trgm'")
+        self.assertEqual(self.env.cr.rowcount, 5)
 
 
 @tagged("post_install", "-at_install", "pricing_bridge_links")

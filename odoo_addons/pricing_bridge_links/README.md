@@ -32,6 +32,26 @@ normal, editable Odoo field. Nothing in Odoo's behaviour changes.
 
 **Upgrade:** run `-u pricing_bridge_links` before deploying the Pricing backend that creates customers.
 
+## Loading all the customers
+
+Version 18.0.1.5.0 adds, on `res.partner`:
+
+| What | Meaning |
+|---|---|
+| `pricing_load_customers(batch)` | Up to 200 customers, each a dictionary with `pricing_cust_id` and the fields to keep equal. Creates the missing contacts (archived too, with `active`), writes only what changed. Answers one line per customer: its contact's id and whether a load made it, or its error |
+| `pricing_unload_customers(pairs)` | Undo, for `[pricing_cust_id, contact id]` of contacts the load created. Deletes the ones nobody used; archives those with an invoice, a task, an event, a message, an activity, a file or anything else pointing to them. One that cannot be archived (a person signs in with it) stays as it is and is reported as `kept` |
+| `pricing_block` (Char) | Why Pricing does not invoice the customer. `pricing_bridge_invoice` refuses to post its invoices. Only the loader group changes it; merging contacts leaves the one that stays as it was |
+| `pricing_load_created` (Boolean) | A load created the contact, so undoing it may delete it |
+| Five text indexes (`pg_trgm`) | On the five columns Odoo looks in when a contact is searched. If one is missing, PostgreSQL reads the whole table |
+
+- **Safe to repeat:** the second time it changes nothing. A customer Odoo refuses does not stop the others of its batch.
+- **Quiet:** no message, follower, tracking or mail.
+- **Errors carry no customer data:** the kind of error and, when it is the database's, the rule.
+- **Who:** only the group "Pricing: load customers" (`group_customer_loader`), which starts empty.
+
+**Upgrade:** with a backup, `-u pricing_bridge_links`, then add Pricing's system user to that group. The indexes are made
+then, over the few contacts there are. If the log says that `pg_trgm` is not installed, stop: install it and upgrade again.
+
 ## Products
 
 Version 18.0.1.4.0 adds:
@@ -77,7 +97,19 @@ Install only after the owner's OK, and in homologación first.
 
 ## Tests
 
-The tests are Odoo `TransactionCase`. Run them in a throwaway database, never the real one:
+The tests are Odoo `TransactionCase`. Run them in a throwaway database, not the real one (one exception, below):
 
     odoo -c <conf> -d <throwaway_db> --addons-path=<odoo addons>,<dir with pricing_bridge_links> -i pricing_bridge_links \
       --test-tags /pricing_bridge_links --stop-after-init --http-interface=127.0.0.1 --http-port=<free port>
+
+**One exception on the real database**, agreed on 23/12/2026 because this Odoo has no test copy: the runs before the
+pilot of the customers' load. All of this has to hold:
+
+- inside the installation window, with Odoo stopped, after that window's backup and after installing this version;
+- before the pilot, and before Odoo is started again;
+- only `--test-tags pricing_bridge_links`, without `-i` or `-u`, with `--no-http --workers=0 --stop-after-init`;
+- everything is rolled back: Odoo undoes each test and forbids saving inside one. The rows are counted before and after,
+  and if they differ the backup is restored;
+- the run says how many tests passed, and it is all of them.
+
+Any other time, use a throwaway database.

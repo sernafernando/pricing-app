@@ -33,6 +33,7 @@ from app.workers.handlers.order_metrics import reconcile as _order_metrics_recon
 from app.workers.handlers.padron_arca import handler as _padron_arca
 from app.workers.handlers.producto_specs_preload import preload as _producto_specs_preload
 from app.workers.handlers.odoo_clientes import handler as _odoo_clientes
+from app.workers.handlers.odoo_clientes_carga import handler as _odoo_clientes_carga
 from app.workers.handlers.odoo_cumpleanos import odoo_cumpleanos as _odoo_cumpleanos
 from app.workers.handlers.odoo_productos import handler as _odoo_productos
 from app.workers.handlers.rrhh_horas_extras import horas_extras as _rrhh_horas_extras
@@ -148,6 +149,7 @@ REGISTRY: List[JobHandler] = [
     _tn_pedidos_gbp,
     _padron_arca,
     _odoo_productos,
+    _odoo_clientes_carga,
     _item_taxes_sync,
     _scheduled_jobs_watch,
 ]

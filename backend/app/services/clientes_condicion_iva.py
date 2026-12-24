@@ -14,7 +14,7 @@ existing row's `condicion_fiscal` sends nothing to Odoo: there is no trigger, th
 rows, and the partner values (`services/odoo/clientes.valores_partner`) do not carry the field.
 
 `condicion_iva_efectiva` is what an order flow reads: the corrected condition while the source still holds what it held
-when corrected, else the source (Pricing's record, else the mirror's fiscal class). A later change in the source, such
+when corrected, else the source (the mirror's fiscal class, else Pricing's record). A later change in the source, such
 as a Consumidor Final someone set in GBP, wins over an old correction.
 
 The rule "ARCA never overwrites a stored IVA condition" (#2793) stays where it was decided: proveedores.
@@ -154,14 +154,16 @@ class Candidato:
     documento: str
     condicion_fiscal: Optional[str]
     verificada_el: Optional[datetime]
-    # The condition the customer's own source holds (`odoo_clientes`, else the GBP mirror), before any correction.
+    # The condition the customer's source holds (the GBP mirror, else `odoo_clientes`), before any correction.
     condicion_origen: Optional[str] = None
+    # That source is GBP's mirror. When it is our record, that one may hold our own previous correction.
+    origen_es_gbp: bool = False
     # How long an ARCA answer stands (the tax registry's `ttl_days`).
     verificar_cada: timedelta = VERIFICAR_CADA
 
 
 def candidatos(db: Session, cust_ids: Iterable[int]) -> dict[int, Candidato]:
-    """The customers Pricing holds among `cust_ids` (its own record first, else the GBP mirror), in three bulk
+    """The customers Pricing holds among `cust_ids` (the GBP mirror first, else its own record), in three bulk
     reads. An id found in neither is left out."""
     ids = sorted({int(i) for i in cust_ids})
     if not ids:
@@ -185,14 +187,20 @@ def candidatos(db: Session, cust_ids: Iterable[int]) -> dict[int, Candidato]:
     for cust_id in ids:
         estado = estados.get(cust_id)
         propio = propios.get(cust_id)
-        if propio is not None:
-            tipo, documento, condicion = propio.documento_tipo, propio.documento or "", propio.condicion_fiscal
-        elif cust_id in espejo:
-            taxnumber, tnt_id, fc_desc = espejo[cust_id]
-            tipo = "DNI" if tnt_id == TIPO_DOCUMENTO_GBP["DNI"] else "CUIT"
-            documento, condicion = _digitos(taxnumber), fc_desc
-        else:
+        if propio is None and cust_id not in espejo:
             continue
+        tipo, documento, condicion = None, "", None
+        if cust_id in espejo:
+            taxnumber, tnt_id, condicion = espejo[cust_id]
+            tipo = "DNI" if tnt_id == TIPO_DOCUMENTO_GBP["DNI"] else "CUIT"
+            documento = _digitos(taxnumber)
+        origen_es_gbp = bool(condicion and condicion.strip())
+        if propio is not None:
+            # GBP rules while people still edit customers there (owner, 23/12); our record is a copy made from it, and
+            # may be older. It fills what the mirror does not have yet: a customer just created here.
+            if propio.documento and documento in ("", propio.documento):
+                tipo, documento = propio.documento_tipo, propio.documento
+            condicion = condicion if origen_es_gbp else propio.condicion_fiscal
         origen = condicion.strip() if condicion else None
         efectiva = origen
         if estado is not None and estado.condicion_fiscal and _mismo(origen, estado.condicion_origen):
@@ -206,6 +214,7 @@ def candidatos(db: Session, cust_ids: Iterable[int]) -> dict[int, Candidato]:
             condicion_fiscal=efectiva,
             verificada_el=estado.verificada_el if estado is not None else None,
             condicion_origen=origen,
+            origen_es_gbp=origen_es_gbp,
             verificar_cada=verificar_cada,
         )
     return resultado
@@ -221,7 +230,7 @@ def _mismo(a: Optional[str], b: Optional[str]) -> bool:
 
 def condicion_iva_efectiva(db: Session, cust_ids: Iterable[int]) -> dict[int, Optional[str]]:
     """The IVA condition an order flow must use for each customer: the corrector's while the source has not changed
-    since, else Pricing's record, else the GBP mirror's fiscal class."""
+    since, else the GBP mirror's fiscal class, else Pricing's record."""
     return {cust_id: c.condicion_fiscal for cust_id, c in candidatos(db, cust_ids).items()}
 
 
@@ -419,9 +428,14 @@ def aplicar(
 
     fc_id, nueva = clase
     propio = db.get(OdooCliente, cust_id)
-    if propio is None or not estado.condicion_fiscal or not _mismo(propio.condicion_fiscal, estado.condicion_fiscal):
+    if (
+        actual.origen_es_gbp
+        or propio is None
+        or not estado.condicion_fiscal
+        or not _mismo(propio.condicion_fiscal, estado.condicion_fiscal)
+    ):
         estado.condicion_origen = actual.condicion_origen
-    # else Pricing's record holds our previous correction, not the source's value: the one noted then stays.
+    # else the source is Pricing's record and it holds our previous correction: the value noted then stays.
     estado.condicion_fiscal, estado.fc_id = nueva, fc_id
     if propio is not None:
         propio.condicion_fiscal = nueva

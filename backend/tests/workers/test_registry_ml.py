@@ -42,7 +42,7 @@ from app.workers.handlers.mail_idle import idle_handler as mail_idle
 from app.workers.handlers.mail_sync import sync as mail_sync
 from app.workers.handlers.tp_cost_fill import fill as tp_cost_fill
 from app.workers.handlers.ventas_fuera_gbp_vivo import vivo as ventas_fuera_gbp_vivo
-from app.workers.handlers import odoo_clientes, odoo_productos, odoo_sync
+from app.workers.handlers import odoo_clientes, odoo_clientes_carga, odoo_productos, odoo_sync
 from app.workers.handlers.tn_vinculaciones import handler as tn_vinculaciones_handler
 from app.workers.handlers.tn_vinculaciones_push import handler as tn_vinculaciones_push_handler
 from app.workers.handlers.tn_vinculaciones_revision import handler as tn_vinculaciones_revision_handler
@@ -87,6 +87,7 @@ class TestExistingRegistryIsUntouched:
             tn_pedidos_gbp_handler,
             padron_arca_handler,
             odoo_productos.handler,
+            odoo_clientes_carga.handler,
             item_taxes_sync,
             scheduled_jobs_watch,
         ]
@@ -124,6 +125,7 @@ class TestExistingRegistryIsUntouched:
             "tienda_nube.orders_gbp",
             "padron.arca",
             "odoo.productos",
+            "odoo.clientes_carga",
             "item_taxes.sync",
             "scheduled_jobs.watch",
         ]

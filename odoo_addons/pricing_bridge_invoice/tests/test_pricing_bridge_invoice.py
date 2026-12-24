@@ -8,7 +8,7 @@ from contextlib import contextmanager
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
 
-from odoo.addons.l10n_ar.tests.common import TestAr
+from odoo.addons.l10n_ar.tests.common import TestArCommon
 from odoo.exceptions import UserError
 from odoo.tests import tagged
 
@@ -60,7 +60,7 @@ class FakeWs:
 
 
 @tagged("post_install", "post_install_l10n", "-at_install", "pricing_bridge_invoice")
-class TestPricingBridgeInvoice(TestAr):
+class TestPricingBridgeInvoice(TestArCommon):
     @classmethod
     def setUpClass(cls):
         super().setUpClass()
@@ -69,6 +69,18 @@ class TestPricingBridgeInvoice(TestAr):
             [("company_id", "=", cls.env.company.id), ("type", "=", "sale")], limit=1
         )
         cls.journal.write({"l10n_ar_afip_pos_system": "RLI_RLM", "afip_ws": "wsfe"})
+        # BCentral refuses to issue without one per document type, and only reads it. They are made by hand in Odoo.
+        types = cls.env["l10n_latam.document.type"].search(
+            [("code", "in", ["1", "2", "3", "6", "7", "8"]), ("country_id.code", "=", "AR")]
+        )
+        sequence = {"journal_id": cls.journal.id, "company_id": cls.env.company.id, "implementation": "no_gap"}
+        cls.env["ir.sequence"].create(
+            [{**sequence, "name": f"Demo {kind.code}", "l10n_latam_document_type_id": kind.id} for kind in types]
+        )
+        # BCentral's own mark, which Odoo's chart of accounts leaves empty. As in the real company.
+        for group in cls.env["account.tax.group"].search([("company_id", "=", cls.env.company.id)]):
+            code = group.l10n_ar_vat_afip_code
+            group.tax_type = "exempt" if code in ("1", "2") else "vat" if code else "withholdings"
         cls.params = cls.env["ir.config_parameter"].sudo()
         cls.params.set_param("afip.ws.env.type", "homologation")
         cls.params.search([("key", "=", "pricing_bridge_invoice.environment")]).unlink()
@@ -103,8 +115,8 @@ class TestPricingBridgeInvoice(TestAr):
             target.start()
             self.addCleanup(target.stop)
 
-    def _draft(self, key, **values):
-        tax = self.env["account.tax"].search(
+    def _line(self, tax=None):
+        tax = tax or self.env["account.tax"].search(
             [
                 ("company_id", "=", self.env.company.id),
                 ("type_tax_use", "=", "sale"),
@@ -113,13 +125,16 @@ class TestPricingBridgeInvoice(TestAr):
             limit=1,
         )
         line = {"name": "Demo", "quantity": 1, "price_unit": 100.0, "tax_ids": [(6, 0, tax.ids)]}
+        return [(0, 0, line)]
+
+    def _draft(self, key, **values):
         return self.env["account.move"].create(
             {
                 "move_type": "out_invoice",
                 "journal_id": self.journal.id,
                 "partner_id": self.res_partner_adhoc.id,
                 "pricing_clave": key,
-                "invoice_line_ids": [(0, 0, line)],
+                "invoice_line_ids": self._line(),
                 **values,
             }
         )
@@ -151,6 +166,20 @@ class TestPricingBridgeInvoice(TestAr):
         sent = self.issued[0]
         self.assertEqual((sent["moneda_ctz"], sent["imp_total"], sent["imp_iva"]), (1.0, "121.00", "21.00"))
         self.assertEqual((state["estado"], state["cae"]), ("emitida", "86000000000001"))
+
+    def test_a_blocked_customer_gets_no_invoice_and_keeps_its_credit_notes(self):
+        self._draft("ARS-1")
+        self._issue("ARS-1")
+        self.res_partner_adhoc.sudo().pricing_block = "bad_document"
+        move = self._draft("ARS-2")
+        for post in (lambda: self._issue("ARS-2"), move.action_post, move._post):
+            with self.assertRaisesRegex(UserError, "its document is wrong"):
+                post()
+        self.assertEqual((len(self.issued), move.state), (1, "draft"))
+        self.env["account.move"].pricing_acreditar("NC-1", "ARS-1", "Demo")
+        self.assertEqual(self._issue("NC-1")["estado"], "emitida")
+        self.res_partner_adhoc.sudo().pricing_block = False
+        self.assertEqual(self._issue("ARS-2")["estado"], "emitida")
 
     def test_a_repeated_call_returns_the_same_invoice(self):
         self._draft("ARS-1")
@@ -280,6 +309,30 @@ class TestPricingBridgeInvoice(TestAr):
         self.assertEqual(self.issued, [])
         self.assertEqual(self._issue("ARS-1")["ambiente"], "homologation")
 
+    def test_two_vat_rates_in_one_invoice(self):
+        self._draft("ARS-1", invoice_line_ids=[*self._line(), *self._line(self.tax_10_5)])
+        self._issue("ARS-1")
+        sent = self.issued[0]
+        self.assertEqual((sent["imp_total"], sent["imp_neto"], sent["imp_iva"]), ("231.50", "200.00", "31.50"))
+        self.assertEqual(sorted(sent["iva"]), [("4", "100.00", "10.50"), ("5", "100.00", "21.00")])
+
+    def test_a_tax_arca_would_get_wrong_stops_the_invoice(self):
+        move = self._draft("ARS-1")
+        group = move.invoice_line_ids.tax_ids.tax_group_id
+        for mark in (False, "withholdings"):
+            group.tax_type = mark
+            with self.subTest(mark=mark), self.assertRaisesRegex(UserError, "not marked as VAT"):
+                self._issue("ARS-1")
+        group.tax_type = "vat"
+        for tax in (self.tax_no_gravado, self.tax_iva_exento, self.tax_0):
+            for name, lines in (("alone", []), ("with 21 %", self._line())):
+                key = f"{tax.id}-{name}"
+                self._draft(key, invoice_line_ids=[*lines, *self._line(tax)])
+                with self.subTest(tax=tax.name, lines=name), self.assertRaisesRegex(UserError, "not enabled yet"):
+                    self._issue(key)
+        self.assertEqual(self.issued, [])
+        self.assertEqual(self._issue("ARS-1")["estado"], "emitida")
+
     def test_a_cae_is_only_asked_by_posting(self):
         with self.assertRaises(UserError):
             self._draft("ARS-1").do_pyafipws_request_cae()
@@ -322,11 +375,18 @@ class TestPricingBridgeInvoice(TestAr):
     def test_credit_notes_made_by_hand_never_add_up_to_more_than_the_invoice(self):
         invoice = self._draft("ARS-1")
         self._issue("ARS-1")
-        by_hand = invoice._reverse_moves([{"invoice_date": invoice.invoice_date}])
-        with self.assertRaises(UserError):
+        wizard = (
+            self.env["account.move.reversal"]
+            .with_context(active_model="account.move", active_ids=invoice.ids)
+            .create({"journal_id": invoice.journal_id.id, "date": invoice.invoice_date, "reason": "Demo"})
+        )
+        wizard.refund_moves()  # Odoo's own button, which gives it its document type
+        by_hand = wizard.new_move_ids
+        self.assertEqual((by_hand.l10n_latam_document_type_id.code, by_hand.reversed_entry_id), ("3", invoice))
+        with self.assertRaisesRegex(UserError, "already credited"):
             self.env["account.move"].pricing_acreditar("NC-1", "ARS-1", "Demo")
         by_hand.copy({"reversed_entry_id": invoice.id})
-        with self.assertRaises(UserError):
+        with self.assertRaisesRegex(UserError, "already credited"):
             by_hand.action_post()
         self.assertEqual(len(self.issued), 1)
 
