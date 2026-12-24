@@ -118,8 +118,12 @@ describe('Markup actual c/ SO on Auditoría de stock', () => {
     screen.getByText('· En la Banlist');
     expect(screen.queryByText('Con stock sin publicación activa')).toBeNull();
     banned.unmount();
-    renderAudit(flattenAudit([{ ...node, not_for_sale: true }], new Set(), {}));
+    const part = renderAudit(flattenAudit([{ ...node, not_for_sale: true }], new Set(), {}));
     screen.getByText('· Parte de PC');
+    expect(screen.queryByText('Con stock sin publicación activa')).toBeNull();
+    part.unmount();
+    renderAudit(flattenAudit([{ ...node, production: true }], new Set(), {}));
+    expect(screen.getByText('· Producción')).toHaveAttribute('title', expect.stringContaining('Su stock cuenta igual'));
     expect(screen.queryByText('Con stock sin publicación activa')).toBeNull();
   });
 

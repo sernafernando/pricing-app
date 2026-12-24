@@ -17,7 +17,7 @@ import { seedTiendasOficiales } from '../tiendasOficialesFixtures';
 import { BOARD_RESPONSE } from './metricasMlFixtures';
 import { withTp } from '../../components/metricasMl/tpFixtures';
 import { ADS_KPIS } from '../../components/metricasMl/adsFixtures';
-import { AUDIT_BUILT_PC, AUDIT_CARTRIDGE, AUDIT_CARTRIDGE_ITEMS, AUDIT_NOTEBOOK, AUDIT_PC_BASE, AUDIT_NOTEBOOK_ITEMS, AUDIT_PACK_ITEMS, stockAuditLevelResponse, stockAuditResponse } from './stockAuditFixtures';
+import { AUDIT_BUILT_PC, AUDIT_CARTRIDGE, AUDIT_CARTRIDGE_ITEMS, AUDIT_NOTEBOOK, AUDIT_PC_BASE, AUDIT_PRODUCTION, AUDIT_NOTEBOOK_ITEMS, AUDIT_PACK_ITEMS, stockAuditLevelResponse, stockAuditResponse } from './stockAuditFixtures';
 
 vi.mock('react-router-dom', async () => ({
   // The page keeps its filters in the URL: an in-memory query, empty at the start.
@@ -236,6 +236,33 @@ describe('Auditoría de stock, the whole page', () => {
         await userEvent.click(screen.getByRole('button', { name: 'Filas finas' }));
         await expectWhole();
         if (SHOTS_DIR) await panel.screenshot({ path: `${SHOTS_DIR}/pcs-${width}-${theme}-filas-finas.png` });
+        screen.unmount();
+      });
+    }
+
+    // owner 24/12: "sí, pero que aparezcan con algo que es de producción"
+    for (const width of [WIDTH, PHONE]) {
+      it(`${width} ${theme}: a product of Producción says it, whole, in its row`, async () => {
+        const answer = api.get.getMockImplementation();
+        const lost = { ...AUDIT_PRODUCTION, key: 'p9305', product_item_id: 9305, codigo: 'AUR-DEMO-01', descripcion: 'Auricular Demo sin publicaciones', production: false };
+        const rows = [AUDIT_NOTEBOOK, AUDIT_CARTRIDGE, AUDIT_PRODUCTION, { ...AUDIT_PRODUCTION, key: 'p9306', product_item_id: 9306, codigo: 'PROD-DEMO-02', descripcion: 'Disco Demo 512GB para armado', not_for_sale: true }, lost];
+        api.get.mockImplementation((url, config) =>
+          url === '/ml-publications/view/stock-audit' ? Promise.resolve({ data: stockAuditResponse(rows) }) : answer(url, config),
+        );
+        const screen = await mount(theme, 'auditoria', width, 1500);
+        await userEvent.click(screen.getByRole('group', { name: 'Ver por' }).getByRole('button', { name: 'Producto' }));
+        const mark = screen.getByText('· Producción', { exact: true }).first();
+        await expect.element(mark).toBeVisible();
+        const panel = page.elementLocator(mark.element().closest('[data-panel]'));
+        for (const dense of [false, true]) {
+          if (dense) await userEvent.click(screen.getByRole('button', { name: 'Filas finas' }));
+          await frame();
+          const cell = mark.element().closest('td').getBoundingClientRect();
+          const box = mark.element().getBoundingClientRect();
+          expect(box.right).toBeLessThanOrEqual(Math.min(cell.right, width));
+          expect(box.bottom).toBeLessThanOrEqual(cell.bottom);
+          if (SHOTS_DIR) await panel.screenshot({ path: `${SHOTS_DIR}/produccion-${width}-${theme}${dense ? '-filas-finas' : ''}.png` });
+        }
         screen.unmount();
       });
     }
