@@ -37,6 +37,7 @@ from app.api.deps import get_current_user, require_algun_permiso
 from app.core.database import get_db
 from app.models.usuario import Usuario
 from app.api.deps import exigir_combos_sincronizados
+from app.services.erp_stock import STOCK_SENTINEL
 from app.services.marcas_visibles import filter_visible_brands
 from app.services.combos.componentes import sql_no_es_combo
 from app.services.costo_si import lote
@@ -235,11 +236,7 @@ COMP_ID: int = 1
 # Dead stock threshold: no sale in the last N days (matches capital_muerto KPI).
 DIAS_MUERTO_UMBRAL: int = 365
 
-# ERP sentinel for "item does not control stock" (virtual/unlimited items).
-# The ERP stores 99999999 as available stock for these; it is NOT a real quantity.
-# Real stock tops out well below this (no legitimate values between max real stock
-# and the sentinel), so it is excluded from valuation to avoid inflating capital.
-STOCK_SENTINEL: int = 99999999
+# `STOCK_SENTINEL` (`app.services.erp_stock`) is excluded from valuation to avoid inflating capital.
 
 # ---------------------------------------------------------------------------
 # Stock valuation at costo SI (sell-in-costo-si T3 PR 10; owner L4.7: the average is the cost every calculation uses)

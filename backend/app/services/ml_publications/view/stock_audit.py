@@ -64,6 +64,7 @@ from sqlalchemy.orm import Session
 
 from app.models.tipo_cambio import TipoCambio
 from app.services.costo_si import lote
+from app.services.erp_stock import is_unlimited
 from app.services.ml_daily_metrics import board
 from app.services.ml_daily_metrics.groups import NO_GROUP, NO_LABELS, dimension_of
 from app.services.ml_daily_metrics.kpi_strip import round_money, round_pp
@@ -80,7 +81,9 @@ from app.services.ml_publications.view.filters import (
     erp_categories_select,
     joined,
     matching_products,
+    product_banlisted,
     product_select,
+    sin_mla_banlisted,
     publication_filter_in,
 )
 from app.services.ml_publications.view.listing import EMPTY_SUMMARY, Summary, summaries, summary_columns
@@ -524,11 +527,12 @@ class Product:
     codigo: Optional[str]
     descripcion: Optional[str]
     marca: Optional[str]
-    stock: Optional[int]
+    stock: Optional[int]  # None: the ERP does not say it, or it is not a quantity (`_erp_stock`)
     costo: Optional[float]  # the list cost (the catalog's `costo`), shown, never a valuation
     moneda: str
     costo_si: Optional[Decimal] = None  # the cost the stock is valued at (`lote.actuales`); None = unknown
     costo_si_moneda: Optional[str] = None
+    unlimited_stock: Optional[int] = None  # the number GBP has where it does not control the stock, only to be told
 
 
 @dataclass
@@ -575,6 +579,12 @@ class Row:
     summary: Summary = EMPTY_SUMMARY
     average: Optional["Average"] = None  # its ERP + Full + its variants' Full in base units (`add_rotation`)
     whole: Optional["Whole"] = None  # the whole product's rotation figures, whatever the filter (`add_rotation`)
+    # In the "Sin MLA" ban list and with no publication of its own: its stock counts, it is not to be published. Only
+    # told when no publication filter is on; a ban-listed product that is published all the same reads False.
+    not_published: bool = False
+    # In the Banlist (`producto_banlist`), told under the same two conditions: a Banlist product that is published, or
+    # any row under a publication filter, reads False.
+    banlisted: bool = False
     group: Optional["GroupKeys"] = None  # its base product's brand and category (`add_groups`)
     # False: the base product itself does not pass the filter's products (`PublicationFilter.products`), only some
     # variant does, so its own fuera sales are not the row's.
@@ -681,7 +691,25 @@ def _products(db: Session, ids: Iterable[int]) -> dict[int, Product]:
     if not ids:
         return {}
     rows = db.execute(catalog_products_select(ids)).all()
-    return {r[0]: Product(r[0], r[1], r[2], r[3], r[4], r[5], moneda_de(r[6])) for r in rows}
+    return {
+        item: Product(
+            item_id=item,
+            codigo=codigo,
+            descripcion=descripcion,
+            marca=marca,
+            stock=_erp_stock(stock),
+            costo=costo,
+            moneda=moneda_de(moneda),
+            unlimited_stock=stock if is_unlimited(stock) else None,
+        )
+        for item, codigo, descripcion, marca, stock, costo, moneda in rows
+    }
+
+
+def _erp_stock(stock: Optional[int]) -> Optional[int]:
+    """The ERP stock as the audit reads it, everywhere: GBP's "does not control stock" number is not a quantity, so it
+    is unknown ("Sin dato"), never units nor value."""
+    return None if is_unlimited(stock) else stock
 
 
 @dataclass
@@ -700,12 +728,15 @@ def build(db: Session, f: PublicationFilter, rate: Rate, *, valued: bool = True)
     passing = None if f.products is None else frozenset(f.products)
     if passing is not None:  # a publication of several products brings only the ones that pass
         pairs = [(mla, product) for mla, product in pairs if product in passing]
-    stock_only: list[int] = []
+    # product -> (in the "Sin MLA" ban list, in the Banlist): both are about selling it, not about the stock there is
+    stock_only: dict[int, tuple[bool, bool]] = {}
     if publication_filter_in(f) is None:
-        stock_only = [
-            item for (item,) in db.execute(product_select(replace(f, sin_mla=True), T.p.item_id).where(T.p.stock > 0))
-        ]
-    audit = _assemble(db, pairs, stock_only, rate, valued=valued, sin_stock=True)
+        columns = (T.p.item_id, sin_mla_banlisted(), product_banlisted())
+        query = product_select(replace(f, sin_mla=True), *columns, banlisted=True).where(T.p.stock > 0)
+        stock_only = {item: (sin_mla, banlist) for item, sin_mla, banlist in db.execute(query)}
+    audit = _assemble(db, pairs, list(stock_only), rate, valued=valued, sin_stock=True)
+    for r in audit.rows:
+        r.not_published, r.banlisted = stock_only.get(r.product.item_id, (False, False))
     if passing is not None:
         for r in audit.rows:
             r.own_sales = r.product.item_id in passing
@@ -852,7 +883,7 @@ def _row_stocks(db: Session, f: PublicationFilter) -> dict[int, tuple[str, ...]]
     not say it) and `anywhere`, when its ERP + Full under the publications `f` selects is above 0 (its variants' and
     packs' Full included, as the table's Total)."""
     pairs = _pairs(db, f)
-    stocks = {item: stock for item, stock in db.execute(select(T.p.item_id, T.p.stock))}
+    stocks = {item: _erp_stock(stock) for item, stock in db.execute(select(T.p.item_id, T.p.stock))}
     kinds = _combo_kinds(db, _bom(db))
     full_rows = {_row_product(kinds, item) for item in _full_units(db, pairs)}
 
@@ -1696,6 +1727,9 @@ def row_out(
         "full": r.full.out(),
         "total": r.total.out(),
         "erp_sin_dato": p.stock is None,
+        "unlimited_stock": p.unlimited_stock,
+        "not_published": r.not_published,
+        "banlisted": r.banlisted,
         "sin_costo": r.sin_costo,
         "publications_count": len(r.own_publications),
         "publicacion_activa": bool(r.publications & active),

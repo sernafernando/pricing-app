@@ -18,7 +18,8 @@ En el **celular**, corré la tabla de costado: la primera columna (marca, catego
   - **Tienda**, **Estado** y **Tipo** de publicación (también para excluir), como en Métricas.
   - **Promo aplicada**: con o sin una promoción iniciada en ML.
   - **Stock**: con un clic deja solo esos productos y con otro los oculta. El número de cada opción cuenta filas de la tabla.
-    - **Con stock**, **Sin stock** y **Sin dato** miran el stock del ERP, que es el del **depósito 1**. No cuentan Full.
+    - **Con stock**, **Sin stock** y **Sin dato** miran el stock del ERP, que es el del **depósito 1**. No cuentan Full. Un producto dice **Sin dato** cuando GBP no informa su stock, o cuando tiene cargado 99.999.999: así marca GBP los productos cuyo stock no controla. No es una cantidad real y no suma en ningún total.
+    - Un producto con stock que está en la lista de **Sin MLA** que no se publican tiene su fila, con la marca **No se publica**. Su stock suma. Lo mismo con los de la **Banlist** de productos, que dicen **En la Banlist**.
     - **Con stock, esté donde esté**: hay stock en el ERP (depósito 1) o en Full, contando las variantes y los packs del producto. Con uno alcanza. Reemplaza a **Ocultar sin stock**: los links viejos siguen andando.
   - **Solo con ventas en el período**, **Ageing** y **Alertas** (con el permiso de Métricas): como en Métricas, sobre las ventas del canal elegido. **Solo con ventas** viene apagado, para que se vea también el stock que no se vendió. Un producto aparece si él o una de sus variantes cumple.
   - **Empresa**, **Vendedor**, **Costo** y **Con IVA** (en **Por fuera** y **Todo**, como en Métricas): cambian las ventas de la tabla y de los indicadores. **Con IVA** es la misma elección guardada de Métricas, y el título de **Facturado** dice con cuál está.

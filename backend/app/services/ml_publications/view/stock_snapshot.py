@@ -20,10 +20,11 @@ from dataclasses import dataclass, field
 from datetime import date, timedelta
 from typing import Iterable
 
-from sqlalchemy import delete, func, insert, select
+from sqlalchemy import case, delete, func, insert, select
 from sqlalchemy.orm import Session
 
 from app.models.stock_diario import StockDiario as S
+from app.services.erp_stock import STOCK_SENTINEL
 from app.services.ml_publications.view import stock_audit
 from app.services.ml_publications.view.filters import erp_stock_per_product
 
@@ -57,15 +58,18 @@ class Averages:
 
 
 def averages(db: Session, items: Iterable[int], today: date) -> Averages:
-    """The average ERP and Full stock of `items` over the days photographed in the last `WINDOW_DAYS` days."""
+    """The average ERP and Full stock of `items` over the days photographed in the last `WINDOW_DAYS` days.
+    GBP's "does not control stock" number, which the photos keep as GBP has it (`take`), adds no units: the audit shows
+    that stock as unknown, and its average is its Full."""
     since = today - timedelta(days=WINDOW_DAYS - 1)
     window = (S.fecha >= since, S.fecha <= today)
     dias = db.execute(select(func.count(func.distinct(S.fecha))).where(*window)).scalar_one()
     ids = sorted(set(items))
     if not dias or not ids:
         return Averages(dias)
+    erp_units = case((S.stock_erp < STOCK_SENTINEL, S.stock_erp), else_=0)
     totals = db.execute(
-        select(S.item_id, func.sum(S.stock_erp), func.sum(S.stock_full))
+        select(S.item_id, func.sum(erp_units), func.sum(S.stock_full))
         .where(*window, S.item_id.in_(ids))
         .group_by(S.item_id)
     ).all()
