@@ -16,6 +16,11 @@ La tabla lista los prearmados con código, combo, estado, seriales validados/tot
 
 En el detalle podés cambiar el estado (según los estados posibles), anular (con motivo), guardar notas, editar/borrar seriales y forzar guardado si el serial no valida.
 
+## En el celular
+
+- El resumen por combo y la tabla se deslizan de costado; el código queda fijo. Tocá una fila para abrir el detalle.
+- En **Nuevo prearmado**, el número de serie va debajo de cada componente, a todo el ancho.
+
 ## Filtros y columnas
 
 Filtro por estado (Todos los estados, Pendiente, En proceso, Armado, Consumido, Anulado) y búsqueda por código.

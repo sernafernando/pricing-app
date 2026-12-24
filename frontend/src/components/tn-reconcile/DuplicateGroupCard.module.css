@@ -187,3 +187,18 @@
   margin-left: auto;
   color: var(--cf-text-tertiary);
 }
+
+@media (max-width: 768px) {
+  .header,
+  .matchRow {
+    flex-wrap: wrap;
+  }
+
+  .headerText {
+    flex-basis: calc(100% - 46px);
+  }
+
+  .headerTitle {
+    white-space: normal;
+  }
+}

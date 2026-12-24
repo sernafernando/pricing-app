@@ -57,7 +57,9 @@ export default function OdooCalendario() {
   const [params, setParams] = useSearchParams();
   const hoy = useMemo(() => hoyBA(), []);
   // On a phone it opens on the day: a week's columns do not fit. A link that names its view keeps it.
-  const porDefecto = useIsPhone() ? 'dia' : 'semana';
+  const isPhone = useIsPhone();
+  // Chosen once, on opening: turning the phone sideways must not change the view.
+  const [porDefecto] = useState(isPhone ? 'dia' : 'semana');
   const vista = VISTAS.some((v) => v.id === params.get('vista')) ? params.get('vista') : porDefecto;
   const fecha = DIA_RE.test(params.get('fecha') ?? '') ? params.get('fecha') : hoy;
 
@@ -73,6 +75,8 @@ export default function OdooCalendario() {
   const [equipo, setEquipo] = useState(() => new Set());
   const [equipoAbierto, setEquipoAbierto] = useState(false);
   const yo = useAuthStore((estado) => estado.user);
+  // On a phone, "Hoy" opens the period again, so today comes back into sight after sliding it away.
+  const [vueltasAHoy, setVueltasAHoy] = useState(0);
   const [modal, setModal] = useState(null); // { evento } | { inicial: {dia, minutos?, borrador?} }
   const [pegando, setPegando] = useState(false);
   const equipoRef = useRef(null);
@@ -194,6 +198,11 @@ export default function OdooCalendario() {
       });
   };
 
+  const irAHoy = () => {
+    ir({ fecha: hoy });
+    if (isPhone) setVueltasAHoy((n) => n + 1);
+  };
+
   const dias = diasDeVista(vista, fecha);
   const nombrados = eventos.map((ev) => conNombres(ev, personas, yo));
   const visibles = verCumples ? [...nombrados, ...cumples] : nombrados;
@@ -208,7 +217,7 @@ export default function OdooCalendario() {
     <div className={styles.pagina}>
       <div className={styles.barra}>
         <h1 className={styles.oculto}>Calendario</h1>
-        <button type="button" className="btn-tesla ghost sm" onClick={() => ir({ fecha: hoy })}>
+        <button type="button" className="btn-tesla ghost sm" onClick={irAHoy}>
           Hoy
         </button>
         <button type="button" className="btn-tesla ghost sm icon-only" aria-label="Anterior" onClick={() => ir({ fecha: paso(vista, fecha, -1) })}>
@@ -273,9 +282,9 @@ export default function OdooCalendario() {
       )}
       <DndContext sensors={sensors} onDragEnd={alSoltar}>
         {vista === 'mes' ? (
-          <VistaMes key={fecha.slice(0, 7)} dias={dias} fecha={fecha} mes={fecha.slice(0, 7)} {...comunes} onIrADia={(dia) => ir({ vista: 'dia', fecha: dia })} />
+          <VistaMes key={`${fecha.slice(0, 7)}-${vueltasAHoy}`} dias={dias} fecha={fecha} mes={fecha.slice(0, 7)} {...comunes} onIrADia={(dia) => ir({ vista: 'dia', fecha: dia })} />
         ) : (
-          <VistaTiempo key={`${vista}-${dias[0]}`} dias={dias} fecha={fecha} {...comunes} />
+          <VistaTiempo key={`${vista}-${dias[0]}-${vueltasAHoy}`} dias={dias} fecha={fecha} {...comunes} />
         )}
       </DndContext>
       {pegando && (

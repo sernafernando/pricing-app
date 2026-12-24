@@ -20,6 +20,8 @@ import api from '../services/api';
 import SearchInput from '../components/SearchInput';
 import PrearmadoForm from '../components/PrearmadoForm';
 import sharedStyles from './PedidosPreparacion.module.css';
+import PhoneTable from '../components/kit/PhoneTable';
+import phone from '../styles/phone.module.css';
 import styles from './Prearmado.module.css';
 
 const ESTADOS = ['pendiente', 'en_proceso', 'armado', 'consumido', 'anulado'];
@@ -480,7 +482,7 @@ export default function Prearmado() {
       {loading ? (
         <div className={sharedStyles.loading}>Cargando prearmados...</div>
       ) : (
-        <div className={sharedStyles.tableContainer}>
+        <PhoneTable className={sharedStyles.tableContainer} rowSheet={false}>
           <table className={sharedStyles.table}>
             <thead>
               <tr>
@@ -597,7 +599,7 @@ export default function Prearmado() {
               )}
             </tbody>
           </table>
-        </div>
+        </PhoneTable>
       )}
 
       <div className={sharedStyles.footer}>
@@ -615,8 +617,8 @@ export default function Prearmado() {
       )}
 
       {anularPrearmado && (
-        <div className={styles.modalBackdrop} onClick={cerrarAnular}>
-          <div className={styles.modal} onClick={(e) => e.stopPropagation()}>
+        <div className={`${styles.modalBackdrop} ${phone.overlay}`} onClick={cerrarAnular}>
+          <div className={`${styles.modal} ${phone.modal}`} onClick={(e) => e.stopPropagation()}>
             <div className={styles.modalHeader}>
               <h2 className={styles.modalTitle}>Anular prearmado</h2>
               <button
@@ -628,7 +630,7 @@ export default function Prearmado() {
                 <X size={18} />
               </button>
             </div>
-            <div className={styles.modalBody}>
+            <div className={`${styles.modalBody} ${phone.modalBody}`}>
               <p className={styles.confirmText}>
                 Vas a anular el prearmado <strong>{anularPrearmado.codigo}</strong> (
                 {anularPrearmado.combo_item_code}). Esta acción es terminal — no se puede revertir.
@@ -643,7 +645,7 @@ export default function Prearmado() {
                 autoFocus
               />
             </div>
-            <div className={styles.modalFooter}>
+            <div className={`${styles.modalFooter} ${phone.wrap}`}>
               <button type="button" className={styles.actionBtn} onClick={cerrarAnular}>
                 Cancelar
               </button>
@@ -660,8 +662,8 @@ export default function Prearmado() {
       )}
 
       {confirmDeleteSerial && (
-        <div className={styles.modalBackdrop} onClick={cerrarConfirmDelete}>
-          <div className={styles.modal} onClick={(e) => e.stopPropagation()}>
+        <div className={`${styles.modalBackdrop} ${phone.overlay}`} onClick={cerrarConfirmDelete}>
+          <div className={`${styles.modal} ${phone.modal}`} onClick={(e) => e.stopPropagation()}>
             <div className={styles.modalHeader}>
               <h2 className={styles.modalTitle}>Borrar serial</h2>
               <button
@@ -673,7 +675,7 @@ export default function Prearmado() {
                 <X size={18} />
               </button>
             </div>
-            <div className={styles.modalBody}>
+            <div className={`${styles.modalBody} ${phone.modalBody}`}>
               <p className={styles.confirmText}>
                 Vas a borrar el serial{' '}
                 <code className={styles.codigoCell}>
@@ -685,7 +687,7 @@ export default function Prearmado() {
                 Después podés volver a cargarlo si te equivocás.
               </p>
             </div>
-            <div className={styles.modalFooter}>
+            <div className={`${styles.modalFooter} ${phone.wrap}`}>
               <button type="button" className={styles.actionBtn} onClick={cerrarConfirmDelete}>
                 Cancelar
               </button>
@@ -702,8 +704,8 @@ export default function Prearmado() {
       )}
 
       {verPrearmado && (
-        <div className={styles.modalBackdrop} onClick={cerrarDetalle}>
-          <div className={`${styles.modal} ${styles.modalLarge}`} onClick={(e) => e.stopPropagation()}>
+        <div className={`${styles.modalBackdrop} ${phone.overlay}`} onClick={cerrarDetalle}>
+          <div className={`${styles.modal} ${styles.modalLarge} ${phone.modal}`} onClick={(e) => e.stopPropagation()}>
             <div className={styles.modalHeader}>
               <h2 className={styles.modalTitle}>
                 Prearmado <span className={styles.codigoCell}>{verPrearmado.codigo}</span>
@@ -717,7 +719,7 @@ export default function Prearmado() {
                 <X size={18} />
               </button>
             </div>
-            <div className={styles.modalBody}>
+            <div className={`${styles.modalBody} ${phone.modalBody}`}>
               {loadingDetalle || verPrearmado._loading ? (
                 <div className={sharedStyles.loading}>Cargando detalle...</div>
               ) : (
@@ -831,7 +833,7 @@ export default function Prearmado() {
                   {verPrearmado.seriales.length === 0 ? (
                     <div className={styles.muted}>No hay seriales cargados todavía.</div>
                   ) : (
-                    <div className={styles.serialesTableWrap}>
+                    <PhoneTable className={styles.serialesTableWrap}>
                       <table className={styles.serialesTable}>
                         <thead>
                           <tr>
@@ -989,12 +991,12 @@ export default function Prearmado() {
                           })}
                         </tbody>
                       </table>
-                    </div>
+                    </PhoneTable>
                   )}
                 </>
               )}
             </div>
-            <div className={styles.modalFooter}>
+            <div className={`${styles.modalFooter} ${phone.wrap}`}>
               <button type="button" className={styles.actionBtn} onClick={cerrarDetalle}>
                 Cerrar
               </button>

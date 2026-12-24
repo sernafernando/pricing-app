@@ -19,8 +19,8 @@ Muestra tu calendario de Odoo dentro de Pricing: reuniones, visitas y llamadas. 
 
 ## En el celular
 
-- El calendario abre en **Día**, con cada evento a lo ancho de la pantalla. Un enlace que ya dice la vista la respeta.
-- En **Semana** y **Mes** deslizá el dedo de costado para ver los otros días. Abre con el día elegido a la vista, y los nombres de los días quedan fijos arriba (en **Semana**, también las horas a la izquierda).
+- El calendario abre en **Día**, con cada evento a lo ancho de la pantalla. Un enlace que ya dice la vista la respeta, y girar el teléfono no la cambia.
+- En **Semana** y **Mes** deslizá el dedo de costado para ver los otros días. Abre con el día elegido a la vista, y los nombres de los días quedan fijos arriba (en **Semana**, también las horas a la izquierda). **Hoy** vuelve al día de hoy.
 - Tocá un evento para verlo completo, o el número de un día en **Mes** para ir a ese día.
 
 ## Pegar o arrastrar una invitación

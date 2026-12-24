@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Search } from 'lucide-react';
 import api from '../../services/api';
 import { useDebounce } from '../../hooks/useDebounce';
+import PhoneTable from '../kit/PhoneTable';
 import styles from '../../pages/GestionFull.module.css';
 
 function cell(value) {
@@ -238,7 +239,7 @@ export default function GestionFullDepositosTab() {
       {loading && <div className={styles.loading}>Cargando…</div>}
 
       {!loading && (
-        <div className={styles.tableWrap}>
+        <PhoneTable className={styles.tableWrap} fixed={2} hint>
           <table className={styles.table}>
             <thead>
               <tr>
@@ -291,7 +292,7 @@ export default function GestionFullDepositosTab() {
               )}
             </tbody>
           </table>
-        </div>
+        </PhoneTable>
       )}
     </div>
   );

@@ -24,6 +24,11 @@ En **Tienda Nube** se concilian los productos con Tienda Nube. Al publicar un pr
 
 En **Comparación Listas**, el botón **Sincronizar ML** lanza una sincronización completa de publicaciones (con log en pantalla).
 
+## En el celular
+
+- Las pestañas y las tablas se deslizan de costado; el nombre de la fila queda fijo. Tocá una fila para verla completa, con sus botones.
+- La búsqueda queda a la vista. Los demás filtros están en el botón **Filtros**, que dice cuántos hay puestos; **Ver items** cierra la hoja.
+
 ## Filtros y columnas
 
 Una marca sin ningún producto en stock no aparece en el filtro de marca, salvo que esté en **Admin → Marcas sin stock**. Si ya la tenías elegida, el filtro sigue funcionando y la marca se ve tildada.

@@ -226,6 +226,11 @@
   white-space: nowrap;
 }
 
+/* A space with no width: the row read whole on a phone says "Pendiente Viejo". */
+.readSpace {
+  font-size: 0;
+}
+
 .tagViejo {
   display: inline-block;
   margin-left: 6px;
@@ -902,5 +907,10 @@
 
   .paginationControls {
     justify-content: center;
+  }
+
+  /* The kit keeps these cells apart only from 1024 px up. */
+  .tableContainer :is(th, td) {
+    padding-inline: 8px;
   }
 }

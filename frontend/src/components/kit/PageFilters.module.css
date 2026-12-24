@@ -1,0 +1,7 @@
+/* One filter per line, as wide as the sheet. */
+.filters {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--spacing-md);
+}

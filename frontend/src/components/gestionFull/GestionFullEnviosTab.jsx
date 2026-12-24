@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import api from '../../services/api';
+import PhoneTable from '../kit/PhoneTable';
 import styles from '../../pages/GestionFull.module.css';
 
 function cell(value) {
@@ -124,7 +125,7 @@ export default function GestionFullEnviosTab({ puedeGestor = false }) {
       {loading && <div className={styles.loading}>Cargando envíos…</div>}
 
       {!loading && (
-        <div className={styles.tableWrap}>
+        <PhoneTable className={styles.tableWrap}>
           <table className={styles.table}>
             <thead>
               <tr>
@@ -164,12 +165,12 @@ export default function GestionFullEnviosTab({ puedeGestor = false }) {
               )}
             </tbody>
           </table>
-        </div>
+        </PhoneTable>
       )}
 
       {detail && (
-        <div className={styles.tableWrap}>
-          <h2 className={styles.subtitle}>
+        <PhoneTable className={styles.tableWrap}>
+          <h2 className={`${styles.subtitle} ${styles.detailTitle}`}>
             Detalle {detail.human_id}{' '}
             <button type="button" className={styles.clearBtn} onClick={() => setDetail(null)}>
               Cerrar
@@ -207,7 +208,7 @@ export default function GestionFullEnviosTab({ puedeGestor = false }) {
               ))}
             </tbody>
           </table>
-        </div>
+        </PhoneTable>
       )}
     </div>
   );

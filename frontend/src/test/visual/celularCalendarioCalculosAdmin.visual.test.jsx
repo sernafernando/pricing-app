@@ -135,6 +135,16 @@ describe.each([
     }
   });
 
+  it('Calendario, turning the phone sideways keeps the day', async () => {
+    const screen = await abrir(<OdooCalendario />, `/?fecha=${DIA}`);
+    const dia = screen.getByRole('button', { name: 'Día', exact: true });
+    await expect.element(dia).toHaveAttribute('aria-pressed', 'true');
+    await page.viewport(Math.max(alto, 800), ancho);
+    await expect.poll(() => window.matchMedia('(max-width: 768px)').matches).toBe(false);
+    await quieto();
+    await expect.element(dia).toHaveAttribute('aria-pressed', 'true');
+  });
+
   it('Calendario, a week slides with readable days, the hours in sight and the asked day on screen', async () => {
     const screen = await abrir(<OdooCalendario />, `/?vista=semana&fecha=${DIA}`);
     await expect.element(screen.getByRole('button', { name: 'Semana', exact: true })).toHaveAttribute('aria-pressed', 'true');
@@ -173,6 +183,19 @@ describe.each([
     const nombre = [...document.querySelectorAll(`.${calendario.cabeceraDia}`)][3];
     seToca(nombre);
     expect(Math.abs(nombre.getBoundingClientRect().left - jueves.getBoundingClientRect().left)).toBeLessThanOrEqual(1);
+  });
+
+  it('Calendario, "Hoy" brings today back after sliding the month away', async () => {
+    const screen = await abrir(<OdooCalendario />, '/?vista=mes');
+    const hoy = () => document.querySelector(`.${calendario.mes} .${calendario.esHoy}`);
+    await expect.poll(hoy).toBeTruthy();
+    await quieto();
+    const marco = () => document.querySelector(`.${calendario.deslizaDias}`);
+    const deHoy = marco().scrollLeft;
+    marco().scrollLeft = deHoy > 100 ? 0 : 9999;
+    await quieto();
+    await screen.getByRole('button', { name: 'Hoy', exact: true }).click();
+    await expect.poll(() => Math.abs(marco().scrollLeft - deHoy)).toBeLessThanOrEqual(1);
   });
 
   it('Calendario, the team list opens inside the screen', async () => {

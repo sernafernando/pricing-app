@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { X, Check, AlertTriangle } from 'lucide-react';
 import api from '../services/api';
 import SearchInput from './SearchInput';
+import phone from '../styles/phone.module.css';
 import styles from '../pages/Prearmado.module.css';
 
 const WINDOWS_LABEL = {
@@ -212,8 +213,8 @@ export default function PrearmadoForm({ onClose, onSaved }) {
   };
 
   return (
-    <div className={styles.modalBackdrop} onClick={onClose}>
-      <div className={styles.modal} onClick={(e) => e.stopPropagation()}>
+    <div className={`${styles.modalBackdrop} ${phone.overlay}`} onClick={onClose}>
+      <div className={`${styles.modal} ${phone.modal}`} onClick={(e) => e.stopPropagation()}>
         <div className={styles.modalHeader}>
           <h2 className={styles.modalTitle}>Nuevo prearmado</h2>
           <button
@@ -226,7 +227,7 @@ export default function PrearmadoForm({ onClose, onSaved }) {
           </button>
         </div>
 
-        <div className={styles.modalBody}>
+        <div className={`${styles.modalBody} ${phone.modalBody}`}>
           {!combo ? (
             <div className={styles.comboSelector}>
               <label className={styles.comboSelectorLabel}>Buscar combo</label>
@@ -388,7 +389,7 @@ export default function PrearmadoForm({ onClose, onSaved }) {
           {error && <div className={styles.errorBanner} role="alert">{error}</div>}
         </div>
 
-        <div className={styles.modalFooter}>
+        <div className={`${styles.modalFooter} ${phone.wrap}`}>
           {combo && (
             <label
               className={styles.cargaSecuencialToggle}

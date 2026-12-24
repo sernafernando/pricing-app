@@ -1,4 +1,6 @@
 import { flexRender } from '@tanstack/react-table';
+import PhoneTable from '../kit/PhoneTable';
+import useIsPhone from '../../hooks/useIsPhone';
 import styles from '../../pages/TiendaNubeReconcile.module.css';
 import RowActionsCell from './RowActionsCell';
 import Paginador from './Paginador';
@@ -36,22 +38,26 @@ export default function ReconcileTable({
   onPrevPage,
   onNextPage,
 }) {
+  // On a phone each column takes what it needs: the widths dragged on a computer do not fit there.
+  const isPhone = useIsPhone();
   return (
     <>
-      {hasCustomColumnSizing && (
+      {!isPhone && hasCustomColumnSizing && (
         <div className={styles.columnSizingBar}>
           <button type="button" className="btn-tesla ghost sm" onClick={handleResetColumnSizing}>
             Restablecer columnas
           </button>
         </div>
       )}
-      <div className="table-container-tesla">
-        <table className={`table-tesla striped ${styles.resizableTable}`} style={{ width: table.getTotalSize() }}>
-          <colgroup>
-            {table.getVisibleLeafColumns().map((col) => (
-              <col key={col.id} style={{ width: col.getSize() }} />
-            ))}
-          </colgroup>
+      <PhoneTable className="table-container-tesla" hint>
+        <table className={`table-tesla striped ${styles.resizableTable}`} style={isPhone ? undefined : { width: table.getTotalSize() }}>
+          {!isPhone && (
+            <colgroup>
+              {table.getVisibleLeafColumns().map((col) => (
+                <col key={col.id} style={{ width: col.getSize() }} />
+              ))}
+            </colgroup>
+          )}
           <thead className="table-tesla-head">
             <tr>
               {table.getFlatHeaders().map((h) => {
@@ -87,7 +93,7 @@ export default function ReconcileTable({
                   ) : (
                     flexRender(h.column.columnDef.header, h.getContext())
                   )}
-                  {h.column.getCanResize() && (
+                  {!isPhone && h.column.getCanResize() && (
                     <span
                       className={`${styles.resizeGrip} ${h.column.getIsResizing() ? styles.resizeGripActive : ''}`}
                       onMouseDown={h.getResizeHandler()}
@@ -149,7 +155,7 @@ export default function ReconcileTable({
             )}
           </tbody>
         </table>
-      </div>
+      </PhoneTable>
       {showPaginator && (
         <Paginador
           page={page}

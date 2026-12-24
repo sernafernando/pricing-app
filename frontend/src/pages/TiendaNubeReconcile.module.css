@@ -649,3 +649,30 @@ table.resizableTable {
   color: var(--cf-accent-green);
   white-space: nowrap;
 }
+
+@media (max-width: 768px) {
+  .container {
+    padding: 0;
+  }
+
+  .headerActions {
+    flex-wrap: wrap;
+  }
+
+  .searchWrap {
+    max-width: none;
+  }
+
+  .summaryStrip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  table.resizableTable {
+    table-layout: auto;
+  }
+
+  .paginatorBar {
+    flex-wrap: wrap;
+    gap: var(--spacing-sm);
+  }
+}

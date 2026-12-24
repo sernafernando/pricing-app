@@ -27,6 +27,11 @@ Lo que había quedado pendiente de antes está marcado como **viejo** y no se ve
 - Si RMA vuelve a enviar un viejo, pasa a ser actual con la fecha de ese día.
 - Para cambiarlos a mano, tildá uno o varios pendientes y tocá **Marcar como viejos** o **Sacar de viejos**. El estado no cambia, y queda en el historial del caso quién lo hizo.
 
+## En el celular
+
+- La tabla se desliza de costado y la serie queda fija. Tocá una fila para verla completa, con el botón **No baja** si tenés permiso.
+- Las pestañas de estado también se deslizan de costado.
+
 ## Filtros y columnas
 
 Filtros por estado y por rango de fechas (rápidos o personalizados), **Ver viejos** y búsqueda por texto.

@@ -10,6 +10,9 @@ import ProductFiltersPanel from '../components/shared/ProductFiltersPanel';
 import GestionFullDepositosTab from '../components/gestionFull/GestionFullDepositosTab';
 import GestionFullGestorTab from '../components/gestionFull/GestionFullGestorTab';
 import GestionFullEnviosTab from '../components/gestionFull/GestionFullEnviosTab';
+import PageFilters from '../components/kit/PageFilters';
+import PhoneTable from '../components/kit/PhoneTable';
+import phone from '../styles/phone.module.css';
 import styles from './GestionFull.module.css';
 
 const GROUP_TONES = ['toneA', 'toneB', 'toneC'];
@@ -312,14 +315,19 @@ export default function GestionFull() {
     }
   };
 
+  // What the phone's "Filtros" button counts: "En Full" is the page's default, and the search stays in sight.
+  const filtrosPuestos =
+    Object.values(productFilters).filter((lista) => lista.length > 0).length +
+    [fullMode !== 'en', includeZeroStock, soloListo, tiendaCsv, topBy].filter(Boolean).length;
+
   return (
-    <div className={styles.page}>
+    <div className={`${styles.page} ${phone.screen}`}>
       <header className={styles.header}>
         <h1 className={styles.title}>Gestión Full</h1>
         <p className={styles.subtitle}>Reposición Full por producto</p>
       </header>
 
-      <div className={styles.tabs} role="tablist" aria-label="Gestión Full">
+      <div className={`${styles.tabs} ${phone.slide}`} role="tablist" aria-label="Gestión Full">
         <button
           type="button"
           role="tab"
@@ -380,77 +388,79 @@ export default function GestionFull() {
             aria-label="Buscar"
           />
         </label>
-        <ProductFiltersPanel
-          value={productFilters}
-          onChange={setProductFilters}
-          options={productOptions}
-          hideSubcategorias
-        />
-        <label className={styles.filterField}>
-          <span className={styles.filterLabel}>Presencia Full</span>
-          <select
-            className={styles.select}
-            value={fullMode}
-            onChange={(e) => setFullMode(e.target.value)}
-            aria-label="Presencia Full"
-          >
-            <option value="en">En Full</option>
-            <option value="fuera">Fuera de Full</option>
-            <option value="todos">Todos</option>
-          </select>
-        </label>
-        <label className={styles.check}>
-          <input
-            type="checkbox"
-            checked={includeZeroStock}
-            onChange={(e) => setIncludeZeroStock(e.target.checked)}
+        <PageFilters count={filtrosPuestos} done={loading ? 'Ver filas' : `Ver ${total} ${total === 1 ? 'fila' : 'filas'}`}>
+          <ProductFiltersPanel
+            value={productFilters}
+            onChange={setProductFilters}
+            options={productOptions}
+            hideSubcategorias
           />
-          Mostrar sin stock ERP
-        </label>
-        <label className={styles.check}>
-          <input
-            type="checkbox"
-            checked={soloListo}
-            onChange={(e) => setSoloListo(e.target.checked)}
-            aria-label="Solo Listo"
-          />
-          Solo Listo
-        </label>
-        <label className={styles.filterField}>
-          <span className={styles.filterLabel}>Tienda</span>
-          <select
-            className={styles.select}
-            value={tiendaCsv}
-            onChange={(e) => setTiendaCsv(e.target.value)}
-            aria-label="Tienda"
-          >
-            <option value="">Todas</option>
-            {tiendaGrupos.map((g) => (
-              <option key={g.value} value={g.value}>
-                {g.label}
-              </option>
-            ))}
-            <option value={STORE_NONE}>Sin tienda</option>
-          </select>
-        </label>
-        <label className={styles.filterField}>
-          <span className={styles.filterLabel}>Top ventas</span>
-          <select
-            className={styles.select}
-            value={topBy}
-            onChange={(e) => setTopBy(e.target.value)}
-            aria-label="Top ventas"
-          >
-            {TOP_BY_OPTIONS.map((opt) => (
-              <option key={opt.value || 'none'} value={opt.value}>
-                {opt.label}
-              </option>
-            ))}
-          </select>
-        </label>
-        <button type="button" className={styles.clearBtn} onClick={clearFilters}>
-          Limpiar
-        </button>
+          <label className={styles.filterField}>
+            <span className={styles.filterLabel}>Presencia Full</span>
+            <select
+              className={styles.select}
+              value={fullMode}
+              onChange={(e) => setFullMode(e.target.value)}
+              aria-label="Presencia Full"
+            >
+              <option value="en">En Full</option>
+              <option value="fuera">Fuera de Full</option>
+              <option value="todos">Todos</option>
+            </select>
+          </label>
+          <label className={styles.check}>
+            <input
+              type="checkbox"
+              checked={includeZeroStock}
+              onChange={(e) => setIncludeZeroStock(e.target.checked)}
+            />
+            Mostrar sin stock ERP
+          </label>
+          <label className={styles.check}>
+            <input
+              type="checkbox"
+              checked={soloListo}
+              onChange={(e) => setSoloListo(e.target.checked)}
+              aria-label="Solo Listo"
+            />
+            Solo Listo
+          </label>
+          <label className={styles.filterField}>
+            <span className={styles.filterLabel}>Tienda</span>
+            <select
+              className={styles.select}
+              value={tiendaCsv}
+              onChange={(e) => setTiendaCsv(e.target.value)}
+              aria-label="Tienda"
+            >
+              <option value="">Todas</option>
+              {tiendaGrupos.map((g) => (
+                <option key={g.value} value={g.value}>
+                  {g.label}
+                </option>
+              ))}
+              <option value={STORE_NONE}>Sin tienda</option>
+            </select>
+          </label>
+          <label className={styles.filterField}>
+            <span className={styles.filterLabel}>Top ventas</span>
+            <select
+              className={styles.select}
+              value={topBy}
+              onChange={(e) => setTopBy(e.target.value)}
+              aria-label="Top ventas"
+            >
+              {TOP_BY_OPTIONS.map((opt) => (
+                <option key={opt.value || 'none'} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <button type="button" className={styles.clearBtn} onClick={clearFilters}>
+            Limpiar
+          </button>
+        </PageFilters>
         {puedeGestorPerm && (
           <button
             type="button"
@@ -470,7 +480,7 @@ export default function GestionFull() {
       {loading && <div className={styles.loading}>Cargando…</div>}
 
       {!loading && !loadError && (
-        <div className={styles.tableWrap}>
+        <PhoneTable className={styles.tableWrap} fixed={2} hint>
           <table className={styles.table}>
             <thead>
               <tr>
@@ -586,7 +596,7 @@ export default function GestionFull() {
               )}
             </tbody>
           </table>
-        </div>
+        </PhoneTable>
       )}
       </div>
       )}

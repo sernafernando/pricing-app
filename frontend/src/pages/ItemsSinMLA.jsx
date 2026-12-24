@@ -6,6 +6,9 @@ import { useToast } from '../hooks/useToast';
 import ModalInfoProducto from '../components/ModalInfoProducto';
 import Toast from '../components/Toast';
 import TiendaNubeReconcile from './TiendaNubeReconcile';
+import PageFilters from '../components/kit/PageFilters';
+import PhoneTable from '../components/kit/PhoneTable';
+import phone from '../styles/phone.module.css';
 import { visibleBrands } from '../utils/brandOptions';
 import './ItemsSinMLA.css';
 
@@ -1174,8 +1177,21 @@ const ItemsSinMLA = () => {
     );
   };
 
+  // What the phone's "Filtros" button counts: the search stays in sight and is not one of them.
+  const porAsignado = filtroEstadoAsignacion === 'asignado' ? [filtroAsignadoA, filtroAsignadoPor] : [];
+  const filtrosPuestos = [
+    marcasSeleccionadas.length,
+    listaPrecioFiltro,
+    conStock !== null,
+    tiendasSeleccionadas.length,
+    soloNuevos,
+    sinPublicaciones,
+    filtroEstadoAsignacion,
+    ...porAsignado,
+  ].filter(Boolean).length;
+
   return (
-    <div className="items-sin-mla-container">
+    <div className={`items-sin-mla-container ${phone.screen}`}>
       <div className="page-header">
         <h1>{Icon.clipboard(22)} Items sin MLA</h1>
         <p className="page-description">
@@ -1184,7 +1200,7 @@ const ItemsSinMLA = () => {
       </div>
 
       {/* Tabs */}
-      <div className="tabs-container">
+      <div className={`tabs-container ${phone.slide}`}>
         {tienePermiso('admin.ver_items_sin_mla') && (
           <button
             className={`tab-button ${activeTab === 'sin-mla' ? 'active' : ''}`}
@@ -1243,6 +1259,7 @@ const ItemsSinMLA = () => {
               />
             </div>
 
+            <PageFilters count={filtrosPuestos} done="Ver items">
             <div className="filter-group marcas-filter-container" style={{position: 'relative'}}>
               <label>{Icon.tag(13)} Marca:</label>
               <button
@@ -1455,13 +1472,14 @@ const ItemsSinMLA = () => {
             <button onClick={limpiarFiltros} className="btn-tesla outline-subtle-danger sm" title="Limpiar todos los filtros">
               {Icon.trash(13)} Limpiar
             </button>
+            </PageFilters>
           </div>
 
           {/* Barra de acciones para multi-selección */}
           {itemsSeleccionados.size > 0 && (
-            <div className="seleccion-bar">
+            <div className={`seleccion-bar ${phone.wrap}`}>
               <span>{itemsSeleccionados.size} item(s) seleccionado(s)</span>
-              <div className="seleccion-bar-actions">
+              <div className={`seleccion-bar-actions ${phone.wrap}`}>
                 {(tienePermiso('admin.asignar_items_sin_mla') || tienePermiso('admin.gestionar_asignaciones')) && (
                   <button onClick={handleAsignarMasivo} className="btn-tesla outline-subtle-purple sm">
                     {Icon.pin(14)} Asignar seleccionados
@@ -1478,7 +1496,7 @@ const ItemsSinMLA = () => {
           {loadingItems ? (
             <div className="loading">Cargando items sin MLA...</div>
           ) : (
-            <div className="table-container">
+            <PhoneTable className="table-container" fixed={4} hint>
               <table className="items-table">
                 <thead>
                   <tr>
@@ -1560,7 +1578,7 @@ const ItemsSinMLA = () => {
                           <td>{item.item_id}</td>
                           <td>{item.codigo}</td>
                           <td className="descripcion-cell">
-                            {esItemNuevo(item.item_id) && <span className="badge-nuevo">NUEVO</span>}
+                            {esItemNuevo(item.item_id) && <><span className="badge-nuevo">NUEVO</span><span className="espacio-leido"> </span></>}
                             {item.descripcion}
                           </td>
                           <td>{item.marca}</td>
@@ -1643,7 +1661,7 @@ const ItemsSinMLA = () => {
                   })()}
                 </tbody>
               </table>
-            </div>
+            </PhoneTable>
           )}
         </div>
       )}
@@ -1691,6 +1709,7 @@ const ItemsSinMLA = () => {
                   />
                 </div>
 
+                <PageFilters count={[marcasSeleccionadasBanlist.length, soloNuevosBanlist].filter(Boolean).length} done="Ver items">
                 <div className="filter-group marcas-filter-container" style={{position: 'relative'}}>
                   <label>{Icon.tag(13)} Marca:</label>
                   <button
@@ -1761,11 +1780,12 @@ const ItemsSinMLA = () => {
                 <button onClick={limpiarFiltrosBanlist} className="btn-tesla outline-subtle-danger sm" title="Limpiar todos los filtros">
                   {Icon.trash(13)} Limpiar
                 </button>
+                </PageFilters>
               </div>
 
               {/* Barra de acciones para multi-selección */}
               {baneadosSeleccionados.size > 0 && (
-                <div className="seleccion-bar">
+                <div className={`seleccion-bar ${phone.wrap}`}>
                   <span>{baneadosSeleccionados.size} item(s) seleccionado(s)</span>
                   <button onClick={desbanearSeleccionados} className="btn-tesla outline-subtle-success sm">
                     {Icon.checkCircle(14)} Desbanear seleccionados
@@ -1776,7 +1796,7 @@ const ItemsSinMLA = () => {
               {loadingBaneados ? (
                 <div className="loading">Cargando banlist...</div>
               ) : (
-                <div className="table-container">
+                <PhoneTable className="table-container" fixed={4} hint>
                   <table className="items-table">
                     <thead>
                       <tr>
@@ -1834,7 +1854,7 @@ const ItemsSinMLA = () => {
                             <td>{item.item_id}</td>
                             <td>{item.codigo}</td>
                             <td className="descripcion-cell">
-                              {esItemNuevo(item.item_id) && <span className="badge-nuevo">NUEVO</span>}
+                              {esItemNuevo(item.item_id) && <><span className="badge-nuevo">NUEVO</span><span className="espacio-leido"> </span></>}
                               {item.descripcion}
                             </td>
                             <td>{item.marca}</td>
@@ -1855,7 +1875,7 @@ const ItemsSinMLA = () => {
                       )}
                     </tbody>
                   </table>
-                </div>
+                </PhoneTable>
               )}
             </>
           )}
@@ -1883,7 +1903,7 @@ const ItemsSinMLA = () => {
 
               {/* Barra de acciones para multi-selección */}
               {comparacionBaneadosSeleccionados.size > 0 && (
-                <div className="seleccion-bar">
+                <div className={`seleccion-bar ${phone.wrap}`}>
                   <span>{comparacionBaneadosSeleccionados.size} publicación(es) seleccionada(s)</span>
                   <button onClick={desbanearComparacionSeleccionados} className="btn-tesla outline-subtle-success sm">
                     {Icon.checkCircle(14)} Desbanear seleccionados
@@ -1894,7 +1914,7 @@ const ItemsSinMLA = () => {
               {loadingComparacionBaneados ? (
                 <div className="loading">Cargando banlist de comparación...</div>
               ) : (
-                <div className="table-container">
+                <PhoneTable className="table-container" fixed={2} hint>
                   <table className="items-table">
                     <thead>
                       <tr>
@@ -1976,7 +1996,7 @@ const ItemsSinMLA = () => {
                       )}
                     </tbody>
                   </table>
-                </div>
+                </PhoneTable>
               )}
             </>
           )}
@@ -2017,7 +2037,7 @@ const ItemsSinMLA = () => {
 
           {/* Barra de acciones para multi-selección */}
           {comparacionSeleccionados.size > 0 && tienePermiso('admin.gestionar_comparacion_banlist') && (
-            <div className="seleccion-bar">
+            <div className={`seleccion-bar ${phone.wrap}`}>
               <span>{comparacionSeleccionados.size} publicación(es) seleccionada(s)</span>
               <button onClick={banearComparacionSeleccionados} className="btn-tesla outline-subtle-danger sm">
                 {Icon.ban(14)} Banear seleccionados
@@ -2029,7 +2049,7 @@ const ItemsSinMLA = () => {
           {loadingComparacion ? (
             <div className="loading">Cargando comparación...</div>
           ) : (
-            <div className="table-container">
+            <PhoneTable className="table-container" fixed={tienePermiso('admin.gestionar_comparacion_banlist') ? 4 : 3} hint>
               <table className="items-table">
                 <thead>
                   <tr>
@@ -2134,7 +2154,7 @@ const ItemsSinMLA = () => {
                   )}
                 </tbody>
               </table>
-            </div>
+            </PhoneTable>
           )}
         </div>
       )}
@@ -2151,7 +2171,7 @@ const ItemsSinMLA = () => {
           {loadingAnomalias ? (
             <div className="loading">Cargando anomalías...</div>
           ) : (
-            <div className="table-container">
+            <PhoneTable className="table-container" fixed={3} hint>
               <table className="items-table">
                 <thead>
                   <tr>
@@ -2216,7 +2236,7 @@ const ItemsSinMLA = () => {
                   )}
                 </tbody>
               </table>
-            </div>
+            </PhoneTable>
           )}
         </div>
       )}
@@ -2226,8 +2246,8 @@ const ItemsSinMLA = () => {
 
       {/* Modal para agregar motivo al banear (items sin MLA) */}
       {showMotivoModal && (
-        <div className="modal-overlay" onClick={() => setShowMotivoModal(false)}>
-          <div className="modal-content" onClick={(e) => e.stopPropagation()}>
+        <div className={`modal-overlay ${phone.overlay}`} onClick={() => setShowMotivoModal(false)}>
+          <div className={`modal-content ${phone.fields}`} onClick={(e) => e.stopPropagation()}>
             <h3>{Icon.ban(18)} Agregar a Banlist</h3>
             <p>
               <strong>Item:</strong> {itemSeleccionado?.item_id} - {itemSeleccionado?.descripcion}
@@ -2256,8 +2276,8 @@ const ItemsSinMLA = () => {
 
       {/* Modal de asignación individual */}
       {showAsignarModal && itemParaAsignar && (
-        <div className="modal-overlay" onClick={() => setShowAsignarModal(false)}>
-          <div className="modal-content modal-asignacion" onClick={(e) => e.stopPropagation()}>
+        <div className={`modal-overlay ${phone.overlay}`} onClick={() => setShowAsignarModal(false)}>
+          <div className={`modal-content modal-asignacion ${phone.fields}`} onClick={(e) => e.stopPropagation()}>
             <h3>{Icon.pin(18)} Asignar Item</h3>
             <p>
               <strong>Item:</strong> {itemParaAsignar.item_id} - {itemParaAsignar.descripcion}
@@ -2402,8 +2422,8 @@ const ItemsSinMLA = () => {
 
       {/* Modal de asignación masiva */}
       {showAsignarMasivoModal && (
-        <div className="modal-overlay" onClick={() => setShowAsignarMasivoModal(false)}>
-          <div className="modal-content modal-asignacion" onClick={(e) => e.stopPropagation()}>
+        <div className={`modal-overlay ${phone.overlay}`} onClick={() => setShowAsignarMasivoModal(false)}>
+          <div className={`modal-content modal-asignacion ${phone.fields}`} onClick={(e) => e.stopPropagation()}>
             <h3>{Icon.pin(18)} Asignar {itemsSeleccionados.size} Items</h3>
             <p className="tab-description">
               Se asignarán TODAS las listas faltantes de cada item seleccionado.
@@ -2454,8 +2474,8 @@ const ItemsSinMLA = () => {
 
       {/* Modal para agregar motivo al banear (comparación) */}
       {showComparacionMotivoModal && (
-        <div className="modal-overlay" onClick={() => setShowComparacionMotivoModal(false)}>
-          <div className="modal-content" onClick={(e) => e.stopPropagation()}>
+        <div className={`modal-overlay ${phone.overlay}`} onClick={() => setShowComparacionMotivoModal(false)}>
+          <div className={`modal-content ${phone.fields}`} onClick={(e) => e.stopPropagation()}>
             <h3>{Icon.ban(18)} Banear de Comparación</h3>
             <p>
               <strong>MLA:</strong> {comparacionItemSeleccionado?.mla_id}
@@ -2497,7 +2517,7 @@ const ItemsSinMLA = () => {
 
       {/* Confirmation modal (replaces window.confirm) */}
       {confirmModal && (
-        <div className="modal-overlay" onClick={() => setConfirmModal(null)}>
+        <div className={`modal-overlay ${phone.overlay}`} onClick={() => setConfirmModal(null)}>
           <div className="modal-content modal-confirm" onClick={(e) => e.stopPropagation()}>
             <h3>{Icon.alertCircle(18)} Confirmar acción</h3>
             <p>{confirmModal.message}</p>

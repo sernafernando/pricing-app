@@ -526,6 +526,11 @@
   border-color: rgba(245, 158, 11, 0.35);
 }
 
+/* A space with no width: the row read whole on a phone says "NUEVO Router", not "NUEVORouter". */
+.items-sin-mla-container .espacio-leido {
+  font-size: 0;
+}
+
 .badge-lista {
   display: inline-block;
   background: #e3f2fd;
@@ -1123,4 +1128,65 @@
   display: flex;
   align-items: center;
   gap: 8px;
+}
+
+/* Phone. Under the page's own container: these class names are global, and another page may use them too. */
+@media (max-width: 768px) {
+  .items-sin-mla-container {
+    padding: 12px;
+  }
+
+  .items-sin-mla-container .tab-content,
+  .items-sin-mla-container .filters-section {
+    padding: 12px;
+  }
+
+  /* Its own layer would keep the filters' sheet under the top bar. */
+  .items-sin-mla-container .filters-section {
+    z-index: auto;
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .items-sin-mla-container .filter-group {
+    min-width: 0;
+  }
+
+  .items-sin-mla-container .tab-content .page-description {
+    margin-bottom: 12px;
+  }
+
+  .items-sin-mla-container .items-table :is(th, td) {
+    padding-inline: 6px;
+  }
+
+  .items-sin-mla-container .filter-group-toggles {
+    align-self: stretch;
+  }
+
+  /* In the sheet the options push what is below instead of covering it. */
+  .items-sin-mla-container .dropdown-panel {
+    position: static;
+  }
+
+  .items-sin-mla-container .dropdown-search {
+    min-width: 0;
+  }
+
+  .items-sin-mla-container .btn-clear-dropdown {
+    flex-shrink: 0;
+    white-space: nowrap;
+  }
+
+  .items-sin-mla-container .modal-content {
+    box-sizing: border-box;
+    width: 100%;
+    max-height: calc(100dvh - 16px);
+    padding: 16px;
+    overflow-y: auto;
+  }
+
+  .items-sin-mla-container .modal-actions {
+    flex-wrap: wrap;
+  }
 }
