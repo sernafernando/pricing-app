@@ -430,10 +430,10 @@ def test_the_chat_tells_each_document_and_each_failure_once(db) -> None:
     assert {(m.document_kind, m.document_id, m.kind) for m in historial} == {("sales_order", pedido.id, "event")}
     assert [(m.body, m.author_user_id) for m in historial] == [
         ("Confirmó la venta", None),
-        ("La factura se envió y todavía no hay respuesta", None),
-        ("No se pudo emitir la factura: CUIT inválido", None),
+        ("La factura de prueba se envió y todavía no hay respuesta", None),
+        ("No se pudo emitir la factura de prueba: CUIT inválido", None),
         ("Se emitió la factura A 00001-00000001", None),
-        ("La nota de crédito se envió y todavía no hay respuesta", None),
+        ("La nota de crédito de prueba se envió y todavía no hay respuesta", None),
         ("Cerró la nota de crédito que no tuvo respuesta. ARCA no la tiene", 1),
     ]
 
@@ -759,3 +759,12 @@ def test_a_price_without_vat_keeps_ten_decimals(db) -> None:
     db.commit()
     db.expire_all()
     assert pedido.lineas[0].precio_neto == Decimal("82.6446280992")
+
+
+def test_a_real_document_is_never_called_a_test(db, monkeypatch) -> None:
+    monkeypatch.setattr(servicio.settings, "ODOO_ARCA_AMBIENTE", "production")
+    pedido = _pedido(db, canal="tn", canal_pedido="T1")
+    factura = servicio.nueva_factura(db, pedido.id, RECEPTOR)
+    assert servicio.nombre(factura) == "factura"
+    factura.ambiente = "homologation"  # what it was issued in rules over what is set now
+    assert servicio.nombre(factura) == "factura de prueba"

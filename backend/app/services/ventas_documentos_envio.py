@@ -63,7 +63,6 @@ TIPO_AVISO = "odoo.factura_sin_respuesta"
 TOPE = timedelta(hours=1)
 _SIN_REINTENTO = (AmbienteInesperado, ClaveReutilizada)
 _DEL_USUARIO_DE_ODOO = (OdooCredencialesInvalidas, OdooPermiso)
-_NOMBRES = {FACTURA: "factura"}
 
 
 @dataclass(frozen=True)
@@ -244,7 +243,7 @@ def _sin_respuesta(sesion: Sesion, documento_id: int, error: Exception) -> str:
 def _avisar(db: Session, documento: VentaDocumento, con_reintento: bool) -> None:
     """To the administrators of Odoo and to who asked for it."""
     mensaje = (
-        f"No sabemos si se emitió la {_NOMBRES.get(documento.clase, 'nota de crédito')} de la venta por fuera "
+        f"No sabemos si se emitió la {ventas_pedidos.nombre(documento)} de la venta por fuera "
         f"N° {documento.pedido_id}: {documento.ultimo_error}. "
         + ("Se sigue preguntando sola" if con_reintento else "No se reintenta sola: hay que revisarla en Odoo")
         + ". No la factures en otro lado."

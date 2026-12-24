@@ -20,6 +20,7 @@ from typing import Any, Mapping, Optional
 from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session, selectinload
 
+from app.core.config import settings
 from app.models.odoo_cliente import OdooCliente
 from app.models.venta_pedido import (
     ANULADO,
@@ -319,7 +320,7 @@ def registrar_rechazo(db: Session, documento_id: int, error: str) -> VentaDocume
     _, documento = _tomar_documento(db, documento_id)
     _mover_documento(documento, RECHAZADO)
     documento.ultimo_error = error[:_LARGO_ERROR]
-    _anotar(db, documento.pedido_id, f"No se pudo emitir la {_CLASES[documento.clase]}: {documento.ultimo_error}")
+    _anotar(db, documento.pedido_id, f"No se pudo emitir la {nombre(documento)}: {documento.ultimo_error}")
     db.flush()
     return documento
 
@@ -356,6 +357,12 @@ def espera_respuesta(estado: str, intentos: int, proximo_intento_el: Optional[da
     """Of a document being sent: whether an attempt was left without an answer, and whether a person has to look."""
     enviando = estado == ENVIANDO
     return enviando and intentos > 0, enviando and (intentos >= INTENTOS_AVISO or proximo_intento_el is None)
+
+
+def nombre(documento: VentaDocumento) -> str:
+    """What it is, for a person to read: a test always says so, also before ARCA answers."""
+    prueba = "" if (documento.ambiente or settings.ODOO_ARCA_AMBIENTE) == PRODUCCION else " de prueba"
+    return f"{_CLASES[documento.clase]}{prueba}"
 
 
 def nombre_impreso(documento: VentaDocumento) -> str:
@@ -415,7 +422,7 @@ def reintentar_documento(db: Session, documento_id: int, error: str, cuando: Opt
     _, documento = _tomar_documento(db, documento_id)
     _exigir(documento.estado == ENVIANDO, f"document {documento_id} is {documento.estado}, not {ENVIANDO}")
     if documento.intentos == 0:  # told once, not at every attempt
-        _anotar(db, documento.pedido_id, f"La {_CLASES[documento.clase]} se envió y todavía no hay respuesta")
+        _anotar(db, documento.pedido_id, f"La {nombre(documento)} se envió y todavía no hay respuesta")
     documento.intentos += 1
     documento.ultimo_error = error[:_LARGO_ERROR]
     documento.proximo_intento_el = cuando

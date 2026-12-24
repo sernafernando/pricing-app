@@ -345,7 +345,8 @@ def test_while_odoo_does_not_answer_it_is_asked_again_and_somebody_is_told(clien
         assert timedelta(minutes=minutos - 1) < falta <= timedelta(minutes=minutos)
         assert db.query(Notificacion).count() == (intento == 5)
     aviso = db.query(Notificacion).one()
-    assert f"N° {venta['id']}" in aviso.mensaje and "No la factures en otro lado" in aviso.mensaje
+    assert f"la factura de prueba de la venta por fuera N° {venta['id']}" in aviso.mensaje
+    assert "No la factures en otro lado" in aviso.mensaje
     assert worker(16) == {"issued": 1}
     assert odoo.emitidas == 1
 
