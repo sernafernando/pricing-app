@@ -1,6 +1,6 @@
 /** The Factura box: each state says what is happening and offers only what can be done, and nothing is asked twice. */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import SaleInvoices from './SaleInvoices';
@@ -40,7 +40,7 @@ function show(props = {}) {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  permissions = ['ventas_fuera.issue_invoices', 'clientes.ver'];
+  permissions = ['ventas_fuera.enter_orders', 'ventas_fuera.issue_invoices', 'clientes.ver'];
 });
 afterEach(() => vi.useRealTimers());
 
@@ -220,6 +220,18 @@ describe('a refused one', () => {
     await user.click(button('Facturar (prueba)'));
     expect(api.post).toHaveBeenLastCalledWith(`${URL}/facturar`, { actualizado_el: 'v1', total: '1469.82' });
     expect(await screen.findByText(/Pidiendo el CAE/)).toBeVisible();
+  });
+
+  it('is corrected only by who may edit the sale, with no need to invoice', async () => {
+    permissions = ['ventas_fuera.issue_invoices'];
+    answers(INVOICES.refused);
+    show({ editable: false });
+    expect(await screen.findByRole('button', { name: 'Facturar de nuevo (prueba)' })).toBeEnabled();
+    expect(button('Corregir la venta')).toBeNull();
+    cleanup();
+    permissions = ['ventas_fuera.enter_orders'];
+    show({ editable: false });
+    expect(await screen.findByRole('button', { name: 'Corregir la venta' })).toBeEnabled();
   });
 
   it('opened again as a draft, the reason stays and there is nothing to open', async () => {

@@ -110,6 +110,7 @@ export default function SaleInvoices({ saleId, version, editable, unsaved, onCha
 
   const { data, upToDate } = invoices;
   const mayIssue = tienePermiso('ventas_fuera.issue_invoices');
+  const mayEdit = tienePermiso('ventas_fuera.enter_orders');
 
   const run = async (action) => {
     setBusy(true);
@@ -237,7 +238,7 @@ export default function SaleInvoices({ saleId, version, editable, unsaved, onCha
 
       {pending && (
         <div className={styles.buttons}>
-          {refused && !editable && (
+          {refused && !editable && mayEdit && (
             <button type="button" className="btn-tesla ghost" disabled={busy} onClick={() => run(invoices.reopen)}>
               Corregir la venta
             </button>
