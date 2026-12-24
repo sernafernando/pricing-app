@@ -336,6 +336,9 @@ def stock_audit_lines(
     (`costo_si`: product id -> `lote.Costo`) in its own currency, empty where "Costo" is empty or none is known; the
     valuation still reads the list cost.
 
+    "Se pueden armar", the last column, is how many of a PC its parts' stock allows (`buildable`): in no other column nor
+    in a group's line, and empty for any other product.
+
     With `periodo` (the request's date_from / date_to, when it is not the last 30 days): the figures over the period
     (Facturado, Total Gauss, Markup real) say the period in their header instead of 30D, and a "Ventas <period>" column
     with its units follows "Ventas 30D"; the 7D / 30D windows end on its last day. Without it, the sheet is
@@ -372,6 +375,7 @@ def stock_audit_lines(
         if margin:
             header += [f"Total Gauss {in_period}", f"Markup real {in_period}", "Markup actual mín", "Markup actual máx"]
             header += ["Markup actual c/ SO mín", "Markup actual c/ SO máx"]
+    header += ["Se pueden armar"]
 
     def yes_no(value: Optional[bool]) -> Optional[str]:
         return None if value is None else ("Sí" if value else "No")
@@ -430,7 +434,8 @@ def stock_audit_lines(
 
     def product(row: Mapping[str, Any]) -> None:
         erp, full, total = row["erp"], row["full"], row["total"]
-        if row.get("erp_sin_dato"):  # the ERP does not say its stock: never 0
+        # the ERP does not say its stock, or it is a PC built from parts, whose stock is its parts': never 0
+        if row.get("erp_sin_dato") or row.get("buildable") is not None:
             erp, total = unknown, total if full["unidades"] else unknown
         lines.append(
             [AUDIT_KINDS.get(row["tipo"], row["tipo"]), row["codigo"], row["descripcion"], None, 1, row["costo"]]
@@ -440,6 +445,7 @@ def stock_audit_lines(
             + [yes_no(row.get("sin_costo", False)), row["publications_count"], yes_no(row["publicacion_activa"])]
             + [yes_no(row["promo_aplicada"])]
             + figures(row["ventas"], 1, row.get("markup_actual"), row.get("markup_siso"))
+            + [row.get("buildable")]
         )
         for v in row["variantes"]:
             vfull = v["full"]

@@ -86,7 +86,9 @@ def test_the_full_units_are_the_ones_of_the_filtered_publications(session) -> No
 def test_what_the_table_does_not_list_has_an_answer_too(session) -> None:
     stocked = stock_audit.stocked_products(session, PublicationFilter())
     # 103 is a variant of 100 with no publication: its stock is its base's. Kit 120 has units of its own at Full.
-    assert {100, 101, 103, 110, 111, 120, 130, 140, 180} == stocked
+    assert {100, 101, 103, 110, 111, 120, 140, 180} == stocked
+    # PC 130 can be built: only Métricas' own option counts it
+    assert stock_audit.stocked_products(session, PublicationFilter(), buildable=True) == stocked | {130}
 
 
 @pytest.mark.parametrize("name", ["active", "paused", "premium", "con", "sin"])

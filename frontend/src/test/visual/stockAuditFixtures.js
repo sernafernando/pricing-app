@@ -218,6 +218,37 @@ export const AUDIT_ORPHAN = withRotation({
   variantes: [],
 });
 
+const NO_STOCK = { unidades: 0, usd: null, ars: null };
+
+/** A PC built from parts (auditoria-pcs B): ten can be built, and it holds no stock of its own. */
+export const AUDIT_BUILT_PC = {
+  ...AUDIT_ORPHAN,
+  key: 'p9301',
+  product_item_id: 9301,
+  codigo: 'PC-DEMO-R7',
+  descripcion: 'PC Demo Ryzen 7 32GB',
+  buildable: 10,
+  erp_sin_dato: false,
+  erp: NO_STOCK,
+  full: NO_STOCK,
+  total: NO_STOCK,
+  params: { item_ids: '9301' },
+};
+
+/** A PC's base whose stock was last read ten days before. */
+export const AUDIT_PC_BASE = {
+  ...AUDIT_BUILT_PC,
+  key: 'p9302',
+  product_item_id: 9302,
+  tipo: 'producto',
+  codigo: 'BASE-DEMO-01',
+  descripcion: 'Base armada Demo 01',
+  buildable: null,
+  erp_sin_dato: true,
+  stale_stock_at: '2026-12-14T16:12:00Z',
+  params: { item_ids: '9302' },
+};
+
 export function stockAuditResponse(rows = [AUDIT_NOTEBOOK, AUDIT_CARTRIDGE, AUDIT_ORPHAN], extra = {}) {
   return {
     rows,

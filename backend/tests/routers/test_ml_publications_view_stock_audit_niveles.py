@@ -139,8 +139,8 @@ class TestLevels:
         assert sorted(r["product_item_id"] for r in products) == [100, 130]
         for part in ("erp", "full", "total"):
             assert lenovo[part] == summed(products, part)
-        # notebook ERP 5 + PC 1; Full: the notebook's 2 + its variant's 1 (in base units), never the variant again
-        assert lenovo["erp"] == money(6, 5300.0, 5_300_000.0)
+        # notebook ERP 5, none of the PC built from parts; Full: the notebook's 2 + its variant's 1 (in base units), never the variant again
+        assert lenovo["erp"] == money(5, 5000.0, 5_000_000.0)
         assert lenovo["full"] == money(3, 3100.0, 3_100_000.0)
 
     @pytest.mark.parametrize("nivel", ["marca", "categoria"])
@@ -253,6 +253,7 @@ class TestGroupWithoutCost:
         def world(conn) -> None:
             fill_groups(conn)
             conn.execute(text("UPDATE productos_erp SET costo = NULL WHERE item_id = 130"))
+            conn.execute(text("DELETE FROM combo_componentes WHERE combo_item_id = 130"))  # a PC bought whole
 
         seed_rows(pg, world)
         grant(db, rol_admin, PERMISO)
@@ -399,10 +400,10 @@ class TestCoverageAndRotationBySource:
 
     def test_a_brand_computes_them_on_its_totals_never_an_average(self, client, grouped_photos, splits) -> None:
         lenovo = by_key(audit(client, grouped_photos, nivel="marca"))["marca:LENOVO"]
-        # ERP 6 (5 + the PC's 1) over 1 ERP unit -> 180 days; average ERP 4 + 0 -> 0.25. Full as the notebook's.
-        assert origen(lenovo["ventas"]) == ((180.0, False, 0.25), (45.0, False, 1.0))
-        # the totals too: stock 9 over 3 units -> 90 days; 3 over the average 6 -> 0.5
-        assert (lenovo["ventas"]["dias_cobertura"], lenovo["ventas"]["rotacion"]) == (90.0, 0.5)
+        # ERP 5 (none of the PC built from parts) over 1 ERP unit -> 150 days; average ERP 4 + 0 -> 0.25. Full as the notebook's.
+        assert origen(lenovo["ventas"]) == ((150.0, False, 0.25), (45.0, False, 1.0))
+        # the totals too: stock 8 over 3 units -> 80 days; 3 over the average 6 -> 0.5
+        assert (lenovo["ventas"]["dias_cobertura"], lenovo["ventas"]["rotacion"]) == (80.0, 0.5)
 
 
 @pytest.mark.postgres
@@ -433,4 +434,4 @@ class TestExportLevels:
             ("PC", "Producto 130"),
         ]
         lenovo = lines[0]
-        assert (lenovo["Stock ERP"], lenovo["Valor ERP USD"], lenovo["Ventas 30D Full"]) == (6, 5300.0, 2)
+        assert (lenovo["Stock ERP"], lenovo["Valor ERP USD"], lenovo["Ventas 30D Full"]) == (5, 5000.0, 2)

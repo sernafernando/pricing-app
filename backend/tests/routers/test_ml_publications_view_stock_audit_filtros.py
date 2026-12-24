@@ -121,7 +121,11 @@ class TestStock:
             assert facets["stock"] == {name: len(part) for name, part in parts.items()}
 
     def test_hidden_and_added_options(self, client, auditor) -> None:
-        assert ids(client, auditor, product_stock_exclude="anywhere") == {NONE, UNKNOWN}
+        assert ids(client, auditor, product_stock_exclude="anywhere") == {
+            NONE,
+            UNKNOWN,
+            130,
+        }  # the PC is built from parts
         both = ids(client, auditor, product_stock="anywhere,sin_dato")
         assert both == ids(client, auditor, **ANYWHERE) | {UNKNOWN}
 

@@ -30,7 +30,8 @@ from tests.costo_si_lista import costo_si_lista  # noqa: F401
 
 pytestmark = [pytest.mark.usefixtures("costo_si_lista", "no_split"), pytest.mark.postgres]
 
-WITH_STOCK = [100, 111, 130, 140]
+WITH_STOCK = [100, 111, 140]
+BUILT_PC = 130  # its stock is its parts': none of its own
 
 
 def fill_with_a_stockless_product(conn) -> None:
@@ -60,7 +61,7 @@ def ids(body: dict) -> list[int]:
 
 def test_off_by_default_a_published_product_without_stock_is_listed(client, auditor) -> None:
     body = audit(client, auditor)
-    assert ids(body) == sorted([*WITH_STOCK, 160, 170])
+    assert ids(body) == sorted([*WITH_STOCK, BUILT_PC, 160, 170])
     assert body["total"] == 6
     row = next(r for r in body["rows"] if r["product_item_id"] == 160)
     assert row["erp"]["unidades"] == 0 and row["full"]["unidades"] == 0
@@ -70,7 +71,7 @@ def test_off_by_default_a_published_product_without_stock_is_listed(client, audi
 def test_on_it_hides_the_rows_whose_erp_plus_full_is_zero(client, auditor) -> None:
     body = audit(client, auditor, ocultar_sin_stock="true")
     assert ids(body) == WITH_STOCK
-    assert body["total"] == 4
+    assert body["total"] == 3
 
 
 def test_the_values_are_the_same_either_way_only_the_product_count_changes(client, auditor) -> None:
@@ -78,7 +79,7 @@ def test_the_values_are_the_same_either_way_only_the_product_count_changes(clien
     hidden = audit(client, auditor, ocultar_sin_stock="true")["kpis"]
     for key in ("erp", "full", "total"):
         assert shown[key] == hidden[key]
-    assert shown["productos"] == hidden["productos"] + 2
+    assert shown["productos"] == hidden["productos"] + 3
 
 
 def test_con_stock_sin_publicacion_activa_counts_only_rows_with_stock(client, auditor) -> None:
@@ -103,7 +104,7 @@ def test_the_export_follows_it(client, auditor) -> None:
 def test_the_marca_level_counts_follow_it(client, auditor) -> None:
     shown = audit(client, auditor, nivel="marca")["kpis"]["productos"]
     hidden = audit(client, auditor, nivel="marca", ocultar_sin_stock="true")["kpis"]["productos"]
-    assert shown == hidden + 2
+    assert shown == hidden + 3
 
 
 def test_an_invalid_value_is_422(client, auditor) -> None:

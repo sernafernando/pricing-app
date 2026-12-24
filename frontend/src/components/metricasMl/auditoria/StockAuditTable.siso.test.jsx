@@ -8,7 +8,7 @@ import StockAuditTable from './StockAuditTable';
 import { flattenAudit } from './stockAuditRows';
 import { auditColumnOptions } from './auditOptions';
 import { AUDIT_SORTS } from './auditParams';
-import { AUDIT_NOTEBOOK, AUDIT_BRAND_DEMO } from '../../../test/visual/stockAuditFixtures';
+import { AUDIT_NOTEBOOK, AUDIT_BRAND_DEMO, AUDIT_BUILT_PC, AUDIT_PC_BASE } from '../../../test/visual/stockAuditFixtures';
 
 const renderAudit = (rows, { canSeeMargin = true, canSeeSales = true, nivel = 'producto' } = {}) =>
   render(
@@ -79,6 +79,30 @@ describe('Markup actual c/ SO on Auditoría de stock', () => {
     expect(within(cell).getByText('Sin dato')).toHaveAttribute('title', expect.stringContaining('GBP tiene cargado 99.999.999'));
     expect(container.querySelector('tbody td[data-column="valor_total"]')).toHaveTextContent('—');
     expect(screen.queryByText('Con stock sin publicación activa')).toBeNull();
+  });
+
+  it('a PC built from parts says how many can be built in a badge, and has no stock nor value of its own', () => {
+    const shown = (node) => {
+      const { container, unmount } = renderAudit(flattenAudit([node], new Set(), {}));
+      const cells = ['unidades_erp', 'unidades_total', 'valor_erp', 'valor_total'].map((key) => container.querySelector(`tbody td[data-column="${key}"]`).textContent);
+      const badge = screen.queryByText(/^Se puede/)?.textContent;
+      const warned = screen.queryByText('Con stock sin publicación activa') != null;
+      unmount();
+      return { cells, badge, warned };
+    };
+    expect(shown(AUDIT_BUILT_PC)).toEqual({ cells: ['—', '—', '—', '—'], badge: 'Se pueden armar 10', warned: false });
+    expect(shown({ ...AUDIT_BUILT_PC, buildable: 1 }).badge).toBe('Se puede armar 1');
+    expect(shown({ ...AUDIT_BUILT_PC, buildable: 0 }).badge).toBe('Se pueden armar 0');
+    const inFull = { unidades: 2, usd: 800, ars: 800000 };
+    expect(shown({ ...AUDIT_BUILT_PC, full: inFull, total: inFull }).cells.slice(0, 2)).toEqual(['—', '2']);
+    expect(shown(AUDIT_NOTEBOOK).badge).toBeUndefined();
+  });
+
+  it('a base whose stock was read days ago says "Sin dato" and when it was read', () => {
+    const { container } = renderAudit(flattenAudit([AUDIT_PC_BASE], new Set(), {}));
+    const cell = container.querySelector('tbody td[data-column="unidades_erp"]');
+    expect(within(cell).getByText('Sin dato')).toHaveAttribute('title', expect.stringContaining('es del 14/12/2026'));
+    expect(container.querySelector('tbody td[data-column="valor_total"]')).toHaveTextContent('—');
   });
 
   it('a product not to be published says so, instead of asking for a publication', () => {

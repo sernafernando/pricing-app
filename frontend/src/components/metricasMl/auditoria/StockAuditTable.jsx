@@ -1,5 +1,5 @@
 import { ChevronDown, ChevronRight, CornerDownRight, Cpu, Tag, TriangleAlert } from 'lucide-react';
-import { TableShell } from '../../kit';
+import { StatusPill, TableShell } from '../../kit';
 import { buildColumns } from '../../publicacionesMl/columns';
 import { BranchState, NodeSummary } from '../../publicacionesMl/NodeCells';
 import MarkupCell, { SisoMarkupCell } from '../../publicacionesMl/MarkupCell';
@@ -89,6 +89,22 @@ const units = (value, strong = false) => (
 
 const plural = (count, one, many) => `${formatUnits(count)} ${count === 1 ? one : many}`;
 
+// A PC built from parts (`buildable`): its stock is its parts', each counted in its own row.
+const isBuilt = (node) => node.buildable != null;
+
+/** How many of a PC its parts' stock allows (owner 24/12: "sí, pero con badge"): told apart, it adds nowhere. */
+function BuildableBadge({ count }) {
+  return (
+    <StatusPill
+      tone={count > 0 ? 'info' : 'neutral'}
+      variant="soft"
+      title="Con el stock de sus partes. No suma unidades ni valor: cada parte cuenta en su propia fila."
+    >
+      {count === 1 ? 'Se puede armar 1' : `Se pueden armar ${formatUnits(count)}`}
+    </StatusPill>
+  );
+}
+
 /** The first cell of a product or a variant: toggle, name and its second line. */
 function NodeTitleCell({ row, onToggle }) {
   const { node, type, expanded } = row;
@@ -134,6 +150,7 @@ function NodeTitleCell({ row, onToggle }) {
               PC
             </span>
           )}
+          {isBuilt(node) && <BuildableBadge count={node.buildable} />}
           {node.codigo && <span className={styles.code}>{node.codigo}</span>}
           <span>· {parts.join(' · ')}</span>
           {node.not_published && (
@@ -154,18 +171,28 @@ function NodeTitleCell({ row, onToggle }) {
   );
 }
 
-// Why a product's ERP stock reads "—": GBP's number for an item whose stock it does not control is no quantity.
+const DAY = new Intl.DateTimeFormat('es-AR', { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'America/Argentina/Buenos_Aires' });
+
+// Why a product's ERP stock is unknown: GBP's number for an item whose stock it does not control is no quantity, and a
+// PC base's stock read days ago is not today's.
+function unknownReason(node) {
+  if (node.unlimited_stock != null) return `GBP tiene cargado ${formatUnits(node.unlimited_stock)}: no es una cantidad real y no suma`;
+  if (node.stale_stock_at) return `El último stock leído de GBP es del ${DAY.format(new Date(node.stale_stock_at))}: es viejo, no se muestra ni suma`;
+  return null;
+}
+
 function UnknownErp({ node }) {
-  if (node.unlimited_stock == null) return dash;
+  const reason = unknownReason(node);
+  if (reason == null) return dash;
   return (
-    <span className={styles.nodeNote} title={`GBP tiene cargado ${formatUnits(node.unlimited_stock)}: no es una cantidad real y no suma`}>
+    <span className={styles.nodeNote} title={reason}>
       Sin dato
     </span>
   );
 }
 
-// The ERP does not say its stock and it has none in Full: its total is unknown, never 0.
-const unknownTotal = (node) => Boolean(node.erp_sin_dato) && !(node.full.unidades > 0);
+// The ERP does not say its stock, or it is its parts', and it has none in Full: its total reads "—", never 0.
+const unknownTotal = (node) => (Boolean(node.erp_sin_dato) || isBuilt(node)) && !(node.full.unidades > 0);
 
 const GROUP_KINDS = { marca: 'Marca', categoria: 'Categoría' };
 
@@ -356,6 +383,7 @@ function buildAuditColumns({ canSeeSales, canSeeMargin, rate, nivel, onToggle, o
       align: 'center',
       fit: true,
       render: (row) => {
+        if (own(row) && isBuilt(row.node)) return dash;
         if (own(row)) return row.node.erp_sin_dato ? <UnknownErp node={row.node} /> : <StockQuantity value={row.node.erp.unidades} />;
         return row.node || row.item ? dash : null;
       },

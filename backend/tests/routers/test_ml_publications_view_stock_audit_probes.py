@@ -10,7 +10,8 @@ The world (rate 1000 ARS per USD):
   Full 5 -> hidden, counts nowhere; kit 282 = 203 + 2 mice (ERP 7, no publication) hidden too;
 * sleeve 207 (cat 46, accessory subcat 3964, USD 8) and 208 = 3 x 207 (USD 24): a pack, never a variant;
   MLA208 / UP208 Full 2 -> 6 sleeves worth USD 48;
-* PC 210 (cat 47, ARS 500000, ERP 2) = notebook 200 + mouse: its own row, never exploded; MLA210 paused, Full 1;
+* PC 210 (cat 47, ARS 500000, ERP 2) = notebook 200 + mouse: its own row, never exploded; two can be
+  built, which adds nothing (owner, 2026-12-24); MLA210 paused, Full 1;
 * MLA300 has two variations linked to 220 (USD 50) and 221 (USD 70): UPV1 Full 3 and UPV2 Full 7, the item-level
   UPITEM Full 100 must not count; MLA301 (variation 1 also -> 220, UPV1) shares UPV1: counted once;
 * 230 (ARS 4500, ERP 0) and pack 231 = 2 x 230 (ARS 9000): MLA231 / UP231 Full 4 -> 8 units, ARS 36000;
@@ -193,11 +194,11 @@ class TestProbeRows:
         [pack] = sleeve["variantes"]
         assert (pack["tipo"], pack["cantidad"], pack["full_unidades_base"]) == ("pack", 3.0, 6)
 
-    def test_a_pc_is_one_row_with_its_own_stock(self, client, auditor) -> None:
+    def test_a_pc_built_from_parts_is_one_row_with_its_full_only(self, client, auditor) -> None:
         pc = by_id(audit(client, auditor))[210]
         assert pc["tipo"] == "pc"
-        assert pc["erp"] == money(2, 1000.0, 1_000_000.0)
-        assert pc["full"] == money(1, 500.0, 500_000.0)
+        assert pc["buildable"] == 2 and pc["erp"] == money(0, None, None)
+        assert pc["total"] == pc["full"] == money(1, 500.0, 500_000.0)
         assert pc["variantes"] == []
 
     def test_full_is_read_per_variation_and_each_user_product_once(self, client, auditor) -> None:
@@ -218,9 +219,9 @@ class TestProbeRows:
 class TestProbeKpis:
     def test_the_kpis_cover_every_row_whatever_the_page(self, client, auditor) -> None:
         kpis = audit(client, auditor, limit=1)["kpis"]
-        assert kpis["erp"] == money(22, 5210.0, 5_210_000.0)
+        assert kpis["erp"] == money(20, 4210.0, 4_210_000.0)
         assert kpis["full"] == money(28, 4424.0, 4_424_000.0)
-        assert kpis["total"] == money(50, 9634.0, 9_634_000.0)
+        assert kpis["total"] == money(48, 8634.0, 8_634_000.0)
         assert kpis["productos"] == 9
         # 203 and 240 / 260 without publication, the paused PC
         assert kpis["productos_sin_publicacion_activa"] == 4
@@ -409,7 +410,7 @@ class TestProbeSinCosto:
         assert rows[240]["sin_costo"] is True and rows[240]["total"] == money(5, None, None)
         assert rows[200]["sin_costo"] is False
         assert body["kpis"]["productos_sin_costo"] == 1
-        assert body["kpis"]["erp"] == money(22, 5210.0, 5_210_000.0)  # the costed stock, its units all counted
+        assert body["kpis"]["erp"] == money(20, 4210.0, 4_210_000.0)  # the costed stock, its units all counted
 
     def test_without_the_rate_the_kpi_currency_is_unknown_not_partial(
         self, client, pg, db, rol_admin, admin_auth_headers, started

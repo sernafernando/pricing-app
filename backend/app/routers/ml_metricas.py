@@ -814,7 +814,7 @@ def board_filter_tp(
     _fuera_gate(db, current_user, f, tp_solo)
     f = _with_audit_scope(db, f, promo_aplicada, ocultar_sin_stock, fuera_by_publication, stock_by_row)
     if stock_anywhere_count or board.STOCK_ANYWHERE in (*f.stock, *f.stock_exclude):
-        f = replace(f, stocked=stock_audit.stocked_products(db, _shown_publications(f)))
+        f = replace(f, stocked=stock_audit.stocked_products(db, _shown_publications(f), buildable=True))
     if tp_solo:
         return _tp_solo_filter(db, f)
     _figuras_gate(db, current_user, f)

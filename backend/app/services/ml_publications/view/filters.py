@@ -1449,12 +1449,33 @@ def publication_filter_in(f: PublicationFilter) -> Optional[str]:
     return next((name for name, on in asked if on), None)
 
 
-def _product_search(term: SearchTerm) -> ColumnElement:
+def _product_search(term: SearchTerm, p: Any = T.p) -> ColumnElement:
     """`_search` without the publication's columns: the product's code, name and brand. An MLA id has no product
     side, so it is looked for as plain text there."""
     if term.kind == "item_id":
         term = SearchTerm("text", term.value)
-    return _search_parts(term, T.p)[1]
+    return _search_parts(term, p)[1]
+
+
+def uncatalogued_conditions(f: PublicationFilter, p: Any) -> list[ColumnElement]:
+    """`f` on the products with no catalog row (the PCs' bases: `p` has their code, name, brand, category and
+    subcategory). A filter on something only the catalog, its prices or its publications say leaves them out."""
+    unanswerable = (
+        publication_filter_in(f) is not None
+        or bool(f.stock)
+        or (bool(f.colors) and not f.no_color)
+        or bool(product_flag_conditions(f, T.p))
+    )
+    if unanswerable:
+        return [false()]
+    where = catalog_conditions(f, p)
+    if f.producto is not None:
+        where.append(p.item_id == f.producto)
+    if f.products is not None:
+        where.append(_one_of(p.item_id, f.products))
+    if f.q is not None:
+        where.append(_product_search(f.q, p))
+    return where
 
 
 def _without_mla(banlisted: bool = False) -> list[ColumnElement]:

@@ -371,6 +371,16 @@ class TestFueraBoardRead:
         assert read(empresas=("NINGUNA",)) is None and read(vendedores=("NADIE",)) is None
 
     def test_solo_con_ventas_por_fuera_and_what_the_board_has_no_row_for(self, fuera_db):
+        from tests.services.ml_publications.conftest import COSTO_SI_READER_DDL
+
+        for ddl in COSTO_SI_READER_DDL:  # the ERP's items: the PCs' bases have no catalog row
+            fuera_db.execute(text(ddl))
+        fuera_db.execute(
+            text(
+                "ALTER TABLE productos_erp ADD COLUMN IF NOT EXISTS costo double precision, "
+                "ADD COLUMN IF NOT EXISTS moneda_costo varchar(3)"
+            )
+        )
         first, last = date(2026, 9, 1), date(2026, 9, 30)
         asked = dict(date_from=first, date_to=last, canal="fuera")
         sold = stock_audit.passing_products(fuera_db, board.BoardFilter(**asked, solo_con_ventas=True), None)

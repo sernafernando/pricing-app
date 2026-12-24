@@ -17,7 +17,7 @@ import { seedTiendasOficiales } from '../tiendasOficialesFixtures';
 import { BOARD_RESPONSE } from './metricasMlFixtures';
 import { withTp } from '../../components/metricasMl/tpFixtures';
 import { ADS_KPIS } from '../../components/metricasMl/adsFixtures';
-import { AUDIT_CARTRIDGE_ITEMS, AUDIT_NOTEBOOK_ITEMS, AUDIT_PACK_ITEMS, stockAuditLevelResponse } from './stockAuditFixtures';
+import { AUDIT_BUILT_PC, AUDIT_CARTRIDGE, AUDIT_CARTRIDGE_ITEMS, AUDIT_NOTEBOOK, AUDIT_PC_BASE, AUDIT_NOTEBOOK_ITEMS, AUDIT_PACK_ITEMS, stockAuditLevelResponse, stockAuditResponse } from './stockAuditFixtures';
 
 vi.mock('react-router-dom', async () => ({
   // The page keeps its filters in the URL: an in-memory query, empty at the start.
@@ -207,6 +207,38 @@ describe('Auditoría de stock, the whole page', () => {
       await shoot(`auditoria-escritorio-tp-publicidad-${theme}`);
       screen.unmount();
     });
+
+    // auditoria-pcs B (owner 24/12: "sí, pero con badge")
+    for (const width of [WIDTH, PHONE]) {
+      it(`${width} ${theme}: the badge of what can be built is whole in the PC's row`, async () => {
+        const answer = api.get.getMockImplementation();
+        const rows = [AUDIT_NOTEBOOK, AUDIT_CARTRIDGE, AUDIT_BUILT_PC, { ...AUDIT_BUILT_PC, key: 'p9303', product_item_id: 9303, codigo: 'PC-DEMO-R3', descripcion: 'PC Demo Ryzen 3 8GB', buildable: 0 }, AUDIT_PC_BASE];
+        api.get.mockImplementation((url, config) =>
+          url === '/ml-publications/view/stock-audit' ? Promise.resolve({ data: stockAuditResponse(rows) }) : answer(url, config),
+        );
+        const screen = await mount(theme, 'auditoria', width, 1500);
+        const byProduct = screen.getByRole('group', { name: 'Ver por' }).getByRole('button', { name: 'Producto' });
+        await userEvent.click(byProduct);
+        const badge = screen.getByText('Se pueden armar 10', { exact: true });
+        await expect.element(badge).toBeVisible();
+        const expectWhole = async () => {
+          await frame();
+          const cell = badge.element().closest('td').getBoundingClientRect();
+          const box = badge.element().getBoundingClientRect();
+          expect(box.left).toBeGreaterThanOrEqual(cell.left);
+          expect(box.right).toBeLessThanOrEqual(Math.min(cell.right, width));
+          expect(box.bottom).toBeLessThanOrEqual(cell.bottom);
+        };
+        await expectWhole();
+        const panel = page.elementLocator(badge.element().closest('[data-panel]'));
+        if (SHOTS_DIR) await panel.screenshot({ path: `${SHOTS_DIR}/pcs-${width}-${theme}.png` });
+        // "Filas finas" cuts that line where it ends: the badge comes before the code, so it stays whole.
+        await userEvent.click(screen.getByRole('button', { name: 'Filas finas' }));
+        await expectWhole();
+        if (SHOTS_DIR) await panel.screenshot({ path: `${SHOTS_DIR}/pcs-${width}-${theme}-filas-finas.png` });
+        screen.unmount();
+      });
+    }
 
     it(`${PHONE} ${theme}: the KPIs fit the phone`, async () => {
       const screen = await renderPage(theme, PHONE, 2600);

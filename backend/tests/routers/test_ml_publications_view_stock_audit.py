@@ -12,7 +12,7 @@ The world (rate 1000 ARS per USD):
 * 103 = notebook 100 + its warranty 104 (both filed as notebooks): base is the expensive one, 100; no publication;
 * pack 110 = 10 x mouse 111 (mouse USD 2, ERP 100; pack USD 20): MLA20, UP20 Full 3 -> 30 mice;
 * kit 120 = keyboard 121 + mouse 111: MLA30, UP30 Full 4 -> not shown, counted nowhere;
-* PC 130 (category 47, ARS 300000, ERP 1): MLA40 paused;
+* PC 130 (category 47, ARS 300000, a combo, ERP 1: one can be built, no stock of its own): MLA40 paused;
 * 140 (USD 10, ERP 2) has no publication; 150 has no stock.
 """
 
@@ -224,9 +224,9 @@ class TestStockAudit:
         body = audit(client, auditor)
         assert [(row["product_item_id"], row["tipo"]) for row in body["rows"]] == [
             (100, "producto"),
-            (130, "pc"),
             (111, "producto"),
             (140, "producto"),
+            (130, "pc"),  # built from parts: it has no value of its own
         ]
         assert body["total"] == 4
         assert (body["tipo_cambio"], body["tipo_cambio_fecha"]) == (1000.0, "2026-11-17")
@@ -253,19 +253,19 @@ class TestStockAudit:
         assert (pack["tipo"], pack["cantidad"], pack["full_unidades_base"]) == ("pack", 10.0, 30)
         assert pack["full"] == money(3, 60.0, 60_000.0)
 
-    def test_a_pc_is_one_row_valued_in_pesos_and_dollars(self, client, auditor) -> None:
+    def test_a_pc_built_from_parts_is_one_row_with_what_can_be_built_and_no_stock(self, client, auditor) -> None:
         pc = next(row for row in audit(client, auditor)["rows"] if row["product_item_id"] == 130)
-        assert pc["erp"] == money(1, 300.0, 300_000.0)
+        assert pc["buildable"] == 1 and pc["erp"] == pc["total"] == money(0, None, None)
         assert pc["variantes"] == []
         assert pc["publicacion_activa"] is False
 
     def test_the_kpis_sum_every_row(self, client, auditor) -> None:
         kpis = audit(client, auditor, limit=1)["kpis"]  # over every row, not the page
-        assert kpis["erp"] == money(108, 5520.0, 5_520_000.0)
+        assert kpis["erp"] == money(107, 5220.0, 5_220_000.0)
         assert kpis["full"] == money(33, 3160.0, 3_160_000.0)
-        assert kpis["total"] == money(141, 8680.0, 8_680_000.0)
+        assert kpis["total"] == money(140, 8380.0, 8_380_000.0)
         assert kpis["productos"] == 4
-        assert kpis["productos_sin_publicacion_activa"] == 2  # the paused PC and 140 with none
+        assert kpis["productos_sin_publicacion_activa"] == 1  # 140 with none; the paused PC has no stock
         assert kpis["productos_con_promo_aplicada"] == 1  # the notebook, through its variant's MLA12
         assert kpis["productos_sin_promo_aplicada"] == 3
 
@@ -622,8 +622,8 @@ class TestStockAuditMock:
 
     def test_the_kpi_of_products_without_an_active_publication_carries_their_value(self, client, auditor) -> None:
         kpis = audit(client, auditor)["kpis"]
-        # the paused PC (1 x ARS 300000) and 140 (2 x USD 10)
-        assert kpis["valor_sin_publicacion_activa"] == money(3, 320.0, 320_000.0)
+        # 140 (2 x USD 10); the paused PC is built from parts and has no stock of its own
+        assert kpis["valor_sin_publicacion_activa"] == money(2, 20.0, 20_000.0)
 
     @pytest.mark.parametrize(
         "orden, expected",
@@ -667,6 +667,8 @@ def fill_without_cost(conn, *, rate: bool = True) -> None:
     """The world above, plus 160 (no cost, ERP 4) and notebook 170 (USD 100, ERP 2) whose variant 171 = 170 + 172
     (172 without cost) has no cost and Full 1 through MLA70; `rate=False` drops the BNA rate."""
     fill(conn)
+    # here the PC is bought whole, not built: it has its own stock, in pesos
+    conn.execute(text("DELETE FROM combo_componentes WHERE combo_item_id = 130"))
     if not rate:
         conn.execute(text("DELETE FROM tipo_cambio"))
     product(conn, 160, 1, "USD", 4, 60)
@@ -830,10 +832,10 @@ class TestStockAuditExport:
         assert [(r["Tipo"], r["Código"]) for r in rows] == [
             ("Producto", "C100"),
             ("Variante", "C101"),
-            ("PC", "C130"),
             ("Producto", "C111"),
             ("Pack", "C110"),
             ("Producto", "C140"),
+            ("PC", "C130"),
         ]
         assert rows[1]["Producto base"] == "C100"
 
