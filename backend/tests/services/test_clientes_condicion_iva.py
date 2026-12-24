@@ -592,10 +592,31 @@ def test_a_second_correction_keeps_what_the_source_had_and_the_gbp_sync_does_not
 
 
 def test_a_second_correction_after_the_source_changed_notes_the_new_value(db, clases) -> None:
-    propio = _propio(db, condicion="IVA Responsable Inscripto")
+    """Pricing's record still holds the first correction: GBP's value is the one to note, or this one has no effect."""
+    _propio(db, condicion="IVA Responsable Inscripto")
+    espejo = db.get(TBCustomer, (1, 427_001))
+    espejo.fc_id = FC["RI"]
     assert _verificar(db, FakeAfip({CUIT: MONOTRIBUTO})) == corrector.CORREGIDA
-    propio.condicion_fiscal = "IVA Sujeto Exento"  # a later decision, not our correction
+    espejo.fc_id = FC["EXENTO"]  # somebody changes it in GBP: it enters
     _estado(db).verificada_el = AHORA - timedelta(days=31)
     db.flush()
+    assert corrector.condicion_iva_efectiva(db, [427_001]) == {427_001: "IVA Sujeto Exento"}
+
     assert _verificar(db, FakeAfip({CUIT: MONOTRIBUTO})) == corrector.CORREGIDA
     assert _estado(db).condicion_origen == "IVA Sujeto Exento"
+    assert corrector.condicion_iva_efectiva(db, [427_001]) == {427_001: "Responsable Monotributo"}
+
+
+def test_second_corrections_of_a_customer_gbp_does_not_have_yet(db, clases) -> None:
+    """There the source is Pricing's record, which holds our correction until somebody changes it."""
+    propio = _propio(db, condicion="IVA Responsable Inscripto", en_gbp=False)
+    for persona, corregida in ((MONOTRIBUTO, "Responsable Monotributo"), (EXENTO, "IVA Sujeto Exento")):
+        assert _verificar(db, FakeAfip({CUIT: persona})) == corrector.CORREGIDA
+        assert _estado(db).condicion_origen == "IVA Responsable Inscripto"
+        assert corrector.condicion_iva_efectiva(db, [427_001]) == {427_001: corregida}
+        _estado(db).verificada_el = AHORA - timedelta(days=31)
+
+    propio.condicion_fiscal = "Responsable Monotributo"  # a later decision, not our correction
+    db.flush()
+    assert _verificar(db, FakeAfip({CUIT: EXENTO})) == corrector.CORREGIDA
+    assert _estado(db).condicion_origen == "Responsable Monotributo"

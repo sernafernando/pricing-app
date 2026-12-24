@@ -154,8 +154,10 @@ class Candidato:
     documento: str
     condicion_fiscal: Optional[str]
     verificada_el: Optional[datetime]
-    # The condition the customer's own source holds (`odoo_clientes`, else the GBP mirror), before any correction.
+    # The condition the customer's source holds (the GBP mirror, else `odoo_clientes`), before any correction.
     condicion_origen: Optional[str] = None
+    # That source is GBP's mirror. When it is our record, that one may hold our own previous correction.
+    origen_es_gbp: bool = False
     # How long an ARCA answer stands (the tax registry's `ttl_days`).
     verificar_cada: timedelta = VERIFICAR_CADA
 
@@ -192,12 +194,13 @@ def candidatos(db: Session, cust_ids: Iterable[int]) -> dict[int, Candidato]:
             taxnumber, tnt_id, condicion = espejo[cust_id]
             tipo = "DNI" if tnt_id == TIPO_DOCUMENTO_GBP["DNI"] else "CUIT"
             documento = _digitos(taxnumber)
+        origen_es_gbp = bool(condicion and condicion.strip())
         if propio is not None:
             # GBP rules while people still edit customers there (owner, 23/12); our record is a copy made from it, and
             # may be older. It fills what the mirror does not have yet: a customer just created here.
             if propio.documento and documento in ("", propio.documento):
                 tipo, documento = propio.documento_tipo, propio.documento
-            condicion = condicion or propio.condicion_fiscal
+            condicion = condicion if origen_es_gbp else propio.condicion_fiscal
         origen = condicion.strip() if condicion else None
         efectiva = origen
         if estado is not None and estado.condicion_fiscal and _mismo(origen, estado.condicion_origen):
@@ -211,6 +214,7 @@ def candidatos(db: Session, cust_ids: Iterable[int]) -> dict[int, Candidato]:
             condicion_fiscal=efectiva,
             verificada_el=estado.verificada_el if estado is not None else None,
             condicion_origen=origen,
+            origen_es_gbp=origen_es_gbp,
             verificar_cada=verificar_cada,
         )
     return resultado
@@ -424,9 +428,14 @@ def aplicar(
 
     fc_id, nueva = clase
     propio = db.get(OdooCliente, cust_id)
-    if propio is None or not estado.condicion_fiscal or not _mismo(propio.condicion_fiscal, estado.condicion_fiscal):
+    if (
+        actual.origen_es_gbp
+        or propio is None
+        or not estado.condicion_fiscal
+        or not _mismo(propio.condicion_fiscal, estado.condicion_fiscal)
+    ):
         estado.condicion_origen = actual.condicion_origen
-    # else Pricing's record holds our previous correction, not the source's value: the one noted then stays.
+    # else the source is Pricing's record and it holds our previous correction: the value noted then stays.
     estado.condicion_fiscal, estado.fc_id = nueva, fc_id
     if propio is not None:
         propio.condicion_fiscal = nueva
