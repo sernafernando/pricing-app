@@ -16,6 +16,10 @@ En **Pendientes** se listan las horas extras detectadas por período, con posibi
 
 Según tus permisos podés aprobar/rechazar, liquidar, recalcular y completar fichadas. También hay modales para motivo, aprobación, completar fichada, recalcular y liquidar.
 
+## En el celular
+
+- Los bloques se deslizan con la fecha fija, y las alertas, con el tipo. Tocá una fila para verla completa, con sus botones.
+
 ## Filtros y columnas
 
 Filtro por período (mes/año). 

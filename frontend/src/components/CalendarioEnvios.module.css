@@ -245,3 +245,37 @@
   border-radius: var(--radius-md);
   font-size: var(--font-sm);
 }
+
+/* A phone (tablas-celular): the seven days share the width, and a long range takes two lines. */
+@media (max-width: 768px) {
+  .navGroup {
+    max-width: 100%;
+  }
+
+  .rangeLabel {
+    flex: 1;
+    min-width: 0;
+    text-align: center;
+    white-space: normal;
+  }
+
+  .calendarGrid {
+    grid-template-columns: repeat(7, minmax(0, 1fr));
+  }
+
+  .dayHeader {
+    padding: var(--spacing-xs) 0;
+    letter-spacing: 0;
+  }
+
+  .dayCell,
+  .dayCellEmpty {
+    padding: 4px 2px;
+  }
+
+  .badge {
+    padding: 1px 3px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}

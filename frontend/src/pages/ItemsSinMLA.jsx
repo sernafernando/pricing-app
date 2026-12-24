@@ -1617,6 +1617,7 @@ const ItemsSinMLA = () => {
                                       onClick={() => handleDesasignar([a.id])}
                                       className="btn-desasignar-mini"
                                       title="Desasignar"
+                                      aria-label={`Desasignar a ${a.usuario_nombre} de ${a.subtipo}`}
                                     >
                                       {Icon.x(12)}
                                     </button>

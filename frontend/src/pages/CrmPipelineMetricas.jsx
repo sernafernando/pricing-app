@@ -4,6 +4,8 @@ import api from '../services/api';
 import { usePermisos } from '../contexts/PermisosContext';
 import { motivo, pesos } from '../components/crmOportunidades/formato';
 import styles from '../components/crmOportunidades/Metricas.module.css';
+import PhoneTable from '../components/kit/PhoneTable';
+import phone from '../styles/phone.module.css';
 
 const ZONA = 'America/Argentina/Buenos_Aires';
 /** The longest range the metrics API serves (MAX_MESES in services/crm_pipeline_metricas.py). */
@@ -80,7 +82,7 @@ export default function CrmPipelineMetricas() {
   const etapas = (datos?.etapas ?? []).filter((e) => usadas.has(e.id)).sort((a, b) => a.orden - b.orden);
 
   return (
-    <div className={styles.pagina}>
+    <div className={`${styles.pagina} ${phone.screen}`}>
       <header className={styles.encabezado}>
         <div>
           <h1>Métricas del pipeline</h1>
@@ -129,7 +131,7 @@ export default function CrmPipelineMetricas() {
 
       {filas.length > 0 && (
         <>
-          <div className={styles.contenedor}>
+          <PhoneTable className={styles.contenedor} fixed={2}>
             <table className={styles.tabla} aria-label="Tasa de cierre">
               <thead>
                 <tr>
@@ -159,11 +161,11 @@ export default function CrmPipelineMetricas() {
                 ))}
               </tbody>
             </table>
-          </div>
+          </PhoneTable>
 
           <h2 className={styles.subtitulo}>Embudo por etapa</h2>
           <p className={styles.nota}>Cuántas oportunidades hay hoy en cada etapa, y por cuánto, según el mes en que se crearon.</p>
-          <div className={styles.contenedor}>
+          <PhoneTable className={styles.contenedor} fixed={2}>
             <table className={styles.tabla} aria-label="Embudo por etapa">
               <thead>
                 <tr>
@@ -192,7 +194,7 @@ export default function CrmPipelineMetricas() {
                 })}
               </tbody>
             </table>
-          </div>
+          </PhoneTable>
         </>
       )}
     </div>

@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import api from '../services/api';
 import { toLocalDateString } from '../utils/dateUtils';
+import PhoneTable from '../components/kit/PhoneTable';
 import styles from './DashboardMetricasML.module.css'; // Reutilizamos los estilos
 import local from './DashboardTiendaNube.module.css';
 import TabRentabilidadTiendaNube from '../components/TabRentabilidadTiendaNube';
@@ -20,6 +21,7 @@ import usePanelLayout from '../components/metricasPaneles/usePanelLayout';
 import PanelStack, { PanelesPicker } from '../components/metricasPaneles/PanelStack';
 import MetricasTopBar from '../components/metricasPaneles/MetricasTopBar';
 import topBarStyles from '../components/metricasPaneles/MetricasTopBar.module.css';
+import phone from '../styles/phone.module.css';
 
 // The screen's panels, in their default order (metricas-auditoria S7); each tab shows its own.
 const PANELES = [
@@ -466,7 +468,7 @@ export default function DashboardTiendaNube() {
   );
 
   const tablaOperaciones = () => (
-    <div className={styles.tableWrapper}>
+    <PhoneTable className={styles.tableWrapper} fixed={5}>
       <table className={`${styles.tableOperaciones} ${local.tablaCompacta}`}>
         <thead>
           <tr>
@@ -681,7 +683,7 @@ export default function DashboardTiendaNube() {
           })}
         </tbody>
       </table>
-    </div>
+    </PhoneTable>
   );
 
   const kpisPanel = () => (
@@ -898,7 +900,7 @@ export default function DashboardTiendaNube() {
           <option value={50}>Top 50</option>
         </select>
       </div>
-      <div className={styles.tableWrapper}>
+      <PhoneTable className={styles.tableWrapper} fixed={2}>
         <table className={styles.table}>
           <thead>
             <tr>
@@ -923,7 +925,7 @@ export default function DashboardTiendaNube() {
             ))}
           </tbody>
         </table>
-      </div>
+      </PhoneTable>
     </div>
   );
 
@@ -937,7 +939,7 @@ export default function DashboardTiendaNube() {
           <option value={50}>Top 50</option>
         </select>
       </div>
-      <div className={styles.tableWrapper}>
+      <PhoneTable className={styles.tableWrapper} fixed={2}>
         <table className={styles.table}>
           <thead>
             <tr>
@@ -962,12 +964,12 @@ export default function DashboardTiendaNube() {
             ))}
           </tbody>
         </table>
-      </div>
+      </PhoneTable>
     </div>
   );
 
   return (
-    <div className={styles.container}>
+    <div className={`${styles.container} ${phone.screen}`}>
       <div className={styles.header}>
         <div className={local.titleRow}>
           <h1 className={styles.title}><ShoppingCart size={22} aria-hidden="true" /> Dashboard Tienda Nube</h1>
@@ -1093,7 +1095,7 @@ export default function DashboardTiendaNube() {
         </div>
 
         {/* Tabs */}
-        <div className={styles.tabs}>
+        <div className={`${styles.tabs} ${phone.slide}`}>
           <button
             className={`${styles.tab} ${tabActivo === 'resumen' ? styles.tabActivo : ''}`}
             onClick={() => updateFilters({ tab: 'resumen' })}

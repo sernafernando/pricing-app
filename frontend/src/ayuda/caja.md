@@ -16,6 +16,11 @@ Si tenés permiso de gestión, podés crear movimientos (ingreso/egreso), cajas,
 
 Hay vistas adicionales para categorías y tags.
 
+## En el celular
+
+- La tabla de movimientos se desliza de costado con el detalle fijo. Tocá una fila para verla completa, con sus botones.
+- **Nueva Caja**, **Nuevo Movimiento**, **Categorías**, **Tags** y **Sincronizar Sheets** entran enteras en la pantalla; si no alcanza el alto, los campos se deslizan.
+
 ## Filtros y columnas
 
 Filtros: período, tipo, categoría, tag y búsqueda en el detalle.

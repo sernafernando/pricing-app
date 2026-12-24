@@ -27,7 +27,9 @@ import {
   rangoPrecios,
   ventana,
 } from '../components/mercado/mercadoFormato';
+import PhoneTable from '../components/kit/PhoneTable';
 import styles from './Mercado.module.css';
+import phone from '../styles/phone.module.css';
 
 const VACIO = { titulo: '', marca: '', categoria: '' };
 
@@ -73,7 +75,7 @@ function Nosotros({ nuestro, verProductos, sinSaber }) {
 
 function Modelos({ modelos, conNuestro = false, verProductos = false, sinSaber = false }) {
   return (
-    <div className="table-container-tesla">
+    <PhoneTable className="table-container-tesla">
       <table className={`table-tesla striped ${styles.tabla}`} aria-label="Resumen por modelo">
         <thead className="table-tesla-head">
           <tr>
@@ -119,13 +121,13 @@ function Modelos({ modelos, conNuestro = false, verProductos = false, sinSaber =
           ))}
         </tbody>
       </table>
-    </div>
+    </PhoneTable>
   );
 }
 
 function Publicaciones({ publicaciones }) {
   return (
-    <div className="table-container-tesla">
+    <PhoneTable className="table-container-tesla">
       <table className={`table-tesla striped ${styles.tabla}`} aria-label="Publicaciones del mercado">
         <thead className="table-tesla-head">
           <tr>
@@ -164,7 +166,7 @@ function Publicaciones({ publicaciones }) {
           ))}
         </tbody>
       </table>
-    </div>
+    </PhoneTable>
   );
 }
 
@@ -229,7 +231,7 @@ export default function Mercado() {
   const rango = datos && ventana(datos.desde, datos.hasta, datos.dias);
 
   return (
-    <div className={styles.page}>
+    <div className={`${styles.page} ${phone.screen}`}>
       <header className={styles.header}>
         <h1 className={styles.title}>Mercado</h1>
         <p className={styles.description}>

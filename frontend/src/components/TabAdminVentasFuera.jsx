@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import api from '../services/api';
 import SearchInput from './SearchInput';
+import PhoneTable from './kit/PhoneTable';
 import styles from './TabRentabilidad.module.css';
 
 export default function TabAdminVentasFuera() {
@@ -168,7 +169,7 @@ export default function TabAdminVentasFuera() {
         {vendedoresExcluidos.length === 0 ? (
           <p className={styles.sinResultados}>No hay vendedores excluidos</p>
         ) : (
-          <div className={styles.tablaContainer}>
+          <PhoneTable className={styles.tablaContainer} fixed={2}>
             <table className={styles.tabla}>
               <thead>
                 <tr>
@@ -199,7 +200,7 @@ export default function TabAdminVentasFuera() {
                 ))}
               </tbody>
             </table>
-          </div>
+          </PhoneTable>
         )}
       </div>
 

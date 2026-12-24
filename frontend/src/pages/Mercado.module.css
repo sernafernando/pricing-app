@@ -256,3 +256,10 @@ a.nuestro:hover {
   flex-direction: column;
   gap: var(--spacing-sm);
 }
+
+/* Phone (tablas-celular): the name of the row wraps inside its pinned column. */
+@media (max-width: 768px) {
+  .fuerte {
+    white-space: normal;
+  }
+}

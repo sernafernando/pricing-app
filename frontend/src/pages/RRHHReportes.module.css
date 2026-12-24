@@ -318,6 +318,13 @@
   overflow-x: auto;
 }
 
+.subSections {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--spacing-lg);
+  margin-top: var(--spacing-lg);
+}
+
 @media (max-width: 768px) {
   .container { padding: var(--spacing-sm); }
   .header { flex-direction: column; align-items: flex-start; gap: var(--spacing-sm); }
@@ -327,4 +334,30 @@
   .tabs { overflow-x: auto; flex-wrap: nowrap; }
   .tab { white-space: nowrap; font-size: var(--font-xs); }
   .summaryCards { grid-template-columns: repeat(2, 1fr); }
+}
+
+/* Phone (tablas-celular): the two summaries of Sanciones, one under the other. */
+@media (max-width: 768px) {
+  .subSections {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .tabs > button {
+    flex: 0 0 auto;
+  }
+
+  /* Two in a row, or one when its figure needs it. */
+  .summaryCards {
+    display: flex;
+    flex-wrap: wrap;
+  }
+
+  .summaryCard {
+    flex: 1 1 40%;
+  }
+
+  .table .motivo {
+    min-width: 200px;
+    white-space: normal;
+  }
 }

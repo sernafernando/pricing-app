@@ -28,6 +28,10 @@ En **Agregar Productos a la Banlist** completá **Item IDs** y/o **EANs** (separ
 
 Más abajo está la tabla **Productos Baneados (N)** con buscador **Buscar por Item ID, EAN, código, descripción o motivo...**. Columnas: **Item ID / EAN**, **Código**, **Descripción**, **Motivo**, **Usuario**, **Fecha** y, si sos administrador, **Acciones**.
 
+## En el celular
+
+- Las tablas se deslizan con el MLA o la descripción del producto fijos. Tocá una fila para verla completa, con **Eliminar**.
+
 ## Filtros y columnas
 
 Sin filtros aparte del buscador por texto.

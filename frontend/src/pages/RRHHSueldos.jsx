@@ -13,7 +13,9 @@ import {
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import SearchInput from '../components/SearchInput';
+import PhoneTable from '../components/kit/PhoneTable';
 import styles from './RRHHSueldos.module.css';
+import phone from '../styles/phone.module.css';
 
 /**
  * RRHHSueldos.jsx — Pantalla de "Sueldos".
@@ -277,7 +279,7 @@ export default function RRHHSueldos() {
   };
 
   return (
-    <div className={styles.container}>
+    <div className={`${styles.container} ${phone.screen}`}>
       <div className={styles.header}>
         <div className={styles.headerTitle}>
           <DollarSign size={24} />
@@ -316,38 +318,40 @@ export default function RRHHSueldos() {
           {filteredData.length === 0 ? (
             <div className={styles.empty}>No se encontraron empleados</div>
           ) : (
-            <table className={styles.table}>
-              <thead>
-                <tr>
-                  <th>Legajo</th>
-                  <th>Apellido</th>
-                  <th>Nombre</th>
-                  <th>CUIL</th>
-                  <th>Empresa</th>
-                  <th>Banco</th>
-                  <th>Tipo Cuenta</th>
-                  <th>CBU</th>
-                  <th>Alias</th>
-                  <th>Nro. Cuenta</th>
-                </tr>
-              </thead>
-              <tbody>
-                {filteredData.map((e) => (
-                  <tr key={e.id || e.legajo} className={!e.banco_cbu ? styles.rowIncomplete : undefined}>
-                    <td>{e.legajo}</td>
-                    <td>{e.apellido}</td>
-                    <td>{e.nombre}</td>
-                    <td>{e.cuil || '-'}</td>
-                    <td>{e.empresa_nombre || '-'}</td>
-                    <td>{e.banco_nombre || '-'}</td>
-                    <td>{e.banco_tipo_cuenta || '-'}</td>
-                    <td>{e.banco_cbu || '-'}</td>
-                    <td>{e.banco_alias || '-'}</td>
-                    <td>{e.banco_nro_cuenta || '-'}</td>
+            <PhoneTable fixed={3}>
+              <table className={styles.table}>
+                <thead>
+                  <tr>
+                    <th>Legajo</th>
+                    <th>Apellido</th>
+                    <th>Nombre</th>
+                    <th>CUIL</th>
+                    <th>Empresa</th>
+                    <th>Banco</th>
+                    <th>Tipo Cuenta</th>
+                    <th>CBU</th>
+                    <th>Alias</th>
+                    <th>Nro. Cuenta</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {filteredData.map((e) => (
+                    <tr key={e.id || e.legajo} className={!e.banco_cbu ? styles.rowIncomplete : undefined}>
+                      <td>{e.legajo}</td>
+                      <td>{e.apellido}</td>
+                      <td>{e.nombre}</td>
+                      <td>{e.cuil || '-'}</td>
+                      <td>{e.empresa_nombre || '-'}</td>
+                      <td>{e.banco_nombre || '-'}</td>
+                      <td>{e.banco_tipo_cuenta || '-'}</td>
+                      <td>{e.banco_cbu || '-'}</td>
+                      <td>{e.banco_alias || '-'}</td>
+                      <td>{e.banco_nro_cuenta || '-'}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </PhoneTable>
           )}
         </div>
       )}
@@ -355,14 +359,14 @@ export default function RRHHSueldos() {
       {/* ── Sección: Horas Extras del período (Batch 7 — T-7.2) ── */}
       {puedeVerHE && (
         <section className={styles.heSection} aria-labelledby="he-section-title">
-          <div className={styles.heHeader}>
+          <div className={`${styles.heHeader} ${phone.wrap}`}>
             <div className={styles.headerTitle}>
               <Clock size={22} />
               <h2 id="he-section-title" className={styles.heTitle}>
                 Horas Extras del Período
               </h2>
             </div>
-            <div className={styles.heHeaderActions}>
+            <div className={`${styles.heHeaderActions} ${phone.wrap}`}>
               <label className={styles.heLabel} htmlFor="he-periodo-input">
                 Período
               </label>
@@ -399,7 +403,7 @@ export default function RRHHSueldos() {
               <span className={styles.heStatLabel}>Total horas 100%</span>
               <span className={styles.heStatValue}>{formatNumeroAR(resumenHE.totalHoras100)}</span>
             </div>
-            <div className={styles.heStatActions}>
+            <div className={`${styles.heStatActions} ${phone.wrap}`}>
               <button
                 className={styles.btnSecondary}
                 onClick={handleVerDetalleHE}
@@ -440,38 +444,40 @@ export default function RRHHSueldos() {
                   No hay horas extras liquidadas para el período {periodoHE || '—'}.
                 </div>
               ) : (
-                <table className={styles.table}>
-                  <thead>
-                    <tr>
-                      <th>Legajo</th>
-                      <th>Apellido y Nombre</th>
-                      <th className={styles.colNumeric}>Horas 50%</th>
-                      <th className={styles.colNumeric}>Horas 100%</th>
-                      <th className={styles.colNumeric}>Horas equivalentes</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {empleadosHE.map((e) => {
-                      const horas50 = e.minutos_50 / 60;
-                      const horas100 = e.minutos_100 / 60;
-                      // Convención: horas equivalentes = h50 * 1.5 + h100 * 2.0.
-                      const horasEq = horas50 * 1.5 + horas100 * 2.0;
-                      return (
-                        <tr key={e.empleado_id}>
-                          <td>{e.legajo}</td>
-                          <td>{e.apellido_nombre}</td>
-                          <td className={styles.colNumeric} title={formatMinutos(e.minutos_50)}>
-                            {formatNumeroAR(horas50)}
-                          </td>
-                          <td className={styles.colNumeric} title={formatMinutos(e.minutos_100)}>
-                            {formatNumeroAR(horas100)}
-                          </td>
-                          <td className={styles.colNumeric}>{formatNumeroAR(horasEq)}</td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
+                <PhoneTable fixed={2}>
+                  <table className={styles.table}>
+                    <thead>
+                      <tr>
+                        <th>Legajo</th>
+                        <th>Apellido y Nombre</th>
+                        <th className={styles.colNumeric}>Horas 50%</th>
+                        <th className={styles.colNumeric}>Horas 100%</th>
+                        <th className={styles.colNumeric}>Horas equivalentes</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {empleadosHE.map((e) => {
+                        const horas50 = e.minutos_50 / 60;
+                        const horas100 = e.minutos_100 / 60;
+                        // Convención: horas equivalentes = h50 * 1.5 + h100 * 2.0.
+                        const horasEq = horas50 * 1.5 + horas100 * 2.0;
+                        return (
+                          <tr key={e.empleado_id}>
+                            <td>{e.legajo}</td>
+                            <td>{e.apellido_nombre}</td>
+                            <td className={styles.colNumeric} title={formatMinutos(e.minutos_50)}>
+                              {formatNumeroAR(horas50)}
+                            </td>
+                            <td className={styles.colNumeric} title={formatMinutos(e.minutos_100)}>
+                              {formatNumeroAR(horas100)}
+                            </td>
+                            <td className={styles.colNumeric}>{formatNumeroAR(horasEq)}</td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </PhoneTable>
               )}
             </div>
           )}

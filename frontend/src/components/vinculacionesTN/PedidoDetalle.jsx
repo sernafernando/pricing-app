@@ -14,6 +14,7 @@ import {
   valorTexto,
 } from './pedidosFormat';
 import { formatFecha, mensajeError } from './vinculacionesFormat';
+import PhoneTable from '../kit/PhoneTable';
 import styles from './Pedidos.module.css';
 
 const ladoDe = (campo, valor) => {
@@ -33,32 +34,34 @@ function Campos({ comparacion }) {
   const campos = Object.entries(comparacion?.fields ?? {});
   if (campos.length === 0) return <p className={styles.nota}>Todavía no hay un pedido de GBP para comparar.</p>;
   return (
-    <table className={styles.tablaCampos} aria-label="Comparación campo por campo">
-      <thead>
-        <tr>
-          <th scope="col">Campo</th>
-          <th scope="col">Pricing mandaría</th>
-          <th scope="col">GBP creó</th>
-          <th scope="col">Resultado</th>
-        </tr>
-      </thead>
-      <tbody>
-        {campos.map(([nombre, entrada]) => {
-          const { clave, texto } = resultadoCampo(entrada);
-          return (
-            <tr key={nombre}>
-              <th scope="row">{CAMPO[nombre] ?? nombre}</th>
-              <td>{ladoDe(nombre, entrada.ours)}</td>
-              <td>{ladoDe(nombre, entrada.gbp)}</td>
-              <td>
-                <span className={`${styles.resultado} ${styles[clave]}`}>{texto}</span>
-                {clave === 'esperada' && NOTA_ESPERADA[nombre] && <span className={styles.secundario}>{NOTA_ESPERADA[nombre]}</span>}
-              </td>
-            </tr>
-          );
-        })}
-      </tbody>
-    </table>
+    <PhoneTable>
+      <table className={styles.tablaCampos} aria-label="Comparación campo por campo">
+        <thead>
+          <tr>
+            <th scope="col">Campo</th>
+            <th scope="col">Pricing mandaría</th>
+            <th scope="col">GBP creó</th>
+            <th scope="col">Resultado</th>
+          </tr>
+        </thead>
+        <tbody>
+          {campos.map(([nombre, entrada]) => {
+            const { clave, texto } = resultadoCampo(entrada);
+            return (
+              <tr key={nombre}>
+                <th scope="row">{CAMPO[nombre] ?? nombre}</th>
+                <td>{ladoDe(nombre, entrada.ours)}</td>
+                <td>{ladoDe(nombre, entrada.gbp)}</td>
+                <td>
+                  <span className={`${styles.resultado} ${styles[clave]}`}>{texto}</span>
+                  {clave === 'esperada' && NOTA_ESPERADA[nombre] && <span className={styles.secundario}>{NOTA_ESPERADA[nombre]}</span>}
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </PhoneTable>
   );
 }
 

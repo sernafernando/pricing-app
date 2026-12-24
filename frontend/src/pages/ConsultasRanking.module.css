@@ -1212,3 +1212,46 @@
 .spinIcon {
   animation: spin 1s linear infinite;
 }
+
+/* Phone (tablas-celular): the description stays in sight instead of the code. */
+@media (max-width: 768px) {
+  .thSticky,
+  .tdSticky {
+    position: static;
+  }
+
+  /* The whole page scrolls: the filters and figures would leave no height to a list that scrolls by itself. */
+  .page {
+    height: auto;
+    overflow: visible;
+  }
+
+  .resumenWrap {
+    overflow: visible;
+  }
+
+  .tableScroll {
+    flex: none;
+  }
+
+  .kpiCard {
+    min-width: 0;
+  }
+
+  .kpiLabel,
+  .kpiSub,
+  .notaSinCosto {
+    white-space: normal;
+  }
+
+  /* The warehouses open at the foot of the screen: beside their button they went past its edge, "Aplicar" included. */
+  .popoverAnchor {
+    position: fixed;
+    inset: auto 12px 12px;
+    z-index: var(--z-popover);
+  }
+
+  .popover {
+    width: auto;
+  }
+}

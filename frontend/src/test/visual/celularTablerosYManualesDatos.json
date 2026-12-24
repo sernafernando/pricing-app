@@ -1,0 +1,769 @@
+{
+ "/cuentas-corrientes/sucursales": [
+  {
+   "bra_id": 1000,
+   "bra_desc": "Sucursal inventada"
+  }
+ ],
+ "/cuentas-corrientes/proveedores": {
+  "total": 8,
+  "synced_at": "2026-12-22T14:00:00",
+  "data": [
+   {
+    "id": 1000,
+    "bra_id": 1000,
+    "sucursal": "Dato 1",
+    "id_proveedor": 1000,
+    "proveedor": "Laura Gómez",
+    "id_cliente": 1000,
+    "cliente": "Laura Gómez",
+    "vendedor": "Laura Gómez",
+    "monto_total": 1284500.55,
+    "monto_abonado": 1284500.55,
+    "pendiente": 1284500.55,
+    "saldo": 1284500.55
+   },
+   {
+    "id": 1001,
+    "bra_id": 1001,
+    "sucursal": "Dato 2",
+    "id_proveedor": 1001,
+    "proveedor": "Martín Pereyra",
+    "id_cliente": 1001,
+    "cliente": "Martín Pereyra",
+    "vendedor": "Martín Pereyra",
+    "monto_total": 1298277.55,
+    "monto_abonado": 1298277.55,
+    "pendiente": 1284500.55,
+    "saldo": 1298277.55
+   }
+  ]
+ },
+ "/cuentas-corrientes/clientes": {
+  "total": 8,
+  "synced_at": "2026-12-22T14:00:00",
+  "data": [
+   {
+    "id": 1000,
+    "bra_id": 1000,
+    "sucursal": "Dato 1",
+    "id_proveedor": 1000,
+    "proveedor": "Laura Gómez",
+    "id_cliente": 1000,
+    "cliente": "Laura Gómez",
+    "vendedor": "Laura Gómez",
+    "monto_total": 1284500.55,
+    "monto_abonado": 1284500.55,
+    "pendiente": 1284500.55,
+    "saldo": 1284500.55
+   },
+   {
+    "id": 1001,
+    "bra_id": 1001,
+    "sucursal": "Dato 2",
+    "id_proveedor": 1001,
+    "proveedor": "Martín Pereyra",
+    "id_cliente": 1001,
+    "cliente": "Martín Pereyra",
+    "vendedor": "Martín Pereyra",
+    "monto_total": 1298277.55,
+    "monto_abonado": 1298277.55,
+    "pendiente": 1284500.55,
+    "saldo": 1298277.55
+   }
+  ]
+ },
+ "/config-operaciones/operadores": [
+  {
+   "id": 1000,
+   "pin": "Dato 1",
+   "nombre": "Laura Gómez",
+   "activo": true,
+   "created_at": "2026-12-22T14:30:00"
+  },
+  {
+   "id": 1001,
+   "pin": "Dato 2",
+   "nombre": "Martín Pereyra",
+   "activo": true,
+   "created_at": "2026-12-21T14:30:00"
+  }
+ ],
+ "/config-operaciones/tabs": [
+  {
+   "id": 1000,
+   "tab_key": "Dato 1",
+   "page_path": "Dato 1",
+   "label": "Laura Gómez",
+   "timeout_minutos": 3,
+   "activo": true,
+   "created_at": "2026-12-22T14:30:00"
+  },
+  {
+   "id": 1001,
+   "tab_key": "Dato 2",
+   "page_path": "Dato 2",
+   "label": "Martín Pereyra",
+   "timeout_minutos": 4,
+   "activo": true,
+   "created_at": "2026-12-21T14:30:00"
+  }
+ ],
+ "/config-operaciones/costos": [
+  {
+   "id": 1000,
+   "logistica_id": 1000,
+   "logistica_nombre": "Laura Gómez",
+   "cordon": "Dato 1",
+   "costo": 1284500.55,
+   "costo_turbo": 1284500.55,
+   "vigente_desde": "2026-12-22",
+   "created_at": "2026-12-22T14:30:00"
+  },
+  {
+   "id": 1001,
+   "logistica_id": 1001,
+   "logistica_nombre": "Martín Pereyra",
+   "cordon": "Dato 2",
+   "costo": 1298277.55,
+   "costo_turbo": 1298277.55,
+   "vigente_desde": "2026-12-21",
+   "created_at": "2026-12-21T14:30:00"
+  }
+ ],
+ "/logisticas": [
+  {
+   "id": 1000,
+   "nombre": "Laura Gómez",
+   "activa": true,
+   "color": "#3b82f6",
+   "pistoleado_asigna": true
+  },
+  {
+   "id": 1001,
+   "nombre": "Martín Pereyra",
+   "activa": true,
+   "color": "#22c55e",
+   "pistoleado_asigna": false
+  }
+ ],
+ "/config-operaciones/lluvia-offset": {
+  "tipo": "fijo",
+  "valor": 1500
+ },
+ "/transportes": [
+  {
+   "id": 1000,
+   "nombre": "Laura Gómez",
+   "cuit": "30-70000000-1",
+   "direccion": "Av. San Martín 1200, Piso 3 Depto B",
+   "cp": "Dato 1",
+   "localidad": "Rosario",
+   "telefono": "+54 9 11 5555-0000",
+   "horario": "Dato 1",
+   "activa": true,
+   "color": "#3b82f6"
+  },
+  {
+   "id": 1001,
+   "nombre": "Martín Pereyra",
+   "cuit": "30-70000001-1",
+   "direccion": "Av. San Martín 1237, Piso 3 Depto B",
+   "cp": "Dato 2",
+   "localidad": "San Miguel de Tucumán",
+   "telefono": "+54 9 11 5555-0001",
+   "horario": "Dato 2",
+   "activa": true,
+   "color": "#22c55e"
+  }
+ ],
+ "/config-operaciones/tamanos-bulto": {
+  "chico_max_volumen_cm3": 4500,
+  "chico_max_peso_kg": 4500,
+  "mediano_max_volumen_cm3": 4500,
+  "mediano_max_peso_kg": 4500,
+  "grande_lado_cm": 4500,
+  "auto_cargar": true,
+  "updated_at": "2026-12-22T14:30:00",
+  "tamanos": [
+   "Dato 1",
+   "Dato 2"
+  ]
+ },
+ "/nubimetrics/estado": {
+  "activo": true,
+  "motivo_apagado": "Texto inventado para ver cómo entra un comentario de largo normal en la pantalla.",
+  "configurado": true,
+  "llamadas_por_dia": 3,
+  "llamadas_por_hora": 3,
+  "consultas_por_usuario_hora": 3,
+  "limite_aprendido": "Dato 1",
+  "usadas_hoy": 3,
+  "usadas_esta_hora": 3,
+  "uso": [
+   {
+    "fecha": "2026-12-16",
+    "llamadas": 1284,
+    "fallidas": 12
+   },
+   {
+    "fecha": "2026-12-17",
+    "llamadas": 1284,
+    "fallidas": 12
+   },
+   {
+    "fecha": "2026-12-18",
+    "llamadas": 1284,
+    "fallidas": 12
+   },
+   {
+    "fecha": "2026-12-19",
+    "llamadas": 1284,
+    "fallidas": 12
+   },
+   {
+    "fecha": "2026-12-20",
+    "llamadas": 1284,
+    "fallidas": 12
+   },
+   {
+    "fecha": "2026-12-21",
+    "llamadas": 1284,
+    "fallidas": 12
+   },
+   {
+    "fecha": "2026-12-22",
+    "llamadas": 1284,
+    "fallidas": 12
+   }
+  ]
+ },
+ "/crm/etapas": {
+  "etapas": [
+   {
+    "id": 1000,
+    "nombre": "Laura Gómez",
+    "orden": 3,
+    "probabilidad": 3,
+    "resultado": "abierta",
+    "activa": true
+   },
+   {
+    "id": 1001,
+    "nombre": "Martín Pereyra",
+    "orden": 4,
+    "probabilidad": 4,
+    "resultado": "ganada",
+    "activa": true
+   }
+  ]
+ },
+ "/marcas-pm": [
+  {
+   "id": 1000,
+   "marca": "TP-LINK",
+   "categoria": "Conectividad y Redes",
+   "usuario_id": 1000,
+   "usuario_nombre": "Laura Gómez",
+   "usuario_email": "persona0@example.com"
+  },
+  {
+   "id": 1001,
+   "marca": "EPSON",
+   "categoria": "Impresión",
+   "usuario_id": 1001,
+   "usuario_nombre": "Martín Pereyra",
+   "usuario_email": "persona1@example.com"
+  }
+ ],
+ "/usuarios/pms": [
+  {
+   "id": 1000,
+   "nombre": "Laura Gómez",
+   "email": "persona0@example.com",
+   "rol": "Dato 1"
+  },
+  {
+   "id": 1001,
+   "nombre": "Martín Pereyra",
+   "email": "persona1@example.com",
+   "rol": "Dato 2"
+  }
+ ],
+ "/marcas-pm/sub-pms/conteos": {
+  "conteos": [
+   {
+    "usuario_id": 1000,
+    "total": 128
+   },
+   {
+    "usuario_id": 1001,
+    "total": 128
+   }
+  ]
+ },
+ "/marcas-pm/sub-pms/scope": {
+  "grants": [
+   {
+    "id": 1000,
+    "marca": "TP-LINK",
+    "categoria": "Conectividad y Redes",
+    "usuario_id": 1000,
+    "usuario_nombre": "Laura Gómez"
+   },
+   {
+    "id": 1001,
+    "marca": "EPSON",
+    "categoria": "Impresión",
+    "usuario_id": 1001,
+    "usuario_nombre": "Martín Pereyra"
+   }
+  ]
+ },
+ "/marcas-pm/sub-pms/usuario/1000": {
+  "pares": [
+   {
+    "marca": "TP-LINK",
+    "categoria": "Conectividad y Redes"
+   },
+   {
+    "marca": "EPSON",
+    "categoria": "Impresión"
+   }
+  ],
+  "total": 128
+ },
+ "/stats": {},
+ "/stats-dinamicos": {
+  "total_productos": 8421,
+  "nuevos_ultimos_7_dias": 12,
+  "nuevos_sin_precio": 4,
+  "con_stock_sin_precio": 31,
+  "sin_mla_no_banlist": 88,
+  "sin_mla_con_stock": 20,
+  "sin_mla_sin_stock": 68,
+  "sin_mla_nuevos": 3,
+  "mejor_oferta_sin_rebate": 9,
+  "markup_negativo_clasica": 7,
+  "markup_negativo_rebate": 3,
+  "markup_negativo_oferta": 2,
+  "markup_negativo_web": 1,
+  "con_stock": 3120,
+  "con_precio": 6100,
+  "por_pm": []
+ },
+ "/dashboard-tplink/metricas-generales": {
+  "total_ventas_ml": 1284500.55,
+  "total_limpio": 1284500.55,
+  "cantidad_operaciones": 3,
+  "cantidad_unidades": 3,
+  "total_envios": 1284500.55,
+  "total_ganancia": 1284500.55,
+  "total_costo": 1284500.55,
+  "markup_porcentaje": 23.5,
+  "total_comisiones": 1284500.55
+ },
+ "/dashboard-tplink/por-categoria": [
+  {
+   "categoria": "Conectividad y Redes",
+   "total_ventas": 1284500.55,
+   "total_limpio": 1284500.55,
+   "cantidad_operaciones": 3,
+   "total_ganancia": 1284500.55,
+   "markup_porcentaje": 23.5
+  },
+  {
+   "categoria": "Impresión",
+   "total_ventas": 1284500.55,
+   "total_limpio": 1284500.55,
+   "cantidad_operaciones": 4,
+   "total_ganancia": 1284500.55,
+   "markup_porcentaje": 23.5
+  }
+ ],
+ "/dashboard-tplink/por-logistica": [
+  {
+   "tipo_logistica": "Dato 1",
+   "total_ventas": 1284500.55,
+   "total_envios": 1284500.55,
+   "cantidad_operaciones": 3
+  },
+  {
+   "tipo_logistica": "Dato 2",
+   "total_ventas": 1284500.55,
+   "total_envios": 1284500.55,
+   "cantidad_operaciones": 4
+  }
+ ],
+ "/dashboard-tplink/por-dia": [
+  {
+   "fecha": "2026-12-22",
+   "total_ventas": 1284500.55,
+   "total_limpio": 1284500.55,
+   "cantidad_operaciones": 3,
+   "total_ganancia": 1284500.55
+  },
+  {
+   "fecha": "2026-12-21",
+   "total_ventas": 1284500.55,
+   "total_limpio": 1284500.55,
+   "cantidad_operaciones": 4,
+   "total_ganancia": 1284500.55
+  }
+ ],
+ "/dashboard-tplink/top-productos": [
+  {
+   "item_id": 1000,
+   "codigo": "7790000001210",
+   "descripcion": "Router Inalámbrico Archer AX55 AX3000 Doble Banda Gigabit Wi-Fi 6",
+   "marca": "TP-LINK",
+   "total_ventas": 1284500.55,
+   "cantidad_operaciones": 3,
+   "cantidad_unidades": 3,
+   "total_ganancia": 1284500.55,
+   "markup_porcentaje": 23.5
+  },
+  {
+   "item_id": 1001,
+   "codigo": "7790000001211",
+   "descripcion": "Impresora Multifunción EcoTank L3250 Color Wi-Fi Negro",
+   "marca": "EPSON",
+   "total_ventas": 1284500.55,
+   "cantidad_operaciones": 4,
+   "cantidad_unidades": 4,
+   "total_ganancia": 1284500.55,
+   "markup_porcentaje": 23.5
+  }
+ ],
+ "/dashboard-tplink/categorias-disponibles": [
+  "Dato 1",
+  "Dato 2"
+ ],
+ "/ml-publications/layouts/paneles_tplink": {
+  "columns": null,
+  "preset_activo_id": null
+ },
+ "/dashboard-tplink/operaciones": [
+  {
+   "id_operacion": 1000,
+   "ml_id": "Dato 1",
+   "fecha_venta": "2026-12-22T14:30:00",
+   "item_id": 1000,
+   "codigo": "7790000001210",
+   "descripcion": "Router Inalámbrico Archer AX55 AX3000 Doble Banda Gigabit Wi-Fi 6",
+   "categoria": "Conectividad y Redes",
+   "marca": "TP-LINK",
+   "cantidad": 3,
+   "monto_unitario": 1284500.55,
+   "monto_total": 1284500.55,
+   "monto_limpio": 1284500.55,
+   "costo_envio": 1284500.55,
+   "tipo_logistica": "Dato 1",
+   "is_cancelled": true,
+   "costo_sin_iva": 1284500.55,
+   "costo_total": 1284500.55,
+   "comision_porcentaje": 23.5,
+   "comision_pesos": 1284500.55,
+   "markup_porcentaje": 23.5,
+   "ganancia": "Dato 1"
+  },
+  {
+   "id_operacion": 1001,
+   "ml_id": "Dato 2",
+   "fecha_venta": "2026-12-21T14:30:00",
+   "item_id": 1001,
+   "codigo": "7790000001211",
+   "descripcion": "Impresora Multifunción EcoTank L3250 Color Wi-Fi Negro",
+   "categoria": "Impresión",
+   "marca": "EPSON",
+   "cantidad": 4,
+   "monto_unitario": 1284500.55,
+   "monto_total": 1284500.55,
+   "monto_limpio": 1284500.55,
+   "costo_envio": 1284500.55,
+   "tipo_logistica": "Dato 2",
+   "is_cancelled": false,
+   "costo_sin_iva": 1284500.55,
+   "costo_total": 1284500.55,
+   "comision_porcentaje": 23.5,
+   "comision_pesos": 1284500.55,
+   "markup_porcentaje": 23.5,
+   "ganancia": "Dato 2"
+  }
+ ],
+ "/dashboard-tplink/stock": [
+  {
+   "codigo": "7790000001210",
+   "descripcion": "Router Inalámbrico Archer AX55 AX3000 Doble Banda Gigabit Wi-Fi 6",
+   "stock": 3,
+   "costo_lista8": 1284500.55,
+   "moneda_original": "USD",
+   "cotizacion": 1284500.55
+  },
+  {
+   "codigo": "7790000001211",
+   "descripcion": "Impresora Multifunción EcoTank L3250 Color Wi-Fi Negro",
+   "stock": 4,
+   "costo_lista8": 1284500.55,
+   "moneda_original": "ARS",
+   "cotizacion": 1284500.55
+  }
+ ],
+ "/rrhh/empleados/datos-bancarios": [
+  {
+   "empleado_id": 1000,
+   "legajo": "Dato 1",
+   "apellido": "Dato 1",
+   "nombre": "Laura Gómez",
+   "cuil": "30-70000000-1",
+   "empresa_nombre": "Laura Gómez",
+   "banco_nombre": "Laura Gómez",
+   "banco_cbu": "0000003100010000000001",
+   "banco_alias": "alias.inventado.uno",
+   "banco_tipo_cuenta": "Caja de ahorro",
+   "banco_nro_cuenta": "4000-1234567-8"
+  },
+  {
+   "empleado_id": 1001,
+   "legajo": "Dato 2",
+   "apellido": "Dato 2",
+   "nombre": "Martín Pereyra",
+   "cuil": "30-70000001-1",
+   "empresa_nombre": "Martín Pereyra",
+   "banco_nombre": "Martín Pereyra",
+   "banco_cbu": "0000003100010000000001",
+   "banco_alias": "alias.inventado.uno",
+   "banco_tipo_cuenta": "Caja de ahorro",
+   "banco_nro_cuenta": "4000-1234567-8"
+  }
+ ],
+ "/rrhh/horas-extras": {
+  "items": [
+   {
+    "id": 1000,
+    "empleado_id": 1000,
+    "empleado_nombre": "Laura Gómez",
+    "empleado_legajo": "Laura Gómez",
+    "fecha": "2026-12-22",
+    "turno_esperado_minutos": 3,
+    "trabajado_minutos": 3,
+    "extras_minutos": 3,
+    "tipo_dia": "Dato 1",
+    "porcentaje_recargo": "Dato 1",
+    "estado": "pendiente",
+    "error_tipo": "Dato 1",
+    "aprobado_por_nombre": "Laura Gómez",
+    "aprobado_at": "2026-12-22T14:30:00",
+    "motivo_rechazo": null,
+    "reabierto_por_nombre": "Laura Gómez",
+    "reabierto_at": "2026-12-22T14:30:00",
+    "motivo_reapertura": "Texto inventado para ver cómo entra un comentario de largo normal en la pantalla.",
+    "liquidacion_periodo": "Dato 1",
+    "liquidado_at": "2026-12-22T14:30:00",
+    "generada_por": "Dato 1",
+    "observaciones": "Texto inventado para ver cómo entra un comentario de largo normal en la pantalla.",
+    "fichada_entrada": {
+     "id": 1000,
+     "timestamp": "2026-12-22T14:30:00",
+     "tipo": "Dato 1",
+     "origen": "Dato 1"
+    },
+    "fichada_salida": {
+     "id": 1000,
+     "timestamp": "2026-12-22T14:30:00",
+     "tipo": "Dato 1",
+     "origen": "Dato 1"
+    },
+    "alertas_no_leidas": 3,
+    "created_at": "2026-12-22T14:30:00",
+    "updated_at": "2026-12-22T14:30:00"
+   },
+   {
+    "id": 1001,
+    "empleado_id": 1001,
+    "empleado_nombre": "Martín Pereyra",
+    "empleado_legajo": "Martín Pereyra",
+    "fecha": "2026-12-21",
+    "turno_esperado_minutos": 4,
+    "trabajado_minutos": 4,
+    "extras_minutos": 4,
+    "tipo_dia": "Dato 2",
+    "porcentaje_recargo": "Dato 2",
+    "estado": "activo",
+    "error_tipo": "Dato 2",
+    "aprobado_por_nombre": "Martín Pereyra",
+    "aprobado_at": "2026-12-21T14:30:00",
+    "motivo_rechazo": null,
+    "reabierto_por_nombre": "Martín Pereyra",
+    "reabierto_at": "2026-12-21T14:30:00",
+    "motivo_reapertura": "Texto inventado para ver cómo entra un comentario de largo normal en la pantalla.",
+    "liquidacion_periodo": "Dato 2",
+    "liquidado_at": "2026-12-21T14:30:00",
+    "generada_por": "Dato 2",
+    "observaciones": "Texto inventado para ver cómo entra un comentario de largo normal en la pantalla.",
+    "fichada_entrada": {
+     "id": 1001,
+     "timestamp": "2026-12-21T14:30:00",
+     "tipo": "Dato 2",
+     "origen": "Dato 2"
+    },
+    "fichada_salida": {
+     "id": 1001,
+     "timestamp": "2026-12-21T14:30:00",
+     "tipo": "Dato 2",
+     "origen": "Dato 2"
+    },
+    "alertas_no_leidas": 4,
+    "created_at": "2026-12-21T14:30:00",
+    "updated_at": "2026-12-21T14:30:00"
+   }
+  ],
+  "total": 128,
+  "page": 1,
+  "page_size": 50
+ },
+ "/notificaciones": [
+  {
+   "id": 90,
+   "item_id": 5012,
+   "tipo": "chat.sales_order",
+   "mensaje": "Laura Gómez te mencionó en la venta 5012: @Martín Pereyra ¿podés confirmar la dirección de entrega antes de las 14? Va el archivo remito_de_la_venta_inventada_5012_firmado_por_el_cliente.pdf",
+   "fecha_creacion": "2026-12-22T14:30:00",
+   "pm": "Laura Gómez",
+   "severidad": "INFO",
+   "estado": "pendiente",
+   "leida": true
+  },
+  {
+   "item_id": 1000,
+   "ml_id": "MLA1000000001",
+   "id_operacion": 1,
+   "codigo_producto": "7790000001210",
+   "descripcion_producto": "Router Inalámbrico Archer AX55 AX3000 Doble Banda Gigabit Wi-Fi 6",
+   "tipo": "markup_bajo",
+   "mensaje": "Markup inventado por debajo del objetivo",
+   "markup_real": -3.5,
+   "markup_objetivo": 23.5,
+   "monto_venta": 1284500.55,
+   "costo_operacion": 984500.55,
+   "costo_envio": 4500.55,
+   "costo_actual": 984500.55,
+   "cantidad": 1,
+   "tipo_publicacion": "Clásica",
+   "comision_ml": 13.5,
+   "iva_porcentaje": 21,
+   "fecha_venta": "2026-12-22T14:30:00",
+   "fecha_creacion": "2026-12-22T14:30:00",
+   "pm": "Laura Gómez",
+   "severidad": "URGENT",
+   "estado": "pendiente",
+   "leida": true,
+   "id": 1
+  },
+  {
+   "item_id": 1000,
+   "ml_id": "MLA1000000001",
+   "id_operacion": 1,
+   "codigo_producto": "7790000001210",
+   "descripcion_producto": "Router Inalámbrico Archer AX55 AX3000 Doble Banda Gigabit Wi-Fi 6",
+   "tipo": "markup_bajo",
+   "mensaje": "Markup inventado por debajo del objetivo",
+   "markup_real": -3.5,
+   "markup_objetivo": 23.5,
+   "monto_venta": 1284500.55,
+   "costo_operacion": 984500.55,
+   "costo_envio": 4500.55,
+   "costo_actual": 984500.55,
+   "cantidad": 1,
+   "tipo_publicacion": "Clásica",
+   "comision_ml": 13.5,
+   "iva_porcentaje": 21,
+   "fecha_venta": "2026-12-22T14:30:00",
+   "fecha_creacion": "2026-12-22T14:30:00",
+   "pm": "Laura Gómez",
+   "severidad": "URGENT",
+   "estado": "pendiente",
+   "leida": true,
+   "id": 2
+  }
+ ],
+ "/notificaciones/agrupadas": [
+  {
+   "item_id": 1000,
+   "tipo": "markup_bajo",
+   "markup_real": -3.5,
+   "codigo_producto": "7790000001210",
+   "descripcion_producto": "Router Inalámbrico Archer AX55 AX3000 Doble Banda Gigabit Wi-Fi 6",
+   "count": 2,
+   "pm": "Laura Gómez",
+   "primera_fecha": "2026-12-22T14:30:00",
+   "ultima_fecha": "2026-12-22T14:30:00",
+   "notificaciones_ids": [
+    1,
+    2
+   ],
+   "notificacion_reciente": {
+    "item_id": 1000,
+    "ml_id": "MLA1000000001",
+    "id_operacion": 1,
+    "codigo_producto": "7790000001210",
+    "descripcion_producto": "Router Inalámbrico Archer AX55 AX3000 Doble Banda Gigabit Wi-Fi 6",
+    "tipo": "markup_bajo",
+    "mensaje": "Markup inventado por debajo del objetivo",
+    "markup_real": -3.5,
+    "markup_objetivo": 23.5,
+    "monto_venta": 1284500.55,
+    "costo_operacion": 984500.55,
+    "costo_envio": 4500.55,
+    "costo_actual": 984500.55,
+    "cantidad": 1,
+    "tipo_publicacion": "Clásica",
+    "comision_ml": 13.5,
+    "iva_porcentaje": 21,
+    "fecha_venta": "2026-12-22T14:30:00",
+    "fecha_creacion": "2026-12-22T14:30:00",
+    "pm": "Laura Gómez",
+    "severidad": "URGENT",
+    "estado": "pendiente",
+    "leida": true,
+    "id": 1
+   }
+  },
+  {
+   "item_id": 5012,
+   "tipo": "chat.sales_order",
+   "markup_real": null,
+   "codigo_producto": null,
+   "descripcion_producto": null,
+   "count": 1,
+   "pm": "Laura Gómez",
+   "primera_fecha": "2026-12-22T14:30:00",
+   "ultima_fecha": "2026-12-22T14:30:00",
+   "notificaciones_ids": [
+    90
+   ],
+   "notificacion_reciente": {
+    "id": 90,
+    "item_id": 5012,
+    "tipo": "chat.sales_order",
+    "mensaje": "Laura Gómez te mencionó en la venta 5012: @Martín Pereyra ¿podés confirmar la dirección de entrega antes de las 14? Va el archivo remito_de_la_venta_inventada_5012_firmado_por_el_cliente.pdf",
+    "fecha_creacion": "2026-12-22T14:30:00",
+    "pm": "Laura Gómez",
+    "severidad": "INFO",
+    "estado": "pendiente",
+    "leida": true
+   }
+  }
+ ],
+ "/notificaciones/stats": {
+  "total": 1284,
+  "no_leidas": 128,
+  "leidas": 1156
+ },
+ "/notificaciones/total": {
+  "total": 1284,
+  "pms": [
+   "Laura Gómez"
+  ]
+ }
+}

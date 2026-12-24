@@ -524,3 +524,20 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* Phone (tablas-celular): a real cell, so the pinned one is as high as its row. */
+@media (max-width: 768px) {
+  .cellClaim {
+    display: table-cell;
+  }
+
+  .claimId,
+  .orderId {
+    display: block;
+  }
+
+  .syncSuccess,
+  .syncError {
+    white-space: normal;
+  }
+}

@@ -476,3 +476,20 @@
 }
 .btnSecondary:hover:not(:disabled) { background: var(--cf-bg-hover); }
 .btnSecondary:disabled { opacity: 0.5; cursor: not-allowed; }
+
+/* A phone (tablas-celular): what does not fit side by side goes one under the other. */
+@media (max-width: 768px) {
+  .header,
+  .headerActions {
+    flex-wrap: wrap;
+  }
+
+  .grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .formRow {
+    flex-direction: column;
+    gap: 0;
+  }
+}

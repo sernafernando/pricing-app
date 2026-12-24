@@ -4,6 +4,7 @@ import { marked } from 'marked';
 import { loadNovedades } from '../novedades/loadNovedades';
 import { sanitizeHtml } from '../utils/sanitizeHtml';
 import styles from './Novedades.module.css';
+import phone from '../styles/phone.module.css';
 
 // Prose tags a changelog entry may reasonably need beyond the shared
 // sanitizeHtml default allowlist (strong/b/em/i/u/br/p/ul/ol/li/a).
@@ -81,7 +82,7 @@ export default function Novedades() {
   }, [entries]);
 
   return (
-    <div className={styles.page}>
+    <div className={`${styles.page} ${phone.screen}`}>
       <div className={styles.header}>
         <p className={styles.eyebrow}>
           <Sparkles size={14} aria-hidden="true" />

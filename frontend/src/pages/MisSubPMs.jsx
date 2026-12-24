@@ -12,6 +12,7 @@ import { clavesDesdePayload, extraerError } from './misSubPMsHelpers';
 import { useAuthStore } from '../store/authStore';
 import { usePermisos } from '../contexts/PermisosContext';
 import styles from './MisSubPMs.module.css';
+import phone from '../styles/phone.module.css';
 
 /**
  * Builds the collision-proof set-arithmetic (Slice 3's T3.1, deferred here
@@ -489,7 +490,7 @@ export default function MisSubPMs() {
   const paresGuardados = [...baseline].filter((key) => pairsByKey.has(key)).length;
 
   return (
-    <div className={styles.container}>
+    <div className={`${styles.container} ${phone.screen}`}>
       <h1 className={styles.title}>{esAdmin ? 'Sub-PMs' : 'Mis Sub-PMs'}</h1>
       <p className={styles.subtitle}>
         {esAdmin

@@ -454,3 +454,18 @@
   .tab { white-space: nowrap; font-size: var(--font-xs); }
   .detailHeader { flex-direction: column; align-items: flex-start; gap: var(--spacing-sm); }
 }
+
+/* A phone (tablas-celular): the form holds the fields and the buttons, so the fields scroll and the buttons stay. */
+@media (max-width: 768px) {
+  .ventana > .ventanaForm.ventanaForm {
+    display: flex;
+    flex: 0 1 auto;
+    flex-direction: column;
+    min-height: 0;
+  }
+
+  .formGroup :is(.input, .select) {
+    box-sizing: border-box;
+    width: 100%;
+  }
+}

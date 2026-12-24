@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import api from '../services/api';
 import { toLocalDateString } from '../utils/dateUtils';
+import PhoneTable from '../components/kit/PhoneTable';
 import styles from './DashboardTPLink.module.css';
 import { useToast } from '../hooks/useToast';
 import Toast from '../components/Toast';
@@ -13,6 +14,7 @@ import usePanelLayout from '../components/metricasPaneles/usePanelLayout';
 import PanelStack, { PanelesPicker } from '../components/metricasPaneles/PanelStack';
 import MetricasTopBar from '../components/metricasPaneles/MetricasTopBar';
 import topBarStyles from '../components/metricasPaneles/MetricasTopBar.module.css';
+import phone from '../styles/phone.module.css';
 import { BarChart3, Boxes, ClipboardList, DollarSign, TrendingUp, Sparkles, Calendar, Package, Truck, X, Star, RefreshCw } from 'lucide-react';
 
 const TPLINK_API_BASE = '/dashboard-tplink';
@@ -324,7 +326,7 @@ export default function DashboardTPLink() {
       {stockData.length === 0 ? (
         <div className={styles.noData}>No hay productos con stock disponible</div>
       ) : (
-        <div className={styles.tableWrapper}>
+        <PhoneTable className={styles.tableWrapper} fixed={2}>
           <table className={styles.table}>
             <thead>
               <tr>
@@ -349,7 +351,7 @@ export default function DashboardTPLink() {
               ))}
             </tbody>
           </table>
-        </div>
+        </PhoneTable>
       )}
     </div>
   );
@@ -367,10 +369,11 @@ export default function DashboardTPLink() {
       onGoToPage={pagination.goToPage}
       pageSize={pagination.pageSize}
     />
-    <div
+    <PhoneTable
       className={styles.tableWrapper}
+      fixed={4}
       onScroll={pagination.handleScroll}
-      ref={pagination.scrollContainerRef}
+      scrollRef={pagination.scrollContainerRef}
     >
       <table className={styles.tableOperaciones}>
         <thead>
@@ -433,7 +436,7 @@ export default function DashboardTPLink() {
       {pagination.paginationMode === 'infinite' && !pagination.hasMore && pagination.data.length > 0 && (
         <div className={styles.endOfResults}>Todos los resultados cargados</div>
       )}
-    </div>
+    </PhoneTable>
     </>
   );
 
@@ -643,7 +646,7 @@ export default function DashboardTPLink() {
           <option value={50}>Top 50</option>
         </select>
       </div>
-      <div className={styles.tableWrapper}>
+      <PhoneTable className={styles.tableWrapper} fixed={2}>
         <table className={styles.table}>
           <thead>
             <tr>
@@ -668,7 +671,7 @@ export default function DashboardTPLink() {
             ))}
           </tbody>
         </table>
-      </div>
+      </PhoneTable>
     </div>
   );
 
@@ -682,7 +685,7 @@ export default function DashboardTPLink() {
           <option value={50}>Top 50</option>
         </select>
       </div>
-      <div className={styles.tableWrapper}>
+      <PhoneTable className={styles.tableWrapper} fixed={2}>
         <table className={styles.table}>
           <thead>
             <tr>
@@ -707,12 +710,12 @@ export default function DashboardTPLink() {
             ))}
           </tbody>
         </table>
-      </div>
+      </PhoneTable>
     </div>
   );
 
   return (
-    <div className={styles.container}>
+    <div className={`${styles.container} ${phone.screen}`}>
       {/* Brand header bar */}
       <div className={styles.brandHeader}>
         <img
@@ -725,7 +728,7 @@ export default function DashboardTPLink() {
 
       <div className={styles.header}>
         {/* Tabs */}
-        <div className={styles.tabs}>
+        <div className={`${styles.tabs} ${phone.slide}`}>
           <button
             className={`${styles.tab} ${tabActivo === 'resumen' ? styles.tabActivo : ''}`}
             onClick={() => updateFilters({ tab: 'resumen' })}
@@ -748,7 +751,7 @@ export default function DashboardTPLink() {
 
         {/* Quick date filters + reload */}
         <div className={styles.filtrosRapidosWrapper}>
-          <div className={styles.filtrosRapidos}>
+          <div className={`${styles.filtrosRapidos} ${phone.wrap}`}>
             <button
               onClick={() => setMostrarDropdownFecha(!mostrarDropdownFecha)}
               className={`${styles.btnFiltroRapido} ${styles.btnCalendar}`}

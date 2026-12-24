@@ -14,6 +14,8 @@ import { usePermisos } from '../contexts/PermisosContext';
 import SubirPdfModal from '../components/ventasFueraPdf/SubirPdfModal';
 import { diaHora, dinero, entero, rango, rangoCorto } from '../components/ventasFueraPdf/formato';
 import styles from './CargasPdf.module.css';
+import PhoneTable from '../components/kit/PhoneTable';
+import phone from '../styles/phone.module.css';
 
 const BASE = '/ventas-fuera-pdf';
 const PAGE_SIZE = 50;
@@ -275,7 +277,7 @@ export default function CargasPdf() {
   };
 
   return (
-    <div className={styles.container}>
+    <div className={`${styles.container} ${phone.screen}`}>
       <nav className={styles.migas} aria-label="Ruta">
         <Link to="/metricas-ml">Métricas</Link>
         <span aria-hidden="true"> › </span>
@@ -392,7 +394,7 @@ export default function CargasPdf() {
               {error}
             </div>
           )}
-          <div className={styles.tablaScroll}>
+          <PhoneTable className={styles.tablaScroll} rowSheet={false}>
             <table className={styles.tabla}>
               <thead>
                 <tr>
@@ -443,7 +445,7 @@ export default function CargasPdf() {
                 ))}
               </tbody>
             </table>
-          </div>
+          </PhoneTable>
           {!cargando && !error && filas.length === 0 && (
             <p className={styles.vacio}>No hay cargas en este período.</p>
           )}

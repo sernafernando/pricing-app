@@ -11,7 +11,22 @@
   /* `composes` needs each name as a plain class; the rules are below. */
 }
 
+/* A space with no width, on a computer too: a row read whole on a phone says "$ 100 Verificar", not "$ 100Verificar". */
+.readSpace {
+  font-size: 0;
+}
+
 @media (max-width: 768px) {
+  /* The app has no reset of its own: `* { box-sizing }` comes with another page's stylesheet, so a page opened first,
+     from its link, would add each field's padding to its width. */
+  .screen,
+  .overlay,
+  .modal,
+  .fields,
+  :is(.screen, .overlay, .modal, .fields) * {
+    box-sizing: border-box;
+  }
+
   /* A page (or a modal) whose fields and buttons a thumb can use. iOS zooms in on any field under 16px. */
   .screen.screen :is(input:not([type='checkbox'], [type='radio']), select, textarea) {
     font-size: 16px;
@@ -29,6 +44,23 @@
     min-width: 40px;
   }
 
+  /* A switch drawn by its own size (it has no text, only its `aria-label`): that minimum would turn it into a circle. What grows is what the finger hits. */
+  .screen.screen button[role='switch'][aria-label] {
+    min-width: 0;
+    min-height: 0;
+  }
+
+  .screen.screen button[role='switch'][aria-label]::before {
+    position: absolute;
+    inset: -10px;
+    content: '';
+  }
+
+  /* The Tesla button grows when pointed at, and stays so after a tap: one as wide as the screen would widen the page. */
+  .screen.screen.screen.screen [class*='btn-tesla']:is(:hover, :active) {
+    transform: none;
+  }
+
   /* A Tesla modal's tabs: that minimum would let them shrink under their own text. They slide instead. */
   .screen.screen :global(.modal-tabs),
   .screen.screen :global(.modal-tab) {
@@ -42,6 +74,8 @@
 
   /* A row of tabs: one line that slides inside itself. */
   .slide.slide {
+    /* A text hidden for the eye (`position: absolute`) stays inside the row. */
+    position: relative;
     overflow: auto hidden;
     max-width: 100%;
     scrollbar-width: none;

@@ -1499,3 +1499,17 @@
   flex: 1;
   margin-top: 0;
 }
+
+/* A phone (tablas-celular): what does not fit side by side goes one under the other. */
+@media (max-width: 768px) {
+  .modal .formRow,
+  .modal .formRowHighlight,
+  .modal .formRowBlue {
+    flex-direction: column;
+  }
+
+  .modal .checkboxRow {
+    flex-wrap: wrap;
+    gap: var(--spacing-sm) var(--spacing-md);
+  }
+}

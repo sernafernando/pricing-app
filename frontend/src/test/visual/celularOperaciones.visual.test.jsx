@@ -55,7 +55,7 @@ const RESPUESTAS = [
   [/^\/prearmado\/\d+$/, PREARMADOS[0]],
   [/^\/prearmado\/componentes\//, { componentes: COMPONENTES, incluye_windows: 'pro' }],
   [/^\/prearmado\/combos\/search$/, [{ item_id: 501, item_code: 'COMBO-INVENTADO-1', item_desc: DESCRIPCION }]],
-  [/^\/asignaciones\/items-sin-mla$/, [{ id: 1, referencia_id: ITEM.item_id, subtipo: '3 cuotas', usuario_id: 5, usuario_nombre: 'Persona Inventada', asignado_por_id: 6, asignado_por_nombre: 'Otra Persona Inventada', fecha_asignacion: FECHA }]],
+  [/^\/asignaciones\/items-sin-mla$/, [['3 cuotas', 'Persona Inventada'], ['6 cuotas', 'Persona Inventada'], ['Clásica', 'Tercera Persona']].map(([subtipo, usuario_nombre], i) => ({ id: i + 1, referencia_id: ITEM.item_id, subtipo, usuario_id: 5, usuario_nombre, asignado_por_id: 6, asignado_por_nombre: 'Otra Persona Inventada', fecha_asignacion: FECHA }))],
   [/^\/asignaciones\/usuarios-asignables$/, [{ id: 5, nombre: 'Persona Inventada' }]],
   [/^\/items-sin-mla\/listas-precios$/, LISTAS.map((nombre, i) => ({ prli_id: i + 1, nombre }))],
   [/^\/items-sin-mla\/tiendas-oficiales$/, [{ id: 57997, nombre: 'Tienda inventada' }]],
@@ -184,6 +184,10 @@ describe.each([
     seDesliza(screen.getByRole('button', { name: /^Sin MLA/ }).element(), screen.getByRole('button', { name: 'Tienda Nube' }).element());
     await screen.getByRole('cell', { name: new RegExp(DESCRIPCION) }).first().click();
     const fila = await abreFila(screen, [EAN, `NUEVO ${DESCRIPCION}`, '12 cuotas', 'Persona Inventada', 'Asignar listas', 'Agregar a banlist']);
+    // One button per assignment: each says whose it is, and of which list.
+    for (const nombre of ['Desasignar a Persona Inventada de 3 cuotas', 'Desasignar a Persona Inventada de 6 cuotas', 'Desasignar a Tercera Persona de Clásica']) {
+      await expect.element(fila.getByRole('button', { name: nombre, exact: true })).toBeVisible();
+    }
     await foto('items-fila');
     await cerrar(screen);
     expect(fila).toBeTruthy();

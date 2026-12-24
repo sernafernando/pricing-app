@@ -2,6 +2,8 @@ import { useState, useEffect } from 'react';
 import { Truck, ExternalLink, AlertTriangle, RefreshCw, Lock, Check, X, Clock, Zap, Send } from 'lucide-react';
 import api from '../services/api';
 import styles from './FreeShippingAlerts.module.css';
+import PhoneTable from '../components/kit/PhoneTable';
+import phone from '../styles/phone.module.css';
 
 /**
  * FreeShippingAlerts - Página con el listado de publicaciones
@@ -177,7 +179,7 @@ export default function FreeShippingAlerts() {
   }
 
   return (
-    <div className={styles.page}>
+    <div className={`${styles.page} ${phone.screen}`}>
       {/* Header */}
       <div className={styles.header}>
         <div className={styles.headerLeft}>
@@ -215,7 +217,7 @@ export default function FreeShippingAlerts() {
           <p>No hay publicaciones con errores de envío gratis actualmente.</p>
         </div>
       ) : (
-        <div className={styles.tableWrapper}>
+        <PhoneTable className={styles.tableWrapper} fixed={2}>
           <table className={styles.table}>
             <thead>
               <tr>
@@ -289,7 +291,7 @@ export default function FreeShippingAlerts() {
               ))}
             </tbody>
           </table>
-        </div>
+        </PhoneTable>
       )}
     </div>
   );

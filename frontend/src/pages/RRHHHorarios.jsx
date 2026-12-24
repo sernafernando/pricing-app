@@ -7,7 +7,9 @@ import {
   ArrowUpDown, Check, X, Timer, Users, UserPlus, UserMinus,
   ChevronDown, ChevronUp, MapPin,
 } from 'lucide-react';
+import PhoneTable from '../components/kit/PhoneTable';
 import styles from './RRHHHorarios.module.css';
+import phone from '../styles/phone.module.css';
 import { formatFichadaDate, formatFichadaTime, rolDeFichada } from './rrhhFichadas';
 
 const ROL_BADGE = {
@@ -608,14 +610,14 @@ export default function RRHHHorarios() {
 
   // ── RENDER ──
   return (
-    <div className={styles.container}>
+    <div className={`${styles.container} ${phone.screen}`}>
       {/* Header */}
       <div className={styles.header}>
         <div className={styles.headerTitle}>
           <Clock size={24} />
           <h1>Horarios y Fichadas</h1>
         </div>
-        <div className={styles.headerActions}>
+        <div className={`${styles.headerActions} ${phone.wrap}`}>
           {puedeGestionar && activeTab === 'fichadas' && (
             <>
               <button className={styles.btnSync} onClick={handleSyncHikvision} disabled={syncing}>
@@ -640,7 +642,7 @@ export default function RRHHHorarios() {
       </div>
 
       {/* Tabs */}
-      <div className={styles.tabs}>
+      <div className={`${styles.tabs} ${phone.slide}`}>
         {tienePermiso('rrhh.ver') && (
           <button
             className={`${styles.tab} ${activeTab === 'fichadas' ? styles.tabActive : ''}`}
@@ -750,169 +752,171 @@ export default function RRHHHorarios() {
             <div className={styles.empty}>No hay fichadas registradas</div>
           ) : (
             <div className={styles.tableContainer}>
-              <table className={styles.table}>
-                <thead>
-                  <tr>
-                    <th>Fecha</th>
-                    <th>Fichada</th>
-                    <th>Empleado</th>
-                    <th>Origen</th>
-                    <th>Ubic.</th>
-                    <th>Hs Día</th>
-                    <th>Motivo</th>
-                    {puedeGestionar && <th>Acciones</th>}
-                  </tr>
-                </thead>
-                <tbody>
-                  {fichadas.map((f) => (
-                    <tr key={f.id}>
-                      <td className={styles.cellFecha}>{formatFichadaDate(f.timestamp)}</td>
-                      <td>
-                        <div className={styles.fichadaCell}>
-                          <span className={ROL_BADGE[rolDeFichada(f).rol] || styles.badgeEntrada}>
-                            {rolDeFichada(f).rol === 'salida' ? <LogOut size={12} /> : <LogIn size={12} />}
-                            {' '}{rolDeFichada(f).label}
+              <PhoneTable fixed={3}>
+                <table className={styles.table}>
+                  <thead>
+                    <tr>
+                      <th>Fecha</th>
+                      <th>Fichada</th>
+                      <th>Empleado</th>
+                      <th>Origen</th>
+                      <th>Ubic.</th>
+                      <th>Hs Día</th>
+                      <th>Motivo</th>
+                      {puedeGestionar && <th>Acciones</th>}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {fichadas.map((f) => (
+                      <tr key={f.id}>
+                        <td className={styles.cellFecha}>{formatFichadaDate(f.timestamp)}</td>
+                        <td>
+                          <div className={styles.fichadaCell}>
+                            <span className={ROL_BADGE[rolDeFichada(f).rol] || styles.badgeEntrada}>
+                              {rolDeFichada(f).rol === 'salida' ? <LogOut size={12} /> : <LogIn size={12} />}
+                              {' '}{rolDeFichada(f).label}
+                            </span>
+                            <span
+                              className={styles[PUNTUALIDAD_STYLE[f.puntualidad]] || styles.fichadaHora}
+                              title={f.minutos_tarde > 0 ? `${f.minutos_tarde} min tarde` : undefined}
+                            >
+                              {formatFichadaTime(f.timestamp)}
+                            </span>
+                          </div>
+                        </td>
+                        <td>
+                          <div className={styles.empleadoCell}>
+                            {f.empleado_nombre ? (
+                              <>
+                                <span>{f.empleado_nombre}</span>
+                                <span className={styles.empleadoLegajo}>{f.empleado_legajo}</span>
+                              </>
+                            ) : (
+                              <>
+                                <span className={styles.empleadoSinMapear}>
+                                  {f.hikvision_employee_no && hikNameMap[f.hikvision_employee_no]
+                                    ? hikNameMap[f.hikvision_employee_no]
+                                    : 'Sin mapear'}
+                                </span>
+                                {f.hikvision_employee_no && (
+                                  <span className={styles.empleadoLegajo}>
+                                    Hik #{f.hikvision_employee_no}
+                                  </span>
+                                )}
+                              </>
+                            )}
+                          </div>
+                        </td>
+                        <td>
+                          <span className={f.origen === 'hikvision' ? styles.badgeHikvision : (f.origen === 'mobile' ? styles.badgeMobile : styles.badgeManual)}>
+                            {f.origen}
                           </span>
-                          <span
-                            className={styles[PUNTUALIDAD_STYLE[f.puntualidad]] || styles.fichadaHora}
-                            title={f.minutos_tarde > 0 ? `${f.minutos_tarde} min tarde` : undefined}
-                          >
-                            {formatFichadaTime(f.timestamp)}
-                          </span>
-                        </div>
-                      </td>
-                      <td>
-                        <div className={styles.empleadoCell}>
-                          {f.empleado_nombre ? (
-                            <>
-                              <span>{f.empleado_nombre}</span>
-                              <span className={styles.empleadoLegajo}>{f.empleado_legajo}</span>
-                            </>
-                          ) : (
-                            <>
-                              <span className={styles.empleadoSinMapear}>
-                                {f.hikvision_employee_no && hikNameMap[f.hikvision_employee_no]
-                                  ? hikNameMap[f.hikvision_employee_no]
-                                  : 'Sin mapear'}
-                              </span>
-                              {f.hikvision_employee_no && (
-                                <span className={styles.empleadoLegajo}>
-                                  Hik #{f.hikvision_employee_no}
+                        </td>
+                        <td>
+                          {f.latitud != null && f.longitud != null ? (
+                            <a
+                              href={`https://www.google.com/maps?q=${f.latitud},${f.longitud}`}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className={styles.geoLink}
+                              title={f.distancia_oficina_metros != null
+                                ? `A ${Math.round(f.distancia_oficina_metros)}m de la oficina`
+                                : 'Ver en Google Maps'}
+                            >
+                              <MapPin size={14} />
+                              {f.distancia_oficina_metros != null && (
+                                <span className={styles.geoDistance}>
+                                  {f.distancia_oficina_metros < 1000
+                                    ? `${Math.round(f.distancia_oficina_metros)}m`
+                                    : `${(f.distancia_oficina_metros / 1000).toFixed(1)}km`}
                                 </span>
                               )}
-                            </>
-                          )}
-                        </div>
-                      </td>
-                      <td>
-                        <span className={f.origen === 'hikvision' ? styles.badgeHikvision : (f.origen === 'mobile' ? styles.badgeMobile : styles.badgeManual)}>
-                          {f.origen}
-                        </span>
-                      </td>
-                      <td>
-                        {f.latitud != null && f.longitud != null ? (
-                          <a
-                            href={`https://www.google.com/maps?q=${f.latitud},${f.longitud}`}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className={styles.geoLink}
-                            title={f.distancia_oficina_metros != null
-                              ? `A ${Math.round(f.distancia_oficina_metros)}m de la oficina`
-                              : 'Ver en Google Maps'}
-                          >
-                            <MapPin size={14} />
-                            {f.distancia_oficina_metros != null && (
-                              <span className={styles.geoDistance}>
-                                {f.distancia_oficina_metros < 1000
-                                  ? `${Math.round(f.distancia_oficina_metros)}m`
-                                  : `${(f.distancia_oficina_metros / 1000).toFixed(1)}km`}
-                              </span>
-                            )}
-                          </a>
-                        ) : (
-                          <span style={{ color: 'var(--cf-text-tertiary)' }}>-</span>
-                        )}
-                      </td>
-                      <td className={styles.cellHoras}>
-                        {f.horas_dia != null ? (
-                          <span className={styles.horasValue}>
-                            <Timer size={12} />
-                            {formatHorasDia(f.horas_dia)}
-                          </span>
-                        ) : '-'}
-                      </td>
-                      <td className={styles.cellMotivo}>
-                        {editingMotivoId === f.id ? (
-                          <div className={styles.motivoEditRow}>
-                            <input
-                              className={styles.motivoInput}
-                              type="text"
-                              value={editingMotivoValue}
-                              onChange={(e) => setEditingMotivoValue(e.target.value)}
-                              maxLength={500}
-                              autoFocus
-                              onKeyDown={(e) => {
-                                if (e.key === 'Enter') handleSaveMotivo(f.id);
-                                if (e.key === 'Escape') handleCancelEditMotivo();
-                              }}
-                            />
-                            <button
-                              className={styles.btnMotivoSave}
-                              onClick={() => handleSaveMotivo(f.id)}
-                              disabled={savingMotivo || !editingMotivoValue.trim()}
-                              title="Guardar"
-                            >
-                              <Check size={14} />
-                            </button>
-                            <button
-                              className={styles.btnMotivoCancel}
-                              onClick={handleCancelEditMotivo}
-                              title="Cancelar"
-                            >
-                              <X size={14} />
-                            </button>
-                          </div>
-                        ) : (
-                          <div className={styles.motivoDisplay}>
-                            <span className={styles.motivoText}>
-                              {f.motivo_manual || (f.device_serial ? `Device: ${f.device_serial}` : '-')}
-                            </span>
-                            {puedeGestionar && (
-                              <button
-                                className={styles.btnMotivoEdit}
-                                onClick={() => handleStartEditMotivo(f)}
-                                title="Editar motivo"
-                              >
-                                <Edit2 size={12} />
-                              </button>
-                            )}
-                            {f.registrado_por_nombre && (
-                              <div className={styles.motivoMeta}>
-                                Por: {f.registrado_por_nombre}
-                              </div>
-                            )}
-                          </div>
-                        )}
-                      </td>
-                      {puedeGestionar && (
-                        <td>
-                          {(f.origen === 'manual' || f.origen === 'mobile') && (
-                            <button
-                              className={styles.btnDeleteAction}
-                              onClick={() => handleDeleteFichada(f.id)}
-                              title="Eliminar fichada"
-                            >
-                              <Trash2 size={14} />
-                            </button>
+                            </a>
+                          ) : (
+                            <span style={{ color: 'var(--cf-text-tertiary)' }}>-</span>
                           )}
                         </td>
-                      )}
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+                        <td className={styles.cellHoras}>
+                          {f.horas_dia != null ? (
+                            <span className={styles.horasValue}>
+                              <Timer size={12} />
+                              {formatHorasDia(f.horas_dia)}
+                            </span>
+                          ) : '-'}
+                        </td>
+                        <td className={styles.cellMotivo}>
+                          {editingMotivoId === f.id ? (
+                            <div className={styles.motivoEditRow}>
+                              <input
+                                className={styles.motivoInput}
+                                type="text"
+                                value={editingMotivoValue}
+                                onChange={(e) => setEditingMotivoValue(e.target.value)}
+                                maxLength={500}
+                                autoFocus
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter') handleSaveMotivo(f.id);
+                                  if (e.key === 'Escape') handleCancelEditMotivo();
+                                }}
+                              />
+                              <button
+                                className={styles.btnMotivoSave}
+                                onClick={() => handleSaveMotivo(f.id)}
+                                disabled={savingMotivo || !editingMotivoValue.trim()}
+                                title="Guardar"
+                              >
+                                <Check size={14} />
+                              </button>
+                              <button
+                                className={styles.btnMotivoCancel}
+                                onClick={handleCancelEditMotivo}
+                                title="Cancelar"
+                              >
+                                <X size={14} />
+                              </button>
+                            </div>
+                          ) : (
+                            <div className={styles.motivoDisplay}>
+                              <span className={styles.motivoText}>
+                                {f.motivo_manual || (f.device_serial ? `Device: ${f.device_serial}` : '-')}
+                              </span>
+                              {puedeGestionar && (
+                                <button
+                                  className={styles.btnMotivoEdit}
+                                  onClick={() => handleStartEditMotivo(f)}
+                                  title="Editar motivo"
+                                >
+                                  <Edit2 size={12} />
+                                </button>
+                              )}
+                              {f.registrado_por_nombre && (
+                                <div className={styles.motivoMeta}>
+                                  Por: {f.registrado_por_nombre}
+                                </div>
+                              )}
+                            </div>
+                          )}
+                        </td>
+                        {puedeGestionar && (
+                          <td>
+                            {(f.origen === 'manual' || f.origen === 'mobile') && (
+                              <button
+                                className={styles.btnDeleteAction}
+                                onClick={() => handleDeleteFichada(f.id)}
+                                title="Eliminar fichada"
+                              >
+                                <Trash2 size={14} />
+                              </button>
+                            )}
+                          </td>
+                        )}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </PhoneTable>
               {fichadasTotal > PAGE_SIZE && (
-                <div className={styles.pagination}>
+                <div className={`${styles.pagination} ${phone.wrap}`}>
                   <span className={styles.paginationInfo}>
                     Mostrando {Math.min(fichadasPage * PAGE_SIZE, fichadasTotal)} de {fichadasTotal}
                   </span>
@@ -1108,7 +1112,7 @@ export default function RRHHHorarios() {
           ) : excepciones.length === 0 ? (
             <div className={styles.empty}>No hay excepciones para {filtroAnioExcep}</div>
           ) : (
-            <div className={styles.tableContainer}>
+            <PhoneTable className={styles.tableContainer} fixed={3}>
               <table className={styles.table}>
                 <thead>
                   <tr>
@@ -1152,7 +1156,7 @@ export default function RRHHHorarios() {
                   ))}
                 </tbody>
               </table>
-            </div>
+            </PhoneTable>
           )}
         </>
       )}
@@ -1193,7 +1197,7 @@ export default function RRHHHorarios() {
           ) : hikUsers.length === 0 && !hikError ? (
             <div className={styles.empty}>No hay usuarios en cache. Usá &quot;Sync dispositivo&quot; para cargar.</div>
           ) : (
-            <div className={styles.tableContainer}>
+            <PhoneTable className={styles.tableContainer} fixed={2}>
               <table className={styles.table}>
                 <thead>
                   <tr>
@@ -1260,7 +1264,7 @@ export default function RRHHHorarios() {
                   ))}
                 </tbody>
               </table>
-            </div>
+            </PhoneTable>
           )}
         </>
       )}
@@ -1268,13 +1272,13 @@ export default function RRHHHorarios() {
       {/* ─── MODAL: Fichada Manual ─── */}
       {fichadaModalOpen && (
         <div className="modal-overlay-tesla" onClick={() => setFichadaModalOpen(false)}>
-          <div className="modal-tesla lg" onClick={(e) => e.stopPropagation()}>
+          <div className={`modal-tesla lg ${styles.ventana} ${phone.modal}`} onClick={(e) => e.stopPropagation()}>
             <div className="modal-header-tesla">
               <h2 className="modal-title-tesla">Fichada Manual</h2>
               <button className="btn-close-tesla" onClick={() => setFichadaModalOpen(false)} aria-label="Cerrar">✕</button>
             </div>
-            <form onSubmit={handleSubmitFichada}>
-              <div className="modal-body-tesla">
+            <form className={styles.ventanaForm} onSubmit={handleSubmitFichada}>
+              <div className={`modal-body-tesla ${phone.modalBody}`}>
                 {fichadaError && <div className={styles.formError}>{fichadaError}</div>}
                 <div className={styles.formGroup}>
                   <label>Empleado</label>
@@ -1345,13 +1349,13 @@ export default function RRHHHorarios() {
       {/* ─── MODAL: Horario ─── */}
       {horarioModalOpen && (
         <div className="modal-overlay-tesla" onClick={() => setHorarioModalOpen(false)}>
-          <div className="modal-tesla lg" onClick={(e) => e.stopPropagation()}>
+          <div className={`modal-tesla lg ${styles.ventana} ${phone.modal}`} onClick={(e) => e.stopPropagation()}>
             <div className="modal-header-tesla">
               <h2 className="modal-title-tesla">{horarioEditing ? 'Editar Horario' : 'Nuevo Horario'}</h2>
               <button className="btn-close-tesla" onClick={() => setHorarioModalOpen(false)} aria-label="Cerrar">✕</button>
             </div>
-            <form onSubmit={handleSubmitHorario}>
-              <div className="modal-body-tesla">
+            <form className={styles.ventanaForm} onSubmit={handleSubmitHorario}>
+              <div className={`modal-body-tesla ${phone.modalBody}`}>
                 {horarioError && <div className={styles.formError}>{horarioError}</div>}
                 <div className={styles.formGroup}>
                   <label>Nombre</label>
@@ -1440,13 +1444,13 @@ export default function RRHHHorarios() {
       {/* ─── MODAL: Excepción ─── */}
       {excepModalOpen && (
         <div className="modal-overlay-tesla" onClick={() => setExcepModalOpen(false)}>
-          <div className="modal-tesla lg" onClick={(e) => e.stopPropagation()}>
+          <div className={`modal-tesla lg ${styles.ventana} ${phone.modal}`} onClick={(e) => e.stopPropagation()}>
             <div className="modal-header-tesla">
               <h2 className="modal-title-tesla">{excepEditing ? 'Editar Excepción' : 'Nueva Excepción'}</h2>
               <button className="btn-close-tesla" onClick={() => setExcepModalOpen(false)} aria-label="Cerrar">✕</button>
             </div>
-            <form onSubmit={handleSubmitExcep}>
-              <div className="modal-body-tesla">
+            <form className={styles.ventanaForm} onSubmit={handleSubmitExcep}>
+              <div className={`modal-body-tesla ${phone.modalBody}`}>
                 {excepError && <div className={styles.formError}>{excepError}</div>}
                 <div className={styles.formGroup}>
                   <label>Fecha</label>
@@ -1513,12 +1517,12 @@ export default function RRHHHorarios() {
       {/* ─── MODAL: Confirmación ─── */}
       {confirmAction && (
         <div className="modal-overlay-tesla" onClick={() => setConfirmAction(null)}>
-          <div className="modal-tesla" onClick={(e) => e.stopPropagation()}>
+          <div className={`modal-tesla ${styles.ventana} ${phone.modal}`} onClick={(e) => e.stopPropagation()}>
             <div className="modal-header-tesla">
               <h2 className="modal-title-tesla">{confirmAction.title}</h2>
               <button className="btn-close-tesla" onClick={() => setConfirmAction(null)} aria-label="Cerrar">✕</button>
             </div>
-            <div className="modal-body-tesla">
+            <div className={`modal-body-tesla ${phone.modalBody}`}>
               <p style={{ color: 'var(--cf-text-secondary)', fontSize: 'var(--font-sm)' }}>
                 {confirmAction.message}
               </p>

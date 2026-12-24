@@ -29,6 +29,8 @@ import { useSSE } from '../contexts/SSEContext';
 import Toast from './Toast';
 import SearchInput from './SearchInput';
 import GenerarPdf from './enviosFlex/GenerarPdf';
+import PhoneTable from './kit/PhoneTable';
+import phone from '../styles/phone.module.css';
 import styles from './TabEnviosFlex.module.css';
 
 const CORDONES = ['CABA', 'Cordón 1', 'Cordón 2', 'Cordón 3'];
@@ -235,6 +237,7 @@ export default function TabEnviosFlex({ operador = null }) {
   const [editandoCosto, setEditandoCosto] = useState(null); // shipping_id que se está editando
   const [costoInputValue, setCostoInputValue] = useState('');
   const costoInputRef = useRef(null);
+  const costoInicialRef = useRef(''); // the cost the field opened with
 
   // Scroll horizontal sincronizado (scrollbar duplicada arriba)
   const tableContainerRef = useRef(null);
@@ -804,7 +807,9 @@ export default function TabEnviosFlex({ operador = null }) {
 
   const iniciarEdicionCosto = (shippingId, costoActual) => {
     setEditandoCosto(shippingId);
-    setCostoInputValue(costoActual != null ? String(costoActual) : '');
+    const inicial = costoActual != null ? String(costoActual) : '';
+    costoInicialRef.current = inicial;
+    setCostoInputValue(inicial);
     // Focus en el siguiente render
     setTimeout(() => costoInputRef.current?.focus(), 0);
   };
@@ -818,6 +823,12 @@ export default function TabEnviosFlex({ operador = null }) {
     const valor = costoInputValue.trim();
     // Si está vacío → quitar override (null)
     const costo = valor === '' ? null : parseFloat(valor);
+
+    // Nothing changed: saving would store the automatic cost as a manual one.
+    if (valor === costoInicialRef.current || costo === parseFloat(costoInicialRef.current)) {
+      cancelarEdicionCosto();
+      return;
+    }
 
     if (costo !== null && (isNaN(costo) || costo < 0)) {
       mostrarError({ message: 'Ingresá un costo válido (número >= 0, o vacío para quitar)' });
@@ -1908,7 +1919,7 @@ export default function TabEnviosFlex({ operador = null }) {
   const transportesActivos = transportes.filter(t => t.activa);
 
   return (
-    <div className={styles.container}>
+    <div className={`${styles.container} ${phone.screen}`}>
       {/* Estadísticas — clickeables para filtrar */}
       {estadisticas && (
         <div className={styles.statsGrid}>
@@ -2503,8 +2514,9 @@ export default function TabEnviosFlex({ operador = null }) {
         >
           <div style={{ width: tableWidth, height: 1 }} />
         </div>
-        <div
-          ref={tableContainerRef}
+        <PhoneTable
+          scrollRef={tableContainerRef}
+          fixed={4}
           className={styles.tableContainer}
           tabIndex={0}
           aria-label="Tabla de envíos — usá flechas izquierda/derecha para scroll horizontal"
@@ -2836,6 +2848,7 @@ export default function TabEnviosFlex({ operador = null }) {
                     {puedeVerCostos && (
                       <td
                         className={`${e.costo_envio != null ? styles.cellCosto : styles.cellMuted} ${e.costo_override != null ? styles.cellCostoOverride : ''} ${puedeVerCostos ? styles.cellCostoEditable : ''}`}
+                        data-tap=""
                         onClick={() => {
                           if (puedeVerCostos && editandoCosto !== e.shipping_id && !actualizando.has(e.shipping_id)) {
                             iniciarEdicionCosto(e.shipping_id, e.costo_override ?? e.costo_envio);
@@ -2967,7 +2980,7 @@ export default function TabEnviosFlex({ operador = null }) {
               </>
             )}
            </table>
-        </div>
+        </PhoneTable>
         </>
       )}
 

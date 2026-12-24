@@ -757,3 +757,11 @@
   transition: all var(--duration-200) var(--ease-out);
 }
 .btnEnable:hover { background: rgba(34, 197, 94, 0.15); }
+
+/* A phone (tablas-celular): what does not fit side by side goes one under the other. */
+@media (max-width: 768px) {
+  .formRow {
+    flex-direction: column;
+    gap: 0;
+  }
+}

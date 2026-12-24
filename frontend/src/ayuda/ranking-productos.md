@@ -22,6 +22,10 @@ El **Valor costo** y el **Capital holdeado** usan el costo SI (el costo promedio
 
 El botón **Actualizar stock** sincroniza el stock desde el ERP (mientras trabaja dice **Actualizando…**). Debajo se muestra la última fecha de actualización del stock.
 
+## En el celular
+
+- La tabla se desliza con la descripción fija, y el **Resumen**, con la marca o el PM. Tocá una fila para verla completa.
+
 ## Filtros y columnas
 
 Una marca sin ningún producto en stock no aparece en el filtro de marca, salvo que esté en **Admin → Marcas sin stock**. Si ya la tenías elegida, el filtro sigue funcionando y la marca se ve tildada.

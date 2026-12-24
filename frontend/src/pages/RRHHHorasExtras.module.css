@@ -834,3 +834,15 @@
     white-space: nowrap;
   }
 }
+
+/* Phone (tablas-celular): the tabs slide; none shrinks onto the next one. */
+@media (max-width: 768px) {
+  .tabs > button {
+    flex: 0 0 auto;
+  }
+
+  .bloquesTable .mensaje {
+    min-width: 200px;
+    white-space: normal;
+  }
+}

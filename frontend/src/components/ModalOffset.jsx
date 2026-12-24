@@ -1,6 +1,8 @@
 import { useState, useEffect } from 'react';
 import api from '../services/api';
+import PhoneTable from './kit/PhoneTable';
 import styles from './TabRentabilidad.module.css';
+import phone from '../styles/phone.module.css';
 import OffsetMigradoBadge from './offsets/OffsetMigradoBadge';
 import { StatusPill } from './kit';
 import AvisoAprobacion from './tacticals/AvisoAprobacion';
@@ -439,8 +441,8 @@ export default function ModalOffset({
   const esGrupo = nuevoOffset.modo === 'grupo';
 
   return (
-    <div className={styles.modalOverlay}>
-      <div className={styles.modal}>
+    <div className={`${styles.modalOverlay} ${phone.overlay}`}>
+      <div className={`${styles.modal} ${phone.fields}`}>
         <button className={styles.modalCloseBtn} onClick={handleClose} title="Cerrar (ESC)">&times;</button>
         <h3>Gestionar Offsets de Ganancia</h3>
         <p className={styles.tcActual}>
@@ -1039,73 +1041,75 @@ export default function ModalOffset({
           ) : offsetsFiltrados.length === 0 ? (
             <p>Ningún offset en el rango de fechas seleccionado</p>
           ) : (
-            <table className={styles.offsetsTable}>
-              <thead>
-                <tr>
-                  <th>Aplica a</th>
-                  <th>Tipo</th>
-                  <th>Offset</th>
-                  <th>Descripcion</th>
-                  <th>Periodo</th>
-                  <th>Canal</th>
-                  <th></th>
-                </tr>
-              </thead>
-              <tbody>
-                {offsetsFiltrados.map(offset => {
-                  const nivel = offset.item_id ? 'Producto' :
-                               offset.subcategoria_id ? 'Subcat' :
-                               offset.categoria ? 'Cat' : 'Marca';
-                  const valor = offset.item_id || offset.subcategoria_id || offset.categoria || offset.marca;
+            <PhoneTable>
+              <table className={styles.offsetsTable}>
+                <thead>
+                  <tr>
+                    <th>Aplica a</th>
+                    <th>Tipo</th>
+                    <th>Offset</th>
+                    <th>Descripcion</th>
+                    <th>Periodo</th>
+                    <th>Canal</th>
+                    <th></th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {offsetsFiltrados.map(offset => {
+                    const nivel = offset.item_id ? 'Producto' :
+                                 offset.subcategoria_id ? 'Subcat' :
+                                 offset.categoria ? 'Cat' : 'Marca';
+                    const valor = offset.item_id || offset.subcategoria_id || offset.categoria || offset.marca;
 
-                  const tipoLabel = offset.tipo_offset === 'porcentaje_costo' ? '% Costo' :
-                                   offset.tipo_offset === 'monto_por_unidad' ? '$/unidad' : 'Fijo';
+                    const tipoLabel = offset.tipo_offset === 'porcentaje_costo' ? '% Costo' :
+                                     offset.tipo_offset === 'monto_por_unidad' ? '$/unidad' : 'Fijo';
 
-                  const montoStr = offset.tipo_offset === 'porcentaje_costo'
-                    ? `${offset.porcentaje}%`
-                    : `${offset.moneda === 'USD' ? 'U$' : '$'}${offset.monto}`;
+                    const montoStr = offset.tipo_offset === 'porcentaje_costo'
+                      ? `${offset.porcentaje}%`
+                      : `${offset.moneda === 'USD' ? 'U$' : '$'}${offset.monto}`;
 
-                  const canales = [];
-                  if (offset.aplica_ml) canales.push('ML');
-                  if (offset.aplica_fuera) canales.push('Fuera');
-                  if (offset.aplica_tienda_nube) canales.push('TN');
-                  const canalStr = canales.length === 3 ? 'Todos' : canales.join(', ') || '-';
+                    const canales = [];
+                    if (offset.aplica_ml) canales.push('ML');
+                    if (offset.aplica_fuera) canales.push('Fuera');
+                    if (offset.aplica_tienda_nube) canales.push('TN');
+                    const canalStr = canales.length === 3 ? 'Todos' : canales.join(', ') || '-';
 
-                  return (
-                    <tr key={offset.id} className={editandoOffset === offset.id ? styles.editando : ''}>
-                      <td>
-                        <span className={styles.tdSmall}>{nivel}:</span> {valor}
-                        {offset.grupo_nombre && <><br/><span className={styles.tdSmall}>Grupo: {offset.grupo_nombre}</span></>}
-                      </td>
-                      <td className={styles.tdSmall}>{tipoLabel}</td>
-                      <td>
-                        {montoStr}
-                        {offset.max_unidades && <span className={styles.tdSmall}> (max {offset.max_unidades}u)</span>}
-                      </td>
-                      <td>
-                        {offset.descripcion || '-'}
-                        {offset.campana_id ? <><br/><OffsetMigradoBadge campanaId={offset.campana_id} /></> : null}
-                        {offset.estado === 'pendiente' && (
-                          <>
-                            <br />
-                            <StatusPill tone="warning" variant="soft">Pendiente de aprobación</StatusPill>
-                          </>
-                        )}
-                      </td>
-                      <td className={styles.tdSmall}>
-                        {formatFecha(offset.fecha_desde)}{offset.fecha_hasta ? ` - ${formatFecha(offset.fecha_hasta)}` : '+'}
-                      </td>
-                      <td className={styles.tdSmall}>{canalStr}</td>
-                      <td className={styles.accionesOffset}>
-                        <button onClick={() => clonarOffset(offset)} className={styles.btnClonar} title="Clonar">📋</button>
-                        <button onClick={() => editarOffset(offset)} className={styles.btnEditar} title="Editar">✏️</button>
-                        <button onClick={() => eliminarOffset(offset.id)} className={styles.btnEliminar} title="Eliminar">🗑️</button>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+                    return (
+                      <tr key={offset.id} className={editandoOffset === offset.id ? styles.editando : ''}>
+                        <td>
+                          <span className={styles.tdSmall}>{nivel}:</span> {valor}
+                          {offset.grupo_nombre && <><br/><span className={styles.tdSmall}>Grupo: {offset.grupo_nombre}</span></>}
+                        </td>
+                        <td className={styles.tdSmall}>{tipoLabel}</td>
+                        <td>
+                          {montoStr}
+                          {offset.max_unidades && <span className={styles.tdSmall}> (max {offset.max_unidades}u)</span>}
+                        </td>
+                        <td>
+                          {offset.descripcion || '-'}
+                          {offset.campana_id ? <><br/><OffsetMigradoBadge campanaId={offset.campana_id} /></> : null}
+                          {offset.estado === 'pendiente' && (
+                            <>
+                              <br />
+                              <StatusPill tone="warning" variant="soft">Pendiente de aprobación</StatusPill>
+                            </>
+                          )}
+                        </td>
+                        <td className={styles.tdSmall}>
+                          {formatFecha(offset.fecha_desde)}{offset.fecha_hasta ? ` - ${formatFecha(offset.fecha_hasta)}` : '+'}
+                        </td>
+                        <td className={styles.tdSmall}>{canalStr}</td>
+                        <td className={styles.accionesOffset}>
+                          <button onClick={() => clonarOffset(offset)} className={styles.btnClonar} title="Clonar">📋</button>
+                          <button onClick={() => editarOffset(offset)} className={styles.btnEditar} title="Editar">✏️</button>
+                          <button onClick={() => eliminarOffset(offset.id)} className={styles.btnEliminar} title="Eliminar">🗑️</button>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </PhoneTable>
           )}
         </div>
 

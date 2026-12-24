@@ -14,6 +14,11 @@ Arriba dice **Gestión de Alertas**. Si tenés permiso de gestión, se listan la
 
 Si tenés permiso de configuración, se puede configurar el máximo de alertas visibles y guardar.
 
+## En el celular
+
+- La tabla se desliza de costado con el título fijo. Tocá una fila para verla completa, con sus botones.
+- **Nueva Alerta** ocupa el ancho de la pantalla: deslizala hasta el final para llegar a **Cancelar** y **Crear**.
+
 ## Filtros y columnas
 
 Filtro: activas/inactivas/todas.

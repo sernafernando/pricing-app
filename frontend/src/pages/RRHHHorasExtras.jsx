@@ -24,6 +24,8 @@ import HEModalCompletarFichada from './components/HEModalCompletarFichada';
 import HEModalRecalcular from './components/HEModalRecalcular';
 import HEModalLiquidar from './components/HEModalLiquidar';
 import HEModalHistorial from './components/HEModalHistorial';
+import PhoneTable from '../components/kit/PhoneTable';
+import phone from '../styles/phone.module.css';
 
 // ── Constantes ───────────────────────────────────────────
 const TABS = [
@@ -645,7 +647,7 @@ export default function RRHHHorasExtras() {
   }
 
   return (
-    <div className={styles.container}>
+    <div className={`${styles.container} ${phone.screen}`}>
       {/* Header */}
       <div className={styles.header}>
         <div className={styles.headerTitle}>
@@ -1127,7 +1129,7 @@ function BloquesTable({
   onDetalle,
 }) {
   return (
-    <div className={styles.bloquesTableWrap}>
+    <PhoneTable className={styles.bloquesTableWrap} fixed={showCheckbox ? 2 : 1}>
       <table className={styles.bloquesTable}>
         <thead>
           <tr>
@@ -1288,7 +1290,7 @@ function BloquesTable({
           })}
         </tbody>
       </table>
-    </div>
+    </PhoneTable>
   );
 }
 
@@ -1345,7 +1347,7 @@ function AlertasView({
             </div>
           </summary>
 
-          <div className={styles.bloquesTableWrap}>
+          <PhoneTable className={styles.bloquesTableWrap} fixed={2}>
             <table className={styles.bloquesTable}>
               <thead>
                 <tr>
@@ -1367,7 +1369,7 @@ function AlertasView({
                         <span className={sevClass}>{a.severidad}</span>
                       </td>
                       <td>{a.tipo}</td>
-                      <td>{a.mensaje}</td>
+                      <td className={styles.mensaje}>{a.mensaje}</td>
                       <td>{fmtFechaCorta(a.fecha)}</td>
                       <td>{fmtTimestamp(a.created_at)}</td>
                       <td className={styles.colActions}>
@@ -1407,7 +1409,7 @@ function AlertasView({
                 })}
               </tbody>
             </table>
-          </div>
+          </PhoneTable>
         </details>
       ))}
     </div>

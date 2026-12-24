@@ -4,7 +4,9 @@ import { usePermisos } from '../contexts/PermisosContext';
 import { useDebounce } from '../hooks/useDebounce';
 import api from '../services/api';
 import SearchInput from '../components/SearchInput';
+import PhoneTable from '../components/kit/PhoneTable';
 import styles from './AdministracionCaja.module.css';
+import phone from '../styles/phone.module.css';
 import { registrarPagina } from '../registry/tabRegistry';
 import {
   Wallet,
@@ -434,14 +436,14 @@ export default function AdministracionCaja() {
   // ── LIST VIEW ──
   if (view === 'list') {
     return (
-      <div className={styles.container}>
+      <div className={`${styles.container} ${phone.screen}`}>
         <div className={styles.header}>
           <div className={styles.headerLeft}>
             <Wallet size={24} />
             <h1 className={styles.title}>Caja</h1>
             <span className={styles.badge}>{cajas.length}</span>
           </div>
-          <div className={styles.headerActions}>
+          <div className={`${styles.headerActions} ${phone.wrap}`}>
             {canManage && (
               <button className={styles.btnPrimary} onClick={() => { setView('categories'); setFormError(null); }}>
                 <Settings2 size={16} /> Categorías
@@ -486,14 +488,14 @@ export default function AdministracionCaja() {
 
         {/* ── New Caja Modal ── */}
         {showCajaModal && (
-          <div className={styles.modalOverlay}>
-            <div className={styles.modalContent}>
+          <div className={`${styles.modalOverlay} ${phone.overlay}`}>
+            <div className={`${styles.modalContent} ${phone.modal}`}>
               <div className={styles.modalHeader}>
                 <span className={styles.modalTitle}>Nueva Caja</span>
                 <button className={styles.modalCloseBtn} onClick={() => setShowCajaModal(false)}><X size={18} /></button>
               </div>
               {formError && <div className={styles.formError}>{formError}</div>}
-              <form onSubmit={handleSaveCaja}>
+              <form className={phone.modalBody} onSubmit={handleSaveCaja}>
                 <div className={styles.formGroup}>
                   <label className={styles.formLabel}>Nombre</label>
                   <input className={styles.formInput} value={cajaForm.nombre} onChange={e => setCajaForm(f => ({ ...f, nombre: e.target.value }))} required />
@@ -527,8 +529,8 @@ export default function AdministracionCaja() {
 
         {/* ── Sync Modal ── */}
         {showSyncModal && (
-          <div className={styles.modalOverlay}>
-            <div className={styles.modalContent}>
+          <div className={`${styles.modalOverlay} ${phone.overlay}`}>
+            <div className={`${styles.modalContent} ${phone.modal}`}>
               <div className={styles.modalHeader}>
                 <span className={styles.modalTitle}>Sincronizar desde Google Sheets</span>
                 <button className={styles.modalCloseBtn} onClick={() => setShowSyncModal(false)}><X size={18} /></button>
@@ -574,7 +576,7 @@ export default function AdministracionCaja() {
   // ── CATEGORIES VIEW ──
   if (view === 'categories') {
     return (
-      <div className={styles.container}>
+      <div className={`${styles.container} ${phone.screen}`}>
         <div className={styles.header}>
           <div className={styles.headerLeft}>
             <button className={styles.backBtn} onClick={handleBackToList}><ArrowLeft size={16} /> Volver</button>
@@ -597,7 +599,7 @@ export default function AdministracionCaja() {
         )}
         {formError && <div className={styles.formError}>{formError}</div>}
 
-        <div className={styles.tableWrapper}>
+        <PhoneTable className={styles.tableWrapper}>
           <table className={styles.table}>
             <thead>
               <tr>
@@ -622,7 +624,7 @@ export default function AdministracionCaja() {
               ))}
             </tbody>
           </table>
-        </div>
+        </PhoneTable>
       </div>
     );
   }
@@ -630,7 +632,7 @@ export default function AdministracionCaja() {
   // ── TAGS MANAGEMENT VIEW (T7) ──
   if (view === 'tags') {
     return (
-      <div className={styles.container}>
+      <div className={`${styles.container} ${phone.screen}`}>
         <div className={styles.header}>
           <div className={styles.headerLeft}>
             <button className={styles.backBtn} onClick={handleBackToList}><ArrowLeft size={16} /> Volver</button>
@@ -649,7 +651,7 @@ export default function AdministracionCaja() {
         )}
         {formError && <div className={styles.formError}>{formError}</div>}
 
-        <div className={styles.tableWrapper}>
+        <PhoneTable className={styles.tableWrapper} fixed={2}>
           <table className={styles.table}>
             <thead>
               <tr>
@@ -685,14 +687,14 @@ export default function AdministracionCaja() {
               )}
             </tbody>
           </table>
-        </div>
+        </PhoneTable>
       </div>
     );
   }
 
   // ── DETAIL VIEW ──
   return (
-    <div className={styles.container}>
+    <div className={`${styles.container} ${phone.screen}`}>
       {/* Header */}
       <div className={styles.header}>
         <div className={styles.headerLeft}>
@@ -701,7 +703,7 @@ export default function AdministracionCaja() {
           <span className={selectedCaja?.moneda === 'USD' ? styles.cardMonedaUSD : styles.cardMoneda}>{selectedCaja?.moneda}</span>
           <span className={styles.empresaLabel}>{selectedCaja?.empresa_nombre}</span>
         </div>
-        <div className={styles.headerActions}>
+        <div className={`${styles.headerActions} ${phone.wrap}`}>
           {canManage && (
             <button className={styles.btnSuccess} onClick={handleOpenMovModal}>
               <Plus size={16} /> Nuevo Movimiento
@@ -765,84 +767,86 @@ export default function AdministracionCaja() {
         <div className={styles.emptyState}>No hay movimientos{debouncedBusqueda || filtroTipo || filtroCategoria || filtroFechaDesde ? ' con los filtros aplicados' : ''}</div>
       ) : (
         <div className={styles.tableWrapper}>
-          <table className={styles.table}>
-            <thead>
-              <tr>
-                <th>Fecha</th>
-                <th>Detalle</th>
-                <th>Tipo</th>
-                <th className={styles.thRight}>Monto</th>
-                <th className={styles.thRight}>Saldo</th>
-                <th>Categoría</th>
-                <th>Tags</th>
-                <th>Origen</th>
-                <th></th>
-                {canManage && <th></th>}
-              </tr>
-            </thead>
-            <tbody>
-              {movimientos.map(mov => (
-                <tr key={mov.id}>
-                  <td className={styles.tdNoWrap}>{formatDate(mov.fecha)}</td>
-                  <td>{mov.detalle}</td>
-                  <td>
-                    <span className={`${styles.tipoChip} ${mov.tipo === 'ingreso' ? styles.tipoIngreso : styles.tipoEgreso}`}>
-                      {mov.tipo === 'ingreso' ? <ArrowUpCircle size={12} /> : <ArrowDownCircle size={12} />}
-                      {mov.tipo}
-                    </span>
-                  </td>
-                  <td className={`${styles.tdRight} ${mov.tipo === 'ingreso' ? styles.montoIngreso : styles.montoEgreso}`}>
-                    {mov.tipo === 'ingreso' ? '+' : '-'}{formatCurrency(mov.monto, selectedCaja?.moneda)}
-                  </td>
-                  <td className={styles.tdRightBold}>
-                    {formatCurrency(mov.saldo_posterior, selectedCaja?.moneda)}
-                  </td>
-                  <td className={styles.tdSecondary}>{mov.categoria_nombre || '—'}</td>
-                  <td>
-                    <div className={styles.tagsCell}>
-                      {mov.tags && mov.tags.length > 0 ? mov.tags.map(t => (
-                        <span
-                          key={t.id}
-                          className={t.color ? styles.tagChip : styles.tagChipNeutral}
-                          style={t.color ? { backgroundColor: t.color } : undefined}
-                        >
-                          {t.nombre}
-                        </span>
-                      )) : <span className={styles.tdSecondary}>—</span>}
-                    </div>
-                  </td>
-                  <td className={styles.tdMeta}>{mov.origen}</td>
-                  <td>
-                    {mov.documentos_count > 0 && (
-                      <span className={styles.docIndicator} title={`${mov.documentos_count} documento(s)`}>
-                        <Paperclip size={12} /> {mov.documentos_count}
-                      </span>
-                    )}
-                    {/* COMPRAS-7.6: drill-down a OP cuando el mov está asociado a orden_pago */}
-                    {mov.entidad_tipo === 'orden_pago' && mov.entidad_id && (
-                      <button
-                        type="button"
-                        className={styles.verOpBtn}
-                        onClick={() =>
-                          navigate(`/administracion/compras?tab=ordenes-pago&op_id=${mov.entidad_id}`)
-                        }
-                        title={`Ver OP #${mov.entidad_id}`}
-                      >
-                        <ExternalLink size={12} /> Ver OP
-                      </button>
-                    )}
-                  </td>
-                  {canManage && (
-                    <td>
-                      <button className={styles.editBtn} onClick={() => handleOpenClasificacion(mov)} aria-label="Clasificar movimiento">
-                        <Pencil size={14} />
-                      </button>
-                    </td>
-                  )}
+          <PhoneTable fixed={2}>
+            <table className={styles.table}>
+              <thead>
+                <tr>
+                  <th>Fecha</th>
+                  <th>Detalle</th>
+                  <th>Tipo</th>
+                  <th className={styles.thRight}>Monto</th>
+                  <th className={styles.thRight}>Saldo</th>
+                  <th>Categoría</th>
+                  <th>Tags</th>
+                  <th>Origen</th>
+                  <th></th>
+                  {canManage && <th></th>}
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {movimientos.map(mov => (
+                  <tr key={mov.id}>
+                    <td className={styles.tdNoWrap}>{formatDate(mov.fecha)}</td>
+                    <td>{mov.detalle}</td>
+                    <td>
+                      <span className={`${styles.tipoChip} ${mov.tipo === 'ingreso' ? styles.tipoIngreso : styles.tipoEgreso}`}>
+                        {mov.tipo === 'ingreso' ? <ArrowUpCircle size={12} /> : <ArrowDownCircle size={12} />}
+                        {mov.tipo}
+                      </span>
+                    </td>
+                    <td className={`${styles.tdRight} ${mov.tipo === 'ingreso' ? styles.montoIngreso : styles.montoEgreso}`}>
+                      {mov.tipo === 'ingreso' ? '+' : '-'}{formatCurrency(mov.monto, selectedCaja?.moneda)}
+                    </td>
+                    <td className={styles.tdRightBold}>
+                      {formatCurrency(mov.saldo_posterior, selectedCaja?.moneda)}
+                    </td>
+                    <td className={styles.tdSecondary}>{mov.categoria_nombre || '—'}</td>
+                    <td>
+                      <div className={styles.tagsCell}>
+                        {mov.tags && mov.tags.length > 0 ? mov.tags.map(t => (
+                          <span
+                            key={t.id}
+                            className={t.color ? styles.tagChip : styles.tagChipNeutral}
+                            style={t.color ? { backgroundColor: t.color } : undefined}
+                          >
+                            {t.nombre}
+                          </span>
+                        )) : <span className={styles.tdSecondary}>—</span>}
+                      </div>
+                    </td>
+                    <td className={styles.tdMeta}>{mov.origen}</td>
+                    <td>
+                      {mov.documentos_count > 0 && (
+                        <span className={styles.docIndicator} title={`${mov.documentos_count} documento(s)`}>
+                          <Paperclip size={12} /> {mov.documentos_count}
+                        </span>
+                      )}
+                      {/* COMPRAS-7.6: drill-down a OP cuando el mov está asociado a orden_pago */}
+                      {mov.entidad_tipo === 'orden_pago' && mov.entidad_id && (
+                        <button
+                          type="button"
+                          className={styles.verOpBtn}
+                          onClick={() =>
+                            navigate(`/administracion/compras?tab=ordenes-pago&op_id=${mov.entidad_id}`)
+                          }
+                          title={`Ver OP #${mov.entidad_id}`}
+                        >
+                          <ExternalLink size={12} /> Ver OP
+                        </button>
+                      )}
+                    </td>
+                    {canManage && (
+                      <td>
+                        <button className={styles.editBtn} onClick={() => handleOpenClasificacion(mov)} aria-label="Clasificar movimiento">
+                          <Pencil size={14} />
+                        </button>
+                      </td>
+                    )}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </PhoneTable>
 
           {/* Pagination */}
           {totalPages > 1 && (
@@ -863,14 +867,14 @@ export default function AdministracionCaja() {
 
       {/* ── New Movement Modal ── */}
       {showMovModal && (
-        <div className={styles.modalOverlay}>
-          <div className={styles.modalContent}>
+        <div className={`${styles.modalOverlay} ${phone.overlay}`}>
+          <div className={`${styles.modalContent} ${phone.modal}`}>
             <div className={styles.modalHeader}>
               <span className={styles.modalTitle}>Nuevo Movimiento</span>
               <button className={styles.modalCloseBtn} onClick={() => setShowMovModal(false)}><X size={18} /></button>
             </div>
             {formError && <div className={styles.formError}>{formError}</div>}
-            <form onSubmit={handleSaveMovimiento}>
+            <form className={phone.modalBody} onSubmit={handleSaveMovimiento}>
               {/* Tipo Toggle */}
               <div className={styles.formGroup}>
                 <label className={styles.formLabel}>Tipo</label>
@@ -928,8 +932,8 @@ export default function AdministracionCaja() {
 
       {/* ── Classification Modal (T6) ── */}
       {showClasificacionModal && clasificacionMov && (
-        <div className={styles.modalOverlay}>
-          <div className={styles.modalContentWide}>
+        <div className={`${styles.modalOverlay} ${phone.overlay}`}>
+          <div className={`${styles.modalContentWide} ${phone.modal}`}>
             <div className={styles.modalHeader}>
               <span className={styles.modalTitle}>Clasificar Movimiento</span>
               <button className={styles.modalCloseBtn} onClick={() => setShowClasificacionModal(false)}><X size={18} /></button>

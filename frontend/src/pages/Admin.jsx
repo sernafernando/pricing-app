@@ -3,6 +3,7 @@ import { RefreshCw, Loader2, Eraser } from 'lucide-react';
 import api from '../services/api';
 import { usePermisos } from '../contexts/PermisosContext';
 import styles from './Admin.module.css';
+import phone from '../styles/phone.module.css';
 import ModalTesla, { ModalFooterButtons } from '../components/ModalTesla';
 import Toast from '../components/Toast';
 import { useToast } from '../hooks/useToast';
@@ -200,7 +201,7 @@ export default function Admin() {
 
 
   return (
-    <div className={styles.container}>
+    <div className={`${styles.container} ${phone.fields}`}>
       <h1 className={styles.title}>Panel de Administración</h1>
 
       {/* Tabs */}

@@ -716,3 +716,18 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* Phone (tablas-celular): the name's column as wide as its date, which loses the year otherwise. */
+@media (max-width: 768px) {
+  .tablaCostos {
+    --phone-table-fixed: 178px;
+  }
+
+  .tablaCostos td:first-child {
+    padding-inline: 6px;
+  }
+
+  .logisticaDate {
+    min-width: 164px;
+    max-width: none;
+  }
+}

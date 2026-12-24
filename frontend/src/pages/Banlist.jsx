@@ -3,12 +3,14 @@ import api from '../services/api';
 import styles from './Admin.module.css';
 import { useAuthStore } from '../store/authStore';
 import SearchInput from '../components/SearchInput';
+import PhoneTable from '../components/kit/PhoneTable';
+import phone from '../styles/phone.module.css';
 
 export default function Banlist() {
   const [tabActivo, setTabActivo] = useState('mla'); // 'mla' o 'productos'
 
   return (
-    <div className={styles.container}>
+    <div className={`${styles.container} ${phone.screen}`}>
       {/* Tabs */}
       <div style={{ display: 'flex', gap: '4px', marginBottom: '24px', borderBottom: '2px solid var(--border-color)' }}>
         <button
@@ -223,8 +225,8 @@ function MLABanlistTab() {
             {filtro ? 'No se encontraron resultados' : 'No hay MLAs en la banlist'}
           </div>
         ) : (
-          <div style={{ overflowX: 'auto' }}>
-            <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+          <PhoneTable style={{ overflowX: 'auto' }}>
+            <table className={styles.listTable}>
               <thead>
                 <tr style={{ borderBottom: '2px solid var(--border-color)', textAlign: 'left' }}>
                   <th style={{ padding: '12px', color: 'var(--text-primary)' }}>MLA</th>
@@ -277,7 +279,7 @@ function MLABanlistTab() {
                 ))}
               </tbody>
             </table>
-          </div>
+          </PhoneTable>
         )}
       </div>
     </>
@@ -493,8 +495,8 @@ function ProductoBanlistTab() {
             {filtro ? 'No se encontraron resultados' : 'No hay productos en la banlist'}
           </div>
         ) : (
-          <div style={{ overflowX: 'auto' }}>
-            <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+          <PhoneTable fixed={3} style={{ overflowX: 'auto' }}>
+            <table className={styles.listTable}>
               <thead>
                 <tr style={{ borderBottom: '2px solid var(--border-color)', textAlign: 'left' }}>
                   <th style={{ padding: '12px', color: 'var(--text-primary)' }}>Item ID / EAN</th>
@@ -517,7 +519,7 @@ function ProductoBanlistTab() {
                       <td style={{ padding: '12px', color: 'var(--text-secondary)', fontFamily: 'monospace' }}>
                         {prod.codigo || <em style={{ color: 'var(--text-tertiary)' }}>-</em>}
                       </td>
-                      <td style={{ padding: '12px', color: 'var(--text-secondary)', maxWidth: '300px' }}>
+                      <td className={styles.listDescription} style={{ padding: '12px', color: 'var(--text-secondary)' }}>
                         {prod.descripcion || <em style={{ color: 'var(--text-tertiary)' }}>-</em>}
                       </td>
                       <td style={{ padding: '12px', color: 'var(--text-secondary)' }}>
@@ -558,7 +560,7 @@ function ProductoBanlistTab() {
                 })}
               </tbody>
             </table>
-          </div>
+          </PhoneTable>
         )}
       </div>
     </>

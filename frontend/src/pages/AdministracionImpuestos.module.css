@@ -340,3 +340,11 @@
   background: var(--cf-bg-hover);
   box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.1);
 }
+
+/* A phone (tablas-celular): what does not fit side by side goes one under the other. */
+@media (max-width: 768px) {
+  .formRow {
+    flex-direction: column;
+    gap: 0;
+  }
+}

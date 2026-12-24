@@ -1,7 +1,9 @@
 import { useState, useEffect, useCallback } from 'react';
 import { usePermisos } from '../contexts/PermisosContext';
 import api from '../services/api';
+import PhoneTable from '../components/kit/PhoneTable';
 import styles from './AdministracionImpuestos.module.css';
+import phone from '../styles/phone.module.css';
 import { registrarPagina } from '../registry/tabRegistry';
 import PadronArca from '../components/padronArca/PadronArca';
 import {
@@ -162,7 +164,7 @@ export default function AdministracionImpuestos() {
   const sortedTypes = tipoOrder.filter((t) => grouped[t]);
 
   return (
-    <div className={styles.container}>
+    <div className={`${styles.container} ${phone.screen}`}>
       <div className={styles.header}>
         <div className={styles.headerLeft}>
           <Receipt size={28} />
@@ -170,7 +172,7 @@ export default function AdministracionImpuestos() {
           {tab === 'impuestos' && <span className={styles.badge}>{total}</span>}
         </div>
         {tab === 'impuestos' && (
-          <div className={styles.headerActions}>
+          <div className={`${styles.headerActions} ${phone.wrap}`}>
             <select
               className={styles.filterSelect}
               value={filtroTipo}
@@ -198,7 +200,7 @@ export default function AdministracionImpuestos() {
         )}
       </div>
 
-      <div className={styles.tabs} role="tablist" aria-label="Impuestos">
+      <div className={`${styles.tabs} ${phone.slide}`} role="tablist" aria-label="Impuestos">
         {TABS.map(({ key, label }) => (
           <button
             key={key}
@@ -230,54 +232,56 @@ export default function AdministracionImpuestos() {
             {sortedTypes.map((tipo) => (
               <div key={tipo} className={styles.group}>
                 <h2 className={styles.groupTitle}>{TIPO_LABELS[tipo] || tipo}</h2>
-                <table className={styles.table}>
-                  <thead>
-                    <tr>
-                      <th>Nombre</th>
-                      <th>Jurisdicción</th>
-                      <th>Alícuota</th>
-                      <th>No Inscr.</th>
-                      <th>Conv. ML</th>
-                      <th>Mínimos</th>
-                      <th>Aplica a</th>
-                      {canEdit && <th></th>}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {grouped[tipo].map((imp) => (
-                      <tr key={imp.id} className={!imp.activo ? styles.rowInactive : ''}>
-                        <td className={styles.cellName}>
-                          {imp.nombre}
-                          {imp.segun_padron && <span className={styles.tagPadron}>Según padrón</span>}
-                        </td>
-                        <td className={styles.cellJurisdiccion}>{imp.jurisdiccion || '—'}</td>
-                        <td className={styles.cellAlicuota}>{imp.segun_padron && Number(imp.alicuota) === 0 ? 'Padrón' : `${Number(imp.alicuota).toFixed(2)}%`}</td>
-                        <td className={styles.cellAlicuota}>{imp.alicuota_no_inscripto != null ? `${Number(imp.alicuota_no_inscripto).toFixed(2)}%` : '—'}</td>
-                        <td className={styles.cellAlicuota}>{imp.alicuota_convenio != null && Number(imp.alicuota_convenio) > 0 ? `${Number(imp.alicuota_convenio).toFixed(2)}%` : '—'}</td>
-                        <td className={styles.cellMinimos}>
-                          {imp.base_imponible_minima != null && (
-                            <span>Base: ${Number(imp.base_imponible_minima).toLocaleString('es-AR')}{imp.minimo_incluye_iva ? ' +IVA' : ''}</span>
-                          )}
-                          {imp.percepcion_minima != null && (
-                            <span>Perc. mín: ${Number(imp.percepcion_minima).toLocaleString('es-AR')}</span>
-                          )}
-                          {imp.base_imponible_minima == null && imp.percepcion_minima == null && '—'}
-                        </td>
-                        <td className={styles.cellAplica}>{imp.aplica_a}</td>
-                        {canEdit && (
-                          <td className={styles.cellActions}>
-                            <button className={styles.btnIcon} onClick={() => handleOpenEdit(imp)} title="Editar">
-                              <Pencil size={14} />
-                            </button>
-                            <button className={styles.btnIcon} onClick={() => handleToggle(imp)} title={imp.activo ? 'Deshabilitar' : 'Habilitar'}>
-                              {imp.activo ? <EyeOff size={14} /> : <Eye size={14} />}
-                            </button>
-                          </td>
-                        )}
+                <PhoneTable>
+                  <table className={styles.table}>
+                    <thead>
+                      <tr>
+                        <th>Nombre</th>
+                        <th>Jurisdicción</th>
+                        <th>Alícuota</th>
+                        <th>No Inscr.</th>
+                        <th>Conv. ML</th>
+                        <th>Mínimos</th>
+                        <th>Aplica a</th>
+                        {canEdit && <th></th>}
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
+                    </thead>
+                    <tbody>
+                      {grouped[tipo].map((imp) => (
+                        <tr key={imp.id} className={!imp.activo ? styles.rowInactive : ''}>
+                          <td className={styles.cellName}>
+                            {imp.nombre}
+                            {imp.segun_padron && <span className={styles.tagPadron}>Según padrón</span>}
+                          </td>
+                          <td className={styles.cellJurisdiccion}>{imp.jurisdiccion || '—'}</td>
+                          <td className={styles.cellAlicuota}>{imp.segun_padron && Number(imp.alicuota) === 0 ? 'Padrón' : `${Number(imp.alicuota).toFixed(2)}%`}</td>
+                          <td className={styles.cellAlicuota}>{imp.alicuota_no_inscripto != null ? `${Number(imp.alicuota_no_inscripto).toFixed(2)}%` : '—'}</td>
+                          <td className={styles.cellAlicuota}>{imp.alicuota_convenio != null && Number(imp.alicuota_convenio) > 0 ? `${Number(imp.alicuota_convenio).toFixed(2)}%` : '—'}</td>
+                          <td className={styles.cellMinimos}>
+                            {imp.base_imponible_minima != null && (
+                              <span>Base: ${Number(imp.base_imponible_minima).toLocaleString('es-AR')}{imp.minimo_incluye_iva ? ' +IVA' : ''}</span>
+                            )}
+                            {imp.percepcion_minima != null && (
+                              <span>Perc. mín: ${Number(imp.percepcion_minima).toLocaleString('es-AR')}</span>
+                            )}
+                            {imp.base_imponible_minima == null && imp.percepcion_minima == null && '—'}
+                          </td>
+                          <td className={styles.cellAplica}>{imp.aplica_a}</td>
+                          {canEdit && (
+                            <td className={styles.cellActions}>
+                              <button className={styles.btnIcon} onClick={() => handleOpenEdit(imp)} title="Editar">
+                                <Pencil size={14} />
+                              </button>
+                              <button className={styles.btnIcon} onClick={() => handleToggle(imp)} title={imp.activo ? 'Deshabilitar' : 'Habilitar'}>
+                                {imp.activo ? <EyeOff size={14} /> : <Eye size={14} />}
+                              </button>
+                            </td>
+                          )}
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </PhoneTable>
               </div>
             ))}
           </div>
@@ -286,15 +290,15 @@ export default function AdministracionImpuestos() {
 
       {/* Modal crear/editar */}
       {showModal && (
-        <div className={styles.modalOverlay}>
-          <div className={styles.modalContent}>
+        <div className={`${styles.modalOverlay} ${phone.overlay}`}>
+          <div className={`${styles.modalContent} ${phone.modal}`}>
             <div className={styles.modalHeader}>
               <h2>{editingId ? 'Editar Impuesto' : 'Nuevo Impuesto'}</h2>
               <button className={styles.modalClose} onClick={() => setShowModal(false)}>
                 <X size={20} />
               </button>
             </div>
-            <form onSubmit={handleSave} className={styles.modalBody}>
+            <form onSubmit={handleSave} className={`${styles.modalBody} ${phone.modalBody}`}>
               {formError && (
                 <div className={styles.alertError}>
                   <AlertCircle size={16} /> {formError}

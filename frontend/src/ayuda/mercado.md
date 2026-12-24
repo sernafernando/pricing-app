@@ -30,6 +30,11 @@ Las cifras de la competencia son **estimaciones de Nubimetrics**: por eso todo d
 
 Una búsqueda ya hecha se guarda 3 días: repetirla no gasta consultas.
 
+## En el celular
+
+- Las tablas se deslizan con el modelo, la publicación o la categoría fijos. Tocá una fila para verla completa.
+- El panel de Nubimetrics muestra los siete días juntos.
+
 ## Por categoría
 
 La pestaña **Por categoría** muestra qué es lo que más vende dentro de una categoría de MercadoLibre.

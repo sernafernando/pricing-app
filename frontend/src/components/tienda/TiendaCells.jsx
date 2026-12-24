@@ -4,6 +4,7 @@
  * page's cell context (`ctx`, built once in `Tienda.jsx`): both tables render the same content and every write goes
  * through the same `useTiendaPricing` functions.
  */
+import phone from '../../styles/phone.module.css';
 import CostoCell from '../CostoCell';
 import CostoSiCell from '../CostoSiCell';
 import SellInOutLine from '../SellInOutLine';
@@ -125,7 +126,9 @@ export function ClasicaCell({ p, ctx }) {
       <div>
         <div>
           {p.precio_lista_ml ? `$${p.precio_lista_ml.toLocaleString('es-AR')}` : 'Sin precio'}
+          <span className={phone.readSpace}> </span>
           <ClasicaOriginBadge origin={p.clasica_origin} />
+          <span className={phone.readSpace}> </span>
           <EnvioClasicaBadge rango={p.envio_clasica_rango} />
         </div>
         {p.markup !== null && p.markup !== undefined && (

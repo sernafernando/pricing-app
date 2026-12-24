@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import api from '../services/api';
 import styles from './Notificaciones.module.css';
+import phone from '../styles/phone.module.css';
 import NotificacionFamiliaTabs from '../components/NotificacionFamiliaTabs';
 import NotificacionIcono from '../components/NotificacionIcono';
 import SuscripcionesNotificaciones from '../components/notificaciones/SuscripcionesNotificaciones';
@@ -368,8 +369,8 @@ export default function Notificaciones() {
   );
 
   return (
-    <div className={styles.container}>
-      <div className={styles.header}>
+    <div className={`${styles.container} ${phone.screen}`}>
+      <div className={`${styles.header} ${phone.wrap}`}>
         <h1>📬 Notificaciones</h1>
         <div className={styles.stats}>
           <div className={styles.statCard}>
@@ -462,7 +463,7 @@ export default function Notificaciones() {
           </select>
         </div>
 
-        <div className={styles.actions}>
+        <div className={`${styles.actions} ${phone.wrap}`}>
           {stats.no_leidas > 0 && (
             <button onClick={marcarTodasLeidas} className="btn-tesla secondary sm">
               ✓ Marcar todas leídas
@@ -648,7 +649,7 @@ export default function Notificaciones() {
 
                     <div className={styles.detalleActions}>
                       {/* Botones de Gestión */}
-                      <div className="btn-group-tesla compact" style={{ marginBottom: '12px' }}>
+                      <div className={`btn-group-tesla compact ${phone.wrap}`} style={{ marginBottom: '12px' }}>
                         <button
                           onClick={() => {
                             accionGrupo(grupo.notificaciones_ids, 'revisada');
@@ -687,7 +688,7 @@ export default function Notificaciones() {
                       <hr style={{ margin: '12px 0', border: 'none', borderTop: '1px solid var(--border-color)', opacity: 0.3 }} />
 
                       {/* Botones de Acción */}
-                      <div className="btn-group-tesla compact">
+                      <div className={`btn-group-tesla compact ${phone.wrap}`}>
                         {grupo.notificacion_reciente.ml_id && (
                           <button
                             onClick={() => abrirEnML(grupo.notificacion_reciente)}

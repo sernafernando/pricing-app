@@ -14,6 +14,10 @@ Arriba dice **Proveedores** con un buscador y un botón **Sync ERP** (que actual
 
 El botón **Sync ERP** lanza el sync y muestra el progreso; la pantalla espera hasta 90 segundos la confirmación. Al terminar se actualiza la lista.
 
+## En el celular
+
+- La ventana de **Nuevo** y la de editar muestran un campo debajo del otro.
+
 ## Filtros y columnas
 
 En las marcas que le compramos a un proveedor no aparecen las marcas sin ningún producto en stock, salvo que estén en **Admin → Marcas sin stock**.

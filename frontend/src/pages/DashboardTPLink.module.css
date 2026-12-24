@@ -1304,3 +1304,20 @@
   padding: 4px;
   opacity: 1;
 }
+
+/* Phone (tablas-celular): the categories open as wide as their card, and never past the edge. */
+@media (max-width: 768px) {
+  .multiSelect,
+  .multiSelectDropdown {
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .multiSelectDropdown {
+    right: 0;
+  }
+
+  .chartCard {
+    min-width: 0;
+  }
+}

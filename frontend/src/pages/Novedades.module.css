@@ -321,7 +321,7 @@
 
 @media (max-width: 640px) {
   .entry {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
     gap: var(--space-2);
   }
 
@@ -348,5 +348,19 @@
 
   .card {
     margin-bottom: var(--space-4);
+  }
+}
+
+/* Phone (tablas-celular): a route or a code with no spaces breaks instead of widening the page. */
+@media (max-width: 768px) {
+  .entryBody {
+    overflow-wrap: anywhere;
+  }
+}
+
+/* A phone held sideways: still the three columns, the card no wider than what is left. */
+@media (min-width: 641px) and (max-width: 768px) {
+  .entry {
+    grid-template-columns: 96px 12px minmax(0, 1fr);
   }
 }

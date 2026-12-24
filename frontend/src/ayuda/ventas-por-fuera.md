@@ -132,6 +132,12 @@ Ahí también se ve qué falta subir: para cada empresa, vendedor y rango, si fa
 
 **Vendedores excluidos** (enlace en Cargas de PDF) es la lista de vendedores que no son ventas por fuera. Desde ahí se agregan o se quitan.
 
+## En el celular
+
+- En **Detalle de Operaciones**, la tabla se desliza de costado con el producto fijo. Tocá una fila para verla completa, con sus botones.
+- En **Cargas de PDF**, la tabla se desliza con la fecha de carga fija. Tocar una fila sigue mostrando el detalle de esa carga.
+- En **Rentabilidad**, **Gestionar Offsets** muestra un campo debajo del otro y la tabla de offsets se desliza dentro de la ventana.
+
 ## Preguntas frecuentes
 
 **¿Dónde quedó la pantalla vieja de Ventas por Fuera?**

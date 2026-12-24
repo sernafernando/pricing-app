@@ -1,6 +1,8 @@
 import { useState, useEffect, useCallback } from 'react';
 import api from '../services/api';
+import PhoneTable from '../components/kit/PhoneTable';
 import styles from './CuentasCorrientes.module.css';
+import phone from '../styles/phone.module.css';
 
 const TABS = {
   proveedores: {
@@ -203,7 +205,7 @@ export default function CuentasCorrientes() {
   const hayFiltrosActivos = buscar || sucursalSeleccionada || filtroSaldo !== 'todos';
 
   return (
-    <div className={styles.container}>
+    <div className={`${styles.container} ${phone.screen}`}>
       <div className={styles.header}>
         <div className={styles.headerLeft}>
           <h1 className={styles.title}>Cuentas Corrientes</h1>
@@ -276,7 +278,7 @@ export default function CuentasCorrientes() {
       </div>
 
       {/* Tabs */}
-      <div className={styles.tabs}>
+      <div className={`${styles.tabs} ${phone.slide}`}>
         {Object.entries(TABS).map(([key, t]) => (
           <button
             key={key}
@@ -319,7 +321,7 @@ export default function CuentasCorrientes() {
             </div>
           </div>
 
-          <div className={styles.tableWrapper}>
+          <PhoneTable className={styles.tableWrapper} fixed={3}>
             <table className={styles.table}>
               <thead>
                 <tr>
@@ -364,7 +366,7 @@ export default function CuentasCorrientes() {
                 )}
               </tbody>
             </table>
-          </div>
+          </PhoneTable>
         </>
       )}
     </div>

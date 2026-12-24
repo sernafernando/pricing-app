@@ -17,6 +17,10 @@ Arriba dice **Sueldos — Datos Bancarios**. Se muestran dos secciones:
 
 El botón **Exportar CSV** descarga los datos bancarios. En la sección de horas extras, **Descargar Excel** baja las horas extras del período (con columnas en castellano) y **Ver detalle** abre el módulo de Horas Extras.
 
+## En el celular
+
+- Las dos tablas se deslizan con el nombre del empleado fijo. Tocá una fila para ver todos sus datos bancarios juntos.
+
 ## Filtros y columnas
 
 Datos bancarios: búsqueda por nombre, legajo o CUIL.

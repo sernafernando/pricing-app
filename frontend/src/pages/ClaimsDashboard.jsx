@@ -41,6 +41,8 @@ import {
 } from 'lucide-react';
 import SearchInput from '../components/SearchInput';
 import styles from './ClaimsDashboard.module.css';
+import PhoneTable from '../components/kit/PhoneTable';
+import phone from '../styles/phone.module.css';
 
 const STAGE_LABELS = {
   claim: 'Reclamo',
@@ -327,7 +329,7 @@ export default function ClaimsDashboard() {
   };
 
   return (
-    <div className={styles.container}>
+    <div className={`${styles.container} ${phone.screen}`}>
       {/* Header */}
       <div className={styles.header}>
         <div className={styles.headerLeft}>
@@ -479,7 +481,7 @@ export default function ClaimsDashboard() {
       )}
 
       {/* Table */}
-      <div className="table-container-tesla">
+      <PhoneTable className="table-container-tesla" rowSheet={false}>
         <table className="table-tesla striped">
           <thead className="table-tesla-head">
             <tr>
@@ -572,7 +574,7 @@ export default function ClaimsDashboard() {
             )}
           </tbody>
         </table>
-      </div>
+      </PhoneTable>
 
       {/* Pagination */}
       {totalPages > 1 && (
@@ -661,7 +663,7 @@ export default function ClaimsDashboard() {
           )}
 
           {/* Returns table */}
-          <div className="table-container-tesla">
+          <PhoneTable className="table-container-tesla" rowSheet={false}>
             <table className="table-tesla striped">
               <thead className="table-tesla-head">
                 <tr>
@@ -746,7 +748,7 @@ export default function ClaimsDashboard() {
                 )}
               </tbody>
             </table>
-          </div>
+          </PhoneTable>
 
           {/* Returns pagination */}
           {returnsTotalPages > 1 && (

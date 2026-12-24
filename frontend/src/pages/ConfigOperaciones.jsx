@@ -9,7 +9,9 @@ import { registrarPagina, getPaginas } from '../registry/tabRegistry';
 import '../registry/preparacionTabs';
 import { useToast } from '../hooks/useToast';
 import Toast from '../components/Toast';
+import PhoneTable from '../components/kit/PhoneTable';
 import styles from './ConfigOperaciones.module.css';
+import phone from '../styles/phone.module.css';
 import TabTamanosBulto from '../components/TabTamanosBulto';
 
 registrarPagina({
@@ -207,7 +209,7 @@ function TabOperadores() {
 
       {/* ── Operadores Section ────────────────────────── */}
       <section className={styles.section}>
-        <div className={styles.sectionHeader}>
+        <div className={`${styles.sectionHeader} ${phone.wrap}`}>
           <h2 className={styles.sectionTitle}>
             <Users size={20} /> Operadores
           </h2>
@@ -274,7 +276,7 @@ function TabOperadores() {
         {loading ? (
           <div className={styles.loading}>Cargando operadores...</div>
         ) : (
-          <div className={styles.tableWrapper}>
+          <PhoneTable className={styles.tableWrapper} fixed={2}>
             <table className={styles.table}>
               <thead>
                 <tr>
@@ -375,13 +377,13 @@ function TabOperadores() {
                 )}
               </tbody>
             </table>
-          </div>
+          </PhoneTable>
         )}
       </section>
 
       {/* ── Config Tabs PIN Section ───────────────────── */}
       <section className={styles.section}>
-        <div className={styles.sectionHeader}>
+        <div className={`${styles.sectionHeader} ${phone.wrap}`}>
           <h2 className={styles.sectionTitle}>
             <Clock size={20} /> Tabs con PIN
           </h2>
@@ -466,7 +468,7 @@ function TabOperadores() {
         </form>
 
         {/* Table */}
-        <div className={styles.tableWrapper}>
+        <PhoneTable className={styles.tableWrapper} fixed={2}>
           <table className={styles.table}>
             <thead>
               <tr>
@@ -523,7 +525,7 @@ function TabOperadores() {
               )}
             </tbody>
           </table>
-        </div>
+        </PhoneTable>
       </section>
     </div>
   );
@@ -772,7 +774,7 @@ function TabCostosEnvio() {
       {error && <div className={styles.errorMsg}>{error}</div>}
 
       <section className={styles.section}>
-        <div className={styles.sectionHeader}>
+        <div className={`${styles.sectionHeader} ${phone.wrap}`}>
           <h2 className={styles.sectionTitle}>
             <DollarSign size={20} /> Costos por Logística y Cordón
           </h2>
@@ -807,7 +809,7 @@ function TabCostosEnvio() {
             No hay logísticas activas. Crealas primero en la pestaña Logísticas.
           </div>
         ) : (
-          <div className={styles.tableWrapper}>
+          <PhoneTable className={`${styles.tableWrapper} ${styles.tablaCostos}`}>
             <table className={styles.table}>
               <thead>
                 <tr>
@@ -921,13 +923,13 @@ function TabCostosEnvio() {
                 ))}
               </tbody>
             </table>
-          </div>
+          </PhoneTable>
         )}
       </section>
 
       {/* ── Lluvia Offset ──────────────────────────────────────── */}
       <section className={styles.section}>
-        <div className={styles.sectionHeader}>
+        <div className={`${styles.sectionHeader} ${phone.wrap}`}>
           <h2 className={styles.sectionTitle}>
             <DollarSign size={20} /> Offset por Lluvia
           </h2>
@@ -1105,7 +1107,7 @@ function TabLogisticas() {
       {error && <div className={styles.errorMsg}>{error}</div>}
 
       <section className={styles.section}>
-        <div className={styles.sectionHeader}>
+        <div className={`${styles.sectionHeader} ${phone.wrap}`}>
           <h2 className={styles.sectionTitle}>
             <Truck size={20} /> Logísticas de Envío
           </h2>
@@ -1161,7 +1163,7 @@ function TabLogisticas() {
         {loading ? (
           <div className={styles.loading}>Cargando logísticas...</div>
         ) : (
-          <div className={styles.tableWrapper}>
+          <PhoneTable className={styles.tableWrapper} fixed={2}>
             <table className={styles.table}>
               <thead>
                 <tr>
@@ -1228,14 +1230,14 @@ function TabLogisticas() {
                 )}
               </tbody>
             </table>
-          </div>
+          </PhoneTable>
         )}
       </section>
 
       {/* Modal editar logística */}
       {editLogistica && (
-        <div className={styles.modalOverlay} onClick={() => setEditLogistica(null)}>
-          <div className={styles.modalContent} onClick={(ev) => ev.stopPropagation()}>
+        <div className={`${styles.modalOverlay} ${phone.overlay}`} onClick={() => setEditLogistica(null)}>
+          <div className={`${styles.modalContent} ${phone.modal}`} onClick={(ev) => ev.stopPropagation()}>
             <div className={styles.modalHeader}>
               <h3>Editar logística</h3>
               <button
@@ -1246,7 +1248,7 @@ function TabLogisticas() {
                 <X size={18} />
               </button>
             </div>
-            <div className={styles.modalBody}>
+            <div className={`${styles.modalBody} ${phone.modalBody}`}>
               <div className={styles.createForm}>
                 <div className={styles.formField}>
                   <label htmlFor="edit-log-nombre">Nombre</label>
@@ -1432,7 +1434,7 @@ function TabTransportes() {
       {error && <div className={styles.errorMsg}>{error}</div>}
 
       <section className={styles.section}>
-        <div className={styles.sectionHeader}>
+        <div className={`${styles.sectionHeader} ${phone.wrap}`}>
           <h2 className={styles.sectionTitle}>
             <Building size={20} /> Transportes Interprovinciales
           </h2>
@@ -1554,7 +1556,7 @@ function TabTransportes() {
         {loading ? (
           <div className={styles.loading}>Cargando transportes...</div>
         ) : (
-          <div className={styles.tableWrapper}>
+          <PhoneTable className={styles.tableWrapper} fixed={2}>
             <table className={styles.table}>
               <thead>
                 <tr>
@@ -1633,14 +1635,14 @@ function TabTransportes() {
                 )}
               </tbody>
             </table>
-          </div>
+          </PhoneTable>
         )}
       </section>
 
       {/* Modal editar transporte */}
       {editTransporte && (
-        <div className={styles.modalOverlay} onClick={() => setEditTransporte(null)}>
-          <div className={styles.modalContent} onClick={(ev) => ev.stopPropagation()}>
+        <div className={`${styles.modalOverlay} ${phone.overlay}`} onClick={() => setEditTransporte(null)}>
+          <div className={`${styles.modalContent} ${phone.modal}`} onClick={(ev) => ev.stopPropagation()}>
             <div className={styles.modalHeader}>
               <h3>Editar transporte</h3>
               <button
@@ -1651,7 +1653,7 @@ function TabTransportes() {
                 <X size={18} />
               </button>
             </div>
-            <div className={styles.modalBody}>
+            <div className={`${styles.modalBody} ${phone.modalBody}`}>
               <div className={styles.createForm}>
                 <div className={styles.formField}>
                   <label htmlFor="edit-transp-nombre">Nombre</label>
@@ -1768,13 +1770,13 @@ export default function ConfigOperaciones() {
   const [tabActiva, setTabActiva] = useState('operadores');
 
   return (
-    <div className={styles.container}>
+    <div className={`${styles.container} ${phone.screen}`}>
       <div className={styles.header}>
         <h1 className={styles.title}>Config Operaciones</h1>
       </div>
 
       {/* Tab navigation */}
-      <div className={styles.tabsContainer}>
+      <div className={`${styles.tabsContainer} ${phone.slide}`}>
         <button
           className={`${styles.tabBtn} ${tabActiva === 'operadores' ? styles.tabActiva : ''}`}
           onClick={() => setTabActiva('operadores')}

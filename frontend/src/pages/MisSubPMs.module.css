@@ -204,3 +204,20 @@
 .actionBar[hidden] {
   display: none;
 }
+
+/* Phone (tablas-celular): the sentence on its own line, and the buttons as wide as their text. */
+@media (max-width: 768px) {
+  .actionBar,
+  .actionConfirm {
+    flex-wrap: wrap;
+  }
+
+  .actionTexto {
+    flex: 1 0 100%;
+    order: -1;
+  }
+
+  .actionBar > button {
+    flex: 1 0 auto;
+  }
+}

@@ -1,7 +1,9 @@
 import { useState, useEffect, useCallback } from 'react';
 import { usePermisos } from '../contexts/PermisosContext';
 import api from '../services/api';
+import PhoneTable from '../components/kit/PhoneTable';
 import styles from './AdministracionBancos.module.css';
+import phone from '../styles/phone.module.css';
 import { registrarPagina } from '../registry/tabRegistry';
 import {
   Landmark,
@@ -154,7 +156,7 @@ export default function AdministracionBancos() {
   };
 
   return (
-    <div className={styles.container}>
+    <div className={`${styles.container} ${phone.screen}`}>
       <div className={styles.header}>
         <div className={styles.headerLeft}>
           <Landmark size={28} />
@@ -214,35 +216,37 @@ export default function AdministracionBancos() {
             <div className={styles.movEmpty}>Sin movimientos registrados.</div>
           ) : (
             <>
-              <table className={styles.movTable}>
-                <thead>
-                  <tr>
-                    <th>Fecha</th>
-                    <th>Tipo</th>
-                    <th>Monto</th>
-                    <th>Saldo post</th>
-                    <th>Detalle</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {movimientos.map((m) => (
-                    <tr key={m.id} className={m.tipo === 'egreso' ? styles.rowEgreso : styles.rowIngreso}>
-                      <td>{m.fecha}</td>
-                      <td className={styles.movTipo}>{m.tipo}</td>
-                      <td className={styles.movMonto}>
-                        {m.tipo === 'egreso' ? '−' : '+'}
-                        {selectedBanco.moneda === 'USD' ? 'USD ' : '$ '}
-                        {Number(m.monto).toLocaleString('es-AR', { minimumFractionDigits: 2 })}
-                      </td>
-                      <td>
-                        {selectedBanco.moneda === 'USD' ? 'USD ' : '$ '}
-                        {Number(m.saldo_posterior).toLocaleString('es-AR', { minimumFractionDigits: 2 })}
-                      </td>
-                      <td className={styles.movDetalle}>{m.detalle}</td>
+              <PhoneTable>
+                <table className={styles.movTable}>
+                  <thead>
+                    <tr>
+                      <th>Fecha</th>
+                      <th>Tipo</th>
+                      <th>Monto</th>
+                      <th>Saldo post</th>
+                      <th>Detalle</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody>
+                    {movimientos.map((m) => (
+                      <tr key={m.id} className={m.tipo === 'egreso' ? styles.rowEgreso : styles.rowIngreso}>
+                        <td>{m.fecha}</td>
+                        <td className={styles.movTipo}>{m.tipo}</td>
+                        <td className={styles.movMonto}>
+                          {m.tipo === 'egreso' ? '−' : '+'}
+                          {selectedBanco.moneda === 'USD' ? 'USD ' : '$ '}
+                          {Number(m.monto).toLocaleString('es-AR', { minimumFractionDigits: 2 })}
+                        </td>
+                        <td>
+                          {selectedBanco.moneda === 'USD' ? 'USD ' : '$ '}
+                          {Number(m.saldo_posterior).toLocaleString('es-AR', { minimumFractionDigits: 2 })}
+                        </td>
+                        <td className={styles.movDetalle}>{m.detalle}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </PhoneTable>
               {movTotal > MOV_PAGE_SIZE && (
                 <div className={styles.movPager}>
                   <button
@@ -269,15 +273,15 @@ export default function AdministracionBancos() {
 
       {/* Modal crear/editar */}
       {showModal && (
-        <div className={styles.modalOverlay}>
-          <div className={styles.modalContent}>
+        <div className={`${styles.modalOverlay} ${phone.overlay}`}>
+          <div className={`${styles.modalContent} ${phone.modal}`}>
             <div className={styles.modalHeader}>
               <h2>{editingId ? 'Editar Cuenta' : 'Nueva Cuenta Bancaria'}</h2>
               <button className={styles.modalClose} onClick={() => setShowModal(false)}>
                 <X size={20} />
               </button>
             </div>
-            <form onSubmit={handleSave} className={styles.modalBody}>
+            <form onSubmit={handleSave} className={`${styles.modalBody} ${phone.modalBody}`}>
               {formError && (
                 <div className={styles.alertError}>
                   <AlertCircle size={16} /> {formError}

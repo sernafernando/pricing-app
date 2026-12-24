@@ -332,3 +332,15 @@
     padding: var(--spacing-md);
   }
 }
+
+/* Phone (tablas-celular): a long route or permission breaks inside the section. */
+@media (max-width: 768px) {
+  .meta div,
+  .meta dd {
+    min-width: 0;
+  }
+
+  .meta dd {
+    overflow-wrap: anywhere;
+  }
+}

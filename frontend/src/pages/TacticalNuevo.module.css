@@ -212,3 +212,11 @@
     margin-left: 0;
   }
 }
+
+/* A phone (tablas-celular): the open picker is placed on the screen, not in this box, so the lines keep their own slide. */
+@media (max-width: 768px) {
+  .linesScroll:has([role='dialog']) {
+    container-type: normal;
+    overflow-x: auto;
+  }
+}

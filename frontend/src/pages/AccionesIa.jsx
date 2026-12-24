@@ -13,6 +13,8 @@ import {
   formatearFechaCompleta,
 } from '../components/accionesIa/formato';
 import styles from './AccionesIa.module.css';
+import PhoneTable from '../components/kit/PhoneTable';
+import phone from '../styles/phone.module.css';
 
 const LIMITE = 50;
 const FILTROS_VACIOS = { usuario_id: '', cliente: '', tool: '', resultado: '', desde: '', hasta: '' };
@@ -102,7 +104,7 @@ export default function AccionesIa() {
   const hasta = Math.min(offset + datos.items.length, datos.total);
 
   return (
-    <div className={styles.page}>
+    <div className={`${styles.page} ${phone.screen}`}>
       <header className={styles.header}>
         <h1 className={styles.titulo}>Acciones IA</h1>
         <p className={styles.subtitulo}>
@@ -176,7 +178,7 @@ export default function AccionesIa() {
       )}
 
       {!error && (
-        <div className="table-container-tesla">
+        <PhoneTable className="table-container-tesla" fixed={2}>
           <table className={`table-tesla striped ${styles.tabla}`}>
             <thead className="table-tesla-head">
               <tr>
@@ -254,7 +256,7 @@ export default function AccionesIa() {
               ))}
             </tbody>
           </table>
-        </div>
+        </PhoneTable>
       )}
 
       {cargando && <p className={styles.muted}>Cargando...</p>}

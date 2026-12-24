@@ -6,6 +6,8 @@ import {
   Download, RefreshCw, ChevronDown, ChevronUp, AlertTriangle,
 } from 'lucide-react';
 import styles from './RRHHReportes.module.css';
+import PhoneTable from '../components/kit/PhoneTable';
+import phone from '../styles/phone.module.css';
 
 const currentYear = new Date().getFullYear();
 const currentMonth = new Date().getMonth() + 1;
@@ -340,7 +342,7 @@ export default function RRHHReportes() {
           </div>
         </div>
 
-        <div className={styles.tableWrap}>
+        <PhoneTable className={styles.tableWrap}>
           <table className={styles.table}>
             <thead>
               <tr>
@@ -384,7 +386,7 @@ export default function RRHHReportes() {
               ))}
             </tbody>
           </table>
-        </div>
+        </PhoneTable>
       </>
     );
   };
@@ -411,7 +413,7 @@ export default function RRHHReportes() {
           </div>
         </div>
 
-        <div className={styles.tableWrap}>
+        <PhoneTable className={styles.tableWrap}>
           <table className={styles.table}>
             <thead>
               <tr>
@@ -433,7 +435,7 @@ export default function RRHHReportes() {
                   <td>{s.empleado_nombre}</td>
                   <td>{s.tipo}</td>
                   <td>{s.fecha}</td>
-                  <td>{s.motivo}</td>
+                  <td className={styles.motivo}>{s.motivo}</td>
                   <td>
                     {s.anulada ? (
                       <span className={styles.badgeOrange}>Anulada</span>
@@ -447,10 +449,10 @@ export default function RRHHReportes() {
               ))}
             </tbody>
           </table>
-        </div>
+        </PhoneTable>
 
         {(por_tipo.length > 0 || por_empleado.length > 0) && (
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 'var(--spacing-lg)', marginTop: 'var(--spacing-lg)' }}>
+          <div className={styles.subSections}>
             {por_tipo.length > 0 && (
               <div className={styles.subSection}>
                 <h3>Por tipo</h3>
@@ -522,7 +524,7 @@ export default function RRHHReportes() {
           </div>
         </div>
 
-        <div className={styles.tableWrap}>
+        <PhoneTable className={styles.tableWrap}>
           <table className={styles.table}>
             <thead>
               <tr>
@@ -560,7 +562,7 @@ export default function RRHHReportes() {
               ))}
             </tbody>
           </table>
-        </div>
+        </PhoneTable>
       </>
     );
   };
@@ -593,7 +595,7 @@ export default function RRHHReportes() {
           </div>
         </div>
 
-        <div className={styles.tableWrap}>
+        <PhoneTable className={styles.tableWrap}>
           <table className={styles.table}>
             <thead>
               <tr>
@@ -629,7 +631,7 @@ export default function RRHHReportes() {
               ))}
             </tbody>
           </table>
-        </div>
+        </PhoneTable>
       </>
     );
   };
@@ -660,7 +662,7 @@ export default function RRHHReportes() {
           </div>
         </div>
 
-        <div className={styles.tableWrap}>
+        <PhoneTable className={styles.tableWrap}>
           <table className={styles.table}>
             <thead>
               <tr>
@@ -697,6 +699,8 @@ export default function RRHHReportes() {
                         <button
                           className={styles.detailToggle}
                           onClick={() => toggleHorasDetalle(row.empleado_id)}
+                          aria-expanded={Boolean(expandedHoras[row.empleado_id])}
+                          aria-label={`Ver detalle de ${row.nombre}`}
                         >
                           {expandedHoras[row.empleado_id] ? (
                             <ChevronUp size={14} />
@@ -745,7 +749,7 @@ export default function RRHHReportes() {
               ))}
             </tbody>
           </table>
-        </div>
+        </PhoneTable>
       </>
     );
   };
@@ -770,7 +774,7 @@ export default function RRHHReportes() {
   }
 
   return (
-    <div className={styles.container}>
+    <div className={`${styles.container} ${phone.screen}`}>
       {/* Header */}
       <div className={styles.header}>
         <div className={styles.headerTitle}>

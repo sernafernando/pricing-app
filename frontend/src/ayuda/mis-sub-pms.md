@@ -18,6 +18,10 @@ Para darle a otro usuario los mismos pares como sub-PM, tocá **Copiar a otro us
 
 Si hay cambios sin guardar y se cambia de usuario, se pide confirmación. Mientras haya cambios sin guardar, tampoco se puede copiar.
 
+## En el celular
+
+- La lista de usuarios queda arriba, y las marcas del que elegiste, abajo.
+
 ## Filtros y columnas
 
 Sin filtros. Vista por marca o por usuario.

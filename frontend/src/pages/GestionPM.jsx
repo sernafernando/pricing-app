@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import api from '../services/api';
 import styles from './Admin.module.css';
+import phone from '../styles/phone.module.css';
 import SearchInput from '../components/SearchInput';
 
 export default function GestionPM() {
@@ -83,9 +84,9 @@ export default function GestionPM() {
   }
 
   return (
-    <div className={styles.container}>
+    <div className={`${styles.container} ${phone.screen}`}>
       {/* Header */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '24px' }}>
+      <div className={phone.wrap} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '24px' }}>
         <h1 className={styles.title} style={{ marginBottom: 0 }}>Gestion de Product Managers</h1>
         <button
           onClick={sincronizarMarcas}
@@ -98,8 +99,8 @@ export default function GestionPM() {
 
       <div className={styles.section}>
         {/* Search + View Toggle */}
-        <div style={{ display: 'flex', gap: '12px', marginBottom: '20px' }}>
-          <div style={{ flex: 1 }}>
+        <div className={phone.wrap} style={{ display: 'flex', gap: '12px', marginBottom: '20px' }}>
+          <div style={{ flex: '1 1 200px' }}>
             <SearchInput
               value={filtro}
               onChange={setFiltro}
@@ -143,7 +144,7 @@ export default function GestionPM() {
 
         {/* Stats */}
         <div style={{ marginBottom: '20px', padding: '12px', background: 'var(--bg-secondary)', borderRadius: '8px', border: '1px solid var(--border-color)' }}>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '12px', fontSize: '14px' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(120px, 1fr))', gap: '12px', fontSize: '14px' }}>
             <div><strong>Marcas:</strong> {marcasUnicas}</div>
             <div><strong>Pares (marca+cat):</strong> {totalPares}</div>
             <div><strong>Asignados:</strong> {asignados}</div>
@@ -305,7 +306,7 @@ function VistaPorPM({ registros, usuarios, onAsignar }) {
               {data.registros.length} categoria{data.registros.length !== 1 ? 's' : ''}
             </span>
           </h3>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: '8px' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 280px), 1fr))', gap: '8px' }}>
             {renderMarcaGroup(data.registros)}
           </div>
         </div>
@@ -438,7 +439,7 @@ function VistaPorMarca({ registros, usuarios, onAsignar, onAsignarMasivo }) {
             {isExpanded && (
               <div style={{ padding: '0 16px 16px', borderTop: '1px solid var(--border-color)' }}>
                 {/* Asignación masiva */}
-                <div style={{
+                <div className={phone.wrap} style={{
                   display: 'flex',
                   alignItems: 'center',
                   gap: '12px',
@@ -502,6 +503,7 @@ function VistaPorMarca({ registros, usuarios, onAsignar, onAsignarMasivo }) {
                     .map((reg) => (
                       <div
                         key={reg.id}
+                        className={phone.wrap}
                         style={{
                           display: 'flex',
                           alignItems: 'center',
