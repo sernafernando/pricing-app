@@ -411,6 +411,53 @@ def test_the_eighth_failure_rings_once_and_it_goes_on(db, usuario, sale, odoo, m
     assert _run() == {"copied": 1, "failed": 0}
 
 
+def test_a_long_outage_rings_once_and_not_once_per_message(db, usuario, sale, odoo, monkeypatch) -> None:  # noqa: F811
+    told = []
+    monkeypatch.setattr(odoo_messages, "crear_notificaciones_para_permisos", lambda _, **k: told.append(k))
+    _invoice(db, sale)
+    for body in ("Uno", "Dos", "Tres"):
+        _write(db, usuario, sale, body)
+    odoo.fail = {"mail.message.search"}
+    for _ in range(9):
+        _due(db)
+        _run()
+    assert len(told) == 1
+    odoo.fail = set()
+    _due(db)
+    assert _run() == {"copied": 3, "failed": 0}
+    # Solved: another outage is told again.
+    _write(db, usuario, sale, "Cuatro")
+    odoo.fail = {"mail.message.search"}
+    for _ in range(9):
+        _due(db)
+        _run()
+    assert len(told) == 2
+
+
+def test_what_is_deleted_while_it_waits_to_retry_does_not_wait(db, usuario, sale, odoo) -> None:  # noqa: F811
+    _invoice(db, sale)
+    message = _write(db, usuario, sale, "Secreto", ("remito.pdf", PDF))
+    odoo.fail = {"ir.attachment.create"}
+    assert _run() == {"copied": 0, "failed": 1}  # the note is there, its file is not
+    assert _run() == {"copied": 0, "failed": 0}
+    document_messages.delete(db, usuario, message)
+    assert _run() == {"copied": 1, "failed": 0}
+    (note,) = odoo.notes.values()
+    assert "Secreto" not in note["body"]
+
+
+def test_a_note_on_another_invoice_is_found_when_pricing_lost_track_of_it(db, usuario, sale, odoo) -> None:  # noqa: F811
+    _invoice(db, sale)
+    message = _write(db, usuario, sale, "Hola")
+    _run()
+    odoo.moves.add(99)
+    _invoice(db, sale, 99)
+    db.delete(_copy(db, message))  # as after a downgrade and an upgrade
+    db.commit()
+    assert _run() == {"copied": 1, "failed": 0}
+    assert [note["res_id"] for note in odoo.notes.values()] == [MOVE]
+
+
 def test_with_odoo_off_no_attempt_is_spent(db, usuario, sale, odoo, monkeypatch) -> None:  # noqa: F811
     _invoice(db, sale)
     message = _write(db, usuario, sale, "Hola")

@@ -5,7 +5,7 @@ Revises: 20270194_ventas_fuera_invoices
 Create Date: 2026-12-24
 
 One new, empty table: the worker fills it. The downgrade drops it; the notes already in Odoo stay there, and an upgrade
-after it finds them by their Message-Id instead of making them again.
+after it finds them by their Message-Id instead of making them again. Only the ones somebody deleted in Odoo are made again.
 """
 
 from typing import Sequence, Union
@@ -34,6 +34,7 @@ def upgrade() -> None:
         sa.Column("odoo_move_id", sa.Integer(), nullable=False),
         sa.Column("odoo_note_id", sa.Integer(), nullable=True),
         sa.Column("copied_version", sa.DateTime(timezone=True), nullable=True),
+        sa.Column("failed_version", sa.DateTime(timezone=True), nullable=True),
         sa.Column("stopped", sa.Boolean(), nullable=False, server_default=sa.false()),
         sa.Column("attempts", sa.SmallInteger(), nullable=False, server_default="0"),
         sa.Column("next_attempt_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()),

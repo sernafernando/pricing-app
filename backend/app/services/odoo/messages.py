@@ -70,7 +70,7 @@ def configured() -> bool:
 def copy(note: Note) -> Optional[int]:
     """Leave Odoo with the message as it is now, whatever a former try did. The note's id, or None when the message was
     deleted before there was one. `Gone` when it must not be made again."""
-    domain = [["message_id", "=", _message_id(note)], ["model", "=", INVOICE], ["res_id", "=", note.move_id]]
+    domain = [["message_id", "=", _message_id(note)], ["model", "=", INVOICE]]
     found = _call(NOTE, "search", domain, limit=1)
     if found:
         note_id = int(found[0])
