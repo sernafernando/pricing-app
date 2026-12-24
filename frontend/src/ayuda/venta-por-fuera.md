@@ -46,6 +46,8 @@ Al abrir una venta guardada aparece la caja **Factura** (al costado en la comput
 
 - **Rechazada:** dice el motivo que dio ARCA u Odoo. Tocá **Corregir la venta** para que vuelva a ser un borrador, o **Facturar de nuevo** si no había nada que corregir en la venta.
 - **Sin respuesta:** todavía no se sabe si se emitió. Se sigue preguntando sola; si hace falta, le avisa a un administrador. **No la factures en otro lado**, porque podría quedar dos veces.
+- **La revisa un administrador:** quien administra Odoo tiene ahí dos botones. **Preguntar de nuevo** le vuelve a preguntar a Odoo en el momento. **Cerrar sin factura** pide una nota con lo que se encontró y deja facturar la venta otra vez; antes de cerrarla Pricing le pregunta a Odoo y, si ya estaba emitida, la muestra como emitida en lugar de cerrarla. **Cerrala solo si ya se comprobó en ARCA que no se emitió, o que se anuló allá.**
+- **Apareció emitida:** si una factura rechazada o cerrada termina emitida, pasa sola a **Emitida**, queda en el historial y le llega un aviso a quien la pidió y a los administradores. Revisá que la venta siga siendo la misma; si no va, hacé la nota de crédito.
 - **Nota de crédito:** anula la factura completa y pide el motivo. Para corregir una venta ya facturada, hacé la nota de crédito y cargá una venta nueva.
 
 ## Ventas cargadas
