@@ -256,6 +256,12 @@ def _propio(item: str, fecha: Optional[str], *, componente: bool = False) -> str
         ORDER BY csi_o.prioridad LIMIT 1"""
 
 
+def sql_componente_actual(item: str) -> str:
+    """The current own cost of a combo component, `(costo, moneda, fuente, desde)`, also when it has no
+    `productos_erp` row (`_lista_gbp`)."""
+    return _propio(item, None, componente=True)
+
+
 def _anidado(item: str, bom: str = BOM_ACTUAL) -> str:
     """The combo `item` contains another combo or PC (a component with its own bill of materials)."""
     return (

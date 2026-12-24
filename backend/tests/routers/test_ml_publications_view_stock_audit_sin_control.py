@@ -165,7 +165,7 @@ class TestNotPublished:
         assert found[BANNED]["not_published"] is True
         assert found[BANNED]["erp"] == {"unidades": 4, "usd": 40.0, "ars": 40000.0}
         assert found[BANNED_PC]["not_published"] is True and found[BANNED_PC]["tipo"] == "pc"
-        assert found[BANNED_PC]["erp"]["unidades"] == 3
+        assert (found[BANNED_PC]["erp"]["unidades"], found[BANNED_PC]["buildable"]) == (0, 3)
 
     def test_a_product_of_the_banlist_has_its_row_its_value_and_its_mark(self, client, auditor) -> None:
         found = rows(client, auditor)
@@ -185,8 +185,8 @@ class TestNotPublished:
         # owner's side, 23/12: it counts the ones not to be published too; their row says "No se publica"
         body = audit(client, auditor, limit=200)
         idle = [r for r in body["rows"] if r["total"]["unidades"] > 0 and not r["publicacion_activa"]]
-        assert {BANNED, BANNED_PC} <= {r["product_item_id"] for r in idle}
-        assert UNLIMITED not in {r["product_item_id"] for r in idle}
+        assert BANNED in {r["product_item_id"] for r in idle}
+        assert not {UNLIMITED, BANNED_PC} & {r["product_item_id"] for r in idle}
         assert body["kpis"]["productos_sin_publicacion_activa"] == len(idle)
         assert body["kpis"]["valor_sin_publicacion_activa"]["usd"] == sum(r["total"]["usd"] or 0 for r in idle)
 

@@ -4,7 +4,11 @@ product with what its stock is worth, ERP and Full apart and their total, in USD
 Which product is the row (the combo bill of materials, `combo_componentes`, and each item's ERP category, read
 through `filters.erp_categories_select`):
 
-* a combo whose own category is PC (47) is a product of its own: one row, never exploded;
+* a combo whose own category is PC (47) is a product of its own: one row, never exploded. GBP derives its stock from its
+  parts, so it is what CAN be built (`Row.buildable`), told apart and in no unit, value, count nor total (owner,
+  2026-12-24: "sí, pero con badge"); its Full units are built already and count. A PC that is not a combo has its own
+  stock, as any product;
+* the bases of those PCs have no catalog row: they are rows too (`combos.pc_bases`), so their stock counts once;
 * a combo with exactly one notebook component (category 46, not an accessory subcategory) is a variant of that
   notebook: it is listed under it; with more than one (a notebook plus its warranty, both filed as notebooks) the
   base is the most expensive one;
@@ -63,28 +67,31 @@ from sqlalchemy import ARRAY, Integer, Text, bindparam, func, select, text
 from sqlalchemy.orm import Session
 
 from app.models.tipo_cambio import TipoCambio
+from app.services.combos.pc_bases import PARTS, pc_bases
+from app.services.combos.pcs import CAT_PC  # the one PC rule, shared with sell out (`combos.pcs`)
 from app.services.costo_si import lote
 from app.services.erp_stock import is_unlimited
 from app.services.ml_daily_metrics import board
 from app.services.ml_daily_metrics.groups import NO_GROUP, NO_LABELS, dimension_of
 from app.services.ml_daily_metrics.kpi_strip import round_money, round_pp
-from app.services.combos.pcs import CAT_PC  # the one PC rule, shared with sell out (`combos.pcs`)
 from app.services.ml_publications.view import real_so
 from app.services.ml_publications.view.cost_lines import siso_markups
 from app.services.ml_publications.view.filters import (
-    T,
     NOTEBOOK_ACCESSORY_SUBCATEGORIES,
     PublicationFilter,
     SearchTerm,
+    T,
     build_base_select,
     catalog_products_select,
     erp_categories_select,
     joined,
     matching_products,
+    not_for_sale,
     product_banlisted,
     product_select,
-    sin_mla_banlisted,
     publication_filter_in,
+    sin_mla_banlisted,
+    uncatalogued_conditions,
 )
 from app.services.ml_publications.view.listing import EMPTY_SUMMARY, Summary, summaries, summary_columns
 from app.services.ml_publications.view.markup_inputs import ids_param
@@ -533,6 +540,8 @@ class Product:
     costo_si: Optional[Decimal] = None  # the cost the stock is valued at (`lote.actuales`); None = unknown
     costo_si_moneda: Optional[str] = None
     unlimited_stock: Optional[int] = None  # the number GBP has where it does not control the stock, only to be told
+    pc_base: bool = False  # a PC's base, with no catalog row (`combos.pc_bases`): the daily photos do not have it
+    stale_stock_at: Optional[datetime] = None  # a base's: when its stock was read, if too long ago to be shown
 
 
 @dataclass
@@ -585,18 +594,28 @@ class Row:
     # In the Banlist (`producto_banlist`), told under the same two conditions: a Banlist product that is published, or
     # any row under a publication filter, reads False.
     banlisted: bool = False
+    # A PC's part that is not for sale (inactive, or hidden by its category), told under the same two conditions: the
+    # sale lists leave it out, but a PC adds no stock of its own, so its parts' has to be seen (owner, 2026-12-24).
+    not_for_sale: bool = False
     group: Optional["GroupKeys"] = None  # its base product's brand and category (`add_groups`)
     # False: the base product itself does not pass the filter's products (`PublicationFilter.products`), only some
     # variant does, so its own fuera sales are not the row's.
     own_sales: bool = True
 
     @property
+    def buildable(self) -> Optional[int]:
+        """How many of this PC can be built with its parts' stock: told, never added. None for any other product, and
+        when GBP does not say it."""
+        return max(self.product.stock, 0) if self.kind == PC and self.product.stock is not None else None
+
+    # The stock its own Rotación is over: a PC lasts what can be built of it (a group's leaves that out, `Group`).
+    @property
     def stock_now(self) -> int:
-        return self.total.unidades
+        return self.total.unidades + (self.buildable or 0)
 
     @property
     def stock_erp(self) -> int:
-        return self.erp.unidades
+        return self.erp.unidades + (self.buildable or 0)
 
     @property
     def stock_full(self) -> int:
@@ -706,6 +725,29 @@ def _products(db: Session, ids: Iterable[int]) -> dict[int, Product]:
     }
 
 
+def _uncatalogued(db: Session, ids: Iterable[int]) -> dict[int, Product]:
+    """The products of `ids`, none in the catalog: the PCs' bases as the ERP has them, any other with nothing known."""
+    out = {item: Product(item, None, None, None, None, None, "ARS") for item in ids}
+    if not out:
+        return out
+    for b in pc_bases(db, PARTS.c.item_id.in_(sorted(out))):
+        out[b.item_id] = Product(
+            item_id=b.item_id,
+            codigo=b.codigo,
+            descripcion=b.descripcion,
+            marca=b.marca,
+            stock=b.stock,
+            costo=_unit(b.costo),
+            moneda=moneda_de(b.moneda),
+            costo_si=b.costo,
+            costo_si_moneda=b.moneda,
+            unlimited_stock=b.unlimited_stock,
+            pc_base=True,
+            stale_stock_at=b.stale_stock_at,
+        )
+    return out
+
+
 def _erp_stock(stock: Optional[int]) -> Optional[int]:
     """The ERP stock as the audit reads it, everywhere: GBP's "does not control stock" number is not a quantity, so it
     is unknown ("Sin dato"), never units nor value."""
@@ -728,15 +770,19 @@ def build(db: Session, f: PublicationFilter, rate: Rate, *, valued: bool = True)
     passing = None if f.products is None else frozenset(f.products)
     if passing is not None:  # a publication of several products brings only the ones that pass
         pairs = [(mla, product) for mla, product in pairs if product in passing]
-    # product -> (in the "Sin MLA" ban list, in the Banlist): both are about selling it, not about the stock there is
-    stock_only: dict[int, tuple[bool, bool]] = {}
+    # product -> (in the "Sin MLA" ban list, in the Banlist, a PC's part not for sale): all three are about selling it,
+    # not about the stock there is
+    stock_only: dict[int, tuple[bool, bool, bool]] = {}
     if publication_filter_in(f) is None:
-        columns = (T.p.item_id, sin_mla_banlisted(), product_banlisted())
-        query = product_select(replace(f, sin_mla=True), *columns, banlisted=True).where(T.p.stock > 0)
-        stock_only = {item: (sin_mla, banlist) for item, sin_mla, banlist in db.execute(query)}
-    audit = _assemble(db, pairs, list(stock_only), rate, valued=valued, sin_stock=True)
+        columns = (T.p.item_id, sin_mla_banlisted(), product_banlisted(), not_for_sale())
+        query = product_select(replace(f, sin_mla=True), *columns, audited=True).where(T.p.stock > 0)
+        stock_only = {item: tuple(marks) for item, *marks in db.execute(query)}
+    # the PCs' bases with stock, or with a stock nobody read lately: that one reads "Sin dato", it does not vanish
+    bases = [b.item_id for b in pc_bases(db, *uncatalogued_conditions(f, PARTS.c)) if b.stock is None or b.stock > 0]
+    audit = _assemble(db, pairs, [*stock_only, *bases], rate, valued=valued, sin_stock=True)
     for r in audit.rows:
-        r.not_published, r.banlisted = stock_only.get(r.product.item_id, (False, False))
+        marks = stock_only.get(r.product.item_id, (False, False, False))
+        r.not_published, r.banlisted, r.not_for_sale = marks
     if passing is not None:
         for r in audit.rows:
             r.own_sales = r.product.item_id in passing
@@ -755,7 +801,8 @@ def passing_products(
         known, passing = b.passing_products()
     if f.solo_con_ventas or f.ageing or (f.alerts and "sin_ventas_30d" not in f.alerts):
         return passing
-    return passing | {item for (item,) in db.execute(select(T.p.item_id)) if item not in known}
+    every = {item for (item,) in db.execute(select(T.p.item_id))} | {b.item_id for b in pc_bases(db)}
+    return passing | (every - known)
 
 
 def find_rows(db: Session, f: PublicationFilter, rows: Iterable[Row], term: SearchTerm) -> list[tuple[int, int]]:
@@ -765,6 +812,7 @@ def find_rows(db: Session, f: PublicationFilter, rows: Iterable[Row], term: Sear
     found = {product for _, product in _pairs(db, replace(f, q=term))}
     if term.kind not in ("item_id", "promo"):  # those have no product side
         found |= {item for (item,) in db.execute(matching_products(term))}
+        found |= {b.item_id for b in pc_bases(db, *uncatalogued_conditions(PublicationFilter(q=term), PARTS.c))}
     return [
         (i, r.product.item_id) for i, r in enumerate(rows) if r.product.item_id in found or found & r.variants.keys()
     ]
@@ -791,11 +839,15 @@ def _assemble(
 
     bases = {b[0] for p in linked if (b := base_of(p)) is not None}
     catalog = _products(db, bases | linked)
-    for item in bases | linked:
-        catalog.setdefault(item, Product(item, None, None, None, None, None, "ARS"))
+    uncatalogued = _uncatalogued(db, (bases | linked) - catalog.keys())
+    catalog.update(uncatalogued)
     costos: dict[int, lote.Costo] = {}
     if valued:  # ONE read of every base and variant's costo SI, at the audit's rate
         costos = lote.actuales(db, catalog, tipo_cambio=rate.usd_ars)
+        for item, base in uncatalogued.items():  # the reader only knows the catalog's list costs: theirs came with them
+            if base.pc_base:
+                ars = lote.en_pesos(base.costo_si, base.costo_si_moneda, rate.usd_ars)
+                costos[item] = replace(costos[item], costo=base.costo_si, moneda=base.costo_si_moneda, costo_ars=ars)
         for item, found in costos.items():
             catalog[item].costo_si, catalog[item].costo_si_moneda = found.costo, found.moneda
     full = _full_units(db, pairs)
@@ -834,7 +886,7 @@ def _assemble(
 
     for r in rows.values():
         stock = r.product.stock or 0
-        if stock > 0:
+        if stock > 0 and r.kind != PC:  # a PC's is what can be built (`Row.buildable`): its parts' rows have that stock
             r.erp.add_part(stock, *value(r.product, stock, rate), sin_costo=r.product.costo_si is None)
         own_full = full.get(r.product.item_id, 0)
         if own_full:
@@ -848,7 +900,8 @@ def _assemble(
             v.full_unidades_base = int(units * v.cantidad)
             r.full.add_part(v.full_unidades_base, usd, ars, sin_costo=v.product.costo_si is None)
 
-    listed = [r for r in rows.values() if sin_stock or _has_stock(r)]
+    # `stock_now`, not `_has_stock`: Métricas' Rotación columns (`rotation_by_product`) also show a PC that can be built
+    listed = [r for r in rows.values() if sin_stock or r.stock_now > 0]
     return Audit(listed, rate, _active(db, {m for r in listed for m in r.publications}), costos)
 
 
@@ -877,19 +930,23 @@ def _row_product(kinds: Mapping[int, ComboKind], product: int) -> int:
     return product if located is None else located[0]
 
 
-def _row_stocks(db: Session, f: PublicationFilter) -> dict[int, tuple[str, ...]]:
+def _row_stocks(db: Session, f: PublicationFilter, *, buildable: bool = False) -> dict[int, tuple[str, ...]]:
     """The Stock chips (`board.STOCK_CHOICES`) every product answers to, read on the row it is listed on, so a variant
     or a pack always follows its row: the row's ERP stock (`con_stock`, `sin_stock`, or `sin_dato` when the ERP does
     not say it) and `anywhere`, when its ERP + Full under the publications `f` selects is above 0 (its variants' and
-    packs' Full included, as the table's Total)."""
+    packs' Full included, as the table's Total). A PC built from parts has no ERP stock, unless `buildable` counts what
+    can be built."""
     pairs = _pairs(db, f)
     stocks = {item: _erp_stock(stock) for item, stock in db.execute(select(T.p.item_id, T.p.stock))}
+    stocks |= {b.item_id: b.stock for b in pc_bases(db)}
     kinds = _combo_kinds(db, _bom(db))
     full_rows = {_row_product(kinds, item) for item in _full_units(db, pairs)}
 
     def chips(item: int) -> tuple[str, ...]:
         row = _row_product(kinds, item)
         stock = stocks.get(row)
+        if stock is not None and not buildable and row in kinds and kinds[row].kind == PC:
+            stock = 0
         erp = "sin_dato" if stock is None else "con_stock" if stock > 0 else "sin_stock"
         return (erp, board.STOCK_ANYWHERE) if erp == "con_stock" or row in full_rows else (erp,)
 
@@ -899,12 +956,12 @@ def _row_stocks(db: Session, f: PublicationFilter) -> dict[int, tuple[str, ...]]
 
 
 def products_by_stock(
-    db: Session, f: PublicationFilter, include: Sequence[str], exclude: Sequence[str] = ()
+    db: Session, f: PublicationFilter, include: Sequence[str], exclude: Sequence[str] = (), *, buildable: bool = False
 ) -> frozenset[int]:
     """The products with one of the `include` Stock chips (any, when empty) and none of `exclude` (`_row_stocks`)."""
     return frozenset(
         item
-        for item, chips in _row_stocks(db, f).items()
+        for item, chips in _row_stocks(db, f, buildable=buildable).items()
         if (not include or any(c in include for c in chips)) and not any(c in exclude for c in chips)
     )
 
@@ -920,10 +977,11 @@ def stock_counts(db: Session, f: PublicationFilter) -> dict[str, int]:
     return counts
 
 
-def stocked_products(db: Session, f: PublicationFilter) -> frozenset[int]:
+def stocked_products(db: Session, f: PublicationFilter, *, buildable: bool = False) -> frozenset[int]:
     """The products with stock anywhere under `f`: the Stock option "Con stock, esté donde esté" of Métricas and of the
-    audit, and the old "Ocultar sin stock"."""
-    return products_by_stock(db, f, (board.STOCK_ANYWHERE,))
+    audit, and the old "Ocultar sin stock". Métricas' own option still counts the PCs that can be built (`buildable`),
+    as its "Con stock" does."""
+    return products_by_stock(db, f, (board.STOCK_ANYWHERE,), buildable=buildable)
 
 
 def filtered_products(db: Session, f: PublicationFilter) -> frozenset[int]:
@@ -1191,11 +1249,29 @@ class Whole:
     average: Optional[Average]
     stock_erp: Optional[int] = None  # S4: 0 for a variant (it holds no ERP stock of its own)
     stock_full: int = 0
+    # A group's: the units its PCs built from parts sold out of the ERP. Their stock is their parts', so neither side of
+    # a group's coverage and rotation has them.
+    built_30d: Decimal = Decimal(0)
+
+    @property
+    def sold_30d(self) -> Decimal:
+        """The 30 days' units its coverage and rotation are over."""
+        return self.sales.units_30d - self.built_30d
 
 
 def whole_of(r: "Row | Variant | Group") -> Whole:
     """Its whole product's figures; its own until `add_rotation` ran."""
     return r.whole or Whole(r.sales, r.stock_now, r.average, r.stock_erp, r.stock_full)
+
+
+def _group_share(r: Row) -> Whole:
+    """What a row adds to its group's Rotación: its own figures, but of a PC its Full only. What can be built of it is
+    its parts' stock, and what was built and sold came out of theirs."""
+    w = whole_of(r)
+    if r.kind != PC:
+        return w
+    average = None if w.average is None else Average(w.average.full, w.average.dias, 0.0, w.average.full)
+    return Whole(w.sales, w.stock_full, average, 0, w.stock_full, w.sales.erp_30d)
 
 
 def _whole_products(db: Session, audit: "Audit") -> dict[int, Row]:
@@ -1221,7 +1297,7 @@ def _add_averages(db: Session, rows: Iterable[Row], today: date) -> None:
     items = {r.product.item_id for r in rows} | {v.product.item_id for r in rows for v in r.variants.values()}
     found = averages(db, items, today)
     for r in rows:
-        if not found.dias:
+        if not found.dias or r.product.pc_base:  # no photo of it: the stock now stands in
             r.average = Average(float(r.stock_now), 0, float(r.stock_erp), float(r.stock_full))
             for v in r.variants.values():
                 v.average = Average(float(v.stock_now), 0, 0.0, float(v.stock_full))
@@ -1280,22 +1356,25 @@ def _coverage_out(stock: Optional[int], sold_30d: Decimal, average: Optional[flo
 def rotation_out(whole: Whole) -> dict[str, Any]:
     """The Rotación group's fields, the whole product's (L2): they replace the filtered ones of `Sales.out`."""
     sales, stock, average = whole.sales, whole.stock, whole.average
-    days = coverage(stock, sales.units_30d)
+    days = coverage(stock, whole.sold_30d)
     return {
         "ultima_venta": sales.last_sale_at,
         "ultima_venta_dias": sales.ultima_venta_dias,
         "ageing_dias": sales.ageing_dias,
         "dias_cobertura": None if days is None or days == float("inf") else days,
         "cobertura_infinita": days == float("inf"),
-        "rotacion": rotation(sales.units_30d, average),
+        "rotacion": rotation(whole.sold_30d, average),
         "stock_promedio": None if average is None else round(average.stock, 2),
         "stock_promedio_dias": None if average is None else average.dias,
-        # the numbers of the two formulas above, for their tooltips (auditoria-ventas-erp-full L2)
+        # the numbers of the two formulas above, for their tooltips (auditoria-ventas-erp-full L2): a group's leave out the
+        # PCs built from parts, so they can be less than the sales it shows (`_group_share`)
         "stock_actual": stock,
-        "vendidas_30d": int(sales.units_30d),
+        "vendidas_30d": int(whole.sold_30d),
         # S4: each source's stock over its own sales (ERP = the sales not shipped by Full)
         "por_origen": {
-            "erp": _coverage_out(whole.stock_erp, sales.erp_30d, None if average is None else average.erp),
+            "erp": _coverage_out(
+                whole.stock_erp, sales.erp_30d - whole.built_30d, None if average is None else average.erp
+            ),
             "full": _coverage_out(whole.stock_full, sales.full_30d, None if average is None else average.full),
         },
     }
@@ -1432,8 +1511,8 @@ SORT_KEYS: dict[str, Callable[[Row], Any]] = {
     "ultima_venta": lambda r: _last_sale_key(whole_of(r).sales),
     "ageing": lambda r: whole_of(r).sales.ageing_dias,
     # infinite coverage (stock, no sale) is the worst: the highest (L1 Q2)
-    "cobertura": lambda r: coverage(whole_of(r).stock, whole_of(r).sales.units_30d),
-    "rotacion": lambda r: rotation(whole_of(r).sales.units_30d, whole_of(r).average),
+    "cobertura": lambda r: coverage(whole_of(r).stock, whole_of(r).sold_30d),
+    "rotacion": lambda r: rotation(whole_of(r).sold_30d, whole_of(r).average),
     # the figures the view shows; a row without one goes last either way
     "total_gauss_30d": lambda r: r.sales.total_gauss_shown,
     "markup_30d": lambda r: r.sales.markup_shown,
@@ -1473,6 +1552,17 @@ def add_groups(db: Session, audit: "Audit") -> None:
                 p.item_id.in_(ids)
             )
         ).all()
+        parts = PARTS.c
+        marca = dimension_of(MARCA, marca=parts.marca, categoria=parts.categoria, subcategoria_id=None, store_id=None)
+        categoria = dimension_of(
+            CATEGORIA, marca=parts.marca, categoria=parts.categoria, subcategoria_id=None, store_id=None
+        )
+        bases = [r.product.item_id for r in audit.rows if r.product.pc_base]
+        if bases:
+            names = (func.trim(parts.marca), func.trim(parts.categoria))
+            rows += db.execute(
+                select(parts.item_id, marca.key, names[0], categoria.key, names[1]).where(parts.item_id.in_(bases))
+            ).all()
         for item, mk, mn, ck, cn in rows:
             found[item] = GroupKeys(mk, _group_name(MARCA, mk, mn), ck, _group_name(CATEGORIA, ck, cn))
     none = GroupKeys(NO_GROUP, NO_LABELS[MARCA], NO_GROUP, NO_LABELS[CATEGORIA])
@@ -1512,7 +1602,8 @@ class Group:
     """A Marca or Categoría row (S2): its base rows added up with the rules of the base rows. Stock and values are the
     KPI strip's (`Money.known`: the costed values, the rows without cost counted in `productos_sin_costo`); sales are
     summed (a variant's already in base units on its base row, so never twice); coverage and rotation are computed
-    on the summed stock, sales and average stock, never an average of the rows' figures."""
+    on the summed stock, sales and average stock, never an average of the rows' figures; of a PC built from parts they
+    take its Full only (`Whole.built_30d`)."""
 
     nivel: str
     marca: Optional[str]
@@ -1526,17 +1617,23 @@ class Group:
         self.sales = Sales()
         self.publications: set[str] = set()
         stock = stock_erp = stock_full = 0
+        built_30d = Decimal(0)
         sales_whole = Sales()
-        averages = [whole_of(r).average for r in self.rows]
-        for r in self.rows:
+        shares = [_group_share(r) for r in self.rows]
+        for r, share in zip(self.rows, shares):
             self.erp = self.erp.plus(r.erp.known())
             self.full = self.full.plus(r.full.known())
             self.sales.absorb(r.sales)
             self.publications |= r.publications
-            w = whole_of(r)
-            sales_whole.absorb(w.sales)
-            stock, stock_erp, stock_full = stock + w.stock, stock_erp + (w.stock_erp or 0), stock_full + w.stock_full
+            sales_whole.absorb(share.sales)
+            stock, stock_erp, stock_full = (
+                stock + share.stock,
+                stock_erp + (share.stock_erp or 0),
+                stock_full + share.stock_full,
+            )
+            built_30d += share.built_30d
         average = None
+        averages = [share.average for share in shares]
         if averages and all(a is not None for a in averages):
             average = Average(
                 sum(a.stock for a in averages),
@@ -1544,7 +1641,7 @@ class Group:
                 sum(a.erp or 0.0 for a in averages),
                 sum(a.full for a in averages),
             )
-        self.whole = Whole(sales_whole, stock, average, stock_erp, stock_full)
+        self.whole = Whole(sales_whole, stock, average, stock_erp, stock_full, built_30d)
         self.markup = _span(r.markup for r in self.rows)
         self.markup_siso = _span(r.markup_siso for r in self.rows)  # same rule as `markup` (pubml-markup-siso S4)
 
@@ -1728,8 +1825,11 @@ def row_out(
         "total": r.total.out(),
         "erp_sin_dato": p.stock is None,
         "unlimited_stock": p.unlimited_stock,
+        "stale_stock_at": p.stale_stock_at,
+        "buildable": r.buildable,
         "not_published": r.not_published,
         "banlisted": r.banlisted,
+        "not_for_sale": r.not_for_sale,
         "sin_costo": r.sin_costo,
         "publications_count": len(r.own_publications),
         "publicacion_activa": bool(r.publications & active),

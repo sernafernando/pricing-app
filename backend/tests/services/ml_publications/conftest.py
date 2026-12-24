@@ -160,6 +160,14 @@ COSTO_SI_READER_DDL = (
     "CREATE TABLE IF NOT EXISTS tb_item_cost_list (comp_id integer NOT NULL, coslis_id integer NOT NULL, "
     "item_id integer NOT NULL, coslis_price numeric(18, 6), curr_id integer, coslis_cd timestamp, "
     "PRIMARY KEY (comp_id, coslis_id, item_id))",
+    # auditoria-pcs B: the PCs' bases (`combos.pc_bases`), items of the ERP with no `productos_erp` row
+    "ALTER TABLE tb_item ADD COLUMN IF NOT EXISTS item_desc varchar(500), ADD COLUMN IF NOT EXISTS brand_id integer",
+    "CREATE TABLE IF NOT EXISTS tb_brand (comp_id integer, brand_id integer, bra_id integer, "
+    "brand_desc varchar(255) NOT NULL, PRIMARY KEY (comp_id, brand_id))",
+    "CREATE TABLE IF NOT EXISTS tb_category (comp_id integer, cat_id integer, cat_desc varchar(255) NOT NULL, "
+    "PRIMARY KEY (comp_id, cat_id))",
+    "CREATE TABLE IF NOT EXISTS stock_por_deposito (item_id integer NOT NULL, stor_id integer NOT NULL, "
+    "stock integer NOT NULL DEFAULT 0, updated_at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY (item_id, stor_id))",
 )
 
 

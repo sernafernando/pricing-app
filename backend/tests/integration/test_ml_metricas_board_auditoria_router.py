@@ -39,7 +39,7 @@ def stocked(monkeypatch):
     asked: list = []
 
     def set_to(*products: int) -> None:
-        def fake(db, f):
+        def fake(db, f, *, buildable=False):
             asked.append(f)
             return frozenset(products)
 

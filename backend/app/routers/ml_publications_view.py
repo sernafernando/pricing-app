@@ -991,7 +991,10 @@ class StockAuditRowOut(BaseModel):
     # the ERP does not say this product's stock: its ERP units are unknown, never 0 (and the total's, without Full)
     erp_sin_dato: bool = False
     unlimited_stock: Optional[int] = None  # the number GBP has where it does not control the stock: never units
+    stale_stock_at: Optional[datetime] = None  # a PC base's: its last known stock was read then, too long ago to show
+    buildable: Optional[int] = None  # a PC built from parts: how many its parts' stock allows; in no unit nor value
     not_published: bool = False  # in the "Sin MLA" ban list and without a publication of its own (`stock_audit.Row`)
+    not_for_sale: bool = False  # a PC's part, inactive or hidden by its category, listed for its stock (`Row`)
     banlisted: bool = False  # in the Banlist and without a publication of its own (`stock_audit.Row`)
     sin_costo: bool = False  # some of its stock (own, or a variant's Full) has no cost: values unknown (L9)
     publications_count: int

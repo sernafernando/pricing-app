@@ -138,7 +138,8 @@ class TestWholeProduct:
 
     def test_a_brand_row_carries_the_sums_of_its_products(self, client, mine) -> None:
         brands = audit(client, mine, nivel="marca")["rows"]
-        products = audit(client, mine)["rows"]
+        # a PC's are over what can be built, which no brand has
+        products = [p for p in audit(client, mine)["rows"] if p["tipo"] != "pc"]
         for name in ("stock_actual", "vendidas_30d"):
             assert sum(b["ventas"][name] for b in brands) == sum(p["ventas"][name] for p in products), name
 
