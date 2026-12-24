@@ -94,7 +94,7 @@ def customer(db, cust_id: int, number: str | None = CUIT, *, fc: str = "MONO", t
 
 
 def own_record(db, cust_id: int, number: str) -> None:
-    """Pricing's own record of a customer: its document and condition win over the GBP mirror's."""
+    """Pricing's own record of a customer, a copy: what the GBP mirror has wins, and this fills what it lacks."""
     db.add(
         OdooCliente.desde_gbp(
             cust_id,

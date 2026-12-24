@@ -59,7 +59,7 @@ def _partners(
             or_(TBCustomer.cust_inactive.is_(None), TBCustomer.cust_inactive.is_(False)),
         )
     ).all()
-    # Document and condition come from the same source, Pricing's own record when there is one.
+    # Document and condition as the order flows read them: GBP's, else those of Pricing's own record.
     found = [
         _Partner(CUSTOMER, i, cuit, c.condicion_fiscal)
         for i, c in candidatos(db, active).items()

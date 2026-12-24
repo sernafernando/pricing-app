@@ -15,6 +15,7 @@ order in Pricing. Logs carry counts and customer ids only, never a CUIT.
 from __future__ import annotations
 
 import asyncio
+import re
 from collections.abc import Callable
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
@@ -71,7 +72,7 @@ def active_numbers(db: Session, *, today: date, active_days: int) -> dict[str, s
     document that is not a CUIT ARCA can be asked for is left out, whatever type it was loaded with."""
     since = datetime.combine(today - timedelta(days=active_days), datetime.min.time())
     customers = (
-        select(func.coalesce(OdooCliente.documento, TBCustomer.cust_taxnumber))
+        select(TBCustomer.cust_taxnumber, OdooCliente.documento)
         .select_from(TBCustomer)
         .outerjoin(OdooCliente, OdooCliente.pricing_cust_id == TBCustomer.cust_id)
         .join(
@@ -98,7 +99,9 @@ def active_numbers(db: Session, *, today: date, active_days: int) -> dict[str, s
         or_(Proveedor.supp_id.in_(purchases), Proveedor.id.in_(orders)),
     )
     found: dict[str, set[str]] = {}
-    for number in [*db.scalars(customers), *db.scalars(suppliers)]:
+    # A customer's is GBP's, else our record's, as `clientes_condicion_iva.candidatos` reads it.
+    of_customers = [in_gbp if re.search(r"[0-9]", in_gbp or "") else ours for in_gbp, ours in db.execute(customers)]
+    for number in [*of_customers, *db.scalars(suppliers)]:
         cuit = registry.normalize_cuit(number)
         if cuit:
             found.setdefault(cuit, set()).add(number)
