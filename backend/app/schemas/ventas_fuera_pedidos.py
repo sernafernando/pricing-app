@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 from decimal import Decimal
 from typing import Annotated, Literal, Optional
+from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -119,6 +120,11 @@ class PedidoIn(BaseModel):
     total: Decimal
 
 
+class PedidoNuevoIn(PedidoIn):
+    # The page's own key: the same one again is the same sale, whose answer was lost.
+    request_key: Optional[UUID] = None
+
+
 class PedidoCambioIn(PedidoIn):
     # What the screen had read: with another one, somebody else saved it meanwhile.
     actualizado_el: datetime
@@ -174,6 +180,18 @@ class LineaOut(BaseModel):
     subtotal_con_iva: Decimal
 
 
+class FacturaResumenOut(BaseModel):
+    """The newest invoice of a sale, for its badge in the list."""
+
+    estado: str
+    sin_respuesta: bool
+    necesita_persona: bool
+    ambiente: Optional[str] = None
+    letra: Optional[str] = None
+    numero: Optional[str] = None
+    acreditada: bool = False
+
+
 class PedidoOut(BaseModel):
     id: int
     estado: str
@@ -184,6 +202,7 @@ class PedidoOut(BaseModel):
     neto: Decimal
     iva: list[IvaOut]
     total: Decimal
+    factura: Optional[FacturaResumenOut] = None
     creado_por: Optional[str] = None
     creado_el: datetime
     actualizado_el: datetime

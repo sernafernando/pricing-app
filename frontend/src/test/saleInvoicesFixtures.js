@@ -1,0 +1,83 @@
+/** Invented answers of `GET /ventas-fuera-pedidos/{id}/documentos`, one for each state of the Factura box. */
+const RECEIVER = {
+  nombre: 'Comercio Demo SA',
+  documento_tipo: 'CUIT',
+  documento: '30000000007',
+  condicion_iva: 'Responsable Inscripto',
+};
+const DOCUMENT = {
+  id: 71,
+  clase: 'factura',
+  origen_id: null,
+  estado: 'enviando',
+  sin_respuesta: false,
+  necesita_persona: false,
+  error: null,
+  letra: null,
+  numero: null,
+  fecha: null,
+  cae: null,
+  cae_vence: null,
+  neto: null,
+  importe_iva: null,
+  total: null,
+  tiene_pdf: false,
+  puede_acreditar: false,
+  creado_por: 'Operador Demo',
+  creado_el: '2026-12-24T10:05:00-03:00',
+};
+const ISSUED = {
+  ...DOCUMENT,
+  estado: 'emitido',
+  letra: 'A',
+  numero: '00001-00000007',
+  fecha: '2026-12-24',
+  cae: '76510000000001',
+  cae_vence: '2027-01-03',
+  neto: '1301.50',
+  importe_iva: '168.32',
+  total: '1469.82',
+  tiene_pdf: true,
+};
+const answer = (documentos, changes = {}) => ({
+  ambiente: 'homologation',
+  puede_facturar: false,
+  motivos: [],
+  receptor: RECEIVER,
+  total: '1469.82',
+  documentos,
+  ...changes,
+});
+
+export const REASONS = [
+  { texto: 'Comercio Demo SA no tiene condición de IVA', cust_id: 501, item_id: null },
+  { texto: 'Mouse inalámbrico demo todavía no está en Odoo', cust_id: null, item_id: 7002 },
+];
+
+export const INVOICES = {
+  ready: answer([], { puede_facturar: true }),
+  blocked: answer([], { motivos: REASONS }),
+  sending: answer([DOCUMENT]),
+  noAnswer: answer([{ ...DOCUMENT, sin_respuesta: true }]),
+  needsPerson: answer([{ ...DOCUMENT, sin_respuesta: true, necesita_persona: true }]),
+  refused: answer(
+    [{ ...DOCUMENT, estado: 'rechazado', error: 'ARCA: 10015 - El CUIT del receptor no figura en el padrón.' }],
+    { puede_facturar: true },
+  ),
+  issued: answer([{ ...ISSUED, puede_acreditar: true }]),
+  credited: answer([
+    ISSUED,
+    { ...ISSUED, id: 72, clase: 'nota_credito', origen_id: 71, numero: '00001-00000002', cae: '76510000000002' },
+  ]),
+};
+
+/** The invoice of a sale as the list of sales carries it (`pedidos[].factura`). */
+export const LIST_INVOICE = {
+  estado: 'emitido',
+  sin_respuesta: false,
+  necesita_persona: false,
+  ambiente: 'homologation',
+  letra: 'A',
+  numero: '00001-00000007',
+  acreditada: false,
+};

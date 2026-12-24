@@ -17,9 +17,10 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any, Mapping, Optional
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session, selectinload
 
+from app.core.config import settings
 from app.models.odoo_cliente import OdooCliente
 from app.models.venta_pedido import (
     ANULADO,
@@ -56,6 +57,8 @@ _CLASES = {FACTURA: "factura", NOTA_CREDITO: "nota de crédito", NOTA_DEBITO: "n
 # With no news of what was being sent by then, the process died: a worker asks Odoo again with the same `clave`, or
 # takes the stock to `incierto`.
 _SIN_NOTICIAS = timedelta(minutes=5)
+# After this many attempts without an answer, a person is told.
+INTENTOS_AVISO = 5
 _SIN_STOCK = (NO_APLICA, PENDIENTE)
 # What each stock step brings with it.
 _DATOS_STOCK = {ENVIANDO: {"gbp_documento"}, CREADO: {"gbp_bra_id", "gbp_soh_id"}}
@@ -306,6 +309,7 @@ def registrar_emision(db: Session, documento_id: int, qr: Optional[str] = None, 
     """ARCA approved it: `comprobante` is all of `COMPROBANTE`."""
     _, documento = _tomar_documento(db, documento_id)
     _emitir(documento, qr, comprobante)
+    documento.proximo_intento_el = datetime.now(UTC)  # its PDF is what is left
     _anotar(db, documento.pedido_id, _emitido(documento))
     db.flush()
     return documento
@@ -316,7 +320,7 @@ def registrar_rechazo(db: Session, documento_id: int, error: str) -> VentaDocume
     _, documento = _tomar_documento(db, documento_id)
     _mover_documento(documento, RECHAZADO)
     documento.ultimo_error = error[:_LARGO_ERROR]
-    _anotar(db, documento.pedido_id, f"No se pudo emitir la {_CLASES[documento.clase]}: {documento.ultimo_error}")
+    _anotar(db, documento.pedido_id, f"No se pudo emitir la {nombre(documento)}: {documento.ultimo_error}")
     db.flush()
     return documento
 
@@ -349,12 +353,76 @@ def resolver_a_mano(
     return documento
 
 
+def espera_respuesta(estado: str, intentos: int, proximo_intento_el: Optional[datetime]) -> tuple[bool, bool]:
+    """Of a document being sent: whether an attempt was left without an answer, and whether a person has to look."""
+    enviando = estado == ENVIANDO
+    return enviando and intentos > 0, enviando and (intentos >= INTENTOS_AVISO or proximo_intento_el is None)
+
+
+def nombre(documento: VentaDocumento) -> str:
+    """What it is, for a person to read: a test always says so, also before ARCA answers."""
+    prueba = "" if (documento.ambiente or settings.ODOO_ARCA_AMBIENTE) == PRODUCCION else " de prueba"
+    return f"{_CLASES[documento.clase]}{prueba}"
+
+
+def nombre_impreso(documento: VentaDocumento) -> str:
+    """What its PDF is called, as a file and in the browser's tab."""
+    clase = {FACTURA: "factura", NOTA_CREDITO: "nota-de-credito"}.get(documento.clase, documento.clase)
+    prueba = "" if documento.ambiente == PRODUCCION else "PRUEBA-"
+    return f"{prueba}{clase}-{documento.letra}-{documento.numero}"
+
+
+def documentos_pendientes(db: Session, ahora: datetime, limite: int = 20) -> list[int]:
+    """What is due: to be sent, or issued and waiting for its PDF. The oldest first."""
+    return list(
+        db.scalars(
+            select(VentaDocumento.id)
+            .where(VentaDocumento.proximo_intento_el <= ahora)
+            .order_by(VentaDocumento.proximo_intento_el, VentaDocumento.id)
+            .limit(limite)
+        )
+    )
+
+
+def apartar(db: Session, documento_id: int, ahora: datetime) -> bool:
+    """Take a document that is due, for one worker. If nothing more is heard, it is due again after `_SIN_NOTICIAS`."""
+    tomado = db.execute(
+        update(VentaDocumento)
+        .where(VentaDocumento.id == documento_id, VentaDocumento.proximo_intento_el <= ahora)
+        .values(proximo_intento_el=ahora + _SIN_NOTICIAS)
+        .execution_options(synchronize_session=False)
+    )
+    return tomado.rowcount == 1
+
+
+def guardar_pdf(db: Session, documento_id: int, contenido: bytes) -> None:
+    """The issued document as it was printed; it is kept once."""
+    _, documento = _tomar_documento(db, documento_id)
+    _exigir(documento.estado == EMITIDO, f"document {documento_id} is {documento.estado}, not {EMITIDO}")
+    if documento.pdf is None:
+        documento.pdf = contenido
+    documento.intentos = 0
+    documento.proximo_intento_el = None
+    documento.ultimo_error = None
+    db.flush()
+
+
+def reintentar_pdf(db: Session, documento_id: int, error: str, cuando: datetime) -> None:
+    """The PDF of an issued document did not come: only it is asked for again."""
+    _, documento = _tomar_documento(db, documento_id)
+    _exigir(documento.estado == EMITIDO, f"document {documento_id} is {documento.estado}, not {EMITIDO}")
+    documento.intentos += 1
+    documento.ultimo_error = error[:_LARGO_ERROR]
+    documento.proximo_intento_el = cuando
+    db.flush()
+
+
 def reintentar_documento(db: Session, documento_id: int, error: str, cuando: Optional[datetime]) -> None:
     """There was no answer, and it stays `enviando`: count it, and when to ask again (None: a person)."""
     _, documento = _tomar_documento(db, documento_id)
     _exigir(documento.estado == ENVIANDO, f"document {documento_id} is {documento.estado}, not {ENVIANDO}")
     if documento.intentos == 0:  # told once, not at every attempt
-        _anotar(db, documento.pedido_id, f"La {_CLASES[documento.clase]} se envió y todavía no hay respuesta")
+        _anotar(db, documento.pedido_id, f"La {nombre(documento)} se envió y todavía no hay respuesta")
     documento.intentos += 1
     documento.ultimo_error = error[:_LARGO_ERROR]
     documento.proximo_intento_el = cuando
@@ -462,7 +530,7 @@ def _llenar(
         _mover_documento(documento, ENVIANDO)
         documento.lineas.clear()
         db.flush()  # out before the new ones, which have the same numbers
-    documento.proximo_intento_el = datetime.now(UTC) + _SIN_NOTICIAS
+    documento.proximo_intento_el = datetime.now(UTC)  # `odoo.invoices` takes it from here
     for renglon, (linea_id, linea) in enumerate(((i, ln) for i, ln in lineas.items() if i in cantidades), start=1):
         documento.lineas.append(
             VentaDocumentoLinea(

@@ -42,7 +42,7 @@ from app.workers.handlers.mail_idle import idle_handler as mail_idle
 from app.workers.handlers.mail_sync import sync as mail_sync
 from app.workers.handlers.tp_cost_fill import fill as tp_cost_fill
 from app.workers.handlers.ventas_fuera_gbp_vivo import vivo as ventas_fuera_gbp_vivo
-from app.workers.handlers import odoo_clientes, odoo_clientes_carga, odoo_productos, odoo_sync
+from app.workers.handlers import odoo_clientes, odoo_clientes_carga, odoo_invoices, odoo_productos, odoo_sync
 from app.workers.handlers.tn_vinculaciones import handler as tn_vinculaciones_handler
 from app.workers.handlers.tn_vinculaciones_push import handler as tn_vinculaciones_push_handler
 from app.workers.handlers.tn_vinculaciones_revision import handler as tn_vinculaciones_revision_handler
@@ -90,6 +90,7 @@ class TestExistingRegistryIsUntouched:
             odoo_clientes_carga.handler,
             item_taxes_sync,
             scheduled_jobs_watch,
+            odoo_invoices.handler,
         ]
         assert [h.name for h in registry.REGISTRY] == [
             "order_metrics.drain",
@@ -128,6 +129,7 @@ class TestExistingRegistryIsUntouched:
             "odoo.clientes_carga",
             "item_taxes.sync",
             "scheduled_jobs.watch",
+            "odoo.invoices",
         ]
 
     def test_no_ml_publications_handler_leaks_into_the_default_registry(self) -> None:

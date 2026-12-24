@@ -45,7 +45,11 @@ from tests.conftest import POSTGRES_TEST_URL, _postgres_reachable
 pytestmark = pytest.mark.postgres
 
 _VERSIONES = Path(__file__).parents[2] / "alembic" / "versions"
-_MIGRACIONES = ("20270189_ventas_pedidos", "20270190_ventas_fuera_enter_orders")
+_MIGRACIONES = (
+    "20270189_ventas_pedidos",
+    "20270190_ventas_fuera_enter_orders",
+    "20270194_ventas_fuera_invoices",
+)
 MODELOS = (VentaPedido, VentaPedidoLinea, VentaDocumento, VentaDocumentoLinea)
 RECEPTOR = Receptor("CUIT", "20000000001", "Responsable Inscripto")
 GBP = {"gbp_bra_id": 1, "gbp_soh_id": 5000}
@@ -385,7 +389,8 @@ def test_a_lost_answer_is_counted_and_the_document_stays(db) -> None:
     servicio.reintentar_documento(db, factura.id, "timeout", cuando)
     assert (factura.estado, factura.intentos, factura.proximo_intento_el) == (ENVIANDO, 2, cuando)
     servicio.registrar_emision(db, factura.id, **_comprobante())
-    assert (factura.intentos, factura.ultimo_error, factura.proximo_intento_el) == (0, None, None)
+    assert (factura.intentos, factura.ultimo_error) == (0, None)
+    assert factura.proximo_intento_el <= datetime.now(UTC)  # its PDF is asked for now
     for accion in (
         lambda: servicio.registrar_rechazo(db, factura.id, "late"),
         lambda: servicio.reintentar_documento(db, factura.id, "late", None),
@@ -425,10 +430,10 @@ def test_the_chat_tells_each_document_and_each_failure_once(db) -> None:
     assert {(m.document_kind, m.document_id, m.kind) for m in historial} == {("sales_order", pedido.id, "event")}
     assert [(m.body, m.author_user_id) for m in historial] == [
         ("Confirmó la venta", None),
-        ("La factura se envió y todavía no hay respuesta", None),
-        ("No se pudo emitir la factura: CUIT inválido", None),
+        ("La factura de prueba se envió y todavía no hay respuesta", None),
+        ("No se pudo emitir la factura de prueba: CUIT inválido", None),
         ("Se emitió la factura A 00001-00000001", None),
-        ("La nota de crédito se envió y todavía no hay respuesta", None),
+        ("La nota de crédito de prueba se envió y todavía no hay respuesta", None),
         ("Cerró la nota de crédito que no tuvo respuesta. ARCA no la tiene", 1),
     ]
 
@@ -705,8 +710,13 @@ def test_an_interrupted_step_does_not_stay_forgotten(db) -> None:
     pedido = _pedido(db, canal="tn", canal_pedido="T1")
     factura = servicio.nueva_factura(db, pedido.id, RECEPTOR)
     servicio.mover_stock(db, pedido.id, PENDIENTE, ENVIANDO, gbp_documento="remito")
-    for vence in (factura.proximo_intento_el, pedido.stock_proximo_intento_el):
-        assert timedelta(minutes=4) < vence - datetime.now(UTC) <= timedelta(minutes=5)
+    assert timedelta(minutes=4) < pedido.stock_proximo_intento_el - datetime.now(UTC) <= timedelta(minutes=5)
+    # A document waits for its worker, and who takes it is given the same 5 minutes.
+    ahora = datetime.now(UTC)
+    assert factura.proximo_intento_el <= ahora
+    assert servicio.apartar(db, factura.id, ahora)
+    db.refresh(factura)
+    assert factura.proximo_intento_el == ahora + timedelta(minutes=5)
     servicio.registrar_rechazo(db, factura.id, "CUIT inválido")
     assert factura.proximo_intento_el is None
     assert servicio.reenviar(db, factura.id, RECEPTOR).proximo_intento_el is not None
@@ -749,3 +759,12 @@ def test_a_price_without_vat_keeps_ten_decimals(db) -> None:
     db.commit()
     db.expire_all()
     assert pedido.lineas[0].precio_neto == Decimal("82.6446280992")
+
+
+def test_a_real_document_is_never_called_a_test(db, monkeypatch) -> None:
+    monkeypatch.setattr(servicio.settings, "ODOO_ARCA_AMBIENTE", "production")
+    pedido = _pedido(db, canal="tn", canal_pedido="T1")
+    factura = servicio.nueva_factura(db, pedido.id, RECEPTOR)
+    assert servicio.nombre(factura) == "factura"
+    factura.ambiente = "homologation"  # what it was issued in rules over what is set now
+    assert servicio.nombre(factura) == "factura de prueba"

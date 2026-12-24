@@ -34,6 +34,7 @@ from app.workers.handlers.padron_arca import handler as _padron_arca
 from app.workers.handlers.producto_specs_preload import preload as _producto_specs_preload
 from app.workers.handlers.odoo_clientes import handler as _odoo_clientes
 from app.workers.handlers.odoo_clientes_carga import handler as _odoo_clientes_carga
+from app.workers.handlers.odoo_invoices import handler as _odoo_invoices
 from app.workers.handlers.odoo_cumpleanos import odoo_cumpleanos as _odoo_cumpleanos
 from app.workers.handlers.odoo_productos import handler as _odoo_productos
 from app.workers.handlers.rrhh_horas_extras import horas_extras as _rrhh_horas_extras
@@ -115,6 +116,8 @@ class JobHandler(Protocol):
 # partner_tax_status, only while its switch in Administración → Impuestos is ON).
 # odoo-roadmap P3 appends `odoo.productos` (every 30 min; Pricing products into Odoo, only after the first full load).
 # crons-al-worker appends `item_taxes.sync` (own thread; 04:00 and hourly 06-21 h; replaces its two crontab lines).
+# odoo-roadmap P5 appends `odoo.clientes_carga` (what changed in the customers into Odoo, only after the first full load).
+# odoo-roadmap P6 appends `odoo.invoices` (own thread, every 5 s; sends the invoices of Venta por fuera to Odoo).
 REGISTRY: List[JobHandler] = [
     _order_metrics_drain,
     _order_metrics_reconcile,
@@ -152,6 +155,7 @@ REGISTRY: List[JobHandler] = [
     _odoo_clientes_carga,
     _item_taxes_sync,
     _scheduled_jobs_watch,
+    _odoo_invoices,
 ]
 
 # The ML publications store runs in its OWN process (`pricing-worker-ml.service`,

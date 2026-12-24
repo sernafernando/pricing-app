@@ -23,6 +23,7 @@ from itertools import zip_longest
 from typing import Any, Optional
 
 from sqlalchemy import Integer, Numeric, column, func, or_, select, text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 
 from app.api.endpoints.productos_listing import construir_orden_precios_derivados
@@ -31,16 +32,28 @@ from app.models.odoo_producto import OdooProducto
 from app.models.producto import ProductoERP, ProductoPricing
 from app.models.tb_customer import TBCustomer
 from app.models.usuario import Usuario
-from app.models.venta_pedido import BORRADOR, FUERA, VentaPedido, VentaPedidoLinea
+from app.models.venta_pedido import (
+    BORRADOR,
+    EMITIDO,
+    FACTURA,
+    FUERA,
+    NOTA_CREDITO,
+    UNIQUE_REQUEST_KEY,
+    VentaDocumento,
+    VentaPedido,
+    VentaPedidoLinea,
+)
 from app.schemas.ventas_fuera_pedidos import (
     CalculoIn,
     CalculoOut,
     ClienteOut,
+    FacturaResumenOut,
     IvaOut,
     LineaCalculadaOut,
     LineaIn,
     LineaOut,
     PedidoIn,
+    PedidoNuevoIn,
     PedidoOut,
     PedidosOut,
     ProductoOut,
@@ -59,13 +72,12 @@ from app.services.pricing_calculator import (
     porcentaje_tienda,
 )
 from app.services.document_history import SALES_ORDER, Change
-from app.services.ventas_pedidos import PedidoNoEncontrado, tomar
+from app.services.ventas_fuera_motivos import motivo_producto
+from app.services.ventas_pedidos import PedidoNoEncontrado, espera_respuesta, tomar
 
 COMP_ID = 1
 LIMITE = 20
 LIMITE_LISTA = 100
-# ARCA's rates (`ck_ventas_pedido_lineas_iva`).
-TASAS_IVA = {Decimal(t) for t in ("2.5", "5", "10.5", "21", "27")}
 _COSTO = Decimal("0.000001")  # `unit_cost`
 
 
@@ -212,20 +224,13 @@ def _productos(db: Session, item_ids: Iterable[int]) -> dict[int, ProductoOut]:
     productos = {}
     for fila in filas:
         iva = None if fila.iva is None else _centavos(fila.iva)
-        motivo = None
-        if not fila.activo:
-            motivo = "Está dado de baja"
-        elif fila.odoo_product_id is None:
-            motivo = "Falta pasarlo a Odoo"
-        elif iva not in TASAS_IVA:
-            motivo = "Su IVA no se puede facturar: revisalo en el producto"
         productos[fila.item_id] = ProductoOut(
             item_id=fila.item_id,
             codigo=fila.codigo,
             descripcion=fila.descripcion,
             marca=fila.marca,
             iva=iva,
-            motivo=motivo,
+            motivo=motivo_producto(fila.activo, fila.odoo_product_id, iva),
         )
     return productos
 
@@ -496,14 +501,36 @@ def _exigir_propio(db: Session, usuario: Usuario, pedido: VentaPedido) -> None:
         raise VendedorAjeno("Esa venta es de otro vendedor.")
 
 
-def crear(db: Session, usuario: Usuario, datos: PedidoIn) -> PedidoOut:
-    pedido = VentaPedido(canal=FUERA, creado_por_usuario_id=usuario.id)
+def crear(db: Session, usuario: Usuario, datos: PedidoNuevoIn) -> PedidoOut:
+    """Save a new draft. Its `request_key` again, after a lost answer, is the same sale."""
+    pedido = VentaPedido(canal=FUERA, creado_por_usuario_id=usuario.id, request_key=datos.request_key)
     _llenar(db, usuario, pedido, datos)
-    db.add(pedido)
-    db.flush()
+    pedido.creado_el = pedido.actualizado_el  # equal: nobody changed it since
+    contenido = _contenido(pedido)
+    try:
+        with db.begin_nested():
+            db.add(pedido)
+            db.flush()
+    except IntegrityError as error:
+        if getattr(getattr(error.orig, "diag", None), "constraint_name", None) != UNIQUE_REQUEST_KEY:
+            raise
+        return _ya_guardada(db, usuario, datos, contenido)
     document_history.record(db, SALES_ORDER, pedido.id, "Creó la venta", user_id=usuario.id)
     db.commit()
     return _salida(db, usuario, [pedido])[0]
+
+
+def _ya_guardada(db: Session, usuario: Usuario, datos: PedidoNuevoIn, contenido: _Contenido) -> PedidoOut:
+    """The sale that `datos.request_key` made, with what was changed on the screen before saving it again."""
+    pedido = db.scalars(select(VentaPedido).where(VentaPedido.request_key == datos.request_key)).one()
+    if pedido.creado_por_usuario_id != usuario.id:
+        raise CambioAjeno("Esa venta ya la guardó otra persona.")
+    _exigir_propio(db, usuario, pedido)
+    if _contenido(pedido) == contenido:
+        return _salida(db, usuario, [pedido])[0]
+    if pedido.actualizado_el != pedido.creado_el:
+        raise CambioAjeno(f"Esta venta ya se guardó como la N° {pedido.id} y después se cambió. Abrila de la lista.")
+    return corregir(db, usuario, pedido.id, datos, pedido.actualizado_el)
 
 
 def corregir(db: Session, usuario: Usuario, pedido_id: int, datos: PedidoIn, leido_el: datetime) -> PedidoOut:
@@ -542,18 +569,17 @@ def _llenar(db: Session, usuario: Usuario, pedido: VentaPedido, datos: PedidoIn)
 
 
 _Lineas = dict[int, list[tuple[str, Decimal, Decimal]]]
+_Contenido = tuple[int, int, _Lineas]
 
 
-def _contenido(pedido: VentaPedido) -> tuple[int, int, _Lineas]:
+def _contenido(pedido: VentaPedido) -> _Contenido:
     lineas: _Lineas = defaultdict(list)
     for linea in pedido.lineas:
         lineas[linea.item_id].append((linea.descripcion, Decimal(linea.cantidad), _centavos(linea.precio_neto)))
     return pedido.pricing_cust_id, pedido.sm_id, lineas
 
 
-def _cambios(
-    db: Session, antes: tuple[int, int, _Lineas], despues: tuple[int, int, _Lineas], moneda: str
-) -> list[Change]:
+def _cambios(db: Session, antes: _Contenido, despues: _Contenido, moneda: str) -> list[Change]:
     """What a correction changed, for its history. The lines of a product are told apart by their order."""
     cambios: list[Change] = []
     if antes[0] != despues[0]:
@@ -639,6 +665,7 @@ def _salida(db: Session, usuario: Usuario, pedidos: list[VentaPedido]) -> list[P
         .all()
     )
     con_markup = ve_markup(db, usuario)
+    facturas = _facturas(db, [p.id for p in pedidos])
     salida = []
     for p in pedidos:
         lineas, totales = _guardado(p, codigos, con_markup)
@@ -653,12 +680,50 @@ def _salida(db: Session, usuario: Usuario, pedidos: list[VentaPedido]) -> list[P
                 neto=totales.neto,
                 iva=_iva(totales),
                 total=totales.total,
+                factura=facturas.get(p.id),
                 creado_por=usuarios.get(p.creado_por_usuario_id),
                 creado_el=p.creado_el,
                 actualizado_el=p.actualizado_el,
             )
         )
     return salida
+
+
+def _facturas(db: Session, pedido_ids: list[int]) -> dict[int, FacturaResumenOut]:
+    """The newest invoice of each sale, for its badge."""
+    d = VentaDocumento
+    filas = db.execute(
+        select(
+            d.pedido_id,
+            d.id,
+            d.origen_id,
+            d.clase,
+            d.estado,
+            d.intentos,
+            d.proximo_intento_el,
+            d.ambiente,
+            d.letra,
+            d.numero,
+        )
+        .where(d.pedido_id.in_(pedido_ids), d.clase.in_((FACTURA, NOTA_CREDITO)))
+        .order_by(d.id)
+    ).all()
+    acreditadas = {f.origen_id for f in filas if (f.clase, f.estado) == (NOTA_CREDITO, EMITIDO)}
+    resumen = {}
+    for f in filas:
+        if f.clase != FACTURA:
+            continue
+        sin_respuesta, necesita_persona = espera_respuesta(f.estado, f.intentos, f.proximo_intento_el)
+        resumen[f.pedido_id] = FacturaResumenOut(
+            estado=f.estado,
+            sin_respuesta=sin_respuesta,
+            necesita_persona=necesita_persona,
+            ambiente=f.ambiente,
+            letra=f.letra,
+            numero=f.numero,
+            acreditada=f.id in acreditadas,
+        )
+    return resumen
 
 
 def _guardado(

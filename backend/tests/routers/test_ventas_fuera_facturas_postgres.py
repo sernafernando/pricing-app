@@ -1,0 +1,610 @@
+# ruff: noqa: F811 - the fixtures of the drafts' tests are imported by name
+"""Invoicing a venta por fuera (odoo-roadmap track C, P6), from the button to the marked PDF: one invoice per sale
+whatever happens on the way, every reason not to, and who is told. On Postgres, with a pretend Odoo that keeps the
+contract of `pricing_bridge_invoice`. Invented data."""
+
+from __future__ import annotations
+
+import base64
+import io
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
+from types import SimpleNamespace
+
+import pytest
+from fastapi.testclient import TestClient
+from pypdf import PdfReader, PdfWriter
+from sqlalchemy import select, text
+from sqlalchemy.orm import Session
+
+from app.core.config import settings
+from app.models.document_message import DocumentMessage
+from app.models.notificacion import Notificacion
+from app.models.odoo_cliente import OdooCliente
+from app.models.odoo_producto import OdooProducto
+from app.models.producto import ProductoERP
+from app.models.tb_customer import TBCustomer
+from app.models.usuario import Usuario
+from app.models.venta_pedido import NO_APLICA, VentaDocumento, VentaPedido
+from app.services import ventas_documentos_envio as envio
+from app.services import ventas_pedidos
+from app.services.odoo import clientes, facturas
+from app.services.odoo.rpc import (
+    Identidad,
+    OdooCredencialesInvalidas,
+    OdooError,
+    OdooNoResponde,
+    OdooPermiso,
+    OdooValidacion,
+)
+from app.workers.handlers.odoo_invoices import OdooInvoicesHandler
+from tests.routers._pg_app import engine  # noqa: F401 - Postgres instead of the conftest's SQLite
+from tests.routers.test_ventas_fuera_pedidos_postgres import (  # noqa: F401 - fixtures
+    ANA,
+    BETO,
+    CABLE,
+    CLIENTE,
+    MOUSE,
+    PERMISO,
+    URL,
+    _con_total,
+    _guardar,
+    _linea,
+    _mensaje,
+    _pedido,
+    client,
+    db,
+    usuario,
+)
+from tests.services.odoo.test_odoo_facturas import FakeOdoo as _FakeOdoo
+
+pytestmark = pytest.mark.postgres
+
+FACTURAR = "ventas_fuera.issue_invoices"
+MARCA = "PRUEBA - HOMOLOGACIÓN - SIN VALIDEZ FISCAL"
+EMITIR, ACREDITAR, PDF = (f"account.move.pricing_{m}" for m in ("emitir", "acreditar", "pdf"))
+
+
+class FakeOdoo(_FakeOdoo):
+    def _account_move_pricing_pdf(self, clave: str) -> str:
+        assert self.movimientos[clave]["estado"] == "emitida"
+        hojas = PdfWriter()
+        hojas.add_blank_page(595, 842)
+        hojas.add_blank_page(842, 595)
+        salida = io.BytesIO()
+        hojas.write(salida)
+        return base64.b64encode(salida.getvalue()).decode()
+
+
+@pytest.fixture()
+def odoo(monkeypatch: pytest.MonkeyPatch) -> FakeOdoo:
+    fake = FakeOdoo()
+    fake.productos = {CABLE: 101, MOUSE: 102}
+    monkeypatch.setattr(facturas, "identidad_sistema", lambda: Identidad(7, "clave-de-prueba-no-real"))
+    monkeypatch.setattr(facturas, "cliente", lambda: fake)
+    monkeypatch.setattr(clientes, "configurado", lambda: True)
+    monkeypatch.setattr(settings, "ODOO_ARCA_AMBIENTE", "homologation")
+    return fake
+
+
+@pytest.fixture()
+def venta(client: TestClient, db: Session, usuario: Usuario, odoo: FakeOdoo) -> dict:
+    """A saved draft that can be invoiced: 3 cables with 21 % and a mouse with 10.5 %, $ 1.469,82."""
+    db.get(OdooCliente, CLIENTE).marcar_odoo_creado(40)
+    db.flush()
+    usuario._permisos_cache = {PERMISO, FACTURAR}
+    return _guardar(client)
+
+
+@pytest.fixture()
+def worker(db: Session) -> Callable[..., dict[str, int]]:
+    @contextmanager
+    def sesion() -> Iterator[Session]:
+        try:
+            yield db
+            db.commit()
+        except Exception:
+            db.rollback()
+            raise
+
+    def correr(pasaron: int = 0) -> dict[str, int]:
+        """A run, `pasaron` minutes later."""
+        db.execute(
+            text("UPDATE ventas_documentos SET proximo_intento_el = proximo_intento_el - make_interval(mins => :m)"),
+            {"m": pasaron},
+        )
+        db.commit()
+        ctx = SimpleNamespace(stop_requested=lambda: False, deadline=datetime.now(UTC) + timedelta(minutes=4))
+        return OdooInvoicesHandler(sesion=sesion).run(ctx).detail
+
+    return correr
+
+
+def _ver(client: TestClient, venta: dict) -> dict:
+    r = client.get(f"{URL}/{venta['id']}/documentos")
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def _facturar(client: TestClient, venta: dict, **cambios):
+    cuerpo = {"actualizado_el": venta["actualizado_el"], "total": venta["total"]} | cambios
+    return client.post(f"{URL}/{venta['id']}/facturar", json=cuerpo)
+
+
+def _ultimo(client: TestClient, venta: dict) -> dict:
+    return _ver(client, venta)["documentos"][-1]
+
+
+def _emitida(client: TestClient, venta: dict, worker) -> dict:
+    assert _facturar(client, venta).status_code == 202
+    assert worker() == {"issued": 1}
+    assert worker() == {"pdf": 1}
+    return _ultimo(client, venta)
+
+
+# --- The whole way -----------------------------------------------------------------------------------------------
+
+
+def test_from_the_button_to_the_marked_pdf(client, db, odoo, venta, worker) -> None:
+    antes = _ver(client, venta)
+    assert (antes["ambiente"], antes["puede_facturar"], antes["motivos"]) == ("homologation", True, [])
+    assert (antes["total"], antes["documentos"]) == ("1469.82", [])
+    assert antes["actualizado_el"] == venta["actualizado_el"]
+    assert antes["receptor"] == {
+        "nombre": "Comercio Demo SA",
+        "documento_tipo": "CUIT",
+        "documento": "30000000007",
+        "condicion_iva": "Responsable Inscripto",
+    }
+
+    r = _facturar(client, venta)
+    assert r.status_code == 202 and r.json() == _ver(client, venta)
+    assert odoo.llamadas == []  # the request does not wait for ARCA
+    vista = r.json()
+    assert (vista["puede_facturar"], vista["motivos"]) == (False, [])
+    (enviando,) = vista["documentos"]
+    assert (enviando["clase"], enviando["estado"], enviando["sin_respuesta"]) == ("factura", "enviando", False)
+    assert (enviando["neto"], enviando["importe_iva"], enviando["total"]) == ("1301.50", "168.32", "1469.82")
+    assert client.get(f"{URL}/{venta['id']}/documentos/{enviando['id']}/pdf").status_code == 404
+
+    assert worker() == {"issued": 1}
+    assert (_ultimo(client, venta)["estado"], _ultimo(client, venta)["tiene_pdf"]) == ("emitido", False)
+    assert worker() == {"pdf": 1}
+    assert worker(60) == {}
+    emitido = _ultimo(client, venta)
+    assert {c: emitido[c] for c in ("letra", "numero", "fecha", "cae", "cae_vence", "total")} == {
+        "letra": "A",
+        "numero": "00001-00000001",
+        "fecha": "2026-12-23",
+        "cae": "86000000000001",
+        "cae_vence": "2027-01-02",
+        "total": "1469.82",
+    }
+    assert (emitido["tiene_pdf"], emitido["puede_acreditar"], emitido["creado_por"]) == (True, True, "Operador Demo")
+    (movimiento,) = odoo.movimientos.values()
+    assert movimiento["ref"] == f"Venta por fuera {venta['id']}"
+
+    r = client.get(f"{URL}/{venta['id']}/documentos/{emitido['id']}/pdf")
+    assert r.headers["content-type"] == "application/pdf"
+    assert 'filename="PRUEBA-factura-A-00001-00000001.pdf"' in r.headers["content-disposition"]
+    impreso = PdfReader(io.BytesIO(r.content))
+    assert impreso.metadata.title == "PRUEBA-factura-A-00001-00000001"  # what the browser's tab says
+    hojas = impreso.pages
+    assert [hoja.extract_text().count(MARCA) for hoja in hojas] == [2, 2]
+
+    pedido = db.get(VentaPedido, venta["id"])
+    assert (pedido.estado, pedido.stock_estado) == ("confirmado", NO_APLICA)  # a test never discounts real stock
+    (de_la_lista,) = client.get(URL).json()["pedidos"]
+    assert de_la_lista["factura"] == {
+        "estado": "emitido",
+        "sin_respuesta": False,
+        "necesita_persona": False,
+        "ambiente": "homologation",
+        "letra": "A",
+        "numero": "00001-00000001",
+        "acreditada": False,
+    }
+    historia = db.scalars(select(DocumentMessage.body).order_by(DocumentMessage.id)).all()
+    assert historia == ["Creó la venta", "Confirmó la venta", "Se emitió la factura A 00001-00000001, de prueba"]
+
+
+def test_a_credit_note_for_the_whole_invoice(client, odoo, venta, worker) -> None:
+    factura = _emitida(client, venta, worker)
+    ruta = f"{URL}/{venta['id']}/documentos/{factura['id']}/acreditar"
+    assert client.post(ruta, json={"motivo": "  "}).status_code == 422
+    r = client.post(ruta, json={"motivo": "Devolución demo"})
+    assert r.status_code == 202, r.text
+    nota = r.json()["documentos"][-1]
+    assert (nota["clase"], nota["origen_id"], nota["motivo"]) == ("nota_credito", factura["id"], "Devolución demo")
+    assert r.json()["documentos"][0]["puede_acreditar"] is False
+    assert len(client.post(ruta, json={"motivo": "Otra vez"}).json()["documentos"]) == 2  # a second click
+    assert (worker(), worker()) == ({"issued": 1}, {"pdf": 1})
+    nota = _ultimo(client, venta)
+    assert (nota["estado"], nota["numero"], nota["total"]) == ("emitido", "00001-00000002", "1469.82")
+    assert (nota["puede_acreditar"], odoo.emitidas) == (False, 2)
+    assert list(odoo.movimientos.values())[-1]["motivo"] == "Devolución demo"
+    # What was credited is corrected in a new sale.
+    assert (_ver(client, venta)["puede_facturar"], client.get(URL).json()["pedidos"][0]["factura"]["acreditada"]) == (
+        False,
+        True,
+    )
+    assert _facturar(client, venta).status_code == 202 and worker() == {} and odoo.emitidas == 2
+    assert (
+        client.post(f"{URL}/{venta['id']}/documentos/{nota['id']}/acreditar", json={"motivo": "xxx"}).status_code == 404
+    )
+
+
+# --- Never two ---------------------------------------------------------------------------------------------------
+
+
+def test_two_clicks_are_one_invoice(client, db, odoo, venta, worker) -> None:
+    for _ in range(2):
+        assert _facturar(client, venta).status_code == 202
+    assert _facturar(client, venta, total="1.00").status_code == 409
+    assert worker() == {"issued": 1}
+    assert _facturar(client, venta).status_code == 202
+    worker()
+    assert (odoo.emitidas, db.query(VentaDocumento).count()) == (1, 1)
+
+
+def test_the_sale_changes_its_version_when_it_is_sent_and_when_it_is_reopened(client, odoo, venta, worker) -> None:
+    versiones = [venta["actualizado_el"]]
+    _facturar(client, venta)
+    versiones.append(client.get(f"{URL}/{venta['id']}").json()["actualizado_el"])
+    odoo.arca = "rechaza"
+    worker()
+    client.post(f"{URL}/{venta['id']}/abrir")
+    versiones.append(client.get(f"{URL}/{venta['id']}").json()["actualizado_el"])
+    assert versiones == sorted(set(versiones))
+
+
+def test_a_sale_somebody_changed_is_not_invoiced(client, db, odoo, venta) -> None:
+    assert _facturar(client, venta, total="1469.81").status_code == 409
+    cuerpo = _con_total(client, _pedido(lineas=[_linea("200")])) | {"actualizado_el": venta["actualizado_el"]}
+    assert client.put(f"{URL}/{venta['id']}", json=cuerpo).status_code == 200
+    assert _facturar(client, venta).status_code == 409
+    assert (db.query(VentaDocumento).count(), db.get(VentaPedido, venta["id"]).estado) == (0, "borrador")
+
+
+def test_a_document_is_taken_by_one_worker(client, db, venta) -> None:
+    _facturar(client, venta)
+    (documento_id,) = db.scalars(select(VentaDocumento.id))
+    ahora = datetime.now(UTC)
+    assert [ventas_pedidos.apartar(db, documento_id, ahora) for _ in range(2)] == [True, False]
+    # The one that took it died: 5 minutes later it is due again.
+    assert ventas_pedidos.documentos_pendientes(db, ahora + timedelta(minutes=4)) == []
+    assert ventas_pedidos.apartar(db, documento_id, ahora + timedelta(minutes=5))
+
+
+def _muere(*args: object, **kwargs: object) -> None:
+    raise SystemExit
+
+
+def test_an_answer_that_cannot_be_saved_is_counted_and_somebody_is_told(
+    client, db, odoo, venta, worker, monkeypatch
+) -> None:
+    """ARCA issued it, and Pricing fails every time it writes it down."""
+    _facturar(client, venta)
+    with monkeypatch.context() as roto:
+        roto.setattr(envio.ventas_pedidos, "registrar_emision", lambda *a, **k: 1 / 0)
+        for intento in range(1, 6):
+            assert worker(16) == {"error": 1}
+            documento = _ultimo(client, venta)
+            assert (documento["estado"], documento["sin_respuesta"]) == ("enviando", True)
+            assert documento["necesita_persona"] is (intento == 5)
+    assert documento["error"] == "Pricing no pudo guardar la respuesta (ZeroDivisionError)"
+    assert db.query(Notificacion).count() == 1
+    assert worker(16) == {"issued": 1}
+    assert (_ultimo(client, venta)["numero"], odoo.emitidas) == ("00001-00000001", 1)
+
+
+def test_a_notice_that_fails_does_not_lose_the_count(client, odoo, venta, worker, monkeypatch) -> None:
+    _facturar(client, venta)
+    monkeypatch.setattr(envio, "crear_notificaciones_para_permisos", lambda *a, **k: 1 / 0)
+    odoo.antes[EMITIR] = OdooPermiso(EMITIR, "no podés")
+    assert worker() == {"unanswered": 1}
+    assert _ultimo(client, venta)["sin_respuesta"] is True
+    assert worker(1) == {"issued": 1}
+
+
+def test_a_worker_that_dies_after_sending_finds_the_same_invoice(client, odoo, venta, worker, monkeypatch) -> None:
+    _facturar(client, venta)
+    with monkeypatch.context() as muere:
+        muere.setattr(envio.ventas_pedidos, "registrar_emision", _muere)
+        with pytest.raises(SystemExit):
+            worker()
+    assert (_ultimo(client, venta)["estado"], worker()) == ("enviando", {})
+    assert worker(5) == {"issued": 1}
+    assert (_ultimo(client, venta)["numero"], odoo.emitidas) == ("00001-00000001", 1)
+
+
+def test_an_answer_lost_after_issuing_is_found_and_not_issued_again(client, odoo, venta, worker) -> None:
+    _facturar(client, venta)
+    odoo.despues[EMITIR] = OdooNoResponde(EMITIR, "timeout")
+    assert worker() == {"unanswered": 1}
+    assert "puede haberse emitido" in _ultimo(client, venta)["error"]
+    assert (worker(), worker(1)) == ({}, {"issued": 1})
+    assert (_ultimo(client, venta)["numero"], odoo.emitidas) == ("00001-00000001", 1)
+
+
+def test_while_odoo_does_not_answer_it_is_asked_again_and_somebody_is_told(client, db, odoo, venta, worker) -> None:
+    _facturar(client, venta)
+    for intento, minutos in enumerate((1, 2, 4, 8, 16), start=1):
+        odoo.antes[EMITIR] = OdooNoResponde(EMITIR, "timeout")
+        assert worker(16) == {"unanswered": 1}
+        documento = _ultimo(client, venta)
+        assert (documento["estado"], documento["sin_respuesta"]) == ("enviando", True)
+        assert documento["necesita_persona"] is (intento == 5)
+        (de_la_lista,) = client.get(URL).json()["pedidos"]
+        assert {c: de_la_lista["factura"][c] for c in ("estado", "sin_respuesta", "necesita_persona")} == {
+            c: documento[c] for c in ("estado", "sin_respuesta", "necesita_persona")
+        }
+        falta = db.scalar(select(VentaDocumento.proximo_intento_el)) - datetime.now(UTC)
+        assert timedelta(minutes=minutos - 1) < falta <= timedelta(minutes=minutos)
+        assert db.query(Notificacion).count() == (intento == 5)
+    aviso = db.query(Notificacion).one()
+    assert f"la factura de prueba de la venta por fuera N° {venta['id']}" in aviso.mensaje
+    assert "No la factures en otro lado" in aviso.mensaje
+    assert worker(16) == {"issued": 1}
+    assert odoo.emitidas == 1
+
+
+def test_the_wait_is_never_more_than_an_hour() -> None:
+    assert [envio.espera(n).total_seconds() / 60 for n in (1, 2, 3, 6, 7, 500)] == [1, 2, 4, 32, 60, 60]
+
+
+# --- What a person has to solve ----------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("error", "se_reintenta"),
+    [(OdooPermiso(EMITIR, "no podés"), True), (OdooCredencialesInvalidas(EMITIR, "clave vencida"), True)],
+)
+def test_the_rights_in_odoo_are_told_at_once_and_only_once(
+    client, db, odoo, venta, worker, error, se_reintenta
+) -> None:
+    _facturar(client, venta)
+    for _ in range(3):
+        odoo.antes[EMITIR] = error
+        assert worker(60) == {"unanswered": 1}
+        assert db.query(Notificacion).count() == 1
+    assert (db.scalar(select(VentaDocumento.proximo_intento_el)) is not None) is se_reintenta
+    assert worker(60) == {"issued": 1}
+
+
+def test_another_arca_is_not_retried_by_itself(client, db, odoo, venta, worker) -> None:
+    _facturar(client, venta)
+    odoo.ambiente = "production"
+    assert worker() == {"unanswered": 1}
+    assert (worker(600), odoo.emitidas, db.query(Notificacion).count()) == ({}, 0, 1)
+    documento = _ultimo(client, venta)
+    assert (documento["estado"], documento["necesita_persona"]) == ("enviando", True)
+
+
+def test_a_key_that_odoo_has_with_other_content_is_not_retried(client, db, odoo, venta, worker) -> None:
+    _facturar(client, venta)
+    odoo.arca = "calla"
+    assert worker() == {"unanswered": 1}
+    next(iter(odoo.movimientos.values()))["pricing_huella"] = "otra"
+    assert (worker(5), worker(600)) == ({"unanswered": 1}, {})
+    assert (_ultimo(client, venta)["necesita_persona"], db.query(Notificacion).count()) == (True, 1)
+
+
+# --- Refused, and corrected --------------------------------------------------------------------------------------
+
+
+def test_a_refused_invoice_is_corrected_and_sent_again_as_the_same_one(client, db, odoo, venta, worker) -> None:
+    _facturar(client, venta)
+    odoo.arca = "rechaza"
+    assert worker() == {"refused": 1}
+    vista = _ver(client, venta)
+    (refused,) = vista["documentos"]
+    assert (refused["estado"], vista["puede_facturar"], db.query(Notificacion).count()) == ("rechazado", True, 0)
+    assert "DocNro invalido" in refused["error"]
+
+    r = client.post(f"{URL}/{venta['id']}/abrir")
+    assert (r.status_code, r.json()["estado"], r.json()["editable"]) == (200, "borrador", True)
+    cuerpo = _con_total(client, _pedido(lineas=[_linea("200")])) | {"actualizado_el": r.json()["actualizado_el"]}
+    corregida = client.put(f"{URL}/{venta['id']}", json=cuerpo).json()
+    odoo.arca = "aprueba"
+    assert _facturar(client, corregida).status_code == 202
+    assert worker() == {"issued": 1}
+    (documento,) = _ver(client, venta)["documentos"]
+    assert (documento["id"], documento["estado"], documento["total"]) == (refused["id"], "emitido", "242.00")
+    assert (len(odoo.movimientos), odoo.emitidas) == (1, 1)
+    assert client.post(f"{URL}/{venta['id']}/abrir").status_code == 409
+
+
+def test_a_refused_one_can_be_sent_again_as_it_is(client, odoo, venta, worker) -> None:
+    _facturar(client, venta)
+    odoo.arca = "rechaza"
+    worker()
+    odoo.arca = "aprueba"
+    assert _facturar(client, venta).status_code == 409  # it was confirmed since: the page reads its version again
+    assert _facturar(client, _ver(client, venta) | {"id": venta["id"]}).status_code == 202
+    assert (worker(), odoo.emitidas) == ({"issued": 1}, 1)
+
+
+def test_a_refused_credit_note_is_sent_again(client, odoo, venta, worker) -> None:
+    factura = _emitida(client, venta, worker)
+    ruta = f"{URL}/{venta['id']}/documentos/{factura['id']}/acreditar"
+    odoo.arca = "rechaza"
+    client.post(ruta, json={"motivo": "Devolución demo"})
+    assert worker() == {"refused": 1}
+    assert _ver(client, venta)["documentos"][0]["puede_acreditar"] is True
+    odoo.arca = "aprueba"
+    assert len(client.post(ruta, json={"motivo": "Devolución demo"}).json()["documentos"]) == 2
+    assert (worker(), odoo.emitidas) == ({"issued": 1}, 2)
+
+
+# --- When it cannot be invoiced ----------------------------------------------------------------------------------
+
+
+def _cliente(**campos) -> Callable[[Session], None]:
+    return lambda db: db.query(TBCustomer).filter_by(cust_id=CLIENTE).update(campos)
+
+
+def _producto(**campos) -> Callable[[Session], None]:
+    return lambda db: db.query(ProductoERP).filter_by(item_id=CABLE).update(campos)
+
+
+def _sin_odoo(db: Session) -> None:
+    db.query(OdooProducto).filter_by(pricing_item_id=CABLE).delete()
+
+
+def _sin_llegar(db: Session) -> None:
+    db.execute(text("UPDATE odoo_clientes SET odoo_partner_id = NULL, odoo_estado = 'pendiente'"))
+
+
+def _sin_condicion(db: Session) -> None:
+    db.query(OdooCliente).update({"condicion_fiscal": None})
+
+
+@pytest.mark.parametrize(
+    ("romper", "texto", "de"),
+    [
+        (_sin_llegar, "se está pasando a Odoo", "cust_id"),
+        (_cliente(cust_inactive=True), "está inactivo", "cust_id"),
+        (_cliente(cust_name=" "), "no tiene nombre", "cust_id"),
+        (_cliente(cust_taxnumber=""), "no tiene documento", "cust_id"),
+        (_cliente(cust_taxnumber="30-00000000-1"), "documento del cliente está mal", "cust_id"),
+        (_cliente(cust_taxnumber="20123456"), "necesita CUIT", "cust_id"),
+        (_sin_condicion, "condición de IVA", "cust_id"),
+        (_sin_odoo, "Cable demo: Falta pasarlo a Odoo", "item_id"),
+        (_producto(activo=False), "Cable demo: Está dado de baja", "item_id"),
+        (_producto(iva=5.0), "Cable demo: Su IVA todavía no está habilitado", "item_id"),
+        (lambda db: db.execute(text("UPDATE ventas_pedido_lineas SET iva = 2.5")), "Su IVA todavía", "item_id"),
+    ],
+)
+def test_what_is_missing_is_said_and_nothing_is_sent(client, db, odoo, venta, romper, texto, de) -> None:
+    romper(db)
+    db.commit()
+    db.expire_all()
+    vista = _ver(client, venta)
+    assert vista["puede_facturar"] is False
+    motivo = vista["motivos"][0]
+    assert texto in motivo["texto"] and motivo[de] == {"cust_id": CLIENTE, "item_id": CABLE}[de]
+    r = _facturar(client, venta, total=vista["total"])
+    assert r.status_code == 422 and texto in _mensaje(r)
+    assert (db.query(VentaDocumento).count(), db.get(VentaPedido, venta["id"]).estado) == (0, "borrador")
+
+
+def test_what_broke_after_the_button_is_refused_before_sending(client, db, odoo, venta, worker) -> None:
+    _facturar(client, venta)
+    _cliente(cust_inactive=True)(db)
+    assert worker() == {"refused": 1}
+    assert (_ultimo(client, venta)["error"], odoo.movimientos) == ("El cliente está inactivo.", {})
+
+
+def test_one_that_was_issued_is_found_even_if_its_customer_broke_since(client, db, odoo, venta, worker) -> None:
+    _facturar(client, venta)
+    odoo.despues[EMITIR] = OdooNoResponde(EMITIR, "timeout")
+    assert worker() == {"unanswered": 1}
+    _cliente(cust_inactive=True)(db)
+    assert worker(5) == {"issued": 1}
+    assert odoo.emitidas == 1
+
+
+@pytest.mark.parametrize("ambiente", ["production", "testing"])
+def test_only_in_homologation(client, db, odoo, venta, worker, monkeypatch, ambiente) -> None:
+    _facturar(client, venta)
+    monkeypatch.setattr(settings, "ODOO_ARCA_AMBIENTE", ambiente)
+    assert (worker(), odoo.llamadas) == ({"held": 1}, [])  # said by the job, not hidden
+    db.query(VentaDocumento).delete()
+    db.commit()
+    vista = _ver(client, venta)
+    assert (vista["ambiente"], vista["puede_facturar"]) == (ambiente, False)
+    assert "solo en pruebas" in vista["motivos"][0]["texto"]
+    assert _facturar(client, vista | {"id": venta["id"]}).status_code == 422
+
+
+def test_without_odoo_nothing_is_offered_nor_tried(client, odoo, venta, worker, monkeypatch) -> None:
+    _facturar(client, venta)
+    monkeypatch.setattr(clientes, "configurado", lambda: False)
+    assert (worker(), odoo.llamadas) == ({"held": 1}, [])
+
+
+# --- The PDF -----------------------------------------------------------------------------------------------------
+
+
+def test_only_the_pdf_is_asked_again(client, odoo, venta, worker) -> None:
+    _facturar(client, venta)
+    worker()
+    for error in (OdooError(PDF, "wkhtmltopdf"), OdooValidacion(PDF, "no PDF")):
+        odoo.antes[PDF] = error
+        assert worker(5) == {"without_pdf": 1}
+        documento = _ultimo(client, venta)
+        assert (documento["estado"], documento["error"], documento["necesita_persona"]) == ("emitido", None, False)
+    assert worker(5) == {"pdf": 1}
+    assert (_ultimo(client, venta)["tiene_pdf"], odoo.llamadas.count(EMITIR)) == (True, 1)
+
+
+def test_a_pdf_that_cannot_be_marked_is_not_kept(client, odoo, venta, worker, monkeypatch) -> None:
+    _facturar(client, venta)
+    worker()
+    monkeypatch.setattr(odoo, "_account_move_pricing_pdf", lambda clave: base64.b64encode(b"<html>").decode())
+    assert worker() == {"without_pdf": 1}
+    assert _ultimo(client, venta)["tiene_pdf"] is False
+
+
+# --- Who ---------------------------------------------------------------------------------------------------------
+
+
+def test_loading_sales_does_not_include_invoicing_them(client, usuario, odoo, venta, worker) -> None:
+    factura = _emitida(client, venta, worker)
+    usuario._permisos_cache = {PERMISO}
+    assert _facturar(client, venta).status_code == 403
+    ruta = f"{URL}/{venta['id']}/documentos/{factura['id']}"
+    assert client.post(f"{ruta}/acreditar", json={"motivo": "Devolución"}).status_code == 403
+    vista = _ver(client, venta)
+    assert (vista["puede_facturar"], vista["documentos"][0]["puede_acreditar"]) == (False, False)
+    assert client.get(f"{ruta}/pdf").status_code == 200
+    # Correcting is loading: the permission that edits the sale, and not the one that invoices.
+    usuario._permisos_cache = {FACTURAR}
+    assert client.post(f"{URL}/{venta['id']}/abrir").status_code == 403
+    assert [client.get(f"{URL}/{venta['id']}/documentos").status_code, client.get(f"{ruta}/pdf").status_code] == [
+        403
+    ] * 2
+
+
+def test_the_sales_of_another_seller_are_not_invoiced(client, db, usuario, venta) -> None:
+    usuario.sm_id = BETO
+    db.flush()
+    ruta = f"{URL}/{venta['id']}"
+    assert venta["vendedor"]["sm_id"] == ANA
+    assert client.get(f"{ruta}/documentos").status_code == 403
+    assert _facturar(client, venta).status_code == 403
+    assert client.post(f"{ruta}/abrir").status_code == 403
+    assert client.post(f"{ruta}/documentos/1/acreditar", json={"motivo": "Devolución"}).status_code == 403
+    assert client.get(f"{URL}/999999/documentos").status_code == 404
+
+
+def test_the_total_in_odoo_has_to_be_the_same_to_the_cent(client, odoo, venta, worker, monkeypatch) -> None:
+    _facturar(client, venta)
+    original = odoo._account_move_pricing_estado
+
+    def con_un_centavo_mas(clave: str) -> dict:
+        estado = original(clave)
+        return (
+            estado | {"total": float(Decimal(str(estado["total"])) + Decimal("0.01"))} if "total" in estado else estado
+        )
+
+    monkeypatch.setattr(odoo, "_account_move_pricing_estado", con_un_centavo_mas)
+    assert (worker(), odoo.emitidas) == ({"refused": 1}, 0)
+
+
+def test_vat_that_is_not_ready_stays_out_of_new_sales_only(client, db, odoo, venta) -> None:
+    """An old sale with 5 % still opens with it."""
+    db.execute(text("UPDATE ventas_pedido_lineas SET iva = 5 WHERE item_id = :i"), {"i": CABLE})
+    db.query(ProductoERP).filter_by(item_id=CABLE).update({"iva": 5.0})
+    db.commit()
+    db.expire_all()
+    abierta = client.get(f"{URL}/{venta['id']}")
+    assert abierta.status_code == 200
+    assert next(ln["iva"] for ln in abierta.json()["lineas"] if ln["item_id"] == CABLE) in ("5", "5.00")
+    (producto,) = client.get(f"{URL}/productos/elegidos", params={"item_id": [CABLE]}).json()
+    assert producto["motivo"] == "Su IVA todavía no está habilitado para facturar"
+    r = client.post(URL, json=_pedido(lineas=[_linea("200")]))
+    assert r.status_code == 422 and "su IVA todavía no está habilitado" in _mensaje(r)

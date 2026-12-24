@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react';
 import { ArrowRight, FileText, History, Lock, Paperclip, Pencil, Trash2, X } from 'lucide-react';
 import api from '../../services/api';
+import { openBlob } from '../../utils/openBlob';
 import { fechaHora, mensajeError } from '../ventasFueraPdf/formato';
 import MentionTextarea from './MentionTextarea';
 import { mentionedIds, splitMentions } from './mentions';
@@ -21,15 +22,7 @@ const size = (bytes) =>
 /** Images and PDFs open in a tab; the rest is downloaded. */
 async function openAttachment({ id, filename, mime_type: type }) {
   const { data } = await api.get(`/document-messages/attachments/${id}`, { responseType: 'blob' });
-  const link = document.createElement('a');
-  link.href = URL.createObjectURL(data);
-  if (type === 'application/pdf' || type.startsWith('image/')) link.target = '_blank';
-  else link.download = filename;
-  link.rel = 'noopener';
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
-  setTimeout(() => URL.revokeObjectURL(link.href), 60_000); // the new tab is still reading it
+  openBlob(data, { filename, tab: type === 'application/pdf' || type.startsWith('image/') });
 }
 
 /** An amount does not leave its `$` on another line. */

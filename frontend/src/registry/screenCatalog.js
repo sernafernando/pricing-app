@@ -57,7 +57,7 @@ export const SCREENS = [
     section: 'CRM',
     permisos: ['ventas_fuera.enter_orders'],
     scope: 'permiso',
-    nota: 'En pruebas: guarda borradores, no factura. Crear un cliente desde ahí pide clientes.crear.',
+    nota: 'En pruebas: factura solo en homologación de ARCA, sin validez fiscal. Facturar y hacer notas de crédito pide ventas_fuera.issue_invoices; crear un cliente desde ahí, clientes.crear.',
   },
   { path: '/whatsapp', label: 'WhatsApp', section: 'CRM', permisos: ['whatsapp.ver'], scope: 'permiso' },
   { path: '/mail', label: 'Mail', section: 'CRM', permisos: ['mail.ver'], scope: 'permiso' },

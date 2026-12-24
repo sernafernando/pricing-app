@@ -1,0 +1,183 @@
+/* The Factura box of a sale, its windows and its line in the list of sales. Tokens only. */
+
+.box {
+  composes: screen from '../../styles/phone.module.css';
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-sm);
+  min-width: 0;
+  padding: var(--spacing-md);
+  background: var(--cf-bg-card);
+  border: 1px solid var(--cf-border-subtle);
+  border-radius: var(--radius-md);
+  color: var(--cf-text-primary);
+}
+
+.box h2 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: var(--font-semibold);
+}
+
+.box p,
+.box ul,
+.dialog p {
+  margin: 0;
+}
+
+.note {
+  font-size: 13px;
+  color: var(--cf-text-tertiary);
+}
+
+.documents {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-md);
+  padding: 0;
+  list-style: none;
+}
+
+.document {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-sm);
+}
+
+.document + .document {
+  padding-top: var(--spacing-md);
+  border-top: 1px solid var(--cf-border-subtle);
+}
+
+.name,
+.badge {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-xs) var(--spacing-sm);
+}
+
+.name {
+  font-size: var(--font-sm);
+}
+
+.figures {
+  margin: 0;
+  font-size: 13px;
+}
+
+.figures div {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--spacing-md);
+  padding: 2px 0;
+}
+
+.figures dt {
+  flex-shrink: 0;
+  color: var(--cf-text-tertiary);
+}
+
+.figures dd {
+  margin: 0;
+  text-align: right;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+
+.sending {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--spacing-sm);
+  font-size: 13px;
+}
+
+.sending svg {
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+
+.spin {
+  animation: turn 1s linear infinite;
+}
+
+@keyframes turn {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.reasons,
+.warning,
+.error {
+  padding: var(--spacing-sm) var(--spacing-md);
+  font-size: 13px;
+  border-radius: var(--radius-md);
+}
+
+.reasons,
+.warning {
+  background: var(--tone-warning-bg);
+  border: 1px solid var(--tone-warning-border);
+}
+
+.error {
+  background: var(--tone-danger-bg);
+  border: 1px solid var(--tone-danger-border);
+  overflow-wrap: anywhere;
+}
+
+.reasons ul {
+  padding-left: var(--spacing-md);
+}
+
+.reasons a {
+  color: inherit;
+  text-decoration: underline;
+}
+
+.buttons {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--spacing-sm);
+}
+
+.badge {
+  font-size: 13px;
+}
+
+.dialog {
+  composes: screen from '../../styles/phone.module.css';
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-sm);
+  color: var(--cf-text-primary);
+}
+
+.dialog label {
+  font-size: 13px;
+  font-weight: var(--font-semibold);
+}
+
+.amount {
+  white-space: nowrap;
+}
+
+.reason {
+  composes: textarea from '../../styles/forms-tesla.css';
+  width: 100%;
+}
+
+@media (max-width: 768px) {
+  .buttons button {
+    flex: 1 1 auto;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spin {
+    animation: none;
+  }
+}

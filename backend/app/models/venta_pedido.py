@@ -38,6 +38,7 @@ Open on purpose, waiting for the owner:
 """
 
 import uuid
+from datetime import UTC, datetime
 
 from sqlalchemy import (
     Boolean,
@@ -107,8 +108,9 @@ TRANSICIONES_STOCK: dict[str, tuple[str, ...]] = {
 DOCUMENTOS_GBP = ("pedido", "remito", "factura")
 PESOS = "ARS"
 MONEDAS = (PESOS, "USD")
+HOMOLOGACION = "homologation"
 PRODUCCION = "production"
-AMBIENTES_ARCA = ("homologation", PRODUCCION)
+AMBIENTES_ARCA = (HOMOLOGACION, PRODUCCION)
 
 # What ARCA and Odoo give with an issued document: all of it or nothing.
 COMPROBANTE = (
@@ -141,6 +143,9 @@ def _solo_si(condicion: str, columnas: tuple[str, ...]) -> str:
     )
 
 
+UNIQUE_REQUEST_KEY = "uq_ventas_pedidos_request_key"
+
+
 class VentaPedido(Base):
     __tablename__ = "ventas_pedidos"
 
@@ -148,6 +153,8 @@ class VentaPedido(Base):
     canal = Column(String(10), nullable=False, default=FUERA, server_default=FUERA)
     # The channel's own order number: an order of ML or Tienda Nube comes in once.
     canal_pedido = Column(String(50), nullable=True)
+    # The page's own key of a new sale: the same one again is the same sale, whose answer was lost.
+    request_key = Column(Uuid, nullable=True)
     estado = Column(String(10), nullable=False, default=BORRADOR, server_default=BORRADOR)
 
     # Both are asked for a venta por fuera, by the service: an ML buyer may be neither.
@@ -169,7 +176,10 @@ class VentaPedido(Base):
 
     creado_por_usuario_id = Column(Integer, ForeignKey("usuarios.id", ondelete="SET NULL"), nullable=True)
     creado_el = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
-    actualizado_el = Column(DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now())
+    # The version an open page compares with. Not the database's `now()`: that one stands still inside a transaction.
+    actualizado_el = Column(
+        DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=lambda: datetime.now(UTC)
+    )
 
     lineas = relationship(
         "VentaPedidoLinea", cascade="all, delete-orphan", passive_deletes=True, order_by="VentaPedidoLinea.renglon"
@@ -179,6 +189,7 @@ class VentaPedido(Base):
 
     __table_args__ = (
         UniqueConstraint("canal", "canal_pedido", name="uq_ventas_pedidos_canal_pedido"),
+        UniqueConstraint("request_key", name=UNIQUE_REQUEST_KEY),
         UniqueConstraint("stock_clave", name="uq_ventas_pedidos_stock_clave"),
         UniqueConstraint("gbp_bra_id", "gbp_soh_id", name="uq_ventas_pedidos_gbp"),
         CheckConstraint(_en("canal", CANALES), name="ck_ventas_pedidos_canal"),
@@ -274,6 +285,9 @@ class VentaDocumento(Base):
     moneda = Column(String(3), nullable=False)
     # Pesos per unit of `moneda`: 1 for ARS.
     cotizacion = Column(Numeric(18, 6), nullable=False)
+
+    # Why a credit note was made.
+    credit_reason = Column(String(200), nullable=True)
 
     # As ARCA approved it (`services/odoo/facturas.Comprobante`).
     odoo_move_id = Column(Integer, nullable=True)

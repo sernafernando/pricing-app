@@ -150,7 +150,7 @@ class Candidato:
     `condicion_fiscal` is the customer's condition as Pricing sees it now (see `condicion_iva_efectiva`)."""
 
     cust_id: int
-    documento_tipo: str
+    documento_tipo: Optional[str]
     documento: str
     condicion_fiscal: Optional[str]
     verificada_el: Optional[datetime]

@@ -65,7 +65,8 @@ CODIGO_CONDICION = {
     CONDICION_MONOTRIBUTISTA: "6",
     CONDICION_NO_ALCANZADO: "15",
 }
-CODIGOS_IVA = ["4", "5", "6", "8", "9"]  # 10.5, 21, 27, 5 and 2.5 %
+# 10.5, 21 and 27 %: the only ones the addon sends until the rest is tried with ARCA.
+CODIGOS_IVA = ["4", "5", "6"]
 
 
 class FacturaIncierta(RuntimeError):
@@ -354,9 +355,7 @@ def emitir(factura: Factura) -> Comprobante:
     if estado["estado"] == "incierta":
         # Whatever its draft says now, it may have been issued: only the addon can tell.
         return _enviar(odoo, factura.clave)
-    diferencia = abs(Decimal(str(estado["total"])) - factura.total)
-    # A cent per line: Odoo rounds each line.
-    if diferencia > Decimal("0.01") * len(factura.renglones):
+    if Decimal(str(estado["total"])) != factura.total:
         raise FacturaNoEmitida(f"El total en Odoo es {estado['total']} y en Pricing {factura.total}: no se envió")
     return _enviar(odoo, factura.clave)
 

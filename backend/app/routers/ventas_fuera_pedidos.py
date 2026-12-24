@@ -1,4 +1,4 @@
-"""The entry of ventas por fuera in Pricing (odoo-migracion-plan P5), all of it with `ventas_fuera.enter_orders`.
+"""The entry of ventas por fuera in Pricing (odoo-migracion-plan P5), with `ventas_fuera.enter_orders`.
 
 - `GET /ventas-fuera-pedidos/opciones`: the sellers this user may choose, and theirs.
 - `GET /ventas-fuera-pedidos/clientes?q=` and `/clientes/{cust_id}`: customers, and whether they can be chosen.
@@ -10,8 +10,13 @@
 - `GET /ventas-fuera-pedidos/{id}`: one of them. Its chat and history: `routers/document_messages`.
 - `POST /ventas-fuera-pedidos` and `PUT /ventas-fuera-pedidos/{id}`: save a draft, or correct it whole. 403: another
   seller's; 409: somebody else changed it, or it is not a draft any more; 422: what is wrong, for the operator.
+- `GET /ventas-fuera-pedidos/{id}/documentos`: its invoice and credit note, or what is missing to invoice it.
+- `POST /ventas-fuera-pedidos/{id}/facturar` and `.../documentos/{doc}/acreditar`, with `ventas_fuera.issue_invoices`:
+  202, the `odoo.invoices` job sends it. The same answers as above, 409 and 422 included.
+- `POST /ventas-fuera-pedidos/{id}/abrir`: back to draft, to correct one whose invoice was refused.
+- `GET /ventas-fuera-pedidos/{id}/documentos/{doc}/pdf`: as it was printed, with the mark of a test.
 
-Nothing here invoices or writes in Odoo or GBP.
+Nothing here calls Odoo or writes in GBP.
 """
 
 from __future__ import annotations
@@ -19,13 +24,14 @@ from __future__ import annotations
 from collections.abc import Iterator
 from contextlib import contextmanager
 
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Depends, Query, Response, status
 from sqlalchemy.orm import Session
 
 from app.api.deps import require_permiso
 from app.core.database import get_db
 from app.core.exceptions import ErrorCode, api_error
 from app.models.usuario import Usuario
+from app.schemas.ventas_fuera_facturas import AcreditarIn, DocumentosOut, FacturarIn
 from app.schemas.ventas_fuera_pedidos import (
     CalculoIn,
     CalculoOut,
@@ -33,12 +39,13 @@ from app.schemas.ventas_fuera_pedidos import (
     Id,
     OpcionesOut,
     PedidoCambioIn,
-    PedidoIn,
+    PedidoNuevoIn,
     PedidoOut,
     PedidosOut,
     ProductoOut,
 )
 from app.services import clientes_alta
+from app.services import ventas_fuera_facturas as facturas
 from app.services import ventas_fuera_pedidos as servicio
 from app.services.ventas_pedidos import PedidoNoEncontrado
 
@@ -46,6 +53,7 @@ PERMISO = "ventas_fuera.enter_orders"
 
 router = APIRouter(prefix="/ventas-fuera-pedidos", tags=["Ventas por fuera (carga)"])
 _puede = require_permiso(PERMISO)
+_puede_facturar = require_permiso(facturas.PERMISO_FACTURAR)
 _Busqueda = Query(min_length=2, max_length=100, description="At least two characters")
 
 
@@ -61,6 +69,8 @@ def _errores() -> Iterator[None]:
         raise api_error(409, ErrorCode.CONFLICT, str(error)) from error
     except PedidoNoEncontrado as error:
         raise api_error(404, ErrorCode.NOT_FOUND, "Esa venta no existe.") from error
+    except facturas.SinPdf as error:
+        raise api_error(404, ErrorCode.NOT_FOUND, "Ese comprobante todavía no tiene PDF.") from error
 
 
 @router.get("/opciones", response_model=OpcionesOut)
@@ -123,8 +133,8 @@ def leer(pedido_id: Id, db: Session = Depends(get_db), usuario: Usuario = Depend
 
 
 @router.post("", response_model=PedidoOut, status_code=status.HTTP_201_CREATED)
-def crear(datos: PedidoIn, db: Session = Depends(get_db), usuario: Usuario = Depends(_puede)) -> PedidoOut:
-    """Save a new draft."""
+def crear(datos: PedidoNuevoIn, db: Session = Depends(get_db), usuario: Usuario = Depends(_puede)) -> PedidoOut:
+    """Save a new draft. With the `request_key` of one that was saved, it is that one."""
     with _errores():
         return servicio.crear(db, usuario, datos)
 
@@ -136,3 +146,57 @@ def corregir(
     """Replace a draft's customer, seller and lines, if nobody else changed it meanwhile."""
     with _errores():
         return servicio.corregir(db, usuario, pedido_id, datos, datos.actualizado_el)
+
+
+@router.get("/{pedido_id}/documentos", response_model=DocumentosOut)
+def documentos(pedido_id: Id, db: Session = Depends(get_db), usuario: Usuario = Depends(_puede)) -> DocumentosOut:
+    """The sale's invoice and credit note, and whether it can be invoiced or why not."""
+    with _errores():
+        return facturas.ver(db, usuario, pedido_id)
+
+
+@router.post("/{pedido_id}/facturar", response_model=DocumentosOut, status_code=status.HTTP_202_ACCEPTED)
+def facturar(
+    pedido_id: Id, datos: FacturarIn, db: Session = Depends(get_db), usuario: Usuario = Depends(_puede_facturar)
+) -> DocumentosOut:
+    """Confirm the sale and ask for its invoice. Asked again, it is the same one; a refused one is sent again."""
+    with _errores():
+        return facturas.facturar(db, usuario, pedido_id, datos.actualizado_el, datos.total)
+
+
+@router.post(
+    "/{pedido_id}/documentos/{documento_id}/acreditar",
+    response_model=DocumentosOut,
+    status_code=status.HTTP_202_ACCEPTED,
+)
+def acreditar(
+    pedido_id: Id,
+    documento_id: Id,
+    datos: AcreditarIn,
+    db: Session = Depends(get_db),
+    usuario: Usuario = Depends(_puede_facturar),
+) -> DocumentosOut:
+    """Ask for the credit note of the whole of an issued invoice."""
+    with _errores():
+        return facturas.acreditar(db, usuario, pedido_id, documento_id, datos.motivo)
+
+
+@router.post("/{pedido_id}/abrir", response_model=PedidoOut)
+def abrir(pedido_id: Id, db: Session = Depends(get_db), usuario: Usuario = Depends(_puede)) -> PedidoOut:
+    """Back to draft, to correct a sale whose invoice was refused."""
+    with _errores():
+        return facturas.abrir(db, usuario, pedido_id)
+
+
+@router.get("/{pedido_id}/documentos/{documento_id}/pdf", response_class=Response)
+def documento_pdf(
+    pedido_id: Id, documento_id: Id, db: Session = Depends(get_db), usuario: Usuario = Depends(_puede)
+) -> Response:
+    """The issued document as it was printed."""
+    with _errores():
+        nombre, contenido = facturas.pdf(db, usuario, pedido_id, documento_id)
+    return Response(
+        contenido,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'inline; filename="{nombre}"', "Cache-Control": "private, no-store"},
+    )
