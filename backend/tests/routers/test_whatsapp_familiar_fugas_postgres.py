@@ -453,6 +453,7 @@ def test_no_mcp_tool_or_mcp_read_exposes_the_whatsapp_endpoints():
 # model, ingest, or the linker that the tests above pin). A new reader (an export, a report, an MCP helper) fails here
 # until it is reviewed for familiar chats and added.
 _LECTORES = {
+    "app/scripts/reparar_clientes_faltantes.py",  # its undo keeps a customer that has a chat: only whether one exists
     "app/models/__init__.py",
     "app/models/whatsapp.py",
     "app/models/crm_oportunidades.py",  # CRM opportunities: a foreign key to the origin chat, reads no chat data

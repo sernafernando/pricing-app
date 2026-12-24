@@ -48,6 +48,8 @@ PERMITIDOS = {
     "services/whatsapp/webhook.py": "WAHA webhook ingest (#2563: writes, no user)",
     "services/whatsapp_productos.py": "#2569: products a chat mentions, only after the chat passes `visible`",
     "services/whatsapp_vinculos.py": "linker: familiar chats excluded (plan #16-#21)",
+    "scripts/reparar_clientes_faltantes.py": "maintenance script, no user: its undo keeps a customer that has a chat; "
+    "reads only whether one exists, shows a total",
     "services/whatsapp_lineas.py": "F3 lines: marks a chat only after it passes `visible`; reads chat ids, never content",
 }
 # module -> why its audit reads never return a familiar chat's row

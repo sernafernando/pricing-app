@@ -24,6 +24,7 @@ CONOCIDOS = {
     "models/crm_oportunidades.py",  # CRM opportunities: a foreign key to the origin chat, reads no chat data
     "models/crm_clasificacion.py",  # CRM item classes: a foreign key to the chat, reads no chat data
     "models/whatsapp_carpetas.py",  # folders and flags: a foreign key to the chat, reads no chat data
+    "scripts/reparar_clientes_faltantes.py",  # its undo keeps a customer that has a chat: only whether one exists
     "services/anura/contacto_cliente.py",
     "services/whatsapp/derivar.py",
     "routers/whatsapp_bandeja.py",  # the inbox's cierre: reads the chat only after chat_legible (familiar out)
