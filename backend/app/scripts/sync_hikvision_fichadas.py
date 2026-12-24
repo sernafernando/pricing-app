@@ -14,8 +14,7 @@ Ejecutar desde el directorio backend:
     cd /var/www/html/pricing-app/backend
     python -m app.scripts.sync_hikvision_fichadas
 
-Para cron (cada 2 horas):
-    0 */2 * * * cd /var/www/html/pricing-app/backend && /var/www/html/pricing-app/backend/venv/bin/python -m app.scripts.sync_hikvision_fichadas >> /var/log/pricing-app/hikvision_sync.log 2>&1
+Lo corre `pricing-worker-jobs` cada 2 horas (`app/workers/scheduled/jobs.py`).
 """
 
 import os

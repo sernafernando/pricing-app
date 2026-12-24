@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import importlib
 import importlib.util
 import subprocess
@@ -150,8 +151,6 @@ class TestAnAnswerWithoutRows:
 
     @staticmethod
     def export(monkeypatch, answer) -> None:
-        import asyncio
-
         answer_with(monkeypatch, answer)
         db = MagicMock()
         with pytest.raises(HTTPException) as caught:
@@ -293,6 +292,19 @@ def test_item_transaction_serials_not_saved_tells_why_without_its_data(monkeypat
     printed = capsys.readouterr()
     assert "PRIVATE" not in printed.out + printed.err + str(stop.value)
     assert "ValueError" in str(stop.value)
+
+
+def test_orders_not_saved_tell_why_without_their_data(monkeypatch, caplog) -> None:
+    """The job prints the endpoint's answer, and the worker keeps it."""
+    error = DataError("INSERT ...", {"cliente": "PRIVATE"}, ValueError("too long: PRIVATE"))
+    db = MagicMock()
+    db.query.side_effect = error
+    answer_with(monkeypatch, [{"IDPedido": 1}])
+    monkeypatch.setattr(pedidos_export, "guardar_export_87_snapshot", MagicMock(return_value=1))
+    with pytest.raises(HTTPException) as caught:
+        asyncio.run(pedidos_export.sincronizar_export_80(db=db, force_full=False, current_user=MagicMock()))
+    assert "PRIVATE" not in caught.value.detail + caplog.text
+    assert "ValueError" in caught.value.detail
 
 
 def test_a_failed_reschedule_tells_why_without_its_data(monkeypatch, caplog) -> None:

@@ -1,7 +1,7 @@
 """
 Script for adding TP-Link sales metrics (clave tplink, coslis_id=8) — INCREMENTAL.
 Incremental version that processes the last 10 minutes of data.
-Designed to run every 5 minutes via cron.
+Run every 5 minutes by `pricing-worker-jobs` (`app/workers/scheduled/jobs.py`).
 
 Slice 2 (SDD change tplink-metricas-dual-key-dedup, design v2 D1/D3): this
 job is now a THIN WRAPPER around the shared per-order aggregation core

@@ -18,6 +18,7 @@ from app.api.endpoints._permisos_preparacion import PERMISO_PEDIDOS_EXPORT
 from app.models.sale_order_header import SaleOrderHeader, presente_en_gbp
 from app.models.sale_order_detail import SaleOrderDetail, de_pedido_presente
 from app.models.export_87_snapshot import Export87Snapshot
+from app.scripts._single_run import error_text
 from app.services.gbp.lectura import erp_rows
 from app.services.tienda_nube_order_client import TiendaNubeOrderClient
 
@@ -437,8 +438,8 @@ async def sincronizar_export_80(
         logger.error(f"Error llamando a gbp-parser: {e}")
         raise HTTPException(500, f"Error consultando ERP: {str(e)}")
     except Exception as e:
-        logger.error(f"Error sincronizando export 80: {e}", exc_info=True)
-        raise HTTPException(500, f"Error en sincronización: {str(e)}")
+        logger.error(f"Error sincronizando export 80: {error_text(e)}")
+        raise HTTPException(500, f"Error en sincronización: {error_text(e)}")
 
 
 def guardar_export_87_snapshot(data: List[Dict[str, Any]], db: Session) -> int:
@@ -577,7 +578,7 @@ async def enriquecer_pedidos_tiendanube(db: Session, soh_ids: set):
             logger.error(f"Error convirtiendo ws_internalid '{pedido.ws_internalid}' a int: {e}")
             errores += 1
         except Exception as e:
-            logger.error(f"Error enriqueciendo pedido {pedido.soh_id}: {e}")
+            logger.error(f"Error enriqueciendo pedido {pedido.soh_id}: {error_text(e)}")
             errores += 1
 
     db.commit()
@@ -830,7 +831,7 @@ async def procesar_pedidos_export_80_async(data: List[Dict[str, Any]], db: Sessi
 
             logger.info(f"✅ Enriquecidos {tn_enriquecidos} pedidos TN con API")
         except Exception as e:
-            logger.error(f"❌ Error en enriquecimiento TN: {e}", exc_info=True)
+            logger.error(f"❌ Error en enriquecimiento TN: {error_text(e)}")
 
         return {
             "actualizados": pedidos_actualizados,
@@ -842,7 +843,7 @@ async def procesar_pedidos_export_80_async(data: List[Dict[str, Any]], db: Sessi
 
     except Exception as e:
         db.rollback()
-        logger.error(f"❌ Error procesando pedidos export 80: {e}", exc_info=True)
+        logger.error(f"❌ Error procesando pedidos export 80: {error_text(e)}")
         raise  # Re-raise para que el endpoint capture el error
 
 
