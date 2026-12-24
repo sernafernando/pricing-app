@@ -389,7 +389,8 @@ def test_a_lost_answer_is_counted_and_the_document_stays(db) -> None:
     servicio.reintentar_documento(db, factura.id, "timeout", cuando)
     assert (factura.estado, factura.intentos, factura.proximo_intento_el) == (ENVIANDO, 2, cuando)
     servicio.registrar_emision(db, factura.id, **_comprobante())
-    assert (factura.intentos, factura.ultimo_error, factura.proximo_intento_el) == (0, None, None)
+    assert (factura.intentos, factura.ultimo_error) == (0, None)
+    assert factura.proximo_intento_el <= datetime.now(UTC)  # its PDF is asked for now
     for accion in (
         lambda: servicio.registrar_rechazo(db, factura.id, "late"),
         lambda: servicio.reintentar_documento(db, factura.id, "late", None),
@@ -709,8 +710,13 @@ def test_an_interrupted_step_does_not_stay_forgotten(db) -> None:
     pedido = _pedido(db, canal="tn", canal_pedido="T1")
     factura = servicio.nueva_factura(db, pedido.id, RECEPTOR)
     servicio.mover_stock(db, pedido.id, PENDIENTE, ENVIANDO, gbp_documento="remito")
-    for vence in (factura.proximo_intento_el, pedido.stock_proximo_intento_el):
-        assert timedelta(minutes=4) < vence - datetime.now(UTC) <= timedelta(minutes=5)
+    assert timedelta(minutes=4) < pedido.stock_proximo_intento_el - datetime.now(UTC) <= timedelta(minutes=5)
+    # A document waits for its worker, and who takes it is given the same 5 minutes.
+    ahora = datetime.now(UTC)
+    assert factura.proximo_intento_el <= ahora
+    assert servicio.apartar(db, factura.id, ahora)
+    db.refresh(factura)
+    assert factura.proximo_intento_el == ahora + timedelta(minutes=5)
     servicio.registrar_rechazo(db, factura.id, "CUIT inválido")
     assert factura.proximo_intento_el is None
     assert servicio.reenviar(db, factura.id, RECEPTOR).proximo_intento_el is not None

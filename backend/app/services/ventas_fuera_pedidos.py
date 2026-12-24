@@ -32,11 +32,22 @@ from app.models.odoo_producto import OdooProducto
 from app.models.producto import ProductoERP, ProductoPricing
 from app.models.tb_customer import TBCustomer
 from app.models.usuario import Usuario
-from app.models.venta_pedido import BORRADOR, FUERA, UNIQUE_REQUEST_KEY, VentaPedido, VentaPedidoLinea
+from app.models.venta_pedido import (
+    BORRADOR,
+    EMITIDO,
+    FACTURA,
+    FUERA,
+    NOTA_CREDITO,
+    UNIQUE_REQUEST_KEY,
+    VentaDocumento,
+    VentaPedido,
+    VentaPedidoLinea,
+)
 from app.schemas.ventas_fuera_pedidos import (
     CalculoIn,
     CalculoOut,
     ClienteOut,
+    FacturaResumenOut,
     IvaOut,
     LineaCalculadaOut,
     LineaIn,
@@ -61,13 +72,12 @@ from app.services.pricing_calculator import (
     porcentaje_tienda,
 )
 from app.services.document_history import SALES_ORDER, Change
-from app.services.ventas_pedidos import PedidoNoEncontrado, tomar
+from app.services.ventas_fuera_motivos import motivo_producto
+from app.services.ventas_pedidos import PedidoNoEncontrado, espera_respuesta, tomar
 
 COMP_ID = 1
 LIMITE = 20
 LIMITE_LISTA = 100
-# ARCA's rates (`ck_ventas_pedido_lineas_iva`).
-TASAS_IVA = {Decimal(t) for t in ("2.5", "5", "10.5", "21", "27")}
 _COSTO = Decimal("0.000001")  # `unit_cost`
 
 
@@ -214,20 +224,13 @@ def _productos(db: Session, item_ids: Iterable[int]) -> dict[int, ProductoOut]:
     productos = {}
     for fila in filas:
         iva = None if fila.iva is None else _centavos(fila.iva)
-        motivo = None
-        if not fila.activo:
-            motivo = "Está dado de baja"
-        elif fila.odoo_product_id is None:
-            motivo = "Falta pasarlo a Odoo"
-        elif iva not in TASAS_IVA:
-            motivo = "Su IVA no se puede facturar: revisalo en el producto"
         productos[fila.item_id] = ProductoOut(
             item_id=fila.item_id,
             codigo=fila.codigo,
             descripcion=fila.descripcion,
             marca=fila.marca,
             iva=iva,
-            motivo=motivo,
+            motivo=motivo_producto(fila.activo, fila.odoo_product_id, iva),
         )
     return productos
 
@@ -662,6 +665,7 @@ def _salida(db: Session, usuario: Usuario, pedidos: list[VentaPedido]) -> list[P
         .all()
     )
     con_markup = ve_markup(db, usuario)
+    facturas = _facturas(db, [p.id for p in pedidos])
     salida = []
     for p in pedidos:
         lineas, totales = _guardado(p, codigos, con_markup)
@@ -676,12 +680,50 @@ def _salida(db: Session, usuario: Usuario, pedidos: list[VentaPedido]) -> list[P
                 neto=totales.neto,
                 iva=_iva(totales),
                 total=totales.total,
+                factura=facturas.get(p.id),
                 creado_por=usuarios.get(p.creado_por_usuario_id),
                 creado_el=p.creado_el,
                 actualizado_el=p.actualizado_el,
             )
         )
     return salida
+
+
+def _facturas(db: Session, pedido_ids: list[int]) -> dict[int, FacturaResumenOut]:
+    """The newest invoice of each sale, for its badge."""
+    d = VentaDocumento
+    filas = db.execute(
+        select(
+            d.pedido_id,
+            d.id,
+            d.origen_id,
+            d.clase,
+            d.estado,
+            d.intentos,
+            d.proximo_intento_el,
+            d.ambiente,
+            d.letra,
+            d.numero,
+        )
+        .where(d.pedido_id.in_(pedido_ids), d.clase.in_((FACTURA, NOTA_CREDITO)))
+        .order_by(d.id)
+    ).all()
+    acreditadas = {f.origen_id for f in filas if (f.clase, f.estado) == (NOTA_CREDITO, EMITIDO)}
+    resumen = {}
+    for f in filas:
+        if f.clase != FACTURA:
+            continue
+        sin_respuesta, necesita_persona = espera_respuesta(f.estado, f.intentos, f.proximo_intento_el)
+        resumen[f.pedido_id] = FacturaResumenOut(
+            estado=f.estado,
+            sin_respuesta=sin_respuesta,
+            necesita_persona=necesita_persona,
+            ambiente=f.ambiente,
+            letra=f.letra,
+            numero=f.numero,
+            acreditada=f.id in acreditadas,
+        )
+    return resumen
 
 
 def _guardado(

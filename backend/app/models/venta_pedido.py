@@ -39,6 +39,8 @@ Open on purpose, waiting for the owner:
 
 import uuid
 
+from datetime import UTC, datetime
+
 from sqlalchemy import (
     Boolean,
     CheckConstraint,
@@ -107,8 +109,9 @@ TRANSICIONES_STOCK: dict[str, tuple[str, ...]] = {
 DOCUMENTOS_GBP = ("pedido", "remito", "factura")
 PESOS = "ARS"
 MONEDAS = (PESOS, "USD")
+HOMOLOGACION = "homologation"
 PRODUCCION = "production"
-AMBIENTES_ARCA = ("homologation", PRODUCCION)
+AMBIENTES_ARCA = (HOMOLOGACION, PRODUCCION)
 
 # What ARCA and Odoo give with an issued document: all of it or nothing.
 COMPROBANTE = (
@@ -174,7 +177,10 @@ class VentaPedido(Base):
 
     creado_por_usuario_id = Column(Integer, ForeignKey("usuarios.id", ondelete="SET NULL"), nullable=True)
     creado_el = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
-    actualizado_el = Column(DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now())
+    # The version an open page compares with. Not the database's `now()`: that one stands still inside a transaction.
+    actualizado_el = Column(
+        DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=lambda: datetime.now(UTC)
+    )
 
     lineas = relationship(
         "VentaPedidoLinea", cascade="all, delete-orphan", passive_deletes=True, order_by="VentaPedidoLinea.renglon"

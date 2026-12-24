@@ -36,3 +36,14 @@ it('links the mention to its sale', async () => {
   renderWithRouter(<Notificaciones />);
   expect(await screen.findByRole('link', { name: /Ana te mencionó/ })).toHaveAttribute('href', '/ventas-fuera-pedidos?venta=41');
 });
+
+it('links an invoice without an answer to its sale', async () => {
+  const aviso = { ...mention, tipo: 'odoo.factura_sin_respuesta', mensaje: 'No sabemos si se emitió la factura' };
+  api.get.mockImplementation((url) => {
+    const grupo = { ...group, tipo: aviso.tipo, notificacion_reciente: aviso };
+    const answers = { '/notificaciones/agrupadas': [grupo], '/notificaciones': [aviso], '/notificaciones/total': { total: 1 } };
+    return Promise.resolve({ data: answers[url] ?? { no_leidas: 1, no_leidas_por_familia: {} } });
+  });
+  renderWithRouter(<Notificaciones />);
+  expect(await screen.findByRole('link', { name: /No sabemos si se emitió/ })).toHaveAttribute('href', '/ventas-fuera-pedidos?venta=41');
+});
