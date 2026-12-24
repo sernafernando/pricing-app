@@ -43,21 +43,29 @@ as it was. Until that is solved, no invoice of that series is sent.
 
 **How a person solves it:**
 
-1. Look the number up in ARCA's own page, and see which sale it belongs to.
-2. Enter that voucher in the accounting, or credit it in ARCA's own page, as the accountant says. Odoo refuses its credit
-   note: this module has no approval of it written down. The same goes for invoices older than the module.
-3. In the Odoo shell, with a backup, let the series go on. The number is in the message; the note is kept.
+1. Look the number up in ARCA's own page, and see whether it was issued and which sale it belongs to.
+2. If it was issued and its invoice was changed in Odoo, put it back as it was (the message says what was sent). If it was
+   issued and has to be undone, credit it in ARCA's own page, as the accountant says: that counts as **not** issued.
+3. In the Odoo shell, with a backup, say what was found. The number is in the message; the note is kept.
 
 ```python
 requests = env["pricing.afip.request"].search([("number", "=", NUMBER), ("state", "in", ["open", "absent", "issued"])])
 print(requests.read(["journal_id", "doc_type", "move_id", "state"]))  # it has to be only the one in the message
-requests.solve("what was done, and who did it")
-env.cr.commit()
+requests.solve("what was found, and who found it", True)  # True: ARCA has it, and it stands. False: it does not
+env.cr.commit()  # after an error, env.cr.rollback()
 ```
 
-Its draft is never sent nor deleted after that, whatever was found, and Pricing keeps seeing its key as `incierta`, with
-the note. If the sale turned out not to be invoiced, somebody closes it in Pricing ("Cerrar sin factura") and it is
-invoiced again with another key.
+| | What it does | Then, in Pricing |
+|---|---|---|
+| `True` | Asks ARCA for that number. If it is this invoice, it gets its number and CAE and is posted, also if it had been cancelled. If ARCA does not say so, or it is another voucher, nothing changes | "Preguntar de nuevo": it is recorded as issued, with its PDF, and can be credited |
+| `False` | Only keeps the note | "Cerrar sin factura": its sale can be invoiced again |
+
+If its invoice is no longer in Odoo, `True` only keeps the note: enter the voucher in the accounting by hand. Odoo refuses
+the credit note of an invoice with no approval written down here, as the ones older than this module. A wrong `False` can
+be corrected with `True`, while nobody invoiced the sale again.
+
+After `False` its draft is never sent nor deleted, and Pricing keeps seeing its key as `incierta`, with the note, until
+somebody closes it there.
 
 ## Closing one from Pricing
 
@@ -66,7 +74,7 @@ promise that the first one never comes out, so it is done here, holding the same
 
 | It answers | When | What was closed |
 |---|---|---|
-| `cerrada` | it was not issued, a person already solved it above, or it was already closed | the key, for good |
+| `cerrada` | it was not issued, a person already solved it above with `False`, or it was already closed | the key, for good |
 | `emitida` | it has its CAE | nothing |
 | `ocupada` | it is being created, posted or sent at this moment | nothing |
 | `incierta` | ARCA may have issued it and nobody solved it: do the three steps above first | nothing |

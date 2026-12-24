@@ -21,8 +21,9 @@ ABSENT = "absent"  # sent, no answer, and its number was still free when ARCA wa
 ISSUED = "issued"
 REJECTED = "rejected"
 NOT_ISSUED = "not_issued"  # its number belongs to another voucher
-SOLVED = "solved"  # a person found out what happened and dealt with it
+SOLVED = "solved"  # a person found that it was not issued, or that it was undone in ARCA's own page
 PENDING = (OPEN, ABSENT)
+UNSOLVED = (*PENDING, ISSUED, SOLVED)  # what a person may solve; `SOLVED` too: they may find it later
 
 # The requests of a series (journal, document type, environment) to settle before sending: the unanswered ones, and
 # the approved ones whose CAE did not reach the invoice, because Odoo's own transaction was lost after ARCA's answer.

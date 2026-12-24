@@ -65,6 +65,9 @@ class Ws:
         if self.servicio.caida:
             self.Excepcion = "timed out"
             return
+        if numero not in self.servicio.emitidos:
+            self.ErrMsg = "602: No existen datos en nuestros registros"
+            return
         self.factura = dict(self.servicio.emitidos[numero], nro_doc=int(self.servicio.emitidos[numero]["nro_doc"]))
         self.CAE, self.Vencimiento = f"8600000000{numero:04d}", "20270102"
 
@@ -882,3 +885,94 @@ def test_only_a_free_key_is_written_down_as_closed_and_its_draft_cancelled(
     assert move.pricing_cerrar("demo-1", " No está ") == ("cerrada" if libre else respuesta)
     cerrada = {"clave": "demo-1", "move_id": 5, "note": "No está"}
     assert escrito == (["cancelled", cerrada] if libre else [])
+
+
+# --- One a person looked up in ARCA -----------------------------------------------------------------------------------
+
+
+@pytest.fixture()
+def buscada(enviada, monkeypatch: pytest.MonkeyPatch):
+    """The invoice sent as number 1, whose answer was lost and which was cancelled in Odoo: nothing recovers it alone."""
+    servicio = Arca()
+    servicio.procesar(_factura(1))
+    pedido = {**ENVIADA, **arca.as_request(_factura(1)), "state": arca.OPEN, "environment": "homologation"}
+    pedido |= {"total": 121.0, "message": "", "move_id": 1}
+    enviada.amount_total, enviada.state, enviada.afip_auth_code = pedido["total"], "cancel", False
+    conexion = SimpleNamespace(connect=lambda: Ws(servicio))
+    enviada.company_id.get_connection = lambda servicio: conexion
+    enviada.search = lambda dominio, limit: None
+    enviada.exists = lambda: enviada
+    enviada.button_draft = lambda: enviada.hechos.append("draft")
+    enviada._pricing_recover = lambda comprobante, de: enviada.hechos.append(comprobante["cae"])
+
+    class Pedido(SimpleNamespace):
+        def __iter__(self):
+            return iter([self])
+
+        def sudo(self):
+            return self
+
+        def read(self, campos) -> list[dict]:
+            return [{campo: vars(self)[campo] for campo in campos}]
+
+        def write(self, valores) -> None:
+            vars(self).update(valores)
+
+    solve = _solve(monkeypatch)
+    fila = Pedido(**pedido)
+    movimientos = SimpleNamespace(browse=lambda i: SimpleNamespace(exists=lambda: enviada))
+    env = {"account.move": movimientos}
+    fila.env = type("Env", (dict,), {"su": True, "user": SimpleNamespace(login="demo")})(env)
+    fila.solve = lambda *a: solve(fila, *a)
+    return SimpleNamespace(pedido=fila, factura=enviada, servicio=servicio)
+
+
+def _solve(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setitem(sys.modules, "pbi_demo.arca", arca)
+    sys.modules["odoo.exceptions"].AccessError = type("AccessError", (Exception,), {})
+    spec = importlib.util.spec_from_file_location(
+        "pbi_demo.models.afip_request", _PATH.parent / "models" / "afip_request.py"
+    )
+    modulo = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(modulo)
+    return modulo.PricingAfipRequest.solve
+
+
+@pytest.mark.parametrize("estado", [arca.OPEN, arca.ABSENT, arca.ISSUED, arca.SOLVED])
+def test_one_arca_issued_gets_its_cae_from_arca(buscada, estado) -> None:
+    buscada.pedido.state = estado
+    buscada.pedido.solve("found in ARCA", True)
+    cae = arca.voucher(Ws(buscada.servicio), buscada.pedido.doc_type, 1, 1)["cae"]
+    assert buscada.factura.hechos == ["draft", cae]
+    assert (buscada.pedido.state, buscada.pedido.message) == (arca.ISSUED, "demo: found in ARCA")
+
+
+def test_one_that_was_not_issued_is_only_written_down(buscada) -> None:
+    buscada.pedido.solve("not in ARCA", False)
+    assert (buscada.factura.hechos, buscada.pedido.state) == ([], arca.SOLVED)
+
+
+@pytest.mark.parametrize(
+    ("cambio", "mensaje"),
+    [
+        ({"number": 2}, "does not say"),  # ARCA has no such number
+        ({"receiver": 27000000006}, "another voucher"),
+        ({"environment": "production"}, "production"),
+        ({"total": 242.0}, "it was changed since"),
+        ({"state": arca.REJECTED}, "nothing to solve"),
+        ({"state": arca.NOT_ISSUED}, "nothing to solve"),
+    ],
+)
+def test_a_person_saying_it_was_issued_is_not_enough(buscada, cambio, mensaje) -> None:
+    vars(buscada.pedido).update(cambio)
+    antes = (buscada.pedido.state, buscada.pedido.message)
+    with pytest.raises(Exception, match=mensaje):
+        buscada.pedido.solve("found in ARCA", True)
+    assert (buscada.factura.hechos, (buscada.pedido.state, buscada.pedido.message)) == ([], antes)
+
+
+@pytest.mark.parametrize("respuesta", [(), (None,), ("yes",)])
+def test_whether_it_was_issued_has_to_be_said(buscada, respuesta) -> None:
+    with pytest.raises(Exception):  # noqa: B017 - a TypeError when it is missing, Odoo's when it is not yes or no
+        buscada.pedido.solve("found in ARCA", *respuesta)
+    assert (buscada.factura.hechos, buscada.pedido.state) == ([], arca.OPEN)
