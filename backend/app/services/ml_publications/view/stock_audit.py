@@ -737,6 +737,7 @@ def _uncatalogued(db: Session, ids: Iterable[int]) -> dict[int, Product]:
             moneda=moneda_de(b.moneda),
             costo_si=b.costo,
             costo_si_moneda=b.moneda,
+            unlimited_stock=b.unlimited_stock,
             pc_base=True,
             stale_stock_at=b.stale_stock_at,
         )
@@ -1359,7 +1360,8 @@ def rotation_out(whole: Whole) -> dict[str, Any]:
         "rotacion": rotation(whole.sold_30d, average),
         "stock_promedio": None if average is None else round(average.stock, 2),
         "stock_promedio_dias": None if average is None else average.dias,
-        # the numbers of the two formulas above, for their tooltips (auditoria-ventas-erp-full L2)
+        # the numbers of the two formulas above, for their tooltips (auditoria-ventas-erp-full L2): a group's leave out the
+        # PCs built from parts, so they can be less than the sales it shows (`_group_share`)
         "stock_actual": stock,
         "vendidas_30d": int(whole.sold_30d),
         # S4: each source's stock over its own sales (ERP = the sales not shipped by Full)

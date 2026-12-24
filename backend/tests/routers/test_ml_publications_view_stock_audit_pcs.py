@@ -192,6 +192,18 @@ class TestBases:
         assert row["erp_sin_dato"] is True and row["erp"] == NOTHING
         assert datetime.fromisoformat(row["stale_stock_at"]) == TEN_DAYS_AGO
 
+    def test_one_gbp_does_not_control_says_so_and_one_without_cost_has_no_value(self, client, auditor, pg) -> None:
+        with pg.begin() as conn:
+            conn.execute(
+                text("UPDATE stock_por_deposito SET stock = :s WHERE item_id = :i"), {"s": STOCK_SENTINEL, "i": BASE}
+            )
+            conn.execute(text("UPDATE stock_por_deposito SET stock = 4 WHERE item_id = :i"), {"i": EMPTY_BASE})
+            conn.execute(text("DELETE FROM tb_item_cost_list WHERE item_id = :i"), {"i": EMPTY_BASE})
+        found = rows(client, auditor)
+        assert found[BASE]["erp_sin_dato"] is True and found[BASE]["unlimited_stock"] == STOCK_SENTINEL
+        assert found[EMPTY_BASE]["sin_costo"] is True
+        assert found[EMPTY_BASE]["erp"] == {"unidades": 4, "usd": None, "ars": None}
+
     def test_one_without_stock_has_no_row(self, client, auditor) -> None:
         assert EMPTY_BASE not in rows(client, auditor)
 

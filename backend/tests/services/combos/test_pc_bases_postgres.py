@@ -79,7 +79,7 @@ def found(pg) -> dict[int, PcBase]:
 
 
 def test_a_base_shared_by_two_pcs_comes_once_with_depot_1s_stock_and_its_list_cost(found) -> None:
-    assert found[BASE] == PcBase(BASE, "BASE20", "Base 20", "Demo", 3, None, Decimal("61.5"), "USD")
+    assert found[BASE] == PcBase(BASE, "BASE20", "Base 20", "Demo", 3, None, None, Decimal("61.5"), "USD")
 
 
 def test_a_part_with_a_catalog_row_and_a_part_of_another_combo_are_not_bases(found) -> None:
@@ -88,6 +88,7 @@ def test_a_part_with_a_catalog_row_and_a_part_of_another_combo_are_not_bases(fou
 
 def test_an_unknown_stock_or_cost_is_never_zero(found) -> None:
     assert found[NO_STOCK_ROW].stock is None and found[UNLIMITED].stock is None
+    assert (found[NO_STOCK_ROW].unlimited_stock, found[UNLIMITED].unlimited_stock) == (None, STOCK_SENTINEL)
     assert found[NO_COST].stock == 4 and found[NO_COST].costo is None
 
 

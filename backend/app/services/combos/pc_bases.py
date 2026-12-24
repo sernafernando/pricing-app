@@ -43,6 +43,7 @@ class PcBase:
     descripcion: Optional[str]
     marca: Optional[str]
     stock: Optional[int]
+    unlimited_stock: Optional[int]  # GBP's number where it does not control the stock, only to be told
     stale_stock_at: Optional[datetime]  # when its stock was read, only if that is too long ago to be shown
     costo: Optional[Decimal]
     moneda: Optional[str]
@@ -97,6 +98,9 @@ def pc_bases(db: Session, *conditions: Any) -> list[PcBase]:
         select(*columns).where(*conditions).order_by(c.item_id)
     ):
         stale = read_at is not None and read_at < oldest
-        known = None if stale or is_unlimited(stock) else stock
-        found.append(PcBase(item, codigo, descripcion, marca, known, read_at if stale else None, costo, moneda))
+        unlimited = stock if is_unlimited(stock) else None
+        known = None if stale or unlimited is not None else stock
+        found.append(
+            PcBase(item, codigo, descripcion, marca, known, unlimited, read_at if stale else None, costo, moneda)
+        )
     return found
