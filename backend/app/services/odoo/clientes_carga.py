@@ -15,6 +15,8 @@ first full load turns it on (`is_on`).
   stops when a call to Odoo fails (`Interrupted`); a customer Odoo refuses only is counted, and tried in the next run.
 - Left out: our own company; and, until a person links it, a customer whose document an Odoo contact without a Pricing
   number already has.
+- One whose create from Pricing is not confirmed yet (`clientes_altas_en_curso`) waits for it: that create saves the
+  row, with its seller, and one of the load's would leave it for a person to solve.
 """
 
 from __future__ import annotations
@@ -38,7 +40,7 @@ from app.core.config import settings
 from app.core.database import get_background_db
 from app.models.cliente_contacto import ClienteContacto
 from app.models.configuracion import Configuracion
-from app.models.odoo_cliente import ODOO_CREADO, ODOO_PENDIENTE, OdooCliente
+from app.models.odoo_cliente import ODOO_CREADO, ODOO_PENDIENTE, AltaClienteEnCurso, OdooCliente
 from app.models.tb_customer import TBCustomer
 from app.models.venta_pedido import VentaPedido
 from app.services.clientes_condicion_iva import COMP_ID, condicion_iva_efectiva
@@ -107,6 +109,7 @@ class Summary:
     blocked: dict[int, str] = field(default_factory=dict)
     repeated: dict[str, list[int]] = field(default_factory=dict)
     held: dict[int, int] = field(default_factory=dict)  # customer -> the Odoo contact a person has to link
+    waiting: set[int] = field(default_factory=set)  # their create from Pricing is not confirmed yet
     refused: dict[int, str] = field(default_factory=dict)
 
     def counts(self) -> dict[str, Any]:
@@ -118,6 +121,7 @@ class Summary:
             "blocked": dict(Counter(self.blocked.values())),
             "repeated_documents": len(self.repeated),
             "held": len(self.held),
+            "waiting": len(self.waiting),
             "refused": len(self.refused),
         }
 
@@ -207,6 +211,22 @@ def read_customers(db: Session, ids: Sequence[int]) -> list[Customer]:
         )
         for c in (rows[i] for i in ids if i in rows)
     ]
+
+
+def _being_created(db: Session, customers: Sequence[Customer]) -> set[int]:
+    """Those without a row here whose document an open create holds. The creates are read before the rows: one that is
+    confirmed meanwhile leaves its row in the same commit that lets its document go."""
+    by_document: dict[str, list[int]] = {}
+    for customer in customers:
+        if digits := _digits(customer.document):
+            by_document.setdefault(digits, []).append(customer.pricing_cust_id)
+    open_creates = db.scalars(
+        select(AltaClienteEnCurso.documento).where(AltaClienteEnCurso.documento.in_(by_document))
+    ).all()
+    found = {number for document in open_creates for number in by_document[document]}
+    if not found:
+        return found
+    return found - set(db.scalars(select(_O.c.pricing_cust_id).where(_O.c.pricing_cust_id.in_(found))))
 
 
 # --- Odoo side -----------------------------------------------------------------------------------------------------
@@ -335,6 +355,7 @@ def _plan(
                 )
             }
             customers = read_customers(db, page)
+            being_created = _being_created(db, customers)
         in_odoo = odoo.contacts(page) if odoo and verify else None
         for customer in customers:
             number = customer.pricing_cust_id
@@ -349,6 +370,9 @@ def _plan(
                 summary.lost += 1
             elif sent_before and previous.sent_hash == _hash(customer):
                 summary.unchanged += 1
+                continue
+            if number in being_created:
+                summary.waiting.add(number)
                 continue
             if not linked and document in unlinked:
                 summary.held[number] = unlinked[document]
@@ -437,6 +461,11 @@ def _save(sent: Sequence[tuple[Customer, dict[str, Any], int, bool]], started: d
 def _send(odoo: _Odoo, ids: Sequence[int], fiscal: FiscalIds, started: datetime, summary: Summary) -> None:
     with get_background_db() as db:
         customers = read_customers(db, ids)  # again: the plan may be hours old
+        being_created = _being_created(db, customers)
+    summary.waiting |= being_created
+    customers = [c for c in customers if c.pricing_cust_id not in being_created]
+    if not customers:
+        return
     values = [odoo_values(c, fiscal) for c in customers]
     answers = odoo.load(values)
     accepted = []

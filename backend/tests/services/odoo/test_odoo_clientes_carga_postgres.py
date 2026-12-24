@@ -3,6 +3,7 @@ migrations. Every customer is invented."""
 
 from __future__ import annotations
 
+from array import array
 from collections import Counter
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -18,7 +19,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from app.models.cliente_condicion_iva import ClienteCondicionIva
 from app.models.cliente_contacto import ClienteContacto
 from app.models.configuracion import Configuracion
-from app.models.odoo_cliente import ODOO_CREADO, OdooCliente
+from app.models.odoo_cliente import ODOO_CREADO, AltaClienteEnCurso, OdooCliente
 from app.models.partner_tax_status import PartnerTaxConfig
 from app.models.tb_customer import TBCustomer
 from app.models.tb_fiscal_class import TBFiscalClass
@@ -122,6 +123,7 @@ def opened(monkeypatch: pytest.MonkeyPatch) -> Iterator[Any]:
                 PartnerTaxConfig,
                 ClienteCondicionIva,
                 ClienteContacto,
+                AltaClienteEnCurso,
             ):
                 model.__table__.create(bind=conn)
         run_migration(eng, "upgrade", _VERSIONS / "20270141_odoo_clientes.py")
@@ -372,6 +374,60 @@ def test_a_contact_without_its_number_waits_for_a_person(opened, odoo) -> None:
     assert (summary.updated, summary.created, _row(opened, COMPANY).created_by_load) == (1, 0, False)
 
 
+def _claim(opened, document: str, state: str) -> None:
+    with opened() as db:
+        db.add(AltaClienteEnCurso(documento=document, estado=state, datos={"sm_id": 7}))
+
+
+@pytest.mark.parametrize("state", ["en_curso", "incierto"])
+def test_a_customer_whose_create_is_not_confirmed_waits_for_it(opened, odoo, state) -> None:
+    """GBP made it, its answer was lost and the sync brought it: a row of the load's would make the create a person's
+    to solve, and lose its seller."""
+    _claim(opened, CUIT, state)
+    dry = load.run()
+    summary = load.run(apply=True)
+    for told in (dry, summary):
+        assert (told.waiting, told.counts()["waiting"]) == ({COMPANY}, 1)
+    assert (summary.created, summary.pending, _rows(opened)) == (4, 0, 4)
+
+    with opened() as db:  # confirmed: the create saves its own row, and lets the document go
+        db.query(AltaClienteEnCurso).delete()
+        db.add(
+            OdooCliente.desde_gbp(COMPANY, origen="alta", nombre="Empresa Demo", documento_tipo="CUIT", documento=CUIT)
+        )
+    summary = load.run(apply=True)
+    assert (summary.waiting, summary.created, _row(opened, COMPANY).origen) == (set(), 1, "alta")
+
+
+def test_a_create_that_starts_after_the_plan_is_seen_before_sending(opened, odoo, monkeypatch) -> None:
+    plan = load._plan
+
+    def and_then_a_create(*args: Any) -> Any:
+        planned = plan(*args)
+        _claim(opened, CUIT, "en_curso")
+        return planned
+
+    monkeypatch.setattr(load, "_plan", and_then_a_create)
+    summary = load.run(apply=True)
+    assert (summary.waiting, summary.created, summary.pending, _rows(opened)) == ({COMPANY}, 4, 0, 4)
+
+
+def test_one_the_load_already_has_does_not_wait_for_a_create(opened, odoo) -> None:
+    load.run(apply=True)
+    _claim(opened, CUIT, "incierto")
+    _edit(opened, COMPANY, cust_email="otro@example.com")
+    summary = load.run(apply=True)
+    assert (summary.waiting, summary.updated) == (set(), 1)
+
+
+def test_a_batch_where_everybody_waits_sends_nothing(opened, odoo, monkeypatch) -> None:
+    monkeypatch.setattr(load, "BATCH", 1)
+    _claim(opened, CUIT, "incierto")
+    monkeypatch.setattr(load, "_plan", lambda *_: array("i", [COMPANY]))
+    monkeypatch.setattr(load._Odoo, "load", lambda *_: _raise(AssertionError("nothing to send")))
+    assert load.run(apply=True).waiting == {COMPANY}
+
+
 def test_repeated_documents_are_only_listed(opened, odoo) -> None:
     _edit(opened, SHOP, cust_taxnumber=CUIT)
     with opened() as db:  # not a document: filler, a wrong CUIT, and our own company
@@ -533,7 +589,11 @@ def _raise(error: Exception) -> None:
 
 
 def test_the_script_tells_numbers_and_never_data(opened, odoo, capsys, monkeypatch) -> None:
+    _claim(opened, "34567890", "incierto")
     assert script.main([]) == 0
+    assert "tienen un alta sin confirmar en GBP, van solos cuando se resuelva: 5" in capsys.readouterr().out
+    with opened() as db:
+        db.query(AltaClienteEnCurso).delete()
     assert not odoo.contacts
     assert script.main(["--aplicar"]) == 0
     assert script.main(["--corridas"]) == 0

@@ -56,6 +56,8 @@ def _print(summary: load.Summary, everything: bool) -> None:
         by_reason[f"no se le puede facturar, {REASONS[reason]}"].append(number)
     for number, error in summary.refused.items():
         by_reason[f"Odoo no lo aceptó, {error}"].append(number)
+    if summary.waiting:
+        by_reason["tienen un alta sin confirmar en GBP, van solos cuando se resuelva"] = sorted(summary.waiting)
     for reason, ids in sorted(by_reason.items()):
         print(f"  {reason}: {_list(ids, everything)}")
     for number, contact in sorted(summary.held.items()):
