@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { ListPlus, Pencil, Plug, Plus, Save, Users, X } from 'lucide-react';
 import api from '../services/api';
+import PhoneTable from './kit/PhoneTable';
 import styles from './PanelMailBuzones.module.css';
 import { errorApi } from './mail/errorApi';
 import BulkMailboxLoad from './mail/BulkMailboxLoad';
@@ -302,95 +303,97 @@ export default function PanelMailBuzones() {
         </form>
       )}
 
-      <table className={styles.tabla}>
-        <thead>
-          <tr>
-            <th>Dirección</th>
-            <th>Estado</th>
-            <th>Lo ven</th>
-            <th aria-label="Acciones" />
-          </tr>
-        </thead>
-        <tbody>
-          {buzones.map((b) => (
-            <tr key={b.id} className={asignando?.id === b.id ? styles.filaActiva : undefined}>
-              <td>
-                <div className={styles.direccion}>{b.direccion}</div>
-                <div className={styles.secundario}>{b.nombre}</div>
-              </td>
-              <td>
-                <div className={styles.estado}>
-                  <span
-                    className={`${styles.punto} ${b.ultimo_error ? styles.puntoError : b.activo ? styles.puntoOk : ''}`}
-                    aria-hidden="true"
-                  />
-                  {b.activo ? 'Activo' : 'Inactivo'}
-                </div>
-                <div className={styles.secundario}>{b.tiene_password ? 'Contraseña cargada' : 'Sin contraseña'}</div>
-                {b.ultimo_error && <div className={styles.errorTexto}>{b.ultimo_error}</div>}
-              </td>
-              <td>
-                <div className={styles.personas}>
-                  {b.usuario_ids.map((id) => (
-                    <span key={`u${id}`} className={styles.persona}>
-                      {nombreUsuario(id)}
-                    </span>
-                  ))}
-                  {b.rol_ids.map((id) => (
-                    <span key={`r${id}`} className={`${styles.persona} ${styles.rol}`}>
-                      Rol {nombreRol(id)}
-                    </span>
-                  ))}
-                  {b.usuario_ids.length + b.rol_ids.length === 0 && <span className={styles.secundario}>Nadie</span>}
-                </div>
-              </td>
-              {/* The cell stays a table cell; the flex lives on the inner div (a flex td broke the row borders). */}
-              <td className={styles.acciones}>
-                <div className={styles.botones}>
-                  <button
-                    type="button"
-                    className={styles.botonIcono}
-                    aria-label={`Editar ${b.direccion}`}
-                    title="Editar"
-                    onClick={() => editar(b)}
-                  >
-                    <Pencil size={14} />
-                  </button>
-                  <button
-                    type="button"
-                    className={styles.botonIcono}
-                    aria-label={`Probar ${b.direccion}`}
-                    title="Probar la conexión"
-                    disabled={ocupado}
-                    onClick={() => probar(b)}
-                  >
-                    <Plug size={14} />
-                  </button>
-                  <button
-                    type="button"
-                    className={styles.botonIcono}
-                    aria-label={`Asignar ${b.direccion}`}
-                    title="Quién lo ve"
-                    onClick={() => {
-                      setForm(null);
-                      setAsignando({ id: b.id, usuario_ids: [...b.usuario_ids], rol_ids: [...b.rol_ids] });
-                    }}
-                  >
-                    <Users size={14} />
-                  </button>
-                </div>
-              </td>
-            </tr>
-          ))}
-          {buzones.length === 0 && (
+      <PhoneTable>
+        <table className={styles.tabla}>
+          <thead>
             <tr>
-              <td colSpan={4} className={styles.secundario}>
-                Todavía no hay buzones cargados
-              </td>
+              <th>Dirección</th>
+              <th>Estado</th>
+              <th>Lo ven</th>
+              <th aria-label="Acciones" />
             </tr>
-          )}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {buzones.map((b) => (
+              <tr key={b.id} className={asignando?.id === b.id ? styles.filaActiva : undefined}>
+                <td>
+                  <div className={styles.direccion}>{b.direccion}</div>
+                  <div className={styles.secundario}>{b.nombre}</div>
+                </td>
+                <td>
+                  <div className={styles.estado}>
+                    <span
+                      className={`${styles.punto} ${b.ultimo_error ? styles.puntoError : b.activo ? styles.puntoOk : ''}`}
+                      aria-hidden="true"
+                    />
+                    {b.activo ? 'Activo' : 'Inactivo'}
+                  </div>
+                  <div className={styles.secundario}>{b.tiene_password ? 'Contraseña cargada' : 'Sin contraseña'}</div>
+                  {b.ultimo_error && <div className={styles.errorTexto}>{b.ultimo_error}</div>}
+                </td>
+                <td>
+                  <div className={styles.personas}>
+                    {b.usuario_ids.map((id) => (
+                      <span key={`u${id}`} className={styles.persona}>
+                        {nombreUsuario(id)}
+                      </span>
+                    ))}
+                    {b.rol_ids.map((id) => (
+                      <span key={`r${id}`} className={`${styles.persona} ${styles.rol}`}>
+                        Rol {nombreRol(id)}
+                      </span>
+                    ))}
+                    {b.usuario_ids.length + b.rol_ids.length === 0 && <span className={styles.secundario}>Nadie</span>}
+                  </div>
+                </td>
+                {/* The cell stays a table cell; the flex lives on the inner div (a flex td broke the row borders). */}
+                <td className={styles.acciones}>
+                  <div className={styles.botones}>
+                    <button
+                      type="button"
+                      className={styles.botonIcono}
+                      aria-label={`Editar ${b.direccion}`}
+                      title="Editar"
+                      onClick={() => editar(b)}
+                    >
+                      <Pencil size={14} />
+                    </button>
+                    <button
+                      type="button"
+                      className={styles.botonIcono}
+                      aria-label={`Probar ${b.direccion}`}
+                      title="Probar la conexión"
+                      disabled={ocupado}
+                      onClick={() => probar(b)}
+                    >
+                      <Plug size={14} />
+                    </button>
+                    <button
+                      type="button"
+                      className={styles.botonIcono}
+                      aria-label={`Asignar ${b.direccion}`}
+                      title="Quién lo ve"
+                      onClick={() => {
+                        setForm(null);
+                        setAsignando({ id: b.id, usuario_ids: [...b.usuario_ids], rol_ids: [...b.rol_ids] });
+                      }}
+                    >
+                      <Users size={14} />
+                    </button>
+                  </div>
+                </td>
+              </tr>
+            ))}
+            {buzones.length === 0 && (
+              <tr>
+                <td colSpan={4} className={styles.secundario}>
+                  Todavía no hay buzones cargados
+                </td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </PhoneTable>
 
       {asignando && (
         <aside className={styles.panel} aria-label={`Quién ve ${direccionDe(asignando.id)}`}>

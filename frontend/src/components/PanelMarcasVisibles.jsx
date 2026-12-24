@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Plus, Trash2 } from 'lucide-react';
 import api from '../services/api';
+import PhoneTable from './kit/PhoneTable';
 import styles from './PanelMarcasVisibles.module.css';
 
 const MAX_RESULTS = 50;
@@ -136,7 +137,7 @@ export default function PanelMarcasVisibles() {
       ) : excepciones.length === 0 ? (
         <div className={styles.empty}>No hay marcas en la lista: todas las marcas sin stock están ocultas</div>
       ) : (
-        <div className={styles.tableWrapper}>
+        <PhoneTable className={styles.tableWrapper}>
           <table className={styles.table}>
             <thead>
               <tr>
@@ -169,7 +170,7 @@ export default function PanelMarcasVisibles() {
               ))}
             </tbody>
           </table>
-        </div>
+        </PhoneTable>
       )}
     </div>
   );

@@ -1,8 +1,13 @@
 import React, { useState, useEffect } from 'react';
 import api from '../services/api';
+import ModalTesla, { ModalFooterButtons } from '../components/ModalTesla';
+import PhoneTable from '../components/kit/PhoneTable';
+import useIsPhone from '../hooks/useIsPhone';
+import phone from '../styles/phone.module.css';
 import '../styles/Calculos.css';
 
 const Calculos = () => {
+  const isPhone = useIsPhone();
   const [calculos, setCalculos] = useState([]);
   const [calculoEditando, setCalculoEditando] = useState(null);
   const [formData, setFormData] = useState(null);
@@ -411,8 +416,219 @@ const Calculos = () => {
     );
   }
 
+  /** On a phone the row is edited in a window: sixteen columns of fields do not fit. The fields are the same ones. */
+  const editandoEnTabla = (id) => !isPhone && calculoEditando === id;
+  const calculoEnVentana = isPhone && calculos.find((c) => c.id === calculoEditando);
+
+  const camposEdicion = formData ? [
+    {
+      label: 'Descripción',
+      control: (
+        <input
+          aria-label="Descripción"
+          type="text"
+          value={formData.descripcion}
+          onChange={(e) => setFormData({ ...formData, descripcion: e.target.value })}
+          className="edit-input"
+        />
+      ),
+    },
+    {
+      label: 'EAN',
+      control: (
+        <input
+          aria-label="EAN"
+          type="text"
+          value={formData.ean}
+          onChange={(e) => setFormData({ ...formData, ean: e.target.value })}
+          className="edit-input"
+        />
+      ),
+    },
+    {
+      label: 'Cantidad',
+      control: (
+        <input
+          aria-label="Cantidad"
+          type="number"
+          value={formData.cantidad}
+          onChange={(e) => setFormData({ ...formData, cantidad: e.target.value })}
+          className="edit-input small"
+          min="0"
+        />
+      ),
+    },
+    {
+      label: 'Costo',
+      control: (
+        <input
+          aria-label="Costo"
+          type="number"
+          value={formData.costo}
+          onChange={(e) => setFormData({ ...formData, costo: e.target.value })}
+          className="edit-input small"
+          step="0.01"
+        />
+      ),
+    },
+    {
+      label: 'Moneda',
+      control: (
+        <select
+          aria-label="Moneda"
+          value={formData.moneda_costo}
+          onChange={(e) => setFormData({ ...formData, moneda_costo: e.target.value })}
+          className="edit-input"
+        >
+          <option value="USD">USD</option>
+          <option value="ARS">ARS</option>
+        </select>
+      ),
+    },
+    {
+      label: 'TC Usado',
+      control: (
+        <input
+          aria-label="TC Usado"
+          type="number"
+          value={formData.tipo_cambio_usado || ''}
+          onChange={(e) => setFormData({ ...formData, tipo_cambio_usado: e.target.value })}
+          className="edit-input small"
+          step="0.01"
+          placeholder="TC"
+        />
+      ),
+    },
+    {
+      label: 'IVA',
+      control: (
+        <select
+          aria-label="IVA"
+          value={formData.iva}
+          onChange={(e) => setFormData({ ...formData, iva: e.target.value })}
+          className="edit-input"
+        >
+          <option value="10.5">10.5%</option>
+          <option value="21">21%</option>
+        </select>
+      ),
+    },
+    {
+      label: 'Comisión ML',
+      control: (
+        <select
+          aria-label="Comisión ML"
+          value={gruposComision.find(g => g.lista_4 === parseFloat(formData.comision_ml))?.grupo_id || 1}
+          onChange={(e) => {
+            const grupo = gruposComision.find(g => g.grupo_id === parseInt(e.target.value));
+            if (grupo) {
+              setFormData({ ...formData, comision_ml: grupo.lista_4 });
+            }
+          }}
+          className="edit-input small"
+        >
+          {gruposComision.map(g => (
+            <option key={g.grupo_id} value={g.grupo_id}>
+              G{g.grupo_id} - {g.lista_4.toFixed(2)}%
+            </option>
+          ))}
+        </select>
+      ),
+    },
+    {
+      label: 'Envío',
+      control: (
+        <input
+          aria-label="Envío"
+          type="number"
+          value={formData.costo_envio}
+          onChange={(e) => setFormData({ ...formData, costo_envio: e.target.value })}
+          className="edit-input small"
+          step="0.01"
+        />
+      ),
+    },
+    {
+      label: 'Precio Final',
+      control: (
+        <input
+          aria-label="Precio Final"
+          type="number"
+          value={formData.precio_final}
+          onChange={(e) => setFormData({ ...formData, precio_final: e.target.value })}
+          className="edit-input small"
+          step="0.01"
+        />
+      ),
+    },
+  ] : [];
+
+  const edicionCuotas = formData && (
+    <>
+    <div className="cuotas-header-expandido">
+      <h4>💳 Precios de Cuotas (Markup Convergente)</h4>
+      <div style={{ display: 'flex', gap: '12px', alignItems: 'center', flexWrap: 'wrap' }}>
+        <span className="adicional-badge">
+          Adicional: {formData.adicional_cuotas}%
+        </span>
+        <div style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
+          <input
+            type="number"
+            step="0.1"
+            min="0"
+            value={formData.adicional_cuotas}
+            onChange={(e) => setFormData({ ...formData, adicional_cuotas: parseFloat(e.target.value) || 0 })}
+            style={{ width: '60px', padding: '4px 8px', fontSize: '13px' }}
+            title="Markup adicional para cuotas (%)"
+          />
+        </div>
+        <button
+          onClick={recalcularCuotasEnEdicion}
+          disabled={formData.cuotas_loading}
+          className="btn-tesla outline-subtle-primary"
+          style={{ padding: '4px 12px', fontSize: '13px' }}
+        >
+          {formData.cuotas_loading ? '⏳ Calculando...' : '🔄 Recalcular Cuotas'}
+        </button>
+      </div>
+    </div>
+    {formData.cuotas_calculadas && formData.cuotas_calculadas.length > 0 && (
+      <div className="cuotas-grid-expandido">
+        {formData.cuotas_calculadas.map((cuota) => (
+          <div key={cuota.cuotas} className="cuota-card-expandido">
+            <div className="cuota-card-header">
+              <span className="cuota-numero">{cuota.cuotas} Cuotas</span>
+              <span className="cuota-precio">${parseFloat(cuota.precio).toLocaleString('es-AR', { minimumFractionDigits: 2 })}</span>
+            </div>
+            <div className="cuota-card-details">
+              <div className="cuota-detail">
+                <span className="label">Comisión:</span>
+                <span className="value">{parseFloat(cuota.comision_base_pct).toFixed(2)}%</span>
+              </div>
+              <div className="cuota-detail">
+                <span className="label">Comisión Total:</span>
+                <span className="value">${parseFloat(cuota.comision_total).toLocaleString('es-AR', { minimumFractionDigits: 2 })}</span>
+              </div>
+              <div className="cuota-detail">
+                <span className="label">Limpio:</span>
+                <span className="value">${parseFloat(cuota.limpio).toLocaleString('es-AR', { minimumFractionDigits: 2 })}</span>
+              </div>
+              <div className="cuota-detail highlight">
+                <span className="label">Markup:</span>
+                <span className="value" style={{ color: getMarkupColor(cuota.markup_real), fontWeight: 'bold' }}>
+                  {parseFloat(cuota.markup_real).toFixed(2)}%
+                </span>
+              </div>
+            </div>
+          </div>
+        ))}
+      </div>
+    )}
+    </>
+  );
+
   return (
-    <div className="calculos-container">
+    <div className={`calculos-container ${phone.screen}`}>
       <div className="calculos-header">
         <h1>Cálculos de Pricing</h1>
         <p className="subtitle">Historial de cálculos guardados</p>
@@ -459,12 +675,12 @@ const Calculos = () => {
             </div>
           </div>
 
-          <div className="calculos-table-wrapper">
+          <PhoneTable className="calculos-table-wrapper" fixed={3} hint>
             <table className="calculos-table">
               <thead>
                 <tr>
-                  <th style={{ width: '40px' }}>✓</th>
-                  <th style={{ width: '30px' }}>💳</th>
+                  <th style={{ width: '40px' }}>{isPhone ? '' : '✓'}</th>
+                  <th style={{ width: '30px' }}>{isPhone ? 'Cuotas' : '💳'}</th>
                   <th>Descripción</th>
                   <th>EAN</th>
                   <th>Cant.</th>
@@ -485,7 +701,7 @@ const Calculos = () => {
               {calculos.map((calculo) => (
                 <React.Fragment key={calculo.id}>
                 <tr>
-                  {calculoEditando === calculo.id ? (
+                  {editandoEnTabla(calculo.id) ? (
                     <>
                       <td>
                         <input
@@ -495,106 +711,9 @@ const Calculos = () => {
                         />
                       </td>
                       <td></td>
-                      <td>
-                        <input
-                          type="text"
-                          value={formData.descripcion}
-                          onChange={(e) => setFormData({ ...formData, descripcion: e.target.value })}
-                          className="edit-input"
-                        />
-                      </td>
-                      <td>
-                        <input
-                          type="text"
-                          value={formData.ean}
-                          onChange={(e) => setFormData({ ...formData, ean: e.target.value })}
-                          className="edit-input"
-                        />
-                      </td>
-                      <td>
-                        <input
-                          type="number"
-                          value={formData.cantidad}
-                          onChange={(e) => setFormData({ ...formData, cantidad: e.target.value })}
-                          className="edit-input small"
-                          min="0"
-                        />
-                      </td>
-                      <td>
-                        <input
-                          type="number"
-                          value={formData.costo}
-                          onChange={(e) => setFormData({ ...formData, costo: e.target.value })}
-                          className="edit-input small"
-                          step="0.01"
-                        />
-                      </td>
-                      <td>
-                        <select
-                          value={formData.moneda_costo}
-                          onChange={(e) => setFormData({ ...formData, moneda_costo: e.target.value })}
-                          className="edit-input"
-                        >
-                          <option value="USD">USD</option>
-                          <option value="ARS">ARS</option>
-                        </select>
-                      </td>
-                      <td>
-                        <input
-                          type="number"
-                          value={formData.tipo_cambio_usado || ''}
-                          onChange={(e) => setFormData({ ...formData, tipo_cambio_usado: e.target.value })}
-                          className="edit-input small"
-                          step="0.01"
-                          placeholder="TC"
-                        />
-                      </td>
-                      <td>
-                        <select
-                          value={formData.iva}
-                          onChange={(e) => setFormData({ ...formData, iva: e.target.value })}
-                          className="edit-input"
-                        >
-                          <option value="10.5">10.5%</option>
-                          <option value="21">21%</option>
-                        </select>
-                      </td>
-                      <td>
-                        <select
-                          value={gruposComision.find(g => g.lista_4 === parseFloat(formData.comision_ml))?.grupo_id || 1}
-                          onChange={(e) => {
-                            const grupo = gruposComision.find(g => g.grupo_id === parseInt(e.target.value));
-                            if (grupo) {
-                              setFormData({ ...formData, comision_ml: grupo.lista_4 });
-                            }
-                          }}
-                          className="edit-input small"
-                        >
-                          {gruposComision.map(g => (
-                            <option key={g.grupo_id} value={g.grupo_id}>
-                              G{g.grupo_id} - {g.lista_4.toFixed(2)}%
-                            </option>
-                          ))}
-                        </select>
-                      </td>
-                      <td>
-                        <input
-                          type="number"
-                          value={formData.costo_envio}
-                          onChange={(e) => setFormData({ ...formData, costo_envio: e.target.value })}
-                          className="edit-input small"
-                          step="0.01"
-                        />
-                      </td>
-                      <td>
-                        <input
-                          type="number"
-                          value={formData.precio_final}
-                          onChange={(e) => setFormData({ ...formData, precio_final: e.target.value })}
-                          className="edit-input small"
-                          step="0.01"
-                        />
-                      </td>
+                      {camposEdicion.map(({ label, control }) => (
+                        <td key={label}>{control}</td>
+                      ))}
                       <td colSpan="3" style={{ textAlign: 'center', fontStyle: 'italic', color: '#6b7280', padding: '12px 8px' }}>
                         <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', fontSize: '12px' }}>
                           <span>Markup, Limpio y Comisión Total</span>
@@ -603,8 +722,8 @@ const Calculos = () => {
                       </td>
                       <td>
                         <div className="action-buttons">
-                          <button onClick={guardarEdicion} className="btn-save">✓</button>
-                          <button onClick={cancelarEdicion} className="btn-cancel">✗</button>
+                          <button onClick={guardarEdicion} className="btn-save" aria-label="Guardar">✓</button>
+                          <button onClick={cancelarEdicion} className="btn-cancel" aria-label="Cancelar">✗</button>
                         </div>
                       </td>
                     </>
@@ -623,6 +742,7 @@ const Calculos = () => {
                             onClick={() => toggleExpandirFila(calculo.id)}
                             className="btn-expand"
                             title={filaExpandida === calculo.id ? "Ocultar cuotas" : "Ver cuotas"}
+                            aria-label={filaExpandida === calculo.id ? 'Ocultar cuotas' : 'Ver cuotas'}
                           >
                             {filaExpandida === calculo.id ? '▼' : '▶'}
                           </button>
@@ -661,8 +781,8 @@ const Calculos = () => {
                       <td>{new Date(calculo.fecha_creacion).toLocaleDateString('es-AR')}</td>
                       <td>
                         <div className="action-buttons">
-                          <button onClick={() => iniciarEdicion(calculo)} className="btn-edit">✎</button>
-                          <button onClick={() => eliminarCalculo(calculo.id)} className="btn-delete">🗑</button>
+                          <button onClick={() => iniciarEdicion(calculo)} className="btn-edit" aria-label="Editar">✎</button>
+                          <button onClick={() => eliminarCalculo(calculo.id)} className="btn-delete" aria-label="Eliminar">🗑</button>
                         </div>
                       </td>
                     </>
@@ -674,69 +794,9 @@ const Calculos = () => {
                   <tr className="fila-expandida">
                     <td colSpan="16" style={{ padding: 0 }}>
                       <div className="cuotas-expandidas">
-                        {calculoEditando === calculo.id && formData ? (
+                        {editandoEnTabla(calculo.id) ? (
                           // MODO EDICIÓN: Controles para recalcular cuotas
-                          <>
-                            <div className="cuotas-header-expandido">
-                              <h4>💳 Precios de Cuotas (Markup Convergente)</h4>
-                              <div style={{ display: 'flex', gap: '12px', alignItems: 'center', flexWrap: 'wrap' }}>
-                                <span className="adicional-badge">
-                                  Adicional: {formData.adicional_cuotas}%
-                                </span>
-                                <div style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
-                                  <input
-                                    type="number"
-                                    step="0.1"
-                                    min="0"
-                                    value={formData.adicional_cuotas}
-                                    onChange={(e) => setFormData({ ...formData, adicional_cuotas: parseFloat(e.target.value) || 0 })}
-                                    style={{ width: '60px', padding: '4px 8px', fontSize: '13px' }}
-                                    title="Markup adicional para cuotas (%)"
-                                  />
-                                </div>
-                                <button
-                                  onClick={recalcularCuotasEnEdicion}
-                                  disabled={formData.cuotas_loading}
-                                  className="btn-tesla outline-subtle-primary"
-                                  style={{ padding: '4px 12px', fontSize: '13px' }}
-                                >
-                                  {formData.cuotas_loading ? '⏳ Calculando...' : '🔄 Recalcular Cuotas'}
-                                </button>
-                              </div>
-                            </div>
-                            {formData.cuotas_calculadas && formData.cuotas_calculadas.length > 0 && (
-                              <div className="cuotas-grid-expandido">
-                                {formData.cuotas_calculadas.map((cuota) => (
-                                  <div key={cuota.cuotas} className="cuota-card-expandido">
-                                    <div className="cuota-card-header">
-                                      <span className="cuota-numero">{cuota.cuotas} Cuotas</span>
-                                      <span className="cuota-precio">${parseFloat(cuota.precio).toLocaleString('es-AR', { minimumFractionDigits: 2 })}</span>
-                                    </div>
-                                    <div className="cuota-card-details">
-                                      <div className="cuota-detail">
-                                        <span className="label">Comisión:</span>
-                                        <span className="value">{parseFloat(cuota.comision_base_pct).toFixed(2)}%</span>
-                                      </div>
-                                      <div className="cuota-detail">
-                                        <span className="label">Comisión Total:</span>
-                                        <span className="value">${parseFloat(cuota.comision_total).toLocaleString('es-AR', { minimumFractionDigits: 2 })}</span>
-                                      </div>
-                                      <div className="cuota-detail">
-                                        <span className="label">Limpio:</span>
-                                        <span className="value">${parseFloat(cuota.limpio).toLocaleString('es-AR', { minimumFractionDigits: 2 })}</span>
-                                      </div>
-                                      <div className="cuota-detail highlight">
-                                        <span className="label">Markup:</span>
-                                        <span className="value" style={{ color: getMarkupColor(cuota.markup_real), fontWeight: 'bold' }}>
-                                          {parseFloat(cuota.markup_real).toFixed(2)}%
-                                        </span>
-                                      </div>
-                                    </div>
-                                  </div>
-                                ))}
-                              </div>
-                            )}
-                          </>
+                          edicionCuotas
                         ) : (
                           // MODO VISTA: Solo mostrar cuotas guardadas
                           calculo.precios_cuotas && calculo.precios_cuotas.cuotas && (
@@ -788,8 +848,30 @@ const Calculos = () => {
               ))}
             </tbody>
           </table>
-        </div>
+        </PhoneTable>
         </>
+      )}
+
+      {calculoEnVentana && (
+        <ModalTesla
+          isOpen
+          onClose={cancelarEdicion}
+          closeOnOverlay={false}
+          title="Editar cálculo"
+          bodyClassName={`${phone.screen} calculos-edicion`}
+          footer={<ModalFooterButtons onCancel={cancelarEdicion} onConfirm={guardarEdicion} confirmText="Guardar" cancelText="Cancelar" />}
+        >
+          <div className="calculos-edicion-campos">
+            {camposEdicion.map(({ label, control }) => (
+              <label key={label}>
+                <span>{label}</span>
+                {control}
+              </label>
+            ))}
+          </div>
+          <p>Markup, Limpio y Comisión Total se recalcularán al guardar.</p>
+          {calculoEnVentana.precios_cuotas && edicionCuotas}
+        </ModalTesla>
       )}
     </div>
   );

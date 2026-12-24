@@ -242,3 +242,59 @@
 .sueltaVer {
   composes: btn-tesla outline sm from '../../styles/buttons-tesla.css';
 }
+
+@media (max-width: 768px) {
+  /* The open row's box (its lines, its payment) takes this width: TacticalFila.module.css. */
+  .scroller {
+    container-type: inline-size;
+  }
+
+  /* The short filters share a line; what is long takes its own. */
+  .campo {
+    flex: 1 1 130px;
+    min-width: 0;
+  }
+
+  .campo:not(label),
+  .buscar {
+    flex-basis: 100%;
+  }
+
+  .vigencia {
+    flex-wrap: wrap;
+  }
+
+  .fecha {
+    flex: 1 1 180px;
+  }
+
+  .fechaControl {
+    flex: 1;
+    height: 40px;
+    min-width: 0;
+  }
+
+  .kpi {
+    flex: 1 1 100%;
+  }
+
+  .cuenta {
+    padding-left: var(--spacing-sm);
+  }
+
+  .filtros {
+    padding: var(--space-3);
+  }
+
+  .hoja {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: var(--space-3) var(--space-4);
+  }
+
+  .lista > p:first-child {
+    margin: 0;
+    padding: var(--spacing-sm);
+  }
+}

@@ -245,6 +245,8 @@ Un **tactical** es un programa de una marca: sell in baja el costo, sell out sum
 
 ## Filtros y columnas
 
+En el **celular**, en **Tacticals** queda a la vista la búsqueda por nombre o referencia y los demás filtros se abren con **Filtros**, que muestra cuántos hay puestos. En las tablas, el nombre queda siempre a la vista mientras las corrés de costado; tocá una fila para verla completa, con sus botones.
+
 Los selectores de marca no ofrecen marcas sin ningún producto en stock, salvo que estén en **Admin → Marcas sin stock**. La marca ya cargada en un registro se sigue viendo al editarlo.
 
 Tacticals: tipo, marca, moneda, contiene (tipo de línea), estado, cobranza, vigencia, búsqueda y producto; columna Cobranza (Pendiente o Cobrado con la fecha). Grupos: nombre, filtros, productos alcanzados y campañas que lo usan.

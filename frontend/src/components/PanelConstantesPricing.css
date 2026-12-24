@@ -329,3 +329,46 @@
   background: #94a3b8;
   cursor: not-allowed;
 }
+
+/* Phone (tablas-celular) */
+@media (max-width: 768px) {
+  .panel-constantes-pricing {
+    padding: 12px 0;
+  }
+
+  .panel-constantes-pricing .constantes-header,
+  .panel-constantes-pricing .header-buttons,
+  .panel-constantes-pricing .modal-actions,
+  .panel-constantes-pricing .version-fechas {
+    flex-wrap: wrap;
+  }
+
+  .panel-constantes-pricing .constantes-header {
+    gap: 12px;
+  }
+
+  .panel-constantes-pricing .version-fechas {
+    gap: 4px 20px;
+  }
+
+  .panel-constantes-pricing .constantes-actuales,
+  .panel-constantes-pricing .version-card-body {
+    padding: 12px;
+  }
+
+  .panel-constantes-pricing .constantes-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+  }
+
+  .panel-constantes-pricing .constante-item {
+    gap: 12px;
+  }
+
+  .panel-constantes-pricing .modal-content {
+    box-sizing: border-box;
+    width: 100%;
+    max-height: calc(100dvh - 16px);
+    padding: 16px;
+  }
+}

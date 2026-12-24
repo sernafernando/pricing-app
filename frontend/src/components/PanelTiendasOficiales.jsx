@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Plus, Edit3, Check, X } from 'lucide-react';
 import api from '../services/api';
 import { useTiendasOficiales } from '../hooks/useTiendasOficiales';
+import PhoneTable from './kit/PhoneTable';
 import styles from './PanelTiendasOficiales.module.css';
 
 const EMPTY_FORM = { store_id: '', nombre: '', clave: '', orden: 0, activa: true };
@@ -164,7 +165,7 @@ export default function PanelTiendasOficiales() {
       ) : tiendas.length === 0 ? (
         <div className={styles.empty}>No hay tiendas configuradas</div>
       ) : (
-        <div className={styles.tableWrapper}>
+        <PhoneTable className={styles.tableWrapper} fixed={2}>
           <table className={styles.table}>
             <thead>
               <tr>
@@ -210,7 +211,7 @@ export default function PanelTiendasOficiales() {
               ))}
             </tbody>
           </table>
-        </div>
+        </PhoneTable>
       )}
     </div>
   );

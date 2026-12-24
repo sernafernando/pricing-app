@@ -86,10 +86,21 @@ function CeldaMes({ dia, eventos, fueraDeMes, esHoy, onAbrir, onNuevo, onIrADia 
 
 const ordenar = (a, b) => (a.todo_el_dia !== b.todo_el_dia ? (a.todo_el_dia ? -1 : 1) : Date.parse(a.inicio) - Date.parse(b.inicio));
 
+/** On a phone the frame slides sideways (its CSS): brings the asked day's column into sight. No-op when all fits. */
+function mostrarColumna(marco, indice, total) {
+  const libre = marco.scrollWidth - marco.clientWidth;
+  if (libre > 0) marco.scrollLeft = (libre * indice) / (total - 1);
+}
+
 /** Month: whole weeks, each day with its events (all-day first), a click on the day creates one there. */
-export function VistaMes({ dias, mes, hoy, eventos, onAbrir, onNuevo, onIrADia }) {
+export function VistaMes({ dias, fecha, mes, hoy, eventos, onAbrir, onNuevo, onIrADia }) {
+  const marco = useRef(null);
+  useEffect(() => {
+    mostrarColumna(marco.current, dias.indexOf(fecha) % 7, 7);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only on open: the page remounts it for each month
+  }, []);
   return (
-    <div className={styles.marco}>
+    <div className={`${styles.marco} ${styles.deslizaDias}`} ref={marco}>
       <div className={`${styles.cabeceraDias} ${styles.cabeceraMes}`}>
         {DIAS_CORTOS.map((d) => (
           <div key={d} className={styles.cabeceraDia}>
@@ -187,28 +198,34 @@ function ColumnaDia({ dia, eventos, onAbrir, onNuevo }) {
 }
 
 /** Week and day: the all-day row, then half-hour slots from 00:00 to 24:00, scrolled to 08:00 on open. */
-export function VistaTiempo({ dias, hoy, eventos, onAbrir, onNuevo }) {
+export function VistaTiempo({ dias, fecha, hoy, eventos, onAbrir, onNuevo }) {
+  const marco = useRef(null);
   const horas = useRef(null);
   useEffect(() => {
-    const el = horas.current;
-    if (el) el.scrollTop = (8 * 60 * el.scrollHeight) / (24 * 60);
+    // The hours scroll by themselves on a computer; on a phone the whole frame does, under its sticky day names.
+    const caja = horas.current.scrollHeight > horas.current.clientHeight ? horas.current : marco.current;
+    caja.scrollTop = (8 * 60 * horas.current.scrollHeight) / (24 * 60);
+    if (dias.length > 1) mostrarColumna(marco.current, dias.indexOf(fecha), dias.length);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only on open: the page remounts it for each period
   }, []);
   const columnas = `56px repeat(${dias.length}, minmax(0, 1fr))`;
   return (
-    <div className={`${styles.marco} ${styles.semana}`}>
-      <div className={styles.cabeceraDias} style={{ gridTemplateColumns: columnas }}>
-        <div />
-        {dias.map((dia) => (
-          <div key={dia} className={`${styles.cabeceraDia} ${dia === hoy ? styles.esHoy : ''}`}>
-            {nombreDia(dia).slice(0, 3)} {Number(dia.slice(8))}
-          </div>
-        ))}
-      </div>
-      <div className={styles.todoElDia} style={{ gridTemplateColumns: columnas }}>
-        <div className={styles.etiquetaTodoElDia}>Todo el día</div>
-        {dias.map((dia) => (
-          <CeldaTodoElDia key={dia} dia={dia} eventos={eventos.filter((ev) => ev.todo_el_dia && cubre(ev, dia))} onAbrir={onAbrir} />
-        ))}
+    <div className={`${styles.marco} ${styles.semana} ${dias.length > 1 ? styles.deslizaDias : ''}`} ref={marco}>
+      <div className={styles.encabezadoFijo}>
+        <div className={styles.cabeceraDias} style={{ gridTemplateColumns: columnas }}>
+          <div className={styles.esquina} />
+          {dias.map((dia) => (
+            <div key={dia} className={`${styles.cabeceraDia} ${dia === hoy ? styles.esHoy : ''}`}>
+              {nombreDia(dia).slice(0, 3)} {Number(dia.slice(8))}
+            </div>
+          ))}
+        </div>
+        <div className={styles.todoElDia} style={{ gridTemplateColumns: columnas }}>
+          <div className={styles.etiquetaTodoElDia}>Todo el día</div>
+          {dias.map((dia) => (
+            <CeldaTodoElDia key={dia} dia={dia} eventos={eventos.filter((ev) => ev.todo_el_dia && cubre(ev, dia))} onAbrir={onAbrir} />
+          ))}
+        </div>
       </div>
       <div className={styles.horas} style={{ gridTemplateColumns: columnas }} ref={horas}>
         <div className={styles.columnaHoras} aria-hidden="true">

@@ -18,6 +18,8 @@ Cada pestaña aparece solo si tenés su permiso. Quien tiene solo el permiso de 
 
 Un usuario con **Acceso solo TP-Link** ve solo la pestaña **Cupones**, con los cupones de su tienda: sin la agrupación por tienda, sin el nombre de la tienda y sin los aportes ni el neto de las campañas.
 
+En el **celular**, corré las tablas de costado: el nombre de la campaña, la marca o el cupón queda siempre a la vista. Tocá una fila para verla completa, con sus botones.
+
 ## Pestaña Aportes
 
 

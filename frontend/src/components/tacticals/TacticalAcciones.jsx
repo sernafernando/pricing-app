@@ -9,6 +9,8 @@ import styles from './TacticalAcciones.module.css';
  * scroll or resize closes it rather than leave it away from its row.
  */
 const ANCHO = 148;
+const MARCO = 10; // the menu's padding and border, outside its width
+const ALTO_ACCION = 40; // the tallest an item gets (a phone's)
 export default function TacticalAcciones({ nombre, acciones }) {
   const [abierto, setAbierto] = useState(null); // the menu's fixed position while open
   const boton = useRef(null);
@@ -37,7 +39,9 @@ export default function TacticalAcciones({ nombre, acciones }) {
       return;
     }
     const caja = boton.current.getBoundingClientRect();
-    setAbierto({ top: caja.bottom + 4, left: Math.max(4, caja.right - ANCHO) });
+    // Whole inside the window: a row at its edge must not leave the menu outside.
+    const alto = acciones.length * ALTO_ACCION + MARCO;
+    setAbierto({ top: Math.max(4, Math.min(caja.bottom + 4, window.innerHeight - alto - 4)), left: Math.max(4, Math.min(caja.right, window.innerWidth - MARCO - 4) - ANCHO) });
   };
   const cerrar = () => {
     setAbierto(null);

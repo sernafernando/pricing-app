@@ -3,6 +3,7 @@
    only, two tabs under the title, one filter card in bands per tab. */
 
 .container {
+  composes: screen from '../styles/phone.module.css';
   padding: var(--spacing-lg);
 }
 
@@ -60,6 +61,7 @@
 
 /* The page tabs: underlined active tab with its count (Stitch 01). */
 .tabs {
+  composes: slide from '../styles/phone.module.css';
   display: flex;
   gap: var(--spacing-lg);
   margin-bottom: var(--spacing-md);
@@ -129,4 +131,11 @@
   padding: var(--spacing-lg);
   text-align: center;
   color: var(--cf-text-tertiary);
+}
+
+/* The app already leaves a margin around the page: on a phone that room is for the data. */
+@media (max-width: 768px) {
+  .container {
+    padding: 0;
+  }
 }

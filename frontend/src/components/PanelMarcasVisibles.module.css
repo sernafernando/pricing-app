@@ -122,3 +122,10 @@
 .btnRemove {
   composes: btn-tesla outline-subtle-danger icon-only sm from '../styles/buttons-tesla.css';
 }
+
+/* Phone: the cells had no air between them once the table slides. */
+@media (max-width: 768px) {
+  .table :is(th, td) {
+    padding: 8px;
+  }
+}

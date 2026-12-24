@@ -308,3 +308,21 @@
   color: var(--cf-text-secondary);
   font-size: var(--font-xs);
 }
+
+/* On a phone an open row's lines and payment stay on screen, as wide as the box, while the table slides under them. */
+@media (max-width: 768px) {
+  .filaLineas > td {
+    padding: 0;
+  }
+
+  .filaLineas > td > * {
+    position: sticky;
+    left: 0;
+    box-sizing: border-box;
+    width: 100cqw;
+  }
+
+  .avance {
+    min-width: 110px;
+  }
+}

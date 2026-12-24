@@ -81,6 +81,9 @@ import { useVentasMLFilters } from '../hooks/useVentasMLFilters';
 import VariosVentaPctModal from '../components/VariosVentaPctModal';
 import ImpuestosVentaModal from '../components/ImpuestosVentaModal';
 import DateRangeFilter from '../components/DateRangeFilter';
+import PhoneFilters from '../components/kit/PhoneFilters';
+import PhoneTable from '../components/kit/PhoneTable';
+import useIsPhone from '../hooks/useIsPhone';
 import { buildVentasMLFilterParams } from '../utils/ventasMlParams';
 import { buildStoreChips } from '../constants/tiendasOficiales';
 import { useTiendasOficiales } from '../hooks/useTiendasOficiales';
@@ -126,6 +129,7 @@ export default function VentasML() {
   const puedeResincronizar = tienePermiso('ml_ops.resincronizar');
 
   const [sales, setSales] = useState([]);
+  const isPhone = useIsPhone();
   const [total, setTotal] = useState(0);
   const [offset, setOffset] = useState(0);
   const [pageSize, setPageSizeState] = useState(loadPageSize);
@@ -231,6 +235,8 @@ export default function VentasML() {
     onSizingChange: onColumnSizingChange,
   });
   const lastVisibleColumnId = visibleColumns[visibleColumns.length - 1]?.id;
+  // On a phone the product stays in view while the table slides (or the first column, if it is hidden).
+  const pinnedColumn = Math.max(1, visibleColumns.findIndex((col) => col.id === 'producto') + 1);
   const visibleColumnsTotalSize = visibleColumns.reduce((acc, col) => acc + col.getSize(), 0) || 1;
 
   // Panel selection lives in the `orden` URL param, consistent with this
@@ -637,6 +643,102 @@ export default function VentasML() {
       ? null
       : sales.flatMap((group) => group.orders || []).find((o) => sameId(o.order_id, selectedOrderId)) || null;
 
+  // On a phone these bands open in a sheet: on the page they left the first sale three screens below.
+  const filterBands = (
+    <>
+      {/* A `tplink.solo` user is pinned to the TP store group by the backend: no store to choose. */}
+      {!tpSolo && (
+        <div className={styles.filterBand}>
+          <div className={styles.filterGroup}>
+            <span className={styles.filterLabel} title="La tienda oficial de la publicación vendida">
+              Tienda:
+            </span>
+            <FacetChips
+              label="Filtrar por tienda oficial"
+              {...storeChips}
+              total={facets.stores_total}
+              onChange={handleStoreChange}
+            />
+          </div>
+        </div>
+      )}
+
+      <div className={styles.filterBand}>
+        <div className={styles.filterGroup}>
+          <span className={styles.filterLabel} title="El dinero">
+            Operación:
+          </span>
+          <FacetChips
+            label="Filtrar por estado de operación"
+            options={OPERATION_STATUS_OPTIONS}
+            labels={OPERATION_STATUS_LABELS}
+            counts={facets.operation_status}
+            total={facets.operation_status_total}
+            activeValue={operationStatusFilter}
+            onChange={handleOperationStatusChange}
+          />
+        </div>
+        <div className={styles.filterGroup}>
+          <span className={styles.filterLabel} title="El producto">
+            Mercadería:
+          </span>
+          <FacetChips
+            label="Filtrar por estado de la mercadería"
+            options={GOODS_STATUS_OPTIONS}
+            labels={GOODS_STATUS_LABELS}
+            counts={facets.goods_status}
+            total={facets.goods_status_total}
+            activeValue={goodsStatusFilter}
+            onChange={handleGoodsStatusChange}
+          />
+        </div>
+      </div>
+
+      <div className={styles.filterBand}>
+        <div className={styles.filterGroup}>
+          <span className={styles.filterLabel}>Producto:</span>
+          <ProductFiltersPanel
+            value={productFilters}
+            onChange={handleProductFiltersChange}
+            options={facets?.product}
+            hideMarca={tpSolo}
+          />
+        </div>
+        <div className={styles.filterGroup}>
+          <span className={styles.filterLabel}>Incluir:</span>
+          <IncludeToggles
+            values={{
+              includeUnknown,
+              includeInDispute,
+              includeMixed,
+              includeProvisional,
+              includeCancelled,
+            }}
+            excludedByToggle={kpi?.excluded_by_toggle}
+            onChange={handleToggleChange}
+          />
+        </div>
+        <div className={styles.spacer} />
+        {hasActiveFilters && (
+          <button type="button" className={styles.clearFilters} onClick={clearFilters}>
+            Limpiar filtros
+          </button>
+        )}
+      </div>
+    </>
+  );
+  const sheetFilterCount = [
+    storeFilter,
+    operationStatusFilter,
+    goodsStatusFilter,
+    ...Object.values(productFilters).map((values) => values.length > 0),
+    !includeUnknown,
+    !includeInDispute,
+    !includeMixed,
+    !includeProvisional,
+    !includeCancelled,
+  ].filter(Boolean).length;
+
   return (
     <div className={styles.container}>
       <div className={styles.header}>
@@ -752,87 +854,14 @@ export default function VentasML() {
               onChange={handleOnlyAlertsChange}
             />
           </div>
-        </div>
-
-        {/* A `tplink.solo` user is pinned to the TP store group by the backend: no store to choose. */}
-        {!tpSolo && (
-          <div className={styles.filterBand}>
-            <div className={styles.filterGroup}>
-              <span className={styles.filterLabel} title="La tienda oficial de la publicación vendida">
-                Tienda:
-              </span>
-              <FacetChips
-                label="Filtrar por tienda oficial"
-                {...storeChips}
-                total={facets.stores_total}
-                onChange={handleStoreChange}
-              />
-            </div>
-          </div>
-        )}
-
-        <div className={styles.filterBand}>
-          <div className={styles.filterGroup}>
-            <span className={styles.filterLabel} title="El dinero">
-              Operación:
-            </span>
-            <FacetChips
-              label="Filtrar por estado de operación"
-              options={OPERATION_STATUS_OPTIONS}
-              labels={OPERATION_STATUS_LABELS}
-              counts={facets.operation_status}
-              total={facets.operation_status_total}
-              activeValue={operationStatusFilter}
-              onChange={handleOperationStatusChange}
-            />
-          </div>
-          <div className={styles.filterGroup}>
-            <span className={styles.filterLabel} title="El producto">
-              Mercadería:
-            </span>
-            <FacetChips
-              label="Filtrar por estado de la mercadería"
-              options={GOODS_STATUS_OPTIONS}
-              labels={GOODS_STATUS_LABELS}
-              counts={facets.goods_status}
-              total={facets.goods_status_total}
-              activeValue={goodsStatusFilter}
-              onChange={handleGoodsStatusChange}
-            />
-          </div>
-        </div>
-
-        <div className={styles.filterBand}>
-          <div className={styles.filterGroup}>
-            <span className={styles.filterLabel}>Producto:</span>
-            <ProductFiltersPanel
-              value={productFilters}
-              onChange={handleProductFiltersChange}
-              options={facets?.product}
-              hideMarca={tpSolo}
-            />
-          </div>
-          <div className={styles.filterGroup}>
-            <span className={styles.filterLabel}>Incluir:</span>
-            <IncludeToggles
-              values={{
-                includeUnknown,
-                includeInDispute,
-                includeMixed,
-                includeProvisional,
-                includeCancelled,
-              }}
-              excludedByToggle={kpi?.excluded_by_toggle}
-              onChange={handleToggleChange}
-            />
-          </div>
-          <div className={styles.spacer} />
-          {hasActiveFilters && (
-            <button type="button" className={styles.clearFilters} onClick={clearFilters}>
-              Limpiar filtros
-            </button>
+          {isPhone && (
+            <PhoneFilters count={sheetFilterCount} done={loading ? 'Ver ventas' : `Ver ${total.toLocaleString('es-AR')} ${total === 1 ? 'venta' : 'ventas'}`}>
+              <div className={styles.sheetFilters}>{filterBands}</div>
+            </PhoneFilters>
           )}
         </div>
+
+        {!isPhone && filterBands}
       </section>
 
       {tpSolo ? (
@@ -864,7 +893,7 @@ export default function VentasML() {
           )
         }
       >
-      <div className={styles.tableCard}>
+      <PhoneTable className={styles.tableCard} fixed={pinnedColumn} rowSheet={false}>
         {/* NO inline `width: table.getTotalSize()`. The `size` values add
             up to ~1320px, and `.tableCard` deliberately has no
             `overflow-x` above 1280px (it would become a scroll container on
@@ -874,7 +903,7 @@ export default function VentasML() {
             Gauss included, with no way to reach them. Worse than the
             squeeze it replaced.
 
-            So the table stays `width: 100%` and each `size` is used as a
+            So on a computer the table stays `width: 100%` and each `size` is used as a
             RATIO of the visible total below: one source of truth for the
             proportions, compression instead of clipping, and hiding a
             column still hands its share to the rest. */}
@@ -883,7 +912,7 @@ export default function VentasML() {
             {visibleColumns.map((col) => (
               <col
                 key={col.id}
-                style={{ width: `${((col.getSize() / visibleColumnsTotalSize) * 100).toFixed(4)}%` }}
+                style={{ width: isPhone ? `${col.id === 'producto' ? 160 : col.getSize()}px` : `${((col.getSize() / visibleColumnsTotalSize) * 100).toFixed(4)}%` }}
               />
             ))}
           </colgroup>
@@ -1065,7 +1094,7 @@ export default function VentasML() {
             )}
           </tbody>
         </table>
-      </div>
+      </PhoneTable>
 
       <Pagination
         total={total}

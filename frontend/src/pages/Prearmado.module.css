@@ -811,3 +811,41 @@
 .cargaSecuencialToggle input[type='checkbox'] {
   cursor: pointer;
 }
+
+@media (max-width: 768px) {
+  /* The combos in progress: one line that slides, so the list is not screens below them. */
+  .statsResumenGrid {
+    grid-template-columns: none;
+    grid-auto-flow: column;
+    grid-auto-columns: 240px;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    padding-block: 2px;
+  }
+
+  .modalBody {
+    padding: 16px;
+  }
+
+  /* The serial goes under its component, as wide as the window. */
+  .componenteRow {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .componenteDesc {
+    white-space: normal;
+  }
+
+  .componenteSerialInput {
+    flex: 1;
+    width: auto;
+  }
+
+  .comboMeta {
+    flex-wrap: wrap;
+  }
+
+  .comboMetaInfo {
+    flex-basis: 100%;
+  }
+}

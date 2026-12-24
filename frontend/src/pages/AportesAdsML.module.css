@@ -471,3 +471,55 @@
   justify-content: flex-end;
   gap: var(--spacing-sm);
 }
+
+@media (max-width: 768px) {
+  .container {
+    padding: var(--spacing-md) 0 0;
+  }
+
+  .headerActions,
+  .range {
+    flex-wrap: wrap;
+  }
+
+  /* A figure in the millions is wider than half a screen. */
+  .kpis {
+    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  }
+
+  .kpiValue {
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
+
+  .search {
+    flex-basis: 100%;
+    max-width: none;
+  }
+
+  .advertiser {
+    margin-left: 0;
+    max-width: 100%;
+  }
+
+  /* As wide as its longest name on a computer; here it is cut to the room there is. */
+  .advertiserSelect {
+    min-width: 0;
+  }
+
+  .campaign {
+    min-width: 0;
+  }
+
+  /* An aporte on two lines, amount and settlement over dates and actions: in one it ran under "+ Aporte". */
+  .chip {
+    grid-template-columns: max-content auto;
+    height: auto;
+    row-gap: 2px;
+  }
+
+  .chip .chipValue {
+    min-width: 0;
+    text-align: left;
+  }
+}

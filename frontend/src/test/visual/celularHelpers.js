@@ -2,12 +2,20 @@
 import { expect } from 'vitest';
 
 export const quieto = () => Promise.all(document.getAnimations().filter((a) => a.effect.getComputedTiming().endTime !== Infinity).map((a) => a.finished.catch(() => {})));
-export const sinAnchoDeMas = () => expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(window.innerWidth);
+export const sinAnchoDeMas = () => {
+  const ancho = window.innerWidth;
+  if (document.documentElement.scrollWidth <= ancho) return;
+  // The culprits by name, so a failure says what to fix.
+  const fuera = [...document.body.querySelectorAll('*')].filter((e) => e.getBoundingClientRect().right > ancho + 1).slice(0, 12);
+  expect(fuera.map((e) => `${e.tagName}.${e.className} ${Math.round(e.getBoundingClientRect().right)}`), `the page is ${document.documentElement.scrollWidth} px wide`).toEqual([]);
+  expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(ancho);
+};
 /** On screen, whole, and with nothing over it. */
 export const seToca = (el) => {
   const r = el.getBoundingClientRect();
   expect(r.left).toBeGreaterThanOrEqual(0);
-  expect(r.right).toBeLessThanOrEqual(window.innerWidth);
+  // Half a pixel: a scroll box's last item ends on a fraction.
+  expect(r.right).toBeLessThanOrEqual(window.innerWidth + 0.5);
   expect(r.top).toBeGreaterThanOrEqual(0);
   expect(r.bottom).toBeLessThanOrEqual(window.innerHeight);
   expect(el.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2))).toBe(true);

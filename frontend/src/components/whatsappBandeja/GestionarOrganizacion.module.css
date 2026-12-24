@@ -1,6 +1,7 @@
 /* WhatsApp folders and flags manager (owner L7-L8). Tokens only; controls compose the shared primitives. */
 
 .cuerpo {
+  composes: screen from '../../styles/phone.module.css';
   display: flex;
   flex-direction: column;
   gap: var(--spacing-lg, 20px);
@@ -124,4 +125,17 @@
   margin: 0;
   font-size: var(--font-sm, 13px);
   color: var(--tone-danger-fg);
+}
+
+/* Four buttons leave little room: the name takes the lines it needs instead of being cut. */
+@media (max-width: 768px) {
+  .nombre {
+    flex-wrap: wrap;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .acciones {
+    gap: 0;
+  }
 }

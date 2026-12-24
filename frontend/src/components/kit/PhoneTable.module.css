@@ -8,6 +8,8 @@
 
 @media (max-width: 768px) {
   .box.box {
+    /* A header hidden for the eye (`position: absolute`) stays inside the box instead of widening the page. */
+    position: relative;
     overflow-x: auto;
     overscroll-behavior-x: contain;
   }
@@ -24,7 +26,8 @@
 
   .box.box[data-fixed='1'] > table > :is(thead, tbody, tfoot) > tr > :nth-child(1):not([colspan]),
   .box.box[data-fixed='2'] > table > :is(thead, tbody, tfoot) > tr > :nth-child(2):not([colspan]),
-  .box.box[data-fixed='3'] > table > :is(thead, tbody, tfoot) > tr > :nth-child(3):not([colspan]) {
+  .box.box[data-fixed='3'] > table > :is(thead, tbody, tfoot) > tr > :nth-child(3):not([colspan]),
+  .box.box[data-fixed='4'] > table > :is(thead, tbody, tfoot) > tr > :nth-child(4):not([colspan]) {
     position: sticky;
     left: 0;
     z-index: 1;
@@ -43,7 +46,8 @@
 
   .box.box[data-fixed='1'] > table > thead > tr > :nth-child(1):not([colspan]),
   .box.box[data-fixed='2'] > table > thead > tr > :nth-child(2):not([colspan]),
-  .box.box[data-fixed='3'] > table > thead > tr > :nth-child(3):not([colspan]) {
+  .box.box[data-fixed='3'] > table > thead > tr > :nth-child(3):not([colspan]),
+  .box.box[data-fixed='4'] > table > thead > tr > :nth-child(4):not([colspan]) {
     z-index: 3;
     background: var(--cf-bg-hover);
   }
@@ -88,8 +92,13 @@
   gap: var(--spacing-sm);
 }
 
+/* Two classes: the Tesla button keeps its text on one line, and an action's name can be long. */
+.actions .action {
+  height: auto;
+  white-space: normal;
+}
+
 .action {
   composes: btn-tesla outline from '../../styles/buttons-tesla.css';
   min-height: 44px;
-  white-space: normal;
 }

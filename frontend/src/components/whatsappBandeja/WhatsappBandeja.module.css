@@ -65,6 +65,7 @@
 }
 
 .lineas {
+  composes: slide from '../../styles/phone.module.css';
   display: flex;
   gap: 4px;
   padding: 4px;
@@ -2263,4 +2264,11 @@ button.etiquetaOn:hover {
   align-items: center;
   gap: 4px;
   color: var(--cf-accent-green, var(--cf-text-secondary));
+}
+
+/* An iPhone zooms the page into any field under 16px. */
+@media (max-width: 768px) {
+  .bandeja :is(input:not([type='checkbox'], [type='radio']), select, textarea) {
+    font-size: 16px;
+  }
 }

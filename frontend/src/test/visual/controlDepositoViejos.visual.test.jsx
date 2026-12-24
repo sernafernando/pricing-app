@@ -64,7 +64,7 @@ describe('Control Depósito, old backlog (visual)', () => {
       await expect.element(screen.getByRole('button', { name: 'Sacar de viejos (2)' })).toBeVisible();
 
       const etiqueta = screen.getByText('Viejo', { exact: true }).first().element();
-      const estado = etiqueta.previousElementSibling.getBoundingClientRect();
+      const estado = etiqueta.parentElement.firstElementChild.getBoundingClientRect();
       expect(Math.abs(etiqueta.getBoundingClientRect().top - estado.top)).toBeLessThan(6);
       expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(window.innerWidth);
       if (SHOTS_DIR) await page.screenshot({ path: `${SHOTS_DIR}/deposito-${name}-viejos.png` });

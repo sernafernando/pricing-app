@@ -1,4 +1,5 @@
 import { resumenFiltro } from './grupoFormat';
+import PhoneTable from '../kit/PhoneTable';
 import styles from '../sellIn/SellInTable.module.css';
 import own from './Grupos.module.css';
 
@@ -16,7 +17,7 @@ export default function GruposTable({ grupos, subcategorias, selectedId, onSelec
   const todos = grupos.length > 0 && grupos.every((g) => marcados?.has(g.id));
   const columnas = editable ? 6 : 4;
   return (
-    <div className={styles.scroller}>
+    <PhoneTable className={styles.scroller} fixed={editable ? 2 : 1} hint>
       <table className={styles.table}>
         <thead>
           <tr>
@@ -94,6 +95,6 @@ export default function GruposTable({ grupos, subcategorias, selectedId, onSelec
           })}
         </tbody>
       </table>
-    </div>
+    </PhoneTable>
   );
 }

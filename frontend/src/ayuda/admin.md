@@ -120,6 +120,11 @@ GBP le pone a cada cliente nuevo el vendedor del usuario de GBP que lo crea. Por
 
 Se necesita el permiso **Usuarios de GBP por vendedor** (gbp.ws_vendedores), que solo tienen los administradores.
 
+## En el celular
+
+- Las pestañas y las tablas se deslizan de costado; el nombre de cada fila queda fijo. Tocá una fila para verla completa, con sus botones.
+- En **Comisiones**, **Nueva Versión** entra entera en la pantalla: **Cancelar**, **Guardar** y la X quedan siempre a la vista.
+
 ## Filtros y columnas
 
 Varían por pestaña.

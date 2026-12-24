@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import { empresasAPI } from '../services/api';
 import { Plus, Edit3, Check, X } from 'lucide-react';
+import PhoneTable from './kit/PhoneTable';
 import styles from './PanelEmpresas.module.css';
 
 const EMPTY_FORM = {
@@ -177,7 +178,7 @@ export default function PanelEmpresas() {
       ) : empresas.length === 0 ? (
         <div className={styles.empty}>No hay empresas configuradas</div>
       ) : (
-        <div className={styles.tableWrapper}>
+        <PhoneTable className={styles.tableWrapper}>
           <table className={styles.table}>
             <thead>
               <tr>
@@ -218,7 +219,7 @@ export default function PanelEmpresas() {
               ))}
             </tbody>
           </table>
-        </div>
+        </PhoneTable>
       )}
     </div>
   );

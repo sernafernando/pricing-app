@@ -16,6 +16,12 @@ En **Depósito**, por defecto ves **Pendientes**: productos sin U/caja que ya es
 
 Por defecto: **En Full** y **sin** filas con Stock ERP en 0. La tabla ordena por EAN y, si un mismo EAN tiene varios MLAU, esas filas van juntas con el mismo tinte. Al scrollear, la fila de cabeceras se queda fija (Planificación, Depósito, Envío y Consulta envíos).
 
+## En el celular
+
+- Las pestañas y las tablas se deslizan de costado; la descripción queda fija. En **Consulta envíos** quedan fijos el Human id y, en el detalle, el Código ML. Tocá una fila para verla completa, con sus botones.
+- En **Planificación**, la búsqueda queda a la vista y los demás filtros están en el botón **Filtros**, que dice cuántos hay puestos.
+- El **Override** se escribe en la tabla, igual que en la computadora: deslizar o tocar la fila no lo cambia.
+
 ## Filtros y columnas
 
 Una marca sin ningún producto en stock no aparece en el filtro de marca, salvo que esté en **Admin → Marcas sin stock**. Si ya la tenías elegida, el filtro sigue funcionando y la marca se ve tildada.

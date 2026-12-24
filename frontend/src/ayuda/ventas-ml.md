@@ -35,6 +35,8 @@ Las ventas costeadas a **costo SI** se ven completas para todos. Las que tienen 
 
 ## Filtros y columnas
 
+En el **celular**, el período, la búsqueda y **Solo con alertas** quedan a la vista, y los demás filtros se abren con **Filtros**, que muestra cuántos hay puestos. La tabla se corre de costado con el producto siempre a la vista; tocá una venta para abrir su detalle.
+
 Filtros: período, tienda, operación, mercadería, producto (marca/categoría/subcategoría/PM), solo con alertas, incluir (A revisar/En disputa/Mixta/Provisorio/Canceladas), búsqueda por texto.
 
 El filtro de **Marca** ofrece las marcas que vendieron en el período y con los filtros que estás viendo, aunque hoy no tengan stock (como en Métricas ML).

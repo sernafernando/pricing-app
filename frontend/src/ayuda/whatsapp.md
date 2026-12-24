@@ -186,6 +186,7 @@ En pantallas anchas, cada usuario acomoda la bandeja a su gusto y la encuentra i
   - **Contacto**: teléfonos, emails y vendedor;
   - **Chats**: otros chats del mismo cliente.
 - Si el chat no está vinculado, la hoja muestra el buscador de clientes y las acciones Crear cliente, Prospecto, Descartar y Marcar como interno.
+- Si hay varias líneas, deslizá la barra de arriba para verlas todas.
 
 ## Cerrar un chat sin responder
 

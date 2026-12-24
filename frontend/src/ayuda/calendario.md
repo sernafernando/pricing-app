@@ -17,6 +17,12 @@ Muestra tu calendario de Odoo dentro de Pricing: reuniones, visitas y llamadas. 
 5. Para moverlo, arrastralo a otro día o a otro horario. La duración no cambia. En el **celular** o en una **tablet**, **mantené apretado el evento** un instante y después arrastralo; si deslizás el dedo sin esperar, solo se corre la pantalla y no se mueve nada.
 6. Para borrarlo, abrilo, tocá **Eliminar** y confirmá con **Sí, eliminar**. Se borra para todos los invitados. Solo quien lo organiza puede borrarlo.
 
+## En el celular
+
+- El calendario abre en **Día**, con cada evento a lo ancho de la pantalla. Un enlace que ya dice la vista la respeta, y girar el teléfono no la cambia.
+- En **Semana** y **Mes** deslizá el dedo de costado para ver los otros días. Abre con el día elegido a la vista, y los nombres de los días quedan fijos arriba (en **Semana**, también las horas a la izquierda). **Hoy** vuelve al día de hoy.
+- Tocá un evento para verlo completo, o el número de un día en **Mes** para ir a ese día.
+
 ## Pegar o arrastrar una invitación
 
 Si te llega una invitación de Google Calendar o de Meet, no hace falta copiarla a mano:

@@ -3,6 +3,7 @@ import { Pencil, Plus, Save, Trash2, X } from 'lucide-react';
 import api from '../services/api';
 import { errorApi } from './mail/errorApi';
 import { puertoConSeguridad } from './mail/dominios';
+import PhoneTable from './kit/PhoneTable';
 import styles from './PanelMailBuzones.module.css';
 import propios from './PanelMailDominios.module.css';
 
@@ -106,58 +107,60 @@ export default function PanelMailDominios() {
         </div>
       )}
 
-      <table className={styles.tabla} aria-label="Dominios de mail">
-        <thead>
-          <tr>
-            <th>Dominio</th>
-            <th>IMAP</th>
-            <th>SMTP</th>
-            <th>Usuario</th>
-            <th aria-label="Acciones" />
-          </tr>
-        </thead>
-        <tbody>
-          {dominios.map((d) => (
-            <tr key={d.id} className={editando?.id === d.id ? styles.filaActiva : undefined}>
-              <td>
-                <div className={styles.direccion}>{d.dominio}</div>
-                <div className={styles.secundario}>{plural(d.buzones, 'buzón', 'buzones')}</div>
-              </td>
-              <td>
-                <div>{d.imap_host}</div>
-                <div className={styles.secundario}>{puertoConSeguridad(d.imap_puerto)}</div>
-              </td>
-              <td>
-                <div>{d.smtp_host}</div>
-                <div className={styles.secundario}>{puertoConSeguridad(d.smtp_puerto)}</div>
-              </td>
-              <td className={styles.personas}>
-                {d.usuario_es_direccion ? 'Igual a la dirección' : 'Se escribe aparte'}
-              </td>
-              <td className={styles.acciones}>
-                <div className={styles.botones}>
-                  <button
-                    type="button"
-                    className={styles.botonIcono}
-                    aria-label={`Editar ${d.dominio}`}
-                    title="Editar"
-                    onClick={() => setEditando({ id: d.id, original: d, valores: { ...VACIO, ...d } })}
-                  >
-                    <Pencil size={14} />
-                  </button>
-                </div>
-              </td>
-            </tr>
-          ))}
-          {dominios.length === 0 && (
+      <PhoneTable>
+        <table className={styles.tabla} aria-label="Dominios de mail">
+          <thead>
             <tr>
-              <td colSpan={5} className={styles.secundario}>
-                Todavía no hay dominios: cargá uno y los buzones nuevos de ese dominio se completan solos
-              </td>
+              <th>Dominio</th>
+              <th>IMAP</th>
+              <th>SMTP</th>
+              <th>Usuario</th>
+              <th aria-label="Acciones" />
             </tr>
-          )}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {dominios.map((d) => (
+              <tr key={d.id} className={editando?.id === d.id ? styles.filaActiva : undefined}>
+                <td>
+                  <div className={styles.direccion}>{d.dominio}</div>
+                  <div className={styles.secundario}>{plural(d.buzones, 'buzón', 'buzones')}</div>
+                </td>
+                <td>
+                  <div>{d.imap_host}</div>
+                  <div className={styles.secundario}>{puertoConSeguridad(d.imap_puerto)}</div>
+                </td>
+                <td>
+                  <div>{d.smtp_host}</div>
+                  <div className={styles.secundario}>{puertoConSeguridad(d.smtp_puerto)}</div>
+                </td>
+                <td className={styles.personas}>
+                  {d.usuario_es_direccion ? 'Igual a la dirección' : 'Se escribe aparte'}
+                </td>
+                <td className={styles.acciones}>
+                  <div className={styles.botones}>
+                    <button
+                      type="button"
+                      className={styles.botonIcono}
+                      aria-label={`Editar ${d.dominio}`}
+                      title="Editar"
+                      onClick={() => setEditando({ id: d.id, original: d, valores: { ...VACIO, ...d } })}
+                    >
+                      <Pencil size={14} />
+                    </button>
+                  </div>
+                </td>
+              </tr>
+            ))}
+            {dominios.length === 0 && (
+              <tr>
+                <td colSpan={5} className={styles.secundario}>
+                  Todavía no hay dominios: cargá uno y los buzones nuevos de ese dominio se completan solos
+                </td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </PhoneTable>
 
       {editando && (
         <aside className={styles.panel} aria-label={titulo}>

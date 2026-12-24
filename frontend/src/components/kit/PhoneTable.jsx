@@ -20,13 +20,20 @@ function fieldValue(field) {
   return field.tagName === 'SELECT' ? clean(field.selectedOptions[0]?.textContent) : field.value;
 }
 
-/** The cell as text: the values of its fields and then its other text. Its actions are listed apart. */
+/** A checkbox with its name beside it ("Verificado"): the name, or nothing for any other field. */
+const checkName = (field) => (/checkbox|radio/.test(field.type) ? clean(field.closest('label')?.textContent) : '');
+
+/** The cell as text: the values of its fields and then its other text. Its actions are listed apart. A named checkbox
+ * reads by its name, last: "Cobrado" and "Verificado: No", never "No Cobrado". */
 function cellText(cell) {
   const fields = [...cell.querySelectorAll(FIELDS)];
   if (fields.length > 0) {
     const rest = cell.cloneNode(true);
-    rest.querySelectorAll(`${FIELDS}, ${ACTIONS}`).forEach((element) => element.remove());
-    return `${fields.map(fieldValue).join(' / ')} ${rest.textContent.replace(/\s+/g, ' ')}`.trim();
+    rest.querySelectorAll(FIELDS).forEach((element, i) => (checkName(fields[i]) ? element.closest('label') : element).remove());
+    rest.querySelectorAll(ACTIONS).forEach((element) => element.remove());
+    const values = fields.filter((field) => !checkName(field)).map(fieldValue);
+    const checks = fields.filter(checkName).map((field) => `${checkName(field)}: ${fieldValue(field)}`);
+    return [`${values.join(' / ')} ${rest.textContent.replace(/\s+/g, ' ')}`.trim(), ...checks].filter(Boolean).join('\n');
   }
   const buttons = [...cell.querySelectorAll(ACTIONS)].map(textOf).filter(Boolean);
   const text = textOf(cell);
@@ -34,7 +41,9 @@ function cellText(cell) {
   return buttons.length > 0 && buttons.join('').replace(/\s/g, '') === text.replace(/\s/g, '') ? '' : text;
 }
 
-const isSame = (action) => action.element.isConnected && (action.element.disabled === true) === action.disabled;
+/** `aria-disabled` too: a button that keeps its tooltip but does nothing. */
+const isOff = (element) => element.disabled === true || element.getAttribute('aria-disabled') === 'true';
+const isSame = (action) => action.element.isConnected && isOff(action.element) === action.disabled;
 
 /** What the sheet shows of a row, read from the table itself: one source for the computer and the phone. */
 function readRow(row, fixed) {
@@ -55,7 +64,7 @@ function readRow(row, fixed) {
     actions: [...row.querySelectorAll(ACTIONS)].map((element) => ({
       element,
       label: actionLabel(element),
-      disabled: element.disabled === true,
+      disabled: isOff(element),
     })),
   };
 }
@@ -66,11 +75,12 @@ function readRow(row, fixed) {
  * On a phone (tablas-celular): the table scrolls sideways inside its box with one column pinned, and a tap on a row
  * opens it whole in a bottom sheet, with all its columns and actions. A tap on a control of the row runs that control.
  *
- * The `<table>` must be a direct child: that is how the pinned column is found.
+ * The `<table>` must be a direct child: that is how the pinned column is found. A row that opens something of its own
+ * on a tap says so with `data-opens`, and gets no sheet; a PhoneTable inside another one opens its own rows.
  *
  * @param {object} props
  * @param {string} [props.className] The page's own wrapper class.
- * @param {1 | 2 | 3} [props.fixed] The column that names the row, which stays pinned.
+ * @param {1 | 2 | 3 | 4} [props.fixed] The column that names the row, which stays pinned.
  *   A page whose box is narrow sets its width with `--phone-table-fixed` (42vw by default).
  * @param {boolean} [props.rowSheet] false when the row already does something on a tap.
  * @param {boolean} [props.hint] Say above the table that a row opens. Off by default: one hint per screen is enough.
@@ -91,13 +101,14 @@ export default function PhoneTable({ className = '', fixed = 1, rowSheet = true,
     const observer = new MutationObserver(() => {
       if (!same()) setRow(null);
     });
-    observer.observe(boxRef.current, { childList: true, subtree: true, characterData: true, attributeFilter: ['disabled'] });
+    observer.observe(boxRef.current, { childList: true, subtree: true, characterData: true, attributeFilter: ['disabled', 'aria-disabled'] });
     return () => observer.disconnect();
   }, [row, boxRef]);
 
   const handleTap = (event) => {
     const tapped = event.target.closest('tbody > tr');
-    if (!tapped || event.target.closest(CONTROLS) || !boxRef.current.contains(tapped)) return;
+    if (!tapped || event.target.closest(CONTROLS) || tapped.closest('[data-fixed]') !== boxRef.current) return;
+    if (tapped.dataset.opens !== undefined) return;
     const data = readRow(tapped, fixed);
     if (data) setRow(data);
   };

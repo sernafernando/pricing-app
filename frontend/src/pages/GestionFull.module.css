@@ -331,3 +331,44 @@
 .sortTh:hover {
   color: var(--cf-text-primary);
 }
+
+.detailTitle {
+  /* Its rule is the phone's, below. */
+}
+
+@media (max-width: 768px) {
+  /* The page scrolls whole; each table keeps its own box, so its header stays in sight. */
+  .page {
+    height: auto;
+    overflow: visible;
+    padding: var(--spacing-sm);
+  }
+
+  .search {
+    width: 100%;
+  }
+
+  .search .input {
+    flex: 1;
+  }
+
+  .tableWrap {
+    flex: none;
+    max-height: 75dvh;
+  }
+
+  .table,
+  .tableEnvio {
+    min-width: 0;
+  }
+
+  .detailTitle {
+    position: sticky;
+    left: 0;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--spacing-xs);
+    padding: var(--spacing-sm);
+  }
+}

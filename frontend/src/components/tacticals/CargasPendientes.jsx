@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Pagination, StatusPill } from '../kit';
+import PhoneTable from '../kit/PhoneTable';
 import { tacticalsAPI } from '../../services/tacticalsAPI';
 import { formatDateOnly } from '../../utils/dateUtils';
 import { vigenciaDe } from './tacticalsFormat';
@@ -83,7 +84,7 @@ export default function CargasPendientes({ tipo = 'todos', version = 0, puedeApr
       </h2>
       <p className={styles.sueltasNota}>Bonos, compras, campañas y offsets cargados fuera de un tactical. No aplican hasta que los aprueben.</p>
       <div className={styles.lista}>
-        <div className={styles.scroller}>
+        <PhoneTable className={styles.scroller}>
           <table className={tablaStyles.tabla}>
             <thead>
               <tr>
@@ -133,7 +134,7 @@ export default function CargasPendientes({ tipo = 'todos', version = 0, puedeApr
               })}
             </tbody>
           </table>
-        </div>
+        </PhoneTable>
         {actual.total > PAGE_SIZE && (
           <Pagination
             total={actual.total}

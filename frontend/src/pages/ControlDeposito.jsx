@@ -8,6 +8,8 @@ import {
 } from 'lucide-react';
 import api from '../services/api';
 import SearchInput from '../components/SearchInput';
+import PhoneTable from '../components/kit/PhoneTable';
+import phone from '../styles/phone.module.css';
 import styles from './ControlDeposito.module.css';
 
 const ESTADO_CONFIG = {
@@ -504,7 +506,7 @@ function ControlDepositoInner() {
   // ── Render ──────────────────────────────────────────────────
 
   return (
-    <div className={styles.container}>
+    <div className={`${styles.container} ${phone.screen}`}>
       {/* ── Scanner Section ──────────────────────────────────── */}
       <div className={styles.scannerSection}>
         <div className={styles.scannerRow}>
@@ -623,7 +625,7 @@ function ControlDepositoInner() {
       </div>
 
       {/* ── Status Tabs ──────────────────────────────────────── */}
-      <div className={styles.statusTabs}>
+      <div className={`${styles.statusTabs} ${phone.slide}`}>
         <button
           type="button"
           className={`${styles.statusTab} ${filtroEstado === 'all' ? styles.statusTabActive : ''}`}
@@ -684,7 +686,7 @@ function ControlDepositoInner() {
               )}
             </div>
           )}
-          <div className={styles.tableContainer}>
+          <PhoneTable className={styles.tableContainer} fixed={2} hint>
             <table className="table-tesla striped">
               <thead>
                 <tr className="table-tesla-head">
@@ -736,7 +738,12 @@ function ControlDepositoInner() {
                       >
                         {ESTADO_CONFIG[item.estado]?.label || item.estado}
                       </span>
-                      {item.viejo && <span className={styles.tagViejo}>Viejo</span>}
+                      {item.viejo && (
+                        <>
+                          <span className={styles.readSpace}> </span>
+                          <span className={styles.tagViejo}>Viejo</span>
+                        </>
+                      )}
                     </td>
                     <td className={styles.cellDate}>
                       {item.pistoleado_rma_fecha ? (
@@ -775,7 +782,7 @@ function ControlDepositoInner() {
                 ))}
               </tbody>
             </table>
-          </div>
+          </PhoneTable>
 
           {/* ── Pagination ───────────────────────────────────── */}
           <div className={styles.pagination}>
@@ -806,8 +813,8 @@ function ControlDepositoInner() {
 
       {/* ── PIN Modal ────────────────────────────────────────── */}
       {showPinModal && (
-        <div className={styles.sheetOverlay}>
-          <div className={styles.pinModal}>
+        <div className={`${styles.sheetOverlay} ${phone.overlay}`}>
+          <div className={`${styles.pinModal} ${phone.modal}`}>
             <div className={styles.modalHeader}>
               <h3>
                 <Lock size={18} />
@@ -823,7 +830,7 @@ function ControlDepositoInner() {
               </button>
             </div>
 
-            <div className={styles.modalBody}>
+            <div className={`${styles.modalBody} ${phone.modalBody}`}>
               <p className={styles.pinInstructions}>
                 Ingresá tu PIN de 4 digitos para continuar.
               </p>
@@ -878,9 +885,9 @@ function ControlDepositoInner() {
 
       {/* ── Choose among the items of an EAN ─────────────────── */}
       {paraElegir && (
-        <div className={styles.sheetOverlay}>
+        <div className={`${styles.sheetOverlay} ${phone.overlay}`}>
           <div
-            className={styles.elegirModal}
+            className={`${styles.elegirModal} ${phone.modal}`}
             role="dialog"
             aria-modal="true"
             aria-labelledby="elegir-titulo"
@@ -891,7 +898,7 @@ function ControlDepositoInner() {
             <div className={styles.modalHeader}>
               <h3 id="elegir-titulo">¿Cuál es?</h3>
             </div>
-            <div className={styles.modalBody}>
+            <div className={`${styles.modalBody} ${phone.modalBody}`}>
               <p className={styles.pinInstructions}>
                 Hay {paraElegir.items.length} items con el EAN {paraElegir.codigo}. Elegí el que tenés en la mano.
               </p>
@@ -926,8 +933,8 @@ function ControlDepositoInner() {
 
       {/* ── No Baja Challenge Modal ──────────────────────────── */}
       {showNoBajaModal && noBajaItem && (
-        <div className={styles.sheetOverlay}>
-          <div className={styles.challengeModal}>
+        <div className={`${styles.sheetOverlay} ${phone.overlay}`}>
+          <div className={`${styles.challengeModal} ${phone.modal}`}>
             <div className={styles.modalHeader}>
               <h3>
                 <Ban size={18} />
@@ -943,7 +950,7 @@ function ControlDepositoInner() {
               </button>
             </div>
 
-            <div className={styles.modalBody}>
+            <div className={`${styles.modalBody} ${phone.modalBody}`}>
               <div className={styles.challengeItemInfo}>
                 <p><strong>Serie:</strong> {noBajaItem.serial_number || '—'}</p>
                 <p><strong>Producto:</strong> {noBajaItem.producto_desc || '—'}</p>

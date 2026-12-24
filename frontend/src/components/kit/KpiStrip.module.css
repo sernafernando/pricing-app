@@ -142,3 +142,16 @@
   border: 1px solid var(--tone-warning-border);
   border-radius: var(--radius-md);
 }
+
+/* Two cards per line on a phone: the whole figure shows, on a second line if it must, never cut with "…". */
+@media (max-width: 767px) {
+  .card {
+    padding: var(--space-3) 10px;
+  }
+
+  .value {
+    font-size: clamp(14px, 4vw, 16px);
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}

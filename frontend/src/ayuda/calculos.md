@@ -14,6 +14,11 @@ Arriba dice **Cálculos**. Al cargar se muestran los cálculos guardados. Podés
 
 También hay botones **📥 Exportar Excel** y **🗑 Eliminar** (con opciones: seleccionados, con cantidad, todos).
 
+## En el celular
+
+- Deslizá la tabla de costado para ver las demás columnas: la descripción queda fija. Tocá una fila para ver el cálculo completo, con sus botones.
+- **Editar** abre una ventana con todos los campos y las cuotas. Nada cambia hasta que tocás **Guardar**; con **Cancelar** o la X queda como estaba.
+
 ## Filtros y columnas
 
 Sin filtros. Cada cálculo muestra descripción, EAN, cantidad, costo, moneda, IVA, comisión ML, costo de envío, precio final, tipo de cambio y cuotas.

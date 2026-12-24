@@ -1,4 +1,5 @@
 import { Loader2 } from 'lucide-react';
+import PhoneTable from '../kit/PhoneTable';
 import styles from '../../pages/TiendaNubeReconcile.module.css';
 
 // BANLIST sub-tab: bulk-unban bar + the banned-EAN table. Extracted verbatim
@@ -26,55 +27,57 @@ export default function BanlistTable({
           Cargando banlist...
         </div>
       ) : (
-        <table className="table-tesla striped">
-          <thead className="table-tesla-head">
-            <tr>
-              <th></th>
-              <th>EAN</th>
-              <th>Motivo</th>
-              <th>Usuario</th>
-              <th>Fecha</th>
-              <th>Acciones</th>
-            </tr>
-          </thead>
-          <tbody className="table-tesla-body">
-            {baneados.length === 0 ? (
+        <PhoneTable fixed={2} hint>
+          <table className="table-tesla striped">
+            <thead className="table-tesla-head">
               <tr>
-                <td colSpan={6} className="no-data">
-                  No hay EANs en la banlist
-                </td>
+                <th></th>
+                <th>EAN</th>
+                <th>Motivo</th>
+                <th>Usuario</th>
+                <th>Fecha</th>
+                <th>Acciones</th>
               </tr>
-            ) : (
-              baneados.map((entry) => (
-                <tr key={entry.id}>
-                  <td>
-                    <input
-                      type="checkbox"
-                      checked={baneadosSeleccionados.has(entry.id)}
-                      onChange={() => toggleSeleccionBaneado(entry.id)}
-                      aria-label={`Seleccionar ${entry.ean}`}
-                    />
-                  </td>
-                  <td className={styles.banlistEan}>{entry.ean}</td>
-                  <td>
-                    {entry.motivo || <span className={styles.noLink}>—</span>}
-                  </td>
-                  <td>{entry.usuario_nombre}</td>
-                  <td>{new Date(entry.fecha_creacion).toLocaleDateString()}</td>
-                  <td>
-                    <button
-                      type="button"
-                      className="btn-tesla outline-subtle-success xs"
-                      onClick={() => desbanearEan(entry.id)}
-                    >
-                      Desbanear
-                    </button>
+            </thead>
+            <tbody className="table-tesla-body">
+              {baneados.length === 0 ? (
+                <tr>
+                  <td colSpan={6} className="no-data">
+                    No hay EANs en la banlist
                   </td>
                 </tr>
-              ))
-            )}
-          </tbody>
-        </table>
+              ) : (
+                baneados.map((entry) => (
+                  <tr key={entry.id}>
+                    <td>
+                      <input
+                        type="checkbox"
+                        checked={baneadosSeleccionados.has(entry.id)}
+                        onChange={() => toggleSeleccionBaneado(entry.id)}
+                        aria-label={`Seleccionar ${entry.ean}`}
+                      />
+                    </td>
+                    <td className={styles.banlistEan}>{entry.ean}</td>
+                    <td>
+                      {entry.motivo || <span className={styles.noLink}>—</span>}
+                    </td>
+                    <td>{entry.usuario_nombre}</td>
+                    <td>{new Date(entry.fecha_creacion).toLocaleDateString()}</td>
+                    <td>
+                      <button
+                        type="button"
+                        className="btn-tesla outline-subtle-success xs"
+                        onClick={() => desbanearEan(entry.id)}
+                      >
+                        Desbanear
+                      </button>
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </PhoneTable>
       )}
     </div>
   );
