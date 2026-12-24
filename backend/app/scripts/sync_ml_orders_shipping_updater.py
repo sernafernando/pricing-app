@@ -34,6 +34,8 @@ from app.core.database import SessionLocal
 # Importar todos los modelos para evitar problemas de dependencias circulares
 import app.models  # noqa
 from app.models.mercadolibre_order_shipping import MercadoLibreOrderShipping
+from app.scripts._single_run import record_failure, record_rows
+from app.services.gbp.lectura import erp_rows
 
 
 # ---------------------------------------------------------------------------
@@ -200,11 +202,7 @@ async def sync_ml_orders_shipping_updater(
         async with httpx.AsyncClient(timeout=120.0) as client:
             response = await client.get(url, params=params)
             response.raise_for_status()
-            shipping_data = response.json()
-
-        if not isinstance(shipping_data, list):
-            print("❌ Respuesta inválida del endpoint externo")
-            return 0, 0, 0
+            shipping_data = erp_rows(response.json())
 
         # Verificar si el API devuelve error
         if len(shipping_data) == 1 and "Column1" in shipping_data[0]:
@@ -261,6 +259,8 @@ async def sync_ml_orders_shipping_updater(
 
         # Commit final
         db.commit()
+        # It reads the same days every run: one row that is always bad must not keep the whole job failed.
+        record_rows("envíos de ML", errores, insertados + actualizados + errores)
 
         print(f"\n   ✅ Insertados: {insertados} | Actualizados: {actualizados} | Errores: {errores}")
 
@@ -268,10 +268,12 @@ async def sync_ml_orders_shipping_updater(
 
     except httpx.HTTPError as e:
         print(f"   ❌ Error al consultar API externa: {str(e)}")
+        record_failure(f"envíos de ML: {e}")
         return 0, 0, 0
     except Exception as e:
         db.rollback()
         print(f"   ❌ Error en sincronización: {str(e)}")
+        record_failure(f"envíos de ML: {e}")
         import traceback
 
         traceback.print_exc()

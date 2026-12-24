@@ -31,6 +31,9 @@ WRITE_LOCK_KEY = 0x4954454D544158
 # Topes de la escritura: cuánto espera filas tomadas por otra sesión, y cuánto puede durar cada sentencia.
 WRITE_LOCK_TIMEOUT = "30s"
 WRITE_STATEMENT_TIMEOUT = "120s"
+# Con menos items que esta parte de los guardados, la respuesta del ERP vino cortada. Los items que el ERP dio de baja
+# siguen guardados y cuentan: si algún día pasan del 10 %, toda corrida daría parcial y hay que limpiarlos.
+MIN_PARTE_RECIBIDA = 0.9
 
 
 def to_int(value):
@@ -71,6 +74,9 @@ async def sync_item_taxes_full(db: Session, *, timeout: float = 600.0):
 
     `timeout` acota la lectura completa del ERP, en segundos. Si otra corrida
     está escribiendo, no escribe nada y devuelve `error`.
+
+    Una respuesta parcial (menos del 90 % de los items guardados) se escribe igual, porque lo que
+    llegó es válido, pero devuelve `error`: la corrida no cuenta como buena y se reintenta.
     """
     logger.info("Sincronizando impuestos por item (TODOS)...")
 
@@ -100,6 +106,8 @@ async def sync_item_taxes_full(db: Session, *, timeout: float = 600.0):
         if not _tomar_lock(db):
             raise RuntimeError("otra corrida está escribiendo los impuestos; no se modificó nada")
 
+        guardados = db.query(TBItemTaxes.comp_id, TBItemTaxes.item_id).distinct().count()
+
         # Delete + insert van en UNA sola transacción: si algo se rompe a mitad,
         # el rollback restaura las filas viejas y no queda la tabla en estado parcial.
         delete_batch = 500
@@ -124,7 +132,11 @@ async def sync_item_taxes_full(db: Session, *, timeout: float = 600.0):
 
         insertados = len(nuevos)
         logger.info("Sync IVA completo: %d insertados, %d items reemplazados", insertados, len(pares_recibidos))
-        return {"insertados": insertados, "items_reemplazados": len(pares_recibidos)}
+        resultado = {"insertados": insertados, "items_reemplazados": len(pares_recibidos)}
+        if len(pares_recibidos) < guardados * MIN_PARTE_RECIBIDA:
+            resultado["error"] = f"respuesta parcial del ERP: {len(pares_recibidos)} de {guardados} items"
+            logger.error("Sync IVA: %s", resultado["error"])
+        return resultado
 
     except Exception as e:
         logger.error("Sync IVA falló: %s", e, exc_info=True)

@@ -37,6 +37,8 @@ from sqlalchemy.orm import Session
 
 from app.core.database import SessionLocal
 from app.models.sale_order_header import SaleOrderHeader
+from app.scripts._single_run import record_failure, single_run
+from app.services.gbp.lectura import erp_rows
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
 logger = logging.getLogger(__name__)
@@ -61,11 +63,7 @@ def fetch_erp_soh_ids(days: int = 180) -> set[tuple[int, int, int]]:
             },
         )
         response.raise_for_status()
-        data = response.json()
-
-    if not isinstance(data, list):
-        logger.warning("ERP devolvio formato inesperado, abortando")
-        return set()
+        data = erp_rows(response.json())
 
     erp_ids = set()
     for record in data:
@@ -90,6 +88,7 @@ def archive_missing_orders(dry_run: bool = True, days: int = 180, db: Optional[S
     erp_ids = fetch_erp_soh_ids(days)
     if not erp_ids:
         logger.warning("No se obtuvieron IDs del ERP, abortando por seguridad (nada marcado)")
+        record_failure("pedidos archivados: el ERP no devolvió pedidos; no se marcó nada")
         return {"archivados": 0, "desmarcados": 0, "error": "Sin datos del ERP"}
 
     own_session = db is None
@@ -140,6 +139,7 @@ def archive_missing_orders(dry_run: bool = True, days: int = 180, db: Optional[S
     except Exception as e:
         logger.error(f"Error: {e}", exc_info=True)
         db.rollback()
+        record_failure(f"pedidos archivados: {e}")
         return {"archivados": 0, "desmarcados": 0, "error": str(e)}
     finally:
         if own_session:
@@ -156,15 +156,16 @@ def _set_flag(db: Session, comp_id: int, bra_id: int, soh_id: int, value: Option
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="Marcar (nunca borrar) pedidos que el ERP ya no devuelve")
-    parser.add_argument("--dry-run", action="store_true", default=False, help="Solo mostrar que se haria")
-    parser.add_argument("--days", type=int, default=180, help="Rango de dias a comparar (default: 180)")
-    args = parser.parse_args()
+    with single_run(__file__):
+        parser = argparse.ArgumentParser(description="Marcar (nunca borrar) pedidos que el ERP ya no devuelve")
+        parser.add_argument("--dry-run", action="store_true", default=False, help="Solo mostrar que se haria")
+        parser.add_argument("--days", type=int, default=180, help="Rango de dias a comparar (default: 180)")
+        args = parser.parse_args()
 
-    if not args.dry_run:
-        logger.info("=== APLICANDO CAMBIOS ===")
-    else:
-        logger.info("=== DRY RUN ===")
+        if not args.dry_run:
+            logger.info("=== APLICANDO CAMBIOS ===")
+        else:
+            logger.info("=== DRY RUN ===")
 
-    result = archive_missing_orders(dry_run=args.dry_run, days=args.days)
-    logger.info(f"Resultado: {result}")
+        result = archive_missing_orders(dry_run=args.dry_run, days=args.days)
+        logger.info(f"Resultado: {result}")

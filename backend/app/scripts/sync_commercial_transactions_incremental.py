@@ -26,6 +26,8 @@ from app.core.database import SessionLocal
 import app.models  # noqa
 from app.models.commercial_transaction import CommercialTransaction
 from app.services.ct_cabecera_gbp import cabecera_desde_gbp, insertar_si_falta
+from app.scripts._single_run import record_failure
+from app.services.gbp.lectura import erp_rows
 
 
 async def sync_transacciones_incrementales(db: Session, batch_size: int = 1000):
@@ -70,11 +72,7 @@ async def sync_transacciones_incrementales(db: Session, batch_size: int = 1000):
         async with httpx.AsyncClient(timeout=120.0) as client:
             response = await client.get(url, params=params)
             response.raise_for_status()
-            transacciones_data = response.json()
-
-        if not isinstance(transacciones_data, list):
-            print("❌ Respuesta inválida del endpoint externo")
-            return 0, 0, 0
+            transacciones_data = erp_rows(response.json())
 
         # Verificar si el API devuelve error
         if len(transacciones_data) == 1 and "Column1" in transacciones_data[0]:
@@ -117,6 +115,8 @@ async def sync_transacciones_incrementales(db: Session, batch_size: int = 1000):
 
         # Commit final
         db.commit()
+        if transacciones_errores:
+            record_failure(f"transacciones: {transacciones_errores} filas con error")
 
         # Obtener nuevo máximo
         nuevo_max = db.query(func.max(CommercialTransaction.ct_transaction)).scalar()
@@ -130,10 +130,12 @@ async def sync_transacciones_incrementales(db: Session, batch_size: int = 1000):
 
     except httpx.HTTPError as e:
         print(f"❌ Error al consultar API externa: {str(e)}")
+        record_failure(f"transacciones: {e}")
         return 0, 0, 0
     except Exception as e:
         db.rollback()
         print(f"❌ Error en sincronización: {str(e)}")
+        record_failure(f"transacciones: {e}")
         return 0, 0, 0
 
 

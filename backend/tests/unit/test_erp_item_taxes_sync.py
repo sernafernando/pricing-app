@@ -120,3 +120,46 @@ class TestSyncItemTaxesFull:
         assert len(rows) == 1
         assert rows[0].tax_id == 5
         assert result == {"insertados": 0, "items_reemplazados": 0}
+
+
+def _sync(db, payload: list[dict]) -> dict:
+    client = AsyncMock()
+    client.get = AsyncMock(return_value=_mock_response(payload))
+    client.__aenter__ = AsyncMock(return_value=client)
+    client.__aexit__ = AsyncMock(return_value=False)
+    with patch("app.services.erp_item_taxes_sync.httpx.AsyncClient", return_value=client):
+        return asyncio.run(sync_item_taxes_full(db))
+
+
+class TestAPartialAnswer:
+    """The ERP answering only part of the items must not look like a good run."""
+
+    @staticmethod
+    def _stored(db, items: int) -> None:
+        db.add_all(TBItemTaxes(comp_id=1, item_id=i, tax_id=5, tax_class="1") for i in range(items))
+        db.commit()
+
+    @staticmethod
+    def _answer(items: int) -> list[dict]:
+        return [{"comp_id": 1, "item_id": i, "tax_id": 8, "tax_class": "1"} for i in range(items)]
+
+    def test_what_arrived_is_saved_and_the_run_is_reported_as_failed(self, db) -> None:
+        self._stored(db, 100)
+
+        result = _sync(db, self._answer(89))
+
+        assert "89 de 100" in result["error"]
+        assert result["insertados"] == 89
+        assert db.query(TBItemTaxes).filter(TBItemTaxes.tax_id == 8).count() == 89
+        assert db.query(TBItemTaxes).count() == 100
+
+    def test_a_few_items_gone_from_the_erp_are_normal(self, db) -> None:
+        self._stored(db, 100)
+
+        assert "error" not in _sync(db, self._answer(90))
+
+    def test_an_item_with_two_taxes_counts_once(self, db) -> None:
+        db.add_all(TBItemTaxes(comp_id=1, item_id=1, tax_id=t, tax_class="1") for t in range(10))
+        db.commit()
+
+        assert "error" not in _sync(db, self._answer(2))

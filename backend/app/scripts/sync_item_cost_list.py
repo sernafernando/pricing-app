@@ -25,6 +25,8 @@ from sqlalchemy.orm import Session
 from sqlalchemy import and_
 from app.core.database import SessionLocal
 from app.models.item_cost_list import ItemCostList
+from app.scripts._single_run import record_failure, record_rows
+from app.services.gbp.lectura import erp_rows
 
 
 def fetch_item_cost_list_from_erp():
@@ -37,13 +39,14 @@ def fetch_item_cost_list_from_erp():
     try:
         response = requests.get(url, params=params, timeout=120)
         response.raise_for_status()
-        data = response.json()
+        data = erp_rows(response.json(), always_has_data=True)
 
         print(f"  ✓ Obtenidos {len(data)} registros")
         return data
 
     except requests.exceptions.RequestException as e:
         print(f"  ❌ Error consultando ERP: {e}")
+        record_failure(f"lista de costos: {e}")
         return []
 
 
@@ -209,6 +212,7 @@ async def sync_item_cost_list_incremental(db: Session):
 
         # Commit final
         db.commit()
+        record_rows("lista de costos", errores, len(data))
 
         logger.info(
             f"✅ Sincronización completada: {insertados} nuevos, {actualizados} actualizados, {errores} errores"

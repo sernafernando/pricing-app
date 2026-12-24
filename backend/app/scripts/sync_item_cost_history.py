@@ -16,6 +16,7 @@ import json
 from sqlalchemy.orm import Session
 from app.core.database import SessionLocal
 from app.models.item_cost_list_history import ItemCostListHistory
+from app.services.gbp.lectura import erp_rows
 import logging
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
@@ -53,13 +54,9 @@ def fetch_cost_history_from_erp(fecha_desde: datetime = None, iclh_id: int = Non
         response = requests.get(base_url, params=params, timeout=30)
         response.raise_for_status()
 
-        data = response.json()
+        data = erp_rows(response.json())
 
-        if isinstance(data, list):
-            return data
-        else:
-            logger.error(f"Respuesta inesperada del worker: {type(data)}")
-            return []
+        return data
 
     except requests.exceptions.RequestException as e:
         logger.error(f"Error al consultar el worker: {e}")

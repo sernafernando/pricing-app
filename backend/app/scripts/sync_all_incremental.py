@@ -44,6 +44,7 @@ from app.scripts.sync_customers_incremental import sync_customers_incremental
 from app.scripts.sync_ml_users_data_incremental import sync_ml_users_data_incremental
 from app.scripts.sync_price_list_items import sync_price_list_items_incremental
 from app.scripts.sync_item_storage import sync_item_storage_incremental
+from app.scripts._single_run import recorded_failures, single_run
 
 
 # Wrappers async para los syncs sync (usan requests bloqueante via gbp-parser).
@@ -155,6 +156,7 @@ async def ejecutar_todas_sincronizaciones():
     for i, sync in enumerate(sincronizaciones, 1):
         skip_db = sync.get("skip_db", False)
         db = None if skip_db else SessionLocal()
+        fallas_previas = len(recorded_failures())
         try:
             print(f"\n{sync['emoji']} [{i}/{len(sincronizaciones)}] Sincronizando {sync['nombre']}...")
 
@@ -166,6 +168,13 @@ async def ejecutar_todas_sincronizaciones():
                 result = await sync["funcion"](db, batch_size=1000)
             else:
                 result = await sync["funcion"](db)
+
+            # A step that caught its own error returns zeros: what it recorded tells it from "nothing new".
+            fallas = recorded_failures()[fallas_previas:]
+            if fallas:
+                print(f"❌ Error en {sync['nombre']}: {'; '.join(fallas)}")
+                resultados["errores"].append(f"{sync['nombre']}: {'; '.join(fallas)}")
+                continue
 
             print(f"✅ {sync['nombre']} completado")
 
@@ -205,20 +214,21 @@ async def ejecutar_todas_sincronizaciones():
 
 
 if __name__ == "__main__":
-    print("🚀 Iniciando sincronización completa de datos ERP...")
+    with single_run(__file__):
+        print("🚀 Iniciando sincronización completa de datos ERP...")
 
-    try:
-        resultados = asyncio.run(ejecutar_todas_sincronizaciones())
+        try:
+            resultados = asyncio.run(ejecutar_todas_sincronizaciones())
 
-        # Exit code basado en resultados
-        if resultados["errores"]:
+            # Exit code basado en resultados
+            if resultados["errores"]:
+                sys.exit(1)
+            else:
+                sys.exit(0)
+
+        except KeyboardInterrupt:
+            print("\n\n⚠️  Sincronización interrumpida por el usuario")
+            sys.exit(130)
+        except Exception as e:
+            print(f"\n\n❌ Error crítico: {str(e)}")
             sys.exit(1)
-        else:
-            sys.exit(0)
-
-    except KeyboardInterrupt:
-        print("\n\n⚠️  Sincronización interrumpida por el usuario")
-        sys.exit(130)
-    except Exception as e:
-        print(f"\n\n❌ Error crítico: {str(e)}")
-        sys.exit(1)

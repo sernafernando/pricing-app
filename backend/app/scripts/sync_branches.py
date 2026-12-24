@@ -19,6 +19,7 @@ import requests
 from sqlalchemy.orm import Session
 from app.core.database import SessionLocal
 from app.models.tb_branch import TBBranch
+from app.services.gbp.lectura import erp_rows
 import logging
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
@@ -55,13 +56,7 @@ def fetch_branches_from_erp(bra_id: int = None, from_bra_id: int = None, to_bra_
         response = requests.get(WORKER_URL, params=params, timeout=60)
         response.raise_for_status()
 
-        data = response.json()
-
-        if isinstance(data, list):
-            return data
-        else:
-            logger.error(f"Respuesta inesperada del worker: {type(data)}")
-            return []
+        return erp_rows(response.json(), always_has_data=not (bra_id or from_bra_id or to_bra_id))
 
     except requests.exceptions.RequestException as e:
         logger.error(f"Error al consultar el worker: {e}")

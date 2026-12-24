@@ -40,6 +40,8 @@ from app.services.tb_item_row import upsert_tb_item
 from app.models.tb_tax_name import TBTaxName
 from app.models.tb_item_taxes import TBItemTaxes
 from app.services.producto_categorias import sembrar_desde_gbp
+from app.scripts._single_run import record_failure, record_rows
+from app.services.gbp.lectura import erp_rows
 
 # URL del endpoint local que proxea al ERP
 GBP_PARSER_URL = "http://localhost:8002/api/gbp-parser"
@@ -73,9 +75,9 @@ async def sync_brands(db: Session):
         async with httpx.AsyncClient(timeout=60.0) as client:
             response = await client.get(GBP_PARSER_URL, params={"strScriptLabel": "scriptBrand"})
             response.raise_for_status()
-            data = response.json()
+            data = erp_rows(response.json(), always_has_data=True)
 
-        if not isinstance(data, list) or len(data) == 0:
+        if not data:
             print("✓ (sin datos)")
             return {"nuevos": 0, "actualizados": 0}
 
@@ -111,6 +113,7 @@ async def sync_brands(db: Session):
 
     except Exception as e:
         print(f"❌ Error: {str(e)}")
+        record_failure(f"marcas: {e}")
         db.rollback()
         return {"nuevos": 0, "actualizados": 0, "error": str(e)}
 
@@ -123,9 +126,9 @@ async def sync_categories(db: Session):
         async with httpx.AsyncClient(timeout=60.0) as client:
             response = await client.get(GBP_PARSER_URL, params={"strScriptLabel": "scriptCategory"})
             response.raise_for_status()
-            data = response.json()
+            data = erp_rows(response.json(), always_has_data=True)
 
-        if not isinstance(data, list) or len(data) == 0:
+        if not data:
             print("✓ (sin datos)")
             return {"nuevos": 0, "actualizados": 0}
 
@@ -158,6 +161,7 @@ async def sync_categories(db: Session):
 
     except Exception as e:
         print(f"❌ Error: {str(e)}")
+        record_failure(f"categorías: {e}")
         db.rollback()
         return {"nuevos": 0, "actualizados": 0, "error": str(e)}
 
@@ -170,9 +174,9 @@ async def sync_subcategories(db: Session):
         async with httpx.AsyncClient(timeout=60.0) as client:
             response = await client.get(GBP_PARSER_URL, params={"strScriptLabel": "scriptSubCategory"})
             response.raise_for_status()
-            data = response.json()
+            data = erp_rows(response.json(), always_has_data=True)
 
-        if not isinstance(data, list) or len(data) == 0:
+        if not data:
             print("✓ (sin datos)")
             return {"nuevos": 0, "actualizados": 0}
 
@@ -214,6 +218,7 @@ async def sync_subcategories(db: Session):
 
     except Exception as e:
         print(f"❌ Error: {str(e)}")
+        record_failure(f"subcategorías: {e}")
         db.rollback()
         return {"nuevos": 0, "actualizados": 0, "error": str(e)}
 
@@ -226,9 +231,9 @@ async def sync_tax_names(db: Session):
         async with httpx.AsyncClient(timeout=60.0) as client:
             response = await client.get(GBP_PARSER_URL, params={"strScriptLabel": "scriptTaxName"})
             response.raise_for_status()
-            data = response.json()
+            data = erp_rows(response.json(), always_has_data=True)
 
-        if not isinstance(data, list) or len(data) == 0:
+        if not data:
             print("✓ (sin datos)")
             return {"nuevos": 0, "actualizados": 0}
 
@@ -263,6 +268,7 @@ async def sync_tax_names(db: Session):
 
     except Exception as e:
         print(f"❌ Error: {str(e)}")
+        record_failure(f"tipos de impuesto: {e}")
         db.rollback()
         return {"nuevos": 0, "actualizados": 0, "error": str(e)}
 
@@ -297,9 +303,9 @@ async def sync_items_incremental(db: Session, minutes: int = 15, usar_dia_comple
                 params={"strScriptLabel": "scriptItem", "lastUpdate": fecha_str, "lastUpdateByProcess": fecha_str},
             )
             response.raise_for_status()
-            data = response.json()
+            data = erp_rows(response.json())
 
-        if not isinstance(data, list) or len(data) == 0:
+        if not data:
             print("✓ (sin datos)")
             return {"nuevos": 0, "actualizados": 0, "items": []}
 
@@ -329,6 +335,7 @@ async def sync_items_incremental(db: Session, minutes: int = 15, usar_dia_comple
 
     except Exception as e:
         print(f"❌ Error: {str(e)}")
+        record_failure(f"productos: {e}")
         db.rollback()
         return {"nuevos": 0, "actualizados": 0, "items": [], "error": str(e)}
 
@@ -364,9 +371,9 @@ async def sync_item_taxes_for_items(db: Session, item_ids: list):
                         GBP_PARSER_URL, params={"strScriptLabel": "scriptItemTaxes", "itemID": item_id}
                     )
                     response.raise_for_status()
-                    data = response.json()
+                    data = erp_rows(response.json())
 
-                if not isinstance(data, list) or len(data) == 0:
+                if not data:
                     sin_cambios += 1
                     continue
 
@@ -393,6 +400,7 @@ async def sync_item_taxes_for_items(db: Session, item_ids: list):
 
     except Exception as e:
         print(f"❌ Error: {str(e)}")
+        record_failure(f"impuestos de productos: {e}")
         db.rollback()
         return {"reemplazados": 0, "sin_cambios": 0, "error": str(e)}
 
@@ -427,6 +435,7 @@ async def verificar_items_faltantes(db: Session):
         # Sincronizar estos items específicos desde el ERP
         sincronizados = 0
         items_sync = []
+        errores = 0
 
         for item_id in items_faltantes:
             try:
@@ -435,9 +444,9 @@ async def verificar_items_faltantes(db: Session):
                         GBP_PARSER_URL, params={"strScriptLabel": "scriptItem", "itemID": item_id}
                     )
                     response.raise_for_status()
-                    data = response.json()
+                    data = erp_rows(response.json())
 
-                if not isinstance(data, list) or len(data) == 0:
+                if not data:
                     continue
 
                 if len(data) == 1 and "Column1" in data[0]:
@@ -450,9 +459,12 @@ async def verificar_items_faltantes(db: Session):
                         sincronizados += 1
 
             except Exception as e:
+                errores += 1
+                print(f"\n  ⚠️  Item {item_id}: {str(e)[:200]}")
                 continue
 
         db.commit()
+        record_rows("items faltantes", errores, len(items_faltantes))
 
         # Sincronizar impuestos de estos items
         if items_sync:
@@ -463,6 +475,7 @@ async def verificar_items_faltantes(db: Session):
 
     except Exception as e:
         print(f"❌ Error: {str(e)}")
+        record_failure(f"productos faltantes: {e}")
         db.rollback()
         return {"sincronizados": 0, "error": str(e)}
 
@@ -476,6 +489,7 @@ def sembrar_maestros(db: Session) -> None:
         print(f"✓ ({counts})")
     except SQLAlchemyError as e:
         print(f"❌ Error: {str(e)}")
+        record_failure(f"tabla de maestros: {e}")
         db.rollback()
 
 

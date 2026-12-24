@@ -718,7 +718,7 @@ Pricing is down only between the stop of pricing-api and its first answer. Measu
 
 ### Service Memory Limits
 
-The apps CT has 16 GB and, until this change, no service had a memory limit. After 3 days of
+The apps CT has 24 GB (it had 16 GB when these limits were set). Before them, after 3 days of
 uptime, pricing-api (4 uvicorn workers) held 6.5 GB and the frontend build was OOM-killed
 (2026-11-22). The root cause, which requests make the workers keep that memory, is a separate
 fix. These limits are only the safety net under it.
@@ -730,14 +730,15 @@ fix. These limits are only the safety net under it.
 | pricing-api | 6.5G (76 h up); 4.2-4.3G after 7-43 h | none, on purpose | 8G | one worker dies, uvicorn starts a new one (`OOMPolicy=continue`) |
 | pricing-worker-ml | 2.4-2.7G in every run | 3.5G | 4G | the process dies, `Restart=always` starts it |
 | pricing-worker | 0.33-0.35G | 1G | 1.25G | the process dies, `Restart=always` starts it |
+| pricing-worker-jobs | not measured yet | none, until it is measured | 4G | one job dies and is retried (`OOMPolicy=continue`) |
 
 - **Peaks:** they come from the "memory peak" line systemd logs when it stops a service
   (`journalctl _PID=1 | grep "memory peak"`) and from the cgroup's `memory.peak`.
 - **The rule:** a limit that kills or stalls the API under normal load is worse than none. Every limit
   sits above the highest real peak: pricing-api's `MemoryMax` is 1.5G above it, and the workers' `MemoryHigh`
   is at least 25% above theirs.
-- **Budget:** the three `MemoryMax` add up to 13.25G. The other services on the CT peaked at about
-  2.4G (journald 1.3G, ml-webhook, gbs), so the total fits the 16G CT. That holds outside a deploy:
+- **Budget:** the four `MemoryMax` add up to 17.25G. The other services on the CT peaked at about
+  2.4G (journald 1.3G, ml-webhook, gbs), so the total fits the 24G CT. That holds outside a deploy:
   the frontend build (about 5.8G) needs its own room, and the build's memory check covers it
   ("Frontend Build: Memory and the `dist` Swap").
 - **`MemoryHigh`:** above it the kernel throttles **every** process of the service. There is no swap,
@@ -1264,19 +1265,20 @@ real mismatch.
 ### Restart
 
 `deploy.sh` step 6b (`scripts/restart-verify-workers.sh`) restarts and then
-VERIFIES both workers, warn-not-fail: a problem never aborts the deploy, it
+VERIFIES every worker, warn-not-fail: a problem never aborts the deploy, it
 turns the final announcement into "CON PROBLEMAS" and names the worker.
 
 | Worker (unit) | Heartbeat row (`worker_job_state.name`) | If the unit is missing |
 |---|---|---|
 | `pricing-worker` | `worker` | problem |
 | `pricing-worker-ml` | `worker-ml` | warning only |
+| `pricing-worker-jobs` | `worker-jobs` | warning only |
 
 A worker passes when `systemctl is-active` says active AND its heartbeat
 advanced past the value read before the restart, within
 `WORKER_VERIFY_TIMEOUT` seconds (default 45; the heartbeat ticks every 5 s).
 A process that is alive with a frozen heartbeat is reported as "colgado".
-The deploy never enables `pricing-worker-ml`: an installed unit that is
+The deploy never enables `pricing-worker-ml` or `pricing-worker-jobs`: an installed unit that is
 neither enabled nor active is left alone. Read a heartbeat by hand with
 `cd backend && venv/bin/python -m app.scripts.worker_heartbeat worker-ml`
 (prints the epoch seconds, or `none`).
@@ -1291,10 +1293,109 @@ minutes, then each time twice as late, up to an hour. From 00:00 to 03:59 nothin
   or the last real sync under `ultima`.
 - **Run it now:** the "sync IVA" button in Admin, or `python -m app.scripts.sync_item_taxes`. Only one run writes at a
   time: the other one ends with "otra corrida está escribiendo".
-- **First deploy (change-over):**
-  1. Right before `./deploy.sh`, back up `/etc/cron.d/pricing-app-faltantes` and remove its two `sync_item_taxes` lines.
-  2. Deploy. The worker syncs as soon as it restarts, so no hour is lost (between 00:00 and 03:59 it waits for 04:00).
-  3. Check the row above. If the deploy is cancelled or the worker does not start, put the backup back.
+- **A partial answer:** when the ERP returns fewer than 90% of the items we hold, what arrived is saved, but the run counts
+  as failed and is retried. If every run says so, first check that the stored items the ERP dropped are not over 10%.
+- **First deploy (change-over):** nothing to do before `./deploy.sh`. The cron lines and the worker can run together.
+  1. Deploy. The worker syncs as soon as it restarts (between 00:00 and 03:59 it waits for 04:00).
+  2. Once the row above shows a good run, back up `/etc/cron.d/pricing-app-faltantes` and remove its two
+     `sync_item_taxes` lines.
+  3. To go back, put the backup in place again.
+
+### Scheduled jobs (`pricing-worker-jobs`)
+
+The old cron lines, run by our own worker: same command, arguments, Argentina time and environment. The list is
+`backend/app/workers/scheduled/jobs.py`; a test compares it with the server's real lines.
+
+**How a job runs**
+
+- Its command starts as a child process and the run is good only if it ends with code 0.
+- A failed run is retried after 5 minutes, then each time twice as late, up to an hour, or at its next time if that comes
+  first.
+- Two copies of the same script never run at once, whoever starts them (cron, the worker or a person): the second waits up
+  to 10 minutes for the first.
+- After a restart, a run that was missed or cut runs once.
+
+**Where to see it**
+
+```sql
+SELECT name, last_run_at, last_success_at, detail->>'good_runs' AS good_runs, detail->>'failures' AS failures,
+       detail->'last_result'->>'error' AS error
+FROM worker_job_state WHERE name LIKE 'cron.%' ORDER BY name;
+```
+
+- `detail.last_result` also has the last lines a failed run printed. The full output: `journalctl -u pricing-worker-jobs`.
+- **The owner gets a WhatsApp** after 3 failed runs in a row and when the job is back. If the whole process stops for 15
+  minutes, `pricing-worker` tells them (`scheduled_jobs.watch`).
+
+**When GBP answers without rows.** `[{"Column1": "-9"}]` is how it says "nothing in that range". In stock, whole tables
+and windows of 30 days or more that is impossible, so the run fails and is retried. In a short window (orders, documents)
+it is a quiet period and the run is good. Any other negative code is a failure.
+
+**Install (once, with the owner's go, after the deploy that brings it).** Until then a deploy only warns that the unit is
+missing, and cron goes on as today. No cron line is touched here.
+
+The new unit is made from the one already running on the server, because its paths and user can differ from the repo's
+copy. Same user means both take the same lock as cron.
+
+1. Prepare. The first command must print the backend folder; the second must print `1`:
+
+   ```bash
+   BACKEND=$(systemctl show -p WorkingDirectory --value pricing-worker); echo "$BACKEND"
+   UNIT=$(systemctl show -p FragmentPath --value pricing-worker)
+   grep -c '^ExecStart=.* -m app\.workers\.run' "$UNIT"
+   cd "$BACKEND/.." && ls backend/app/workers/scheduled/jobs.py
+   ```
+
+2. Write the unit and its memory limit:
+
+   ```bash
+   sed -e 's/^Description=.*/Description=Pricing App - scheduled jobs/' \
+     -e '/^ExecStart=/s/ -m app\.workers\.run.*/ -m app.workers.run --registry scheduled_jobs --worker-name worker-jobs/' \
+     "$UNIT" | sudo tee /etc/systemd/system/pricing-worker-jobs.service >/dev/null
+   sudo install -D -m 644 deploy/systemd/pricing-worker-jobs.service.d/memory.conf \
+     /etc/systemd/system/pricing-worker-jobs.service.d/memory.conf
+   ```
+
+3. Check before starting. The first command must show only the two changed lines (`Description` and `ExecStart`), the
+   second nothing:
+
+   ```bash
+   diff "$UNIT" /etc/systemd/system/pricing-worker-jobs.service
+   sudo systemd-analyze verify /etc/systemd/system/pricing-worker-jobs.service
+   ls "$UNIT.d"
+   ```
+
+   If `ls` shows a file other than `memory.conf`, read it: a setting the worker needs there must be copied too.
+
+4. Start it:
+
+   ```bash
+   sudo systemctl daemon-reload
+   sudo systemctl enable --now pricing-worker-jobs
+   ```
+
+5. Check it, one minute later. It must say `active`, and the heartbeat must be within 15 seconds of the clock:
+
+   ```bash
+   systemctl is-active pricing-worker-jobs
+   (cd "$BACKEND" && sudo -u "$(systemctl show -p User --value pricing-worker)" \
+     venv/bin/python -m app.scripts.worker_heartbeat worker-jobs); date +%s
+   sudo journalctl -u pricing-worker-jobs -n 30 --no-pager
+   ```
+
+   Starting does not run every job: each one waits for its next time. Between 6 and 22 the first ones run within 10
+   minutes; the query above shows them.
+
+6. From now on every deploy restarts and checks it with the other workers.
+
+**Take a line out of cron, one at a time.** The line and the job can run together, so there is never a gap.
+
+1. Wait until the job's `good_runs` is at least 1 and its result is the same as cron's.
+2. Back up the cron file, remove only that line, and count the lines that are left.
+3. Check that the job runs well again at its next time.
+
+**Go back:** put the cron file's backup in place first, then `sudo systemctl disable --now pricing-worker-jobs`. The owner
+gets one message saying the scheduled jobs stopped: expected.
 
 ### ML publications worker (`pricing-worker-ml`)
 

@@ -90,11 +90,18 @@ def state(db) -> dict[int, tuple[bool, int]]:
     return out
 
 
-@pytest.mark.parametrize("answer", [[], {"error": "timeout"}], ids=["empty", "not-a-list"])
-def test_an_empty_gbp_answer_flags_nothing(orders, monkeypatch, answer):
-    result = run_job(orders, monkeypatch, answer)
+def test_an_empty_gbp_answer_flags_nothing(orders, monkeypatch):
+    result = run_job(orders, monkeypatch, [])
 
     assert result["archivados"] == 0 and result["error"] == "Sin datos del ERP"
+    assert state(orders) == {KEPT: (False, 2), GONE: (False, 2), OLD: (False, 2)}
+
+
+@pytest.mark.parametrize("answer", [{"error": "timeout"}, [{"error": "No se encontró el tag result"}]])
+def test_a_gbp_error_stops_the_run_and_flags_nothing(orders, monkeypatch, answer):
+    with pytest.raises(ValueError, match="ERP"):
+        run_job(orders, monkeypatch, answer)
+
     assert state(orders) == {KEPT: (False, 2), GONE: (False, 2), OLD: (False, 2)}
 
 

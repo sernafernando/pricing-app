@@ -216,13 +216,12 @@ class TestFetchSnapshot:
 
         monkeypatch.setattr(fuente_erp, "fetch_item_associations_from_erp", fake_fetch)
         assert fuente_erp.fetch_snapshot(timeout=7.5) == {100: {500: D("2")}}
-        # Unfiltered, strict, and the whole budget is the total wall-clock bound.
+        # Unfiltered, and the whole budget is the total wall-clock bound.
         assert len(calls) == 1
         call = calls[0]
-        assert call["strict"] is True
         assert call["total_timeout"] == 7.5
         assert call["timeout"] <= 7.5
-        assert set(call) == {"timeout", "total_timeout", "strict"}
+        assert set(call) == {"timeout", "total_timeout"}
 
     def test_the_shared_helper_passes_the_timeout(self, monkeypatch: pytest.MonkeyPatch, script) -> None:
         calls = _serve(monkeypatch, script, _Response(_json_chunks(b"[]")))
@@ -235,11 +234,10 @@ class TestFetchSnapshot:
         script.fetch_item_associations_from_erp()
         assert calls[-1]["timeout"] == 120  # the cron script keeps its old timeout
 
-    def test_the_cron_script_still_gets_an_empty_list_for_an_unexpected_shape(
-        self, monkeypatch: pytest.MonkeyPatch, script
-    ) -> None:
+    def test_the_cron_script_also_fails_on_an_unexpected_shape(self, monkeypatch: pytest.MonkeyPatch, script) -> None:
         _serve(monkeypatch, script, _Response(_json_chunks(b'{"error": "x"}')))
-        assert script.fetch_item_associations_from_erp() == []
+        with pytest.raises(ValueError, match="unexpected ERP response"):
+            script.fetch_item_associations_from_erp()
 
     def test_a_connection_error_raises(self, monkeypatch: pytest.MonkeyPatch, script) -> None:
 
@@ -332,7 +330,7 @@ class TestRealWallClockBound:
 
         start = time.monotonic()
         with pytest.raises(script.ErpFetchTimeout):
-            script.fetch_item_associations_from_erp(timeout=60, total_timeout=self.BOUND, strict=True)
+            script.fetch_item_associations_from_erp(timeout=60, total_timeout=self.BOUND)
         elapsed = time.monotonic() - start
 
         assert self.BOUND <= elapsed < self.BOUND + self.SLACK
@@ -350,12 +348,12 @@ class TestRealWallClockBound:
 
         start = time.monotonic()
         with pytest.raises(script.ErpFetchTimeout):
-            script.fetch_item_associations_from_erp(timeout=60, total_timeout=self.BOUND, strict=True)
+            script.fetch_item_associations_from_erp(timeout=60, total_timeout=self.BOUND)
         assert time.monotonic() - start < self.BOUND + self.SLACK
 
         # While the abandoned fetch is still stuck, a new one refuses instead of piling up threads.
         with pytest.raises(script.ErpFetchTimeout, match="past its deadline"):
-            script.fetch_item_associations_from_erp(timeout=60, total_timeout=self.BOUND, strict=True)
+            script.fetch_item_associations_from_erp(timeout=60, total_timeout=self.BOUND)
 
         connecting.set()
         _wait_for_fetch_thread(script)
@@ -375,7 +373,7 @@ class TestRealWallClockBound:
         monkeypatch.setattr(script.requests, "get", late_get)
 
         with pytest.raises(script.ErpFetchTimeout):
-            script.fetch_item_associations_from_erp(timeout=60, total_timeout=self.BOUND, strict=True)
+            script.fetch_item_associations_from_erp(timeout=60, total_timeout=self.BOUND)
 
         release_get.set()
         _wait_for_fetch_thread(script)
@@ -395,7 +393,7 @@ class TestRealWallClockBound:
         first: dict = {}
 
         def run_first() -> None:
-            first["result"] = script.fetch_item_associations_from_erp(timeout=60, total_timeout=5, strict=True)
+            first["result"] = script.fetch_item_associations_from_erp(timeout=60, total_timeout=5)
 
         caller = threading.Thread(target=run_first)
         caller.start()
@@ -405,7 +403,7 @@ class TestRealWallClockBound:
                     break
                 time.sleep(0.005)
             with pytest.raises(script.ErpFetchTimeout, match="already running") as refused:
-                script.fetch_item_associations_from_erp(timeout=60, total_timeout=self.BOUND, strict=True)
+                script.fetch_item_associations_from_erp(timeout=60, total_timeout=self.BOUND)
             assert "past its deadline" not in str(refused.value)
         finally:
             release_get.set()

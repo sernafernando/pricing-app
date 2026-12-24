@@ -25,6 +25,7 @@ from decimal import Decimal
 from sqlalchemy.orm import Session
 from app.core.database import SessionLocal
 from app.models.tb_item_association import TbItemAssociation
+from app.services.gbp.lectura import erp_rows
 import logging
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
@@ -134,7 +135,6 @@ def fetch_item_associations_from_erp(
     item1_id: int = None,
     timeout: float = 120,
     total_timeout: float | None = None,
-    strict: bool = False,
 ):
     """
     Obtiene asociaciones de items desde el ERP vía gbp-parser.
@@ -151,17 +151,14 @@ def fetch_item_associations_from_erp(
             network does. None (the cron script) keeps the old
             plain GET with no total bound, so a slow but healthy full download
             still completes. `app.services.combos.fuente_erp.fetch_snapshot` sets it.
-        strict: raise `ValueError` when the response is not a JSON list. The
-            cron script keeps the old lenient behavior (logs and returns []);
-            `fetch_snapshot` passes True, because an empty list there
-            would read as "the ERP has no combos".
 
     Returns:
         Lista de registros
 
     Raises:
         requests.exceptions.RequestException on a connection error, a non-2xx
-        status or the total bound; ValueError on a body that is not JSON.
+        status or the total bound; ValueError on a body that is not JSON
+        or not rows: an empty list would read as "the ERP has no combos".
     """
     params = {"strScriptLabel": "scriptItemAssociation"}
 
@@ -188,11 +185,8 @@ def fetch_item_associations_from_erp(
         raise
 
     if isinstance(data, list):
-        return data
-    if strict:
-        raise ValueError(f"unexpected ERP response: {type(data).__name__}, expected a list")
-    logger.error(f"Respuesta inesperada del worker: {type(data)}")
-    return []
+        return erp_rows(data)
+    raise ValueError(f"unexpected ERP response: {type(data).__name__}, expected a list")
 
 
 def parse_bool(value):
@@ -364,6 +358,8 @@ def sync_item_associations(
         logger.info(f"Recibidos {len(registros_erp)} registros del ERP")
 
         if not registros_erp:
+            if not (itema_id or itema_id_4update or item_id or item1_id):
+                raise ValueError("the ERP answered without associations, and there always are")
             logger.info("No hay registros para sincronizar")
             return (0, 0)
 

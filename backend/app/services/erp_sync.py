@@ -17,6 +17,7 @@ from app.models.tb_item import TBItem
 from app.models.tb_subcategory import TBSubCategory
 from app.services.tn_vinculaciones.encolar import MOTIVO_STOCK, encolar_tn_sin_frenar
 from app.utils.text import decode_html_entities
+from app.services.gbp.lectura import erp_rows
 
 logger = logging.getLogger(__name__)
 
@@ -161,7 +162,7 @@ async def fetch_productos_erp() -> List[Dict]:
     async with httpx.AsyncClient(timeout=ERP_FETCH_TIMEOUT) as client:
         response = await client.post(settings.GBP_PARSER_URL, json={"intExpgr_id": 64})
         response.raise_for_status()
-        data = response.json()
+        data = erp_rows(response.json(), always_has_data=True)
     elapsed = time.monotonic() - start
     logger.info("fetch_productos_erp: %d items en %.1fs", len(data), elapsed)
     return data
@@ -175,7 +176,7 @@ async def fetch_stock_erp() -> Dict[int, int]:
             settings.GBP_PARSER_URL, params={"opName": "ItemStorage_funGetXMLData", "intStor_id": 1, "intItem_id": -1}
         )
         response.raise_for_status()
-        data = response.json()
+        data = erp_rows(response.json(), always_has_data=True)
 
         stock_dict = {}
         for item in data:
