@@ -1480,17 +1480,45 @@ def uncatalogued_conditions(f: PublicationFilter, p: Any) -> list[ColumnElement]
     return where
 
 
+CAT_PRODUCCION = 72  # one of `erp_sync.CATEGORIAS_EXCLUIDAS`
+
+
+def _listed_products() -> Select:
+    """The products with some publication the screen lists when no filter is on: not deleted, not a ghost, linked at the
+    item level or by a live variation. No publication brings the rest of the catalog: deleted, or never had one.
+    Uncorrelated, so it is read once and hashed."""
+    link, var = _link_aliases("pl_listed")
+    item = aliased(MlItem, name="pi_listed")
+    return _live_links(link, var, link.producto_item_id).join(
+        item, and_(item.item_id == link.item_id, item.never_existed.isnot(True), not_(deleted(item)))
+    )
+
+
 def _without_mla(audited: bool = False) -> list[ColumnElement]:
     link = aliased(MlItemProductLink, name="l_any")
-    unpublished = ~exists(select(1).where(link.producto_item_id == T.p.item_id, link.match_status == LINK_LINKED))
-    if audited:  # a PC's stock is its parts': the ones not for sale have to be seen too, or theirs is nowhere
-        return [unpublished, or_(~not_for_sale(), T.p.item_id.in_(PC_PARTS))]
-    return [unpublished, ~not_for_sale(), ~product_banlisted(), ~sin_mla_banlisted()]
+    if audited:
+        return [T.p.item_id.not_in(_listed_products()), or_(~not_for_sale(), hidden_pc_part(), in_production())]
+    unlinked = ~exists(select(1).where(link.producto_item_id == T.p.item_id, link.match_status == LINK_LINKED))
+    return [unlinked, ~not_for_sale(), ~product_banlisted(), ~sin_mla_banlisted()]
 
 
 def not_for_sale() -> ColumnElement:
     """Inactive, or its GBP category moved to PRODUCCIÓN (#2738): not offered to publish."""
     return or_(T.p.activo.is_(False), T.p.oculto_por_categoria.is_(True))
+
+
+def hidden_pc_part() -> ColumnElement:
+    """A PC's part that is not for sale: a PC's stock is its parts', so theirs has to be seen or it is nowhere."""
+    return and_(not_for_sale(), T.p.item_id.in_(PC_PARTS))
+
+
+def in_production() -> ColumnElement:
+    """An active product of GBP's PRODUCCIÓN category: the sale lists hide it, the audit values its stock and says what
+    it is (owner, 2026-12-24). The other categories `erp_sync` hides have no stock and are still left out."""
+    item = aliased(TBItem, name="i_production")
+    category = select(item.cat_id).where(item.item_id == T.p.item_id).order_by(item.comp_id).limit(1).scalar_subquery()
+    # IS TRUE: a product with no category in the ERP mirror is not of PRODUCCIÓN, never NULL
+    return and_(T.p.activo.isnot(False), (category == CAT_PRODUCCION).is_(true()))
 
 
 def product_banlisted() -> ColumnElement:
@@ -1512,7 +1540,8 @@ def sin_mla_banlisted() -> ColumnElement:
 
 def product_conditions(f: PublicationFilter, *, audited: bool = False) -> list[ColumnElement]:
     """The WHERE of the "Sin MLA" products over `productos_erp` (`T.p`), when `audited` with every one the audit
-    values too: the ones of both ban lists and the PCs' parts that are not for sale; `FilterError` for a publication filter."""
+    values too: the ones whose publications are all deleted, the ones of both ban lists, PRODUCCIÓN's and the PCs' parts
+    that are not for sale; `FilterError` for a publication filter."""
     refused = publication_filter_in(f)
     if refused is not None:
         raise FilterError(refused, "does not apply to the products without MLA (con_mla=false)")

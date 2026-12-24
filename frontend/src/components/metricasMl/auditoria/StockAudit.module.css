@@ -97,6 +97,11 @@
   border-color: var(--tone-warning-border);
   background: var(--tone-warning-bg);
   color: var(--tone-warning-fg);
+  white-space: normal; /* it is wider than the column on a phone: it wraps there, never cut */
+}
+
+.warning svg {
+  flex-shrink: 0;
 }
 
 /* A product's or a variant's name in the regular weight, as the approved mock: its figures carry the emphasis. */

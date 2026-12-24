@@ -86,7 +86,8 @@ from app.services.ml_publications.view.filters import (
     erp_categories_select,
     joined,
     matching_products,
-    not_for_sale,
+    hidden_pc_part,
+    in_production,
     product_banlisted,
     product_select,
     publication_filter_in,
@@ -597,6 +598,8 @@ class Row:
     # A PC's part that is not for sale (inactive, or hidden by its category), told under the same two conditions: the
     # sale lists leave it out, but a PC adds no stock of its own, so its parts' has to be seen (owner, 2026-12-24).
     not_for_sale: bool = False
+    # Of GBP's PRODUCCIÓN category, told under the same two conditions: not for sale, but its stock counts (idem).
+    production: bool = False
     group: Optional["GroupKeys"] = None  # its base product's brand and category (`add_groups`)
     # False: the base product itself does not pass the filter's products (`PublicationFilter.products`), only some
     # variant does, so its own fuera sales are not the row's.
@@ -765,24 +768,24 @@ class Audit:
 
 def build(db: Session, f: PublicationFilter, rate: Rate, *, valued: bool = True) -> Audit:
     """Every base row the filter reaches through its publications, plus the products with stock and no publication
-    (module docstring), with stock or without it; without their value when `valued` is False."""
+    but deleted ones (module docstring), with stock or without it; without their value when `valued` is False."""
     pairs = _pairs(db, f)
     passing = None if f.products is None else frozenset(f.products)
     if passing is not None:  # a publication of several products brings only the ones that pass
         pairs = [(mla, product) for mla, product in pairs if product in passing]
-    # product -> (in the "Sin MLA" ban list, in the Banlist, a PC's part not for sale): all three are about selling it,
-    # not about the stock there is
-    stock_only: dict[int, tuple[bool, bool, bool]] = {}
+    # product -> (in the "Sin MLA" ban list, in the Banlist, a PC's part not for sale, of PRODUCCIÓN): all four are
+    # about selling it, not about the stock there is
+    stock_only: dict[int, tuple[bool, bool, bool, bool]] = {}
     if publication_filter_in(f) is None:
-        columns = (T.p.item_id, sin_mla_banlisted(), product_banlisted(), not_for_sale())
+        columns = (T.p.item_id, sin_mla_banlisted(), product_banlisted(), hidden_pc_part(), in_production())
         query = product_select(replace(f, sin_mla=True), *columns, audited=True).where(T.p.stock > 0)
         stock_only = {item: tuple(marks) for item, *marks in db.execute(query)}
     # the PCs' bases with stock, or with a stock nobody read lately: that one reads "Sin dato", it does not vanish
     bases = [b.item_id for b in pc_bases(db, *uncatalogued_conditions(f, PARTS.c)) if b.stock is None or b.stock > 0]
     audit = _assemble(db, pairs, [*stock_only, *bases], rate, valued=valued, sin_stock=True)
     for r in audit.rows:
-        marks = stock_only.get(r.product.item_id, (False, False, False))
-        r.not_published, r.banlisted, r.not_for_sale = marks
+        marks = stock_only.get(r.product.item_id, (False, False, False, False))
+        r.not_published, r.banlisted, r.not_for_sale, r.production = marks
     if passing is not None:
         for r in audit.rows:
             r.own_sales = r.product.item_id in passing
@@ -1830,6 +1833,7 @@ def row_out(
         "not_published": r.not_published,
         "banlisted": r.banlisted,
         "not_for_sale": r.not_for_sale,
+        "production": r.production,
         "sin_costo": r.sin_costo,
         "publications_count": len(r.own_publications),
         "publicacion_activa": bool(r.publications & active),

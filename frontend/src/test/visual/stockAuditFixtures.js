@@ -249,6 +249,21 @@ export const AUDIT_PC_BASE = {
   params: { item_ids: '9302' },
 };
 
+/** A product of GBP's PRODUCCIÓN category, not for sale: its stock counts. */
+export const AUDIT_PRODUCTION = {
+  ...AUDIT_PC_BASE,
+  key: 'p9304',
+  product_item_id: 9304,
+  codigo: 'PROD-DEMO-01',
+  descripcion: 'Memoria Demo 16GB para armado',
+  erp_sin_dato: false,
+  stale_stock_at: null,
+  production: true,
+  erp: { unidades: 12, usd: 240, ars: 348_000 },
+  total: { unidades: 12, usd: 240, ars: 348_000 },
+  params: { item_ids: '9304' },
+};
+
 export function stockAuditResponse(rows = [AUDIT_NOTEBOOK, AUDIT_CARTRIDGE, AUDIT_ORPHAN], extra = {}) {
   return {
     rows,

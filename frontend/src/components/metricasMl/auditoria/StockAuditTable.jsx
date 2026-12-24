@@ -105,6 +105,9 @@ function BuildableBadge({ count }) {
   );
 }
 
+// The marks of a product that is not to be sold: it says so instead of asking for a publication.
+const NOT_TO_SELL = ['not_published', 'banlisted', 'not_for_sale', 'production'];
+
 /** The first cell of a product or a variant: toggle, name and its second line. */
 function NodeTitleCell({ row, onToggle }) {
   const { node, type, expanded } = row;
@@ -160,9 +163,12 @@ function NodeTitleCell({ row, onToggle }) {
             <span title="Está en la Banlist: no sale en Productos, Tienda ni las exportaciones. Su stock cuenta igual.">· En la Banlist</span>
           )}
           {node.not_for_sale && (
-            <span title="Está inactivo o su categoría no se vende. Se muestra porque es parte de una PC armada: su stock cuenta.">· Parte de PC</span>
+            <span title="No se vende suelto: es parte de una PC armada. Su stock cuenta igual.">· Parte de PC</span>
           )}
-          {product && !node.not_published && !node.banlisted && !node.not_for_sale && !node.publicacion_activa && node.total.unidades > 0 && (
+          {node.production && (
+            <span title="Es de la categoría Producción de GBP: no se vende y no sale en Productos, Tienda ni las exportaciones. Su stock cuenta igual.">· Producción</span>
+          )}
+          {product && !NOT_TO_SELL.some((mark) => node[mark]) && !node.publicacion_activa && node.total.unidades > 0 && (
             <span className={styles.warning}>
               <TriangleAlert size={11} aria-hidden="true" />
               Con stock sin publicación activa
