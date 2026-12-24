@@ -58,7 +58,7 @@ from app.services.odoo import clientes_reglas
 from app.services.odoo.credenciales import PERMISO_GESTIONAR
 from app.services.odoo import facturas as facturas_odoo
 from app.services.odoo.facturas import AmbienteInesperado, NoSeCierra
-from app.services.odoo.rpc import OdooError, OdooMetodoInexistente, OdooNoConfigurado
+from app.services.odoo.rpc import OdooError, OdooMetodoInexistente, OdooNoConfigurado, OdooNoResponde
 from app.services.permisos_service import PermisosService
 from app.services.ventas_fuera_pedidos import CambioAjeno, DatosInvalidos
 from app.services.ventas_pedidos import CambioInvalido, PedidoNoEncontrado, Receptor
@@ -67,7 +67,7 @@ PERMISO_FACTURAR = "ventas_fuera.issue_invoices"
 
 
 class OdooNoContesta(RuntimeError):
-    """Odoo could not be asked: nothing was changed."""
+    """Odoo did not answer, or answered with an error: nothing was changed."""
 
 
 class SinPdf(LookupError):
@@ -268,8 +268,10 @@ def cerrar(db: Session, usuario: Usuario, pedido_id: int, documento_id: int, not
         raise CambioAjeno(str(error)) from error
     except OdooMetodoInexistente as error:
         raise OdooNoContesta("Falta actualizar Odoo para poder cerrarla desde acá: no se cerró nada.") from error
-    except (OdooError, OdooNoConfigurado, AmbienteInesperado) as error:
+    except OdooNoResponde as error:
         raise OdooNoContesta("Odoo no contestó, así que no se cerró. Probá de nuevo en unos minutos.") from error
+    except (OdooError, OdooNoConfigurado, AmbienteInesperado) as error:
+        raise OdooNoContesta(f"Odoo contestó con un error, así que no se cerró: {error}.") from error
     pedido, _ = _tomar_sin_respuesta(db, usuario, pedido_id, documento_id)
     if comprobante is None:
         ventas_pedidos.resolver_a_mano(db, documento_id, nota, usuario.id)

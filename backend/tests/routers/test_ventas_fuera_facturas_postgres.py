@@ -553,13 +553,20 @@ def test_one_that_odoo_has_issued_is_not_closed(client, db, odoo, venta, worker)
     )
 
 
-@pytest.mark.parametrize("error", [OdooNoResponde("x", "timeout"), OdooCredencialesInvalidas("x", "clave vencida")])
-def test_without_an_answer_from_odoo_nothing_is_closed(client, odoo, venta, worker, error) -> None:
+@pytest.mark.parametrize(
+    ("error", "texto"),
+    [
+        (OdooNoResponde("x", "timeout"), "Odoo no contestó"),
+        (OdooCredencialesInvalidas("x", "clave vencida"), "clave vencida"),  # waiting does not fix it
+        (OdooValidacion("x", "no se puede cancelar"), "no se puede cancelar"),
+    ],
+)
+def test_without_an_answer_from_odoo_nothing_is_closed(client, odoo, venta, worker, error, texto) -> None:
     documento = _que_espera_a_alguien(client, odoo, venta, worker)
     _se_resuelve_en_odoo(odoo)
     odoo.antes["account.move.pricing_cerrar"] = error
     r = _cerrar(client, venta, documento)
-    assert r.status_code == 503 and "no se cerró" in r.text
+    assert r.status_code == 503 and "no se cerró" in r.text and texto in r.text
     assert _ultimo(client, venta) == documento
 
 
