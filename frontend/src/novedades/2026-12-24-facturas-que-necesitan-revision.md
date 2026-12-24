@@ -17,4 +17,4 @@
 1. Abrir **CRM → Venta por fuera** y elegir la venta.
 2. En la caja **Factura**, si dice **La revisa un administrador**, tocar **Preguntar de nuevo**.
 3. Si ya se comprobó en ARCA que no se emitió, tocar **Cerrar sin factura** y escribir qué se encontró.
-4. Si Pricing no la deja cerrar porque puede haberse emitido, avisarle a Sistemas con el número de la venta y lo que se encontró en ARCA. Cuando confirmen, volver a cerrarla.
+4. Si Pricing no la deja cerrar porque puede haberse emitido, avisarle a Sistemas con el número de la venta y lo que se encontró en ARCA. Cuando confirmen que no se emitió (o que se anuló), volver a cerrarla.

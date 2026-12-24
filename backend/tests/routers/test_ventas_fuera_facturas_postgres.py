@@ -593,6 +593,7 @@ def test_one_whose_answer_was_lost_is_first_solved_in_odoo(client, odoo, venta, 
     documento = _que_espera_a_alguien(client, odoo, venta, worker)
     r = _cerrar(client, venta, documento)
     assert r.status_code == 409 and "Avisale a Sistemas" in r.text
+    assert "Cuando te confirmen que no se emitió (o que se anuló), cerrala acá" in r.text
     assert _ultimo(client, venta) == documento
     _facturar(client, client.get(f"{URL}/{venta['id']}").json())
     worker(60)
