@@ -22,9 +22,10 @@ class DocumentMessageCopy(Base):
     odoo_note_id = Column(Integer, nullable=True)
     # When the text that Odoo has was written, edited or deleted. Another one in the message: it has to be copied again.
     copied_version = Column(DateTime(timezone=True), nullable=True)
-    # What the last failed try wanted to copy. The message changed since: it does not wait for the next attempt, so what a
-    # person deleted does not stay in Odoo for hours. NULL while a run has it.
+    # What the last failed try wanted to copy. If the message changed since, it is due at `changed_attempt_at` and not at
+    # `next_attempt_at`, so what a person deleted does not stay in Odoo for hours. NULL while a run has it.
     failed_version = Column(DateTime(timezone=True), nullable=True)
+    changed_attempt_at = Column(DateTime(timezone=True), nullable=True)
     # The note or its invoice was deleted in Odoo: it is not made again.
     stopped = Column(Boolean, nullable=False, default=False, server_default=false())
     attempts = Column(SmallInteger, nullable=False, default=0, server_default="0")

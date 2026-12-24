@@ -71,18 +71,19 @@ def copy(note: Note) -> Optional[int]:
     """Leave Odoo with the message as it is now, whatever a former try did. The note's id, or None when the message was
     deleted before there was one. `Gone` when it must not be made again."""
     domain = [["message_id", "=", _message_id(note)], ["model", "=", INVOICE]]
-    found = _call(NOTE, "search", domain, limit=1)
+    # All of them: if an answer of Odoo ever took so long that the note was made twice, both follow the message.
+    found = sorted(int(note_id) for note_id in _call(NOTE, "search", domain))
     if found:
-        note_id = int(found[0])
-        _call(NOTE, "write", [note_id], {"body": _html(note)})
+        _call(NOTE, "write", found, {"body": _html(note)})
     elif note.note_id is not None:
         raise Gone(f"note {note.note_id}")
     elif note.deleted:
         return None
     else:
-        note_id = _post(note)
-    _files(note, note_id)
-    return note_id
+        found = [_post(note)]
+    for note_id in found:
+        _files(note, note_id)
+    return found[0]
 
 
 def _post(note: Note) -> int:

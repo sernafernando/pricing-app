@@ -79,12 +79,13 @@ class FakeOdoo:
         return note_id
 
     def mail_message_write(self, ids, values) -> bool:
-        note = self.notes[ids[0]]
-        for command, file_id, *_ in values.pop("attachment_ids", []):
-            assert command == 4 and file_id in self.files
-            if file_id not in note["attachment_ids"]:
-                note["attachment_ids"].append(file_id)
-        note.update(values)
+        links = values.pop("attachment_ids", [])
+        for note in [self.notes[note_id] for note_id in ids]:
+            for command, file_id, *_ in links:
+                assert command == 4 and file_id in self.files
+                if file_id not in note["attachment_ids"]:
+                    note["attachment_ids"].append(file_id)
+            note.update(values)
         return True
 
     def ir_attachment_search_read(self, domain, fields) -> list[dict]:
@@ -94,7 +95,7 @@ class FakeOdoo:
     def ir_attachment_create(self, vals_list) -> list[int]:
         created = []
         for values in vals_list:
-            file_id = 700 + len(self.files)
+            file_id = 700 + self.count("ir.attachment.create") - 1
             self.files[file_id] = values
             created.append(file_id)
         return created
@@ -451,16 +452,78 @@ def test_one_that_never_gets_through_does_not_silence_another_problem(db, usuari
     assert len(told) == 2
 
 
-def test_what_is_deleted_while_it_waits_to_retry_does_not_wait(db, usuario, sale, odoo) -> None:  # noqa: F811
+def _two_minutes_pass(db) -> None:  # noqa: F811
+    """After a failure that has to wait hours for its next attempt."""
+    now = datetime.now(UTC)
+    copy = db.scalars(select(DocumentMessageCopy).execution_options(populate_existing=True)).one()
+    assert timedelta(minutes=1) < copy.changed_attempt_at - now <= timedelta(minutes=2)
+    copy.next_attempt_at, copy.changed_attempt_at = now + timedelta(hours=5), now
+    db.commit()
+
+
+def test_what_is_deleted_while_it_waits_to_retry_waits_two_minutes_not_hours(db, usuario, sale, odoo) -> None:  # noqa: F811
     _invoice(db, sale)
     message = _write(db, usuario, sale, "Secreto", ("remito.pdf", PDF))
     odoo.fail = {"ir.attachment.create"}
     assert _run() == {"copied": 0, "failed": 1}  # the note is there, its file is not
-    assert _run() == {"copied": 0, "failed": 0}
+    _two_minutes_pass(db)
+    assert _run() == {"copied": 0, "failed": 0}  # it did not change: it waits its hours
     document_messages.delete(db, usuario, message)
     assert _run() == {"copied": 1, "failed": 0}
     (note,) = odoo.notes.values()
     assert "Secreto" not in note["body"]
+
+
+def test_edited_while_a_slow_odoo_saves_it_the_note_is_not_repeated(db, usuario, sale, odoo) -> None:  # noqa: F811
+    _invoice(db, sale)
+    message = _write(db, usuario, sale, "Hola")
+    post, slow = odoo.account_move_message_post, []
+
+    def still_saving(ids, **values) -> int:
+        slow.append((ids, values))
+        document_messages.edit(db, usuario, message, "Chau")
+        raise OdooNoResponde("account.move.message_post", "connection error (ReadTimeout)")
+
+    odoo.account_move_message_post = still_saving
+    assert _run() == {"copied": 0, "failed": 1}
+    odoo.account_move_message_post = post
+    assert _run() == {"copied": 0, "failed": 0}  # changed or not, Odoo may still be at it
+    (ids, values), *_ = slow
+    post(ids, **values)
+    _two_minutes_pass(db)
+    assert _run() == {"copied": 1, "failed": 0}
+    (note,) = odoo.notes.values()
+    assert "Chau" in note["body"] and "Hola" not in note["body"]
+
+
+def test_what_changes_in_a_note_pricing_knows_does_not_wait(db, usuario, sale, odoo) -> None:  # noqa: F811
+    _invoice(db, sale)
+    message = _write(db, usuario, sale, "Hola")
+    _run()
+    document_messages.edit(db, usuario, message, "Chau")
+    odoo.fail = {"mail.message.write"}
+    assert _run() == {"copied": 0, "failed": 1}
+    odoo.fail = set()
+    document_messages.delete(db, usuario, message)
+    assert _run() == {"copied": 1, "failed": 0}
+    (note,) = odoo.notes.values()
+    assert note["body"].endswith("<p>Mensaje eliminado en Pricing</p>")
+
+
+def test_if_a_note_was_repeated_both_change_and_neither_keeps_what_was_deleted(db, usuario, sale, odoo) -> None:  # noqa: F811
+    _invoice(db, sale)
+    message = _write(db, usuario, sale, "Hola", ("remito.pdf", PDF))
+    _run()
+    (first,) = odoo.notes.values()
+    odoo.notes[999] = {**first, "attachment_ids": []}
+    document_messages.edit(db, usuario, message, "Chau")
+    assert _run() == {"copied": 1, "failed": 0}
+    assert ["Chau" in note["body"] for note in odoo.notes.values()] == [True, True]
+    assert {f["res_id"] for f in odoo.files.values()} == set(odoo.notes)
+    document_messages.delete(db, usuario, message)
+    assert _run() == {"copied": 1, "failed": 0}
+    assert all(note["body"].endswith("<p>Mensaje eliminado en Pricing</p>") for note in odoo.notes.values())
+    assert odoo.files == {} and len(odoo.notes) == 2
 
 
 def test_a_note_on_another_invoice_is_found_when_pricing_lost_track_of_it(db, usuario, sale, odoo) -> None:  # noqa: F811

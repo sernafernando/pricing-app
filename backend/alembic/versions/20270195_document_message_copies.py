@@ -35,6 +35,7 @@ def upgrade() -> None:
         sa.Column("odoo_note_id", sa.Integer(), nullable=True),
         sa.Column("copied_version", sa.DateTime(timezone=True), nullable=True),
         sa.Column("failed_version", sa.DateTime(timezone=True), nullable=True),
+        sa.Column("changed_attempt_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column("stopped", sa.Boolean(), nullable=False, server_default=sa.false()),
         sa.Column("attempts", sa.SmallInteger(), nullable=False, server_default="0"),
         sa.Column("next_attempt_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()),

@@ -8,7 +8,7 @@
   transaction is open meanwhile, two runs never take the same one, and a run that dies leaves it to a later one.
 - A failure backs off as the other Odoo jobs, keeping only its type. The `MAX_INTENTOS`-th rings the bell, once
   for all the ones failing for the same reason, and it goes on. One message that fails does not stop the others, and one
-  that was edited or deleted since does not wait.
+  that was edited or deleted since waits `SETTLE` at most.
 - With Odoo or the system operator not configured nothing is attempted.
 """
 
@@ -18,7 +18,7 @@ import logging
 from datetime import UTC, datetime, time, timedelta
 from typing import Any, Optional
 
-from sqlalchemy import func, literal, or_, select, update
+from sqlalchemy import and_, func, literal, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
@@ -42,6 +42,8 @@ HANDLER_NAME = "odoo.messages"
 NOTICE = "odoo.message_error"
 # Longer than a message can take: ten files of `messages.FILE_TIMEOUT`, and the calls around them.
 CLAIM = timedelta(minutes=15)
+# After a try that may have made the note, Odoo may still be saving it: looking for it sooner would make another one.
+SETTLE = timedelta(minutes=2)
 
 _VERSION = func.coalesce(DocumentMessage.deleted_at, DocumentMessage.edited_at, DocumentMessage.created_at)
 
@@ -88,7 +90,10 @@ def _due() -> list[tuple[int, datetime]]:
                 DocumentMessageCopy.stopped.is_(False),
                 or_(
                     DocumentMessageCopy.next_attempt_at <= datetime.now(UTC),
-                    DocumentMessageCopy.failed_version != _VERSION,
+                    and_(
+                        DocumentMessageCopy.failed_version != _VERSION,
+                        DocumentMessageCopy.changed_attempt_at <= datetime.now(UTC),
+                    ),
                 ),
                 DocumentMessageCopy.copied_version.is_distinct_from(_VERSION),
             )
@@ -170,16 +175,23 @@ def _charge(message_id: int, claim: datetime, version: Optional[datetime], error
     """Record a failure, never its text: it could have what the person wrote."""
     with get_background_db() as db:
         found = db.execute(
-            select(DocumentMessageCopy.attempts, DocumentMessage.document_id)
+            select(DocumentMessageCopy.attempts, DocumentMessageCopy.odoo_note_id, DocumentMessage.document_id)
             .join(DocumentMessage, DocumentMessage.id == DocumentMessageCopy.message_id)
             .where(DocumentMessageCopy.message_id == message_id)
         ).one_or_none()
         if found is None:
             return
         attempts = found.attempts + 1
-        retry = datetime.now(UTC) + backoff(attempts)
+        now = datetime.now(UTC)
+        retry = now + backoff(attempts)
+        changed = now + SETTLE if found.odoo_note_id is None else now
         described = _descripcion_error(error)
-        failure = {"attempts": attempts, "last_error": described, "failed_version": version}
+        failure = {
+            "attempts": attempts,
+            "last_error": described,
+            "failed_version": version,
+            "changed_attempt_at": changed,
+        }
         if not _move(db, message_id, claim, next_attempt_at=retry, **failure):
             return
         if attempts == MAX_INTENTOS and not _told(db, message_id, described):
@@ -189,7 +201,8 @@ def _charge(message_id: int, claim: datetime, version: Optional[datetime], error
                 tipo=NOTICE,
                 mensaje=(
                     f"No se pudo copiar a Odoo un mensaje de la venta N° {found.document_id} tras {attempts} intentos "
-                    f"({type(error).__name__}). Sigue en Pricing y se sigue reintentando. Si fallan otros por lo mismo, no se avisa por cada uno."
+                    f"({type(error).__name__}). Sigue en Pricing y se sigue reintentando. "
+                    "Si fallan otros por lo mismo, no se avisa por cada uno."
                 ),
                 severidad=SeveridadNotificacion.WARNING,
             )
