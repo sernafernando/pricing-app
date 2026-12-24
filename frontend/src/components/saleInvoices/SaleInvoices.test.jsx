@@ -312,6 +312,9 @@ describe('an issued one', () => {
     answers(INVOICES.issued);
     show({ editable: false });
     await user.click(await screen.findByRole('button', { name: 'Nota de crédito' }));
+    await user.type(screen.getByRole('textbox', { name: 'Motivo' }), 'no ');
+    expect(button('Hacer la nota de crédito (prueba)')).toBeDisabled();
+    await user.clear(screen.getByRole('textbox', { name: 'Motivo' }));
     await user.type(screen.getByRole('textbox', { name: 'Motivo' }), 'Devolución');
     answers(INVOICES.credited);
     api.post.mockRejectedValue(failure(409, 'Esa factura ya tiene su nota de crédito.'));

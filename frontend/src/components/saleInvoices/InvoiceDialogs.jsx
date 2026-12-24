@@ -4,6 +4,7 @@ import { dinero } from '../ventasFueraPdf/formato';
 import { isTest, nameOf } from './invoiceState';
 import styles from './SaleInvoices.module.css';
 
+const MIN_REASON = 3; // as the service
 const MAX_REASON = 200;
 
 /** Once: who it is for, how much, and that it is a test. */
@@ -53,7 +54,7 @@ export function CreditDialog({ invoice, environment, sending, error, onConfirm, 
           onConfirm={() => onConfirm(reason.trim())}
           confirmText={isTest(environment) ? 'Hacer la nota de crédito (prueba)' : 'Hacer la nota de crédito'}
           confirmLoading={sending}
-          confirmDisabled={!reason.trim()}
+          confirmDisabled={reason.trim().length < MIN_REASON}
         />
       }
     >
