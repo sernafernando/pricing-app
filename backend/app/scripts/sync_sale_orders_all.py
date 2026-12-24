@@ -39,7 +39,15 @@ from app.models.sale_order_header import SaleOrderHeader
 from app.models.sale_order_detail import SaleOrderDetail
 from app.models.sale_order_header_history import SaleOrderHeaderHistory
 from app.models.sale_order_detail_history import SaleOrderDetailHistory
-from app.scripts._single_run import record_failure, record_rows, single_run
+from app.scripts._single_run import (
+    async_write_turn,
+    error_text,
+    is_deadlock,
+    record_failure,
+    record_rows,
+    retry_deadlock_once,
+    single_run,
+)
 from app.services.gbp.lectura import DIAS_SIEMPRE_CON_DATOS, erp_rows
 from app.services.sale_orders.superseded import detail_tracking_values, mark_superseded_lines
 
@@ -62,6 +70,95 @@ def parse_dt(val: str | None) -> datetime | None:
         return dateutil_parser.parse(val)
     except (ValueError, TypeError):
         return None
+
+
+def _write_headers(db: Session, data: list[dict]) -> tuple[int, int, int]:
+    """Upserts GBP's headers and commits: (new, updated, errors). A deadlock is raised, for the caller to repeat it."""
+    nuevos = 0
+    actualizados = 0
+    errores = 0
+
+    for record in data:
+        try:
+            comp_id = record.get("comp_id")
+            bra_id = record.get("bra_id")
+            soh_id = record.get("soh_id")
+
+            if not all([comp_id, bra_id, soh_id]):
+                errores += 1
+                continue
+
+            # Buscar existente
+            existente = (
+                db.query(SaleOrderHeader)
+                .filter(
+                    and_(
+                        SaleOrderHeader.comp_id == comp_id,
+                        SaleOrderHeader.bra_id == bra_id,
+                        SaleOrderHeader.soh_id == soh_id,
+                    )
+                )
+                .first()
+            )
+
+            # Datos principales + campos necesarios para traza/envíos
+            datos = {
+                "comp_id": comp_id,
+                "bra_id": bra_id,
+                "soh_id": soh_id,
+                "soh_cd": parse_dt(record.get("soh_cd")),
+                "soh_deliverydate": parse_dt(record.get("soh_deliveryDate")),
+                "cust_id": record.get("cust_id"),
+                "sm_id": record.get("sm_id"),
+                "st_id": record.get("st_id"),
+                "soh_total": record.get("soh_total"),
+                "soh_quotation": record.get("soh_quotation"),
+                "soh_observation1": record.get("soh_observation1"),
+                "soh_observation2": record.get("soh_observation2"),
+                "soh_lastupdate": parse_dt(record.get("soh_lastUpdate")),
+                "mlo_id": record.get("mlo_id"),
+                "soh_mlid": record.get("soh_MLId"),
+                "soh_mlguia": record.get("soh_MLGUIA"),
+                "soh_internalannotation": record.get("soh_internalAnnotation"),
+                "prli_id": record.get("prli_id"),
+                "ssos_id": record.get("ssos_id"),
+                "df_id": record.get("df_id"),
+                "user_id": record.get("user_id"),
+                "stor_id": record.get("stor_id"),
+                "soh_deliveryaddress": record.get("soh_deliveryAddress"),
+                "soh_mldeliverylabel": record.get("soh_MLdeliveryLabel"),
+                # Campos de TiendaNube
+                "ws_internalid": record.get("ws_internalID"),
+                "tiendanube_number": record.get("tiendaNube_number"),
+                # Campo de ML shipping — necesario para cruzar estado ERP en envíos flex
+                "mlshippingid": record.get("MLShippingID"),
+                # GBP returned the order: it is not gone (clears the sync_archived_orders flag)
+                "soh_borrado_en_gbp_at": None,
+            }
+
+            if existente:
+                for key, value in datos.items():
+                    setattr(existente, key, value)
+                actualizados += 1
+            else:
+                nuevo = SaleOrderHeader(**datos)
+                db.add(nuevo)
+                nuevos += 1
+
+            # Commit cada 500
+            if (nuevos + actualizados) % 500 == 0:
+                db.commit()
+
+        except Exception as e:
+            if is_deadlock(e):
+                raise
+            errores += 1
+            if errores <= 5:
+                print(f"\n  ⚠️  Error en registro: {error_text(e)}")
+            continue
+
+    db.commit()
+    return nuevos, actualizados, errores
 
 
 async def sync_sale_order_header(db: Session, days: int = 7):
@@ -99,96 +196,15 @@ async def sync_sale_order_header(db: Session, days: int = 7):
             print("✓ (sin datos)")
             return (0, 0, 0)
 
-        nuevos = 0
-        actualizados = 0
-        errores = 0
-
-        for record in data:
-            try:
-                comp_id = record.get("comp_id")
-                bra_id = record.get("bra_id")
-                soh_id = record.get("soh_id")
-
-                if not all([comp_id, bra_id, soh_id]):
-                    errores += 1
-                    continue
-
-                # Buscar existente
-                existente = (
-                    db.query(SaleOrderHeader)
-                    .filter(
-                        and_(
-                            SaleOrderHeader.comp_id == comp_id,
-                            SaleOrderHeader.bra_id == bra_id,
-                            SaleOrderHeader.soh_id == soh_id,
-                        )
-                    )
-                    .first()
-                )
-
-                # Datos principales + campos necesarios para traza/envíos
-                datos = {
-                    "comp_id": comp_id,
-                    "bra_id": bra_id,
-                    "soh_id": soh_id,
-                    "soh_cd": parse_dt(record.get("soh_cd")),
-                    "soh_deliverydate": parse_dt(record.get("soh_deliveryDate")),
-                    "cust_id": record.get("cust_id"),
-                    "sm_id": record.get("sm_id"),
-                    "st_id": record.get("st_id"),
-                    "soh_total": record.get("soh_total"),
-                    "soh_quotation": record.get("soh_quotation"),
-                    "soh_observation1": record.get("soh_observation1"),
-                    "soh_observation2": record.get("soh_observation2"),
-                    "soh_lastupdate": parse_dt(record.get("soh_lastUpdate")),
-                    "mlo_id": record.get("mlo_id"),
-                    "soh_mlid": record.get("soh_MLId"),
-                    "soh_mlguia": record.get("soh_MLGUIA"),
-                    "soh_internalannotation": record.get("soh_internalAnnotation"),
-                    "prli_id": record.get("prli_id"),
-                    "ssos_id": record.get("ssos_id"),
-                    "df_id": record.get("df_id"),
-                    "user_id": record.get("user_id"),
-                    "stor_id": record.get("stor_id"),
-                    "soh_deliveryaddress": record.get("soh_deliveryAddress"),
-                    "soh_mldeliverylabel": record.get("soh_MLdeliveryLabel"),
-                    # Campos de TiendaNube
-                    "ws_internalid": record.get("ws_internalID"),
-                    "tiendanube_number": record.get("tiendaNube_number"),
-                    # Campo de ML shipping — necesario para cruzar estado ERP en envíos flex
-                    "mlshippingid": record.get("MLShippingID"),
-                    # GBP returned the order: it is not gone (clears the sync_archived_orders flag)
-                    "soh_borrado_en_gbp_at": None,
-                }
-
-                if existente:
-                    for key, value in datos.items():
-                        setattr(existente, key, value)
-                    actualizados += 1
-                else:
-                    nuevo = SaleOrderHeader(**datos)
-                    db.add(nuevo)
-                    nuevos += 1
-
-                # Commit cada 500
-                if (nuevos + actualizados) % 500 == 0:
-                    db.commit()
-
-            except Exception as e:
-                errores += 1
-                if errores <= 5:
-                    print(f"\n  ⚠️  Error en registro: {str(e)}")
-                continue
-
-        db.commit()
+        nuevos, actualizados, errores = retry_deadlock_once(db, lambda: _write_headers(db, data))
         print(f"✓ ({nuevos} nuevos, {actualizados} actualizados, {errores} errores)")
         record_rows("sync_sale_order_header", errores, len(data))
         return (nuevos, actualizados, errores)
 
     except Exception as e:
-        print(f"❌ Error: {str(e)}")
+        print(f"❌ Error: {error_text(e)}")
         db.rollback()
-        record_failure(f"sync_sale_order_header: {e}")
+        record_failure(f"sync_sale_order_header: {error_text(e)}")
         return (0, 0, 0)
 
 
@@ -313,25 +329,25 @@ async def sync_sale_order_detail(db: Session, days: int = 7):
                     except Exception as commit_err:
                         db.rollback()
                         errores += 1
-                        record_failure(f"commit de sync_sale_order_detail: {str(commit_err)[:200]}")
+                        record_failure(f"commit de sync_sale_order_detail: {error_text(commit_err)}")
                         error_key = type(commit_err).__name__
                         errores_por_tipo[error_key] = errores_por_tipo.get(error_key, 0) + 1
                         if errores <= 3:
-                            print(f"\n  ⚠️  Error en commit: {str(commit_err)[:100]}")
+                            print(f"\n  ⚠️  Error en commit: {error_text(commit_err)}")
 
             except Exception as e:
                 errores += 1
                 error_key = type(e).__name__
                 errores_por_tipo[error_key] = errores_por_tipo.get(error_key, 0) + 1
                 if errores <= 3:
-                    print(f"\n  ⚠️  Error: {str(e)[:100]}")
+                    print(f"\n  ⚠️  Error: {error_text(e)}")
                 continue
 
         try:
             db.commit()
         except Exception as e:
             db.rollback()
-            record_failure(f"commit final de sync_sale_order_detail: {str(e)[:200]}")
+            record_failure(f"commit final de sync_sale_order_detail: {error_text(e)}")
             if errores_por_tipo:
                 print(f"\n  📊 Errores por tipo: {errores_por_tipo}")
         print(f"✓ ({nuevos} nuevos, {actualizados} actualizados, {errores} errores)")
@@ -346,15 +362,15 @@ async def sync_sale_order_detail(db: Session, days: int = 7):
                 print(f"  🔁 Líneas reemplazadas marcadas: {marcadas} ({omitidos} pedidos sin confirmar)")
         except Exception as e:
             db.rollback()
-            print(f"\n  ⚠️  Error marcando líneas reemplazadas: {str(e)[:200]}")
-            record_failure(f"líneas reemplazadas: {str(e)[:200]}")
+            print(f"\n  ⚠️  Error marcando líneas reemplazadas: {error_text(e)}")
+            record_failure(f"líneas reemplazadas: {error_text(e)}")
         record_rows("sync_sale_order_detail", errores, len(data))
         return (nuevos, actualizados, errores)
 
     except Exception as e:
-        print(f"❌ Error: {str(e)}")
+        print(f"❌ Error: {error_text(e)}")
         db.rollback()
-        record_failure(f"sync_sale_order_detail: {e}")
+        record_failure(f"sync_sale_order_detail: {error_text(e)}")
         return (0, 0, 0)
 
 
@@ -488,7 +504,7 @@ async def sync_sale_order_header_history(db: Session, days: int = 7):
                 errores += 1
                 # Loggear primeros 10 errores Y cualquier error del pedido 10280
                 if errores <= 10 or soh_id == 10280:
-                    print(f"\n  ⚠️  Error en soh_id={soh_id}: {str(e)[:200]}")
+                    print(f"\n  ⚠️  Error en soh_id={soh_id}: {error_text(e)}")
                 continue
 
         db.commit()
@@ -497,9 +513,9 @@ async def sync_sale_order_header_history(db: Session, days: int = 7):
         return (nuevos, actualizados, 0)
 
     except Exception as e:
-        print(f"❌ Error: {str(e)}")
+        print(f"❌ Error: {error_text(e)}")
         db.rollback()
-        record_failure(f"sync_sale_order_header_history: {e}")
+        record_failure(f"sync_sale_order_header_history: {error_text(e)}")
         return (0, 0, 0)
 
 
@@ -611,7 +627,7 @@ async def sync_sale_order_detail_history(db: Session, days: int = 7):
             except Exception as e:
                 errores += 1
                 if (nuevos + actualizados) < 5:
-                    print(f"\n  ⚠️  Error en registro: {str(e)[:100]}")
+                    print(f"\n  ⚠️  Error en registro: {error_text(e)}")
                 continue
 
         db.commit()
@@ -620,9 +636,9 @@ async def sync_sale_order_detail_history(db: Session, days: int = 7):
         return (nuevos, actualizados, 0)
 
     except Exception as e:
-        print(f"❌ Error: {str(e)}")
+        print(f"❌ Error: {error_text(e)}")
         db.rollback()
-        record_failure(f"sync_sale_order_detail_history: {e}")
+        record_failure(f"sync_sale_order_detail_history: {error_text(e)}")
         return (0, 0, 0)
 
 
@@ -651,32 +667,37 @@ async def main_async(days: int = 7):
         # Script standalone: una sola sesión (NullPool, no compite con nadie)
         db = SessionLocal()
         try:
-            result_header = await sync_sale_order_header(db, days)
-            result_detail = await sync_sale_order_detail(db, days)
-            result_header_hist = await sync_sale_order_header_history(db, days)
-            result_detail_hist = await sync_sale_order_detail_history(db, days)
+            async with async_write_turn("tb_sale_order_header"):
+                result_header = await sync_sale_order_header(db, days)
+            async with async_write_turn("tb_sale_order_detail"):
+                result_detail = await sync_sale_order_detail(db, days)
+            async with async_write_turn("tb_sale_order_header_history"):
+                result_header_hist = await sync_sale_order_header_history(db, days)
+            async with async_write_turn("tb_sale_order_detail_history"):
+                result_detail_hist = await sync_sale_order_detail_history(db, days)
         except Exception as e:
-            print(f"\n❌ Error durante la sincronización: {str(e)}")
-            import traceback
-
-            traceback.print_exc()
+            print(f"\n❌ Error durante la sincronización: {error_text(e)}", file=sys.stderr)
             db.rollback()
             sys.exit(1)
         finally:
             db.close()
     else:
         # Background task en uvicorn: sesión corta por tabla para no drenar el pool
-        with get_background_db() as db:
-            result_header = await sync_sale_order_header(db, days)
+        async with async_write_turn("tb_sale_order_header"):
+            with get_background_db() as db:
+                result_header = await sync_sale_order_header(db, days)
 
-        with get_background_db() as db:
-            result_detail = await sync_sale_order_detail(db, days)
+        async with async_write_turn("tb_sale_order_detail"):
+            with get_background_db() as db:
+                result_detail = await sync_sale_order_detail(db, days)
 
-        with get_background_db() as db:
-            result_header_hist = await sync_sale_order_header_history(db, days)
+        async with async_write_turn("tb_sale_order_header_history"):
+            with get_background_db() as db:
+                result_header_hist = await sync_sale_order_header_history(db, days)
 
-        with get_background_db() as db:
-            result_detail_hist = await sync_sale_order_detail_history(db, days)
+        async with async_write_turn("tb_sale_order_detail_history"):
+            with get_background_db() as db:
+                result_detail_hist = await sync_sale_order_detail_history(db, days)
 
     print("\n" + "=" * 60)
     print("✅ SINCRONIZACIÓN COMPLETADA")
