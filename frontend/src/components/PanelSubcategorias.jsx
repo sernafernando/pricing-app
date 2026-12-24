@@ -1,6 +1,7 @@
 import { useState, useEffect, useMemo } from 'react';
 import { Search, Plus, Check, X, Layers, Tag, EyeOff, Eye, Pencil } from 'lucide-react';
 import api from '../services/api';
+import PhoneTable from './kit/PhoneTable';
 import styles from './PanelSubcategorias.module.css';
 
 export default function PanelSubcategorias() {
@@ -578,7 +579,7 @@ export default function PanelSubcategorias() {
       )}
 
       {/* Tabla */}
-      <div className="table-container-tesla">
+      <PhoneTable className="table-container-tesla" fixed={3}>
         <table className="table-tesla">
           <thead className="table-tesla-head">
             <tr>
@@ -663,7 +664,7 @@ export default function PanelSubcategorias() {
             )}
           </tbody>
         </table>
-      </div>
+      </PhoneTable>
     </div>
   );
 }

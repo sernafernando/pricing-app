@@ -355,3 +355,12 @@
 .filaOculta:hover {
   opacity: 0.7;
 }
+
+/* Phone: a group's long name would make this column wider than the screen. */
+@media (max-width: 768px) {
+  .grupoSelectInline {
+    max-width: 200px;
+    min-height: 40px;
+    font-size: 16px;
+  }
+}

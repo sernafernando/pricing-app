@@ -11,6 +11,7 @@ import { VistaMes, VistaTiempo } from '../components/odooCalendario/Vistas';
 import { motivo } from '../components/odooCalendario/errores';
 import { conNombres } from '../components/odooCalendario/nombres';
 import useDragSensors from '../hooks/useDragSensors';
+import useIsPhone from '../hooks/useIsPhone';
 import { useAuthStore } from '../store/authStore';
 import { diasDelEvento, diasDeVista, hoy as hoyBA, moverEvento, paso, rango, titulo } from '../components/odooCalendario/fechas';
 import styles from '../components/odooCalendario/Calendario.module.css';
@@ -44,6 +45,8 @@ const mismoMomento = (a, b, todoElDia) => (todoElDia ? a.slice(0, 10) === b.slic
  * system operator's key, so a person without Odoo sees them too), open read-only, and the "Cumpleaños" checkbox hides
  * them (remembered per browser). Without `odoo.calendario_tareas` only the birthdays show: no own events, team or new.
  *
+ * On a phone it opens on the day, and a week or a month slides sideways inside its frame, with the asked day in sight.
+ *
  * "Pegar o arrastrar invitación" (same permission as creating): a Google Calendar / Meet invite, pasted or dropped as
  * invite.ics, is read without AI and opens "Nuevo evento" filled in; the person reviews it and saves it as always.
  */
@@ -53,7 +56,9 @@ export default function OdooCalendario() {
   const verEquipo = usaOdoo && tienePermiso('odoo.ver_equipo');
   const [params, setParams] = useSearchParams();
   const hoy = useMemo(() => hoyBA(), []);
-  const vista = VISTAS.some((v) => v.id === params.get('vista')) ? params.get('vista') : 'semana';
+  // On a phone it opens on the day: a week's columns do not fit. A link that names its view keeps it.
+  const porDefecto = useIsPhone() ? 'dia' : 'semana';
+  const vista = VISTAS.some((v) => v.id === params.get('vista')) ? params.get('vista') : porDefecto;
   const fecha = DIA_RE.test(params.get('fecha') ?? '') ? params.get('fecha') : hoy;
 
   const [eventos, setEventos] = useState([]);
@@ -268,9 +273,9 @@ export default function OdooCalendario() {
       )}
       <DndContext sensors={sensors} onDragEnd={alSoltar}>
         {vista === 'mes' ? (
-          <VistaMes dias={dias} mes={fecha.slice(0, 7)} {...comunes} onIrADia={(dia) => ir({ vista: 'dia', fecha: dia })} />
+          <VistaMes key={fecha.slice(0, 7)} dias={dias} fecha={fecha} mes={fecha.slice(0, 7)} {...comunes} onIrADia={(dia) => ir({ vista: 'dia', fecha: dia })} />
         ) : (
-          <VistaTiempo key={`${vista}-${dias[0]}`} dias={dias} {...comunes} />
+          <VistaTiempo key={`${vista}-${dias[0]}`} dias={dias} fecha={fecha} {...comunes} />
         )}
       </DndContext>
       {pegando && (

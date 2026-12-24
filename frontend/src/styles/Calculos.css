@@ -547,3 +547,62 @@
     padding: 12px;
   }
 }
+
+/* Phone (tablas-celular): the bar wraps, the instalments of a row stay on screen while its table slides, and the edit
+   window shows its fields two by two. */
+@media (max-width: 768px) {
+  .acciones-masivas-bar,
+  .cuotas-header-expandido {
+    flex-wrap: wrap;
+    gap: 12px;
+  }
+
+  .acciones-masivas-bar {
+    padding: 12px;
+  }
+
+  .acciones-center,
+  .acciones-center .filtro-select {
+    flex: 1 1 100%;
+  }
+
+  .calculos-table th:nth-child(2),
+  .calculos-table td:nth-child(2) {
+    min-width: 0;
+  }
+
+  .calculos-table td {
+    white-space: nowrap;
+  }
+
+  .fila-expandida .cuotas-expandidas {
+    position: sticky;
+    left: 0;
+    width: calc(100vw - 32px);
+    white-space: normal;
+  }
+
+  .calculos-edicion-campos {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+  }
+
+  .calculos-edicion-campos label {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    color: var(--text-secondary);
+    font-size: 14px;
+  }
+
+  .calculos-edicion-campos label:first-child {
+    grid-column: 1 / -1;
+  }
+
+  .calculos-edicion-campos .edit-input {
+    width: 100%;
+    min-height: 44px;
+    padding: 8px;
+  }
+}

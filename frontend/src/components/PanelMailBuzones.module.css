@@ -262,3 +262,23 @@
   padding: var(--spacing-md) var(--spacing-lg);
   border-top: 1px solid var(--border-color);
 }
+
+/* ---------- Phone (tablas-celular) ---------- */
+@media (max-width: 768px) {
+  .panel {
+    width: 100%;
+  }
+
+  .botones {
+    flex-wrap: wrap;
+  }
+
+  .tabla .botones {
+    flex-wrap: nowrap;
+  }
+
+  /* The last column was squeezed to its buttons' minimum: in a sliding table it takes what they need. */
+  .tabla .acciones {
+    width: auto;
+  }
+}

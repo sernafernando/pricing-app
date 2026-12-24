@@ -416,3 +416,65 @@
 .aviso-grupos.error {
   color: var(--color-red);
 }
+
+/* Phone (tablas-celular): the panel's own rules only; its tables and windows take theirs from PhoneTable and phone.module.css. */
+@media (max-width: 768px) {
+  .panel-comisiones {
+    padding: 12px 0;
+  }
+
+  .panel-comisiones .panel-header,
+  .panel-comisiones .version-info,
+  .panel-comisiones .modal-footer {
+    flex-wrap: wrap;
+  }
+
+  .panel-comisiones .panel-header {
+    gap: 12px;
+  }
+
+  .panel-comisiones .version-info {
+    align-items: center;
+    gap: 8px 12px;
+  }
+
+  /* A group's name on its own line, over its % and its button. */
+  .panel-comisiones .version-info:has(> .input-comision) > span:first-child {
+    flex: 1 0 100%;
+  }
+
+  .panel-comisiones .version-info > .input-comision {
+    width: 96px;
+  }
+
+  .panel-comisiones .tabla-comisiones-wrapper,
+  .panel-comisiones .historial-versiones {
+    padding: 16px 12px;
+  }
+
+  .panel-comisiones .modal-comisiones {
+    width: 100%;
+  }
+
+  .panel-comisiones .modal-body,
+  .panel-comisiones .modal-header,
+  .panel-comisiones .modal-footer {
+    padding: 12px;
+  }
+
+  .panel-comisiones .adicionales-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .panel-comisiones .adicional-item {
+    flex-wrap: wrap;
+  }
+
+  .panel-comisiones .adicional-item label {
+    flex-basis: 100%;
+  }
+
+  .panel-comisiones .tabla-edicion td {
+    white-space: nowrap;
+  }
+}

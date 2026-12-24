@@ -1,6 +1,8 @@
 import { useState, useEffect } from 'react';
 import api from '../services/api';
 import { formatDateOnly, toLocalDateString } from '../utils/dateUtils';
+import PhoneTable from './kit/PhoneTable';
+import phone from '../styles/phone.module.css';
 import './PanelComisiones.css';
 import { useModalClickOutside } from '../hooks/useModalClickOutside';
 
@@ -250,11 +252,11 @@ export default function PanelComisiones() {
   };
 
   if (cargando && !versionActual) {
-    return <div className="panel-comisiones">Cargando...</div>;
+    return <div className={`panel-comisiones ${phone.screen}`}>Cargando...</div>;
   }
 
   return (
-    <div className="panel-comisiones">
+    <div className={`panel-comisiones ${phone.screen}`}>
       <div className="panel-header">
         <h2>Gestión de Comisiones</h2>
         <button
@@ -315,47 +317,49 @@ export default function PanelComisiones() {
       {comisionesCalculadas.length > 0 && (
         <div className="tabla-comisiones-wrapper">
           <h3>Matriz de Comisiones Vigentes</h3>
-          <table className="tabla-comisiones">
-            <thead>
-              <tr>
-                <th>Grupo</th>
-                <th>Lista 4 (Base)</th>
-                <th>3 Cuotas</th>
-                <th>6 Cuotas</th>
-                <th>9 Cuotas</th>
-                <th>12 Cuotas</th>
-              </tr>
-            </thead>
-            <tbody>
-              {comisionesCalculadas.map(row => (
-                <tr key={row.grupo_id}>
-                  <td className="grupo-cell">Grupo {row.grupo_id}</td>
-                  <td>{row.lista_4.toFixed(2)}%</td>
-                  <td>{row.lista_3_cuotas.toFixed(2)}%</td>
-                  <td>{row.lista_6_cuotas.toFixed(2)}%</td>
-                  <td>{row.lista_9_cuotas.toFixed(2)}%</td>
-                  <td>{row.lista_12_cuotas.toFixed(2)}%</td>
+          <PhoneTable>
+            <table className="tabla-comisiones">
+              <thead>
+                <tr>
+                  <th>Grupo</th>
+                  <th>Lista 4 (Base)</th>
+                  <th>3 Cuotas</th>
+                  <th>6 Cuotas</th>
+                  <th>9 Cuotas</th>
+                  <th>12 Cuotas</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {comisionesCalculadas.map(row => (
+                  <tr key={row.grupo_id}>
+                    <td className="grupo-cell">Grupo {row.grupo_id}</td>
+                    <td>{row.lista_4.toFixed(2)}%</td>
+                    <td>{row.lista_3_cuotas.toFixed(2)}%</td>
+                    <td>{row.lista_6_cuotas.toFixed(2)}%</td>
+                    <td>{row.lista_9_cuotas.toFixed(2)}%</td>
+                    <td>{row.lista_12_cuotas.toFixed(2)}%</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </PhoneTable>
         </div>
       )}
 
       {mostrarFormNuevaVersion && (
         <div
           ref={modalNuevaVersion.overlayRef}
-          className="modal-overlay"
+          className={`modal-overlay ${phone.overlay}`}
           onMouseDown={modalNuevaVersion.handleOverlayMouseDown}
           onClick={modalNuevaVersion.handleOverlayClick}
         >
-          <div className="modal-comisiones" onClick={(e) => e.stopPropagation()}>
+          <div className={`modal-comisiones ${phone.modal}`} onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">
               <h2>{versionSeleccionada && versionSeleccionada.activo ? 'Editar Versión de Comisiones' : 'Nueva Versión de Comisiones'}</h2>
-              <button onClick={() => setMostrarFormNuevaVersion(false)} className="close-btn">✕</button>
+              <button onClick={() => setMostrarFormNuevaVersion(false)} className="close-btn" aria-label="Cerrar">✕</button>
             </div>
 
-            <div className="modal-body">
+            <div className={`modal-body ${phone.modalBody}`}>
               <div className="form-group">
                 <label>Nombre de la versión</label>
                 <input
@@ -405,40 +409,42 @@ export default function PanelComisiones() {
 
               <div className="tabla-edicion-wrapper">
                 <h4>Comisiones Base por Grupo (Lista 4)</h4>
-                <table className="tabla-edicion">
-                  <thead>
-                    <tr>
-                      <th>Grupo</th>
-                      <th>Base</th>
-                      <th>3 Cuotas</th>
-                      <th>6 Cuotas</th>
-                      <th>9 Cuotas</th>
-                      <th>12 Cuotas</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {nuevaVersion.comisiones_base.map(cb => (
-                      <tr key={cb.grupo_id}>
-                        <td className="grupo-cell">{nombreGrupo(cb.grupo_id)}</td>
-                        <td>
-                          <input
-                            type="number"
-                            step="0.01"
-                            aria-label={`Comisión base de ${nombreGrupo(cb.grupo_id)}`}
-                            value={cb.comision_base ?? ''}
-                            onChange={(e) => actualizarComisionBase(cb.grupo_id, e.target.value)}
-                            className="input-comision"
-                          />
-                          <span>%</span>
-                        </td>
-                        <td className="calc-cell">{calcularComisionCuotas(cb.grupo_id, 3)}%</td>
-                        <td className="calc-cell">{calcularComisionCuotas(cb.grupo_id, 6)}%</td>
-                        <td className="calc-cell">{calcularComisionCuotas(cb.grupo_id, 9)}%</td>
-                        <td className="calc-cell">{calcularComisionCuotas(cb.grupo_id, 12)}%</td>
+                <PhoneTable>
+                  <table className="tabla-edicion">
+                    <thead>
+                      <tr>
+                        <th>Grupo</th>
+                        <th>Base</th>
+                        <th>3 Cuotas</th>
+                        <th>6 Cuotas</th>
+                        <th>9 Cuotas</th>
+                        <th>12 Cuotas</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
+                    </thead>
+                    <tbody>
+                      {nuevaVersion.comisiones_base.map(cb => (
+                        <tr key={cb.grupo_id}>
+                          <td className="grupo-cell">{nombreGrupo(cb.grupo_id)}</td>
+                          <td>
+                            <input
+                              type="number"
+                              step="0.01"
+                              aria-label={`Comisión base de ${nombreGrupo(cb.grupo_id)}`}
+                              value={cb.comision_base ?? ''}
+                              onChange={(e) => actualizarComisionBase(cb.grupo_id, e.target.value)}
+                              className="input-comision"
+                            />
+                            <span>%</span>
+                          </td>
+                          <td className="calc-cell">{calcularComisionCuotas(cb.grupo_id, 3)}%</td>
+                          <td className="calc-cell">{calcularComisionCuotas(cb.grupo_id, 6)}%</td>
+                          <td className="calc-cell">{calcularComisionCuotas(cb.grupo_id, 9)}%</td>
+                          <td className="calc-cell">{calcularComisionCuotas(cb.grupo_id, 12)}%</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </PhoneTable>
               </div>
             </div>
 
@@ -484,17 +490,17 @@ export default function PanelComisiones() {
       {mostrarDetalleVersion && versionSeleccionada && (
         <div
           ref={modalDetalleVersion.overlayRef}
-          className="modal-overlay"
+          className={`modal-overlay ${phone.overlay}`}
           onMouseDown={modalDetalleVersion.handleOverlayMouseDown}
           onClick={modalDetalleVersion.handleOverlayClick}
         >
-          <div className="modal-comisiones" onClick={(e) => e.stopPropagation()}>
+          <div className={`modal-comisiones ${phone.modal}`} onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">
               <h2>{versionSeleccionada.nombre}</h2>
-              <button onClick={() => setMostrarDetalleVersion(false)} className="close-btn">✕</button>
+              <button onClick={() => setMostrarDetalleVersion(false)} className="close-btn" aria-label="Cerrar">✕</button>
             </div>
 
-            <div className="modal-body">
+            <div className={`modal-body ${phone.modalBody}`}>
               <div className="version-info" style={{ marginBottom: '24px' }}>
                 <div><strong>Vigencia:</strong> {formatDateOnly(versionSeleccionada.fecha_desde)} - {versionSeleccionada.fecha_hasta ? formatDateOnly(versionSeleccionada.fecha_hasta) : 'Actualidad'}</div>
                 {versionSeleccionada.descripcion && <div><strong>Descripción:</strong> {versionSeleccionada.descripcion}</div>}
@@ -513,30 +519,32 @@ export default function PanelComisiones() {
 
               <div className="tabla-comisiones-wrapper">
                 <h4>Matriz de Comisiones</h4>
-                <table className="tabla-comisiones">
-                  <thead>
-                    <tr>
-                      <th>Grupo</th>
-                      <th>Lista 4 (Base)</th>
-                      <th>3 Cuotas</th>
-                      <th>6 Cuotas</th>
-                      <th>9 Cuotas</th>
-                      <th>12 Cuotas</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {calcularMatrizVersion(versionSeleccionada).map(row => (
-                      <tr key={row.grupo_id}>
-                        <td className="grupo-cell">Grupo {row.grupo_id}</td>
-                        <td>{row.lista_4.toFixed(2)}%</td>
-                        <td>{row.lista_3_cuotas.toFixed(2)}%</td>
-                        <td>{row.lista_6_cuotas.toFixed(2)}%</td>
-                        <td>{row.lista_9_cuotas.toFixed(2)}%</td>
-                        <td>{row.lista_12_cuotas.toFixed(2)}%</td>
+                <PhoneTable>
+                  <table className="tabla-comisiones">
+                    <thead>
+                      <tr>
+                        <th>Grupo</th>
+                        <th>Lista 4 (Base)</th>
+                        <th>3 Cuotas</th>
+                        <th>6 Cuotas</th>
+                        <th>9 Cuotas</th>
+                        <th>12 Cuotas</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
+                    </thead>
+                    <tbody>
+                      {calcularMatrizVersion(versionSeleccionada).map(row => (
+                        <tr key={row.grupo_id}>
+                          <td className="grupo-cell">Grupo {row.grupo_id}</td>
+                          <td>{row.lista_4.toFixed(2)}%</td>
+                          <td>{row.lista_3_cuotas.toFixed(2)}%</td>
+                          <td>{row.lista_6_cuotas.toFixed(2)}%</td>
+                          <td>{row.lista_9_cuotas.toFixed(2)}%</td>
+                          <td>{row.lista_12_cuotas.toFixed(2)}%</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </PhoneTable>
               </div>
             </div>
 

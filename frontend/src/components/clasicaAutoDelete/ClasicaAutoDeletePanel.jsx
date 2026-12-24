@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { clasicaAutoDeleteAPI } from '../../services/api';
 import ModalTesla, { ModalFooterButtons } from '../ModalTesla';
 import { apiErrorMessage } from '../../utils/apiErrorMessage';
+import PhoneTable from '../kit/PhoneTable';
 import styles from './ClasicaAutoDeletePanel.module.css';
 import {
   ACTION_OPTIONS,
@@ -209,7 +210,7 @@ export default function ClasicaAutoDeletePanel() {
 
       {listError && <div className={`${styles.mensaje} ${styles.error}`}>{listError}</div>}
 
-      <div className={styles.tablaScroll}>
+      <PhoneTable className={styles.tablaScroll} fixed={3}>
         <table className={styles.tabla}>
           <thead>
             <tr>
@@ -265,7 +266,7 @@ export default function ClasicaAutoDeletePanel() {
             )}
           </tbody>
         </table>
-      </div>
+      </PhoneTable>
 
       {toRestore && (
         <ModalTesla

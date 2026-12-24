@@ -3,6 +3,7 @@ import { Pencil, X } from 'lucide-react';
 import api from '../services/api';
 import FirmaForm from './mail/FirmaForm';
 import { errorApi } from './mail/errorApi';
+import PhoneTable from './kit/PhoneTable';
 import styles from './PanelMailBuzones.module.css';
 import propios from './PanelMailFirmas.module.css';
 
@@ -71,40 +72,42 @@ export default function PanelMailFirmas() {
               </p>
             </div>
           </div>
-          <table className={styles.tabla} aria-label="Firmas por persona">
-            <thead>
-              <tr>
-                <th>Persona</th>
-                <th>Firma</th>
-                <th aria-label="Acciones" />
-              </tr>
-            </thead>
-            <tbody>
-              {usuarios.map((u) => (
-                <tr key={u.usuario_id} className={activa(`u${u.usuario_id}`)}>
-                  <td>
-                    <div className={styles.direccion}>{u.nombre}</div>
-                    <div className={styles.secundario}>{u.email || 'Sin mail'}</div>
-                  </td>
-                  <td>
-                    {estado(u.firma, 'Plantilla', u.firma ? 'La editó la persona o un admin' : 'Armada con sus datos')}
-                  </td>
-                  <td className={styles.acciones}>
-                    <div className={styles.botones}>
-                      {botonEditar(u.nombre, () =>
-                        setEditando({
-                          clave: `u${u.usuario_id}`,
-                          url: `/mail/firmas/usuarios/${u.usuario_id}`,
-                          titulo: `Firma de ${u.nombre}`,
-                          datos: { nombre: u.nombre, email: u.email },
-                        }),
-                      )}
-                    </div>
-                  </td>
+          <PhoneTable>
+            <table className={styles.tabla} aria-label="Firmas por persona">
+              <thead>
+                <tr>
+                  <th>Persona</th>
+                  <th>Firma</th>
+                  <th aria-label="Acciones" />
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {usuarios.map((u) => (
+                  <tr key={u.usuario_id} className={activa(`u${u.usuario_id}`)}>
+                    <td>
+                      <div className={styles.direccion}>{u.nombre}</div>
+                      <div className={styles.secundario}>{u.email || 'Sin mail'}</div>
+                    </td>
+                    <td>
+                      {estado(u.firma, 'Plantilla', u.firma ? 'La editó la persona o un admin' : 'Armada con sus datos')}
+                    </td>
+                    <td className={styles.acciones}>
+                      <div className={styles.botones}>
+                        {botonEditar(u.nombre, () =>
+                          setEditando({
+                            clave: `u${u.usuario_id}`,
+                            url: `/mail/firmas/usuarios/${u.usuario_id}`,
+                            titulo: `Firma de ${u.nombre}`,
+                            datos: { nombre: u.nombre, email: u.email },
+                          }),
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </PhoneTable>
 
           <div className={`${styles.encabezado} ${propios.grupo}`}>
             <div>
@@ -115,53 +118,55 @@ export default function PanelMailFirmas() {
               </p>
             </div>
           </div>
-          <table className={styles.tabla} aria-label="Firmas de casillas">
-            <thead>
-              <tr>
-                <th>Casilla</th>
-                <th>Firma</th>
-                <th aria-label="Acciones" />
-              </tr>
-            </thead>
-            <tbody>
-              {buzones.map((b) => (
-                <tr key={b.buzon_id} className={activa(`b${b.buzon_id}`)}>
-                  <td>
-                    <div className={styles.direccion}>{b.direccion}</div>
-                    <div className={styles.secundario}>
-                      {b.nombre} · {b.general ? 'General' : 'Personal'}
-                    </div>
-                  </td>
-                  <td>
-                    {estado(
-                      b.firma,
-                      'Sin firma propia',
-                      b.general ? 'Quien escribe elige esta o la suya' : 'Se usa la firma de la persona',
-                    )}
-                  </td>
-                  <td className={styles.acciones}>
-                    <div className={styles.botones}>
-                      {botonEditar(b.direccion, () =>
-                        setEditando({
-                          clave: `b${b.buzon_id}`,
-                          url: `/mail/firmas/buzones/${b.buzon_id}`,
-                          titulo: `Firma de ${b.direccion}`,
-                          datos: { nombre: b.nombre, email: b.direccion },
-                        }),
-                      )}
-                    </div>
-                  </td>
-                </tr>
-              ))}
-              {buzones.length === 0 && (
+          <PhoneTable>
+            <table className={styles.tabla} aria-label="Firmas de casillas">
+              <thead>
                 <tr>
-                  <td colSpan={3} className={styles.secundario}>
-                    No hay casillas cargadas
-                  </td>
+                  <th>Casilla</th>
+                  <th>Firma</th>
+                  <th aria-label="Acciones" />
                 </tr>
-              )}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {buzones.map((b) => (
+                  <tr key={b.buzon_id} className={activa(`b${b.buzon_id}`)}>
+                    <td>
+                      <div className={styles.direccion}>{b.direccion}</div>
+                      <div className={styles.secundario}>
+                        {b.nombre} · {b.general ? 'General' : 'Personal'}
+                      </div>
+                    </td>
+                    <td>
+                      {estado(
+                        b.firma,
+                        'Sin firma propia',
+                        b.general ? 'Quien escribe elige esta o la suya' : 'Se usa la firma de la persona',
+                      )}
+                    </td>
+                    <td className={styles.acciones}>
+                      <div className={styles.botones}>
+                        {botonEditar(b.direccion, () =>
+                          setEditando({
+                            clave: `b${b.buzon_id}`,
+                            url: `/mail/firmas/buzones/${b.buzon_id}`,
+                            titulo: `Firma de ${b.direccion}`,
+                            datos: { nombre: b.nombre, email: b.direccion },
+                          }),
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+                {buzones.length === 0 && (
+                  <tr>
+                    <td colSpan={3} className={styles.secundario}>
+                      No hay casillas cargadas
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </PhoneTable>
         </>
       )}
 

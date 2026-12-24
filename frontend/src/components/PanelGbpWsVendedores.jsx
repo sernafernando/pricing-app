@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { KeyRound, Pencil, Plug, Plus, Save, X } from 'lucide-react';
 import api from '../services/api';
+import PhoneTable from './kit/PhoneTable';
 import styles from './PanelGbpWsVendedores.module.css';
 import { errorApi } from './mail/errorApi';
 
@@ -239,76 +240,78 @@ export default function PanelGbpWsVendedores() {
         </form>
       )}
 
-      <table className={styles.tabla}>
-        <thead>
-          <tr>
-            <th>Vendedor</th>
-            <th>Usuario de GBP</th>
-            <th>Estado</th>
-            <th aria-label="Acciones" />
-          </tr>
-        </thead>
-        <tbody>
-          {filas.map((f) => {
-            const vendedor = f.sm_nombre || `Vendedor ${f.sm_id}`;
-            const nombre = f.canal ? CANALES[f.canal] || f.canal : vendedor;
-            return (
-              <tr key={f.id}>
-                <td>
-                  <div className={styles.direccion}>{nombre}</div>
-                  <div className={styles.secundario}>{f.canal ? `Pedidos con ${vendedor} (#${f.sm_id})` : `#${f.sm_id}`}</div>
-                </td>
-                <td>
-                  <div>{f.usuario}</div>
-                  <div className={styles.secundario}>{f.tiene_password ? 'Contraseña cargada' : 'Sin contraseña'}</div>
-                </td>
-                <td>
-                  <div className={styles.estado}>
-                    <span
-                      className={`${styles.punto} ${f.ultimo_error ? styles.puntoError : f.activo ? styles.puntoOk : ''}`}
-                      aria-hidden="true"
-                    />
-                    {f.activo ? 'Activo' : 'Inactivo'}
-                  </div>
-                  {f.probado_el && <div className={styles.secundario}>Probado {fecha(f.probado_el)}</div>}
-                  {f.ultimo_error && <div className={styles.errorTexto}>{f.ultimo_error}</div>}
-                </td>
-                {/* The cell stays a table cell; the flex lives on the inner div (a flex td breaks the row borders). */}
-                <td className={styles.acciones}>
-                  <div className={styles.botones}>
-                    <button
-                      type="button"
-                      className={styles.botonIcono}
-                      aria-label={`Editar ${nombre}`}
-                      title="Editar"
-                      onClick={() => editar(f)}
-                    >
-                      <Pencil size={14} />
-                    </button>
-                    <button
-                      type="button"
-                      className={styles.botonIcono}
-                      aria-label={`Probar conexión de ${nombre}`}
-                      title="Probar conexión"
-                      disabled={ocupado}
-                      onClick={() => probar(f)}
-                    >
-                      <Plug size={14} />
-                    </button>
-                  </div>
+      <PhoneTable>
+        <table className={styles.tabla}>
+          <thead>
+            <tr>
+              <th>Vendedor</th>
+              <th>Usuario de GBP</th>
+              <th>Estado</th>
+              <th aria-label="Acciones" />
+            </tr>
+          </thead>
+          <tbody>
+            {filas.map((f) => {
+              const vendedor = f.sm_nombre || `Vendedor ${f.sm_id}`;
+              const nombre = f.canal ? CANALES[f.canal] || f.canal : vendedor;
+              return (
+                <tr key={f.id}>
+                  <td>
+                    <div className={styles.direccion}>{nombre}</div>
+                    <div className={styles.secundario}>{f.canal ? `Pedidos con ${vendedor} (#${f.sm_id})` : `#${f.sm_id}`}</div>
+                  </td>
+                  <td>
+                    <div>{f.usuario}</div>
+                    <div className={styles.secundario}>{f.tiene_password ? 'Contraseña cargada' : 'Sin contraseña'}</div>
+                  </td>
+                  <td>
+                    <div className={styles.estado}>
+                      <span
+                        className={`${styles.punto} ${f.ultimo_error ? styles.puntoError : f.activo ? styles.puntoOk : ''}`}
+                        aria-hidden="true"
+                      />
+                      {f.activo ? 'Activo' : 'Inactivo'}
+                    </div>
+                    {f.probado_el && <div className={styles.secundario}>Probado {fecha(f.probado_el)}</div>}
+                    {f.ultimo_error && <div className={styles.errorTexto}>{f.ultimo_error}</div>}
+                  </td>
+                  {/* The cell stays a table cell; the flex lives on the inner div (a flex td breaks the row borders). */}
+                  <td className={styles.acciones}>
+                    <div className={styles.botones}>
+                      <button
+                        type="button"
+                        className={styles.botonIcono}
+                        aria-label={`Editar ${nombre}`}
+                        title="Editar"
+                        onClick={() => editar(f)}
+                      >
+                        <Pencil size={14} />
+                      </button>
+                      <button
+                        type="button"
+                        className={styles.botonIcono}
+                        aria-label={`Probar conexión de ${nombre}`}
+                        title="Probar conexión"
+                        disabled={ocupado}
+                        onClick={() => probar(f)}
+                      >
+                        <Plug size={14} />
+                      </button>
+                    </div>
+                  </td>
+                </tr>
+              );
+            })}
+            {filas.length === 0 && (
+              <tr>
+                <td colSpan={4} className={styles.secundario}>
+                  Todavía no hay usuarios de GBP cargados: sin uno, no se pueden crear clientes con ese vendedor
                 </td>
               </tr>
-            );
-          })}
-          {filas.length === 0 && (
-            <tr>
-              <td colSpan={4} className={styles.secundario}>
-                Todavía no hay usuarios de GBP cargados: sin uno, no se pueden crear clientes con ese vendedor
-              </td>
-            </tr>
-          )}
-        </tbody>
-      </table>
+            )}
+          </tbody>
+        </table>
+      </PhoneTable>
     </div>
   );
 }

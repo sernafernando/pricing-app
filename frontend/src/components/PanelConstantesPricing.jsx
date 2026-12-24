@@ -3,6 +3,8 @@ import { Pencil } from 'lucide-react';
 import api from '../services/api';
 import { apiErrorMessage } from '../utils/apiErrorMessage';
 import { formatDateOnly, toLocalDateString } from '../utils/dateUtils';
+import PhoneTable from './kit/PhoneTable';
+import phone from '../styles/phone.module.css';
 import './PanelConstantesPricing.css';
 import { useModalClickOutside } from '../hooks/useModalClickOutside';
 
@@ -147,7 +149,7 @@ export default function PanelConstantesPricing() {
   };
 
   if (cargando && !constanteActual) {
-    return <div className="panel-constantes-pricing"><p>Cargando...</p></div>;
+    return <div className={`panel-constantes-pricing ${phone.screen}`}><p>Cargando...</p></div>;
   }
 
   const campoCostoD = (
@@ -165,7 +167,7 @@ export default function PanelConstantesPricing() {
   );
 
   return (
-    <div className="panel-constantes-pricing">
+    <div className={`panel-constantes-pricing ${phone.screen}`}>
       <div className="constantes-header">
         <h2>Constantes de Pricing</h2>
         {aviso && (
@@ -270,11 +272,11 @@ export default function PanelConstantesPricing() {
       {mostrarFormNuevaVersion && (
         <div
           ref={modalNuevaVersion.overlayRef}
-          className="modal-overlay"
+          className={`modal-overlay ${phone.overlay}`}
           onMouseDown={modalNuevaVersion.handleOverlayMouseDown}
           onClick={modalNuevaVersion.handleOverlayClick}
         >
-          <div className="modal-content" onClick={e => e.stopPropagation()}>
+          <div className={`modal-content ${phone.fields}`} onClick={e => e.stopPropagation()}>
             <h3>{editandoId ? 'Editar Constantes Vigentes' : 'Nueva Versión de Constantes'}</h3>
 
             <div className="form-constantes">
@@ -428,32 +430,34 @@ export default function PanelConstantesPricing() {
             {posteriores && (
               <div className="posteriores-pregunta" role="dialog" aria-label="Versiones posteriores">
                 <p>{posteriores.mensaje}</p>
-                <table className="version-detail-table">
-                  <thead>
-                    <tr>
-                      <th>Desde</th>
-                      <th>Hasta</th>
-                      <th>Costo D si aplicás a las posteriores</th>
-                      <th>Costo D si no</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    <tr>
-                      <td>{nuevaVersion.fecha_desde}</td>
-                      <td>{posteriores.posteriores[0].fecha_desde}</td>
-                      <td>{nuevaVersion.costo_d_porcentaje}%</td>
-                      <td>{nuevaVersion.costo_d_porcentaje}%</td>
-                    </tr>
-                    {posteriores.posteriores.map((v) => (
-                      <tr key={v.id}>
-                        <td>{v.fecha_desde}</td>
-                        <td>{v.fecha_hasta || 'abierta'}</td>
-                        <td>{nuevaVersion.costo_d_porcentaje}%</td>
-                        <td>{v.costo_d_porcentaje}%</td>
+                <PhoneTable>
+                  <table className="version-detail-table">
+                    <thead>
+                      <tr>
+                        <th>Desde</th>
+                        <th>Hasta</th>
+                        <th>Costo D si aplicás a las posteriores</th>
+                        <th>Costo D si no</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
+                    </thead>
+                    <tbody>
+                      <tr>
+                        <td>{nuevaVersion.fecha_desde}</td>
+                        <td>{posteriores.posteriores[0].fecha_desde}</td>
+                        <td>{nuevaVersion.costo_d_porcentaje}%</td>
+                        <td>{nuevaVersion.costo_d_porcentaje}%</td>
+                      </tr>
+                      {posteriores.posteriores.map((v) => (
+                        <tr key={v.id}>
+                          <td>{v.fecha_desde}</td>
+                          <td>{v.fecha_hasta || 'abierta'}</td>
+                          <td>{nuevaVersion.costo_d_porcentaje}%</td>
+                          <td>{v.costo_d_porcentaje}%</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </PhoneTable>
                 <div className="modal-actions">
                   <button className="btn-secondary" onClick={() => setPosteriores(null)}>
                     Cancelar
@@ -519,30 +523,32 @@ export default function PanelConstantesPricing() {
               )}
             </div>
             <div className="version-card-body">
-              <table className="version-detail-table">
-                <thead>
-                  <tr>
-                    <th></th>
-                    <th>Tier 1</th>
-                    <th>Tier 2</th>
-                    <th>Tier 3 (envío gratis)</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  <tr>
-                    <td className="version-row-label">Monto</td>
-                    <td>${version.monto_tier1?.toLocaleString('es-AR')}</td>
-                    <td>${version.monto_tier2?.toLocaleString('es-AR')}</td>
-                    <td>${version.monto_tier3?.toLocaleString('es-AR')}</td>
-                  </tr>
-                  <tr>
-                    <td className="version-row-label">Comisión</td>
-                    <td>${version.comision_tier1?.toLocaleString('es-AR')}</td>
-                    <td>${version.comision_tier2?.toLocaleString('es-AR')}</td>
-                    <td>${version.comision_tier3?.toLocaleString('es-AR')}</td>
-                  </tr>
-                </tbody>
-              </table>
+              <PhoneTable>
+                <table className="version-detail-table">
+                  <thead>
+                    <tr>
+                      <th></th>
+                      <th>Tier 1</th>
+                      <th>Tier 2</th>
+                      <th>Tier 3 (envío gratis)</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr>
+                      <td className="version-row-label">Monto</td>
+                      <td>${version.monto_tier1?.toLocaleString('es-AR')}</td>
+                      <td>${version.monto_tier2?.toLocaleString('es-AR')}</td>
+                      <td>${version.monto_tier3?.toLocaleString('es-AR')}</td>
+                    </tr>
+                    <tr>
+                      <td className="version-row-label">Comisión</td>
+                      <td>${version.comision_tier1?.toLocaleString('es-AR')}</td>
+                      <td>${version.comision_tier2?.toLocaleString('es-AR')}</td>
+                      <td>${version.comision_tier3?.toLocaleString('es-AR')}</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </PhoneTable>
               <div className="version-params">
                 <div className="version-param">
                   <span className="version-param-label">Varios</span>

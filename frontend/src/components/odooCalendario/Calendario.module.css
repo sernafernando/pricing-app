@@ -262,6 +262,11 @@
   flex-direction: column;
 }
 
+/* The day names and the all-day row: one block that stays on top on a phone, no box of its own on a computer. */
+.encabezadoFijo {
+  display: contents;
+}
+
 .todoElDia {
   display: grid;
   overflow: hidden;
@@ -446,9 +451,42 @@
   margin-left: auto;
 }
 
+/* Phone (tablas-celular): the bar takes the lines it needs and the grid keeps a height of its own below it. A week or
+   a month slides sideways inside its frame with days a finger can use; the hours and the day names stay in sight. */
 @media (max-width: 768px) {
   .pagina {
+    height: auto;
+    min-height: 0;
     padding: 12px;
+  }
+
+  .barra :global(.btn-tesla),
+  .vistas button {
+    min-width: 40px;
+    min-height: 40px;
+  }
+
+  /* First, on its own line: beside the arrows it was four lines tall. */
+  .titulo {
+    flex: 1 0 100%;
+    order: -1;
+    margin: 0;
+    font-size: 16px;
+  }
+
+  /* The team list takes the bar's width under its button, wherever the button falls. */
+  .barra {
+    position: relative;
+  }
+
+  .equipo {
+    position: static;
+  }
+
+  .equipoLista {
+    top: auto;
+    right: 0;
+    margin-top: 4px;
   }
 
   .vistas {
@@ -457,5 +495,68 @@
 
   .fila {
     grid-template-columns: 1fr;
+  }
+
+  .marco {
+    --ancho-dia: 104px;
+
+    flex: none;
+    height: 70dvh;
+    min-height: 380px;
+    overflow: auto;
+    overscroll-behavior-x: contain;
+  }
+
+  .marco > * {
+    flex-shrink: 0;
+  }
+
+  .deslizaDias > * {
+    box-sizing: border-box;
+    min-width: calc(7 * var(--ancho-dia));
+  }
+
+  .semana.deslizaDias > * {
+    min-width: calc(56px + 7 * var(--ancho-dia));
+  }
+
+  .mes,
+  .horas {
+    flex: none;
+    overflow: visible;
+  }
+
+  .cabeceraMes,
+  .encabezadoFijo {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    background: var(--cf-bg-card);
+  }
+
+  .encabezadoFijo {
+    display: block;
+  }
+
+  /* No gutter: the frame's own scrollbar is over the names and the days alike. */
+  .cabeceraMes,
+  .encabezadoFijo > * {
+    overflow: visible;
+  }
+
+  .esquina,
+  .etiquetaTodoElDia,
+  .columnaHoras {
+    position: sticky;
+    left: 0;
+    z-index: 1;
+    background: var(--cf-bg-card);
+  }
+
+  /* Two lines of the name: one line of 104px shows a word. */
+  .celda .evento,
+  .todoElDiaCelda .evento {
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
 }
