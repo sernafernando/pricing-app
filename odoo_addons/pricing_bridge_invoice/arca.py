@@ -21,7 +21,7 @@ ABSENT = "absent"  # sent, no answer, and its number was still free when ARCA wa
 ISSUED = "issued"
 REJECTED = "rejected"
 NOT_ISSUED = "not_issued"  # its number belongs to another voucher
-SOLVED = "solved"  # a person found that it was not issued, or that it was undone in ARCA's own page
+SOLVED = "solved"  # a person found that it was not issued or was undone in ARCA's own page, or its invoice is gone
 PENDING = (OPEN, ABSENT)
 UNSOLVED = (*PENDING, ISSUED, SOLVED)  # what a person may solve; `SOLVED` too: they may find it later
 

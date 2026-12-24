@@ -944,12 +944,20 @@ def test_one_arca_issued_gets_its_cae_from_arca(buscada, estado) -> None:
     buscada.pedido.solve("found in ARCA", True)
     cae = arca.voucher(Ws(buscada.servicio), buscada.pedido.doc_type, 1, 1)["cae"]
     assert buscada.factura.hechos == ["draft", cae]
-    assert (buscada.pedido.state, buscada.pedido.message) == (arca.ISSUED, "demo: found in ARCA")
+    assert (buscada.pedido.state, buscada.pedido.message) == (arca.ISSUED, "demo, issued: found in ARCA")
 
 
 def test_one_that_was_not_issued_is_only_written_down(buscada) -> None:
     buscada.pedido.solve("not in ARCA", False)
     assert (buscada.factura.hechos, buscada.pedido.state) == ([], arca.SOLVED)
+    assert buscada.pedido.message == "demo, not issued: not in ARCA"
+
+
+def test_one_issued_whose_invoice_is_gone_says_so(buscada) -> None:
+    buscada.pedido.env["account.move"].browse = lambda i: SimpleNamespace(exists=lambda: None)
+    buscada.pedido.solve("found in ARCA", True)
+    assert buscada.pedido.state == arca.SOLVED
+    assert buscada.pedido.message == "demo, issued, and its invoice is not in Odoo: found in ARCA"
 
 
 @pytest.mark.parametrize(

@@ -36,7 +36,7 @@ class PricingAfipRequest(models.Model):
             (ISSUED, "Issued"),
             (REJECTED, "Rejected"),
             (NOT_ISSUED, "Not issued"),
-            (SOLVED, "Solved by a person: not issued, or undone"),
+            (SOLVED, "Solved by a person"),
         ],
         required=True,
         default=OPEN,
@@ -60,5 +60,6 @@ class PricingAfipRequest(models.Model):
             move = self.env["account.move"].browse(request.move_id).exists() if issued else None
             if move:
                 move._pricing_recover_by_hand(request.sudo())
-            message = f"{request.message or ''}\n{self.env.user.login}: {note.strip()}".strip()
+            found = "not issued" if not issued else "issued" if move else "issued, and its invoice is not in Odoo"
+            message = f"{request.message or ''}\n{self.env.user.login}, {found}: {note.strip()}".strip()
             request.sudo().write({"state": ISSUED if move else SOLVED, "message": message})

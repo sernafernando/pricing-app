@@ -60,7 +60,7 @@ env.cr.commit()  # after an error, env.cr.rollback()
 | `True` | Asks ARCA for that number. If it is this invoice, it gets its number and CAE and is posted, also if it had been cancelled. If ARCA does not say so, or it is another voucher, nothing changes | "Preguntar de nuevo": it is recorded as issued, with its PDF, and can be credited |
 | `False` | Only keeps the note | "Cerrar sin factura": its sale can be invoiced again |
 
-If its invoice is no longer in Odoo, `True` only keeps the note: enter the voucher in the accounting by hand. Odoo refuses
+If its invoice is no longer in Odoo, `True` only keeps the note, which says so: enter the voucher in the accounting by hand. Odoo refuses
 the credit note of an invoice with no approval written down here, as the ones older than this module. A wrong `False` can
 be corrected with `True`, while nobody invoiced the sale again.
 

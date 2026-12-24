@@ -219,6 +219,15 @@ class TestPricingBridgeInvoice(TestArCommon):
         self.env["account.move"].pricing_acreditar("NC-1", "ARS-1", "Demo")
         self.assertEqual(self._issue("NC-1")["estado"], "emitida")
 
+    def test_one_closed_by_mistake_and_found_issued_later_is_issued(self):
+        """Pricing keeps looking for the closed ones, and tells it."""
+        move, request = self._lost("ARS-1")
+        request.solve("Not in ARCA", False)
+        self.assertEqual((self._close("ARS-1"), self._state("ARS-1"), move.state), ("cerrada", "cerrada", "cancel"))
+        request.solve("It was there", True)
+        self.assertEqual((self._state("ARS-1"), self._close("ARS-1")), ("emitida", "emitida"))
+        self.assertEqual((move.state, request.state, len(self.issued)), ("posted", "issued", 1))
+
     def test_the_word_of_a_person_is_checked_in_arca(self):
         move, request = self._lost("ARS-1", total=242.0)
         with self.assertRaisesRegex(UserError, "another voucher"):
