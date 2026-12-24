@@ -182,6 +182,7 @@ describe.each([
     await entra('notificaciones-grupo');
     await toca(/Agrupar por/, { rol: 'checkbox' });
     await expect.poll(() => document.querySelectorAll('[class*="_notifCard_"], [class*="_notifItem_"]').length).toBeGreaterThan(0);
+    await expect.element(screen.getByRole('link', { name: /te mencionó en la venta 5012/ })).toBeVisible();
     await entra('notificaciones-lista');
     entera();
     // The date does not squeeze the text beside it.
