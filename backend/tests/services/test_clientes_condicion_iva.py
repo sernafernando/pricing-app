@@ -545,3 +545,34 @@ def test_every_column_fed_from_the_source_holds_any_fiscal_class_label(columna) 
     """GGA review: a mirror customer's condition is `tb_fiscal_class.fc_desc`. A label longer than the column would
     fail the flush on Postgres (SQLite here does not check lengths), losing the whole batch's work every run."""
     assert columna.type.length >= TBFiscalClass.__table__.c.fc_desc.type.length
+
+
+def test_a_second_correction_keeps_what_the_source_had_and_the_gbp_sync_does_not_delete_it(db, clases) -> None:
+    """The first correction is written on Pricing's record too: the second must not take it for the source's value."""
+    propio = _propio(db, condicion="IVA Responsable Inscripto")
+    espejo = db.get(TBCustomer, (1, 427_001))
+    espejo.fc_id, espejo.cust_lastupdate = FC["RI"], AHORA.replace(tzinfo=None)
+    for persona, corregida in ((MONOTRIBUTO, "Responsable Monotributo"), (EXENTO, "IVA Sujeto Exento")):
+        assert _verificar(db, FakeAfip({CUIT: persona})) == corrector.CORREGIDA
+        assert (_estado(db).condicion_fiscal, _estado(db).condicion_origen) == (corregida, "IVA Responsable Inscripto")
+        _estado(db).verificada_el = AHORA - timedelta(days=31)
+
+    propio.documento_tipo = "DNI"  # only these are compared with GBP
+    db.flush()
+    corrector.comparar_con_gbp(db)
+    assert corrector.condicion_iva_efectiva(db, [427_001]) == {427_001: "IVA Sujeto Exento"}
+
+    espejo.fc_id = FC["MONO"]  # GBP did change it: it enters
+    db.flush()
+    corrector.comparar_con_gbp(db)
+    assert corrector.condicion_iva_efectiva(db, [427_001]) == {427_001: "Responsable Monotributo"}
+
+
+def test_a_second_correction_after_the_source_changed_notes_the_new_value(db, clases) -> None:
+    propio = _propio(db, condicion="IVA Responsable Inscripto")
+    assert _verificar(db, FakeAfip({CUIT: MONOTRIBUTO})) == corrector.CORREGIDA
+    propio.condicion_fiscal = "IVA Sujeto Exento"  # a later decision, not our correction
+    _estado(db).verificada_el = AHORA - timedelta(days=31)
+    db.flush()
+    assert _verificar(db, FakeAfip({CUIT: MONOTRIBUTO})) == corrector.CORREGIDA
+    assert _estado(db).condicion_origen == "IVA Sujeto Exento"
