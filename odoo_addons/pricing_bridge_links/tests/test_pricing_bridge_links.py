@@ -245,6 +245,7 @@ class TestLoadCustomers(TransactionCase):
             cls.env, login="pbl_loader", groups=f"{groups},pricing_bridge_links.group_customer_loader"
         )
         cls.person = new_test_user(cls.env, login="pbl_person", groups=groups)
+        cls.manager = new_test_user(cls.env, login="pbl_manager", groups=f"{groups},base.group_system")
         cls.partners = cls.env["res.partner"].with_user(cls.loader)
 
     def _customer(self, number, **values):
@@ -306,22 +307,34 @@ class TestLoadCustomers(TransactionCase):
             contact.pricing_block = False
 
     def test_merging_a_duplicate_leaves_the_block_of_the_contact_that_stays(self):
-        self.partners.pricing_load_customers([self._customer(900001, pricing_block="no_document")])
-        blocked = self._contact(900001)
-        good, other = self.env["res.partner"].create([{"name": "Demo good"}, {"name": "Demo other"}])
         by_hand = self.env["res.partner"].with_user(self.person).create({"name": "Demo", "pricing_load_created": True})
         self.assertFalse(by_hand.pricing_load_created)
         defaults = {"default_pricing_block": "no_document", "default_pricing_load_created": True}
         by_api = self.env["res.partner"].with_user(self.person).with_context(**defaults).create({"name": "Demo"})
         self.assertEqual((by_api.pricing_block, by_api.pricing_load_created), (False, False))
-        merge = self.env["base.partner.merge.automatic.wizard"].with_user(self.person)
-        merge._merge([blocked.id, other.id], blocked)
-        self.assertEqual((blocked.pricing_block, blocked.pricing_load_created), ("no_document", True))
-        duplicate = self.env["res.partner"].create(
-            {"name": "Demo", "pricing_block": "no_document", "pricing_load_created": True}
+        blocked = {"pricing_block": "no_document", "pricing_load_created": True}
+        # What each one has: the contact that stays, and its duplicate.
+        cases = (blocked, {}), ({}, blocked), ({"pricing_block": "bad_document"}, blocked)
+        for user in (self.person, self.manager):
+            for stays, goes in cases:
+                with self.subTest(user=user.login, stays=stays, goes=goes):
+                    self._check_merge(user, stays, goes)
+
+    def _check_merge(self, user, stays, goes):
+        """With the button of Odoo's own screen, which reads and writes both contacts as the person who merges."""
+        good, duplicate = self.env["res.partner"].create(
+            [{"name": "Demo", **stays}, {"name": "Demo duplicate", "function": "Demo role", **goes}]
         )
-        merge._merge([duplicate.id, good.id], good)
-        self.assertEqual((good.pricing_block, good.pricing_load_created), (False, False))
+        wizard = self.env["base.partner.merge.automatic.wizard"].with_user(user)
+        wizard.create(
+            {"state": "selection", "partner_ids": [(6, 0, [good.id, duplicate.id])], "dst_partner_id": good.id}
+        ).action_merge()
+        self.assertFalse(duplicate.exists())
+        self.assertEqual((good.name, good.function), ("Demo", "Demo role"))  # it was merged, not only left alone
+        self.assertEqual(
+            (good.pricing_block, good.pricing_load_created),
+            (stays.get("pricing_block", False), stays.get("pricing_load_created", False)),
+        )
 
     def test_the_contact_search_has_its_text_indexes(self):
         self.env.cr.execute("SELECT indexname FROM pg_indexes WHERE indexname LIKE 'res_partner_pricing_%_trgm'")
