@@ -326,7 +326,7 @@ def test_lines_of_another_branch_with_the_same_order_number_are_untouched(db, mo
 def test_no_transaction_stays_open_while_gbp_answers(db):
     """The per-order reads run with the session's transaction closed (a background sync must not hold a pooled
     connection idle in transaction while GBP answers); the flags are written afterwards."""
-    from app.services.sale_orders.superseded import mark_superseded_lines
+    from app.services.sale_orders.superseded import flag_superseded_lines, read_resaved_orders
 
     kept, removed = rec(601, 60, 2, 1), rec(602, 61, 3, 2)
     seed(db, kept, removed)
@@ -336,7 +336,7 @@ def test_no_transaction_stays_open_while_gbp_answers(db):
         open_during_read.append(db.in_transaction())
         return [kept]
 
-    asyncio.run(mark_superseded_lines(db, [kept], fetch_order, sync.parse_dt))
+    flag_superseded_lines(db, asyncio.run(read_resaved_orders(db, [kept], fetch_order)), sync.parse_dt)
     db.commit()
 
     assert open_during_read == [False]

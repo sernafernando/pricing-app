@@ -37,7 +37,7 @@ from sqlalchemy.orm import Session
 
 from app.core.database import SessionLocal
 from app.models.sale_order_header import SaleOrderHeader
-from app.scripts._single_run import record_failure, single_run
+from app.scripts._single_run import record_failure, single_run, write_turn
 from app.services.gbp.lectura import erp_rows
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
@@ -127,12 +127,14 @@ def archive_missing_orders(dry_run: bool = True, days: int = 180, db: Optional[S
             logger.info(f"[DRY RUN] Se marcarian {len(a_marcar)} y desmarcarian {len(a_desmarcar)} pedidos")
             return {"archivados": len(a_marcar), "desmarcados": len(a_desmarcar), "dry_run": True}
 
+        db.commit()  # no transaction stays open while it waits for its turn
         ahora = datetime.now()
-        for comp_id, bra_id, soh_id in a_marcar:
-            _set_flag(db, comp_id, bra_id, soh_id, ahora)
-        for comp_id, bra_id, soh_id in a_desmarcar:
-            _set_flag(db, comp_id, bra_id, soh_id, None)
-        db.commit()
+        with write_turn(SaleOrderHeader.__tablename__):
+            for comp_id, bra_id, soh_id in a_marcar:
+                _set_flag(db, comp_id, bra_id, soh_id, ahora)
+            for comp_id, bra_id, soh_id in a_desmarcar:
+                _set_flag(db, comp_id, bra_id, soh_id, None)
+            db.commit()
         logger.info(f"Marcados: {len(a_marcar)}, desmarcados: {len(a_desmarcar)} pedidos (ninguno borrado)")
         return {"archivados": len(a_marcar), "desmarcados": len(a_desmarcar)}
 
