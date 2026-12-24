@@ -259,7 +259,10 @@ def comparar_con_gbp(db: Session) -> None:
                 logger.warning("clientes: GBP stored cust_id=%s as %r, created here as %r", cust_id, en_gbp, nuestra)
             # Two syncs may compare the same customer at once.
             db.execute(insert(ClienteCondicionIva.__table__).values(valores).on_conflict_do_nothing())
-        elif not _mismo(en_gbp, estado.condicion_origen) or (con_cuit and estado.condicion_fiscal):
+        elif not _mismo(en_gbp, estado.condicion_origen) or (
+            # Only ours goes with the DNI: one corrected with ARCA is about the CUIT, and is never Consumidor Final.
+            con_cuit and canonical_condicion_iva(estado.condicion_fiscal) == CONDICION_CONSUMIDOR_FINAL
+        ):
             propio.condicion_fiscal = en_gbp.strip()[:_LARGO_CONDICION]
             estado.condicion_fiscal, estado.fc_id, estado.condicion_origen = None, None, en_gbp
     db.commit()

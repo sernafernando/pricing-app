@@ -235,3 +235,20 @@ def test_saving_an_edit_answers_the_same_condition_as_opening_the_card(db: Sessi
     carta = actualizar_cliente(CLIENTE, ClienteUpdateRequest(cust_phone1="111"), comp_id=1, db=db, current_user=usuario)
     assert carta.cust_phone1 == "111"
     assert (carta.fc_id, carta.fc_desc, carta.condicion_en_gbp) == (CF, "Consumidor Final", "IVA Responsable Inscripto")
+
+
+def test_a_condition_corrected_with_arca_for_the_cuit_stands(db: Session, gbp: Gbp) -> None:
+    """Only our Consumidor Final goes with the DNI; ARCA's answer is about the CUIT."""
+    creado_en_pricing(db)
+    en_gbp(gbp)
+    gbp.editar(CLIENTE, hace(minutes=50), cust_taxNumber=CUIT)
+    leer(db)
+    estado, propio = db.get(ClienteCondicionIva, CLIENTE), db.get(OdooCliente, CLIENTE)
+    estado.condicion_fiscal, estado.fc_id = "Monotributista", MONO  # as `aplicar` leaves it
+    propio.condicion_fiscal = "Monotributista"
+    db.commit()
+    for minutos in (20, 10):
+        gbp.editar(CLIENTE, hace(minutes=minutos), cust_city=f"Ciudad {minutos}")
+        leer(db)
+    assert vale(db) == ("Monotributista", "Monotributista", "IVA Responsable Inscripto")
+    assert db.get(ClienteCondicionIva, CLIENTE).fc_id == MONO
