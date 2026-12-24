@@ -518,6 +518,14 @@ def test_closing_it_lets_the_sale_be_invoiced_again(client, db, odoo, venta, wor
     assert (len(odoo.movimientos), _ultimo(client, venta)["estado"]) == (2, "emitido")
 
 
+def test_one_closed_after_many_attempts_is_still_looked_for(client, db, odoo, venta, worker) -> None:
+    documento = _que_espera_a_alguien(client, odoo, venta, worker)
+    db.execute(text("UPDATE ventas_documentos SET intentos = 200"))
+    db.commit()
+    assert _cerrar(client, venta, documento).status_code == 200
+    assert (worker(10), worker(60), worker(360)) == ({"checked": 1},) * 3
+
+
 def test_one_that_odoo_has_issued_is_not_closed(client, db, odoo, venta, worker) -> None:
     documento = _que_espera_a_alguien(client, odoo, venta, worker)
     _se_emite_en_odoo(odoo)

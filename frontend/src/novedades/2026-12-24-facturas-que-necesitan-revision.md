@@ -6,7 +6,7 @@
 
 ## Qué cambió
 
-- Cuando una factura dice **La revisa un administrador**, quien administra Odoo tiene dos botones: **Preguntar de nuevo** y **Cerrar sin factura**.
+- Cuando una factura dice **La revisa un administrador**, quien administra Odoo tiene dos botones: **Preguntar de nuevo** y **Cerrar sin factura** (o **Cerrar sin nota de crédito**).
 - **Cerrar sin factura** pide una nota y deja facturar la venta otra vez. Antes de cerrar, Pricing le pregunta a Odoo: si ya estaba emitida, la muestra como **Emitida**.
 - Si una factura rechazada o cerrada aparece emitida, cambia sola a **Emitida**, queda en el historial y llega un **aviso a la campana**.
 - Una venta que ya tiene su factura emitida no se puede corregir aunque figure como borrador.
