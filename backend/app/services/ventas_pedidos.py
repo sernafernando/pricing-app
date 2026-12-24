@@ -20,6 +20,7 @@ from typing import Any, Mapping, Optional
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, selectinload
 
+from app.models.odoo_cliente import OdooCliente
 from app.models.venta_pedido import (
     ANULADO,
     BORRADOR,
@@ -34,6 +35,7 @@ from app.models.venta_pedido import (
     INCIERTO,
     NO_APLICA,
     NOTA_CREDITO,
+    NOTA_DEBITO,
     PENDIENTE,
     PESOS,
     PRODUCCION,
@@ -46,8 +48,11 @@ from app.models.venta_pedido import (
     VentaPedido,
     VentaPedidoLinea,
 )
+from app.services import document_history
+from app.services.document_history import SALES_ORDER, Change
 
 _LARGO_ERROR = 500
+_CLASES = {FACTURA: "factura", NOTA_CREDITO: "nota de crédito", NOTA_DEBITO: "nota de débito"}
 # With no news of what was being sent by then, the process died: a worker asks Odoo again with the same `clave`, or
 # takes the stock to `incierto`.
 _SIN_NOTICIAS = timedelta(minutes=5)
@@ -95,7 +100,7 @@ def tomar(db: Session, pedido_id: int) -> VentaPedido:
     return pedido
 
 
-def confirmar(db: Session, pedido_id: int) -> VentaPedido:
+def confirmar(db: Session, pedido_id: int, usuario_id: Optional[int] = None) -> VentaPedido:
     """Its content stops changing: from now on it can be invoiced and its stock discounted."""
     pedido = tomar(db, pedido_id)
     _exigir(pedido.estado == BORRADOR, f"pedido {pedido_id} is {pedido.estado}, not {BORRADOR}")
@@ -103,14 +108,17 @@ def confirmar(db: Session, pedido_id: int) -> VentaPedido:
     if pedido.canal == FUERA:
         _exigir(None not in (pedido.pricing_cust_id, pedido.sm_id), f"pedido {pedido_id} needs customer and seller")
     pedido.estado = CONFIRMADO
+    _anotar(db, pedido.id, "Confirmó la venta", usuario_id)
     db.flush()
     return pedido
 
 
-def abrir_para_editar(db: Session, pedido_id: int) -> VentaPedido:
+def abrir_para_editar(db: Session, pedido_id: int, usuario_id: Optional[int] = None) -> VentaPedido:
     """The locked pedido in `borrador`, for the caller to change its content."""
     pedido = tomar(db, pedido_id)
     _exigir_sin_efectos(db, pedido)
+    if pedido.estado != BORRADOR:
+        _anotar(db, pedido.id, "Volvió la venta a borrador para corregirla", usuario_id)
     pedido.estado = BORRADOR
     if pedido.stock_estado == NO_APLICA:
         # That no GBP document goes with it was said of the goods it had before.
@@ -119,17 +127,18 @@ def abrir_para_editar(db: Session, pedido_id: int) -> VentaPedido:
     return pedido
 
 
-def anular(db: Session, pedido_id: int) -> VentaPedido:
+def anular(db: Session, pedido_id: int, usuario_id: Optional[int] = None) -> VentaPedido:
     """Abandon it. One already invoiced is not annulled: it is credited."""
     pedido = tomar(db, pedido_id)
     _exigir_sin_efectos(db, pedido)
     pedido.estado = ANULADO
+    _anotar(db, pedido.id, "Anuló la venta", usuario_id)
     pedido.stock_proximo_intento_el = None
     db.flush()
     return pedido
 
 
-def asignar_cliente(db: Session, pedido_id: int, pricing_cust_id: int) -> VentaPedido:
+def asignar_cliente(db: Session, pedido_id: int, pricing_cust_id: int, usuario_id: Optional[int] = None) -> VentaPedido:
     """Who it will be invoiced to. An ML or Tienda Nube order may learn it after its stock went down, or change it
     once all that was invoiced is credited. A venta por fuera changes it only as a borrador."""
     pedido = tomar(db, pedido_id)
@@ -137,9 +146,30 @@ def asignar_cliente(db: Session, pedido_id: int, pricing_cust_id: int) -> VentaP
         _exigir(pedido.estado == BORRADOR, f"pedido {pedido_id} is {pedido.estado}, not {BORRADOR}")
     if not _todo_acreditado(db, pedido):
         _exigir_sin_documentos(db, pedido)
+    if pedido.pricing_cust_id != pricing_cust_id:
+        cambio = Change(
+            label="Cliente",
+            before=_nombre_cliente(db, pedido.pricing_cust_id),
+            after=_nombre_cliente(db, pricing_cust_id),
+        )
+        _anotar(db, pedido.id, "Cambió el cliente", usuario_id, [cambio])
     pedido.pricing_cust_id = pricing_cust_id
     db.flush()
     return pedido
+
+
+def _nombre_cliente(db: Session, cust_id: Optional[int]) -> Optional[str]:
+    if cust_id is None:
+        return None
+    nombre = db.scalar(select(OdooCliente.nombre).where(OdooCliente.pricing_cust_id == cust_id))
+    return f"{nombre or 'Sin nombre'} (N° {cust_id})"
+
+
+def _anotar(
+    db: Session, pedido_id: int, texto: str, usuario_id: Optional[int] = None, cambios: Optional[list[Change]] = None
+) -> None:
+    """A line in the history of its chat. Without a user, Pricing did it."""
+    document_history.record(db, SALES_ORDER, pedido_id, texto, user_id=usuario_id, changes=cambios)
 
 
 def _exigir(condicion: bool, mensaje: str) -> None:
@@ -276,6 +306,7 @@ def registrar_emision(db: Session, documento_id: int, qr: Optional[str] = None, 
     """ARCA approved it: `comprobante` is all of `COMPROBANTE`."""
     _, documento = _tomar_documento(db, documento_id)
     _emitir(documento, qr, comprobante)
+    _anotar(db, documento.pedido_id, _emitido(documento))
     db.flush()
     return documento
 
@@ -285,6 +316,7 @@ def registrar_rechazo(db: Session, documento_id: int, error: str) -> VentaDocume
     _, documento = _tomar_documento(db, documento_id)
     _mover_documento(documento, RECHAZADO)
     documento.ultimo_error = error[:_LARGO_ERROR]
+    _anotar(db, documento.pedido_id, f"No se pudo emitir la {_CLASES[documento.clase]}: {documento.ultimo_error}")
     db.flush()
     return documento
 
@@ -311,6 +343,8 @@ def resolver_a_mano(
         _mover_documento(documento, CERRADO)
     documento.resuelto_nota = nota.strip()[:_LARGO_ERROR]
     documento.resuelto_por_usuario_id = usuario_id
+    texto = _emitido(documento) if comprobante else f"Cerró la {_CLASES[documento.clase]} que no tuvo respuesta"
+    _anotar(db, documento.pedido_id, f"{texto}. {documento.resuelto_nota}", usuario_id)
     db.flush()
     return documento
 
@@ -319,6 +353,8 @@ def reintentar_documento(db: Session, documento_id: int, error: str, cuando: Opt
     """There was no answer, and it stays `enviando`: count it, and when to ask again (None: a person)."""
     _, documento = _tomar_documento(db, documento_id)
     _exigir(documento.estado == ENVIANDO, f"document {documento_id} is {documento.estado}, not {ENVIANDO}")
+    if documento.intentos == 0:  # told once, not at every attempt
+        _anotar(db, documento.pedido_id, f"La {_CLASES[documento.clase]} se envió y todavía no hay respuesta")
     documento.intentos += 1
     documento.ultimo_error = error[:_LARGO_ERROR]
     documento.proximo_intento_el = cuando
@@ -345,6 +381,11 @@ def _mover_documento(documento: VentaDocumento, hacia: str) -> None:
     documento.intentos = 0
     documento.proximo_intento_el = None
     documento.ultimo_error = None
+
+
+def _emitido(documento: VentaDocumento) -> str:
+    prueba = "" if documento.ambiente == PRODUCCION else ", de prueba"
+    return f"Se emitió la {_CLASES[documento.clase]} {documento.letra} {documento.numero}{prueba}"
 
 
 def _emitir(documento: VentaDocumento, qr: Optional[str], comprobante: dict[str, Any]) -> None:

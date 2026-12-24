@@ -14,10 +14,12 @@ comes after are in `services/ventas_pedidos`.
 
 from __future__ import annotations
 
+from collections import defaultdict
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import Decimal
+from itertools import zip_longest
 from typing import Any, Optional
 
 from sqlalchemy import Integer, Numeric, column, func, or_, select, text
@@ -43,7 +45,7 @@ from app.schemas.ventas_fuera_pedidos import (
     PedidosOut,
     ProductoOut,
 )
-from app.services import cliente_contacto, clientes_alta, costo_d
+from app.services import cliente_contacto, clientes_alta, costo_d, document_history
 from app.services import ventas_fuera_precios as precios
 from app.services.clientes_busqueda import condicion_busqueda
 from app.services.clientes_condicion_iva import candidatos
@@ -56,7 +58,8 @@ from app.services.pricing_calculator import (
     obtener_tipo_cambio_actual,
     porcentaje_tienda,
 )
-from app.services.ventas_pedidos import tomar
+from app.services.document_history import SALES_ORDER, Change
+from app.services.ventas_pedidos import PedidoNoEncontrado, tomar
 
 COMP_ID = 1
 LIMITE = 20
@@ -474,10 +477,31 @@ def listar(db: Session, usuario: Usuario) -> PedidosOut:
     return PedidosOut(total=total, pedidos=_salida(db, usuario, pedidos))
 
 
+def leer(db: Session, usuario: Usuario, pedido_id: int) -> PedidoOut:
+    """One sale. Raises `PedidoNoEncontrado`, or `VendedorAjeno` when this user may not see it."""
+    return _salida(db, usuario, [exigir_acceso(db, usuario, pedido_id)])[0]
+
+
+def exigir_acceso(db: Session, usuario: Usuario, pedido_id: int) -> VentaPedido:
+    pedido = db.get(VentaPedido, pedido_id)
+    if pedido is None or pedido.canal != FUERA:
+        raise PedidoNoEncontrado(pedido_id)
+    _exigir_propio(db, usuario, pedido)
+    return pedido
+
+
+def _exigir_propio(db: Session, usuario: Usuario, pedido: VentaPedido) -> None:
+    propio = clientes_alta.vendedor_forzado(db, usuario)
+    if pedido.canal != FUERA or (propio is not None and pedido.sm_id != propio):
+        raise VendedorAjeno("Esa venta es de otro vendedor.")
+
+
 def crear(db: Session, usuario: Usuario, datos: PedidoIn) -> PedidoOut:
     pedido = VentaPedido(canal=FUERA, creado_por_usuario_id=usuario.id)
     _llenar(db, usuario, pedido, datos)
     db.add(pedido)
+    db.flush()
+    document_history.record(db, SALES_ORDER, pedido.id, "Creó la venta", user_id=usuario.id)
     db.commit()
     return _salida(db, usuario, [pedido])[0]
 
@@ -485,15 +509,17 @@ def crear(db: Session, usuario: Usuario, datos: PedidoIn) -> PedidoOut:
 def corregir(db: Session, usuario: Usuario, pedido_id: int, datos: PedidoIn, leido_el: datetime) -> PedidoOut:
     """Replace the content of a draft that is still as `leido_el`. Raises `PedidoNoEncontrado`."""
     pedido = tomar(db, pedido_id)
-    propio = clientes_alta.vendedor_forzado(db, usuario)
-    if pedido.canal != FUERA or (propio is not None and pedido.sm_id != propio):
-        raise VendedorAjeno("Esa venta es de otro vendedor.")
+    _exigir_propio(db, usuario, pedido)
     if pedido.estado != BORRADOR:
         raise CambioAjeno("Esa venta ya no es un borrador: no se puede cambiar.")
     if pedido.actualizado_el != leido_el:
         raise CambioAjeno("Alguien cambió esta venta mientras la tenías abierta. Volvé a abrirla.")
+    antes = _contenido(pedido)
     _llenar(db, usuario, pedido, datos)
+    if cambios := _cambios(db, antes, _contenido(pedido), pedido.moneda):
+        document_history.record(db, SALES_ORDER, pedido.id, "Corrigió la venta", user_id=usuario.id, changes=cambios)
     db.commit()
+    document_history.publish(SALES_ORDER, pedido.id)
     return _salida(db, usuario, [pedido])[0]
 
 
@@ -513,6 +539,51 @@ def _llenar(db: Session, usuario: Usuario, pedido: VentaPedido, datos: PedidoIn)
     pedido.lineas.extend(lineas)
     # By hand: a change of only the lines would not touch it, and it is what tells one version from another.
     pedido.actualizado_el = datetime.now(UTC)
+
+
+_Lineas = dict[int, list[tuple[str, Decimal, Decimal]]]
+
+
+def _contenido(pedido: VentaPedido) -> tuple[int, int, _Lineas]:
+    lineas: _Lineas = defaultdict(list)
+    for linea in pedido.lineas:
+        lineas[linea.item_id].append((linea.descripcion, Decimal(linea.cantidad), _centavos(linea.precio_neto)))
+    return pedido.pricing_cust_id, pedido.sm_id, lineas
+
+
+def _cambios(
+    db: Session, antes: tuple[int, int, _Lineas], despues: tuple[int, int, _Lineas], moneda: str
+) -> list[Change]:
+    """What a correction changed, for its history. The lines of a product are told apart by their order."""
+    cambios: list[Change] = []
+    if antes[0] != despues[0]:
+        clientes = _clientes(db, {antes[0], despues[0]})
+        nombres = [
+            f"{getattr(clientes.get(i), 'nombre', None) or 'Sin nombre'} (N° {i})" for i in (antes[0], despues[0])
+        ]
+        cambios.append(Change(label="Cliente", before=nombres[0], after=nombres[1]))
+    if antes[1] != despues[1]:
+        vendedores = cliente_contacto.nombres_vendedores(db, [antes[1], despues[1]])
+        nombres = [vendedores.get(i) or f"Vendedor {i}" for i in (antes[1], despues[1])]
+        cambios.append(Change(label="Vendedor", before=nombres[0], after=nombres[1]))
+
+    def resumen(linea: tuple[str, Decimal, Decimal]) -> str:
+        return f"{linea[0]}: {document_history.units(linea[1])} × {document_history.money(linea[2], moneda)}"
+
+    for item_id in dict.fromkeys([*antes[2], *despues[2]]):
+        for vieja, nueva in zip_longest(antes[2].get(item_id, []), despues[2].get(item_id, [])):
+            if vieja is None:
+                cambios.append(Change(label="Producto agregado", before=None, after=resumen(nueva)))
+            elif nueva is None:
+                cambios.append(Change(label="Producto quitado", before=resumen(vieja), after=None))
+            else:
+                if vieja[1] != nueva[1]:
+                    unidades = [document_history.units(linea[1]) for linea in (vieja, nueva)]
+                    cambios.append(Change(label=f"Cantidad de {nueva[0]}", before=unidades[0], after=unidades[1]))
+                if vieja[2] != nueva[2]:
+                    netos = [document_history.money(linea[2], moneda) for linea in (vieja, nueva)]
+                    cambios.append(Change(label=f"Precio sin IVA de {nueva[0]}", before=netos[0], after=netos[1]))
+    return cambios
 
 
 def _vendedor(db: Session, usuario: Usuario, sm_id: Optional[int]) -> int:

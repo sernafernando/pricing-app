@@ -19,6 +19,7 @@ from sqlalchemy import Engine, create_engine, exc, text
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.schema import CreateTable
 
+from app.models.document_message import DocumentMessage
 from app.models.venta_pedido import (
     ANULADO,
     BORRADOR,
@@ -89,7 +90,8 @@ def engine() -> Iterator[Engine]:
     try:
         with eng.begin() as conn:
             conn.exec_driver_sql(_DDL)  # users, roles and permissions
-            conn.execute(text("CREATE TABLE odoo_clientes (pricing_cust_id int PRIMARY KEY)"))
+            conn.execute(text("CREATE TABLE odoo_clientes (pricing_cust_id int PRIMARY KEY, nombre text)"))
+            DocumentMessage.__table__.create(conn)
             conn.execute(text("INSERT INTO odoo_clientes VALUES (501)"))
         for revision in _MIGRACIONES:
             _migrar(eng, "upgrade", revision)
@@ -115,6 +117,7 @@ def db(engine: Engine) -> Iterator[Session]:
         sesion.execute(text("DELETE FROM ventas_documentos WHERE origen_id IS NOT NULL"))
         sesion.execute(text("DELETE FROM ventas_documentos"))
         sesion.execute(text("DELETE FROM ventas_pedidos"))
+        sesion.execute(text("DELETE FROM document_messages"))
         sesion.commit()
 
 
@@ -404,6 +407,30 @@ def test_an_issued_document_has_all_its_data(db) -> None:
         assert factura.estado == ENVIANDO
     with pytest.raises(exc.IntegrityError):
         servicio.registrar_emision(db, factura.id, **_comprobante(cae=None))
+
+
+def test_the_chat_tells_each_document_and_each_failure_once(db) -> None:
+    pedido = _pedido(db)
+    factura = servicio.nueva_factura(db, pedido.id, RECEPTOR)
+    for _ in range(2):  # not one line per attempt
+        servicio.reintentar_documento(db, factura.id, "timeout", None)
+    servicio.registrar_rechazo(db, factura.id, "CUIT inválido")
+    servicio.reenviar(db, factura.id, RECEPTOR)
+    servicio.registrar_emision(db, factura.id, **_comprobante())
+    nota = servicio.nueva_nota_credito(db, factura.id)
+    servicio.reintentar_documento(db, nota.id, "timeout", None)
+    servicio.resolver_a_mano(db, nota.id, "ARCA no la tiene", 1)
+    db.flush()
+    historial = db.query(DocumentMessage).order_by(DocumentMessage.id).all()
+    assert {(m.document_kind, m.document_id, m.kind) for m in historial} == {("sales_order", pedido.id, "event")}
+    assert [(m.body, m.author_user_id) for m in historial] == [
+        ("Confirmó la venta", None),
+        ("La factura se envió y todavía no hay respuesta", None),
+        ("No se pudo emitir la factura: CUIT inválido", None),
+        ("Se emitió la factura A 00001-00000001", None),
+        ("La nota de crédito se envió y todavía no hay respuesta", None),
+        ("Cerró la nota de crédito que no tuvo respuesta. ARCA no la tiene", 1),
+    ]
 
 
 def test_two_at_once_do_not_invoice_the_same_thing(db, engine) -> None:

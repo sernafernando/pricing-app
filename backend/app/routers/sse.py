@@ -42,6 +42,7 @@ VALID_CHANNELS = {
     "publicacion_color:changed",
     "proveedores:sync",
     "mail:nuevo",  # mail.sync stored mail or a read state changed: the open inboxes update (at most mail ids in it)
+    "document-messages:changed",  # the chat of a document: its kind and id only (`services/document_history`)
     "whatsapp:changed",  # messages stored or their ticks raised: ids only (`services/whatsapp/live.py`)
 }
 

@@ -41,6 +41,16 @@ Al costado (abajo, en el celular) están las ventas cargadas, de la más nueva a
 
 Quien tiene un vendedor propio y no puede asignar otros ve solo sus ventas.
 
+## Mensajes e historial
+
+Al abrir una venta guardada aparece su chat, con lo más nuevo arriba. **Es interno: no le llega al cliente ni se manda por mail.** Lo ve quien puede ver la venta.
+
+- **Escribir:** poné el mensaje y tocá **Enviar** (o Ctrl + Enter).
+- **Mencionar a alguien:** escribí **@** y elegí su nombre. Le llega un aviso a la campana que abre esa venta. Se ofrecen solo personas que pueden ver la venta y tienen la campana de notificaciones.
+- **Adjuntar:** PDF, imágenes (JPG, PNG, WebP), Word o Excel, hasta 10 archivos y 14 MB en total por mensaje.
+- **Editar o eliminar:** solo tus mensajes. Queda la marca **editado** o **Mensaje eliminado**; al eliminarlo se borran también sus archivos. El aviso que ya le llegó a alguien por una mención no se borra.
+- **Historial:** se escribe solo y nadie lo puede cambiar. Dice quién creó, corrigió o confirmó la venta, y en cada corrección el valor anterior y el nuevo del cliente, el vendedor, los productos, las cantidades y los precios.
+
 ## Preguntas frecuentes
 
 **¿Por qué un cliente guardado dice "Está inactivo"?** Porque lo desactivaron después de cargar la venta. Para volver a guardarla hay que elegir otro.
@@ -56,3 +66,5 @@ Quien tiene un vendedor propio y no puede asignar otros ve solo sus ventas.
 **Dice que los importes cambiaron.** Cambió algo del producto mientras cargabas la venta, por ejemplo su costo o su IVA. Revisá los importes y volvé a guardar.
 
 **Dice que alguien cambió la venta.** Otra persona la guardó mientras la tenías abierta y tus cambios no se guardaron. Volvé a abrirla desde **Ventas cargadas** para ver cómo quedó.
+
+**¿Por qué no puedo mencionar a una persona?** Porque no puede ver esa venta o no tiene permiso para ver las notificaciones.

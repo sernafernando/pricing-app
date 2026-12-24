@@ -4,7 +4,7 @@ Notification families: how /notificaciones and the bell group notification tipos
 - compras: every ``compras.*`` alert (item_id is the pedido id, not a product)
 - markup: ``markup_bajo``
 - tecnicas: technical alerts (``ml_bot.*``, ``tickets.*``, ``odoo.*``)
-- otras: everything else
+- otras: everything else, with the mentions in a chat (`chat.*`; item_id is the document, not a product)
 - agenda ("Tareas y eventos"): the Odoo bell notices ``agenda.*`` (study §9.5), user-facing; item_id is the Odoo
   task or event id, not a product
 """
@@ -22,6 +22,7 @@ FAMILIAS: tuple[str, ...] = get_args(Familia)
 
 _PREFIJOS_TECNICAS = ("ml_bot.", "tickets.", "odoo.")
 _PREFIJO_AGENDA = "agenda."
+_PREFIJO_CHAT = "chat."
 
 
 def familia_de_tipo(tipo: str) -> str:
@@ -38,8 +39,9 @@ def familia_de_tipo(tipo: str) -> str:
 
 
 def es_de_producto(tipo: str) -> bool:
-    """Whether item_id of this tipo is a product (compras use the pedido id, technical alerts have none)."""
-    return familia_de_tipo(tipo) in ("markup", "otras")
+    """Whether item_id of this tipo is a product (compras use the pedido id, technical alerts have none, a mention its
+    document)."""
+    return not tipo.startswith(_PREFIJO_CHAT) and familia_de_tipo(tipo) in ("markup", "otras")
 
 
 def _es_compras() -> ColumnElement[bool]:

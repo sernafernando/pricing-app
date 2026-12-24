@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Plus, UserPlus } from 'lucide-react';
 import ClienteAltaModal from '../components/clientes/ClienteAltaModal';
+import DocumentMessages from '../components/documentMessages/DocumentMessages';
 import SegmentedControl from '../components/kit/SegmentedControl';
 import StatusPill from '../components/kit/StatusPill';
 import BuscadorOpciones from '../components/ventaFueraPedido/BuscadorOpciones';
@@ -9,6 +10,7 @@ import TotalesVenta from '../components/ventaFueraPedido/TotalesVenta';
 import { dinero, fechaHora, mensajeError } from '../components/ventasFueraPdf/formato';
 import { usePermisos } from '../contexts/PermisosContext';
 import useCalculoVenta from '../hooks/useCalculoVenta';
+import useVentaDelAviso from '../hooks/useVentaDelAviso';
 import useVistaPrecio from '../hooks/useVistaPrecio';
 import api from '../services/api';
 import {
@@ -303,6 +305,21 @@ export default function VentaFueraPedidos() {
 
   const siSePuedePerder = (seguir) => (sinGuardar ? setPendiente(() => seguir) : seguir());
 
+  const abrirPorNumero = async (id) => {
+    setPendiente(null);
+    setOcupado(true);
+    try {
+      const { data } = await api.get(`${BASE_URL}/${id}`);
+      if (data.editable) await abrir(data);
+      else setMensaje({ tipo: 'error', texto: `La venta N° ${id} ya no es un borrador: por ahora no se puede abrir acá.` });
+    } catch (err) {
+      setMensaje({ tipo: 'error', texto: mensajeError(err, 'No se pudo abrir la venta.') });
+    } finally {
+      setOcupado(false);
+    }
+  };
+  useVentaDelAviso((id) => id !== venta.id && siSePuedePerder(() => abrirPorNumero(id)), !ocupado);
+
   const elegirPorNumero = async (custId) => {
     setCreando(false);
     setOcupado(true);
@@ -499,16 +516,19 @@ export default function VentaFueraPedidos() {
           </div>
         </section>
 
-        <section className={styles.tarjeta} aria-label="Ventas cargadas">
-          <h2>Ventas cargadas</h2>
-          <Cargadas
-            cargadas={cargadas}
-            abierta={venta.id}
-            ocupado={ocupado}
-            onAbrir={(pedido) => siSePuedePerder(() => abrir(pedido))}
-            onReintentar={cargarLista}
-          />
-        </section>
+        <div className={styles.lateral}>
+          {venta.id && <DocumentMessages kind="sales_order" documentId={venta.id} version={venta.actualizadoEl} />}
+          <section className={styles.tarjeta} aria-label="Ventas cargadas">
+            <h2>Ventas cargadas</h2>
+            <Cargadas
+              cargadas={cargadas}
+              abierta={venta.id}
+              ocupado={ocupado}
+              onAbrir={(pedido) => siSePuedePerder(() => abrir(pedido))}
+              onReintentar={cargarLista}
+            />
+          </section>
+        </div>
       </div>
 
       {creando && (

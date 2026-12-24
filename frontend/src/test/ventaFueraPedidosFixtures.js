@@ -1,4 +1,5 @@
 /** Invented data for the "Venta por fuera" page, as the API answers it. */
+import { answerChat } from './documentMessagesFixtures';
 
 export const COMERCIO = {
   cust_id: 501,
@@ -127,7 +128,9 @@ export function responder(cambios = {}) {
     '/productos/elegidos': [CABLE, MOUSE],
     ...cambios,
   };
+  const chat = answerChat();
   return (url) => {
+    if (url.startsWith('/document-messages/')) return chat(url);
     const data = respuestas[url.replace('/ventas-fuera-pedidos', '')];
     return data instanceof Error ? Promise.reject(data) : Promise.resolve({ data });
   };
