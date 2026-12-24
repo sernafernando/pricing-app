@@ -5,6 +5,7 @@
 - It is internal: nothing here sends a mail or reaches a customer. A mention is a notice in Pricing's bell, only for who
   may see the document and has the bell.
 - Only the author edits or deletes a message, and the mark stays. The history (`services/document_history`) never changes.
+- Once the document has its invoice, Odoo gets a copy of what people write (`workers/handlers/odoo_messages`).
 - Files: the folder and the formats of the Compras attachments, told by their content. Their 20 MB never get through: the
   proxy stops a request at 15 MB, so all the files of a message share `MAX_MB`, as a WhatsApp attachment.
 """
@@ -23,7 +24,6 @@ from fastapi import UploadFile
 from sqlalchemy import select
 from sqlalchemy.orm import Session, joinedload, selectinload
 
-from app.core.config import settings
 from app.core.sse import sse_publish_any_process
 from app.models.document_message import MESSAGE, DocumentMessage, DocumentMessageAttachment
 from app.models.notificacion import SeveridadNotificacion
@@ -31,6 +31,7 @@ from app.models.usuario import Usuario
 from app.schemas.document_messages import AttachmentOut, MessageOut, MessagesOut, PersonOut
 from app.services import ventas_fuera_pedidos
 from app.services.compras_adjuntos_service import _validate_magic_compras
+from app.services.document_files import FOLDER, path_of, root
 from app.services.document_history import SALES_ORDER, publish
 from app.services.notificacion_service import NotificacionService
 from app.services.permisos_service import PermisosService, users_with_permissions
@@ -43,7 +44,6 @@ PAGE = 50
 MAX_BODY = 5000
 MAX_FILES = 10
 MAX_MB = 14
-FOLDER = "document_messages"
 BELL = "notificaciones.ver"
 _OFFICE = (".docx", ".xlsx", ".doc", ".xls")
 _EXCERPT = 120
@@ -171,7 +171,7 @@ def attachment(db: Session, user: Usuario, attachment_id: int) -> tuple[Document
         raise NotFound("Ese archivo no existe.")
     row, message = found
     require_access(db, user, message.document_kind, message.document_id)
-    path = _path(row)
+    path = path_of(row)
     if path is None or not path.is_file():
         raise NotFound("El archivo ya no está en el servidor.")
     return row, path
@@ -249,7 +249,7 @@ def edit(db: Session, user: Usuario, message_id: int, body: str, mention_ids: Se
 def delete(db: Session, user: Usuario, message_id: int) -> MessageOut:
     """Take out the text and the files of an own message: that there was one stays."""
     row = _own(db, user, message_id)
-    paths = [path for a in row.attachments if (path := _path(a)) is not None]
+    paths = [path for a in row.attachments if (path := path_of(a)) is not None]
     row.attachments.clear()
     row.body = ""
     row.mentions = None
@@ -330,18 +330,6 @@ def _tell(document_kind: str, document_id: int, notified: bool) -> None:
 # --- Files -------------------------------------------------------------------------------------------------------
 
 
-def _root() -> Path:
-    return Path(settings.COMPRAS_UPLOADS_DIR).resolve()
-
-
-def _path(row: DocumentMessageAttachment) -> Optional[Path]:
-    path = (_root() / row.path).resolve()
-    if not path.is_relative_to(_root() / FOLDER):
-        logger.warning("document_messages: attachment %s has a path out of its folder", row.id)
-        return None
-    return path
-
-
 def _check(file: UploadFile, room: int) -> tuple[str, str, str, bytes]:
     """Its name, extension on disk, type and content, or `Invalid`."""
     name = nombre_seguro(file.filename)
@@ -362,7 +350,7 @@ def _store(
     message_id: int, name: str, extension: str, mime_type: str, content: bytes, written: list[Path]
 ) -> DocumentMessageAttachment:
     relative = f"{FOLDER}/{message_id}/{uuid.uuid4().hex}{extension}"
-    path = _root() / relative
+    path = root() / relative
     path.parent.mkdir(parents=True, exist_ok=True)
     written.append(path)
     with open(path, "xb") as target:

@@ -380,11 +380,13 @@ from app.models.tn_order_gbp import TnOrderGbp
 
 # The internal chat and the history of a document
 from app.models.document_message import DocumentMessage, DocumentMessageAttachment
+from app.models.document_message_copy import DocumentMessageCopy
 
 # Sales Pricing invoices in Odoo, and their documents (odoo-migracion-plan P4)
 from app.models.venta_pedido import VentaDocumento, VentaDocumentoLinea, VentaPedido, VentaPedidoLinea
 
 __all__ = [
+    "DocumentMessageCopy",
     "TnOrderGbp",
     "ClasicaAutoDeleteOverride",
     "ClasicaAutoDeleteSettings",

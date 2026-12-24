@@ -56,7 +56,7 @@ Quien tiene un vendedor propio y no puede asignar otros ve solo sus ventas.
 
 ## Mensajes e historial
 
-Al abrir una venta guardada aparece su chat, con lo más nuevo arriba. **Es interno: no le llega al cliente ni se manda por mail.** Lo ve quien puede ver la venta.
+Al abrir una venta guardada aparece su chat, con lo más nuevo arriba. **Es interno: no le llega al cliente ni se manda por mail.** Lo ve quien puede ver la venta. Cuando la venta tiene su factura, los mensajes se copian solos a esa factura en Odoo como notas internas. El historial automático no se copia.
 
 - **Escribir:** poné el mensaje y tocá **Enviar** (o Ctrl + Enter).
 - **Mencionar a alguien:** escribí **@** y elegí su nombre. Le llega un aviso a la campana que abre esa venta. Se ofrecen solo personas que pueden ver la venta y tienen la campana de notificaciones.
