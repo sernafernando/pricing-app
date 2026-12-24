@@ -12,6 +12,7 @@ commits: before the external call, and again with its answer.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -59,6 +60,10 @@ _CLASES = {FACTURA: "factura", NOTA_CREDITO: "nota de crédito", NOTA_DEBITO: "n
 _SIN_NOTICIAS = timedelta(minutes=5)
 # After this many attempts without an answer, a person is told.
 INTENTOS_AVISO = 5
+# One refused or closed is looked for in Odoo from here on (`ventas_documentos_envio.espera_control`).
+PRIMER_CONTROL = timedelta(minutes=10)
+_CONTROLADOS = (RECHAZADO, CERRADO)
+_DE_ANTES = {RECHAZADO: ". En Pricing estaba rechazada", CERRADO: ". En Pricing estaba cerrada"}
 _SIN_STOCK = (NO_APLICA, PENDIENTE)
 # What each stock step brings with it.
 _DATOS_STOCK = {ENVIANDO: {"gbp_documento"}, CREADO: {"gbp_bra_id", "gbp_soh_id"}}
@@ -306,11 +311,13 @@ def reenviar(
 
 
 def registrar_emision(db: Session, documento_id: int, qr: Optional[str] = None, **comprobante: Any) -> VentaDocumento:
-    """ARCA approved it: `comprobante` is all of `COMPROBANTE`."""
+    """ARCA approved it: `comprobante` is all of `COMPROBANTE`. Also one that was refused or closed here: whatever
+    Pricing believed, it exists."""
     _, documento = _tomar_documento(db, documento_id)
+    antes = documento.estado
     _emitir(documento, qr, comprobante)
     documento.proximo_intento_el = datetime.now(UTC)  # its PDF is what is left
-    _anotar(db, documento.pedido_id, _emitido(documento))
+    _anotar(db, documento.pedido_id, _emitido(documento) + _DE_ANTES.get(antes, ""))
     db.flush()
     return documento
 
@@ -320,6 +327,7 @@ def registrar_rechazo(db: Session, documento_id: int, error: str) -> VentaDocume
     _, documento = _tomar_documento(db, documento_id)
     _mover_documento(documento, RECHAZADO)
     documento.ultimo_error = error[:_LARGO_ERROR]
+    documento.proximo_intento_el = datetime.now(UTC) + PRIMER_CONTROL
     _anotar(db, documento.pedido_id, f"No se pudo emitir la {nombre(documento)}: {documento.ultimo_error}")
     db.flush()
     return documento
@@ -334,8 +342,8 @@ def resolver_a_mano(
     **comprobante: Any,
 ) -> VentaDocumento:
     """A person found out what became of a document whose answer never came. With its data, it had been issued. Without
-    it, it was never issued or was undone in ARCA's own page: it is closed for good, Odoo will not send its `clave`
-    again, and what it had can be invoiced or credited with another document."""
+    it, it was never issued or was undone in ARCA's own page: it is closed, Pricing never sends its `clave` again, and
+    what it had can be invoiced or credited with another document."""
     if not nota.strip():
         raise ValueError("say what was found and done")
     if qr and not comprobante:
@@ -345,12 +353,31 @@ def resolver_a_mano(
         _emitir(documento, qr, comprobante)
     else:
         _mover_documento(documento, CERRADO)
+        documento.proximo_intento_el = datetime.now(UTC) + PRIMER_CONTROL
     documento.resuelto_nota = nota.strip()[:_LARGO_ERROR]
     documento.resuelto_por_usuario_id = usuario_id
     texto = _emitido(documento) if comprobante else f"Cerró la {_CLASES[documento.clase]} que no tuvo respuesta"
     _anotar(db, documento.pedido_id, f"{texto}. {documento.resuelto_nota}", usuario_id)
     db.flush()
     return documento
+
+
+def preguntar_de_nuevo(db: Session, documento_id: int, usuario_id: int) -> None:
+    """Ask Odoo now for one without an answer, instead of when it was due or never."""
+    _, documento = _tomar_documento(db, documento_id)
+    _exigir(documento.estado == ENVIANDO, f"document {documento_id} is {documento.estado}, not {ENVIANDO}")
+    documento.proximo_intento_el = datetime.now(UTC)
+    _anotar(db, documento.pedido_id, f"Pidió preguntar de nuevo por la {nombre(documento)}", usuario_id)
+    db.flush()
+
+
+def controlar_despues(db: Session, documento_id: int, cuando: Callable[[int], Optional[datetime]]) -> None:
+    """Odoo does not have a refused or closed one as issued: count it, and when to look again. Its reason stays."""
+    _, documento = _tomar_documento(db, documento_id)
+    _exigir(documento.estado in _CONTROLADOS, f"document {documento_id} is {documento.estado}")
+    documento.intentos += 1
+    documento.proximo_intento_el = cuando(documento.intentos)
+    db.flush()
 
 
 def espera_respuesta(estado: str, intentos: int, proximo_intento_el: Optional[datetime]) -> tuple[bool, bool]:
@@ -373,7 +400,8 @@ def nombre_impreso(documento: VentaDocumento) -> str:
 
 
 def documentos_pendientes(db: Session, ahora: datetime, limite: int = 20) -> list[int]:
-    """What is due: to be sent, or issued and waiting for its PDF. The oldest first."""
+    """What is due: to be sent, issued and waiting for its PDF, or refused or closed and looked for again. The oldest
+    first."""
     return list(
         db.scalars(
             select(VentaDocumento.id)
@@ -490,7 +518,13 @@ def _llenar_nota(
     db: Session, factura: VentaDocumento, nota: VentaDocumento, cantidades: Optional[Mapping[int, Decimal]]
 ) -> None:
     _exigir((factura.clase, factura.estado) == (FACTURA, EMITIDO), f"document {factura.id} is not an issued invoice")
+    lineas = {ln.pedido_linea_id: ln for ln in factura.lineas}
     pedidas = _elegir(por_acreditar(db, factura.id), cantidades, f"invoice {factura.id} has nothing left to credit")
+    if None in lineas and cantidades is None:
+        # The sale was corrected after this invoice was refused, and it had been issued: its lines have no line there
+        # to be told apart by. The note is of the whole.
+        lineas = {ln.id: ln for ln in factura.lineas}
+        pedidas = {ln.id: ln.cantidad for ln in factura.lineas}
     for campo in (
         "receptor_cust_id",
         "receptor_documento_tipo",
@@ -500,7 +534,7 @@ def _llenar_nota(
         "cotizacion",
     ):
         setattr(nota, campo, getattr(factura, campo))
-    _llenar(db, nota, {ln.pedido_linea_id: ln for ln in factura.lineas}, pedidas)
+    _llenar(db, nota, lineas, pedidas)
 
 
 def _elegir(
@@ -535,7 +569,7 @@ def _llenar(
         documento.lineas.append(
             VentaDocumentoLinea(
                 renglon=renglon,
-                pedido_linea_id=linea_id,
+                pedido_linea_id=linea.pedido_linea_id if isinstance(linea, VentaDocumentoLinea) else linea_id,
                 item_id=linea.item_id,
                 descripcion=linea.descripcion,
                 cantidad=cantidades[linea_id],

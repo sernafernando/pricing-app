@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Iterator
+from contextlib import contextmanager
 from decimal import Decimal
 
 import psycopg2
@@ -54,6 +55,8 @@ def connect() -> Iterator:
             "CREATE TABLE pricing_afip_request "
             "(id int, move_id int, journal_id int, doc_type text, state text, environment text)"
         )
+        cr.execute("ALTER TABLE account_move ADD COLUMN pricing_clave varchar UNIQUE")
+        cr.execute("CREATE TABLE pricing_closed_key (clave varchar UNIQUE)")
         cr.execute("INSERT INTO account_move VALUES (1, NULL, 'out_invoice', 'posted', 121, '86000000000001', now())")
         cr.execute("SELECT setval('account_move_id_seq', 100)")
     yield abrir
@@ -161,3 +164,108 @@ def test_what_has_to_be_settled_before_sending(connect) -> None:
         cr.executemany("INSERT INTO pricing_afip_request VALUES (%s, %s, %s, %s, %s, %s)", filas)
         cr.execute(arca.UNSETTLED, (8, "6", "homologation"))
         assert [fila[0] for fila in cr.fetchall()] == [11, 12, 13, 18]
+
+
+# --- A key closed from Pricing --------------------------------------------------------------------------------------
+
+CLAVE = "demo-1"
+
+
+@pytest.fixture()
+def fresca(connect):
+    """New transactions, as Odoo's `registry.cursor()`."""
+
+    @contextmanager
+    def abrir() -> Iterator:
+        conn = connect()
+        try:
+            with conn, conn.cursor() as cr:
+                yield cr
+        finally:
+            conn.close()
+
+    return abrir
+
+
+def _borrador(cr, state: str = "draft", cae: str | None = None) -> int:
+    cr.execute(
+        "INSERT INTO account_move (pricing_clave, move_type, state, afip_auth_code) "
+        "VALUES (%s, 'out_invoice', %s, %s) RETURNING id",
+        (CLAVE, state, cae),
+    )
+    return cr.fetchone()[0]
+
+
+def _pedido(cr, move_id: int, state: str) -> None:
+    cr.execute(
+        "INSERT INTO pricing_afip_request VALUES (1, %s, 8, '6', %s, 'homologation')",
+        (move_id, state),
+    )
+
+
+@pytest.mark.parametrize(
+    ("state", "cae", "pedido", "esperado"),
+    [
+        ("draft", None, None, arca.FREE),
+        ("cancel", None, None, arca.FREE),
+        ("draft", None, "rejected", arca.FREE),
+        ("draft", None, "not_issued", arca.FREE),
+        ("draft", None, "solved", arca.FREE),  # a person already said in Odoo what became of it
+        ("draft", None, "open", arca.UNCERTAIN),
+        ("draft", None, "absent", arca.UNCERTAIN),
+        ("draft", None, "issued", arca.UNCERTAIN),
+        ("posted", None, None, arca.POSTED),
+        ("posted", "86000000000001", "issued", arca.WITH_CAE),
+    ],
+)
+def test_what_can_be_closed(fresca, state, cae, pedido, esperado) -> None:
+    with fresca() as cr:
+        move_id = _borrador(cr, state, cae)
+        if pedido:
+            _pedido(cr, move_id, pedido)
+    with fresca() as cr:
+        assert arca.may_close(cr, fresca, CLAVE) == (esperado, move_id)
+
+
+def test_a_key_without_a_draft_can_be_closed_and_closing_twice_is_the_same(fresca) -> None:
+    with fresca() as cr:
+        assert arca.may_close(cr, fresca, CLAVE) == (arca.FREE, None)
+    with fresca() as cr:
+        cr.execute("INSERT INTO pricing_closed_key VALUES (%s)", (CLAVE,))
+    with fresca() as cr:
+        assert arca.may_close(cr, fresca, CLAVE) == (arca.CLOSED, None)
+
+
+def test_one_being_sent_is_busy(connect, fresca) -> None:
+    with fresca() as cr:
+        move_id = _borrador(cr)
+    with fresca() as sending:
+        assert arca.lock(sending, arca.INVOICE_LOCK, move_id)
+        with connect().cursor() as cr:
+            assert arca.may_close(cr, fresca, CLAVE)[0] == arca.BUSY
+
+
+def test_a_draft_that_is_being_created_or_posted_is_busy(connect, fresca) -> None:
+    creating = connect()
+    with creating.cursor() as cr:
+        _borrador(cr)
+        arca.refuse_closed(cr, fresca, CLAVE)
+        with connect().cursor() as closing:
+            assert arca.may_close(closing, fresca, CLAVE) == (arca.BUSY, None)
+        creating.commit()
+        with connect().cursor() as closing:
+            assert arca.may_close(closing, fresca, CLAVE)[0] == arca.FREE
+
+
+def test_a_draft_that_arrives_while_or_after_closing_is_refused(connect, fresca) -> None:
+    closing, late = connect(), connect()
+    with closing.cursor() as cr, late.cursor() as other:
+        other.execute("SELECT 1 FROM pricing_closed_key")  # it began before the key was closed: it would not see it
+        assert arca.may_close(cr, fresca, CLAVE)[0] == arca.FREE
+        cr.execute("INSERT INTO pricing_closed_key VALUES (%s)", (CLAVE,))
+        with pytest.raises(arca.KeyBusy):
+            arca.refuse_closed(other, fresca, CLAVE)
+        closing.commit()
+        with pytest.raises(arca.KeyClosed):
+            arca.refuse_closed(other, fresca, CLAVE)
+        arca.refuse_closed(other, fresca, "demo-2")

@@ -323,6 +323,16 @@ class TestRpc:
 
         assert type(exc.value) is OdooError
 
+    def test_a_method_the_installed_addon_does_not_have(self, odoo: FakeOdoo) -> None:
+        odoo.responder = _error("builtins.AttributeError", "The method 'account.move.pricing_x' does not exist")
+        with pytest.raises(rpc.OdooMetodoInexistente):
+            rpc.cliente().execute_kw(Identidad(41, KEY_A), "account.move", "pricing_x", ["k"])
+        # Any other one is a failure inside Odoo.
+        odoo.responder = _error("builtins.AttributeError", "'NoneType' object has no attribute 'id'")
+        with pytest.raises(OdooError) as exc:
+            rpc.cliente().execute_kw(Identidad(41, KEY_A), "account.move", "pricing_x", ["k"])
+        assert type(exc.value) is OdooError
+
     def test_no_answer_is_odoo_no_responde(self, odoo: FakeOdoo) -> None:
         odoo.responder = lambda payload: httpx.Response(502, text="bad gateway")
         with pytest.raises(rpc.OdooNoResponde):

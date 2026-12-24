@@ -1,12 +1,13 @@
 """Invoicing a venta por fuera from its screen (odoo-roadmap track C, P6): what can be invoiced and why not, and the
 invoice and credit note that the operator asks for.
 
-Nothing here calls Odoo: a document is written down, and the `odoo.invoices` job sends it
-(`services/ventas_documentos_envio`). So the request answers at once, and closing the page changes nothing.
+A document is written down, and the `odoo.invoices` job sends it (`services/ventas_documentos_envio`). So the request
+answers at once, and closing the page changes nothing. Only `cerrar` calls Odoo, to read.
 
 - ARCA's homologation only: with any other `ODOO_ARCA_AMBIENTE` nothing is invoiced. Production needs its own change.
 - One sale, one invoice: asking again, from another tab or another person, finds the same document. A refused one is
   sent again with its own `clave`, never as a new one.
+- One that waits for a person: the administrators of Odoo, who were told, ask for it again or close it with a note.
 - Why one cannot be invoiced, and its receiver's data: `services/ventas_fuera_motivos`.
 - A test invoice never discounts real stock: the sale's stock step is left in `no_aplica`.
 - Whole invoices and whole credit notes. The tables take parts; no screen offers them.
@@ -43,16 +44,30 @@ from app.models.venta_pedido import (
 )
 from app.schemas.ventas_fuera_facturas import DocumentoOut, DocumentosOut, ReceptorOut
 from app.schemas.ventas_fuera_pedidos import PedidoOut
-from app.services import document_history, ventas_fuera_motivos, ventas_fuera_pedidos, ventas_pedidos
+from app.services import (
+    document_history,
+    ventas_documentos_envio,
+    ventas_fuera_motivos,
+    ventas_fuera_pedidos,
+    ventas_pedidos,
+)
 from app.services import ventas_fuera_precios as precios
 from app.services.afip_service import canonical_condicion_iva
 from app.services.document_history import SALES_ORDER
 from app.services.odoo import clientes_reglas
+from app.services.odoo.credenciales import PERMISO_GESTIONAR
+from app.services.odoo import facturas as facturas_odoo
+from app.services.odoo.facturas import AmbienteInesperado, NoSeCierra
+from app.services.odoo.rpc import OdooError, OdooMetodoInexistente, OdooNoConfigurado, OdooNoResponde
 from app.services.permisos_service import PermisosService
 from app.services.ventas_fuera_pedidos import CambioAjeno, DatosInvalidos
 from app.services.ventas_pedidos import CambioInvalido, PedidoNoEncontrado, Receptor
 
 PERMISO_FACTURAR = "ventas_fuera.issue_invoices"
+
+
+class OdooNoContesta(RuntimeError):
+    """Odoo did not answer, or answered with an error: nothing was changed."""
 
 
 class SinPdf(LookupError):
@@ -74,12 +89,14 @@ def _vista(db: Session, usuario: Usuario, pedido: VentaPedido) -> DocumentosOut:
         .order_by(VentaDocumento.id)
         .execution_options(populate_existing=True)
     ).all()
-    puede = PermisosService(db).tiene_permiso(usuario, PERMISO_FACTURAR)
+    permisos = PermisosService(db)
+    puede = permisos.tiene_permiso(usuario, PERMISO_FACTURAR)
+    resuelve = permisos.tiene_permiso(usuario, PERMISO_GESTIONAR)
     factura = next((d for d, _ in documentos if d.clase == FACTURA and d.estado in VIVOS), None)
     cliente = ventas_fuera_motivos.leer_cliente(db, pedido.pricing_cust_id)
     motivos = [] if factura else ventas_fuera_motivos.motivos(db, pedido, cliente)
     acreditadas = {d.origen_id for d, _ in documentos if d.clase == NOTA_CREDITO and d.estado in VIVOS}
-    autores = _nombres(db, {d.creado_por_usuario_id for d, _ in documentos})
+    autores = _nombres(db, {u for d, _ in documentos for u in (d.creado_por_usuario_id, d.resuelto_por_usuario_id)})
     return DocumentosOut(
         ambiente=settings.ODOO_ARCA_AMBIENTE,
         actualizado_el=pedido.actualizado_el,
@@ -92,14 +109,17 @@ def _vista(db: Session, usuario: Usuario, pedido: VentaPedido) -> DocumentosOut:
                 d,
                 tiene_pdf,
                 puede and _se_puede_acreditar(d) and d.id not in acreditadas,
-                autores.get(d.creado_por_usuario_id),
+                resuelve,
+                autores,
             )
             for d, tiene_pdf in documentos
         ],
     )
 
 
-def _documento(d: VentaDocumento, tiene_pdf: bool, puede_acreditar: bool, autor: Optional[str]) -> DocumentoOut:
+def _documento(
+    d: VentaDocumento, tiene_pdf: bool, puede_acreditar: bool, resuelve: bool, autores: dict[int, str]
+) -> DocumentoOut:
     sin_respuesta, necesita_persona = ventas_pedidos.espera_respuesta(d.estado, d.intentos, d.proximo_intento_el)
     datos = {c: getattr(d, c) for c in ("letra", "numero", "fecha", "cae", "cae_vence", "neto", "importe_iva", "total")}
     if d.total is None:
@@ -116,7 +136,11 @@ def _documento(d: VentaDocumento, tiene_pdf: bool, puede_acreditar: bool, autor:
         motivo=d.credit_reason,
         tiene_pdf=tiene_pdf,
         puede_acreditar=puede_acreditar,
-        creado_por=autor,
+        puede_resolver=resuelve and necesita_persona,
+        nota=d.resuelto_nota,
+        resuelto_por=autores.get(d.resuelto_por_usuario_id),
+        ambiente=d.ambiente,
+        creado_por=autores.get(d.creado_por_usuario_id),
         creado_el=d.creado_el,
         **datos,
     )
@@ -224,6 +248,38 @@ def abrir(db: Session, usuario: Usuario, pedido_id: int) -> PedidoOut:
     return ventas_fuera_pedidos.leer(db, usuario, pedido.id)
 
 
+def preguntar(db: Session, usuario: Usuario, pedido_id: int, documento_id: int) -> DocumentosOut:
+    """Ask Odoo now for one that waits for a person: what stopped it was solved there."""
+    pedido, _ = _tomar_sin_respuesta(db, usuario, pedido_id, documento_id)
+    ventas_pedidos.preguntar_de_nuevo(db, documento_id, usuario.id)
+    return _guardar(db, usuario, pedido)
+
+
+def cerrar(db: Session, usuario: Usuario, pedido_id: int, documento_id: int, nota: str) -> DocumentosOut:
+    """Close one that waits for a person, who found that it was not issued: the sale can be invoiced again. It is closed
+    in Odoo first, where nothing can send it afterwards, and here only if Odoo says so. One it has as issued is recorded
+    as issued. If this ends before saving, pressing again finds it closed there."""
+    _, documento = _tomar_sin_respuesta(db, usuario, pedido_id, documento_id)
+    clave = str(documento.clave)
+    db.commit()  # nothing is held while Odoo answers
+    try:
+        comprobante = facturas_odoo.cerrar(clave, nota)
+    except NoSeCierra as error:
+        raise CambioAjeno(str(error)) from error
+    except OdooMetodoInexistente as error:
+        raise OdooNoContesta("Falta actualizar Odoo para poder cerrarla desde acá: no se cerró nada.") from error
+    except OdooNoResponde as error:
+        raise OdooNoContesta("Odoo no contestó, así que no se cerró. Probá de nuevo en unos minutos.") from error
+    except (OdooError, OdooNoConfigurado, AmbienteInesperado) as error:
+        raise OdooNoContesta(f"Odoo contestó con un error, así que no se cerró: {error}.") from error
+    pedido, _ = _tomar_sin_respuesta(db, usuario, pedido_id, documento_id)
+    if comprobante is None:
+        ventas_pedidos.resolver_a_mano(db, documento_id, nota, usuario.id)
+    else:
+        ventas_documentos_envio.registrar(db, documento_id, comprobante)
+    return _guardar(db, usuario, pedido)
+
+
 def pdf(db: Session, usuario: Usuario, pedido_id: int, documento_id: int) -> tuple[str, bytes]:
     """The document's file name and content."""
     pedido = ventas_fuera_pedidos.exigir_acceso(db, usuario, pedido_id)
@@ -236,6 +292,19 @@ def pdf(db: Session, usuario: Usuario, pedido_id: int, documento_id: int) -> tup
 def _tomar(db: Session, usuario: Usuario, pedido_id: int) -> VentaPedido:
     ventas_fuera_pedidos.exigir_acceso(db, usuario, pedido_id)
     return ventas_pedidos.tomar(db, pedido_id)
+
+
+def _tomar_sin_respuesta(
+    db: Session, usuario: Usuario, pedido_id: int, documento_id: int
+) -> tuple[VentaPedido, VentaDocumento]:
+    pedido = _tomar(db, usuario, pedido_id)
+    documento = db.get(VentaDocumento, documento_id, populate_existing=True)
+    if documento is None or documento.pedido_id != pedido.id:
+        raise PedidoNoEncontrado(documento_id)
+    _, espera = ventas_pedidos.espera_respuesta(documento.estado, documento.intentos, documento.proximo_intento_el)
+    if not espera:
+        raise CambioAjeno("Ese comprobante ya no espera que lo revise nadie. Volvé a abrir la venta.")
+    return pedido, documento
 
 
 def _ultimo(db: Session, pedido_id: int, clase: str, origen_id: Optional[int] = None) -> Optional[VentaDocumento]:

@@ -205,6 +205,121 @@ describe('a document on its way', () => {
   });
 });
 
+describe('one that waits for a person', () => {
+  const NOTE = 'No está en ARCA: la busqué por importe y fecha.';
+  const documentUrl = `${URL}/documentos/71`;
+  const openWindow = async (user) => {
+    await user.click(await screen.findByRole('button', { name: 'Cerrar sin factura' }));
+    await user.type(screen.getByRole('textbox', { name: 'Qué encontraste' }), NOTE);
+  };
+  const sendButton = () => screen.getAllByRole('button', { name: 'Cerrar sin factura' }).at(-1); // the window's
+  const confirm = (user) => user.click(sendButton());
+  const note = () => screen.queryByRole('textbox', { name: 'Qué encontraste' });
+
+  it('is asked again now, and says so while there is nothing new', async () => {
+    const user = userEvent.setup();
+    answers(INVOICES.toSolve);
+    api.post.mockResolvedValue({ data: INVOICES.toSolve });
+    show({ editable: false });
+    await user.click(await screen.findByRole('button', { name: 'Preguntar de nuevo' }));
+    expect(api.post.mock.calls).toEqual([[`${documentUrl}/preguntar`, undefined]]);
+    expect(await screen.findByText(/Le preguntamos de nuevo a Odoo/)).toBeVisible();
+
+    answers(INVOICES.issued);
+    await act(async () => live({ data: { document_kind: 'sales_order', document_id: 41 } }));
+    expect(await screen.findByText('Factura A 00001-00000007')).toBeVisible();
+    expect(screen.queryByText(/Le preguntamos de nuevo a Odoo/)).toBeNull();
+    expect(screen.queryByText(/ya la tenía emitida/)).toBeNull(); // nobody was closing it
+  });
+
+  it('when it could not be asked, it says so and not that it was', async () => {
+    const user = userEvent.setup();
+    answers(INVOICES.toSolve);
+    api.post.mockRejectedValue(failure(undefined, 'Network Error'));
+    show({ editable: false });
+    await user.click(await screen.findByRole('button', { name: 'Preguntar de nuevo' }));
+    expect(await screen.findByRole('alert')).toBeVisible();
+    expect(screen.queryByText(/Le preguntamos de nuevo a Odoo/)).toBeNull();
+    expect(button('Preguntar de nuevo')).toBeEnabled();
+  });
+
+  it('one that turned out to be issued says who looked at it', async () => {
+    const [document] = INVOICES.issued.documentos;
+    answers({ ...INVOICES.issued, documentos: [{ ...document, nota: NOTE, resuelto_por: null }] });
+    show({ editable: false });
+    expect(await screen.findByText(`La revisó un administrador: ${NOTE}`)).toBeVisible();
+  });
+
+  it('is closed with what was found, and the sale can be invoiced again', async () => {
+    const user = userEvent.setup();
+    answers(INVOICES.toSolve);
+    api.post.mockResolvedValue({ data: INVOICES.closed });
+    const { onChange } = show({ editable: false });
+    await user.click(await screen.findByRole('button', { name: 'Cerrar sin factura' }));
+    expect(screen.getByText(/Cerrala solo si ya comprobaste en ARCA que no se emitió/)).toBeVisible();
+    expect(screen.getByText(/Se cierra también en Odoo.*no la cierra: avisale a Sistemas/)).toBeVisible();
+    await user.type(screen.getByRole('textbox', { name: 'Qué encontraste' }), 'no ');
+    expect(sendButton()).toBeDisabled();
+    await user.clear(screen.getByRole('textbox', { name: 'Qué encontraste' }));
+    expect(screen.getByRole('textbox', { name: 'Qué encontraste' })).toHaveAttribute('maxLength', '400');
+    await user.type(screen.getByRole('textbox', { name: 'Qué encontraste' }), ` ${NOTE} `);
+    await confirm(user);
+    expect(api.post.mock.calls).toEqual([[`${documentUrl}/cerrar`, { nota: NOTE }]]);
+    expect(await screen.findByText('Cerrada sin emitir')).toBeVisible();
+    expect(note()).toBeNull();
+    expect(screen.getByText(/La cerró Admin Demo/)).toHaveTextContent(NOTE);
+    expect(button('Facturar (prueba)')).toBeEnabled();
+    expect(onChange).toHaveBeenCalledTimes(1);
+  });
+
+  it('if Odoo had it issued, it says that it was not closed', async () => {
+    const user = userEvent.setup();
+    answers(INVOICES.toSolve);
+    api.post.mockResolvedValue({ data: INVOICES.issued });
+    show({ editable: false });
+    await openWindow(user);
+    await confirm(user);
+    expect(await screen.findByText(/Odoo ya la tenía emitida/)).toBeVisible();
+    expect(screen.getByText('Factura A 00001-00000007')).toBeVisible();
+    expect(note()).toBeNull();
+  });
+
+  it('if Odoo does not answer, nothing is closed and what was typed stays', async () => {
+    const user = userEvent.setup();
+    answers(INVOICES.toSolve);
+    api.post.mockRejectedValue(failure(503, 'Odoo no respondió: no se cerró nada.'));
+    show({ editable: false });
+    await openWindow(user);
+    await confirm(user);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Odoo no respondió: no se cerró nada.');
+    expect(screen.getByRole('textbox', { name: 'Qué encontraste' })).toHaveValue(NOTE);
+  });
+
+  it('if somebody else solved it first, the window closes and the reason is shown', async () => {
+    const user = userEvent.setup();
+    answers(INVOICES.toSolve);
+    show({ editable: false });
+    await openWindow(user);
+    answers(INVOICES.issued);
+    api.post.mockRejectedValue(failure(409, 'Esa factura ya no espera a nadie.'));
+    await confirm(user);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Esa factura ya no espera a nadie.');
+    expect(note()).toBeNull();
+    expect(screen.queryByText(/ya la tenía emitida/)).toBeNull();
+  });
+
+  it('a credit note is closed by its name, and its invoice stays', async () => {
+    const user = userEvent.setup();
+    const [invoice] = INVOICES.issued.documentos;
+    const [waiting] = INVOICES.toSolve.documentos;
+    answers({ ...INVOICES.issued, documentos: [invoice, { ...waiting, id: 72, clase: 'nota_credito', origen_id: 71 }] });
+    show({ editable: false });
+    await user.click(await screen.findByRole('button', { name: 'Cerrar sin nota de crédito' }));
+    expect(screen.getByText(/Después se puede pedir otra/)).toBeVisible();
+    expect(screen.getByText('Factura A 00001-00000007')).toBeVisible();
+  });
+});
+
 describe('a refused one', () => {
   it('shows the reason as it came, and is corrected or sent again', async () => {
     const user = userEvent.setup();
@@ -244,6 +359,38 @@ describe('a refused one', () => {
 });
 
 describe('an issued one', () => {
+  it('stays a test after the switch to production, and a new one is not a test', async () => {
+    const user = userEvent.setup();
+    const [test] = INVOICES.issued.documentos;
+    const inEnvironment = (ambiente) => ({ ...INVOICES.issued, ambiente: 'production', documentos: [{ ...test, ambiente }] });
+    answers(inEnvironment('homologation'));
+    show({ editable: false });
+    expect(await screen.findByText('PRUEBA · ARCA homologación')).toBeVisible();
+    await user.click(button('Nota de crédito'));
+    expect(button('Hacer la nota de crédito (prueba)')).toBeVisible();
+    cleanup();
+
+    answers(inEnvironment('production'));
+    show({ editable: false });
+    expect(await screen.findByRole('button', { name: 'Nota de crédito' })).toBeVisible();
+    expect(screen.queryByText(/PRUEBA/)).toBeNull();
+    cleanup();
+
+    // One that does not say it yet follows today's.
+    answers(inEnvironment(null));
+    show({ editable: false });
+    expect(await screen.findByRole('button', { name: 'Nota de crédito' })).toBeVisible();
+    expect(screen.queryByText(/PRUEBA/)).toBeNull();
+  });
+
+  it('a real one is not a test because Pricing went back to homologation', async () => {
+    const [document] = INVOICES.issued.documentos;
+    answers({ ...INVOICES.issued, documentos: [{ ...document, ambiente: 'production' }] });
+    show({ editable: false });
+    expect(await screen.findByRole('button', { name: 'Nota de crédito' })).toBeVisible();
+    expect(screen.queryByText(/PRUEBA/)).toBeNull();
+  });
+
   it('has its figures, the mark of a test, and its PDF', async () => {
     const user = userEvent.setup();
     const createObjectURL = vi.fn(() => 'blob:demo');

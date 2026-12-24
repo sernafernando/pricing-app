@@ -23,8 +23,14 @@ export function stateOf({ estado, sin_respuesta: noAnswer, necesita_persona: nee
 export const nameOf = ({ clase = INVOICE, letra, numero }) =>
   [clase === INVOICE ? 'Factura' : 'Nota de crédito', letra, numero].filter(Boolean).join(' ');
 
+/** The button and the window that close one that waits for a person. */
+export const closeLabel = ({ clase }) => `Cerrar sin ${clase === INVOICE ? 'factura' : 'nota de crédito'}`;
+
 /** Only production is a real one: anything else, or not knowing, is marked. */
 export const isTest = (environment) => environment !== 'production';
+
+/** Where a document was issued, whatever Pricing uses today. Until ARCA answers, today's. */
+export const environmentOf = (document, today) => document.ambiente ?? today;
 
 /** It was issued, or it may have been. */
 export const isLive = ({ estado }) => estado === SENDING || estado === ISSUED;

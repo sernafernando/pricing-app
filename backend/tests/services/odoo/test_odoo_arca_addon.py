@@ -467,7 +467,7 @@ def factura_odoo(monkeypatch: pytest.MonkeyPatch):
         def write(self, valores: dict) -> dict:
             return valores
 
-    api = SimpleNamespace(model=lambda f: f, ondelete=lambda **k: lambda f: f)
+    api = SimpleNamespace(model=lambda f: f, ondelete=lambda **k: lambda f: f, constrains=lambda *campos: lambda f: f)
     modulos = {
         "odoo": {
             "_": lambda t, *a: t % a if a else t,
@@ -654,6 +654,7 @@ def enviada(factura_odoo, monkeypatch: pytest.MonkeyPatch):
         yield None
 
     factura.id, factura.pricing_clave = 1, "ARS-1"
+    monkeypatch.setattr(type(factura), "__iter__", lambda self: iter([self]), raising=False)
     factura.env = lambda cr: {"pricing.afip.request": Pedidos()}
     factura.journal_id = SimpleNamespace(id=8, l10n_ar_afip_pos_number=1)
     factura.l10n_latam_document_type_id = SimpleNamespace(code="1")
@@ -665,6 +666,7 @@ def enviada(factura_odoo, monkeypatch: pytest.MonkeyPatch):
     factura.company_id = SimpleNamespace(_pricing_arca=lambda: "homologation")
     factura._pricing_cursor = factura._pricing_series = cursor
     factura._pricing_settle = lambda: factura.hechos.append("settled")
+    factura._pricing_refuse_closed = lambda: None  # not closed from Pricing
     modulo = type(factura)._pricing_issue.__globals__
     monkeypatch.setitem(modulo, "get_manifest", lambda nombre: {"version": modulo["TESTED_VERSION"]})
     return factura
@@ -710,6 +712,25 @@ def test_an_invoice_closed_by_a_person_is_never_sent_again(enviada) -> None:
     enviada.pedido.update(state=arca.SOLVED, message="demo: entered by hand")
     with pytest.raises(Exception, match="entered by hand"):
         enviada._pricing_issue()
+    assert enviada.hechos == []
+
+
+@pytest.mark.parametrize(
+    ("error", "mensaje"), [(arca.KeyClosed("x"), "closed from Pricing"), (arca.KeyBusy("busy"), "Try again")]
+)
+def test_one_closed_from_pricing_is_refused_before_asking_arca(enviada, monkeypatch, error, mensaje) -> None:
+    def refuse(cr, fresh, clave) -> None:
+        assert clave == "ARS-1"
+        raise error
+
+    monkeypatch.setattr(arca, "refuse_closed", refuse)
+    del enviada._pricing_refuse_closed
+    enviada.env = SimpleNamespace(cr=None)
+    enviada.afip_auth_code = False
+    with pytest.raises(Exception, match=mensaje):
+        enviada._pricing_issue()
+    with pytest.raises(Exception, match=mensaje):
+        enviada._pricing_check_key()
     assert enviada.hechos == []
 
 
@@ -837,3 +858,27 @@ def test_every_other_document_is_posted_as_always(en_otro_diario, accion, cambio
         en_otro_diario._pricing_unresolved = lambda ambientes: []
     getattr(en_otro_diario, accion)()
     assert en_otro_diario.hechos == [accion]
+
+
+@pytest.mark.parametrize("respuesta", ["libre", "cerrada", "emitida", "ocupada", "incierta", "publicada"])
+def test_only_a_free_key_is_written_down_as_closed_and_its_draft_cancelled(
+    factura_odoo, monkeypatch, respuesta
+) -> None:
+    escrito: list = []
+    tabla = SimpleNamespace(create=escrito.append)
+    tabla.sudo = lambda: tabla
+
+    class Env(dict):
+        cr = SimpleNamespace(execute=lambda *a: None, fetchone=lambda: (1,))
+        flush_all = staticmethod(lambda: None)
+
+    move = factura_odoo("ARS", 1.0)
+    move.env, move.check_access, move._pricing_cursor = Env({"pricing.closed.key": tabla}), lambda op: None, None
+    borrador = SimpleNamespace(state="draft", button_cancel=lambda: escrito.append("cancelled"))
+    move.browse = lambda i: borrador
+    monkeypatch.setattr(arca, "may_close", lambda cr, fresh, clave: (respuesta, 5))
+
+    libre = respuesta == "libre"
+    assert move.pricing_cerrar("demo-1", " No está ") == ("cerrada" if libre else respuesta)
+    cerrada = {"clave": "demo-1", "move_id": 5, "note": "No está"}
+    assert escrito == (["cancelled", cerrada] if libre else [])

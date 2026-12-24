@@ -5,9 +5,9 @@ import { usePermisos } from '../../contexts/PermisosContext';
 import { openBlob } from '../../utils/openBlob';
 import StatusPill from '../kit/StatusPill';
 import { dinero, fecha } from '../ventasFueraPdf/formato';
-import { CreditDialog, IssueDialog } from './InvoiceDialogs';
+import { CloseDialog, CreditDialog, IssueDialog } from './InvoiceDialogs';
 import TestMark from './TestMark';
-import { CLOSED, INVOICE, ISSUED, REFUSED, SENDING, isTest, nameOf, stateOf } from './invoiceState';
+import { CLOSED, INVOICE, ISSUED, REFUSED, SENDING, closeLabel, environmentOf, isTest, nameOf, stateOf } from './invoiceState';
 import { useSaleInvoices } from './useSaleInvoices';
 import styles from './SaleInvoices.module.css';
 
@@ -33,6 +33,11 @@ function Reasons({ reasons, linkCustomers }) {
   );
 }
 
+function whoLooks({ necesita_persona: needsPerson, puede_resolver: maySolve }) {
+  if (maySolve) return 'Hace falta que la revises: fijate en ARCA si se emitió.';
+  return needsPerson ? 'Ya le avisamos a un administrador para que lo revise.' : 'Lo seguimos preguntando.';
+}
+
 function Sending({ document }) {
   const invoice = document.clase === INVOICE;
   if (!document.sin_respuesta && !document.necesita_persona) {
@@ -46,9 +51,7 @@ function Sending({ document }) {
   return (
     <p className={styles.warning}>
       Todavía no sabemos si se emitió.{' '}
-      {document.necesita_persona
-        ? 'Ya le avisamos a un administrador para que lo revise.'
-        : 'Lo seguimos preguntando.'}{' '}
+      {whoLooks(document)}{' '}
       <strong>{invoice ? 'No la factures en otro lado.' : 'No hagas otra nota de crédito en otro lado.'}</strong>
     </p>
   );
@@ -89,6 +92,11 @@ function Document({ document, environment, children }) {
       {document.estado === SENDING && <Sending document={document} />}
       {document.estado === REFUSED && <p className={styles.error}>{document.error || 'No dieron un motivo.'}</p>}
       {document.estado === ISSUED && <Figures document={document} />}
+      {document.nota && (
+        <p className={styles.found}>
+          {document.estado === CLOSED ? 'La cerró' : 'La revisó'} {document.resuelto_por || 'un administrador'}: {document.nota}
+        </p>
+      )}
       {children}
     </li>
   );
@@ -103,10 +111,12 @@ function Document({ document, environment, children }) {
 export default function SaleInvoices({ saleId, version, editable, unsaved, onChange }) {
   const { tienePermiso } = usePermisos();
   const invoices = useSaleInvoices(saleId, { version, editable, onChange });
-  // `{ issue: version }`, the sale it was opened for, or `{ credit: id }`, the invoice.
+  // `{ issue: version }`, the sale it was opened for, `{ credit: id }`, the invoice, or `{ close: id }`, the document.
   const [dialog, setDialog] = useState(null);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState(null);
+  // What came of the last thing asked: `{ asked: id }` or `{ issued: id }`.
+  const [outcome, setOutcome] = useState(null);
 
   const { data, upToDate } = invoices;
   const mayIssue = tienePermiso('ventas_fuera.issue_invoices');
@@ -115,6 +125,7 @@ export default function SaleInvoices({ saleId, version, editable, unsaved, onCha
   const run = async (action) => {
     setBusy(true);
     setProblem(null);
+    setOutcome(null);
     setProblem(await action());
     setBusy(false);
   };
@@ -130,6 +141,22 @@ export default function SaleInvoices({ saleId, version, editable, unsaved, onCha
     run(async () => {
       const wrong = await invoices.credit(dialog.credit, reason);
       if (!wrong) setDialog(null);
+      return wrong;
+    });
+
+  const askAgain = (id) =>
+    run(async () => {
+      const wrong = await invoices.askAgain(id);
+      if (!wrong) setOutcome({ asked: id });
+      return wrong;
+    });
+
+  const close = (note) =>
+    run(async () => {
+      const id = dialog.close;
+      const { wrong, issued } = await invoices.close(id, note);
+      if (!wrong) setDialog(null);
+      if (issued) setOutcome({ issued: id });
       return wrong;
     });
 
@@ -155,7 +182,8 @@ export default function SaleInvoices({ saleId, version, editable, unsaved, onCha
   // What a window asks may have been done by somebody else while it was open: then it closes.
   const issuing = dialog?.issue === version && mayPress;
   const crediting = data?.documentos.find(({ id, puede_acreditar: may }) => may && id === dialog?.credit);
-  if (dialog && !issuing && !crediting && !busy) setDialog(null); // or it would come back by itself
+  const closing = data?.documentos.find(({ id, puede_resolver: may }) => may && id === dialog?.close);
+  if (dialog && !issuing && !crediting && !closing && !busy) setDialog(null); // or it would come back by itself
   const issueLabel = `${refused ? 'Facturar de nuevo' : 'Facturar'}${data && isTest(data.ambiente) ? ' (prueba)' : ''}`;
 
   return (
@@ -175,7 +203,28 @@ export default function SaleInvoices({ saleId, version, editable, unsaved, onCha
       {data?.documentos.length > 0 && (
         <ul className={styles.documents} aria-live="polite">
           {data.documentos.map((document) => (
-            <Document key={document.id} document={document} environment={data.ambiente}>
+            <Document key={document.id} document={document} environment={environmentOf(document, data.ambiente)}>
+              {document.puede_resolver && (
+                <>
+                  {outcome?.asked === document.id && (
+                    <p className={styles.note}>Le preguntamos de nuevo a Odoo. Si hay novedades, aparecen solas acá.</p>
+                  )}
+                  <div className={styles.buttons}>
+                    <button type="button" className="btn-tesla ghost sm" disabled={busy} onClick={() => open({ close: document.id })}>
+                      {closeLabel(document)}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-tesla outline-subtle-primary sm"
+                      disabled={busy}
+                      onClick={() => askAgain(document.id)}
+                    >
+                      Preguntar de nuevo
+                    </button>
+                  </div>
+                </>
+              )}
+              {outcome?.issued === document.id && <p className={styles.warning}>No se cerró: Odoo ya la tenía emitida.</p>}
               {document.estado === ISSUED && (
                 <div className={styles.buttons}>
                   {document.puede_acreditar && mayIssue && (
@@ -230,7 +279,7 @@ export default function SaleInvoices({ saleId, version, editable, unsaved, onCha
         </>
       )}
 
-      {problem && !crediting && (
+      {problem && !crediting && !closing && (
         <p role="alert" className={styles.error}>
           {problem}
         </p>
@@ -262,13 +311,14 @@ export default function SaleInvoices({ saleId, version, editable, unsaved, onCha
       {crediting && (
         <CreditDialog
           invoice={crediting}
-          environment={data.ambiente}
+          environment={environmentOf(crediting, data.ambiente)}
           sending={busy}
           error={problem}
           onConfirm={credit}
           onClose={() => open(null)}
         />
       )}
+      {closing && <CloseDialog document={closing} sending={busy} error={problem} onConfirm={close} onClose={() => open(null)} />}
     </section>
   );
 }

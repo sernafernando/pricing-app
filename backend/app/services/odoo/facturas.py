@@ -5,6 +5,7 @@ The caller gives each document its own `clave`, and the same `clave` never issue
     comprobante = emitir(factura)                          # or acreditar(clave, clave_origen, motivo)
     comprobante = consultar(clave)                         # None while it has not been issued
     contenido = pdf(clave)
+    cerrar(clave, nota)                                    # a person found that it was not issued: never sent again
 
 Two ways to fail, and what each one means:
 - `FacturaIncierta`: Odoo or ARCA did not answer, so it MAY have been issued. Call again later with the same `clave` and
@@ -32,6 +33,7 @@ from decimal import Decimal
 from typing import Any, NoReturn, Optional
 
 from app.core.config import settings
+from app.models.venta_pedido import AMBIENTES_ARCA
 from app.services.afip_service import (
     CONDICION_CONSUMIDOR_FINAL,
     CONDICION_EXENTO,
@@ -83,6 +85,14 @@ class FacturaNoEmitida(RuntimeError):
 
 class ClaveReutilizada(ValueError):
     """The `clave` already belongs to a document with other content, issued or maybe issued."""
+
+
+class FacturaCerrada(RuntimeError):
+    """A person closed this `clave` in Odoo (`cerrar`): it was not issued, and it never will be."""
+
+
+class NoSeCierra(RuntimeError):
+    """Odoo did not close it, and the message says why and what comes first."""
 
 
 class AmbienteInesperado(RuntimeError):
@@ -150,6 +160,7 @@ class Comprobante:
     cae: str
     cae_vence: date
     qr: str
+    ambiente: str  # which ARCA issued it
 
 
 def _del_ambiente(clave: str, estado: dict[str, Any]) -> dict[str, Any]:
@@ -170,7 +181,10 @@ class _Odoo:
         return self._rpc.execute_kw(self._identidad, modelo, metodo, args, kwargs, timeout=timeout)
 
     def estado(self, clave: str) -> dict[str, Any]:
-        return _del_ambiente(clave, self.llamar(MOVIMIENTO, "pricing_estado", clave))
+        estado = self.llamar(MOVIMIENTO, "pricing_estado", clave)
+        if estado["estado"] == "cerrada":
+            raise FacturaCerrada("Está cerrada en Odoo y no se emite más. Cerrala también en Pricing")
+        return _del_ambiente(clave, estado)
 
     def unico(self, modelo: str, dominio: list, que: str) -> int:
         """The id of the only record that matches; `FacturaNoEmitida` when there is none or more than one."""
@@ -280,6 +294,7 @@ def _comprobante(clave: str, estado: dict[str, Any]) -> Comprobante:
         cae=estado["cae"],
         cae_vence=date.fromisoformat(estado["cae_vence"]),
         qr=estado["qr"],
+        ambiente=estado["ambiente"],
     )
 
 
@@ -336,7 +351,7 @@ def _preparar(odoo: _Odoo, factura: Factura, estado: dict[str, Any]) -> dict[str
 
 def emitir(factura: Factura) -> Comprobante:
     """Issue the invoice, or return it if this `clave` was already issued. Blocking (HTTP, up to a couple of minutes):
-    call it off the event loop. Raises `FacturaIncierta`, `FacturaNoEmitida`, `ClaveReutilizada`,
+    call it off the event loop. Raises `FacturaIncierta`, `FacturaNoEmitida`, `FacturaCerrada`, `ClaveReutilizada`,
     `AmbienteInesperado`, `OdooNoConfigurado`, `OdooPermiso`, `OdooCredencialesInvalidas` or
     `OdooError` (Odoo failed before anything was sent)."""
     odoo = _Odoo()
@@ -387,6 +402,42 @@ def consultar(clave: str) -> Optional[Comprobante]:
     if estado["estado"] == "incierta":
         raise FacturaIncierta("ARCA no contestó: puede haberse emitido.")
     return _comprobante(clave, estado) if estado["estado"] == "emitida" else None
+
+
+def buscar_emitida(clave: str) -> Optional[Comprobante]:
+    """The document if Odoo has it issued, by either ARCA. None is not that it was not issued: Odoo may not know yet.
+    Only a read, and ARCA is not asked."""
+    estado = _Odoo().llamar(MOVIMIENTO, "pricing_estado", clave)
+    if estado["estado"] != "emitida":
+        return None
+    if estado.get("ambiente") not in AMBIENTES_ARCA:
+        raise AmbienteInesperado(f"{clave}: Odoo no dice qué ARCA la emitió")
+    return _comprobante(clave, estado)
+
+
+_NO_SE_CIERRA = {
+    "ocupada": "Odoo la está mandando a ARCA en este momento, así que no se cerró. Esperá unos minutos y fijate cómo quedó.",
+    "incierta": (
+        "Puede haberse emitido, así que no se cerró. Avisale a Sistemas: pasales el número de la venta y qué "
+        "encontraste en ARCA, y ellos lo resuelven en Odoo. Cuando te confirmen que "
+        "no se emitió (o que se anuló), cerrala acá."
+    ),
+    "publicada": "En Odoo está publicada sin CAE, así que no se cerró. Primero hay que corregirla allá.",
+}
+
+
+def cerrar(clave: str, nota: str) -> Optional[Comprobante]:
+    """Close this `clave` in Odoo for good, so that nothing can send or post it any more. Safe to repeat. None: it is
+    closed. An issued one is not, and is returned. Raises `NoSeCierra`; `OdooMetodoInexistente` with an addon older than
+    this; and `OdooError` when it is not known: only None means closed."""
+    respuesta = _Odoo().llamar(MOVIMIENTO, "pricing_cerrar", clave, nota)
+    if respuesta == "cerrada":
+        return None
+    if respuesta == "emitida" and (emitida := buscar_emitida(clave)):
+        return emitida
+    if respuesta in _NO_SE_CIERRA:
+        raise NoSeCierra(_NO_SE_CIERRA[respuesta])
+    raise OdooError(f"{MOVIMIENTO}.pricing_cerrar", "unexpected answer")
 
 
 def pdf(clave: str) -> bytes:

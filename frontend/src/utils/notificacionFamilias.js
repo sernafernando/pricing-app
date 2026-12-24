@@ -22,6 +22,7 @@ const TITULOS_POR_TIPO = {
   'ml_bot.llm_failover': 'Bot ML: falla de proveedor LLM',
   'tickets.vikunja_sync_error': 'Tickets: error de sincronización',
   'odoo.factura_sin_respuesta': 'Odoo: factura sin respuesta',
+  'odoo.factura_inesperada': 'Odoo: factura emitida que no se esperaba',
   'odoo.sync_error': 'Odoo: no se pudo sincronizar un usuario',
   'odoo.reconcile_drift': 'Odoo: usuarios desalineados',
   'chat.sales_order': 'Te mencionaron en una venta',
@@ -57,7 +58,7 @@ export function tituloDeTipo(tipo) {
 /** Where a click on a notice goes, or null when it opens nothing. A mention carries its document in `item_id`. */
 export function enlaceDeNotificacion({ tipo = '', item_id: id } = {}) {
   if (id == null) return null;
-  if (tipo === 'chat.sales_order' || tipo === 'odoo.factura_sin_respuesta') return `/ventas-fuera-pedidos?venta=${id}`;
+  if (['chat.sales_order', 'odoo.factura_sin_respuesta', 'odoo.factura_inesperada'].includes(tipo)) return `/ventas-fuera-pedidos?venta=${id}`;
   return null;
 }
 

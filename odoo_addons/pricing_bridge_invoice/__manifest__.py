@@ -13,7 +13,7 @@ Fixes, without touching BCentral's code, two defects of its foreign currency inv
 
 Refuses to post an invoice to a customer Pricing marked as not to be invoiced, with the reason.
 """,
-    "version": "18.0.1.1.0",
+    "version": "18.0.1.2.0",
     "category": "Hidden",
     "license": "AGPL-3",
     "author": "Grupo Gauss",

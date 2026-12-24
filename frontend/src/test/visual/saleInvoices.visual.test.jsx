@@ -80,6 +80,8 @@ describe.each([
     ['6-rechazada', 40, 'refused', /El CUIT del receptor no figura/],
     ['7-sin-respuesta', 40, 'noAnswer', /Lo seguimos preguntando/],
     ['8-necesita-persona', 40, 'needsPerson', /Ya le avisamos a un administrador/],
+    ['11-para-resolver', 40, 'toSolve', /Hace falta que la revises/],
+    ['13-cerrada-sin-emitir', 40, 'closed', /La cerró Admin Demo/],
     ['9-con-nota-de-credito', 40, 'credited', 'Nota de crédito A 00001-00000002'],
   ])('%s', async (name, sale, state, text) => {
     const { box } = await open(sale, state);
@@ -98,5 +100,12 @@ describe.each([
     await userEvent.click(box.getByRole('button', { name: 'Nota de crédito', exact: true }));
     await userEvent.fill(screen.getByRole('textbox', { name: 'Motivo' }), 'El cliente devolvió la mercadería');
     await check('10-pedir-nota-de-credito', false);
+  });
+
+  it('12-cerrar-sin-factura: the window', async () => {
+    const { screen, box } = await open(40, 'toSolve', width === 390 ? 844 : 900);
+    await userEvent.click(box.getByRole('button', { name: 'Cerrar sin factura' }));
+    await userEvent.fill(screen.getByRole('textbox', { name: 'Qué encontraste' }), 'No está en ARCA: la busqué por importe y fecha.');
+    await check('12-cerrar-sin-factura', false);
   });
 });

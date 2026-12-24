@@ -24,6 +24,14 @@ class AcreditarIn(BaseModel):
     motivo: Annotated[str, StringConstraints(strip_whitespace=True, min_length=3, max_length=200)]
 
 
+class CerrarIn(BaseModel):
+    """What was found out of a document whose answer never came."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    nota: Annotated[str, StringConstraints(strip_whitespace=True, min_length=3, max_length=400)]
+
+
 class MotivoOut(BaseModel):
     """Why it cannot be invoiced, and which customer or product has to be corrected."""
 
@@ -48,6 +56,13 @@ class DocumentoOut(BaseModel):
     sin_respuesta: bool = False
     # The administrators were told.
     necesita_persona: bool = False
+    # Whether this user may ask for it again or close it.
+    puede_resolver: bool = False
+    # What a person found when closing it, and who.
+    nota: Optional[str] = None
+    resuelto_por: Optional[str] = None
+    # Which ARCA issued it: anything but `production` is a test. None until it is issued.
+    ambiente: Optional[str] = None
     # Why it was refused, or why there is no answer.
     error: Optional[str] = None
     letra: Optional[str] = None
