@@ -82,7 +82,7 @@ export default function SellInsPedido({ sellIns = [], momento = 'anular' }) {
         ...lista,
         sellIns: sellIns.filter((s) => s.check === check && (check === 'review' || !s.review_reason)),
       })),
-      { titulo: 'Ya cobrado: queda como está', sellIns: aRevisar.filter((s) => s.check !== 'review'), tranquilo: true },
+      { titulo: 'Ya cobrado: queda como está', sellIns: aRevisar.filter((s) => s.check && s.check !== 'review'), tranquilo: true },
     ],
     anulado: [
       { titulo: 'Sell in a revisar', detalle: 'El pedido no está vigente y conserva este sell in.', sellIns },

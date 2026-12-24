@@ -601,6 +601,13 @@ describe('ModalPedidoDetalle — sell in a revisar', () => {
     expect(Boolean(screen.queryByText('Sell in a revisar'))).toBe(visible);
   });
 
+  it('a draft that was never sent back shows nothing', async () => {
+    mockPedido({ ...PEDIDO_BASE, estado: 'borrador', sell_ins: [{ ...COBRADO, review_reason: 'other_orders', check: null }] });
+    render(<ModalPedidoDetalle pedidoId={1} onClose={() => {}} />);
+    await screen.findByText('Proveedor Uno');
+    expect(screen.queryByText(/Tactical cobrado/)).not.toBeInTheDocument();
+  });
+
   it('an order being corrected says what approving it does; once approved, only what is left to review', async () => {
     const pausado = { ...COBRADO, id: 4, tactical_name: 'Tactical octubre', review_reason: null, check: 'applies' };
     const cambiado = { ...COBRADO, check: 'review', check_reason: 'la corrección cambia lo que ya se cobró' };

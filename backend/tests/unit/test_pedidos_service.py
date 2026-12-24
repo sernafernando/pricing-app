@@ -377,7 +377,7 @@ class TestEditarPedido:
         )
         campos = evento_editado.payload["campos_cambiados"]
         assert "monto" in campos
-        assert campos["monto"]["antes"] == "100"
+        assert campos["monto"]["antes"] == "100.00"
         assert campos["monto"]["despues"] == "200"
 
     def test_editar_en_aprobado_solo_numero_factura(self, db, empresa, proveedor, active_user) -> None:

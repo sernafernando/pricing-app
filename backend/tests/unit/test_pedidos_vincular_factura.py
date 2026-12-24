@@ -424,9 +424,9 @@ class TestAjustarMontoConFactura:
 
         ev = db.query(CompraEvento).filter_by(entidad_id=pedido.id, tipo="monto_ajustado_por_factura").first()
         assert ev is not None
-        assert ev.payload["monto_anterior"] == "1000"
+        assert ev.payload["monto_anterior"] == "1000.00"
         assert ev.payload["monto_nuevo"] == "1150"
-        assert ev.payload["diferencia"] == "150"
+        assert ev.payload["diferencia"] == "150.00"
         assert ev.payload["motivo"] == "TC al pagar fue mayor que al pedido"
         assert ev.payload["tenia_imputaciones_vivas"] is True
 

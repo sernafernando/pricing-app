@@ -20,6 +20,7 @@ states, in the same transaction as the change; nothing here commits.
 
 from __future__ import annotations
 
+import hashlib
 from collections import defaultdict
 from collections.abc import Iterable
 from dataclasses import dataclass, replace
@@ -190,6 +191,13 @@ def lock(db: Session, order_id: int) -> None:
     _lock_loose_purchases(db, order_id)
     hold(db, [order_id], exclusive=True)
     _lock_loose_purchases(db, order_id)  # one saved by the load this waited for
+
+
+def take_turn(db: Session, order: PedidoCompra) -> None:
+    """The start of every step on an order, before looking at it: two people at once go one after the other, and the
+    second one reads what the first one left instead of repeating its effects on the current account."""
+    lock(db, int(order.id))
+    db.refresh(order)
 
 
 def _lock_loose_purchases(db: Session, order_id: int) -> None:
@@ -406,6 +414,31 @@ def preview(db: Session, order: PedidoCompra, user_id: int) -> list[OrderSellIn]
         return recheck(db, order, user_id, void=False)[0]
     finally:
         point.rollback()
+
+
+def fingerprint(rows: Iterable[OrderSellIn]) -> str:
+    """What the approver read, to compare with what approving is about to do: every sell in with its outcome, reason
+    and amount. Without ids: a row the preview made (rolled back) gets another one when it is made for real."""
+    read = sorted(
+        repr(
+            (
+                r.kind,
+                r.tactical_id,
+                r.description,
+                r.currency,
+                _plain(r.amount),
+                r.review_reason,
+                r.check,
+                r.check_reason,
+            )
+        )
+        for r in rows
+    )
+    return hashlib.sha256("\n".join(read).encode()).hexdigest()
+
+
+def _plain(amount: Optional[Decimal]) -> Optional[str]:
+    return None if amount is None else f"{Decimal(amount):.2f}"
 
 
 def to_review(db: Session, order_id: int) -> list[OrderSellIn]:

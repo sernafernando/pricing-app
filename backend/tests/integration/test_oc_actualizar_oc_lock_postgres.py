@@ -48,6 +48,12 @@ STUBS = [
     "INSERT INTO usuarios (id) VALUES (1)",
     "INSERT INTO empresas (id) VALUES (1)",
     "INSERT INTO proveedores (id) VALUES (1)",
+    # A receipt takes the order's turn first, which looks for its sell in: none here.
+    "CREATE TABLE tacticals (id INTEGER PRIMARY KEY)",
+    "CREATE TABLE sell_in_bonos_marca (tactical_id INTEGER, pedido_id INTEGER)",
+    "CREATE TABLE sell_in_compras (id INTEGER PRIMARY KEY, tactical_id INTEGER)",
+    "CREATE TABLE sell_in_compra_pedidos (compra_id INTEGER, pedido_compra_id INTEGER)",
+    "CREATE TABLE tactical_facturas_pendientes (tactical_id INTEGER, pedido_id INTEGER)",
 ]
 TABLES = [
     PedidoCompra.__table__,
