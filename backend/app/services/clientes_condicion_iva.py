@@ -46,6 +46,7 @@ from typing import Any, Optional, Protocol
 
 import httpx
 from sqlalchemy import func, or_, select
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from app.core.logging import get_logger
@@ -222,6 +223,63 @@ def condicion_iva_efectiva(db: Session, cust_ids: Iterable[int]) -> dict[int, Op
     """The IVA condition an order flow must use for each customer: the corrector's while the source has not changed
     since, else Pricing's record, else the GBP mirror's fiscal class."""
     return {cust_id: c.condicion_fiscal for cust_id, c in candidatos(db, cust_ids).items()}
+
+
+def comparar_con_gbp(db: Session) -> None:
+    """What GBP stored of the customers created here with a DNI as Consumidor Final (`odoo_clientes`). GBP can store
+    another condition by itself (23/12: the only one there was, as Responsable Inscripto), and has no service to
+    correct it. The first time GBP's own data is seen, a different one leaves ours as a correction over it; the first
+    one seen is kept in `condicion_origen` either way. After that, a change in GBP is somebody's and enters (owner's
+    rule). With a CUIT in GBP it is no longer a DNI customer: GBP's condition rules. Commits."""
+    filas = db.execute(
+        select(OdooCliente, TBFiscalClass.fc_desc, TBCustomer.cust_taxnumber, ClienteCondicionIva)
+        .join(TBCustomer, (TBCustomer.comp_id == COMP_ID) & (TBCustomer.cust_id == OdooCliente.pricing_cust_id))
+        .join(TBFiscalClass, TBFiscalClass.fc_id == TBCustomer.fc_id)
+        .outerjoin(ClienteCondicionIva, ClienteCondicionIva.cust_id == OdooCliente.pricing_cust_id)
+        # Without GBP's date the copy is still ours, from the create.
+        .where(
+            OdooCliente.origen == "alta",
+            OdooCliente.documento_tipo == "DNI",
+            TBCustomer.cust_lastupdate.is_not(None),
+            TBFiscalClass.fc_desc.is_not(None),
+        )
+    ).all()
+    for propio, en_gbp, documento, estado in filas:
+        cust_id = propio.pricing_cust_id
+        con_cuit = len(_digitos(documento)) == 11
+        if estado is None:
+            if canonical_condicion_iva(propio.condicion_fiscal) != CONDICION_CONSUMIDOR_FINAL:
+                continue
+            valores = {"cust_id": cust_id, "condicion_origen": en_gbp}
+            if con_cuit:
+                propio.condicion_fiscal = en_gbp.strip()[:_LARGO_CONDICION]
+            elif not _mismo(propio.condicion_fiscal, en_gbp):
+                fc_id, nuestra = etiquetas_fiscales(db)[CONDICION_CONSUMIDOR_FINAL]
+                valores |= {"condicion_fiscal": nuestra, "fc_id": fc_id}
+                logger.warning("clientes: GBP stored cust_id=%s as %r, created here as %r", cust_id, en_gbp, nuestra)
+            # Two syncs may compare the same customer at once.
+            db.execute(insert(ClienteCondicionIva.__table__).values(valores).on_conflict_do_nothing())
+        elif not _mismo(en_gbp, estado.condicion_origen) or (
+            # Only ours goes with the DNI: one corrected with ARCA is about the CUIT, and is never Consumidor Final.
+            con_cuit and canonical_condicion_iva(estado.condicion_fiscal) == CONDICION_CONSUMIDOR_FINAL
+        ):
+            propio.condicion_fiscal = en_gbp.strip()[:_LARGO_CONDICION]
+            estado.condicion_fiscal, estado.fc_id, estado.condicion_origen = None, None, en_gbp
+    db.commit()
+
+
+def corregida_sobre_gbp(db: Session, cust_id: int) -> Optional[ClienteCondicionIva]:
+    """The correction `comparar_con_gbp` keeps over GBP's condition (`condicion_origen`), for the card."""
+    return db.scalar(
+        select(ClienteCondicionIva)
+        .join(OdooCliente, OdooCliente.pricing_cust_id == ClienteCondicionIva.cust_id)
+        .where(
+            ClienteCondicionIva.cust_id == cust_id,
+            ClienteCondicionIva.condicion_fiscal.is_not(None),
+            OdooCliente.origen == "alta",
+            OdooCliente.documento_tipo == "DNI",
+        )
+    )
 
 
 def etiquetas_fiscales(db: Session) -> dict[str, tuple[int, str]]:

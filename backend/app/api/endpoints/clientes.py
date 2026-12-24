@@ -23,7 +23,7 @@ from app.models.tb_fiscal_class import TBFiscalClass
 from app.models.tb_branch import TBBranch
 from app.models.tb_salesman import TBSalesman
 from app.schemas.cliente_contacto import VendedorClienteOut
-from app.services import cliente_contacto
+from app.services import cliente_contacto, clientes_condicion_iva, clientes_correcciones, clientes_gbp_sync
 from app.services.clientes_busqueda import condicion_busqueda
 from app.services.partner_tax import refresh as partner_tax_refresh
 from app.services.partner_tax import registry as partner_tax_registry
@@ -43,6 +43,15 @@ PERMISOS_VENDEDORES = [PERMISO_VER, "gbp.ws_vendedores"]
 
 
 # Schemas
+class CorreccionReemplazadaOut(BaseModel):
+    campo: str
+    valor: Optional[str] = None
+    valor_gbp_nuevo: Optional[str] = None
+    editado_el: datetime
+    editado_por: Optional[str] = None
+    reemplazada_el: datetime
+
+
 class ClienteResponse(BaseModel):
     comp_id: int
     cust_id: int
@@ -76,6 +85,10 @@ class ClienteResponse(BaseModel):
     prli_id: Optional[int] = None
     # The card only (one customer): the seller in Pricing over GBP's, and whether this user may change it.
     vendedor_cliente: Optional[VendedorClienteOut] = None
+    # The card only: what was corrected here and GBP changed afterwards.
+    correcciones_reemplazadas: list[CorreccionReemplazadaOut] = []
+    # The card only: the IVA condition GBP has, when the one of this customer is ours (`fc_desc`) and not GBP's.
+    condicion_en_gbp: Optional[str] = None
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -320,6 +333,14 @@ def listar_clientes(
     return ClienteListResponse(total=total, page=page, page_size=page_size, total_pages=total_pages, clientes=clientes)
 
 
+def _aplicar_condicion(db: Session, ficha: ClienteResponse) -> None:
+    """The card of a customer whose IVA condition is ours and not GBP's shows ours, and what GBP has."""
+    condicion = clientes_condicion_iva.corregida_sobre_gbp(db, ficha.cust_id) if ficha.comp_id == 1 else None
+    if condicion is not None:
+        ficha.fc_id, ficha.fc_desc = condicion.fc_id, condicion.condicion_fiscal
+        ficha.condicion_en_gbp = condicion.condicion_origen
+
+
 def _vendedor_cliente(db: Session, cust_id: int, usuario: Usuario) -> Optional[VendedorClienteOut]:
     datos = cliente_contacto.datos_clientes(db, [cust_id], usuario).get(cust_id)
     return VendedorClienteOut(**asdict(datos.vendedor)) if datos and datos.vendedor else None
@@ -411,7 +432,9 @@ def obtener_cliente(
         country_id=result.country_id,
         prli_id=result.prli_id,
         vendedor_cliente=_vendedor_cliente(db, result.cust_id, current_user) if comp_id == 1 else None,
+        correcciones_reemplazadas=clientes_correcciones.reemplazadas(db, cust_id) if comp_id == 1 else [],
     )
+    _aplicar_condicion(db, respuesta)
     cuit = None
     if comp_id == 1:
         with partner_tax_registry.best_effort(db, "the card refresh"):
@@ -711,17 +734,22 @@ def actualizar_cliente(
     """
     Actualiza campos editables de un cliente
     Solo permite editar: nombre, email, teléfonos, dirección, ciudad, código postal
+    Cada campo corregido queda mientras GBP conserve el valor que tenía (`clientes_correcciones`)
     """
-    cliente = db.query(TBCustomer).filter(TBCustomer.comp_id == comp_id, TBCustomer.cust_id == cust_id).first()
+    corte = clientes_gbp_sync.leer_corte(db)  # commits: before locking the customer
+    al_dia = clientes_gbp_sync.copia_al_dia(db)
+    cliente = (
+        db.query(TBCustomer)
+        .filter(TBCustomer.comp_id == comp_id, TBCustomer.cust_id == cust_id)
+        .with_for_update()
+        .first()
+    )
 
     if not cliente:
         raise HTTPException(status_code=404, detail="Cliente no encontrado")
 
     # Actualizar solo los campos que vienen en el request
-    update_data = datos.dict(exclude_unset=True)
-    for field, value in update_data.items():
-        setattr(cliente, field, value)
-
+    clientes_correcciones.registrar(db, cliente, datos.model_dump(exclude_unset=True), current_user.id, corte, al_dia)
     db.commit()
     db.refresh(cliente)
 
@@ -761,7 +789,7 @@ def actualizar_cliente(
         .first()
     )
 
-    return ClienteResponse(
+    respuesta = ClienteResponse(
         comp_id=result.comp_id,
         cust_id=result.cust_id,
         cust_name=result.cust_name,
@@ -787,4 +815,7 @@ def actualizar_cliente(
         sm_id=result.sm_id,
         sm_name=result.sm_name,
         vendedor_cliente=_vendedor_cliente(db, result.cust_id, current_user) if comp_id == 1 else None,
+        correcciones_reemplazadas=clientes_correcciones.reemplazadas(db, cust_id) if comp_id == 1 else [],
     )
+    _aplicar_condicion(db, respuesta)
+    return respuesta

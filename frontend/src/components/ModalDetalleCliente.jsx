@@ -23,6 +23,16 @@ import { usePermisos } from '../contexts/PermisosContext';
 import { pedirChats } from './metricasMl/clientesChats';
 import { VendedorDelCliente } from './metricasMl/ClienteContacto';
 
+const CAMPOS = {
+  cust_name: 'Nombre Comercial',
+  cust_email: 'Email',
+  cust_phone1: 'Teléfono',
+  cust_cellphone: 'Celular',
+  cust_address: 'Dirección',
+  cust_city: 'Ciudad',
+  cust_zip: 'Código Postal',
+};
+
 export default function ModalDetalleCliente({ cliente, onClose, onActualizar }) {
   const [editando, setEditando] = useState(false);
   const [guardando, setGuardando] = useState(false);
@@ -54,10 +64,14 @@ export default function ModalDetalleCliente({ cliente, onClose, onActualizar }) 
   const handleGuardar = async () => {
     setGuardando(true);
     setMensaje(null);
+    // Only what the user changed: each field sent is kept as a correction over GBP's value.
+    const cambios = Object.fromEntries(
+      Object.entries(datosEdit).filter(([campo, valor]) => valor !== (cliente[campo] || ''))
+    );
     try {
       const response = await api.patch(
         `/clientes/${cliente.cust_id}?comp_id=${cliente.comp_id}`,
-        datosEdit
+        cambios
       );
 
       setEditando(false);
@@ -351,6 +365,11 @@ export default function ModalDetalleCliente({ cliente, onClose, onActualizar }) 
               <div className={styles.field}>
                 <label>Condición Fiscal</label>
                 <span className={styles.value}>{cliente.fc_desc || '-'}</span>
+                {cliente.condicion_en_gbp && (
+                  <p role="status" className={styles.avisoGbp}>
+                    En GBP figura como {cliente.condicion_en_gbp}. Corregilo en GBP: sus facturas usan ese dato.
+                  </p>
+                )}
               </div>
 
               <div className={styles.field}>
@@ -402,6 +421,19 @@ export default function ModalDetalleCliente({ cliente, onClose, onActualizar }) 
                 <label>Última Actualización</label>
                 <span className={styles.value}>{formatFecha(cliente.cust_lastupdate)}</span>
               </div>
+
+              {(cliente.correcciones_reemplazadas ?? []).map((c) => (
+                <div key={`${c.campo}-${c.reemplazada_el}`} className={styles.field}>
+                  <label>{CAMPOS[c.campo]} reemplazado por GBP</label>
+                  <span className={styles.value}>
+                    {c.valor || '(vacío)'} → {c.valor_gbp_nuevo || '(vacío)'}
+                  </span>
+                  <span className={styles.value}>
+                    Corregido {c.editado_por ? `por ${c.editado_por} ` : ''}el {formatFecha(c.editado_el)}. GBP lo cambió:{' '}
+                    {formatFecha(c.reemplazada_el)}
+                  </span>
+                </div>
+              ))}
             </div>
           </div>
         </div>

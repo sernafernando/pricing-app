@@ -309,7 +309,7 @@ export default function Clientes() {
   const handleActualizarCliente = (clienteActualizado) => {
     setClientes(prev => prev.map(c =>
       c.cust_id === clienteActualizado.cust_id && c.comp_id === clienteActualizado.comp_id
-        ? clienteActualizado
+        ? { ...clienteActualizado, fc_id: c.fc_id, fc_desc: c.fc_desc } // the list shows GBP's condition
         : c
     ));
     setClienteSeleccionado(clienteActualizado);

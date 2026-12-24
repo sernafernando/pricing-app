@@ -98,15 +98,15 @@ Al hacer clic en el nombre se abre la ficha **Cliente #N** con estas secciones:
 - **Datos Principales**: ID Cliente, Nombre Comercial, Razón Social, CUIT/DNI, Email y Estado.
 - **Contacto**: Teléfono y Celular.
 - **Dirección**: Dirección, Ciudad, Código Postal y Provincia.
-- **Información Fiscal y Comercial**: Condición Fiscal, Sucursal y **Vendedor del cliente**: el asignado en Pricing (si tiene uno) junto al de GBP. Los clientes creados desde Pricing figuran en GBP con el vendedor «Pricing»: acá se ve el real. Con el permiso **Asignar o cambiar el vendedor de clientes** se cambia el de cualquier cliente; el vendedor del cliente también puede pasárselo a otro. Cada cambio queda auditado y nunca se escribe en GBP.
+- **Información Fiscal y Comercial**: Condición Fiscal, Sucursal y **Vendedor del cliente**: el asignado en Pricing (si tiene uno) junto al de GBP. Los clientes creados desde Pricing figuran en GBP con el vendedor «Pricing»: acá se ve el real. Con el permiso **Asignar o cambiar el vendedor de clientes** se cambia el de cualquier cliente; el vendedor del cliente también puede pasárselo a otro. Cada cambio queda auditado y nunca se escribe en GBP. Si un cliente creado acá con DNI como **Consumidor Final** quedó en GBP con otra condición, vale la nuestra y un aviso dice cuál tiene GBP: hay que corregirla en GBP. Si después la cambian allá, o le ponen un CUIT en lugar del DNI, vale la de GBP. El listado, su filtro y la exportación muestran la de GBP.
 - **MercadoLibre**: ID ML y Usuario ML, solo si el cliente tiene cuenta vinculada.
-- **Auditoría**: Fecha de Alta y Última Actualización.
+- **Auditoría**: Fecha de Alta y Última Actualización. Si GBP reemplazó un dato que habían corregido acá, también muestra el valor corregido, el que entró, quién lo corrigió y cuándo.
 
 Arriba de las secciones, con el permiso para ver los chats de WhatsApp, aparece **Chats de WhatsApp** si el cliente tiene algún chat que podés leer: abre en **CRM → WhatsApp** su chat más reciente, con el panel del cliente al lado.
 
 Con el permiso para editar datos de clientes (clientes.editar, que tiene todo el que ya veía Clientes), el botón **Editar** habilita para modificar **Nombre Comercial**, **Email**, **Teléfono**, **Celular**, **Dirección**, **Ciudad** y **Código Postal**. Mientras editás aparecen **Guardar** y **Cancelar**. Al guardar bien muestra **Cliente actualizado correctamente**; si falla, **Error al actualizar cliente**. Para salir de la ficha usá **Cerrar** o la cruz de arriba.
 
-Los clientes nuevos y los cambios hechos en GBP entran solos, también los de la noche. Si acá se editó un cliente, se conservan su nombre, email, teléfonos, dirección, ciudad y código postal, aunque después cambien en GBP; los demás datos sí se actualizan.
+Los clientes nuevos y los cambios hechos en GBP entran solos, también los de la noche. Un dato que corregiste acá se mantiene mientras GBP conserve el que tenía en ese momento: si después lo cambian en GBP, entra el nuevo. Cada dato va por separado: corregir el email no frena los cambios de teléfono.
 
 ### Mails
 
