@@ -17,30 +17,46 @@ logger = logging.getLogger(__name__)
 
 # A `^XA...^XZ` block with the line break after it.
 _BLOQUE = re.compile(r".*?\^XZ\s*", re.DOTALL)
+# A block of printer settings and nothing else: only these commands, with short plain arguments. Anything unknown could
+# print something, so it does not count as settings.
+_AJUSTES = re.compile(
+    r"\s*\^XA\s*(?:[\^~](?:MC|CI|PW|LL|LH|LT|LS|LR|PR|MD|SD|MM|MN|MT|MU|PO|PM|PQ|JM|JU|JZ|CF|FW)[A-Z0-9,.+-]{0,15}\s*)*\^XZ\s*"
+)
+# What may come before a label's own `^XA`: nothing, or the graphics it uses (`~DG`, `~DY`).
+_GRAFICOS = re.compile(r"\s*(?:~D[GY][^\^~]*)*")
+
+
+def _envio_de(bloque: str) -> str | None:
+    """The shipment a block is of, only when it is whole and names a single one: a label cut before its `^XZ` runs into
+    the next one, and that text has two buyers."""
+    ids = ids_en_zpl(bloque)
+    antes, *etiquetas = re.split(r"\^XA", bloque, flags=re.IGNORECASE)
+    entera = len(etiquetas) == 1 and _GRAFICOS.fullmatch(antes)
+    return ids.pop() if entera and len(ids) == 1 else None
 
 
 def separar(zpl: str) -> tuple[dict[str, str], int]:
-    """The text of each shipment in what ML returned (joined in order, they are that same text), and how many labels name
-    no shipment: those go in nobody's copy, because they may be another buyer's.
+    """The text of each shipment in what ML returned, and how many pieces are left out of every copy.
 
-    A `^XA...^XZ` block that prints nothing (printer settings) goes with the label after it; whatever is left after
-    the last label, with the last one."""
+    A copy with another buyer's label is the worst case, so in doubt there is no copy: a piece goes in only if it is a
+    whole label that names one shipment (`_envio_de`), or plain printer settings, which go with the label after them (the
+    last ones, with the last label). When nothing is left out, the copies joined in order are the same text ML gave."""
     copias: dict[str, str] = {}
-    previo, ultimo, fin, sin_numero = "", None, 0, 0
-    for bloque in _BLOQUE.finditer(zpl):
-        fin = bloque.end()
-        ids = ids_en_zpl(bloque.group())
-        if not ids and "^FD" in bloque.group():
-            sin_numero += 1
-            continue
-        previo += bloque.group()
-        if ids:
-            ultimo = min(ids)
-            copias[ultimo] = copias.get(ultimo, "") + previo
+    previo, ultimo, fin, dudosas = "", None, 0, 0
+    for encontrado in _BLOQUE.finditer(zpl):
+        fin = encontrado.end()
+        bloque = encontrado.group()
+        if _AJUSTES.fullmatch(bloque):
+            previo += bloque
+        elif envio := _envio_de(bloque):
+            ultimo = envio
+            copias[envio] = copias.get(envio, "") + previo + bloque
             previo = ""
+        else:
+            dudosas += 1
     if ultimo is not None:
-        copias[ultimo] += previo + zpl[fin:]
-    return copias, sin_numero
+        copias[ultimo] += previo
+    return copias, dudosas + bool(zpl[fin:].strip())
 
 
 def guardar(db: Session, etiquetas: dict[str, str]) -> None:
@@ -60,13 +76,13 @@ def guardar_impresas(engine: Engine, zpls: list[str], impresos: list[str]) -> No
     logged by its type only, because a database error's text carries the label (the buyer's name and address)."""
     try:
         etiquetas: dict[str, str] = {}
-        sin_numero = 0
+        dudosas = 0
         for texto in zpls:
             separadas, sueltas = separar(texto)
             etiquetas.update({sid: zpl for sid, zpl in separadas.items() if sid in impresos})
-            sin_numero += sueltas
-        if sin_numero:
-            logger.warning("Etiquetas ML: %s etiquetas sin número de envío legible, sin copia", sin_numero)
+            dudosas += sueltas
+        if dudosas:
+            logger.warning("Etiquetas ML: %s etiquetas sin número de envío legible o cortadas, sin copia", dudosas)
         with Session(bind=engine) as corta:
             corta.execute(text("SET LOCAL lock_timeout = '3s'"))
             guardar(corta, etiquetas)

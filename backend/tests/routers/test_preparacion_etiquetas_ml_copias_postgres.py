@@ -129,6 +129,43 @@ def test_una_etiqueta_sin_numero_no_entra_en_la_copia_de_otro_envio(hacer_client
     assert "2 etiquetas sin número de envío" in caplog.text and "Persona Demo" not in caplog.text
 
 
+OTRO = "Persona Demo 9"
+A, B = _etiqueta("103"), _etiqueta("104")
+
+
+@pytest.mark.parametrize(
+    ("zpl", "copias_esperadas"),
+    [
+        # Another buyer's label whose number nobody can read, whatever it is drawn with.
+        (f"{A}^XA^FO1,1^GFA,8,8,1,{OTRO}^FS^XZ\n{B}", {"103": A, "104": B}),
+        (f"{A}^XA^FO1,1^FV{OTRO}^FS^XZ\n{B}", {"103": A, "104": B}),
+        (f"{A}^XA^fo1,1^fd{OTRO}^fs^XZ\n{B}", {"103": A, "104": B}),
+        (f"{A}^XA^XGR:{OTRO}.GRF,1,1^XZ\n{B}", {"103": A, "104": B}),
+        (f"{A}^XA^FX{OTRO}^XZ\n{B}", {"103": A, "104": B}),
+        (f"{A}~DGR:{OTRO}.GRF,8,1,00^XA^MCY^XZ\n{B}", {"103": A, "104": B}),
+        # Cut before its ^XZ: at the end, and in the middle, where it runs into the next label.
+        (f"{A}^XA^FO1,1^FD{OTRO}", {"103": A}),
+        (f"{A}^XA^FO1,1^FD{OTRO}{_zpl('104')}", {"103": A}),
+        (f"{A}^xa^FO1,1^FD{OTRO}^xz{_zpl('104')}", {"103": A}),
+        # It runs into the settings before the next label: only those are lost.
+        (f"{A}^XA^FO1,1^FD{OTRO}{B}", {"103": A, "104": B.split("^XZ\r\n", 1)[1]}),
+        # Without its ^XA, and two numbers in one label.
+        (f"{A}^FO1,1^FD{OTRO}^FS{_zpl('104')}", {"103": A}),
+        (f"{A}{_zpl('104').replace('^XZ', '')}{_zpl('105')[3:]}", {"103": A}),
+    ],
+)
+def test_ante_la_duda_no_hay_copia(zpl, copias_esperadas):
+    separadas, dudosas = copias.separar(zpl)
+    assert separadas == copias_esperadas
+    assert dudosas == 1
+
+
+def test_la_configuracion_y_los_graficos_propios_siguen_en_la_copia():
+    propia = "~DGR:LOGO.GRF,8,1,00\n" + _zpl("104")
+    cierre = "^XA^MCN^PR4,4^CI28^XZ\n"
+    assert copias.separar(f"{A}{propia}{cierre}") == ({"103": A, "104": propia + cierre}, 0)
+
+
 # ── Envíos Flex: the printer button of one shipment ─────────────────────────
 
 
