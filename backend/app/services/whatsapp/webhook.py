@@ -181,8 +181,10 @@ def procesar_evento(
         elif tipo == EVENTO_ACK:
             resultado = _subir_ack(db, phone, payload, _hora_evento(evento, ahora), changes)
         else:
-            waha_id = edicion.id_editado(payload)  # the edited message: the edit has an id of its own, never stored
-            resultado = edicion.recibir(db, phone, payload, changes) or SIN_MENSAJE
+            waha_id = edicion.id_guardado(
+                db, phone, payload
+            )  # the edited message: the edit has an id of its own, never stored
+            resultado = edicion.recibir(db, phone, waha_id, payload, changes) or SIN_MENSAJE
         # The poll reads this: a line fed by the webhook is polled every 30 minutes instead of 5. Not for a familiar
         # chat's event: the line's webhook time (and so its poll mode) must never tell anyone a familiar was active.
         if not _de_familiar(db, phone.id, waha_id):

@@ -9,7 +9,7 @@ webhook brings it without saying who asked."""
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any, Optional
 
 from sqlalchemy.orm import Session
@@ -24,6 +24,11 @@ from app.services.whatsapp.waha_client import WahaError
 from app.services.whatsapp_accesos import Lector
 from app.services.whatsapp_bandeja import PLAZO_EDICION, editable_hasta, mensaje_legible
 
+# How far back an edited message is looked for by its bare id: WhatsApp's 15 minutes, and room for a late event.
+_BUSCAR_HASTA = timedelta(days=1)
+# WhatsApp names a one-to-one chat by its phone or by its LID, and may store a message under one and tell its edit
+# under the other.
+_OTRA_DIRECCION = {"@lid": "@c.us", "@c.us": "@lid"}
 _NO_LISTA = {
     "sin_respuesta": "No se pudo consultar la línea de WhatsApp; probá de nuevo",
     "desconectada": "La línea está desconectada",
@@ -169,9 +174,40 @@ def id_editado(payload: dict[str, Any]) -> Optional[str]:
     return "_".join([*partes[:2], editado, *participante])
 
 
-def recibir(db: Session, phone: WhatsappPhone, payload: dict[str, Any], changes: Changes) -> Optional[str]:
-    """Store an edit WAHA tells about. Returns what happened, None when its message is not stored (yet)."""
-    waha_id, texto, ts = id_editado(payload), payload.get("body"), payload.get("timestamp")
+def id_guardado(db: Session, phone: WhatsappPhone, payload: dict[str, Any]) -> Optional[str]:
+    """`id_editado` as the message is stored: when it is not there, the only recent message of the same line, author
+    and bare id under the chat's other kind of address. Still `id_editado` when none, or more than one, matches."""
+    waha_id, ts = id_editado(payload), payload.get("timestamp")
+    M = WhatsappMessage
+    if waha_id is None or not isinstance(ts, (int, float)):
+        return waha_id
+    if db.query(M.id).filter(M.phone_id == phone.id, M.waha_id == waha_id).first() is not None:
+        return waha_id
+    autor, chat, editado = waha_id.split("_", 2)
+    otra = _OTRA_DIRECCION.get(chat[chat.find("@") :])
+    if otra is None:  # a group: it has one address
+        return waha_id
+    cuando = datetime.fromtimestamp(int(ts), UTC)
+    encontrados = (
+        db.query(M.waha_id)
+        .filter(
+            M.phone_id == phone.id,
+            M.ts.between(cuando - _BUSCAR_HASTA, cuando + timedelta(minutes=1)),
+            M.from_me.is_(autor == "true"),
+            M.waha_id.endswith(f"{otra}_{editado}", autoescape=True),
+        )
+        .limit(2)
+        .all()
+    )
+    return encontrados[0][0] if len(encontrados) == 1 else waha_id
+
+
+def recibir(
+    db: Session, phone: WhatsappPhone, waha_id: Optional[str], payload: dict[str, Any], changes: Changes
+) -> Optional[str]:
+    """Store an edit WAHA tells about on message `waha_id` (`id_guardado`). Returns what happened, None when its
+    message is not stored (yet)."""
+    texto, ts = payload.get("body"), payload.get("timestamp")
     if waha_id is None or not isinstance(texto, str) or not texto or not isinstance(ts, (int, float)):
         return "sin_datos"
     m = (

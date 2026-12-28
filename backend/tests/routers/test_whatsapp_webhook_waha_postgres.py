@@ -785,3 +785,59 @@ def test_an_edit_from_another_phone_changes_nothing(client, sesiones, saliente) 
     evento["me"] = {"id": f"{AJENO}@c.us"}
     _post(client, json.dumps(evento).encode())
     assert _texto(sesiones)[0] == "x" * 12
+
+
+TELEFONO = f"{p.CUSTOMER_PHONE}@c.us"
+
+
+@pytest.mark.parametrize("guardado,avisado", [(TELEFONO, p.CUSTOMER_LID), (p.CUSTOMER_LID, TELEFONO)])
+@pytest.mark.parametrize("from_me", [True, False])
+def test_an_edit_told_under_the_chats_other_address_finds_its_message(
+    client, sesiones, guardado, avisado, from_me
+) -> None:
+    """WhatsApp names a chat by its phone or by its LID: some of our sends are stored under one and told under the
+    other (menu's review R1)."""
+    _post(client, _evento("message.any", _entrante("M_1", from_me=from_me, chat=guardado)))
+    _post(client, _editado("M_1", "corregido", minuto=3, from_me=from_me, chat=avisado))
+    assert _texto(sesiones) == ("corregido", _min(3), ["x" * 12])
+
+
+def test_the_other_address_never_reaches_another_message(client, sesiones, monkeypatch) -> None:
+    """Not another author's, another line's, an id that only ends or looks the same, an old one, nor one of two."""
+    from app.routers import whatsapp_webhook
+
+    async def sin_espera(_segundos: float) -> None: ...
+
+    monkeypatch.setattr(whatsapp_webhook, "_pause", sin_espera)
+    with sesiones() as db:
+        db.add(WhatsappPhone(session="Otra", label="Otra", numero=AJENO))
+        db.commit()
+    otro = f"{p.OTHER_PHONE}@c.us"
+    for crudo, linea in [
+        (p.message("M_1", chat=TELEFONO, from_me=False, ts=TS), {}),
+        (p.message("M_1", chat=TELEFONO, from_me=True, ts=TS), {"session": "Otra", "me": AJENO}),
+        (p.message("XM_1", chat=TELEFONO, from_me=True, ts=TS), {}),
+        (p.message("Mx1", chat=TELEFONO, from_me=True, ts=TS), {}),
+        (p.message("VIEJO", chat=TELEFONO, from_me=True, ts=TS - 2 * 86400), {}),
+        (p.message("DOS", chat=TELEFONO, from_me=True, ts=TS), {}),
+        (p.message("DOS", chat=otro, from_me=True, ts=TS), {}),
+    ]:
+        _post(client, _evento("message.any", crudo, **linea))
+    for msg_id in ("M_1", "VIEJO", "DOS"):
+        _post(client, _editado(msg_id, "corregido", minuto=3))
+    with sesiones() as db:
+        assert db.query(WhatsappMessage).count() == 7
+        assert {m.body for m in db.query(WhatsappMessage)} == {"x" * 12}
+
+
+def test_a_familiar_chats_edit_under_its_other_address_never_stamps_the_line(client, sesiones) -> None:
+    _post(client, _evento("message.any", _entrante("M1", from_me=True, chat=TELEFONO)))
+    with sesiones() as db:
+        phone = db.query(WhatsappPhone).one()
+        phone.webhook_last_at = None
+        db.add(WhatsappFamiliar(phone_id=phone.id, numero=p.CUSTOMER_PHONE))
+        db.commit()
+    _post(client, _editado("M1", "corregido", minuto=1))
+    assert _texto(sesiones)[0] == "corregido"
+    with sesiones() as db:
+        assert db.query(WhatsappPhone).one().webhook_last_at is None
