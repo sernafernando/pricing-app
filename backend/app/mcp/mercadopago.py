@@ -15,26 +15,43 @@ from app.services.mercadopago.informes import AR, ahora
 PATH = "/api/mercadopago/transferencias"
 INFORMES = "/api/mercadopago/informes"
 FALTA = "falta pedir"
-ESPERA = timedelta(minutes=15)
+TARDA = timedelta(hours=3)  # what the only report measured took (gbs, 28/12)
+COMPLETANDO = (
+    "Se pidió de nuevo el informe de días que se habían leído sin cuenta de destino ni referencia: puede tardar varias horas. "
+    "No hace falta volver a consultar enseguida."
+)
 
 
-def _hora() -> str:
-    return f"{ahora() + ESPERA:%H:%M}"
+def _dias(tramo: dict[str, Any]) -> str:
+    desde, hasta = (f"{date.fromisoformat(tramo[d]):%d/%m}" for d in ("desde", "hasta"))
+    return f"El {desde}" if desde == hasta else f"Del {desde} al {hasta}"
 
 
-def completando() -> str:
-    return (
-        "Se pidió de nuevo el informe de días que se habían leído sin cuenta de destino ni referencia: volvé a "
-        f"consultar a partir de las {_hora()} para verlas."
-    )
+def _cuando(momento: datetime) -> str:
+    return f"{momento.astimezone(AR):%d/%m a las %H:%M}"
 
 
-def en_preparacion() -> str:
-    return (
-        "El informe de las enviadas está en preparación en Mercado Pago y puede tardar: no es que no haya "
-        f"transferencias. No vuelvas a consultar estas fechas antes de las {_hora()}: repetir cada "
-        "pocos segundos no lo apura. Avisale al usuario y seguí con otra cosa."
-    )
+def en_preparacion(tramos: list[dict[str, Any]]) -> list[str]:
+    """Per stretch being made: when it was asked for and from when it is worth asking again."""
+    avisos = []
+    for tramo in tramos:
+        if tramo["estado"] != "en preparación":
+            continue
+        if not tramo["pedido_at"]:
+            avisos.append(
+                f"{_dias(tramo)}: Mercado Pago ya hizo el informe de las enviadas y se está leyendo. Volvé a consultar "
+                "en unos minutos; no es que no haya transferencias."
+            )
+            continue
+        pedido = datetime.fromisoformat(tramo["pedido_at"])
+        desde = pedido + TARDA if pedido + TARDA > ahora() else ahora() + timedelta(hours=1)
+        avisos.append(
+            f"{_dias(tramo)}: el informe de las enviadas está en preparación en Mercado Pago, pedido el "
+            f"{_cuando(pedido)}, y puede tardar varias horas. No es que no haya transferencias. No vuelvas a consultar "
+            f"estas fechas antes del {_cuando(desde)} (hora argentina): repetir no lo apura y Pricing lo lee solo "
+            "cuando esté. Avisale al usuario y seguí con otra cosa."
+        )
+    return avisos
 
 
 def avisos_de_espera(tramos: list[dict[str, Any]]) -> list[str]:
@@ -43,13 +60,10 @@ def avisos_de_espera(tramos: list[dict[str, Any]]) -> list[str]:
     for tramo in tramos:
         if not tramo["reintentar_desde"]:
             continue
-        desde, hasta = (f"{date.fromisoformat(tramo[d]):%d/%m}" for d in ("desde", "hasta"))
-        dias = f"El {desde}" if desde == hasta else f"Del {desde} al {hasta}"
         que = "completar la cuenta de destino y la referencia" if tramo["estado"] == LISTO else "traer las enviadas"
-        cuando = datetime.fromisoformat(tramo["reintentar_desde"]).astimezone(AR)
         avisos.append(
-            f"{dias} no se pudieron {que}: {(tramo['motivo'] or 'sin motivo informado').rstrip('.')}. "
-            f"Se puede volver a pedir desde el {cuando:%d/%m} a las {cuando:%H:%M} (hora argentina)."
+            f"{_dias(tramo)} no se pudieron {que}: {(tramo['motivo'] or 'sin motivo informado').rstrip('.')}. "
+            f"Se puede volver a pedir desde el {_cuando(datetime.fromisoformat(tramo['reintentar_desde']))} (hora argentina)."
         )
     return avisos
 
@@ -76,15 +90,13 @@ async def _transferencias(tool: BuiltTool, args: dict[str, Any], username: str) 
             enviadas["tramos"] = pedido["tramos"]
             if pedido["completando"]:
                 enviadas["completables"] = False
-                datos["avisos"].append(completando())
+                datos["avisos"].append(COMPLETANDO)
         except ToolCallError as exc:
             if exc.status == "denied":
                 raise
             datos["avisos"].append(f"No se pidió el informe de los días que faltan o están incompletos: {exc}")
-    if enviadas and any(t["estado"] == "en preparación" for t in enviadas["tramos"]):
-        datos["avisos"].insert(0, en_preparacion())
     if enviadas:
-        datos["avisos"][:0] = avisos_de_espera(enviadas["tramos"])
+        datos["avisos"][:0] = avisos_de_espera(enviadas["tramos"]) + en_preparacion(enviadas["tramos"])
     return datos
 
 
@@ -96,7 +108,7 @@ SPECS: tuple[ToolSpec, ...] = (
         "Transfers received and sent by the company's Mercado Pago account between two dates (Argentina), newest "
         "first, with count and total per direction, state and currency; search by exact `importe` or `operacion` "
         "(Mercado Pago id or bank reference). Received ones are live. Sent ones come from a Mercado Pago report: days "
-        "not held yet are asked for by this same call and `enviadas.tramos` says 'en preparación': never read that as "
+        "not held yet are asked for by this same call and `enviadas.tramos` says 'en preparación' (it can take several hours): never read that as "
         "zero. Do NOT call again in a loop: tell the user, and repeat the same dates only after the time given in "
         "`avisos`. If a report failed, `avisos` says why and from which day and hour (Argentina) it can be asked again: "
         "tell the user both. 'no disponible' = Mercado Pago does not say "

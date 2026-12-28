@@ -45,7 +45,7 @@ def test_missing_days_are_asked_for_once_and_said_to_be_in_preparation(
         resultado = call_tool(mcp_client, conn.headers, TOOL, FECHAS)
         assert not resultado.get("isError"), tool_text(resultado)
         assert "en preparación" in tool_text(resultado) and "falta pedir" not in tool_text(resultado)
-        assert "antes de las " in tool_text(resultado) and "cada pocos segundos" in tool_text(resultado)
+        assert "puede tardar varias horas" in tool_text(resultado) and "pedido el " in tool_text(resultado)
     informe = db.query(MpInforme).one()
     assert informe.pedido_por_id == mcp_user.id
     assert {c.args_summary["desde"] for c in db.query(McpToolCall)} == {"2026-01-01"}
@@ -72,7 +72,7 @@ def test_days_held_without_the_columns_are_asked_again_and_it_is_said(
     db.commit()
     conn = connect(mcp_client, mcp_user)
     texto = tool_text(call_tool(mcp_client, conn.headers, TOOL, FECHAS))
-    assert "Se pidió de nuevo" in texto and "a partir de las " in texto and "en unos minutos" not in texto
+    assert "Se pidió de nuevo" in texto and "varias horas" in texto and "en unos minutos" not in texto
     assert "Se pidió de nuevo" not in tool_text(call_tool(mcp_client, conn.headers, TOOL, FECHAS))
     assert db.query(MpInforme).count() == 3
 
@@ -117,8 +117,16 @@ def test_the_notice_of_one_day_and_of_days_without_their_destination():
 
 
 def test_the_assistant_is_told_when_to_ask_again(monkeypatch):
-    monkeypatch.setattr(mercadopago, "ahora", lambda: datetime(2026, 12, 28, 16, 55))
-    assert "antes de las 17:10" in mercadopago.en_preparacion()
+    monkeypatch.setattr(mercadopago, "ahora", lambda: datetime(2026, 12, 28, 16, 55, tzinfo=informes.AR))
+    tramo = {"desde": "2026-11-01", "hasta": "2026-11-04", "estado": "en preparación"}
+    (aviso,) = mercadopago.en_preparacion([{**tramo, "pedido_at": "2026-12-28T19:41:00Z"}])
+    assert "Del 01/11 al 04/11" in aviso and "pedido el 28/12 a las 16:41" in aviso
+    assert "puede tardar varias horas" in aviso and "antes del 28/12 a las 19:41" in aviso
+    (aviso,) = mercadopago.en_preparacion([{**tramo, "pedido_at": "2026-12-28T12:00:00Z"}])  # over 3 hours ago
+    assert "antes del 28/12 a las 17:55" in aviso
+    (aviso,) = mercadopago.en_preparacion([{**tramo, "pedido_at": None}])  # already made: only being read
+    assert "varias horas" not in aviso and "unos minutos" in aviso
+    assert mercadopago.en_preparacion([{**tramo, "estado": "listo", "pedido_at": None}]) == []
     assert "Do NOT call again" in mercadopago.SPECS[0].description
 
 

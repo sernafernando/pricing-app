@@ -27,7 +27,11 @@ logger = logging.getLogger(__name__)
 
 AR = ZoneInfo(BUSINESS_TIMEZONE)
 MAX_TRAMO = 31  # days per report
-VENCE = timedelta(hours=2)  # a report Mercado Pago has not made by then failed
+# A report Mercado Pago has not made by then failed. The only one measured took 3 hours (gbs, 28/12): 8 times that. If
+# Mercado Pago itself says it will not make it, it fails at once.
+VENCE = timedelta(hours=24)
+TARDIOS = timedelta(days=7)  # a report given up is still looked for, every TARDIOS_CADA minutes, and read if it appears
+TARDIOS_CADA = 10
 REINTENTO = timedelta(minutes=30)  # a failed stretch is not asked again before this
 # Each failure in a row waits 4 times more: 30 min, 2 h, 8 h, 24 h. So one stretch never spends a person's 5 reports.
 REINTENTO_MAXIMO = timedelta(hours=24)
@@ -164,11 +168,19 @@ def tramos(cobertura: list[Dia]) -> list[dict[str, Any]]:
     grupos: list[dict[str, Any]] = []
     for dia in cobertura:
         estado = "en preparación" if dia.estado == PENDIENTE else dia.estado
+        en_curso = dia.informe if dia.estado == PENDIENTE else None
+        # With its file already known it is only being read.
+        pedido_at = con_zona(en_curso.pedido_at).astimezone(AR) if en_curso and not en_curso.archivo else None
         ultimo = grupos[-1] if grupos else None
-        if ultimo and (ultimo["estado"], ultimo["motivo"], ultimo["reintentar_desde"]) == (
-            estado,
-            dia.motivo,
-            dia.reintento,
+        if (
+            ultimo
+            and (ultimo["estado"], ultimo["motivo"], ultimo["reintentar_desde"])
+            == (
+                estado,
+                dia.motivo,
+                dia.reintento,
+            )
+            and ultimo["pedido_at"] == pedido_at
         ):
             ultimo["hasta"] = dia.fecha
         else:
@@ -179,6 +191,7 @@ def tramos(cobertura: list[Dia]) -> list[dict[str, Any]]:
                     "estado": estado,
                     "motivo": dia.motivo,
                     "reintentar_desde": dia.reintento,
+                    "pedido_at": pedido_at,
                 }
             )
     return grupos
@@ -216,6 +229,12 @@ def _por_tramo(fechas: list[date]) -> list[list[date]]:
     return corridas
 
 
+def _no_sirven(db: Session) -> set[str]:
+    """The files already tried that could not be used."""
+    filas = db.query(MpInforme.archivo).filter(MpInforme.estado == FALLO, MpInforme.archivo.isnot(None))
+    return {nombre for (nombre,) in filas}
+
+
 def _ya_hechos(db: Session, desde: date, hasta: date) -> list[dict[str, Any]]:
     """Mercado Pago's finished reports, only if there are days waiting after a failure: one of them may serve."""
     esperan = any(d.fallido for d in dias(db, desde, hasta))
@@ -233,8 +252,7 @@ def _ya_hechos(db: Session, desde: date, hasta: date) -> list[dict[str, Any]]:
 def _usar_hechos(db: Session, cobertura: list[Dia], hechos: list[dict[str, Any]], usuario_id: int) -> bool:
     """The days that wait are read from a report made after their failure (on the website, or ours that came late): it
     asks Mercado Pago for nothing, so it neither waits nor counts. True: days already held will be completed."""
-    sin_leer = db.query(MpInforme.archivo).filter(MpInforme.estado == FALLO, MpInforme.archivo.isnot(None))
-    ya_leidos = {nombre for (nombre,) in sin_leer}
+    ya_leidos = _no_sirven(db)
     por_archivo: dict[str, list[Dia]] = {}
     for dia in cobertura:
         if not dia.fallido:
@@ -463,6 +481,62 @@ def _guardar(
         )
 
 
+def _leer_otro(sesion: Sesion, cliente: MpCliente, informe: dict[str, Any], pedido: _Pedido) -> bool:
+    """Serves the request from that report. One of no use is noted, so that it is not read on every pass."""
+    try:
+        columnas, filas = archivo.leer(cliente.bajar(informe["file_name"]))
+        if DESTINO not in columnas:
+            raise MpError("No trae la cuenta de destino")
+    except MpSinRespuesta:
+        raise
+    except MpError as exc:
+        logger.warning("mercadopago.informes: another report for %s is of no use: %s", pedido.id, exc)
+        with sesion() as db:
+            db.add(
+                MpInforme(
+                    desde=pedido.desde.date(),
+                    hasta=pedido.corte.astimezone(AR).date(),
+                    corte_at=pedido.corte.astimezone(UTC),
+                    estado=FALLO,
+                    error=f"Hay un informe hecho en Mercado Pago, pero no se pudo leer. {exc}"[:300],
+                    archivo=informe["file_name"],
+                    pedido_at=_ya(),
+                    terminado_at=_ya(),
+                )
+            )
+        return False
+    _guardar(sesion, cliente, pedido, informe, columnas, filas)
+    return True
+
+
+def _de_otro(sesion: Sesion, cliente: MpCliente, lista: list[dict[str, Any]], pedido: _Pedido) -> bool:
+    """While ours is being made, another recent report with all its days serves it: one made on the website, or an
+    earlier request of ours that came late."""
+    with sesion() as db:
+        descartados = _no_sirven(db)
+    recientes = [
+        i
+        for i in lista
+        if (creado := _momento(i.get("date_created")))
+        and creado > pedido.pedido_at - VENCE
+        and i.get("file_name") not in descartados
+    ]
+    otro = _que_cubre(recientes, pedido.desde, pedido.corte)
+    return bool(otro) and _leer_otro(sesion, cliente, otro, pedido)
+
+
+def _recuperar(sesion: Sesion, cliente: MpCliente, lista: list[dict[str, Any]], pedido: _Pedido) -> None:
+    """A report given up that did appear is read. Otherwise nothing changes: neither its reason nor its wait."""
+    tarea, _ = _de_la_tarea(sesion, cliente, pedido, hace_falta=False)
+    informe = tarea if tarea and _hecho(tarea) else _el_pedido(lista, pedido)
+    if not informe or not _hecho(informe):
+        return
+    with sesion() as db:
+        descartado = informe["file_name"] in _no_sirven(db)
+    if not descartado:
+        _leer_otro(sesion, cliente, informe, pedido)
+
+
 def _avanzar(sesion: Sesion, cliente: MpCliente, lista: list[dict[str, Any]], pedido: _Pedido) -> None:
     if pedido.estado == PENDIENTE:
         existente = _que_cubre(lista, pedido.desde, pedido.corte)
@@ -501,7 +575,10 @@ def _avanzar(sesion: Sesion, cliente: MpCliente, lista: list[dict[str, Any]], pe
             _olvidar(sesion, pedido)
     else:
         informe = tarea if tarea and _hecho(tarea) else _el_pedido(lista, pedido)
-        if estado in _ABANDONADAS and not (informe and _hecho(informe)):
+        listo = bool(informe and _hecho(informe))
+        if not listo and _de_otro(sesion, cliente, lista, pedido):
+            return
+        if estado in _ABANDONADAS and not listo:
             raise MpError(f"Mercado Pago no hizo el informe: dejó el pedido en «{estado}»")
     if informe and _hecho(informe):
         with sesion() as db:
@@ -521,7 +598,35 @@ def _avanzar(sesion: Sesion, cliente: MpCliente, lista: list[dict[str, Any]], pe
         _guardar(sesion, cliente, pedido, informe, columnas, filas)
     elif pedido.vencido:
         dejo = f": dejó el pedido en «{estado}»" if estado else ""
-        _cerrar(sesion, pedido, f"Mercado Pago no terminó el informe en 2 horas{dejo}")
+        _cerrar(sesion, pedido, f"Mercado Pago no terminó el informe en {VENCE // timedelta(hours=1)} horas{dejo}")
+
+
+def _pedido(i: MpInforme) -> _Pedido:
+    return _Pedido(
+        i.id,
+        i.estado,
+        inicio(i.desde),
+        con_zona(i.corte_at),
+        con_zona(i.generado_at) if i.generado_at else None,
+        con_zona(i.pedido_at),
+        i.archivo,
+        i.mp_task_id,
+        i.mp_task_status,
+    )
+
+
+def _tardios(db: Session) -> list[_Pedido]:
+    """The ones asked to Mercado Pago and given up, that may still appear. Looked for only every few minutes."""
+    if ahora().minute % TARDIOS_CADA:
+        return []
+    filas = db.query(MpInforme).filter(
+        MpInforme.estado == FALLO,
+        MpInforme.archivo.is_(None),
+        MpInforme.generado_at.isnot(None),
+        MpInforme.pedido_at > _ya() - TARDIOS,
+        func.coalesce(MpInforme.mp_task_status, "").notin_(_ABANDONADAS),
+    )
+    return [_pedido(i) for i in filas.order_by(MpInforme.id)]
 
 
 def procesar(
@@ -534,20 +639,10 @@ def procesar(
         for (informe_id,) in viejos.all():
             db.delete(db.get(MpInforme, informe_id))
         pedidos = [
-            _Pedido(
-                i.id,
-                i.estado,
-                inicio(i.desde),
-                con_zona(i.corte_at),
-                con_zona(i.generado_at) if i.generado_at else None,
-                con_zona(i.pedido_at),
-                i.archivo,
-                i.mp_task_id,
-                i.mp_task_status,
-            )
-            for i in db.query(MpInforme).filter(MpInforme.estado.in_(EN_CURSO)).order_by(MpInforme.id)
+            _pedido(i) for i in db.query(MpInforme).filter(MpInforme.estado.in_(EN_CURSO)).order_by(MpInforme.id)
         ]
-    if not pedidos:
+        tardios = _tardios(db)
+    if not pedidos and not tardios:
         return {"pedidos": 0, "fallos": 0}
     fallos = 0
     with crear_cliente() as cliente:
@@ -576,4 +671,11 @@ def procesar(
                 fallos += 1
                 logger.error("mercadopago.informes: report %s failed: %s", pedido.id, type(exc).__name__)
                 _cerrar(sesion, pedido, "Error interno al leer el informe")
+        for pedido in tardios:
+            if parar():
+                break
+            try:
+                _recuperar(sesion, cliente, lista, pedido)
+            except Exception as exc:  # noqa: BLE001 - its text may carry names or accounts: only the type is logged
+                logger.warning("mercadopago.informes: late report %s not read: %s", pedido.id, type(exc).__name__)
     return {"pedidos": len(pedidos), "fallos": fallos}
