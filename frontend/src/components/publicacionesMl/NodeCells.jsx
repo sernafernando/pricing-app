@@ -51,18 +51,23 @@ function NodeNote({ node }) {
 /** Pinned cell of a node: open/close toggle, name, what kind of node it is, and its code. `badges` sit beside the name. */
 export function NodeTitle({ row, onToggle, after = null, badges = null }) {
   const { node, expanded } = row;
+  const opens = node.kind !== 'producto' || node.count > 0; // a product without publications has nothing inside
   const Icon = expanded ? ChevronDown : ChevronRight;
   return (
     <div className={styles.node}>
-      <button
-        type="button"
-        className={cellStyles.toggle}
-        aria-expanded={expanded}
-        aria-label={`${expanded ? 'Cerrar' : 'Abrir'} ${node.label}`}
-        onClick={() => onToggle(row)}
-      >
-        <Icon size={14} aria-hidden="true" />
-      </button>
+      {opens ? (
+        <button
+          type="button"
+          className={cellStyles.toggle}
+          aria-expanded={expanded}
+          aria-label={`${expanded ? 'Cerrar' : 'Abrir'} ${node.label}`}
+          onClick={() => onToggle(row)}
+        >
+          <Icon size={14} aria-hidden="true" />
+        </button>
+      ) : (
+        <span className={cellStyles.toggleSpace} />
+      )}
       {after}
       <div className={styles.nodeText}>
         {/* The badges are the name's siblings: "Filas finas" cuts only the name (whole in its tooltip), never them. */}

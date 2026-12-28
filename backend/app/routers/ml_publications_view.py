@@ -774,7 +774,8 @@ class ProductRowOut(BaseModel):
     descripcion: str
     marca: Optional[str] = None
     publications_count: int
-    all_deleted: Optional[bool] = None  # con_mla=false: it had publications, all deleted; present only when so
+    # no publication left: it had some, all deleted; present only when so (never published: `publications_count` 0 alone)
+    all_deleted: Optional[bool] = None
     stock: Optional[int] = None
     costo: Optional[ItemCostOut] = None  # present only with ml_metricas.ver_ganancia; null without a product cost
     ppp: Optional[PppPayload] = None  # the lines under the cost, as on a publication row (same gate)
@@ -1229,7 +1230,7 @@ def filter_query(
     con_mla: Optional[bool] = Query(
         None,
         description="false: the products never published, or with stock and all their publications deleted (Sin MLA,"
-        " Producto view)",
+        " Producto view); true: the Producto view without its products that have no publication",
     ),
     estado_mla: Optional[str] = Query(
         None,
@@ -2743,7 +2744,8 @@ def get_products(
     db: Session = Depends(get_view_db),
     auth_db: Session = Depends(get_db),  # the color layer and its colors (see `get_items`)
 ) -> dict[str, Any]:
-    """The Producto view: one page of product rows over the MLAs the filters select, with Métricas ML's figures
+    """The Producto view: one page of product rows over the MLAs the filters select, and the active products without
+    publications (unless a filter asks about the publications), with Métricas ML's figures
     and each product's row color."""
     timer = Timer("products")
     layer = colors.resolve_layer(auth_db, user, equipo_id)  # a team the user is not in is a 403
@@ -3650,14 +3652,17 @@ def get_stats(
     ),  # first: who may ask comes before what is asked
     f: PublicationFilter = Depends(filter_query),
     tarjetas_sin_mla: bool = Query(
-        False, description="true: also the Sin MLA card (Producto view), absent while a publication filter is on"
+        False,
+        description="true: the Producto view's cards, which count its products without publications too, and the Sin"
+        " MLA card (absent while a publication filter is on)",
     ),
     db: Session = Depends(get_view_db),
     auth_db: Session = Depends(get_db),  # the permission checks (see `get_items`)
 ) -> dict[str, Any]:
-    """Productos' stat cards (`/stats-dinamicos`) over the MLAs the filters select: each card counts the linked
-    products its click lists. The markup cards are margin figures: only with `ml_metricas.ver_ganancia`. The Sin MLA
-    card (`tarjetas_sin_mla`) counts the products no publication is linked to, under the product filters."""
+    """Productos' stat cards (`/stats-dinamicos`) over the MLAs the filters select: each card counts the products
+    its click lists. The markup cards are margin figures: only with `ml_metricas.ver_ganancia`. The Sin MLA
+    card (`tarjetas_sin_mla`) counts the products no publication is linked to, under the product filters; with it on,
+    the other cards count the products without publications too, as the Producto view lists them."""
     timer = Timer("stats")
     can_see_margin = PermisosService(auth_db).tiene_permiso(user, PERMISO_GANANCIA)
     try:
@@ -3665,7 +3670,7 @@ def get_stats(
             raise FilterError("evento", "requires the events flag (events.enabled) to be on")
         listing.bound(db)
         with timer.stage("stats"):
-            cards = stats.compute(db, f, markups=can_see_margin, sin_mla=tarjetas_sin_mla)
+            cards = stats.compute(db, f, markups=can_see_margin, producto_view=tarjetas_sin_mla)
     except FilterError as exc:
         raise _unprocessable(exc) from exc
     except DBAPIError as exc:

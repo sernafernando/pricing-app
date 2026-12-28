@@ -47,6 +47,7 @@ import {
   productsResponse,
   COST_LINES,
   PRODUCT_ROWS,
+  MIXED_ROWS,
   SIN_MLA_ROWS,
 } from './publicacionesMlFixtures';
 
@@ -109,6 +110,8 @@ const API_GETS = vi.hoisted(() => ({
 vi.mock('../../services/api', () => ({
   // The product ficha's Mercado tab (Nubimetrics) asks only on a click: never here.
   nubimetricsAPI: { mercado: vi.fn() },
+  // The product panel's Clásica deletion window (Precios tab) asks only on a click: never here.
+  clasicaAutoDeleteAPI: { getSettings: vi.fn(), getProduct: vi.fn() },
   // The product ficha reads its costo SI override (costo-si-override): none, read-only.
   costoSiOverrideAPI: {
     leer: vi.fn(() =>
@@ -1192,6 +1195,25 @@ describe('Publicaciones ML Producto view (visual)', () => {
           await page.viewport(1440, 1150); // tall enough for the rows under the filters
           await frame();
           await page.screenshot({ path: `${PRODUCT_SHOTS_DIR}/sin-mla-1440-${theme}.png` });
+        }
+        screen.unmount();
+      });
+
+      it(`${width}x${height} ${theme}: the products without publications are marked in the list, whole and inside their cell`, async () => {
+        const screen = await renderProducts({ width, height, theme, rows: MIXED_ROWS });
+        const scroller = scrollerOf();
+        await expect.element(screen.getByText('Sin publicaciones').first()).toBeVisible();
+        const marks = [...scroller.querySelectorAll('tbody [data-tone]')].filter((el) => /^(Sin publicaciones|Publicaciones borradas)$/.test(el.textContent));
+        expect(marks.map((el) => el.textContent)).toEqual(['Sin publicaciones', 'Publicaciones borradas', 'Sin publicaciones']);
+        expect(wrapped(marks)).toEqual([]);
+        for (const mark of marks) expect(rect(mark).right).toBeLessThanOrEqual(rect(mark.closest('td')).right + 0.5);
+        // with no toggle, their names start where the others' do
+        const lefts = ['Router Archer AX55', 'Antena sectorial sin publicar'].map((name) => rect(screen.getByText(name).first().element()).left);
+        expect(Math.abs(lefts[0] - lefts[1])).toBeLessThanOrEqual(0.5);
+        if (PRODUCT_SHOTS_DIR && width === 1366) {
+          await page.viewport(1440, 1600); // tall enough for the rows under the filters
+          await frame();
+          await page.screenshot({ path: `${PRODUCT_SHOTS_DIR}/sin-publicaciones-1440-${theme}.png` });
         }
         screen.unmount();
       });

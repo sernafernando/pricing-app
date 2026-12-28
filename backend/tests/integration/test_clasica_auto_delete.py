@@ -19,7 +19,7 @@ from app.models.clasica_auto_delete import (
     ClasicaPriceDeletion,
 )
 from app.models.ml_publication_link import MlPublicationLink
-from app.models.ml_publications import MlChangeLog, MlItem, MlItemEvent
+from app.models.ml_publications import MlChangeLog, MlItem, MlItemEvent, MlItemProductLink, MlItemSalePrice
 from app.models.mercadolibre_item_publicado import MercadoLibreItemPublicado
 from app.models.ml_venta_metrica import MLVentaMetrica
 from app.models.producto import HistorialPrecio, ProductoERP, ProductoPricing, TipoMoneda
@@ -1167,10 +1167,59 @@ def _variation(db, pricing: ProductoPricing, at: datetime, *, anterior: float = 
     db.flush()
 
 
+def _clasica_ad(
+    db,
+    item_id: int,
+    mla: str,
+    amount: float,
+    *,
+    status: str = "active",
+    listing_type: str = "gold_special",
+    match_status: str = "linked",
+    promotion_id: str | None = None,
+    moves: list[tuple[float | None, float | None, datetime]] | None = None,
+    price_kind: str = "sale",
+) -> None:
+    """An ad linked to the product with the price the buyer pays now, and its (old, new, seen at) price events."""
+    seen = NOW - timedelta(days=200)
+    db.add(
+        MlItemProductLink(
+            item_id=mla,
+            variation_id=0,
+            source="sku_auto",
+            match_status=match_status,
+            producto_item_id=item_id,
+            linked_at=seen,
+        )
+    )
+    db.add(MlItem(item_id=mla, listing_type_id=listing_type, status=status, first_seen_at=seen))
+    db.add(MlItemSalePrice(item_id=mla, amount=Decimal(str(amount)), promotion_id=promotion_id, first_seen_at=seen))
+    for old, new, at in moves or []:
+        log = MlChangeLog(
+            resource_type="sale_price", entity_id=mla, item_id=mla, observed_at=at, changed_paths=["x"], changes={}
+        )
+        db.add(log)
+        db.flush()
+        db.add(
+            MlItemEvent(
+                event_type="price_changed",
+                item_id=mla,
+                price_kind=price_kind,
+                old_value=old,
+                new_value=new,
+                observed_at=at,
+                change_log_id=log.id,
+                dedupe_key=f"{mla}:{price_kind}:{at.isoformat()}".encode(),
+            )
+        )
+    db.flush()
+
+
 class TestUnchangedCondition:
     """Owner 22/12: "sumarle a ese menú que se borre el precio si este no varía en n días" (odd/tasks/
-    clasica-precio-mas-bajo.md, S3). The last variation is the product's latest historial row with a different price;
-    with no such row the date is unknown and the price is kept (fail closed)."""
+    clasica-precio-mas-bajo.md, S3). The last variation is the newest of the product's latest historial row with a
+    different price (without one, when the price was loaded) and the last move of the price the buyer pays in the ad
+    our Clásica comes from, by a promo or by hand (owner 28/12)."""
 
     @pytest.fixture()
     def unchanged_rule(self, db, rule) -> ClasicaAutoDeleteSettings:
@@ -1233,6 +1282,118 @@ class TestUnchangedCondition:
             db.refresh(pricing)
         assert (old.precio_lista_ml, same_price_only.precio_lista_ml, recent.precio_lista_ml) == (None, None, 1500.0)
         assert result["unchanged"] == 2
+
+    def test_a_price_moved_by_a_promo_within_n_days_is_kept(self, db, unchanged_rule):
+        """Owner 28/12: "tiene promo activa por lo que el cambio de precio se tuvo que hacer en un plazo no superior a un
+        mes". The promo moved the ad, and our Clásica with it, but left no historial row (before #2823)."""
+        pricing = _product(db, 1)
+        _variation(db, pricing, NOW - timedelta(days=58), nuevo=1300.0)
+        _clasica_ad(db, 1, "MLA1", 1500.0, moves=[(1800.0, 1500.0, NOW - timedelta(days=2))])
+
+        result = service.run_auto_delete(db, TODAY, NOW)
+
+        db.refresh(pricing)
+        assert (pricing.precio_lista_ml, result["unchanged"], result["deleted"]) == (1500.0, 0, 0)
+
+    def test_the_n_days_count_from_the_ads_last_move(self, db, unchanged_rule):
+        """Limits included: moved N days ago is old enough, one minute less is not. A promo that ends by itself moves
+        the price too, and a loaded price with no historial row follows the same rule."""
+        limit = NOW - timedelta(days=10)
+        at_limit = _product(db, 1)
+        inside = _product(db, 2)
+        for pricing in (at_limit, inside):
+            pricing.fecha_modificacion = NOW - timedelta(days=60)
+        _clasica_ad(db, 1, "MLA1", 1500.0, moves=[(1300.0, 1500.0, limit)])
+        _clasica_ad(db, 2, "MLA2", 1500.0, moves=[(1300.0, 1500.0, limit + timedelta(minutes=1))])
+
+        service.run_auto_delete(db, TODAY, NOW)
+
+        db.refresh(at_limit)
+        db.refresh(inside)
+        assert (at_limit.precio_lista_ml, inside.precio_lista_ml) == (None, 1500.0)
+
+    def test_an_old_ad_move_does_not_shorten_a_newer_historial_date(self, db, unchanged_rule):
+        pricing = _product(db, 1)
+        _variation(db, pricing, NOW - timedelta(days=3))
+        _clasica_ad(db, 1, "MLA1", 1500.0, moves=[(1300.0, 1500.0, NOW - timedelta(days=40))])
+
+        service.run_auto_delete(db, TODAY, NOW)
+
+        db.refresh(pricing)
+        assert pricing.precio_lista_ml == 1500.0
+
+    def test_being_in_a_promo_without_a_price_move_does_not_renew(self, db, unchanged_rule):
+        pricing = _product(db, 1)
+        _variation(db, pricing, NOW - timedelta(days=58))
+        _clasica_ad(db, 1, "MLA1", 1500.0, promotion_id="P-1", moves=[(1800.0, 1500.0, NOW - timedelta(days=50))])
+        _status_event(db, "MLA1", "promotion_activated", NOW - timedelta(days=2))
+
+        service.run_auto_delete(db, TODAY, NOW)
+
+        db.refresh(pricing)
+        assert pricing.precio_lista_ml is None
+        assert _deletions(db, 1)[0].reasons == ["unchanged"]
+
+    def test_a_price_that_disappears_and_comes_back_the_same_did_not_move(self, db, unchanged_rule):
+        """The price can go missing for a while (a paused ad): back at the same amount it did not move, back at another
+        one it did."""
+        same = _product(db, 1)
+        other = _product(db, 2)
+        for pricing in (same, other):
+            _variation(db, pricing, NOW - timedelta(days=58))
+        gone, back = NOW - timedelta(days=5), NOW - timedelta(days=2)
+        _clasica_ad(db, 1, "MLA1", 1500.0, moves=[(1500.0, None, gone), (None, 1500.0, back)])
+        _clasica_ad(db, 2, "MLA2", 1500.0, moves=[(1700.0, None, gone), (None, 1500.0, back)])
+
+        service.run_auto_delete(db, TODAY, NOW)
+
+        db.refresh(same)
+        db.refresh(other)
+        assert (same.precio_lista_ml, other.precio_lista_ml) == (None, 1500.0)
+
+    @pytest.mark.parametrize(
+        "ad",
+        [
+            {"mla": "MLA2", "amount": 1600.0},  # active, but dearer: our price does not come from it
+            {"mla": "MLA2", "amount": 1400.0, "status": "paused"},
+            {"mla": "MLA2", "amount": 1400.0, "listing_type": "gold_pro"},
+            {"mla": "MLA2", "amount": 1400.0, "match_status": "conflict"},
+        ],
+    )
+    def test_a_move_of_another_ad_does_not_count(self, db, unchanged_rule, ad):
+        pricing = _product(db, 1)
+        _variation(db, pricing, NOW - timedelta(days=58))
+        _clasica_ad(db, 1, "MLA1", 1500.0)
+        _clasica_ad(db, 1, moves=[(1900.0, ad["amount"], NOW - timedelta(days=2))], **ad)
+
+        service.run_auto_delete(db, TODAY, NOW)
+
+        db.refresh(pricing)
+        assert pricing.precio_lista_ml is None
+
+    @pytest.mark.parametrize("price_kind", ["standard", "promotion"])
+    def test_only_the_price_the_buyer_pays_counts(self, db, unchanged_rule, price_kind):
+        pricing = _product(db, 1)
+        _variation(db, pricing, NOW - timedelta(days=58))
+        _clasica_ad(db, 1, "MLA1", 1500.0, moves=[(1900.0, 1950.0, NOW - timedelta(days=2))], price_kind=price_kind)
+
+        service.run_auto_delete(db, TODAY, NOW)
+
+        db.refresh(pricing)
+        assert pricing.precio_lista_ml is None
+
+    def test_the_other_conditions_ignore_the_ads_move(self, db, unchanged_rule):
+        """A moved price does not save a product without stock."""
+        unchanged_rule.stock_days = 3
+        pricing = _product(db, 1)
+        _product(db, OTHER)
+        _photos(db, 3)
+        _variation(db, pricing, NOW - timedelta(days=58))
+        _clasica_ad(db, 1, "MLA1", 1500.0, moves=[(1800.0, 1500.0, NOW - timedelta(days=2))])
+
+        service.run_auto_delete(db, TODAY, NOW)
+
+        assert _deletions(db, 1)[0].reasons == ["no_stock"]
 
     def test_the_global_rule_starts_on_with_90_days(self, db):
         """Owner 22/12: "que arranque prendida" and "arrancalo con 90 días": the default rule row has N2 = 90."""

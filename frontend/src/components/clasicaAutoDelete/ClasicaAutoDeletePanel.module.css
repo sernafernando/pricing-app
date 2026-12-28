@@ -65,6 +65,12 @@
   font-size: var(--font-xs);
 }
 
+.buscador {
+  composes: input from '../../styles/forms-tesla.css';
+  flex: 1 1 220px;
+  max-width: 360px;
+}
+
 .filtro {
   display: flex;
   align-items: center;

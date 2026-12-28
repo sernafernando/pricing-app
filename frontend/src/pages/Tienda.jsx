@@ -675,7 +675,7 @@ export default function Tienda() {
     editandoCuota, setEditandoCuota, cuotaTemp, setCuotaTemp, guardarCuota, iniciarEdicionCuota,
     setProductoInfo, setMostrarModalInfo, setProductoSeleccionado, verAuditoria, abrirModalConfig,
     colorDropdownAbierto, setColorDropdownAbierto, cambiarColorProducto, abrirModalBan,
-    puedeVerMercado, abrirMercado,
+    puedeVerMercado, abrirMercado, recargarPrecios: cargarProductos,
   };
 
   // The toolbar's controls (S10): the old view lays them out as always, the new one on one toolbar.

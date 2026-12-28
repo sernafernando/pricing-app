@@ -3,6 +3,7 @@ import { ChevronRight } from 'lucide-react';
 import { CopyButton } from '../kit';
 import { usePermisos } from '../../contexts/PermisosContext';
 import ProductoMLAsPanel from '../promociones/ProductoMLAsPanel';
+import ClasicaAutoDeleteButton from '../clasicaAutoDelete/ClasicaAutoDeleteButton';
 import PanelPrices from './panel/PanelPrices';
 import { canViewProductPrices, pricePermissions } from '../pricing/productPricePermissions';
 import { buildColumns } from './columns';
@@ -203,10 +204,10 @@ export default function ProductPanel({
   const [ownTab, setOwnTab] = useState({ productKey, key: null });
   const openTab = tabState ?? ownTab;
   const setOpenTab = onTabStateChange ?? setOwnTab;
-  // Bumped when the instalment settings recalculated the instalments: `ProductPrices` reads its prices again (an open
-  // price edit stays as typed).
+  // Bumped when the instalment settings recalculated the instalments or a deleted Clásica price was restored:
+  // `ProductPrices` reads its prices again (an open price edit stays as typed).
   const [pricesReadAgain, setPricesReadAgain] = useState(0);
-  const onCuotasRecalculated = () => {
+  const onPricesChanged = () => {
     setPricesReadAgain((n) => n + 1);
     onListReload?.();
   };
@@ -301,7 +302,13 @@ export default function ProductPanel({
                 showCost={canSeeMargin}
               />
               {productItemId != null && <ProductEnvioChoice key={`envio-${productItemId}`} productItemId={productItemId} onSaved={onListReload} />}
-              <ProductCuotasConfig key={productItemId} productItemId={productItemId} onRecalculated={onCuotasRecalculated} />
+              <ProductCuotasConfig key={productItemId} productItemId={productItemId} onRecalculated={onPricesChanged} />
+              <ClasicaAutoDeleteButton
+                key={`clasica-${productItemId}`}
+                itemId={productItemId}
+                descripcion={summary.label}
+                onRestored={onPricesChanged}
+              />
             </>
           ) : (
             <>

@@ -23,6 +23,10 @@ then sums them per linked product, sorts and pages:
 * the figure sorts put the products without a sale in the 30 days last either way, as `/items` does; the product id
   closes every tie, so pages never repeat or skip a row.
 
+The active products no publication carries are rows too (owner, 2026-12-28; `filters.lists_unpublished`), without
+figures: in a figure sort they go after the ones with publications, either way. A filter about the publications leaves
+them out.
+
 ONE Board per request and a fixed number of statements whatever the page. `scope_pairs=None`: no PM scoping. Nothing
 commits and nothing is written. Postgres only (the Board's temp tables); its tests are `@pytest.mark.postgres`.
 """
@@ -49,6 +53,7 @@ from sqlalchemy import (
     null,
     or_,
     select,
+    union_all,
 )
 from sqlalchemy.orm import Session
 
@@ -61,16 +66,18 @@ from app.services.ml_publications.view.filters import (
     FilterError,
     PublicationFilter,
     T,
+    all_deleted,
     build_base_select,
     erp_stock,
-    ever_linked,
     has_product,
     joined,
     linked_product_conditions,
+    lists_unpublished,
     product_colors_only,
     product_links,
     product_select,
     publication_filter_in,
+    unpublished_select,
 )
 from app.services.ml_publications.view.cost_lines import NO_COST_LINES, cost_lines
 from app.services.ml_publications.view.listing import (
@@ -106,6 +113,17 @@ SUMMED = ("units", "gross", "tg", "mtg", "costo", "prev_units", "prev_gross", "p
 # D1 (sell-in-costo-si): only the sell out of the Board's lines; their sell in is never read (`real_so`)
 SELL_SUMMED = ("sell_out", "m_sell_out", "sell_out_lineas")
 WINDOW_COLUMNS = {"3d": "w3d", "7d": "w7d", "15d": "w15d", "30d": "w30d"}
+# The figures of `_summed`'s row that `_row` and the sorts read: a product without publications has none.
+ROW_FIGURES = (
+    *SUMMED,
+    *WINDOW_COLUMNS.values(),
+    "u24",
+    "last_day",
+    "last_at",
+    "start_day",
+    "markup",
+    "markup_sell_shown",
+)
 
 
 def needs_margin(key: str) -> bool:
@@ -138,7 +156,7 @@ class ProductsPage:
     # key -> what the row shows in Tipo, Estado and Precio (`listing.summaries`), over ALL its publications; a row
     # missing here (no publication: "Sin MLA") reads `listing.EMPTY_SUMMARY`
     summaries: dict[str, Summary] = field(default_factory=dict)
-    # keys of the "Sin MLA" rows that had publications, all deleted; the other rows of that list never had one
+    # keys of the rows without publications that had some, all deleted
     all_deleted: frozenset[str] = field(default_factory=frozenset)
 
 
@@ -218,41 +236,56 @@ def _summed(members: Any, rows: Any) -> Any:
             literal("Producto #") + cast(g.c.product, String),
         ),
     )
-    return select(*g.c, markup.label("markup"), shown.label("markup_sell_shown"), name.label("name")).subquery(
-        "product_rows"
-    )
+    return select(
+        *g.c, false().label("all_deleted"), markup.label("markup"), shown.label("markup_sell_shown"), name.label("name")
+    ).subquery("product_rows")
 
 
-def _sin_mla_rows(db: Session, f: PublicationFilter) -> Any:
-    """The "Sin MLA" products (`filters.product_select`) shaped as `_summed`'s rows: no publication, so no Board and
-    no figure -- what the row shows is the product's own name, code, brand and ERP stock."""
-    f = resolve_pm_pairs(db, f)
+def _own_columns() -> dict[str, Any]:
+    """What the row of a product without publications says of itself, by `_summed`'s column names: its name, code,
+    brand and ERP stock. The names missing here are figures, and it has none."""
     name = func.coalesce(
         func.nullif(T.p.descripcion, ""), func.nullif(T.p.codigo, ""), literal("Producto #") + cast(T.p.item_id, String)
     )
-    nothing = (
-        *SUMMED,
-        *WINDOW_COLUMNS.values(),
-        "u24",
-        "last_day",
-        "last_at",
-        "start_day",
-        "markup",
-        "markup_sell_shown",
-    )
+    return {
+        "product": T.p.item_id,
+        "descripcion": T.p.descripcion,
+        "codigo": T.p.codigo,
+        "marca": T.p.marca,
+        "stock": T.p.stock,
+        "pubs": literal(0),
+        "board_rows": literal(0),
+        "all_deleted": all_deleted(),
+        "name": name,
+    }
+
+
+def _sin_mla_rows(db: Session, f: PublicationFilter) -> Any:
+    """The "Sin MLA" products (`filters.product_select`) shaped as `_summed`'s rows."""
+    f = resolve_pm_pairs(db, f)
+    own = _own_columns()
     return product_select(
         f,
-        T.p.item_id.label("product"),
-        T.p.descripcion,
-        T.p.codigo,
-        T.p.marca,
-        T.p.stock,
-        literal(0).label("pubs"),
-        literal(0).label("board_rows"),
-        ever_linked().label("all_deleted"),
-        *(null().label(column) for column in nothing),
-        name.label("name"),
+        *(column.label(key) for key, column in own.items()),
+        *(null().label(key) for key in ROW_FIGURES),
     ).subquery("product_rows")
+
+
+def _with_unpublished(f: PublicationFilter, summed: Any, only: Optional[Sequence[int]] = None) -> Any:
+    """`summed`'s rows and, when the view lists them under `f` (`filters.lists_unpublished`), one more per product
+    without publications: no figure, no publication. `only`: of those products."""
+    if not lists_unpublished(f):
+        return summed
+    own = _own_columns()
+    # the columns of `summed`, in its order: UNION pairs them by position
+    unpublished = unpublished_select(f, *(own.get(column.key, null()).label(column.key) for column in summed.c))
+    if only is not None:
+        unpublished = unpublished.where(T.p.item_id == any_(literal(list(only), ARRAY(Integer))))
+    return union_all(select(summed), unpublished).subquery("listed_rows")
+
+
+def _all_deleted(found: Sequence[Any]) -> frozenset[str]:
+    return frozenset(str(r["product"]) for r in found if r["all_deleted"])
 
 
 def _sin_mla_page(found: Sequence[Any], total: int) -> ProductsPage:
@@ -262,7 +295,7 @@ def _sin_mla_page(found: Sequence[Any], total: int) -> ProductsPage:
         total,
         0,
         without_figures=frozenset(str(r["product"]) for r in found),
-        all_deleted=frozenset(str(r["product"]) for r in found if r["all_deleted"]),
+        all_deleted=_all_deleted(found),
     )
 
 
@@ -293,7 +326,8 @@ def _by(rows: Any, key: str, descending: bool) -> tuple[Any, ...]:
         name = func.lower(column)
         return (rows.c.product == NO_PRODUCT).asc(), name.desc() if descending else name.asc()
     figure = case((rows.c.units > 0, column), else_=None)  # no sale in the 30 days: no figure, last
-    return ((figure.desc() if descending else figure.asc()).nulls_last(),)
+    # among the rows without the figure, the products without publications after the ones that have some
+    return (figure.desc() if descending else figure.asc()).nulls_last(), (rows.c.pubs == 0).asc()
 
 
 def _ordered(rows: Any, key: str, descending: bool, then: SortKeys = ()) -> tuple[Any, ...]:
@@ -388,7 +422,8 @@ def _summaries(db: Session, members: Any, rows: Sequence[board.Row]) -> dict[str
 def _product_rows(
     db: Session, f: PublicationFilter, only: Optional[Sequence[int]] = None, sell: bool = False
 ) -> Iterator[tuple]:
-    """The Board over the MLAs `f` selects and the summed product rows over it: `(board, members, rows)`. `only`
+    """The Board over the MLAs `f` selects and the product rows over it, the ones without publications included
+    (`_with_unpublished`): `(board, members, rows)`. `only`
     narrows the MLA set to the publications linked to those products (`NO_PRODUCT`: no link) -- every one of them
     `f` selects, so each product's count and figures are the very ones of the whole set. `sell` reads the sell in /
     sell out too (Real 30D c/ SISO; `ml_metricas.ver_ganancia` callers only)."""
@@ -407,7 +442,7 @@ def _product_rows(
     )
     with board.Board(db, board_filter, scope_pairs=None) as b:
         members = _members(f, b.mla_set)
-        yield b, members, _summed(members, b.rows())
+        yield b, members, _with_unpublished(f, _summed(members, b.rows()), only)
 
 
 def _costs(
@@ -480,7 +515,7 @@ def list_products(
         summary = _summaries(db, members, out)
     without = frozenset(str(r["product"]) for r in found if not r["board_rows"])
     costs, lines = _costs(db, out, pricing_db) if cost else ({}, {})
-    return ProductsPage(out, int(total), int(mla_count), without, costs, lines, summary)
+    return ProductsPage(out, int(total), int(mla_count), without, costs, lines, summary, _all_deleted(found))
 
 
 def ordered_product_keys(
@@ -527,7 +562,8 @@ def products_for_keys(db: Session, f: PublicationFilter, keys: Sequence[int], se
         ).scalar_one()
     found = [by_product[k] for k in keys if k in by_product]
     without = frozenset(str(r["product"]) for r in found if not r["board_rows"])
-    return ProductsPage([_row(r, b.today) for r in found], len(found), int(mla_count), without)
+    rows_out = [_row(r, b.today) for r in found]
+    return ProductsPage(rows_out, len(found), int(mla_count), without, all_deleted=_all_deleted(found))
 
 
 def _product_ids_by_markup(db: Session, members: Any, result: MarkupResult, markup: MarkupQuery) -> ProductIds:
@@ -574,7 +610,9 @@ class ProductIds:
 
 def product_ids(db: Session, f: PublicationFilter, markup: Optional[MarkupQuery] = None) -> ProductIds:
     """The linked products of the MLAs `f` selects -- the very grouping `list_products` makes
-    (`filters.product_links`), so their count is its product rows. Unlike `list_products`, mejor oferta is asked the
+    (`filters.product_links`), so their count is its product rows with publications. The products without any
+    (`lists_unpublished`) are never here: a bulk write over the filter must not price what is not published unasked;
+    the operator checks them, or asks "Sin MLA". Unlike `list_products`, mejor oferta is asked the
     way the caller asks it (`oferta_por_producto`): in the publication view a product is in the set when one of ITS
     matching publications is, which is what the operator sees.
 

@@ -15,7 +15,7 @@ import { setTheme, tokenColor } from './visualHelpers';
 import PublicacionesML from '../../pages/PublicacionesML';
 import { usePromoFilterStore } from '../../store/promoFilterStore';
 import { equiposAPI, promocionesAPI, publicacionesMlAPI } from '../../services/api';
-import { FACETS, ITEMS, ITEMS_RESPONSE, KPIS_RESPONSE_MARGIN, MARKUP_BREAKDOWN, SIN_MLA_ROWS, makeDetail, productsResponse } from './publicacionesMlFixtures';
+import { FACETS, ITEMS, ITEMS_RESPONSE, KPIS_RESPONSE_MARGIN, MARKUP_BREAKDOWN, MIXED_ROWS, SIN_MLA_ROWS, makeDetail, productsResponse } from './publicacionesMlFixtures';
 
 
 // The markup column, its filters and the sub-rows' cost are for `ver_ganancia` only.
@@ -72,6 +72,8 @@ const API_GETS = vi.hoisted(() => ({
 vi.mock('../../services/api', () => ({
   // The product ficha's Mercado tab (Nubimetrics) asks only on a click: never here.
   nubimetricsAPI: { mercado: vi.fn() },
+  // The product panel's Clásica deletion window (Precios tab) asks only on a click: never here.
+  clasicaAutoDeleteAPI: { getSettings: vi.fn(), getProduct: vi.fn() },
   // The product ficha reads its costo SI override (costo-si-override): none, read-only.
   costoSiOverrideAPI: {
     leer: vi.fn(() =>
@@ -320,6 +322,21 @@ describe.each(['light', 'dark'])('Publicaciones ML at 390x844 (%s)', (theme) => 
     }
     noSidewaysScroll();
     await shot(`sin-mla-390-${theme}`);
+  });
+
+  it('marks the products without publications in the list with the others, inside their card', async () => {
+    publicacionesMlAPI.products.mockResolvedValue({ data: productsResponse(MIXED_ROWS) });
+    const screen = await renderPhone({ theme, entry: '/ml-publicaciones?vista=producto', first: 'Router Archer AX55' });
+    await expect.element(screen.getByText('Sin publicaciones').first()).toBeVisible();
+    const marks = [...document.querySelectorAll('button[class*="card"] [data-tone]')].filter((el) => /publicaci/i.test(el.textContent));
+    expect(marks.map((el) => el.textContent)).toEqual(['Sin publicaciones', 'Publicaciones borradas', 'Sin publicaciones']);
+    for (const mark of marks) {
+      expect(mark.getClientRects()).toHaveLength(1);
+      expect(mark.getBoundingClientRect().right).toBeLessThanOrEqual(mark.closest('button').getBoundingClientRect().right);
+    }
+    noSidewaysScroll();
+    marks[0].scrollIntoView({ block: 'center' });
+    await shot(`sin-publicaciones-390-${theme}`);
   });
 
   it('opens the filters as a bottom sheet over the page', async () => {
