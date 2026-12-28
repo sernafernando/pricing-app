@@ -36,6 +36,7 @@ from app.scripts import serials_check
 from app.services import recepcion_service, serial_units
 from app.services.combos.componentes import CombosNoSincronizados
 from app.services.serial_units import Difference, PurchaseLine, SerialsRefused, load, stock, take_out
+from app.services.wipe_compras_service import wipe_compras
 from tests.routers._pg_app import engine  # noqa: F401 - Postgres instead of the conftest's SQLite
 from tests.services.sell._schema import throwaway_schema
 
@@ -70,7 +71,7 @@ def _fill(db: Session) -> None:
         (SERVICE, "SER-1", True, 67),
         (NOTEBOOK, "NOT-1", True, 1),
     ):
-        db.add(TBItem(comp_id=1, item_id=item_id, item_code=code, item_expser=serial, cat_id=category))
+        db.add(TBItem(comp_id=1, item_id=item_id, item_code=code, item_desc=code, item_expser=serial, cat_id=category))
     db.flush()
 
 
@@ -165,12 +166,48 @@ def test_a_repeated_serial_says_who_has_it_and_does_not_count_as_left_over(world
 
     assert [u.serial for u in loaded.units] == ["New"]
     assert {(r.serial[:5], r.reason) for r in loaded.rejected} == {
-        ("AB-1", "Ya la tiene NOT-1: la cargó Pat el 28/12/2026 12:05"),
+        ("AB-1", "Es de NOT-1: la cargó Pat el 28/12/2026 12:05"),
         ("new", "Está repetida en esta carga"),
         ("", "Está vacía"),
         ("xxxxx", "Tiene más de 100 caracteres"),
     }
     assert stock(world, [MONITOR, NOTEBOOK]) == {MONITOR: 1, NOTEBOOK: 1}
+
+
+def test_invisible_characters_never_make_a_second_unit(world: Session) -> None:
+    line = _arrive(world, _purchase(world), 9)
+    user = _user(world)
+    load(world, line, ["ABC123"], user)
+
+    same = load(world, line, ["\ufeffABC123", "\u00a0ABC123\x1d", "ABC123\r\n"], user)
+    assert (same.units, [r.code for r in same.rejected]) == ([], ["repeated", "repeated", "taken"])
+
+    inside = ["ABC\u200b123", "ABC\u00a0123", "ABC\x1d123", "ABC\x00123", "\u200bABC123", "ABC\u034f123"]
+    refused = load(world, line, inside, user)
+    assert refused.units == []
+    assert {(r.code, r.reason) for r in refused.rejected} == {
+        ("invisible", "Tiene un carácter que no se ve. Leela de nuevo o escribila")
+    }
+    assert [u.serial for u in load(world, line, ["\ufeffAB 12-Ñ/3"], user).units] == ["AB 12-Ñ/3"]
+
+
+def test_a_serial_gbp_has_goes_in_and_says_so(world: Session) -> None:
+    for number, (item_id, serial) in enumerate(((NOTEBOOK, "gbp-1"), (999, "gbp-2"))):
+        world.add(TbItemSerial(comp_id=1, bra_id=1, is_id=number, item_id=item_id, is_serial=serial))
+    world.flush()
+    loaded = load(world, _arrive(world, _purchase(world), 3), ["GBP-1", "gbp-2", "NEW"], _user(world))
+    assert [u.serial for u in loaded.units] == ["GBP-1", "gbp-2", "NEW"]
+    assert loaded.in_gbp == {"GBP-1": "NOT-1", "gbp-2": "999"}
+
+
+def test_the_wipe_of_compras_takes_its_serials_and_leaves_the_loose_ones(world: Session) -> None:
+    user = _user(world)
+    load(world, _arrive(world, _purchase(world), 2), ["A", "B"], user)
+    world.add(SerialUnit(item_id=NOTEBOOK, serial="LOOSE", usuario_id=1))
+    world.flush()
+    assert wipe_compras(world, incluir_caja_banco=False)["serial_units"] == 2
+    assert stock(world, [MONITOR, NOTEBOOK]) == {MONITOR: 0, NOTEBOOK: 1}
+    assert load(world, _arrive(world, _purchase(world, 2), 1), ["A"], user).units  # the number is free again
 
 
 def test_taking_one_out_goes_back_to_pending_and_stays_in_the_history(world: Session) -> None:
@@ -243,6 +280,13 @@ def test_the_check_lists_only_what_differs(world: Session) -> None:
     assert [(u.line, u.arrived, u.serials) for u in serial_units.lines_over(world)] == [
         (line._replace(pedido_id=None), 0, 2)
     ]
+
+
+def test_a_loose_unit_is_not_an_error_of_the_check(world: Session) -> None:
+    """The trial products' units: they came in no purchase, so there is nothing to compare them with."""
+    world.add(SerialUnit(item_id=MONITOR, serial="LOOSE", usuario_id=1))
+    world.flush()
+    assert serial_units.lines_over(world) == []
 
 
 def test_a_line_that_changed_product_keeps_each_ones_units(world: Session) -> None:

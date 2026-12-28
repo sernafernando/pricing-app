@@ -44,8 +44,11 @@ CONFIG_KV = "admins' free key/value settings store: nothing keeps credentials ou
 ACTIVIDAD_STAFF = "which staff member did what and when (staff activity audit, not business data)"
 VENTA_EN_PRUEBAS = "sale entry still in tests (Odoo in homologation, admins only); it carries customers' documents"
 CHAT_INTERNO = "what the staff write to each other on a sale still in tests, and its files"
+SERIALS_OFF = "loading serials in the depot, turned off and admins only until the stock leaves GBP"
 ARCHIVO_ZPL = "label file (ZPL) for the printer, not data"
 EXCLUDED_ROUTES: dict[str, str] = {
+    "/api/serial-units/purchases": SERIALS_OFF,
+    "/api/serial-units/purchases/{pedido_id}": SERIALS_OFF,
     "/api/ventas-fuera-pedidos": VENTA_EN_PRUEBAS,
     "/api/ventas-fuera-pedidos/{pedido_id}": VENTA_EN_PRUEBAS,
     "/api/ventas-fuera-pedidos/{pedido_id}/documentos": VENTA_EN_PRUEBAS,
