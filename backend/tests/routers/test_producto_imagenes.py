@@ -12,7 +12,9 @@ import zipfile
 
 import pytest
 from PIL import Image, ImageDraw
+from sqlalchemy import text
 from sqlalchemy.orm import Session
+from sqlalchemy import text
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
@@ -340,6 +342,34 @@ class TestFactoryLogos:
         leer(client, editor)
         assert len(avisos) == 1
 
+    @pytest.mark.parametrize("quedan", [0, 1, 20, 40, 200])
+    def test_a_damaged_file_is_a_missing_one(self, client, familia, editor, tmp_path, quedan):
+        completar(client, editor)
+        de_fabrica(tmp_path)
+        client.delete(f"{BASE}/100/logo?linea=Ryzen 5", headers=editor)
+        logo = tmp_path / "miniaturas" / "fabrica" / "ryzen-5.png"
+        foto = next((tmp_path / "miniaturas").glob("*.jpg"))
+        for roto in (logo, foto):
+            entero = roto.read_bytes()
+            roto.write_bytes(entero[:quedan])
+            for ruta in ("100", "zip"):
+                response = client.get(f"{BASE}/100/{ruta}", headers=editor)
+                assert response.status_code == 404, response.text
+                assert "Subilo de nuevo" in response.json()["error"]["message"]
+            roto.write_bytes(entero)
+        assert client.get(f"{BASE}/100/100", headers=editor).status_code == 200
+
+    def test_a_link_to_outside_the_folder_is_as_if_it_were_not_there(self, client, familia, editor, tmp_path):
+        fuera = tmp_path / "fuera"
+        fuera.mkdir()
+        (fuera / "ryzen-5.png").write_bytes(archivo((300, 300)))
+        subir(client, editor, "foto", archivo())
+        (tmp_path / "miniaturas" / "fabrica").symlink_to(fuera)
+        body = marcar(client, editor).json()
+        assert (body["logo"], body["logo_fabrica"], body["listas"]) == (None, False, 0)
+        assert por_codigo(body)[""]["problema"] == "Falta el logo de Ryzen 5"
+        assert subir(client, editor, "logo", archivo((300, 300)), linea="Ryzen 5").json()["listas"] == 2
+
     def test_a_processor_that_contradicts_itself_has_no_logo_and_says_it(self, client, familia, editor, tmp_path):
         de_fabrica(tmp_path)
         subir(client, editor, "foto", archivo())
@@ -350,6 +380,23 @@ class TestFactoryLogos:
         assert (base["problema"], base["cargar_en"]) == ("El procesador no cuadra: Intel con Ryzen 5", 100)
         assert (body["listas"], body["linea"], body["logo"], body["procesador"]) == (0, None, None, "Intel Ryzen 5")
         assert subir(client, editor, "logo", archivo(), linea="Ryzen 5").status_code == 409
+
+
+class TestWindowsVersion:
+    @pytest.mark.parametrize(
+        ("titulo", "dice"),
+        [
+            ("NB LENOVO E14 R5-230 W10P", "Windows 10 Pro"),
+            ("NB LENOVO E14 R5-230 W11 PRO", "Windows 11 Pro"),
+            ("NB LENOVO E14 R5-230 WP", "Windows Pro"),
+        ],
+    )
+    def test_the_image_says_the_version_of_the_title(self, familia, titulo, dice):
+        with familia.begin() as conn:
+            conn.execute(text("UPDATE productos_erp SET descripcion = :t WHERE item_id = 102"), {"t": titulo})
+        with Session(familia) as db:
+            [imagen] = [i for i in store.leer(db, 100).imagenes if i.item_id == 102]
+        assert imagen.franjas[3] == dice
 
 
 class TestDrawing:

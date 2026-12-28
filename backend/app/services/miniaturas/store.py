@@ -30,6 +30,7 @@ from app.services.producto_specs.herencia import heredar
 logger = get_logger("services.miniaturas")
 
 NEGRA, WINDOWS = "negra", "windows"
+FALTA_ARCHIVO = "No está el archivo en el servidor. Subilo de nuevo"
 NOMBRE_CORTO = {"ram_gb": "RAM", "disco_gb": "disco", "so_nombre": "sistema", "so_edicion": "edición de Windows"}
 SIN_SISTEMA = (FREEDOS, "Sin sistema operativo")
 PROPORCION_TOLERANCIA = 0.05  # another photo's screen is only laid over one of the same shape
@@ -112,8 +113,8 @@ def leer(db: Session, item_id: int) -> Familia:
     donante = _donante(db, foto)
     logos = {logo.clave: logo.archivo for logo in db.query(MiniaturaLogo) if _en_disco(logo.archivo)}
 
-    if not _ruta(FABRICA).is_dir():
-        logger.error("miniaturas: falta copiar los logos de fábrica al servidor, en %s", _ruta(FABRICA))
+    if not _existe(FABRICA, carpeta=True):
+        logger.error("miniaturas: falta copiar los logos de fábrica al servidor, en %s", _raiz() / FABRICA)
 
     propios = _valores(row)
     finales = {item_id: propios}
@@ -166,7 +167,7 @@ def leer_logo(logos: Mapping[str, str], linea: str) -> bytes:
 
 def logo_de_fabrica(linea: str) -> Optional[str]:
     archivo = archivo_de_fabrica(linea)
-    return archivo if (_raiz() / archivo).is_file() else None
+    return archivo if _existe(archivo) else None
 
 
 def _valores(row: Optional[Mapping[str, Any]]) -> tuple[dict[str, Any], dict[str, str]]:
@@ -223,7 +224,8 @@ def _miniatura(prod, variante, valores, origenes, foto, donante, logos, base_id)
     franjas: tuple[str, ...] = ()
     if not faltan:
         disco = " ".join(p for p in (_capacidad(valores["disco_gb"]), valores["disco_tipo"]) if p)
-        edicion = f"Windows 11 {valores['so_edicion'] or ''}".strip()
+        version = normalize.windows_version(prod.descripcion)
+        edicion = " ".join(p for p in ("Windows", version, valores["so_edicion"]) if p)
         franjas = (f"{valores['ram_gb']} GB RAM", disco, pantalla, *([edicion] if windows else []))
     return Miniatura(
         item_id=prod.item_id,
@@ -275,13 +277,22 @@ class Dibujante:
 
     def _fondo(self, windows: bool, linea: str):
         familia = self._familia
-        logo = dibujo.abrir(leer_logo(familia.logos, linea))
+        logo = _abrir(leer_logo(familia.logos, linea), f"logo de {linea}")
         donante = _foto(familia.donante) if windows and familia.donante is not None else None
         return dibujo.fondo(_foto(familia.foto), logo, windows=donante, negra=not windows)
 
 
+def _abrir(contenido: bytes, cual: str):
+    """The image of a file of ours. One that got damaged on disk is as good as missing."""
+    try:
+        return dibujo.abrir(contenido)
+    except dibujo.ImagenInvalida:
+        logger.error("miniaturas: archivo dañado, %s", cual)
+        raise SinArchivo(FALTA_ARCHIVO) from None
+
+
 def _foto(foto: MiniaturaFoto) -> dibujo.Foto:
-    return dibujo.Foto(dibujo.abrir(leer_archivo(foto.archivo)), foto.esquinas)
+    return dibujo.Foto(_abrir(leer_archivo(foto.archivo), foto.archivo), foto.esquinas)
 
 
 # --- files -----------------------------------------------------------------------------------------------------
@@ -299,16 +310,25 @@ def _ruta(nombre: str) -> Path:
     return ruta
 
 
+def _existe(nombre: str, *, carpeta: bool = False) -> bool:
+    """A link to outside the uploads folder counts as not there."""
+    try:
+        ruta = _ruta(nombre)
+        return ruta.is_dir() if carpeta else ruta.is_file()
+    except (SinArchivo, OSError):
+        return False
+
+
 def _huella(nombre: str) -> list:
     """The file and its date: a factory logo keeps its name when another one replaces it."""
     try:
         return [nombre, _ruta(nombre).stat().st_mtime_ns]
-    except OSError:
+    except (SinArchivo, OSError):
         return [nombre, None]
 
 
 def _en_disco(nombre: str) -> bool:
-    if _ruta(nombre).is_file():
+    if _existe(nombre):
         return True
     logger.error("miniaturas: no está el archivo %s", nombre)
     return False
@@ -319,7 +339,7 @@ def leer_archivo(nombre: str) -> bytes:
         return _ruta(nombre).read_bytes()
     except OSError:
         logger.error("miniaturas: no está el archivo %s", nombre)
-        raise SinArchivo("No está el archivo en el servidor. Subilo de nuevo") from None
+        raise SinArchivo(FALTA_ARCHIVO) from None
 
 
 def escribir_archivo(contenido: bytes, extension: str) -> str:
@@ -340,5 +360,5 @@ def borrar_archivo(nombre: Optional[str]) -> None:
         return
     try:
         _ruta(nombre).unlink(missing_ok=True)
-    except OSError:
+    except (SinArchivo, OSError):
         logger.warning("miniaturas: no se pudo borrar %s", nombre)

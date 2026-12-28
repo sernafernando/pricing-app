@@ -567,6 +567,12 @@ def _os_from_name(text: str) -> dict:
     return {}
 
 
+def windows_version(nombre: Optional[str]) -> Optional[str]:
+    """`10` or `11`, as the product's GBP title says; None when it says none, or both. The specs keep no version."""
+    dichas = set(re.findall(r"\bW(?:IN(?:DOWS)?)?\s*(1[01])(?!\d)", _upper(nombre) or ""))
+    return dichas.pop() if len(dichas) == 1 else None
+
+
 def titulo_freedos(nombre: Optional[str]) -> bool:
     """The product's GBP title says FDOS / FreeDOS, and no Windows."""
     text = _upper(nombre) or ""

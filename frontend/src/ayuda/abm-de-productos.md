@@ -74,6 +74,7 @@ Arma la imagen de la base y la de cada variante a partir de una sola foto: el lo
 
 - Con FreeDOS la pantalla sale en negro. Con Windows, si la foto tiene la pantalla en negro, se usa la de otra foto ya cargada que muestre Windows y tenga la misma forma. Si no hay ninguna, la imagen lo dice: alcanza con cargar una foto **Con Windows** en otra base.
 - El **Logo** del procesador ya viene cargado para las líneas más usadas (**De fábrica**). **Cambiar logo** pone otro para todas las notebooks de esa línea y **Volver al de fábrica** lo deshace. Si una línea no tiene, **Subir logo**.
+- La versión de Windows (10 u 11) sale del título de GBP. Si el título no la dice, la imagen dice solo **Windows Home** o **Windows Pro**.
 - **El procesador no cuadra** quiere decir que la marca, la línea y el modelo no pueden ser los tres correctos (por ejemplo, Intel con Ryzen 3, o Core i5 con modelo 120U, que es Core 5). Esa imagen no se arma, para no mostrar un logo equivocado: hay que corregir las specs de la base.
 - Una imagen en rojo dice qué le falta y no va en el zip. **Cargar a mano** lleva a las specs donde se completa.
 - Los datos salen de las specs: al corregirlas, las imágenes cambian. Una variante que todavía no sigue a la base se arma igual con la regla: lo que dice su código y, para lo demás, la base.
