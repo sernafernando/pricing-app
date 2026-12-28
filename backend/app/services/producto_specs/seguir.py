@@ -28,7 +28,6 @@ from app.services.producto_specs.campos import (
     NOMBRES,
     NOTEBOOK,
     ORIGEN_BASE,
-    ORIGEN_CODIGO,
     ORIGEN_MANUAL,
     ORIGEN_NO_APLICA,
     ORIGENES_A_MANO,
@@ -187,7 +186,7 @@ def _soltar(db: Session, fila: Mapping[str, Any], usuario_id: int) -> None:
     origenes = dict(fila["origenes"] or {})
     for campo in campos_de(NOTEBOOK):
         origen = origenes.get(campo.nombre)
-        if origen in (ORIGEN_BASE, ORIGEN_CODIGO, None):
+        if origen not in ORIGENES_A_MANO:  # what came from its own ML publication or title too
             no_aplica = origen == ORIGEN_BASE and fila[campo.nombre] is None
             origenes[campo.nombre] = ORIGEN_NO_APLICA if no_aplica else ORIGEN_MANUAL
     _guardar(db, fila["item_id"], usuario_id, origenes=origenes, hereda=False)

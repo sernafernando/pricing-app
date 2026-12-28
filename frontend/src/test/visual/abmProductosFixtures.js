@@ -215,7 +215,8 @@ export const PREVIA_HERENCIA = {
       cambios: [
         cambio('ram_tipo', 'Memoria', 'Tipo', 'DDR4', 'DDR5', 'base'),
         cambio('pantalla_resolucion', 'Pantalla', 'Resolución', '1366x768', '1920x1080', 'base', 'manual'),
-        cambio('gpu_modelo', 'Placa de video', 'Modelo', 'Radeon 610M', null, null),
+        cambio('gpu_tipo', 'Placa de video', 'Tipo', 'Dedicada', 'Integrada', 'base'),
+        cambio('gpu_vram_gb', 'Placa de video', 'Memoria', 4, null, null),
       ],
     },
     { item_id: 9003, codigo: `${COD}-1TWP`, pedida: true, bloqueo: null, cambios: [cambio('disco_gb', 'Almacenamiento', 'Capacidad', 512, 1024, 'codigo')] },

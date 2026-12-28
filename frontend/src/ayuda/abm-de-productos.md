@@ -62,7 +62,7 @@ Una variante es una notebook armada sobre otra: su código es el de la base más
 - **No se entiende «…»** quiere decir que el final del código no se puede leer. Con **Cargar a mano** se completan la RAM, el disco y el sistema de esa variante.
 - **El título dice FreeDOS**, en una variante cuyo código dice Windows, marca una contradicción: hay que cargar el sistema a mano.
 - **Sigue a la base**, en la pestaña **Variantes**, dice si la variante toma los datos de la base. Las que ya existían, y las que alguien cargó a mano antes de que llegara su base, empiezan sin tildar: conservan sus datos y se editan como siempre.
-  - Al tildarla aparece **Qué va a cambiar**: cada dato, hoy y después, si sale de su código o de la base, y lo que **Se pierde**. No se guarda nada hasta tocar **Confirmar**; se cambian todas las tildadas juntas o ninguna. La tilde del título de la columna marca toda la familia.
+  - Al tildarla aparece **Qué va a cambiar**: cada dato, hoy y después, si sale de su código o de la base, y lo que **Se pierde**, con el motivo. Un dato vacío en la base no borra el de la variante: solo se pierde el que era de otro procesador, sistema o placa de video, o el que en la base figura como **No aplica**. No se guarda nada hasta tocar **Confirmar**; se cambian todas las tildadas juntas o ninguna. La tilde del título de la columna marca toda la familia.
   - Al destildarla, la variante conserva los datos que tiene y se vuelve a editar sola: corregir la base ya no la cambia.
   - Si el final del código no se entiende, no se puede tildar y dice qué datos perdería. Con **Cargar a mano** se cargan la RAM, el disco y el sistema en su ficha, y después se puede tildar.
   - Los **sobrantes** con FreeDOS no siguen a la base.

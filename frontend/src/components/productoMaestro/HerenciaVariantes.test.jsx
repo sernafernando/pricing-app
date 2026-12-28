@@ -21,9 +21,11 @@ const variante = (item_id, sufijo, over = {}) => ({
 const cambio = (campo, grupo, etiqueta, hoy, nuevo, origen, origen_hoy = 'ml') => ({ campo, grupo, etiqueta, hoy, nuevo, origen, origen_hoy });
 const RAM = cambio('ram_gb', 'Memoria', 'Capacidad', 24, 16, 'base', 'manual');
 const DISCO = cambio('disco_gb', 'Almacenamiento', 'Capacidad', 512, 1024, 'codigo');
+const SISTEMA = cambio('so_nombre', 'Sistema operativo', 'Sistema', 'Windows', 'FreeDOS', 'base');
 const EDICION = cambio('so_edicion', 'Sistema operativo', 'Edición', 'Home', null, null);
+const VRAM = cambio('gpu_vram_gb', 'Placa de video', 'Memoria', 4, null, 'base');
 const PREVIAS = {
-  1: { item_id: 1, codigo: `${COD}-1T`, pedida: true, bloqueo: null, cambios: [RAM, DISCO, EDICION] },
+  1: { item_id: 1, codigo: `${COD}-1T`, pedida: true, bloqueo: null, cambios: [RAM, DISCO, SISTEMA, EDICION, VRAM] },
   2: { item_id: 2, codigo: `${COD}-WH`, pedida: true, bloqueo: null, cambios: [] },
   3: { item_id: 3, codigo: `${COD}-OB`, pedida: true, bloqueo: 'sin_entender', cambios: [cambio('ram_gb', 'Memoria', 'Capacidad', 24, null, null)] },
   4: { item_id: 4, codigo: `${COD}-24`, pedida: true, bloqueo: 'sobrante', cambios: [] },
@@ -62,7 +64,9 @@ describe('the "Sigue a la base" checks', () => {
     expect(cambios.map((t) => t.parentElement.textContent)).toEqual([
       'Memoria: Capacidad24 GB → 16 GBde la base, pisa lo cargado a mano',
       'Almacenamiento: Capacidad512 GB → 1 TBde su código',
-      'Sistema operativo: EdiciónHome → sin datoSe pierde',
+      'Sistema operativo: SistemaWindows → FreeDOSde la base',
+      'Sistema operativo: EdiciónHome → sin datoSe pierde: era de otro sistema operativo',
+      'Placa de video: Memoria4 GB → sin datoSe pierde: en la base no aplica',
     ]);
     expect(productoSpecsAPI.cambiarHerencia).not.toHaveBeenCalled();
 
@@ -113,6 +117,16 @@ describe('the "Sigue a la base" checks', () => {
     await user.click(check('1T'));
     expect(await within(panel()).findByRole('alert')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Confirmar 1 variante' })).toBeDisabled();
+  });
+
+  it('when what blocks each one could not be read, it is asked again from there', async () => {
+    productoSpecsAPI.previaHerencia.mockRejectedValueOnce({ response: { status: 500 } });
+    render(<FichaVariantes specs={specs(FAMILIA)} info={INFO} onSpecs={vi.fn()} />);
+    const reintentar = await screen.findByRole('button', { name: 'Reintentar' });
+    expect(check('1T')).toBeDisabled();
+    await userEvent.setup().click(reintentar);
+    await waitFor(() => expect(check('1T')).toBeEnabled());
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 
   it('when the data changed meanwhile it says so and reads again, keeping what was checked', async () => {

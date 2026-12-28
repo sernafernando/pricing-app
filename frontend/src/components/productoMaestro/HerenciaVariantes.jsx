@@ -16,12 +16,21 @@ const CUANDO = new Intl.DateTimeFormat('es-AR', {
   timeZone: 'America/Argentina/Buenos_Aires',
 });
 
-function Cambio({ cambio, info }) {
+const UN_COMPONENTE = { Procesador: 'otro procesador', 'Sistema operativo': 'otro sistema operativo', 'Placa de video': 'otra placa de video' };
+
+/** Why a value is lost: an empty base value never erases the variant's, only another component or "No aplica" does. */
+function porQue(cambio, cambios) {
+  if (cambio.origen === 'base') return ': en la base no aplica';
+  const otro = cambios.some((c) => c.grupo === cambio.grupo && c.nuevo != null);
+  return otro && UN_COMPONENTE[cambio.grupo] ? `: era de ${UN_COMPONENTE[cambio.grupo]}` : '';
+}
+
+function Cambio({ cambio, cambios, info }) {
   const valor = (v) => valorSpec(cambio.campo, v, unidadDe(info, cambio.campo));
   const aMano = cambio.origen_hoy === 'manual';
   const seVacia = cambio.nuevo == null;
   const nota = seVacia
-    ? `Se pierde${aMano ? ' (cargado a mano)' : ''}`
+    ? `Se pierde${porQue(cambio, cambios)}${aMano ? ' (cargado a mano)' : ''}`
     : `${DE_DONDE[cambio.origen] ?? 'dato propio'}${aMano ? ', pisa lo cargado a mano' : ''}`;
   return (
     <div className={s.cambio}>
@@ -44,7 +53,10 @@ export function ConfirmarHerencia({ codigoBase, info, seguir, dejar, previa, env
       {seguir.length > 0 && !previa.datos && !previa.error && <p>Calculando…</p>}
       {previa.error && (
         <p className={m.feedback} role="alert">
-          {previa.error}
+          {previa.error}{' '}
+          <button type="button" className={m.lnk} onClick={previa.reintentar}>
+            Reintentar
+          </button>
         </p>
       )}
       {seguir.length > 0 &&
@@ -59,7 +71,7 @@ export function ConfirmarHerencia({ codigoBase, info, seguir, dejar, previa, env
             ) : (
               <dl className={s.impacto}>
                 {v.cambios.map((c) => (
-                  <Cambio key={c.campo} cambio={c} info={info} />
+                  <Cambio key={c.campo} cambio={c} cambios={v.cambios} info={info} />
                 ))}
               </dl>
             )}

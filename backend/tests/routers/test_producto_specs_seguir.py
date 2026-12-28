@@ -79,6 +79,22 @@ class TestPreview:
         pierde = {c["campo"]: c["hoy"] for c in v["cambios"] if c["nuevo"] is None}
         assert pierde == {"ram_gb": 24, "disco_gb": 256, "so_nombre": "Windows", "so_edicion": "Pro"}
 
+    def test_what_the_base_has_empty_is_not_lost_but_what_belongs_to_another_component_is(self, client, viejas, editor):
+        """Owner, 28/12: an empty base value never erases the variant's. The 4 GB of a dedicated card are not the
+        base's integrated one."""
+        with viejas.begin() as conn:
+            conn.execute(text("UPDATE productos_erp SET descripcion = 'NB SIN DATOS' WHERE item_id = 100"))
+        assert put(client, editor, 90, {"gpu_tipo": "Dedicada", "gpu_vram_gb": 4}).status_code == 200
+        preload_all(viejas)
+
+        def pierde():
+            cambios = previa(client, editor, 90).json()["variantes"][0]["cambios"]
+            return {c["campo"] for c in cambios if c["nuevo"] is None}
+
+        assert pierde() == set()
+        assert put(client, editor, 100, {"gpu_tipo": "Integrada"}).status_code == 200
+        assert pierde() == {"gpu_vram_gb"}
+
     def test_one_that_already_follows_a_variant_changes_with_it(self, client, viejas, reader):
         with viejas.begin() as conn:
             notebook(conn, 110, "OTRO-CODIGO", "NB OTRA")
@@ -170,6 +186,20 @@ class TestStop:
         assert put(client, editor, 90, {"ram_gb": 64}).status_code == 200
         assert specs(client, editor, 90)["ram_gb"] == (64, "manual")
 
+    def test_what_came_from_its_own_title_stays_too(self, client, viejas, editor):
+        """Where its base is empty the variant has its own data: stopping keeps it, whatever its title says later."""
+        with viejas.begin() as conn:
+            conn.execute(text("UPDATE productos_erp SET descripcion = 'NB SIN DATOS' WHERE item_id = 100"))
+        preload_all(viejas)
+        assert confirmar(client, editor, 90).status_code == 200
+        antes = {c: v for c, (v, _) in specs(client, editor, 90).items()}
+        assert antes["cpu_modelo"] is not None
+        assert cambiar(client, editor, dejar=[90]).status_code == 200
+        with viejas.begin() as conn:
+            conn.execute(text("UPDATE productos_erp SET descripcion = 'NB R5-7520U 8GB D5 1TB' WHERE item_id = 90"))
+        preload_all(viejas)
+        assert {c: v for c, (v, _) in specs(client, editor, 90).items()} == antes
+
     def test_one_follows_and_another_stops_in_the_same_confirmation(self, client, viejas, editor):
         assert confirmar(client, editor, 90).status_code == 200
         assert confirmar(client, editor, 101, dejar=[90]).status_code == 200
@@ -207,6 +237,23 @@ class TestHistory:
             [f"{COD}-1T", f"{COD}-32WP"],
         )
         assert original["se_puede_deshacer"] is False
+
+    def test_undoing_puts_back_what_hangs_from_the_variant_too(self, client, viejas, editor):
+        with viejas.begin() as conn:
+            for item_id in (110, 111):  # 110 follows its base 90; 111 does not
+                notebook(conn, item_id, f"OTRO-{item_id}X", "NB OTRA I3-1215U 12GB")
+                combo(conn, item_id, 90)
+        preload_all(viejas)
+        with viejas.begin() as conn:
+            conn.execute(text("UPDATE producto_specs SET hereda = false WHERE item_id = 111"))
+        preload_all(viejas)
+        antes = filas(viejas)
+        assert confirmar(client, editor, 90).status_code == 200
+        despues = filas(viejas)
+        assert despues[110] != antes[110] and despues[111] == antes[111]
+        evento = historial(client, editor)[0]
+        assert client.post(f"{BASE}/100/herencia/historial/{evento['id']}/deshacer", headers=editor).status_code == 200
+        assert filas(viejas) == antes
 
     def test_undoing_a_stop_takes_what_the_base_says_today(self, client, viejas, editor):
         assert confirmar(client, editor, 90).status_code == 200

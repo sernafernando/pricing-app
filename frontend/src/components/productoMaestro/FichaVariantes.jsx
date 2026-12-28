@@ -105,6 +105,7 @@ const vacia = { clave: null, datos: null, error: null };
 function usePrevia(specs, ids) {
   const [estado, setEstado] = useState(vacia);
   const clave = ids.join(',');
+  const [intento, setIntento] = useState(0);
   const pedido = useRef(0);
   useEffect(() => {
     if (!clave) return undefined;
@@ -119,8 +120,12 @@ function usePrevia(specs, ids) {
     return () => {
       pedido.current += 1;
     };
-  }, [specs, clave]);
-  return estado.clave === clave && estado.specs === specs ? estado : vacia;
+  }, [specs, clave, intento]);
+  const reintentar = () => {
+    setEstado(vacia);
+    setIntento((n) => n + 1);
+  };
+  return { ...(estado.clave === clave && estado.specs === specs ? estado : vacia), reintentar };
 }
 
 /**
@@ -267,7 +272,10 @@ export default function FichaVariantes({ specs, info, onAbrir, onSpecs }) {
         </div>
         {motivos.error && (
           <p className={m.feedback} role="alert">
-            {motivos.error}
+            {motivos.error}{' '}
+            <button type="button" className={m.lnk} onClick={motivos.reintentar}>
+              Reintentar
+            </button>
           </p>
         )}
         {error && (
