@@ -20,7 +20,6 @@
 .table th,
 .table td {
   padding: var(--spacing-sm);
-  text-align: left;
   vertical-align: top;
   border-bottom: 1px solid var(--border-primary);
 }
@@ -30,6 +29,10 @@
   top: 0;
   background: var(--bg-secondary);
   color: var(--text-secondary);
+}
+
+.table td {
+  text-align: left;
 }
 
 .table td:first-child {
