@@ -22,7 +22,7 @@ COMP, BRA, CUST = 1, 7, 77101
 
 @pytest.fixture(autouse=True)
 def _sin_erp(monkeypatch):
-    async def _sync_local(days: int) -> None:
+    async def _sync_local(days: int, budget: object) -> None:
         return None
 
     monkeypatch.setattr("app.scripts.sync_sale_orders_all.main_async", _sync_local)

@@ -27,6 +27,7 @@ from app.models.etiqueta_envio import EtiquetaEnvio
 from app.models.logistica import Logistica
 from app.models.transporte import Transporte
 from app.api.endpoints.pedidos_export_simple import PedidoDetallado, ItemPedidoDetalle
+from app.scripts._single_run import TurnBudget, collect_failures, error_text
 from app.services.sale_orders.superseded import lines_exceed_total
 from app.services.tienda_nube_order_client import TiendaNubeOrderClient
 
@@ -34,6 +35,9 @@ import logging
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
+
+# What the sync button waits, in all, for the turns of other syncs; its screen gives up at 120 s.
+BUTTON_TURN_WAIT_SECONDS = 25.0
 
 # Constantes del ERP
 SSOT_STATUS_CLOSED = 40  # Estado "cerrado" en tb_sale_order_times
@@ -750,17 +754,22 @@ async def sincronizar_pedidos_local(
     from app.scripts.sync_sale_orders_all import main_async
 
     logger.info("Iniciando sincronizacion de pedidos local (7 dias)...")
+    budget = TurnBudget(BUTTON_TURN_WAIT_SECONDS)
+    with collect_failures() as failures:
+        try:
+            await main_async(days=7, budget=budget)
+        except Exception as e:
+            failures.append(error_text(e))
 
-    try:
-        await main_async(days=7)
+    if budget.missed:
+        logger.warning("Sincronizacion de pedidos: otra corrida tiene el turno")
+        raise HTTPException(409, "Ya se están sincronizando los pedidos. Probá de nuevo en un minuto.")
+    if failures:
+        logger.error("Sincronizacion de pedidos con fallas: %s", "; ".join(failures))
+        raise HTTPException(502, "No se pudieron traer todos los pedidos de GBP. Probá de nuevo en un minuto.")
 
-        logger.info("Sincronizacion completada")
-
-        return {
-            "mensaje": "Sincronización completada exitosamente",
-            "detalle": "Pedidos de los últimos 7 días sincronizados desde el ERP",
-        }
-
-    except Exception as e:
-        logger.error(f"Error inesperado: {e}", exc_info=True)
-        raise HTTPException(500, f"Error inesperado: {str(e)}")
+    logger.info("Sincronizacion completada")
+    return {
+        "mensaje": "Sincronización completada exitosamente",
+        "detalle": "Pedidos de los últimos 7 días sincronizados desde el ERP",
+    }

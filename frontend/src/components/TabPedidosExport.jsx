@@ -217,17 +217,17 @@ export default function TabPedidosExport() {
         {},
         { timeout: 120000 } // 2 minutos timeout
       );
-      
-      const headers = response.data.headers_archivados_limpiados || 0;
-      const details = response.data.details_archivados_limpiados || 0;
-      
-      showToast(`Sincronización OK: ${headers} archivados limpiados, ${details} detalles limpiados`);
-      
+
+      showToast(response.data.mensaje);
+
       await cargarPedidos();
       await cargarEstadisticas();
     } catch (error) {
       console.error('Error en sincronización:', error);
-      showToast('Error en sincronización: ' + (error.response?.data?.detail || error.message), 'error');
+      const detalle = error.response?.data?.detail || error.message;
+      // 409: otra sincronización está escribiendo; no es una falla.
+      if (error.response?.status === 409) showToast(detalle, 'info');
+      else showToast('Error en sincronización: ' + detalle, 'error');
     } finally {
       setSyncing(false);
     }

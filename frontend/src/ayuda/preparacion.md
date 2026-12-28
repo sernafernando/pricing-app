@@ -76,6 +76,7 @@ Columnas: Producto, Cantidad, Paquetes, Tipo Envío, Acciones.
 
 - **Actualizar**: recarga.
 - **Sincronizar ERP**: sincroniza con el ERP.
+- **Pedidos Pendientes → Sync ERP**: trae de GBP los pedidos de los últimos 7 días. Si otra sincronización los está escribiendo, espera hasta 25 segundos y, si no terminó, avisa **Ya se están sincronizando los pedidos. Probá de nuevo en un minuto.** Si algo no se pudo traer, también lo dice.
 - **🚫 Banlist**: gestiona productos baneados.
 - **+ Pre-armado**: agrega un pre-armado manual.
 - **🔧 Pre-armar**: marca unidades pre-armadas.

@@ -54,6 +54,7 @@ class OrderOutcome:
     key: OrderKey
     marked: list[int] = field(default_factory=list)
     skipped_reason: Optional[str] = None  # set when the order had candidates but the confirmation read failed
+    full: list[dict] = field(default_factory=list)  # GBP's whole current line set of the order; empty when skipped
 
 
 def order_key(record: Mapping[str, Any]) -> Optional[OrderKey]:
@@ -158,53 +159,55 @@ def lines_of_order(records: Optional[Sequence[Mapping[str, Any]]], key: OrderKey
     return [dict(r) for r in records or [] if order_key(r) == key]
 
 
-async def mark_superseded_lines(
-    db: Session,
-    returned_records: Sequence[Mapping[str, Any]],
-    fetch_order: FetchOrder,
-    parse_dt: Callable[[Optional[str]], Optional[datetime]],
-    now: Optional[datetime] = None,
+async def read_resaved_orders(
+    db: Session, returned_records: Sequence[Mapping[str, Any]], fetch_order: FetchOrder
 ) -> list[OrderOutcome]:
-    """Apply the rule to every order with a line in `returned_records` (an incremental GBP answer, already upserted
-    and committed).
+    """The orders of `returned_records` (an incremental GBP answer, already upserted and committed) with a local line
+    GBP did not return, each with its full read. Writes nothing.
 
-    Three phases, so no transaction stays open while GBP answers:
-    1. read the local lines, pick the orders with candidates, and end the read transaction (commit);
-    2. ONE `fetch_order(bra_id, soh_id)` read per such order, with no transaction open;
-    3. write in one short transaction (the caller commits): every unflagged local line missing from that order's
-       full read is flagged.
+    No transaction stays open while GBP answers: it reads the local lines, picks the orders with candidates, ends the
+    read transaction (commit) and only then does ONE `fetch_order(bra_id, soh_id)` read per such order.
 
-    A failed read (exception or None) or one without lines of the order flags nothing for that order. Orders absent
-    from `returned_records` are never read nor touched."""
-    now = now or datetime.now()
+    A failed read (exception or None) or one without lines of the order skips that order. Orders absent from
+    `returned_records` are never read."""
     answer = group_by_order(returned_records)
     local = live_local_lines(db, list(answer))
     candidates = [key for key, returned in answer.items() if missing_from(local[key], returned)]
     db.commit()
 
     outcomes: list[OrderOutcome] = []
-    reads: list[tuple[OrderOutcome, list[dict]]] = []
     for key in candidates:
         outcome = OrderOutcome(key)
         outcomes.append(outcome)
         try:
-            full = lines_of_order(await fetch_order(key[1], key[2]), key)
+            outcome.full = lines_of_order(await fetch_order(key[1], key[2]), key)
         except Exception as exc:  # noqa: BLE001 - any failure of the read means "do not mark"
             outcome.skipped_reason = f"read failed: {type(exc).__name__}"
             logger.warning("superseded: order %s per-order read failed (%s); nothing marked", key, exc)
             continue
-        if not full:
+        if not outcome.full:
             outcome.skipped_reason = "read returned no line of the order"
             logger.warning("superseded: order %s per-order read returned no line; nothing marked", key)
-            continue
-        reads.append((outcome, full))
+    return outcomes
 
-    for outcome, full in reads:
-        refresh_returned(db, outcome.key, full, parse_dt)
-        confirmed = missing_from(live_local_lines(db, [outcome.key])[outcome.key], (int(r["sod_id"]) for r in full))
+
+def flag_superseded_lines(
+    db: Session,
+    outcomes: Sequence[OrderOutcome],
+    parse_dt: Callable[[Optional[str]], Optional[datetime]],
+    now: Optional[datetime] = None,
+) -> None:
+    """Flags, in one short transaction (the caller commits), every unflagged local line missing from its order's full
+    read, and fills in `marked`. Skipped orders are not touched."""
+    now = now or datetime.now()
+    for outcome in outcomes:
+        if not outcome.full:
+            continue
+        refresh_returned(db, outcome.key, outcome.full, parse_dt)
+        returned = (int(r["sod_id"]) for r in outcome.full)
+        confirmed = missing_from(live_local_lines(db, [outcome.key])[outcome.key], returned)
         mark(db, outcome.key, confirmed, now)
         outcome.marked = confirmed
-    return outcomes
 
 
 def lines_exceed_total(lines_total: Optional[Decimal], soh_total: Optional[Decimal]) -> bool:

@@ -1325,6 +1325,10 @@ The old cron lines, run by our own worker: same command, arguments, Argentina ti
 - Two copies of the same script never run at once, whoever starts them (cron, the worker or a person): the second waits up
   to 10 minutes for the first. So do different scripts that insert into the same table: the ML metrics (incremental, daily,
   7 and 30 days) and the TP-Link ones.
+- The sale order tables have one more lock, a turn per table, because the API writes them too (its own 7-day sync, the
+  button and the orders export). A job waits up to 4 minutes for each turn, the button 25 seconds in all. The order
+  headers (sync and export) also repeat their batch once after a deadlock with anyone else, and say so in the log
+  (`se repite una vez`).
 - `backfill_promotions`, `pxq_tiers` and `shipping_costs` are scripts of ml-webhook: they run in the `ml-webhook` folder next
   to this repo, with its own Python. Two of them never overlap either: the script or ml-webhook itself refuses the second.
 - After a restart, a run that was missed or cut runs once.

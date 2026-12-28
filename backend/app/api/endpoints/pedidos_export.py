@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 from sqlalchemy import func, and_, or_, desc, case, text
 from typing import List, Optional, Dict, Any
+from dataclasses import dataclass
 from datetime import datetime, date, timedelta
 from pydantic import BaseModel, ConfigDict
 import httpx
@@ -18,7 +19,7 @@ from app.api.endpoints._permisos_preparacion import PERMISO_PEDIDOS_EXPORT
 from app.models.sale_order_header import SaleOrderHeader, presente_en_gbp
 from app.models.sale_order_detail import SaleOrderDetail, de_pedido_presente
 from app.models.export_87_snapshot import Export87Snapshot
-from app.scripts._single_run import error_text
+from app.scripts._single_run import async_write_turn, error_text, retry_deadlock_once
 from app.services.gbp.lectura import erp_rows
 from app.services.tienda_nube_order_client import TiendaNubeOrderClient
 
@@ -585,25 +586,20 @@ async def enriquecer_pedidos_tiendanube(db: Session, soh_ids: set):
     logger.info(f"✅ Enriquecimiento TN completado: {enriquecidos} OK, {errores} errores")
 
 
-async def procesar_pedidos_export_80_async(data: List[Dict[str, Any]], db: Session, force_full: bool = False):
-    """
-    Procesa los datos del export 80 y actualiza la DB.
-    Marca pedidos activos y archiva los que ya no están.
-    SE EJECUTA EN PRIMER PLANO (ASYNC) - retorna resultados detallados.
+@dataclass(frozen=True)
+class ExportMarcado:
+    """What `marcar_pedidos_export` wrote; `soh_ids` are the orders left active."""
 
-    Filtros aplicados:
-    - ssos_id = 20 (estado: pendiente de preparación)
-    - Excluye pedidos que SOLO tengan items 2953/2954 (items de envío/servicio)
-    - NO filtra por user_id: incluye TODOS (TN, ML, Gauss, etc.)
+    actualizados: int
+    archivados: int
+    excluidos: int
+    ws_internalid: int
+    soh_ids: set[int]
 
-    Args:
-        data: Lista de registros desde el ERP
-        db: Session de SQLAlchemy
-        force_full: Si True, hace commit cada N registros para evitar timeout en syncs masivos
 
-    Returns:
-        Dict con: actualizados, archivados, excluidos, ws_internalid_copiados, tn_enriquecidos
-    """
+def marcar_pedidos_export(data: List[Dict[str, Any]], db: Session, force_full: bool = False) -> ExportMarcado:
+    """Marks the export's valid orders as active, archives the rest and fills in their codes and Tienda Nube ids.
+    It locks hundreds of headers in one transaction: only inside the turn of `tb_sale_order_header`."""
     try:
         pedidos_actualizados = 0
         pedidos_archivados = 0
@@ -808,43 +804,74 @@ async def procesar_pedidos_export_80_async(data: List[Dict[str, Any]], db: Sessi
             db.commit()
             logger.info(f"✅ Parseados {parsed_count} order_id desde notas internas")
 
-        # 7. Enriquecer pedidos TN con datos de la API (ahora await directo, no asyncio.run)
-        tn_enriquecidos = 0
-        try:
-            logger.info("🌐 Enriqueciendo pedidos TN con API...")
-            await enriquecer_pedidos_tiendanube(db, soh_ids_validos)
-
-            # Contar cuántos se enriquecieron
-            tn_enriquecidos = (
-                db.query(func.count(SaleOrderHeader.soh_id))
-                .filter(
-                    and_(
-                        SaleOrderHeader.soh_id.in_(soh_ids_validos),
-                        presente_en_gbp(),
-                        SaleOrderHeader.user_id == 50021,
-                        SaleOrderHeader.tiendanube_number.isnot(None),
-                    )
-                )
-                .scalar()
-                or 0
-            )
-
-            logger.info(f"✅ Enriquecidos {tn_enriquecidos} pedidos TN con API")
-        except Exception as e:
-            logger.error(f"❌ Error en enriquecimiento TN: {error_text(e)}")
-
-        return {
-            "actualizados": pedidos_actualizados,
-            "archivados": pedidos_archivados,
-            "excluidos": pedidos_excluidos,
-            "ws_internalid_copiados": pedidos_tn_actualizados,
-            "tn_enriquecidos": tn_enriquecidos,
-        }
+        return ExportMarcado(
+            actualizados=pedidos_actualizados,
+            archivados=pedidos_archivados,
+            excluidos=pedidos_excluidos,
+            ws_internalid=pedidos_tn_actualizados,
+            soh_ids=soh_ids_validos,
+        )
 
     except Exception as e:
         db.rollback()
         logger.error(f"❌ Error procesando pedidos export 80: {error_text(e)}")
         raise  # Re-raise para que el endpoint capture el error
+
+
+async def procesar_pedidos_export_80_async(data: List[Dict[str, Any]], db: Session, force_full: bool = False):
+    """
+    Procesa los datos del export 80 y actualiza la DB.
+    Marca pedidos activos y archiva los que ya no están.
+    SE EJECUTA EN PRIMER PLANO (ASYNC) - retorna resultados detallados.
+
+    Filtros aplicados:
+    - ssos_id = 20 (estado: pendiente de preparación)
+    - Excluye pedidos que SOLO tengan items 2953/2954 (items de envío/servicio)
+    - NO filtra por user_id: incluye TODOS (TN, ML, Gauss, etc.)
+
+    Args:
+        data: Lista de registros desde el ERP
+        db: Session de SQLAlchemy
+        force_full: Si True, hace commit cada N registros para evitar timeout en syncs masivos
+
+    Returns:
+        Dict con: actualizados, archivados, excluidos, ws_internalid_copiados, tn_enriquecidos
+    """
+    async with async_write_turn(SaleOrderHeader.__tablename__):
+        marcado = retry_deadlock_once(db, lambda: marcar_pedidos_export(data, db, force_full))
+
+    # 7. Enriquecer pedidos TN con datos de la API (ahora await directo, no asyncio.run)
+    tn_enriquecidos = 0
+    try:
+        logger.info("🌐 Enriqueciendo pedidos TN con API...")
+        await enriquecer_pedidos_tiendanube(db, marcado.soh_ids)
+
+        # Contar cuántos se enriquecieron
+        tn_enriquecidos = (
+            db.query(func.count(SaleOrderHeader.soh_id))
+            .filter(
+                and_(
+                    SaleOrderHeader.soh_id.in_(marcado.soh_ids),
+                    presente_en_gbp(),
+                    SaleOrderHeader.user_id == 50021,
+                    SaleOrderHeader.tiendanube_number.isnot(None),
+                )
+            )
+            .scalar()
+            or 0
+        )
+
+        logger.info(f"✅ Enriquecidos {tn_enriquecidos} pedidos TN con API")
+    except Exception as e:
+        logger.error(f"❌ Error en enriquecimiento TN: {error_text(e)}")
+
+    return {
+        "actualizados": marcado.actualizados,
+        "archivados": marcado.archivados,
+        "excluidos": marcado.excluidos,
+        "ws_internalid_copiados": marcado.ws_internalid,
+        "tn_enriquecidos": tn_enriquecidos,
+    }
 
 
 @router.get(

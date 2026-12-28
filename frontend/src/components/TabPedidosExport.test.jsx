@@ -6,7 +6,7 @@
  */
 
 import { describe, it, expect, vi } from 'vitest';
-import { render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import TabPedidosExport from './TabPedidosExport';
 import api from '../services/api';
 
@@ -84,5 +84,32 @@ describe('TabPedidosExport - order checks', () => {
     const row = await rowOf(880010);
     expect(within(row).queryByText('En edición')).not.toBeInTheDocument();
     expect(within(row).queryByText('Revisar cantidades')).not.toBeInTheDocument();
+  });
+});
+
+describe('TabPedidosExport - sync button', () => {
+  async function sincronizar() {
+    mockPedidos([]);
+    render(<TabPedidosExport />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Sync ERP' }));
+    const confirmar = await screen.findAllByRole('button', { name: /Confirmar|Aceptar/ });
+    return () => fireEvent.click(confirmar[confirmar.length - 1]);
+  }
+
+  it('says it is already running, not that it failed, when another sync has the turn', async () => {
+    const mensaje = 'Ya se están sincronizando los pedidos. Probá de nuevo en un minuto.';
+    const confirmar = await sincronizar();
+    api.post.mockRejectedValue({ response: { status: 409, data: { detail: mensaje } } });
+    confirmar();
+
+    expect(await screen.findByText(mensaje)).toBeInTheDocument();
+  });
+
+  it('says what the server answered when it went well', async () => {
+    const confirmar = await sincronizar();
+    api.post.mockResolvedValue({ data: { mensaje: 'Sincronización completada exitosamente' } });
+    confirmar();
+
+    expect(await screen.findByText('Sincronización completada exitosamente')).toBeInTheDocument();
   });
 });
