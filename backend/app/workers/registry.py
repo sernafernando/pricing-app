@@ -23,6 +23,7 @@ from app.workers.handlers.mail_sync import sync as _mail_sync
 from app.workers.handlers.compras_factura_cargada import (
     factura_cargada_alerts as _compras_factura_cargada_alerts,
 )
+from app.workers.handlers.mercadopago_informes import informes as _mercadopago_informes
 from app.workers.handlers.ml_orders_quarantine import quarantine_retry as _ml_orders_quarantine_retry
 from app.workers.handlers.ml_shipments_refresh import refresh_open as _ml_shipments_refresh_open
 from app.workers.handlers.odoo_sync import reconcile as _odoo_reconcile
@@ -125,6 +126,7 @@ class JobHandler(Protocol):
 # odoo-roadmap P6 appends `odoo.messages` (own thread, every minute; the messages of an invoiced sale into Odoo).
 # ventas-fuera-costo-envio appends `ventas_fuera.envios` (every 10 min; the real shipping cost of sales that charge none).
 # preparacion-copia-etiquetas appends `preparacion.copias_etiquetas` (daily 04:10; deletes the old label copies).
+# mcp-mercadopago appends `mercadopago.informes` (own thread, every minute; the reports of transfers users ask for).
 # abm-variantes appends `producto_specs.nuevos` (every 10 min; the specs of notebooks just created in the ERP).
 REGISTRY: List[JobHandler] = [
     _order_metrics_drain,
@@ -167,6 +169,7 @@ REGISTRY: List[JobHandler] = [
     _odoo_messages,
     _ventas_fuera_envios,
     _preparacion_copias,
+    _mercadopago_informes,
     _producto_specs_nuevos,
 ]
 

@@ -39,6 +39,7 @@ from app.workers.handlers.sell_drain import drain as sell_drain
 from app.workers.handlers.sell_in_bono import bono as sell_in_bono
 from app.workers.handlers.sell_out_drain import drain as sell_out_drain
 from app.workers.handlers.odoo_cumpleanos import odoo_cumpleanos
+from app.workers.handlers.mercadopago_informes import informes as mercadopago_informes
 from app.workers.handlers.mail_idle import idle_handler as mail_idle
 from app.workers.handlers.mail_sync import sync as mail_sync
 from app.workers.handlers.tp_cost_fill import fill as tp_cost_fill
@@ -104,6 +105,7 @@ class TestExistingRegistryIsUntouched:
             odoo_messages.handler,
             ventas_fuera_envios,
             preparacion_copias.handler,
+            mercadopago_informes,
             producto_specs_nuevos,
         ]
         assert [h.name for h in registry.REGISTRY] == [
@@ -147,6 +149,7 @@ class TestExistingRegistryIsUntouched:
             "odoo.messages",
             "ventas_fuera.envios",
             "preparacion.copias_etiquetas",
+            "mercadopago.informes",
             "producto_specs.nuevos",
         ]
 
