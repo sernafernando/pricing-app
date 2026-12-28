@@ -42,7 +42,9 @@ class MpInforme(Base):
     corte_at = Column(DateTime(timezone=True), nullable=False)  # the last instant asked for
     estado = Column(String(12), nullable=False, default=PENDIENTE)
     error = Column(String(300), nullable=True)
-    columnas = Column(JSON, nullable=True)  # the headers the file came with: a missing one is "no disponible"
+    columnas = Column(
+        JSON, nullable=True
+    )  # the columns the file came with, by Mercado Pago's name: a missing one is "no disponible"
     pedido_por_id = Column(Integer, ForeignKey("usuarios.id", ondelete="SET NULL"), nullable=True)
     pedido_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
     generado_at = Column(DateTime(timezone=True), nullable=True)  # when Mercado Pago was asked to create it
@@ -81,5 +83,6 @@ class MpTransferencia(Base):
     referencia = Column(String(255), nullable=True)
     destino = Column(String(200), nullable=True)
     contraparte = Column(String(255), nullable=True)
+    otros = Column(JSON, nullable=True)  # the extra columns of the report, by name (`columnas.EXTRAS`)
 
     __table_args__ = (Index("ix_mp_transferencias_sentido_mp_id", "sentido", "mp_id"),)

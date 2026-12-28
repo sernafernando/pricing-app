@@ -19,6 +19,7 @@ from app.core.config import settings
 from app.core.constants import BUSINESS_TIMEZONE
 from app.models.mercadopago import EN_CURSO, FALLO, GENERANDO, LISTO, PENDIENTE, MpInforme, MpTransferencia
 from app.services.mercadopago import archivo
+from app.services.mercadopago.columnas import DESTINO, EXTRAS, PAGADOR
 from app.services.mercadopago.cliente import MpCliente, MpError, MpEspera, MpSinRespuesta
 
 logger = logging.getLogger(__name__)
@@ -85,7 +86,7 @@ class Dia:
 
 
 def _con_columnas(informe: MpInforme | None) -> bool:
-    return bool(informe) and archivo.DESTINO in (informe.columnas or [])
+    return bool(informe) and DESTINO in (informe.columnas or [])
 
 
 def dias(db: Session, desde: date, hasta: date) -> list[Dia]:
@@ -299,12 +300,13 @@ def _guardar(
             devuelta=not f.debito,
             referencia=f.referencia,
             destino=f.destino,
+            otros=f.otros,
         )
         for f in del_pedido
         if f.descripcion == archivo.ENVIO
     ]
-    if archivo.PAGADOR in columnas:
-        # Only the names of who sent us a transfer are kept: the file also names people who paid a sale.
+    if {PAGADOR, *EXTRAS} & set(columnas):
+        # Only what is said of a transfer sent to us is kept: the file also names people who paid a sale.
         try:
             recibidas = {str(p["id"]) for p in cliente.recibidas(pedido.desde, pedido.corte)}
         except MpSinRespuesta:
@@ -312,7 +314,7 @@ def _guardar(
         except MpError as exc:
             logger.warning("mercadopago.informes: names of report %s not read: %s", pedido.id, exc)
             recibidas = set()
-        nombres = {f.mp_id: f for f in del_pedido if f.pagador and f.mp_id in recibidas}
+        propias = {f.mp_id: f for f in del_pedido if (f.pagador or f.otros) and f.mp_id in recibidas}
         nuevas += [
             MpTransferencia(
                 **comunes,
@@ -321,8 +323,9 @@ def _guardar(
                 fecha_at=f.fecha.astimezone(UTC),
                 importe=f.credito,
                 contraparte=f.pagador,
+                otros=f.otros,
             )
-            for f in nombres.values()
+            for f in propias.values()
         ]
     with sesion() as db:
         db.add_all(nuevas)
@@ -341,7 +344,7 @@ def _avanzar(sesion: Sesion, cliente: MpCliente, lista: list[dict[str, Any]], pe
                 raise
             except MpError:
                 columnas, filas = [], []
-            if archivo.DESTINO in columnas:  # an older one, without the destination, is not worth reusing
+            if DESTINO in columnas:  # an older one, without the destination, is not worth reusing
                 _guardar(sesion, cliente, pedido, existente, columnas, filas)
                 return
         # Marked BEFORE asking: if the answer or this process is lost, the report is looked for, never asked twice.

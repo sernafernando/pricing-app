@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import csv
 import io
+import re
 from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import datetime
@@ -13,12 +14,14 @@ from zipfile import BadZipFile
 
 from openpyxl import load_workbook
 
+from app.services.mercadopago import columnas as col
 from app.services.mercadopago.cliente import MpError
 
-FECHAS = ("DATE", "RELEASE_DATE")  # the configuration says DATE, the file RELEASE_DATE
-OBLIGATORIAS = ("SOURCE_ID", "DESCRIPTION", "NET_CREDIT_AMOUNT", "NET_DEBIT_AMOUNT")
-REFERENCIA, DESTINO, PAGADOR = "EXTERNAL_REFERENCE", "PAYOUT_BANK_ACCOUNT_NUMBER", "PAYER_NAME"
 ENVIO = "payout"  # `reserve_for_payout` is only the hold
+# Mercado Pago's own codes. A payout told in another language must stop the reading, never be left out in silence.
+_CODIGO = re.compile(r"[a-z0-9_\-]*")
+_EN_ESPAÑOL = {"retiro", "extraccion", "transferencia", "pago", "envio", "devolucion", "reclamo", "contracargo"}
+_NUMERO = re.compile(r"[+-]?\d+(\.\d{1,2})?")
 
 
 @dataclass(frozen=True)
@@ -31,6 +34,7 @@ class Fila:
     referencia: str | None
     destino: str | None
     pagador: str | None
+    otros: dict[str, str | None]
 
 
 def _celdas(contenido: bytes) -> Iterator[list[Any]]:
@@ -56,7 +60,18 @@ def _texto(valor: Any) -> str | None:
 
 def _importe(valor: Any) -> Decimal:
     texto = _texto(valor)
-    return abs(Decimal(texto)) if texto else Decimal(0)
+    if not texto:
+        return Decimal(0)
+    if isinstance(valor, str) and not _NUMERO.fullmatch(texto):  # 26.000 could be thousands: not guessed
+        raise ValueError("amount in another format")
+    return abs(Decimal(texto))
+
+
+def _descripcion(valor: Any) -> str:
+    texto = (_texto(valor) or "").lower()
+    if not _CODIGO.fullmatch(texto) or texto in _EN_ESPAÑOL:
+        raise MpError("El informe trae las descripciones en otro idioma: no se puede saber cuáles son transferencias")
+    return texto
 
 
 def _fecha(valor: Any) -> datetime:
@@ -70,27 +85,24 @@ def leer(contenido: bytes) -> tuple[list[str], list[Fila]]:
     """The file's columns, and its rows that are money of an operation (the balance and total lines have no id)."""
     try:
         celdas = _celdas(contenido)
-        columnas = [(_texto(c) or "").upper() for c in next(celdas, [])]
-        fecha = next((c for c in FECHAS if c in columnas), None)
-        faltan = [c for c in OBLIGATORIAS if c not in columnas] + ([] if fecha else [FECHAS[0]])
-        if faltan:
-            raise MpError(f"El informe vino sin estas columnas: {', '.join(faltan)}")
+        columnas = col.reconocer([_texto(c) or "" for c in next(celdas, [])])
         filas = []
         for fila in celdas:
             valores = dict(zip(columnas, fila))
             mp_id = _texto(valores.get("SOURCE_ID"))
-            if mp_id is None or not _texto(valores.get(fecha)):
+            if mp_id is None or not _texto(valores.get("DATE")):
                 continue
             filas.append(
                 Fila(
-                    fecha=_fecha(valores[fecha]),
+                    fecha=_fecha(valores["DATE"]),
                     mp_id=mp_id,
-                    descripcion=(_texto(valores["DESCRIPTION"]) or "").lower(),
+                    descripcion=_descripcion(valores["DESCRIPTION"]),
                     credito=_importe(valores["NET_CREDIT_AMOUNT"]),
                     debito=_importe(valores["NET_DEBIT_AMOUNT"]),
-                    referencia=_texto(valores.get(REFERENCIA)),
-                    destino=_texto(valores.get(DESTINO)),
-                    pagador=_texto(valores.get(PAGADOR)),
+                    referencia=_texto(valores.get(col.REFERENCIA)),
+                    destino=_texto(valores.get(col.DESTINO)),
+                    pagador=_texto(valores.get(col.PAGADOR)),
+                    otros={c: _texto(v) for c, v in sorted(valores.items()) if c in col.EXTRAS},
                 )
             )
         return [c for c in columnas if c], filas

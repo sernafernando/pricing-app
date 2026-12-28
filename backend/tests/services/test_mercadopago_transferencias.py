@@ -321,32 +321,71 @@ def test_a_missing_column_is_no_disponible(client, auth_headers, ver, mp, correr
     assert next(m for m in datos["movimientos"] if m["sentido"] == "recibida")["contraparte"] == "no disponible"
 
 
-def test_extra_columns_are_told_by_name_wherever_they_come_and_personal_ones_never(
-    client, auth_headers, ver, mp, correr, db
+EXTRAS = [
+    ["PAYER_ID_NUMBER", "BUSINESS_UNIT", "PAYER_NAME", "NET_DEBIT_AMOUNT", "SOURCE_ID", "LAST_FOUR_DIGITS"]
+    + ["DESCRIPTION", "PAYOUT_BANK_ACCOUNT_NUMBER", "BALANCE_AMOUNT", "NET_CREDIT_AMOUNT", "PRODUCT_SKU"]
+    + ["EXTERNAL_REFERENCE", "RELEASE_DATE", "MP_FEE_AMOUNT"],
+    ["20111111112", "Mercado Pago", "", "500.00", "9001", "", "payout", "0720000000001234", "900.10", "0", ""]
+    + ["COELSA1", "2026-11-02T10:00:01.000-04:00", "0"],
+    ["20222222223", "Mercado Pago", "EMPRESA INVENTADA SA", "0", "5001", "4321", "payment", "", "2400.60", "1500.50"]
+    + ["SKU-1", "", "2026-11-02T11:00:00.000-04:00", "0"],
+]
+EN_ESPAÑOL = (
+    "Número de identificación del pagador;Canal de venta;Nombre de quien hace el pago;Monto neto debitado;"
+    "ID de operación en Mercado Pago;Últimos 4 dígitos;Descripción;CUENTA DE DESTINO DEL RETIRO;Saldo;"
+    "Monto neto acreditado;Codigo de producto SKU;Código de referencia;Fecha de liquidación;Comisión de Mercado Pago"
+).split(";")
+
+
+@pytest.mark.parametrize("titulos", [EXTRAS[0], EN_ESPAÑOL])
+def test_the_columns_are_read_by_name_in_either_language_and_a_personal_id_is_never_told(
+    client, auth_headers, ver, mp, correr, db, titulos
 ):
-    """The account's owner ticked more columns on the website: any order, any place."""
-    mp.archivo = "\n".join(
-        [
-            "PAYER_ID_NUMBER,POI_BANK_NAME,PAYER_NAME,NET_DEBIT_AMOUNT,SOURCE_ID,TRANSACTION_DATE,DESCRIPTION,COLUMNA_NUEVA,"
-            "PAYOUT_BANK_ACCOUNT_NUMBER,NET_CREDIT_AMOUNT,EXTERNAL_REFERENCE,RELEASE_DATE,MP_FEE_AMOUNT",
-            "20111111112,,,500.00,9001,2026-11-01,payout,secreto,0720000000001234,0,COELSA1,2026-11-02T10:00:01.000-04:00,0",
-            "20222222223,Banco Inventado,EMPRESA INVENTADA SA,0,5001,2026-11-02,payment,secreto,,1500.50,,"
-            "2026-11-02T11:00:00.000-04:00,0",
-        ]
-    ).encode()
+    mp.archivo = "\n".join(";".join(fila) for fila in [titulos, *EXTRAS[1:]]).encode()
     _informe_listo(mp, client, auth_headers, correr)
     datos = _get(client, auth_headers)
     enviada, recibida = (next(m for m in datos["movimientos"] if m["mp_id"] == i) for i in ("9001", "5001"))
     assert enviada["cuenta_destino"] == "termina en 1234" and enviada["importe"] == "500.00"
     assert enviada["referencias"] == {"external_reference": "COELSA1"}
-    assert enviada["otros"] == {"POI_BANK_NAME": "sin dato", "TRANSACTION_DATE": "2026-11-01"}
+    assert enviada["otros"] == {
+        "BALANCE_AMOUNT": "900.10",
+        "BUSINESS_UNIT": "Mercado Pago",
+        "LAST_FOUR_DIGITS": "sin dato",
+        "PRODUCT_SKU": "sin dato",
+    }
     assert recibida["contraparte"] == "EMPRESA INVENTADA SA"
-    assert recibida["otros"] == {"POI_BANK_NAME": "Banco Inventado", "TRANSACTION_DATE": "2026-11-02"}
+    assert recibida["otros"] == {
+        "BALANCE_AMOUNT": "2400.60",
+        "BUSINESS_UNIT": "Mercado Pago",
+        "LAST_FOUR_DIGITS": "4321",
+        "PRODUCT_SKU": "SKU-1",
+    }
     (aviso,) = [a for a in datos["avisos"] if "PAYER_ID_NUMBER" in a]
-    assert "COLUMNA_NUEVA" in aviso and "MP_FEE_AMOUNT" not in aviso
     guardado = json.dumps([t.otros for t in db.query(MpTransferencia)])
-    for valor in ("20111111112", "20222222223", "secreto"):
-        assert valor not in json.dumps(datos) and valor not in guardado
+    for documento in ("20111111112", "20222222223"):
+        assert documento not in json.dumps(datos) and documento not in guardado
+
+
+@pytest.mark.parametrize(
+    ("antes", "despues", "motivo"),
+    [
+        ("PAYER_NAME", "COLUMNA_NUEVA", "no conocemos: COLUMNA_NUEVA"),
+        ("PAYER_NAME", "SOURCE_ID", "repetida: SOURCE_ID"),
+        (",payout,", ",Retiro de dinero,", "otro idioma"),
+        (",payout,", ",retiro,", "otro idioma"),
+        ("26000000.00", "26.000", "No se pudo leer"),  # thousands or decimals: never guessed
+        ("26000000.00", '"26.000.000,00"', "No se pudo leer"),
+    ],
+)
+def test_what_is_not_recognised_stops_with_its_reason_never_wrong_data(antes, despues, motivo):
+    with pytest.raises(MpError, match=motivo):
+        archivo.leer(ARCHIVO.replace(antes, despues).encode())
+
+
+def test_a_file_without_titles_never_tells_its_cells():
+    with pytest.raises(MpError) as error:
+        archivo.leer(ARCHIVO.split("\n")[6].encode())
+    assert "INVENTADA" not in str(error.value)
 
 
 def test_search_by_amount_id_or_reference(client, auth_headers, ver, mp, correr):

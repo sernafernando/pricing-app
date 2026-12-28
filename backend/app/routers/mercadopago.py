@@ -32,6 +32,7 @@ class Movimiento(BaseModel):
     contraparte: str
     referencias: dict[str, str]
     cuenta_destino: str | None
+    otros: dict[str, str] = {}  # the extra columns the account chose for its report, by Mercado Pago's name
 
 
 class Total(BaseModel):

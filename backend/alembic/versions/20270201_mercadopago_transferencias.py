@@ -55,6 +55,7 @@ def upgrade() -> None:
         sa.Column("referencia", sa.String(255), nullable=True),
         sa.Column("destino", sa.String(200), nullable=True),
         sa.Column("contraparte", sa.String(255), nullable=True),
+        sa.Column("otros", sa.JSON(), nullable=True),
     )
     op.create_index("ix_mp_transferencias_informe_id", "mp_transferencias", ["informe_id"])
     op.create_index("ix_mp_transferencias_sentido_mp_id", "mp_transferencias", ["sentido", "mp_id"])

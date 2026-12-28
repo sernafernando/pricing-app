@@ -62,7 +62,7 @@ SPECS: tuple[ToolSpec, ...] = (
         "(Mercado Pago id or bank reference). Received ones are live. Sent ones come from a Mercado Pago report: days "
         "not held yet are asked for by this same call and `enviadas.tramos` says 'en preparación'; call again with "
         "the same dates some minutes later, and never read that as zero. 'no disponible' = Mercado Pago does not say "
-        "it. Always tell the user the `avisos`. Needs mercadopago.ver_transferencias.",
+        "it. `otros` has the extra columns the account chose for its report. Always tell the user the `avisos`. Needs mercadopago.ver_transferencias.",
         runner=_transferencias,
     ),
 )
