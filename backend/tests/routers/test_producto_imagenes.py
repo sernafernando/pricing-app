@@ -290,6 +290,21 @@ def test_a_photo_without_its_screen_marked_has_no_corners_in_the_database(client
         assert conn.execute(text("SELECT esquinas IS NULL FROM miniaturas_fotos")).scalar() is True
 
 
+def test_an_upload_is_prepared_without_holding_a_database_connection(client, familia, editor, monkeypatch):
+    tomadas = []
+    for nombre in ("normalizar_foto", "normalizar_logo"):
+        normalizar = getattr(producto_imagenes.dibujo, nombre)
+
+        def espiar(contenido, normalizar=normalizar):
+            tomadas.append(familia.pool.checkedout())
+            return normalizar(contenido)
+
+        monkeypatch.setattr(producto_imagenes.dibujo, nombre, espiar)
+    assert subir(client, editor, "foto", archivo()).status_code == 200
+    assert subir(client, editor, "logo", archivo((300, 300)), linea="Ryzen 5").status_code == 200
+    assert tomadas == [0, 0]
+
+
 class TestFactoryLogos:
     def test_a_factory_logo_needs_no_upload_one_by_hand_wins_and_can_be_undone(self, client, familia, editor, tmp_path):
         de_fabrica(tmp_path)

@@ -226,6 +226,7 @@ def subir_foto(
 ):
     """A new photo of the base. Its screen has to be marked again: it is another picture."""
     _familia(store_db, item_id)
+    release_connection(store_db)  # preparing the photo needs no database
     try:
         contenido, ancho, alto = dibujo.normalizar_foto(_subida(archivo))
     except dibujo.ImagenInvalida as exc:
@@ -278,6 +279,7 @@ def subir_logo(
 ):
     """The logo of the base's processor line, for every notebook of that line. `linea` is the one the person saw."""
     familia = _familia_de_linea(store_db, item_id, linea)
+    release_connection(store_db)  # preparing the logo needs no database
     try:
         contenido = dibujo.normalizar_logo(_subida(archivo))
     except dibujo.ImagenInvalida as exc:
