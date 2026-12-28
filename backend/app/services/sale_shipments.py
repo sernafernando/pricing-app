@@ -55,7 +55,7 @@ from app.schemas.sale_shipments import (
 from app.services import document_history, sale_shipping_charge, shipping_prices, ventas_fuera_pedidos, ventas_pedidos
 from app.services import ventas_fuera_precios as precios
 from app.services.document_history import SALES_ORDER, Change
-from app.services.etiquetas import manual_shipment
+from app.services.etiquetas import manual_shipment, zonas_apagadas
 from app.services.etiquetas.logistica_historial_origen import marcar_origen_logistica
 from app.services.permisos_service import PermisosService
 from app.services.ventas_fuera_pdf.envios import FUENTE_DESCONOCIDO
@@ -246,6 +246,8 @@ def load(db: Session, usuario: Usuario, pedido_id: int, data: NewShipmentIn) -> 
         creado_por_usuario_id=usuario.id,
         sale_order_id=pedido.id,
     )
+    if data.asignar_igual:
+        zonas_apagadas.anotar_aceptada(db, shipment, usuario.id)
     changes = _charge(db, pedido, shipment, data, usuario, new=True)
     document_history.record(
         db, SALES_ORDER, pedido.id, f"Cargó el envío {shipment.shipping_id}", user_id=usuario.id, changes=changes
@@ -272,10 +274,14 @@ def correct(
     before = {field: getattr(shipment, column) for field, (column, _) in _FIELDS.items()}
     after = {field: getattr(data, field) for field in _FIELDS}
     changed = [field for field in _FIELDS if (before[field] or None) != (after[field] or None)]
+    zip_code = zonas_apagadas.cp_de_destino(db, shipment.transporte_id, shipment.manual_zip_code)
     if "logistica_id" in changed:
         marcar_origen_logistica(db, "manual", usuario_id=usuario.id)
     for field in changed:
         setattr(shipment, _FIELDS[field][0], after[field])
+    elsewhere = zip_code != zonas_apagadas.cp_de_destino(db, shipment.transporte_id, shipment.manual_zip_code)
+    if data.asignar_igual and elsewhere and "logistica_id" not in changed:
+        zonas_apagadas.anotar_aceptada(db, shipment, usuario.id, anterior_id=shipment.logistica_id)
     # Somebody looked at it with the sale's customer of now on the screen.
     shipment.manual_cust_id = pedido.pricing_cust_id
     moved = any(field in changed for field in _ADDRESS)
@@ -347,6 +353,18 @@ def _check_choices(db: Session, data: ShipmentIn, shipment: Optional[EtiquetaEnv
             continue
         if not db.scalar(select(model.activa).where(model.id == chosen)):
             raise DatosInvalidos(f"{text} ya no está en uso. Elegí otra opción.")
+    _check_zone(db, data, shipment)
+
+
+def _check_zone(db: Session, data: ShipmentIn, shipment: Optional[EtiquetaEnvio]) -> None:
+    """The carrier does that zone, already had this shipment for that place, or the person said to assign it anyway."""
+    if data.logistica_id is None or data.asignar_igual:
+        return
+    zip_code = zonas_apagadas.cp_de_destino(db, data.transporte_id, data.zip_code)
+    if shipment is not None and shipment.logistica_id == data.logistica_id:
+        if zip_code == zonas_apagadas.cp_de_destino(db, shipment.transporte_id, shipment.manual_zip_code):
+            return
+    zonas_apagadas.preguntar_destino(db, data.logistica_id, zip_code)
 
 
 def _shown(db: Session, field: str, value: object) -> Optional[str]:

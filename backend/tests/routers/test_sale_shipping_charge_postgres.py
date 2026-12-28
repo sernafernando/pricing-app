@@ -18,8 +18,10 @@ from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.models.codigo_postal_cordon import CodigoPostalCordon
 from app.models.document_message import DocumentMessage
+from app.models.etiqueta_envio_logistica_historial import EtiquetaEnvioLogisticaHistorial
 from app.models.logistica import Logistica
 from app.models.logistica_costo_cordon import LogisticaCostoCordon
+from app.models.logistica_cp_apagado import LogisticaCpApagado
 from app.models.odoo_producto import OdooProducto
 from app.models.preparacion_etiquetas_config import PreparacionEtiquetasConfig
 from app.models.shipping_price import SIZES, ZONES, SaleShippingCharge, ShippingPrice
@@ -748,3 +750,20 @@ def test_who_only_sees_the_sale_does_not_ask_for_prices(client, usuario) -> None
     sale = _small(client)
     usuario._permisos_cache = {PERMISO}
     assert client.get(f"{URL}/{sale['id']}/envios/precio", params={"zip_code": "1600"}).status_code == 403
+
+
+def test_the_question_of_the_zone_charges_nothing_and_accepted_it_charges_the_same(client, db) -> None:
+    carrier = Logistica(nombre="Elite Demo", activa=True)
+    db.add(carrier)
+    db.flush()
+    db.add(LogisticaCpApagado(logistica_id=carrier.id, codigo_postal="1600"))
+    db.flush()
+    sale = _small(client)
+    data = {"logistica_id": carrier.id, "charge": {"price": "777.77"}}
+    assert _load(client, sale, **data).status_code == 409
+    assert _charged(client, sale) == []
+    shipment = _loaded(client, sale, **data, asignar_igual=True)
+    assert Decimal(shipment["charge"]["price"]) == Decimal("777.77")
+    assert len(_charged(client, sale)) == 1
+    accepted = db.query(EtiquetaEnvioLogisticaHistorial).filter_by(shipping_id=shipment["shipping_id"]).one()
+    assert accepted.logistica_nueva_id == carrier.id

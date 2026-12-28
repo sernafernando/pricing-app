@@ -69,7 +69,7 @@ Al abrir una venta guardada aparece la caja **Factura** (al costado en la comput
 Si está habilitado, al abrir una venta guardada aparece la caja **Envío**, debajo de **Factura**. El envío se puede cargar **antes de facturar**. Mientras la página está en pruebas, viene apagado: los envíos son de verdad y los vería Preparación.
 
 1. Tocá **Cargar envío**. Se abre la misma ventana que en **Preparación → Pedidos Pendientes**, con el nombre, el teléfono y la dirección del cliente ya puestos.
-2. Revisá la dirección, elegí la **Logística** y, si va al interior, el **Transporte**. Tocá **Crear envío**.
+2. Revisá la dirección, elegí la **Logística** y, si va al interior, el **Transporte**. Tocá **Crear envío**. Si esa logística no hace la zona del destino, la app te avisa: tocá **Asignar igual** para cargarlo así o **Elegir otra** para cambiarla.
 3. El envío queda en **Preparación → Envíos Flex**, como cualquier otro. Desde la caja, tocá su número para verlo ahí o **Imprimir etiqueta** para imprimir una por bulto: sale con los productos de la venta.
 
 ### Lo que se le cobra al cliente

@@ -35,7 +35,7 @@ from contextlib import contextmanager
 from datetime import date
 from typing import Optional
 
-from fastapi import APIRouter, BackgroundTasks, Depends, Query, Response, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Response, status
 from sqlalchemy.orm import Session
 
 from app.api.deps import require_permiso
@@ -65,6 +65,7 @@ from app.schemas.ventas_fuera_pedidos import (
 from app.services import clientes_alta, document_history, sale_shipments, sales_list
 from app.services import ventas_fuera_facturas as facturas
 from app.services import ventas_fuera_pedidos as servicio
+from app.services.etiquetas.zonas_apagadas import FueraDeZona
 from app.services.odoo.credenciales import PERMISO_GESTIONAR
 from app.services.ventas_pedidos import PedidoNoEncontrado
 
@@ -86,6 +87,8 @@ def _errores() -> Iterator[None]:
         raise api_error(422, ErrorCode.VALIDATION_ERROR, str(error)) from error
     except (servicio.VendedorAjeno, servicio.MarkupReservado) as error:
         raise api_error(403, ErrorCode.INSUFFICIENT_PERMISSIONS, str(error)) from error
+    except FueraDeZona as error:
+        raise HTTPException(409, detail=error.detail) from error
     except servicio.CambioAjeno as error:
         raise api_error(409, ErrorCode.CONFLICT, str(error)) from error
     except PedidoNoEncontrado as error:

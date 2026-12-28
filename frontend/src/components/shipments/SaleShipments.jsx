@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { DollarSign, ExternalLink, Pencil, Printer, Truck } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { usePermisos } from '../../contexts/PermisosContext';
+import { useAsignarIgual } from '../../hooks/useAsignarIgual';
 import { useCoalescedReload } from '../../hooks/useCoalescedReload';
 import { useSSEChannel } from '../../hooks/useSSEChannel';
 import api from '../../services/api';
@@ -159,6 +160,7 @@ export default function SaleShipments({ saleId, version, cancelled, unsaved, onC
   const [saving, setSaving] = useState(false);
   const [problem, setProblem] = useState(null);
   const [notice, setNotice] = useState(null);
+  const { conPregunta, pregunta } = useAsignarIgual();
 
   // Also when it is another person's, or was cancelled in Envíos.
   const charged = data && JSON.stringify(data.shipments.map((s) => [s.shipping_id, s.charge]));
@@ -184,9 +186,15 @@ export default function SaleShipments({ saleId, version, cancelled, unsaved, onC
     setProblem(null);
     try {
       const body = { ...shipmentBody(form), charge: chargeBody(charge) };
-      const answer = shippingId
-        ? await api.put(`${url}/${encodeURIComponent(shippingId)}`, body)
-        : await api.post(url, { ...body, seen });
+      const answer = await conPregunta(
+        (extra) =>
+          shippingId
+            ? api.put(`${url}/${encodeURIComponent(shippingId)}`, { ...body, ...extra })
+            : api.post(url, { ...body, seen, ...extra }),
+        { envio: shippingId },
+      );
+      // Not accepted: the window stays, to choose another carrier.
+      if (!answer) return;
       show(answer.data);
       setEditing(null);
       setNotice(shippingId ? 'Se corrigió el envío.' : 'Se cargó el envío.');
@@ -337,6 +345,7 @@ export default function SaleShipments({ saleId, version, cancelled, unsaved, onC
           onClose={() => setEditing(null)}
         />
       )}
+      {pregunta}
       {printing && (
         <PrintLabelDialog
           shippingId={printing}

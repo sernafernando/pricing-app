@@ -6,7 +6,7 @@
  */
 
 import { describe, it, expect, vi } from 'vitest';
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import TabPedidosExport from './TabPedidosExport';
 import api from '../services/api';
 
@@ -167,5 +167,26 @@ describe('TabPedidosExport - manual shipment window', () => {
       bra_id: 3,
     });
     expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('asks before giving it to a logistics that does not do that zone', async () => {
+    const ventana = await openWindow();
+    fireEvent.change(ventana.getByLabelText('Destinatario *'), { target: { value: 'Persona Demo' } });
+    fireEvent.change(ventana.getByLabelText('CP *'), { target: { value: '1814' } });
+    fireEvent.change(ventana.getByLabelText('Logística'), { target: { value: '1' } });
+    api.post.mockReset();
+    api.post.mockRejectedValueOnce({ response: { status: 409, data: { error: { code: 'FUERA_DE_ZONA', message: 'Elite Demo no hace Cañuelas (CP 1814).', logistica: 'Elite Demo', zona: 'Cañuelas (CP 1814)' } } } });
+    fireEvent.click(ventana.getByRole('button', { name: 'Crear envío' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Elegir otra' }));
+    // The window stays, with what was written, to choose another one.
+    await waitFor(() => expect(ventana.getByRole('button', { name: 'Crear envío' })).toBeEnabled());
+    expect(ventana.getByLabelText('Destinatario *')).toHaveValue('Persona Demo');
+
+    api.post.mockRejectedValueOnce({ response: { status: 409, data: { error: { code: 'FUERA_DE_ZONA', message: 'Elite Demo no hace Cañuelas (CP 1814).', logistica: 'Elite Demo', zona: 'Cañuelas (CP 1814)' } } } });
+    api.post.mockResolvedValueOnce({ data: { shipping_id: 'MAN_2' } });
+    fireEvent.click(ventana.getByRole('button', { name: 'Crear envío' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Asignar igual' }));
+    expect(await screen.findByText('Envío flex creado: MAN_2')).toBeInTheDocument();
+    expect(api.post.mock.calls.map(([, body]) => body.asignar_igual)).toEqual([undefined, undefined, true]);
   });
 });

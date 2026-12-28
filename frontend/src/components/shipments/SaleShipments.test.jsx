@@ -53,6 +53,25 @@ beforeEach(() => {
 });
 
 describe('loading it', () => {
+  it('asks before giving it to a logistics that does not do that zone', async () => {
+    const user = userEvent.setup();
+    const ask = { code: 'FUERA_DE_ZONA', message: 'Elite Demo no hace Cañuelas (CP 1814).', logistica: 'Elite Demo', zona: 'Cañuelas (CP 1814)' };
+    await show(SHIPMENTS.none);
+    await user.click(button('Cargar envío'));
+    await user.selectOptions(dialog().getByLabelText('Logística'), 'Logística Demo Sur');
+    api.post.mockRejectedValueOnce({ response: { status: 409, data: { error: ask } } });
+    await user.click(dialog().getByRole('button', { name: 'Crear envío' }));
+    await user.click(await screen.findByRole('button', { name: 'Elegir otra' }));
+    expect(dialog().getByLabelText('Destinatario *')).toHaveValue('Comercio Demo SA');
+
+    api.post.mockRejectedValueOnce({ response: { status: 409, data: { error: ask } } });
+    api.post.mockResolvedValueOnce({ data: SHIPMENTS.loaded });
+    await user.click(dialog().getByRole('button', { name: 'Crear envío' }));
+    await user.click(await screen.findByRole('button', { name: 'Asignar igual' }));
+    expect(await screen.findByRole('status')).toHaveTextContent('Se cargó el envío.');
+    expect(api.post.mock.calls.map(([, body]) => body.asignar_igual)).toEqual([undefined, undefined, true]);
+  });
+
   it('starts with the data of the customer and sends what is in the window', async () => {
     const user = userEvent.setup();
     await show(SHIPMENTS.none);
@@ -380,6 +399,33 @@ describe('what the customer is charged', () => {
     await user.click(dialog().getByRole('button', { name: 'Guardar' }));
     await waitFor(() => expect(api.put).toHaveBeenCalled());
     expect(api.put.mock.calls[0][1].charge).toEqual({ size: 'grande', price: '7000.00', waived: false });
+  });
+
+  it('what is charged survives "Asignar igual", loading and correcting', async () => {
+    const user = userEvent.setup();
+    const ask = { response: { status: 409, data: { error: { code: 'FUERA_DE_ZONA', message: '', logistica: 'Elite Demo', zona: 'Cañuelas (CP 1814)' } } } };
+    const typed = { size: null, price: '7000.50', waived: false };
+    await showCharging(withCharges());
+    await user.click(button('Cargar envío'));
+    const price = dialog().getByLabelText(PRICE);
+    await dialog().findByDisplayValue('8500');
+    await user.clear(price);
+    await user.type(price, '7000,50');
+    api.post.mockRejectedValueOnce(ask);
+    api.post.mockResolvedValueOnce({ data: withCharges({ ...TYPED, size: 'grande', size_by_hand: true }) });
+    await user.click(dialog().getByRole('button', { name: 'Crear envío' }));
+    await user.click(await screen.findByRole('button', { name: 'Asignar igual' }));
+    await screen.findByRole('status');
+    expect(api.post.mock.calls.map(([, body]) => [body.charge, body.asignar_igual])).toEqual([[typed, undefined], [typed, true]]);
+
+    await user.click(button('Corregir'));
+    api.put.mockRejectedValueOnce(ask);
+    api.put.mockResolvedValueOnce({ data: withCharges(TYPED) });
+    await user.click(dialog().getByRole('button', { name: 'Guardar' }));
+    await user.click(await screen.findByRole('button', { name: 'Asignar igual' }));
+    await waitFor(() => expect(api.put).toHaveBeenCalledTimes(2));
+    const kept = { size: 'grande', price: '7000.00', waived: false };
+    expect(api.put.mock.calls.map(([, body]) => [body.charge, body.asignar_igual])).toEqual([[kept, undefined], [kept, true]]);
   });
 
   it('a table that changed does not move the price of a loaded one', async () => {

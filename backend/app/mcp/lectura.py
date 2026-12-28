@@ -695,6 +695,13 @@ LECTURA.update(
             ("preparacion.etiquetas_ml",),
             requiere=_PREPARACION,
         ),
+        "logistica_preparacion_etiquetas_ml_proximo_dia": Entrada(
+            "/api/preparacion/etiquetas-ml/proximo-dia",
+            "Logística",
+            "Próximo día de despacho con etiquetas ML y cuántas hay",
+            ("preparacion.etiquetas_ml",),
+            requiere=_PREPARACION,
+        ),
         "logistica_colectas_siguiente_numero": Entrada(
             "/api/colectas/siguiente-numero",
             "Logística",
@@ -826,6 +833,16 @@ LECTURA.update(
         ),
         "logistica_codigos_postales_estadisticas": Entrada(
             "/api/codigos-postales/estadisticas", "Logística", "Postal code totals", _CP, requiere=_PREPARACION
+        ),
+        "logistica_zonas": Entrada(
+            "/api/logisticas-zonas", "Logística", "Postal codes each logistics does not do", _CP, requiere=_PREPARACION
+        ),
+        "logistica_zonas_historial": Entrada(
+            "/api/logisticas-zonas/historial",
+            "Logística",
+            "Who turned a logistics' zones on or off",
+            _CP,
+            requiere=_PREPARACION,
         ),
         # backend: body envios_flex.ver. screen: Checkeo colecta tab; no screen reads the totals (A1: same tab).
         "logistica_etiquetas_colecta_estadisticas": Entrada(

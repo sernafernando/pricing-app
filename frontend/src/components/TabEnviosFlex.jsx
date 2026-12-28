@@ -31,6 +31,8 @@ import Toast from './Toast';
 import SearchInput from './SearchInput';
 import GenerarPdf from './enviosFlex/GenerarPdf';
 import PhoneTable from './kit/PhoneTable';
+import AvisoFueraDeZona from './enviosFlex/AvisoFueraDeZona';
+import { useAsignarIgual } from '../hooks/useAsignarIgual';
 import phone from '../styles/phone.module.css';
 import styles from './TabEnviosFlex.module.css';
 
@@ -324,6 +326,9 @@ export default function TabEnviosFlex({ operador = null, fecha = '', envio = '' 
   const [deshacerSeleccionIds, setDeshacerSeleccionIds] = useState(null);
   const [showOperacionesMasivas, setShowOperacionesMasivas] = useState(false);
   const [sobrescribir, setSobrescribir] = useState(null);
+  // What the last mass assignment left out: { logistica: { id, nombre }, soloSinLogistica, envios: [{ shipping_id, zona }] }.
+  const [fueraDeZona, setFueraDeZona] = useState(null);
+  const { conPregunta, pregunta: preguntaFueraDeZona } = useAsignarIgual();
   const [flagType, setFlagType] = useState('mal_pasado');
   const [flagMotivo, setFlagMotivo] = useState('');
   const [flagLoading, setFlagLoading] = useState(false);
@@ -722,8 +727,16 @@ export default function TabEnviosFlex({ operador = null, fecha = '', envio = '' 
     setActualizando(prev => new Set([...prev, shippingId]));
     try {
       const val = logisticaId === '' ? null : parseInt(logisticaId, 10);
-      await api.put(`/etiquetas-envio/${shippingId}/logistica`, {
-        logistica_id: val,
+      const asignada = await conPregunta(
+        (extra) => api.put(`/etiquetas-envio/${shippingId}/logistica`, { logistica_id: val, ...extra }),
+        { envio: shippingId },
+      );
+      if (!asignada) return;
+
+      // Decided by hand: an older notice of the zones does not change it back.
+      setFueraDeZona((prev) => {
+        const envios = prev?.envios.filter((e) => e.shipping_id !== shippingId) ?? [];
+        return envios.length > 0 ? { ...prev, envios } : null;
       });
 
       // Update locally
@@ -1034,7 +1047,7 @@ export default function TabEnviosFlex({ operador = null, fecha = '', envio = '' 
       // Solo funciona para envíos manuales
       const etiqueta = etiquetas.find(et => et.shipping_id === shippingId);
       if (etiqueta?.es_manual) {
-        await api.put(`/etiquetas-envio/manual-envio/${shippingId}`, {
+        const guardado = await conPregunta((extra) => api.put(`/etiquetas-envio/manual-envio/${shippingId}`, {
           fecha_envio: etiqueta.fecha_envio,
           receiver_name: etiqueta.mlreceiver_name || 'Sin nombre',
           street_name: etiqueta.mlstreet_name || 'S/N',
@@ -1050,7 +1063,9 @@ export default function TabEnviosFlex({ operador = null, fecha = '', envio = '' 
           comment: etiqueta.manual_comment || null,
           deposito_mensaje: etiqueta.deposito_mensaje || null,
           operador_id: operador?.operadorActivo?.id,
-        });
+          ...extra,
+        }), { envio: shippingId });
+        if (!guardado) return;
       }
 
       // Update locally
@@ -1126,6 +1141,44 @@ export default function TabEnviosFlex({ operador = null, fecha = '', envio = '' 
     setBulkTransporteId('');
   };
 
+  // The labels a mass assignment left out because the logistics does not do their zone: said until closed, and left
+  // ticked so that another one can be chosen for them at once.
+  const avisarFueraDeZona = (asignado, logistica, soloSinLogistica) => {
+    const envios = asignado.fuera_de_zona ?? [];
+    setFueraDeZona(envios.length > 0 ? { logistica, soloSinLogistica, envios } : null);
+    if (envios.length > 0) setSelectedIds(new Set(envios.map((e) => e.shipping_id)));
+    return envios.length > 0;
+  };
+
+  const avisarSalteadas = (cantidad) => {
+    if (cantidad === 0) return;
+    showErrorToast(
+      `${cantidad} etiqueta${cantidad === 1 ? '' : 's'} recién recibió otra logística y se salteó.`,
+      'warning',
+    );
+  };
+
+  // The ones left out, to the same logistics all the same. The SSE "etiquetas:changed" reloads the list.
+  const asignarIgualMasivo = async () => {
+    const { logistica, soloSinLogistica, envios } = fueraDeZona;
+    setBulkActualizando(true);
+    try {
+      const { data } = await api.put('/etiquetas-envio/asignar-masivo', {
+        shipping_ids: envios.map((e) => e.shipping_id),
+        logistica_id: logistica.id,
+        solo_sin_logistica: soloSinLogistica,
+        asignar_igual: true,
+      });
+      setFueraDeZona(null);
+      limpiarSeleccion();
+      avisarSalteadas(data.salteadas);
+    } catch (err) {
+      mostrarError(err);
+    } finally {
+      setBulkActualizando(false);
+    }
+  };
+
   // ── Filas expandidas (detalle de productos) ─────────────────
 
   const toggleExpanded = async (shippingId) => {
@@ -1180,18 +1233,17 @@ export default function TabEnviosFlex({ operador = null, fecha = '', envio = '' 
         logistica_id: logisticaId,
         solo_sin_logistica: true,
       });
-      if (asignado.salteadas > 0) {
-        showErrorToast(
-          `${asignado.salteadas} etiqueta${asignado.salteadas === 1 ? '' : 's'} recién recibió otra logística y se salteó.`,
-          'warning',
-        );
+      const log = logisticas.find(l => l.id === logisticaId);
+      avisarSalteadas(asignado.salteadas);
+      const hayFuera = avisarFueraDeZona(asignado, { id: logisticaId, nombre: log?.nombre ?? '' }, true);
+      if (asignado.salteadas > 0 || hayFuera) {
         // No local update: the SSE "etiquetas:changed" of this assignment reloads the real state.
-        limpiarSeleccion();
+        if (hayFuera) setBulkLogisticaId('');
+        else limpiarSeleccion();
         return;
       }
 
       // Actualizar localmente
-      const log = logisticas.find(l => l.id === parseInt(bulkLogisticaId, 10));
       setEtiquetas(prev =>
         prev.map(e =>
           selectedIds.has(e.shipping_id)
@@ -1822,11 +1874,15 @@ export default function TabEnviosFlex({ operador = null, fecha = '', envio = '' 
         operador_id: operador?.operadorActivo?.id,
       };
 
-      if (editandoManualId) {
-        await api.put(`/etiquetas-envio/manual-envio/${editandoManualId}`, payload);
-      } else {
-        await api.post('/etiquetas-envio/manual-envio', payload);
-      }
+      const guardado = await conPregunta(
+        (extra) =>
+          editandoManualId
+            ? api.put(`/etiquetas-envio/manual-envio/${editandoManualId}`, { ...payload, ...extra })
+            : api.post('/etiquetas-envio/manual-envio', { ...payload, ...extra }),
+        { envio: editandoManualId },
+      );
+      // Not accepted: the window stays, to choose another one.
+      if (!guardado) return;
       setShowManualEnvioModal(false);
       cargarDatos();
     } catch (err) {
@@ -2466,6 +2522,19 @@ export default function TabEnviosFlex({ operador = null, fecha = '', envio = '' 
       )}
 
       {/* Contenido principal: tabla, mapa o calendario */}
+      {fueraDeZona && (
+        <AvisoFueraDeZona
+          logistica={fueraDeZona.logistica.nombre}
+          envios={fueraDeZona.envios}
+          onAsignarIgual={asignarIgualMasivo}
+          asignando={bulkActualizando}
+          traer
+          onClose={() => setFueraDeZona(null)}
+        >
+          No se asignaron: quedaron tildados para elegirles otra logística.
+        </AvisoFueraDeZona>
+      )}
+
       {loading ? (
         <div className={styles.loading}>Cargando etiquetas...</div>
       ) : error ? (
@@ -4483,13 +4552,16 @@ export default function TabEnviosFlex({ operador = null, fecha = '', envio = '' 
           logistica={sobrescribir.logistica}
           sobrescribiria={sobrescribir.sobrescribiria}
           onClose={() => setSobrescribir(null)}
-          onAsignado={(_data, { soloSinLogistica }) => {
+          onAsignado={(asignado, { soloSinLogistica }) => {
             limpiarSeleccion();
+            avisarFueraDeZona(asignado, sobrescribir.logistica, soloSinLogistica);
             // Overwrite all needs no report: close and let the reload show it. Only-without stays open with the counts.
             if (!soloSinLogistica) setSobrescribir(null);
           }}
         />
       )}
+
+      {preguntaFueraDeZona}
 
       {/* Modal remito manual con items */}
       <ModalRemitoManual
