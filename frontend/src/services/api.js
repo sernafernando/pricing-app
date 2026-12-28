@@ -996,6 +996,7 @@ export const productoImagenesAPI = {
   leer: (itemId) => api.get(`/producto-imagenes/${itemId}`),
   subirFoto: (itemId, archivo) => api.put(`/producto-imagenes/${itemId}/foto`, conArchivo(archivo)),
   subirLogo: (itemId, linea, archivo) => api.put(`/producto-imagenes/${itemId}/logo`, conArchivo(archivo, { linea })),
+  volverAlLogoDeFabrica: (itemId, linea) => api.delete(`/producto-imagenes/${itemId}/logo`, { params: { linea } }),
   // `{ esquinas: [[x, y] x 4], pantalla: 'negra' | 'windows', version }`: pixels of the photo with that version.
   marcarPantalla: (itemId, body) => api.put(`/producto-imagenes/${itemId}/pantalla`, body),
   // `v` is the version the read gave: the browser keeps each one.

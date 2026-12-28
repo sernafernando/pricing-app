@@ -12,7 +12,8 @@
 
 ## Para tener en cuenta
 
-- La primera vez que se usa una línea de procesador hay que subir su logo.
+- Los logos de los procesadores más usados ya vienen cargados; se pueden cambiar y volver al de fábrica.
+- Si los datos del procesador se contradicen, la imagen no se arma y lo dice.
 - Para las variantes con Windows hace falta que alguna foto cargada muestre Windows en una pantalla de la misma forma.
 - Una imagen en rojo dice qué dato falta y no va en el zip.
 - Mercado Libre no acepta textos ni logos agregados en la foto de portada.

@@ -12,6 +12,7 @@ import f from './Ficha.module.css';
 import s from './FichaImagenes.module.css';
 
 const FORMATOS = 'image/jpeg,image/png,image/webp';
+const LOGO = { fabrica: 'De fábrica', manual: 'Subido a mano' };
 const FALTA = { foto: 'Falta la foto de la base', esquinas: 'Falta marcar la pantalla' };
 
 /** An authenticated image as an object URL, asked again only when `clave` changes and freed when it is not needed. */
@@ -167,6 +168,8 @@ export default function FichaImagenes({ itemId, specs, onSpecs, onAbrir }) {
   const subirFoto = (archivo) => hacer('foto', () => productoImagenesAPI.subirFoto(itemId, archivo), 'No se pudo subir la foto. Probá de nuevo.');
   const subirLogo = (archivo) =>
     hacer('logo', () => productoImagenesAPI.subirLogo(itemId, datos.linea, archivo), 'No se pudo subir el logo. Probá de nuevo.');
+  const volverAlDeFabrica = () =>
+    hacer('logo', () => productoImagenesAPI.volverAlLogoDeFabrica(itemId, datos.linea), 'No se pudo volver al logo de fábrica. Probá de nuevo.');
   const guardarPantalla = () =>
     hacer('pantalla', () => productoImagenesAPI.marcarPantalla(itemId, { esquinas, pantalla, version: foto.version }), 'No se pudo guardar la pantalla. Probá de nuevo.');
 
@@ -241,7 +244,7 @@ export default function FichaImagenes({ itemId, specs, onSpecs, onAbrir }) {
                 <div className={s.dato}>
                   <dt>Logo</dt>
                   <dd className={s.logo}>
-                    <span className={datos.logo ? undefined : s.falta}>{datos.logo ? 'Cargado' : 'Falta'}</span>
+                    <span className={datos.logo ? undefined : s.falta}>{LOGO[datos.logo] ?? 'Falta'}</span>
                     {datos.can_edit && (
                       <Subir
                         etiqueta={ocupado === 'logo' ? 'Subiendo…' : datos.logo ? 'Cambiar logo' : 'Subir logo'}
@@ -249,6 +252,11 @@ export default function FichaImagenes({ itemId, specs, onSpecs, onAbrir }) {
                         disabled={ocupado != null}
                         onArchivo={subirLogo}
                       />
+                    )}
+                    {datos.can_edit && datos.logo === 'manual' && datos.logo_fabrica && (
+                      <button type="button" className={m.lnk} disabled={ocupado != null} onClick={volverAlDeFabrica}>
+                        Volver al de fábrica
+                      </button>
                     )}
                   </dd>
                 </div>

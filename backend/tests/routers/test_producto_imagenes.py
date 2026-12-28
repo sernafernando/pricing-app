@@ -17,6 +17,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.models.miniatura import MiniaturaFoto, MiniaturaLogo
+from app.models.permiso import Permiso, RolPermisoBase
 from app.routers import producto_imagenes
 from app.services.miniaturas import store
 from tests.routers.test_producto_specs import editor, mlpub_pg, preload_all, product, reader  # noqa: F401
@@ -107,6 +108,12 @@ def _con(fallar, metodo, guardar):
     return envuelto
 
 
+def quitar_edicion(db):
+    permiso = db.query(Permiso).filter(Permiso.codigo == "productos.editar_specs").one()
+    db.query(RolPermisoBase).filter(RolPermisoBase.permiso_id == permiso.id).delete()
+    db.commit()
+
+
 def files(tmp_path):
     return sorted(p.name for p in (tmp_path / "miniaturas").glob("*"))
 
@@ -115,7 +122,7 @@ class TestSteps:
     def test_photo_then_screen_then_logo(self, client, familia, editor):
         body = leer(client, editor)
         assert (body["foto"], body["falta"], body["listas"]) == (None, "foto", 0)
-        assert (body["procesador"], body["pantalla"], body["logo"]) == ("AMD Ryzen 5", '14" WUXGA', False)
+        assert (body["procesador"], body["pantalla"], body["logo"]) == ("AMD Ryzen 5", '14" WUXGA', None)
 
         body = subir(client, editor, "foto", archivo((2400, 1800))).json()
         assert (body["foto"]["ancho"], body["foto"]["alto"], body["foto"]["esquinas"]) == (1200, 900, None)
@@ -126,7 +133,7 @@ class TestSteps:
         assert por_codigo(body)[""]["problema"] == "Falta el logo de Ryzen 5"
 
         body = subir(client, editor, "logo", archivo((300, 300)), linea="Ryzen 5").json()
-        assert (body["logo"], body["listas"]) == (True, 2)
+        assert (body["logo"], body["listas"]) == ("manual", 2)
 
     def test_a_new_photo_has_to_be_marked_again_and_the_old_file_goes(self, client, familia, editor, tmp_path):
         completar(client, editor, pantalla="windows")
@@ -271,6 +278,54 @@ class TestWhatEachImageSays:
         assert client.get(f"{BASE}/999", headers=editor).status_code == 404
 
 
+def de_fabrica(tmp_path, nombre="ryzen-5", color="yellow"):
+    carpeta = tmp_path / "miniaturas" / "fabrica"
+    carpeta.mkdir(parents=True, exist_ok=True)
+    (carpeta / f"{nombre}.png").write_bytes(archivo((300, 300), color))
+
+
+class TestFactoryLogos:
+    def test_a_factory_logo_needs_no_upload_one_by_hand_wins_and_can_be_undone(self, client, familia, editor, tmp_path):
+        de_fabrica(tmp_path)
+        subir(client, editor, "foto", archivo())
+        body = marcar(client, editor).json()
+        assert (body["logo"], body["logo_fabrica"], body["listas"]) == ("fabrica", True, 2)
+        assert imagen(client, editor, COD).getpixel((60, 215)) == (255, 255, 0)
+        antes = por_codigo(body)[""]["version"]
+
+        body = subir(client, editor, "logo", archivo((300, 300), "red"), linea="Ryzen 5").json()
+        assert (body["logo"], por_codigo(body)[""]["version"] == antes) == ("manual", False)
+        assert imagen(client, editor, COD).getpixel((60, 215)) == (255, 0, 0)
+        assert len(list((tmp_path / "miniaturas").glob("*.png"))) == 1
+
+        body = client.delete(f"{BASE}/100/logo?linea=Ryzen 5", headers=editor).json()
+        assert (body["logo"], por_codigo(body)[""]["version"]) == ("fabrica", antes)
+        assert list((tmp_path / "miniaturas").glob("*.png")) == []
+        assert (tmp_path / "miniaturas" / "fabrica" / "ryzen-5.png").is_file()
+
+    def test_going_back_needs_a_factory_logo_the_same_line_and_the_permission(
+        self, client, familia, editor, tmp_path, db
+    ):
+        completar(client, editor)
+        assert client.delete(f"{BASE}/100/logo?linea=Ryzen 5", headers=editor).status_code == 409
+        assert leer(client, editor)["logo"] == "manual"
+        de_fabrica(tmp_path)
+        assert client.delete(f"{BASE}/100/logo?linea=Ryzen 7", headers=editor).status_code == 409
+        quitar_edicion(db)
+        assert client.delete(f"{BASE}/100/logo?linea=Ryzen 5", headers=editor).status_code == 403
+
+    def test_a_processor_that_contradicts_itself_has_no_logo_and_says_it(self, client, familia, editor, tmp_path):
+        de_fabrica(tmp_path)
+        subir(client, editor, "foto", archivo())
+        marcar(client, editor)
+        put(client, editor, 100, {"cpu_marca": "Intel"})
+        body = leer(client, editor)
+        base = por_codigo(body)[""]
+        assert (base["problema"], base["cargar_en"]) == ("El procesador no cuadra: Intel con Ryzen 5", 100)
+        assert (body["listas"], body["linea"], body["logo"], body["procesador"]) == (0, None, None, "Intel Ryzen 5")
+        assert subir(client, editor, "logo", archivo(), linea="Ryzen 5").status_code == 409
+
+
 class TestDrawing:
     def test_black_screen_logo_and_strips(self, client, familia, editor):
         completar(client, editor)
@@ -359,11 +414,7 @@ class TestDrawing:
 class TestPermissions:
     def test_a_reader_looks_and_downloads_but_does_not_change(self, client, familia, editor, db):
         completar(client, editor)
-        from app.models.permiso import Permiso, RolPermisoBase
-
-        permiso = db.query(Permiso).filter(Permiso.codigo == "productos.editar_specs").one()
-        db.query(RolPermisoBase).filter(RolPermisoBase.permiso_id == permiso.id).delete()
-        db.commit()
+        quitar_edicion(db)
         assert leer(client, editor)["can_edit"] is False
         assert client.get(f"{BASE}/100/zip", headers=editor).status_code == 200
         assert subir(client, editor, "foto", archivo()).status_code == 403

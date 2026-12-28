@@ -136,7 +136,9 @@
 
 .logo {
   display: flex;
-  gap: 8px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 4px 8px;
 }
 
 .falta {

@@ -243,7 +243,8 @@ export const IMAGENES = {
   linea: 'Ryzen 5',
   procesador: 'AMD Ryzen 5',
   pantalla: '14" WUXGA',
-  logo: true,
+  logo: 'manual',
+  logo_fabrica: true,
   falta: null,
   listas: 5,
   imagenes: [

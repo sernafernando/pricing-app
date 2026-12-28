@@ -11,7 +11,7 @@ import { productoImagenesAPI } from '../../services/api';
 
 vi.mock('../../services/api', () => ({
   default: { get: vi.fn() },
-  productoImagenesAPI: { leer: vi.fn(), subirFoto: vi.fn(), subirLogo: vi.fn(), marcarPantalla: vi.fn(), foto: vi.fn(), imagen: vi.fn(), zip: vi.fn() },
+  productoImagenesAPI: { leer: vi.fn(), subirFoto: vi.fn(), subirLogo: vi.fn(), volverAlLogoDeFabrica: vi.fn(), marcarPantalla: vi.fn(), foto: vi.fn(), imagen: vi.fn(), zip: vi.fn() },
 }));
 
 const COD = '199272074984';
@@ -40,7 +40,8 @@ const datos = (over = {}) => ({
   linea: 'Ryzen 5',
   procesador: 'AMD Ryzen 5',
   pantalla: '14" WUXGA',
-  logo: true,
+  logo: 'fabrica',
+  logo_fabrica: true,
   falta: null,
   listas: 2,
   imagenes: [imagen(100, null), OB, imagen(101, '1TWH', { disco_gb: 1024, so_nombre: 'Windows', so_edicion: 'Home' })],
@@ -166,13 +167,29 @@ describe('Imágenes: the photo, the screen and the logo', () => {
 
   it('a missing logo is uploaded there, for the processor line on screen', async () => {
     const sinLogo = imagen(100, null, { version: null, problema: 'Falta el logo de Ryzen 5' });
-    const user = await abrir({ logo: false, listas: 0, imagenes: [sinLogo] });
+    const user = await abrir({ logo: null, logo_fabrica: false, listas: 0, imagenes: [sinLogo] });
     expect(screen.getByText('Falta el logo de Ryzen 5')).toBeInTheDocument();
     productoImagenesAPI.subirLogo.mockResolvedValue({ data: datos() });
     const file = archivo();
     await user.upload(screen.getByLabelText('Archivo: Subir logo'), file);
     expect(productoImagenesAPI.subirLogo).toHaveBeenCalledWith(100, 'Ryzen 5', file);
     expect(await screen.findByRole('button', { name: 'Cambiar logo' })).toBeInTheDocument();
+  });
+
+  it('says where the logo comes from, and goes back to the factory one', async () => {
+    const user = await abrir({ logo: 'manual' });
+    expect(screen.getByText('Subido a mano')).toBeInTheDocument();
+    productoImagenesAPI.volverAlLogoDeFabrica.mockResolvedValue({ data: datos() });
+    await user.click(screen.getByRole('button', { name: 'Volver al de fábrica' }));
+    expect(productoImagenesAPI.volverAlLogoDeFabrica).toHaveBeenCalledWith(100, 'Ryzen 5');
+    expect(await screen.findByText('De fábrica')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Volver al de fábrica' })).not.toBeInTheDocument();
+  });
+
+  it('a logo by hand with no factory one offers no way back', async () => {
+    await abrir({ logo: 'manual', logo_fabrica: false });
+    expect(screen.getByRole('button', { name: 'Cambiar logo' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Volver al de fábrica' })).not.toBeInTheDocument();
   });
 
   it('without the permission to edit, it only shows and downloads', async () => {

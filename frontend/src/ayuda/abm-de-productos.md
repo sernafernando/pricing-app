@@ -73,7 +73,8 @@ Arma la imagen de la base y la de cada variante a partir de una sola foto: el lo
 3. **Descargar zip** baja todas las que están listas, cada una con el código del producto como nombre.
 
 - Con FreeDOS la pantalla sale en negro. Con Windows, si la foto tiene la pantalla en negro, se usa la de otra foto ya cargada que muestre Windows y tenga la misma forma. Si no hay ninguna, la imagen lo dice: alcanza con cargar una foto **Con Windows** en otra base.
-- El **Logo** se carga una vez por línea de procesador (por ejemplo, Ryzen 5) y sirve para todas las notebooks de esa línea. Si falta, **Subir logo**.
+- El **Logo** del procesador ya viene cargado para las líneas más usadas (**De fábrica**). **Cambiar logo** pone otro para todas las notebooks de esa línea y **Volver al de fábrica** lo deshace. Si una línea no tiene, **Subir logo**.
+- **El procesador no cuadra** quiere decir que la marca, la línea y el modelo no pueden ser los tres correctos (por ejemplo, Intel con Ryzen 3, o Core i5 con modelo 120U, que es Core 5). Esa imagen no se arma, para no mostrar un logo equivocado: hay que corregir las specs de la base.
 - Una imagen en rojo dice qué le falta y no va en el zip. **Cargar a mano** lleva a las specs donde se completa.
 - Los datos salen de las specs: al corregirlas, las imágenes cambian. Una variante que todavía no sigue a la base se arma igual con la regla: lo que dice su código y, para lo demás, la base.
 - Las imágenes solo se descargan: no se suben a Mercado Libre ni a Tienda Nube. Mercado Libre no acepta textos ni logos agregados en la foto de portada.

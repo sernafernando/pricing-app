@@ -15,7 +15,7 @@ from typing import Literal, Optional
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Response, UploadFile, status
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
@@ -69,7 +69,8 @@ class ImagenesResponse(BaseModel):
     linea: Optional[str]
     procesador: Optional[str]
     pantalla: Optional[str]
-    logo: bool  # the processor line has its logo
+    logo: Optional[Literal["manual", "fabrica"]]  # where the processor line's logo comes from
+    logo_fabrica: bool  # there is one to go back to
     falta: Optional[Literal["foto", "esquinas"]]
     listas: int
     imagenes: list[ImagenInfo]
@@ -92,6 +93,14 @@ def _familia(db: Session, item_id: int) -> store.Familia:
         raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from None
 
 
+def _familia_de_linea(db: Session, item_id: int, linea: str) -> store.Familia:
+    """The family, when its processor line is still the one the person saw."""
+    familia = _familia(db, item_id)
+    if not familia.linea or clave(familia.linea) != clave(linea):
+        raise HTTPException(status.HTTP_409_CONFLICT, "El procesador de la base cambió: recargá la página")
+    return familia
+
+
 def _familia_suelta(db: Session, permisos_db: Session, item_id: int) -> store.Familia:
     """The family, with this request's connections given back: what follows is only drawing."""
     familia = _familia(db, item_id)
@@ -108,6 +117,7 @@ def _version(foto: MiniaturaFoto) -> str:
 def _respuesta(familia: store.Familia, can_edit: bool) -> ImagenesResponse:
     foto = familia.foto
     listas = {i.item_id for i in familia.listas}
+    fabrica = familia.linea is not None and store.logo_de_fabrica(familia.linea) is not None
     return ImagenesResponse(
         item_id=familia.base.item_id,
         codigo=familia.base.codigo,
@@ -123,7 +133,8 @@ def _respuesta(familia: store.Familia, can_edit: bool) -> ImagenesResponse:
         linea=familia.linea,
         procesador=familia.procesador,
         pantalla=familia.pantalla,
-        logo=bool(familia.linea) and clave(familia.linea) in familia.logos,
+        logo="manual" if familia.linea and clave(familia.linea) in familia.logos else "fabrica" if fabrica else None,
+        logo_fabrica=fabrica,
         falta=familia.falta,
         listas=len(listas),
         imagenes=[
@@ -266,9 +277,7 @@ def subir_logo(
     store_db: Session = Depends(get_producto_specs_db),
 ):
     """The logo of the base's processor line, for every notebook of that line. `linea` is the one the person saw."""
-    familia = _familia(store_db, item_id)
-    if not familia.linea or clave(familia.linea) != clave(linea):
-        raise HTTPException(status.HTTP_409_CONFLICT, "El procesador de la base cambió: recargá la página")
+    familia = _familia_de_linea(store_db, item_id, linea)
     try:
         contenido = dibujo.normalizar_logo(_subida(archivo))
     except dibujo.ImagenInvalida as exc:
@@ -276,6 +285,25 @@ def subir_logo(
     valores = {"clave": clave(familia.linea), "linea": familia.linea, "updated_by": user.id}
     _guardar(store_db, MiniaturaLogo, "clave", valores, store.escribir_archivo(contenido, "png"))
     logger.info("miniaturas: logo de %s por usuario %s", familia.linea, user.id)
+    return _respuesta(_familia(store_db, item_id), True)
+
+
+@router.delete("/{item_id}/logo", response_model=ImagenesResponse)
+def volver_al_logo_de_fabrica(
+    item_id: int,
+    linea: str,
+    user: Usuario = Depends(require_permiso(PERMISO_EDITAR)),
+    store_db: Session = Depends(get_producto_specs_db),
+):
+    """Drop the line's logo loaded by hand, for every notebook of that line. Only when there is one to go back to."""
+    familia = _familia_de_linea(store_db, item_id, linea)
+    if store.logo_de_fabrica(familia.linea) is None:
+        raise HTTPException(status.HTTP_409_CONFLICT, f"{familia.linea} no tiene logo de fábrica")
+    borrar = delete(MiniaturaLogo).where(MiniaturaLogo.clave == clave(familia.linea)).returning(MiniaturaLogo.archivo)
+    archivo = store_db.execute(borrar).scalar()
+    store_db.commit()
+    store.borrar_archivo(archivo)
+    logger.info("miniaturas: logo de fábrica de %s por usuario %s", familia.linea, user.id)
     return _respuesta(_familia(store_db, item_id), True)
 
 

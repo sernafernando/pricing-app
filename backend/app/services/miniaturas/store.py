@@ -21,6 +21,7 @@ from app.core.config import settings
 from app.core.logging import get_logger
 from app.models.miniatura import MiniaturaFoto, MiniaturaLogo
 from app.services.miniaturas import dibujo
+from app.services.miniaturas.procesadores import archivo_de_fabrica, contradiccion
 from app.services.producto_specs import normalize
 from app.services.producto_specs import store as specs_store
 from app.services.producto_specs.campos import FREEDOS, NOMBRES, NOTEBOOK, ORIGEN_NO_APLICA, clave
@@ -77,8 +78,8 @@ class Familia:
     base: specs_store.Producto
     foto: Optional[MiniaturaFoto]
     donante: Optional[MiniaturaFoto]  # the photo whose Windows screen is used
-    logos: Mapping[str, MiniaturaLogo]
-    linea: Optional[str]
+    logos: Mapping[str, str]  # the file of each line loaded by hand, by the line's key
+    linea: Optional[str]  # None too when the processor's data contradict each other
     procesador: Optional[str]  # brand and line, as the person reads it
     pantalla: Optional[str]
     falta: Optional[str]  # "foto" / "esquinas": nothing can be drawn yet
@@ -90,9 +91,9 @@ class Familia:
 
     def version(self, imagen: Miniatura) -> str:
         """Changes when the drawn image would."""
-        logo = self.logos.get(clave(imagen.linea)) if imagen.linea else None
+        logo = logo_de(self.logos, imagen.linea) if imagen.linea else None
         fotos = [[f.archivo, f.esquinas, f.pantalla] if f else None for f in (self.foto, self.donante)]
-        datos = [dibujo.REVISION, fotos, logo.archivo if logo else None, imagen.franjas, imagen.windows]
+        datos = [dibujo.REVISION, fotos, logo, imagen.franjas, imagen.windows]
         return hashlib.sha256(json.dumps(datos).encode()).hexdigest()[:12]
 
 
@@ -109,7 +110,7 @@ def leer(db: Session, item_id: int) -> Familia:
         raise NoEsBase(f"Las imágenes se arman en la base, {base[0].codigo}")
     foto = foto_de(db, item_id)
     donante = _donante(db, foto)
-    logos = {logo.clave: logo for logo in db.query(MiniaturaLogo) if _en_disco(logo.archivo)}
+    logos = {logo.clave: logo.archivo for logo in db.query(MiniaturaLogo) if _en_disco(logo.archivo)}
 
     propios = _valores(row)
     finales = {item_id: propios}
@@ -135,16 +136,27 @@ def leer(db: Session, item_id: int) -> Familia:
             imagenes.append(_miniatura(v.producto, v, *finales[v.producto.item_id], foto, donante, logos, item_id))
     falta = "foto" if foto is None else "esquinas" if foto.esquinas is None else None
     de_base = propios[0]
+    linea = de_base["cpu_linea"]
+    if contradiccion(de_base["cpu_marca"], linea, de_base["cpu_modelo"]):
+        linea = None
     procesador = " ".join(v for v in (de_base["cpu_marca"], de_base["cpu_linea"]) if v) or None
-    return Familia(
-        prod, foto, donante, logos, de_base["cpu_linea"], procesador, texto_pantalla(de_base), falta, imagenes
-    )
+    return Familia(prod, foto, donante, logos, linea, procesador, texto_pantalla(de_base), falta, imagenes)
 
 
 def foto_de(db: Session, item_id: int) -> Optional[MiniaturaFoto]:
     """The base's photo; None as well when its file is lost, so it is asked for again."""
     foto = db.get(MiniaturaFoto, item_id)
     return foto if foto is not None and _en_disco(foto.archivo) else None
+
+
+def logo_de(logos: Mapping[str, str], linea: str) -> Optional[str]:
+    """The line's logo: the one loaded by hand, else the factory one. None when there is neither."""
+    return logos.get(clave(linea)) or logo_de_fabrica(linea)
+
+
+def logo_de_fabrica(linea: str) -> Optional[str]:
+    archivo = archivo_de_fabrica(linea)
+    return archivo if (_raiz() / archivo).is_file() else None
 
 
 def _valores(row: Optional[Mapping[str, Any]]) -> tuple[dict[str, Any], dict[str, str]]:
@@ -190,9 +202,11 @@ def _miniatura(prod, variante, valores, origenes, foto, donante, logos, base_id)
             variante.vinculo.editables(normalize.titulo_freedos(prod.descripcion))
         )
         cargar_en = prod.item_id if en_la_variante else base_id
+    elif contradice := contradiccion(valores["cpu_marca"], linea, valores["cpu_modelo"]):
+        problema, cargar_en = f"El procesador no cuadra: {contradice}", base_id
     elif not windows and sistema not in SIN_SISTEMA:
         problema = f"No hay imagen para {sistema}"
-    elif clave(linea) not in logos:
+    elif logo_de(logos, linea) is None:
         problema = f"Falta el logo de {linea}"
     elif windows and foto is not None and foto.esquinas and foto.pantalla != WINDOWS and donante is None:
         problema = "Falta una foto con Windows de una pantalla de la misma forma"
@@ -251,7 +265,7 @@ class Dibujante:
 
     def _fondo(self, windows: bool, linea: str):
         familia = self._familia
-        logo = dibujo.abrir(leer_archivo(familia.logos[clave(linea)].archivo))
+        logo = dibujo.abrir(leer_archivo(logo_de(familia.logos, linea)))
         donante = _foto(familia.donante) if windows and familia.donante is not None else None
         return dibujo.fondo(_foto(familia.foto), logo, windows=donante, negra=not windows)
 
@@ -267,8 +281,16 @@ def _raiz() -> Path:
     return Path(settings.MINIATURAS_UPLOADS_DIR).resolve()
 
 
+def _ruta(nombre: str) -> Path:
+    raiz = _raiz()
+    ruta = (raiz / nombre).resolve()
+    if not ruta.is_relative_to(raiz):
+        raise SinArchivo("La ruta del archivo no es válida")
+    return ruta
+
+
 def _en_disco(nombre: str) -> bool:
-    if (_raiz() / Path(nombre).name).is_file():
+    if _ruta(nombre).is_file():
         return True
     logger.error("miniaturas: no está el archivo %s", nombre)
     return False
@@ -276,7 +298,7 @@ def _en_disco(nombre: str) -> bool:
 
 def leer_archivo(nombre: str) -> bytes:
     try:
-        return (_raiz() / Path(nombre).name).read_bytes()
+        return _ruta(nombre).read_bytes()
     except OSError:
         logger.error("miniaturas: no está el archivo %s", nombre)
         raise SinArchivo("No está el archivo en el servidor. Subilo de nuevo") from None
@@ -299,6 +321,6 @@ def borrar_archivo(nombre: Optional[str]) -> None:
     if not nombre:
         return
     try:
-        (_raiz() / Path(nombre).name).unlink(missing_ok=True)
+        _ruta(nombre).unlink(missing_ok=True)
     except OSError:
         logger.warning("miniaturas: no se pudo borrar %s", nombre)
