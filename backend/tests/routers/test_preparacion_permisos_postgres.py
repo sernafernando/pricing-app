@@ -55,7 +55,7 @@ class _ParserRespondio:
 
 @pytest.fixture(autouse=True)
 def _sin_red(monkeypatch, tmp_path):
-    async def _sync_preparacion(db) -> dict:
+    async def _sync_preparacion() -> dict:
         return {"status": "success", "message": "ok", "count": 0}
 
     def _mp3(text, filename, *a, **k) -> bool:

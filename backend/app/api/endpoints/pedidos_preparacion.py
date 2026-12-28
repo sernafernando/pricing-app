@@ -4,7 +4,7 @@ Lee datos de la tabla cache pedido_preparacion_cache que se actualiza cada 5 min
 desde la query 67 del ERP via gbp-parser.
 """
 
-from fastapi import APIRouter, Depends, Query, BackgroundTasks
+from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 from sqlalchemy import func
 from typing import List, Optional
@@ -12,7 +12,7 @@ from datetime import UTC, datetime
 from pydantic import BaseModel, ConfigDict
 import pytz
 
-from app.core.database import get_db, get_async_db
+from app.core.database import get_db
 from app.models.pedido_preparacion_cache import PedidoPreparacionCache
 from app.models.tb_item_association import TbItemAssociation
 from app.models.producto import ProductoERP
@@ -229,8 +229,6 @@ def obtener_tipos_envio(db: Session = Depends(get_db), current_user: dict = Depe
     response_model=SyncResponse,
 )
 async def sincronizar_pedidos(
-    background_tasks: BackgroundTasks,
-    db: Session = Depends(get_async_db),
     current_user: dict = Depends(get_current_user),
 ):
     """
@@ -240,7 +238,7 @@ async def sincronizar_pedidos(
 
     try:
         # Ejecutar sincronización
-        result = await sync_pedidos_preparacion(db)
+        result = await sync_pedidos_preparacion()
 
         return SyncResponse(
             status=result.get("status", "unknown"),
