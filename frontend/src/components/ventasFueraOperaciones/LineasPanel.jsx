@@ -2,7 +2,7 @@ import { Check, Package, Pencil, Undo2, X } from 'lucide-react';
 import { StatusPill, TableShell } from '../kit';
 import { formatPct } from '../kit/kpiFormat';
 import { comprobante, dinero, entero, fecha } from '../ventasFueraPdf/formato';
-import { CAUSAS_SIN_PRODUCTO, ORIGEN_PRODUCTO, tituloCosto } from '../../utils/ventasFueraOperaciones';
+import { CAUSAS_SIN_PRODUCTO, ORIGEN_PRODUCTO, tituloCosto, VIAS_ENVIO } from '../../utils/ventasFueraOperaciones';
 import SellOutCelda from './SellOutCelda';
 import styles from './LineasPanel.module.css';
 
@@ -40,6 +40,46 @@ function Articulo({ linea, children }) {
       {!linea.sin_producto && origen && <span className={styles.suave}>{origen}</span>}
       {children}
     </div>
+  );
+}
+
+/** The row of a shipment the document does not charge: which one it is and how it was tied. */
+function GastosDeEnvio({ linea }) {
+  const { shipping_id: shippingId, fecha_envio: fechaEnvio, via } = linea.envio_vinculado;
+  return (
+    <div className={styles.articulo}>
+      <span className={styles.nombre}>{linea.articulo}</span>
+      <span className={styles.suave}>{`Envío ${shippingId} del ${fecha(fechaEnvio)}`}</span>
+      <span className={styles.suave}>{`${VIAS_ENVIO[via]}. No está cobrado en el comprobante`}</span>
+    </div>
+  );
+}
+
+/** A shipment that may be this sale's (same customer, near date): counted only once somebody says so. */
+function EnvioPorConfirmar({ envio, veCosto, puedeConfirmar, ocupado, onEnvio }) {
+  return (
+    <section className={styles.envio} aria-label="Envío por confirmar">
+      <p className={styles.envioTexto}>
+        <strong>¿Este envío es de esta venta?</strong>
+        <span>
+          {`Envío ${envio.shipping_id} del ${fecha(envio.fecha_envio)}`}
+          {veCosto && (envio.costo == null ? ' · todavía sin costo' : ` · ${dinero(envio.costo)}`)}
+        </span>
+        <span className={styles.suave}>Es del mismo cliente y de una fecha cercana. Hasta que lo confirmes, no se cuenta.</span>
+      </p>
+      {puedeConfirmar && (
+        <div className={styles.acciones}>
+          <button type="button" className={styles.accion} onClick={() => onEnvio(envio, 'confirmar')} disabled={ocupado}>
+            <Check size={13} aria-hidden="true" />
+            Sí, es de esta venta
+          </button>
+          <button type="button" className={styles.accion} onClick={() => onEnvio(envio, 'rechazar')} disabled={ocupado}>
+            <X size={13} aria-hidden="true" />
+            No es de esta venta
+          </button>
+        </div>
+      )}
+    </section>
   );
 }
 
@@ -98,22 +138,26 @@ export default function LineasPanel({
   onProducto,
   onQuitar,
   onConfirmar,
+  onEnvio,
 }) {
   const columns = [
-    { key: 'renglon', fit: true, header: '#', width: 40, align: 'right', render: (l) => l.renglon },
+    { key: 'renglon', fit: true, header: '#', width: 40, align: 'right', render: (l) => l.renglon ?? '—' },
     {
       key: 'articulo',
       header: 'Artículo',
       width: 220,
       fill: true,
       // The fixes sit under the article, not in a last column: in the narrow panel that column scrolled out of view.
-      render: (l) => (
-        <Articulo linea={l}>
-          {puedeCorregir && (
-            <Acciones linea={l} veCosto={figuras.costo} puedeEditarCosto={puedeEditarCosto} onCosto={onCosto} onProducto={onProducto} onQuitar={onQuitar} onConfirmar={onConfirmar} ocupado={ocupado} />
-          )}
-        </Articulo>
-      ),
+      render: (l) =>
+        l.envio_vinculado ? (
+          <GastosDeEnvio linea={l} />
+        ) : (
+          <Articulo linea={l}>
+            {puedeCorregir && (
+              <Acciones linea={l} veCosto={figuras.costo} puedeEditarCosto={puedeEditarCosto} onCosto={onCosto} onProducto={onProducto} onQuitar={onQuitar} onConfirmar={onConfirmar} ocupado={ocupado} />
+            )}
+          </Articulo>
+        ),
     },
     { key: 'cantidad', fit: true, header: 'Cant.', width: 60, align: 'right', render: (l) => entero(l.cantidad) },
     { key: 'precio', fit: true, header: 'Precio', width: 120, align: 'right', render: (l) => dinero(l.precio) },
@@ -166,6 +210,15 @@ export default function LineasPanel({
         <p className={styles.error} role="alert">
           {error}
         </p>
+      )}
+      {operacion.envio_por_confirmar && (
+        <EnvioPorConfirmar
+          envio={operacion.envio_por_confirmar}
+          veCosto={figuras.costo}
+          puedeConfirmar={puedeCorregir && puedeEditarCosto}
+          ocupado={ocupado}
+          onEnvio={onEnvio}
+        />
       )}
       <TableShell
         columns={columns}

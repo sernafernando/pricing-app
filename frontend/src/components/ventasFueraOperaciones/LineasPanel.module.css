@@ -102,3 +102,22 @@
   align-items: flex-end;
   gap: 2px;
 }
+
+/* The question about a shipment that may be this sale's. */
+.envio {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-xs);
+  padding: var(--spacing-sm);
+  font-size: var(--font-sm);
+  background: var(--tone-warning-bg);
+  border: 1px solid var(--tone-warning-border);
+  border-radius: var(--radius-sm);
+}
+
+.envioTexto {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+}
