@@ -7,7 +7,8 @@ estimate) counts in a row of its own:
 - `seguro`: the label carries the invoice's order number and branch, and does not name another customer;
 - `probable`: same customer, a label WITHOUT order number shipped from `VENTANA_PROBABLE[0]` days before the invoice to
   `VENTANA_PROBABLE[1]` after, and that is the only invoice and the only label that fit each other. It counts nothing
-  until somebody confirms it (`responder`); a rejected pair is not proposed again;
+  until somebody confirms it (`responder`); a rejected pair is not proposed again. A shipment loaded from a sale of
+  Pricing (`sale_order_id`, `services/sale_shipments`) is never proposed: that sale's markup already counts it;
 - a cancelled label (`flag_envio`), a supplier pick-up and an RMA shipment are never a sale's. A cancelled label takes its
   cost away and keeps the tie, so undoing the cancellation brings it back.
 
@@ -292,7 +293,7 @@ def planificar(db: Session, hoy: date, *, todo: bool = False) -> Plan:
     rechazados = {par for par, (estado, _) in guardados.items() if estado == RECHAZADO}
     for par in _probables(
         [f for f in lista if f.ct not in atadas and f.ct not in reemplazos and not f.cobra_envio],
-        [e for e in etiquetas.values() if e.manual_soh_id is None and e.id not in usadas],
+        [e for e in etiquetas.values() if e.manual_soh_id is None and e.sale_order_id is None and e.id not in usadas],
         rechazados,
     ):
         estados[par] = PROBABLE

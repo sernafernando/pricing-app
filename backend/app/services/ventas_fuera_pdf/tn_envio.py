@@ -113,7 +113,7 @@ def costos_envio(db: Session, operacion_ids: Iterable[int]) -> dict[int, CostoEn
 
 def costos_de_envios(db: Session, etiquetas: Sequence[EtiquetaEnvio]) -> dict[int, CostoEnvio]:
     """The same chain for labels whose sale is already known: what the carrier charges, or the estimate by postcode."""
-    reales = costos_de_etiquetas(db, etiquetas, {e.id: _cp_de_etiqueta(e) for e in etiquetas})
+    reales = costos_de_etiquetas(db, etiquetas, {e.id: cp_de_etiqueta(e) for e in etiquetas})
     resultado = {
         e.id: SIN_COSTO if (c := reales.get(e.id)) is None else CostoEnvio(c, FUENTE_REAL_FLEX) for e in etiquetas
     }

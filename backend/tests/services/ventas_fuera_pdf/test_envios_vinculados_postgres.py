@@ -502,6 +502,42 @@ class TestRefacturada:
         assert _cuentan(db) == {(4, 11): TARIFA, (5, 12): TARIFA}
 
 
+class TestPedidoDePricing:
+    """A shipment loaded from a sale of Pricing (`sale_order_id`): its own sale counts it, a GBP invoice only by its
+    order number."""
+
+    def test_it_is_never_offered_to_another_invoice_of_the_customer(self, db):
+        _venta(db, 1)
+        _envio(db, 11, manual_cust_id=900, sale_order_id=40)
+        _sync(db)
+        assert _guardados(db) == {}
+        # Nor does it stand in the way of the shipment that may be that invoice's.
+        _envio(db, 12, manual_cust_id=900)
+        _sync(db)
+        assert _guardados(db) == {(1, 12): ("probable", TARIFA)}
+
+    def test_with_its_order_number_it_counts_once_on_the_invoice_also_invoiced_again(self, db):
+        _venta(db, 1, pedido=70)
+        _venta(db, 2)
+        _envio(db, 11, manual_soh_id=70, manual_bra_id=1, manual_cust_id=900, sale_order_id=40)
+        _sync(db)
+        assert _cuentan(db) == {(1, 11): TARIFA}
+        assert _listar(db).totales["costo"] == 2 * 63900 + TARIFA
+        _venta(db, 3, pedido=70, tipo="Nc", precio="-100000")
+        _venta(db, 4, pedido=70)
+        _sync(db)
+        assert _cuentan(db) == {(4, 11): TARIFA}
+
+    def test_one_already_offered_is_withdrawn(self, db):
+        _venta(db, 1)
+        _envio(db, 11, manual_cust_id=900)
+        _sync(db)
+        db.execute(text("UPDATE etiquetas_envio SET sale_order_id = 40"))
+        db.commit()
+        _sync(db)
+        assert _guardados(db) == {}
+
+
 class TestAlcance:
     def test_the_worker_leaves_the_past_to_the_script(self, db):
         _venta(db, 1, pedido=70, fecha=VIEJA)
