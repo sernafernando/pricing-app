@@ -15,16 +15,23 @@ PATH = "/api/mercadopago/transferencias"
 INFORMES = "/api/mercadopago/informes"
 FALTA = "falta pedir"
 ESPERA = timedelta(minutes=15)
-COMPLETANDO = (
-    "Se pidió de nuevo el informe de días que se habían leído sin cuenta de destino ni referencia: volvé a consultar "
-    "en unos minutos para verlas."
-)
+
+
+def _hora() -> str:
+    return f"{ahora() + ESPERA:%H:%M}"
+
+
+def completando() -> str:
+    return (
+        "Se pidió de nuevo el informe de días que se habían leído sin cuenta de destino ni referencia: volvé a "
+        f"consultar a partir de las {_hora()} para verlas."
+    )
 
 
 def en_preparacion() -> str:
     return (
         "El informe de las enviadas está en preparación en Mercado Pago y puede tardar: no es que no haya "
-        f"transferencias. No vuelvas a consultar estas fechas antes de las {ahora() + ESPERA:%H:%M}: repetir cada "
+        f"transferencias. No vuelvas a consultar estas fechas antes de las {_hora()}: repetir cada "
         "pocos segundos no lo apura. Avisale al usuario y seguí con otra cosa."
     )
 
@@ -49,7 +56,7 @@ async def _transferencias(tool: BuiltTool, args: dict[str, Any], username: str) 
             enviadas["tramos"] = pedido["tramos"]
             if pedido["completando"]:
                 enviadas["completables"] = False
-                datos["avisos"].append(COMPLETANDO)
+                datos["avisos"].append(completando())
         except ToolCallError as exc:
             if exc.status == "denied":
                 raise

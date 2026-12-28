@@ -71,7 +71,8 @@ def test_days_held_without_the_columns_are_asked_again_and_it_is_said(
         )
     db.commit()
     conn = connect(mcp_client, mcp_user)
-    assert "Se pidió de nuevo" in tool_text(call_tool(mcp_client, conn.headers, TOOL, FECHAS))
+    texto = tool_text(call_tool(mcp_client, conn.headers, TOOL, FECHAS))
+    assert "Se pidió de nuevo" in texto and "a partir de las " in texto and "en unos minutos" not in texto
     assert "Se pidió de nuevo" not in tool_text(call_tool(mcp_client, conn.headers, TOOL, FECHAS))
     assert db.query(MpInforme).count() == 3
 

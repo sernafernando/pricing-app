@@ -658,6 +658,75 @@ def test_an_unread_file_only_the_task_knows_is_read_again(client, auth_headers, 
     assert db.query(MpInforme).one().estado == LISTO and len(mp.creados) == 1
 
 
+def test_a_file_that_is_not_there_is_forgotten_and_another_report_can_be_asked(
+    client, auth_headers, ver, mp, correr, db, monkeypatch
+):
+    _pedir(client, auth_headers)
+    correr()
+    _tarea(mp, status="processed", file_name="release-1.csv")  # the list never has it
+    mp.falla_bajar = 404
+    correr()
+    informe = db.query(MpInforme).one()
+    assert (informe.estado, informe.archivo) == (FALLO, None) and "hay que pedir otro" in informe.error
+    _media_hora_despues(monkeypatch)
+    _pedir(client, auth_headers)
+    correr()
+    assert len(mp.creados) == 2
+
+
+@pytest.mark.parametrize(("codigo", "estado"), [(404, FALLO), (429, GENERANDO), (500, GENERANDO)])
+def test_a_file_the_list_has_or_a_passing_failure_is_kept(client, auth_headers, ver, mp, correr, db, codigo, estado):
+    _pedir(client, auth_headers)
+    correr()
+    if codigo == 404:
+        mp.listo("2026-11-01T03:00:00Z", "2026-11-04T02:59:59Z", AHORA)
+    _tarea(mp, status="processed", file_name="release-1.csv")
+    mp.falla_bajar = codigo
+    correr()
+    informe = db.query(MpInforme).one()
+    assert (informe.estado, informe.archivo) == (estado, "release-1.csv")
+
+
+def test_reports_that_fail_at_once_are_asked_again_more_and_more_apart(
+    client, auth_headers, ver, mp, correr, db, monkeypatch
+):
+    _tarea(mp, status="failed")
+    pedidos = []
+    for minuto in range(0, 24 * 60, 10):  # somebody insists all day
+        monkeypatch.setattr(informes, "ahora", lambda m=minuto: AHORA + timedelta(minutes=m))
+        antes = len(mp.creados)
+        assert _pedir(client, auth_headers).status_code == 202
+        correr()
+        correr()
+        if len(mp.creados) > antes:
+            pedidos.append(minuto)
+            (tramo,) = _get(client, auth_headers, sentido="enviadas")["enviadas"]["tramos"]
+            espera = datetime.fromisoformat(tramo["reintentar_desde"]) - informes.ahora()
+            assert espera == timedelta(minutes=[30, 120, 480, 1440][len(pedidos) - 1])
+    assert pedidos == [0, 30, 150, 630]  # 4 in a day: never the 5 of one person
+
+
+def test_after_a_good_report_the_wait_starts_over(client, auth_headers, ver, db, active_user):
+    for n, estado in enumerate([FALLO, FALLO, LISTO, FALLO]):
+        momento = (AHORA - timedelta(hours=10 - n)).astimezone(UTC)
+        db.add(
+            MpInforme(
+                desde=date(2026, 11, 1),
+                hasta=date(2026, 11, 3),
+                corte_at=datetime(2026, 11, 2, tzinfo=UTC),  # the good one no longer covers the days
+                estado=estado,
+                pedido_por_id=active_user.id,
+                pedido_at=momento,
+                terminado_at=momento if n < 3 else AHORA.astimezone(UTC),
+            )
+        )
+    db.commit()
+    tramos = _get(client, auth_headers, sentido="enviadas")["enviadas"]["tramos"]
+    assert {datetime.fromisoformat(t["reintentar_desde"]) for t in tramos if t["reintentar_desde"]} == {
+        AHORA + timedelta(minutes=30)
+    }
+
+
 def test_an_existing_report_that_covers_the_days_is_used_without_a_post(client, auth_headers, ver, mp, correr, db):
     mp.listo("2026-10-31T03:00:00Z", "2026-12-01T02:59:59Z", AHORA - timedelta(days=5))
     _pedir(client, auth_headers)

@@ -9,7 +9,8 @@ from collections.abc import Callable
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
-from typing import Any
+from itertools import takewhile
+from typing import Any, NoReturn
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import func, text
@@ -20,7 +21,7 @@ from app.core.constants import BUSINESS_TIMEZONE
 from app.models.mercadopago import EN_CURSO, FALLO, GENERANDO, LISTO, PENDIENTE, MpInforme, MpTransferencia
 from app.services.mercadopago import archivo
 from app.services.mercadopago.columnas import DESTINO, EXTRAS, PAGADOR
-from app.services.mercadopago.cliente import MpCliente, MpError, MpEspera, MpSinRespuesta, estado_tarea
+from app.services.mercadopago.cliente import MpCliente, MpError, MpEspera, MpNoEsta, MpSinRespuesta, estado_tarea
 
 logger = logging.getLogger(__name__)
 
@@ -28,6 +29,8 @@ AR = ZoneInfo(BUSINESS_TIMEZONE)
 MAX_TRAMO = 31  # days per report
 VENCE = timedelta(hours=2)  # a report Mercado Pago has not made by then failed
 REINTENTO = timedelta(minutes=30)  # a failed stretch is not asked again before this
+# Each failure in a row waits 4 times more: 30 min, 2 h, 8 h, 24 h. So one stretch never spends a person's 5 reports.
+REINTENTO_MAXIMO = timedelta(hours=24)
 VIGENCIA_HOY = timedelta(hours=1)  # how long a report of an open day serves it
 HISTORIA_RECIBIDAS = timedelta(days=365)  # Mercado Pago's own limit for searching payments
 ABIERTO, FALTA = "sin cerrar", "falta pedir"
@@ -85,6 +88,7 @@ class Dia:
     informe: MpInforme | None = None
     completable: bool = False  # held without the columns, and the account's reports have them now
     releer: MpInforme | None = None  # its report is made and could not be read: that one is read, no other is asked
+    reintento: datetime | None = None  # failed: from when it can be asked again
 
 
 def _con_columnas(informe: MpInforme | None) -> bool:
@@ -109,15 +113,23 @@ def dias(db: Session, desde: date, hasta: date) -> list[Dia]:
     return [_dia(desde + timedelta(days=n), informes, momento, las_trae) for n in range((hasta - desde).days + 1)]
 
 
+def _reintento(propios: list[MpInforme]) -> datetime | None:
+    """If the newest report failed, from when another can be asked. Reading again one already made spends nothing."""
+    if not propios or propios[0].estado != FALLO:
+        return None
+    seguidos = 1 if propios[0].archivo else sum(1 for _ in takewhile(lambda i: i.estado == FALLO, propios))
+    espera = min(REINTENTO * 4 ** min(seguidos - 1, 5), REINTENTO_MAXIMO)
+    return con_zona(propios[0].terminado_at) + espera
+
+
 def _dia(fecha: date, informes: list[MpInforme], momento: datetime, las_trae: bool) -> Dia:
     hoy = momento.date()
     if fecha > hoy or (fecha == hoy and not settings.MP_SENT_INCLUDE_TODAY):
         return Dia(fecha, ABIERTO)
     propios = [i for i in informes if i.desde <= fecha <= i.hasta]
     en_curso = next((i for i in propios if i.estado in EN_CURSO), None)
-    recien_fallo = bool(
-        propios and propios[0].estado == FALLO and momento - con_zona(propios[0].terminado_at) < REINTENTO
-    )
+    reintento = _reintento(propios)
+    recien_fallo = bool(reintento and momento < reintento)
     sin_leer = next(
         (i for i in propios if i.estado == FALLO and i.archivo and con_zona(i.corte_at) >= fin(fecha)), None
     )
@@ -130,7 +142,7 @@ def _dia(fecha: date, informes: list[MpInforme], momento: datetime, las_trae: bo
     if en_curso:
         return Dia(fecha, PENDIENTE, en_curso)
     if recien_fallo:
-        return Dia(fecha, FALLO, propios[0])
+        return Dia(fecha, FALLO, propios[0], reintento=reintento)
     return Dia(fecha, FALTA, releer=sin_leer)
 
 
@@ -140,9 +152,12 @@ def tramos(cobertura: list[Dia]) -> list[dict[str, Any]]:
     for dia in cobertura:
         estado = "en preparación" if dia.estado == PENDIENTE else dia.estado
         motivo = dia.informe.error if dia.estado == FALLO else None
-        reintento = con_zona(dia.informe.terminado_at) + REINTENTO if dia.estado == FALLO else None
         ultimo = grupos[-1] if grupos else None
-        if ultimo and (ultimo["estado"], ultimo["motivo"], ultimo["reintentar_desde"]) == (estado, motivo, reintento):
+        if ultimo and (ultimo["estado"], ultimo["motivo"], ultimo["reintentar_desde"]) == (
+            estado,
+            motivo,
+            dia.reintento,
+        ):
             ultimo["hasta"] = dia.fecha
         else:
             grupos.append(
@@ -151,7 +166,7 @@ def tramos(cobertura: list[Dia]) -> list[dict[str, Any]]:
                     "hasta": dia.fecha,
                     "estado": estado,
                     "motivo": motivo,
-                    "reintentar_desde": reintento,
+                    "reintentar_desde": dia.reintento,
                 }
             )
     return grupos
@@ -320,6 +335,12 @@ def _cerrar(sesion: Sesion, pedido: _Pedido, error: str) -> None:
         )
 
 
+def _olvidar(sesion: Sesion, pedido: _Pedido) -> NoReturn:
+    with sesion() as db:
+        db.query(MpInforme).filter(MpInforme.id == pedido.id).update({"archivo": None})
+    raise MpError("Mercado Pago ya no tiene el informe que hizo: hay que pedir otro")
+
+
 def _guardar(
     sesion: Sesion, cliente: MpCliente, pedido: _Pedido, informe: dict[str, Any], columnas: list[str], filas: list
 ) -> None:
@@ -407,9 +428,7 @@ def _avanzar(sesion: Sesion, cliente: MpCliente, lista: list[dict[str, Any]], pe
         if not informe and tarea and tarea.get("file_name") == pedido.archivo:
             informe = tarea
         if not informe:
-            with sesion() as db:
-                db.query(MpInforme).filter(MpInforme.id == pedido.id).update({"archivo": None})
-            raise MpError("Mercado Pago ya no tiene el informe que no se pudo leer: hay que pedir otro")
+            _olvidar(sesion, pedido)
     else:
         informe = tarea if tarea and _hecho(tarea) else _el_pedido(lista, pedido)
         if estado in _ABANDONADAS and not (informe and _hecho(informe)):
@@ -422,6 +441,8 @@ def _avanzar(sesion: Sesion, cliente: MpCliente, lista: list[dict[str, Any]], pe
         except MpSinRespuesta:
             raise
         except MpError as exc:
+            if isinstance(exc, MpNoEsta) and not any(i.get("file_name") == informe["file_name"] for i in lista):
+                _olvidar(sesion, pedido)
             raise MpError(
                 f"Mercado Pago ya hizo el informe, pero no se pudo leer. Se vuelve a leer ese, sin pedir otro. {exc}"
             ) from exc

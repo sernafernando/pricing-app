@@ -34,6 +34,10 @@ class MpError(Exception):
     """A plain reason, fit for the user: never the token, a name nor Mercado Pago's own text."""
 
 
+class MpNoEsta(MpError):
+    """404: Mercado Pago does not have what was asked for."""
+
+
 class MpSinRespuesta(MpError):
     """The call may or may not have been done: a POST is never repeated blindly after this."""
 
@@ -95,6 +99,8 @@ class MpCliente:
             raise MpSinRespuesta(f"Mercado Pago falló (HTTP {respuesta.status_code})")
         if respuesta.status_code == 429:
             raise MpEspera("Mercado Pago pidió esperar (HTTP 429)")
+        if respuesta.status_code == 404:
+            raise MpNoEsta("Mercado Pago rechazó la consulta (HTTP 404)")
         if respuesta.status_code >= 300:
             raise MpError(f"Mercado Pago rechazó la consulta (HTTP {respuesta.status_code})")
         return respuesta
