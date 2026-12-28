@@ -24,7 +24,7 @@ import time
 from dataclasses import dataclass
 from functools import cached_property
 from datetime import UTC, datetime, timedelta
-from typing import Any, Callable, Optional, Protocol
+from typing import Any, Callable, Optional, Protocol, Sequence
 
 import httpx
 from sqlalchemy import and_, or_
@@ -42,6 +42,7 @@ from app.services.whatsapp_accesos import Lector, visible
 from app.services.whatsapp_bandeja import Mensaje, _citados, _linea_util, _mensaje, mensaje_legible
 from app.services.whatsapp.live import Changes, publish_changes
 from app.services.whatsapp.numero import rechazo
+from app.services.whatsapp.tarjetas import TIPO_UNA, TIPO_VARIAS
 from app.services.whatsapp.waha_client import SesionWaha, WahaError
 from app.services.whatsapp.waha_sender import IMAGENES_EN_LINEA, WahaSender
 
@@ -78,6 +79,10 @@ class Sender(Protocol):
         reply_to: Optional[str] = None,
     ) -> dict[str, Any]: ...
 
+    def send_contacts(
+        self, session: str, chat_id: str, contactos: Sequence[tuple[str, str]], reply_to: Optional[str] = None
+    ) -> dict[str, Any]: ...
+
     def edit_text(self, session: str, chat_id: str, message_id: str, text: str) -> dict[str, Any]: ...
 
 
@@ -97,6 +102,20 @@ class Adjunto:
     def kind(self) -> str:
         """The stored message's kind, as GOWS names a photo or a document."""
         return "imageMessage" if self.mimetype in IMAGENES_EN_LINEA else "documentMessage"
+
+
+@dataclass(frozen=True)
+class Tarjetas:
+    """Contacts to send as cards, by phone. `buscar(linea)` brings their `(name, phone)` from the line's phone right
+    before the send, so a replay asks nothing; it raises `ContactoError` and then nothing is recorded nor sent."""
+
+    telefonos: tuple[str, ...]
+    buscar: Callable[[WhatsappPhone], list[tuple[str, str]]]
+
+    @property
+    def sha256(self) -> str:
+        """The replay identity: the same contacts in the same order."""
+        return hashlib.sha256(f"contactos:{','.join(self.telefonos)}".encode()).hexdigest()
 
 
 @dataclass(frozen=True)
@@ -174,6 +193,7 @@ def _guardar_mensaje(
     answer: dict[str, Any],
     reply_to: Optional[str],
     adjunto: Optional[Adjunto] = None,
+    contactos: Optional[list[tuple[str, str]]] = None,
 ) -> int:
     existente = db.query(WhatsappMessage.id).filter(WhatsappMessage.waha_id == waha_id).scalar()
     if existente is not None:  # the reconcile got there first
@@ -181,13 +201,17 @@ def _guardar_mensaje(
     ts = answer.get("timestamp")
     cuando = datetime.fromtimestamp(int(ts), UTC) if isinstance(ts, (int, float)) and ts > 0 else datetime.now(UTC)
     ack = answer.get("ack")
+    kind = adjunto.kind if adjunto else "conversation"
+    if contactos:
+        kind = TIPO_UNA if len(contactos) == 1 else TIPO_VARIAS
     mensaje = WhatsappMessage(
         waha_id=waha_id,
         phone_id=chat.phone_id,
         chat_id=chat.id,
         from_me=True,
         ts=cuando,
-        kind=adjunto.kind if adjunto else "conversation",
+        kind=kind,
+        contactos=[{"nombre": n, "telefonos": [t]} for n, t in contactos] if contactos else None,
         body=texto or None,
         ack=ack if isinstance(ack, int) else None,
         has_media=adjunto is not None,
@@ -331,6 +355,12 @@ def _cita(db: Session, chat: WhatsappChat, cita_id: Optional[int]) -> Optional[s
     return waha_id
 
 
+def _huella(adjunto: Optional[Adjunto], tarjetas: Optional[Tarjetas]) -> Optional[str]:
+    """What goes besides the text, for the replay identity."""
+    contenido = adjunto or tarjetas
+    return contenido.sha256 if contenido else None
+
+
 def _registrar(
     db: Session,
     envio: Optional[WhatsappEnvio],
@@ -341,6 +371,7 @@ def _registrar(
     reply_to: Optional[str],
     adjunto: Optional[Adjunto] = None,
     reenvio_de: Optional[int] = None,
+    tarjetas: Optional[Tarjetas] = None,
 ):
     """Record the send as `pendiente` before WAHA is called; None when another request holds it (409)."""
     if envio is not None:
@@ -351,8 +382,8 @@ def _registrar(
         usuario_id=usuario.id,
         texto=texto,
         reply_to_waha_id=reply_to,
-        media_sha256=adjunto.sha256 if adjunto else None,
-        media_mimetype=adjunto.mimetype if adjunto else None,
+        media_sha256=_huella(adjunto, tarjetas),
+        media_mimetype=adjunto.mimetype if adjunto else "text/vcard" if tarjetas else None,
         media_nombre=adjunto.nombre[:255] if adjunto else None,
         reenvio_de_mensaje_id=reenvio_de,
         estado="pendiente",
@@ -381,9 +412,11 @@ def enviar_texto(
     al_enviar: Optional[Callable[[WhatsappEnvio], None]] = None,
     adjunto: Optional[Adjunto] = None,
     reenvio_de: Optional[int] = None,
+    tarjetas: Optional[Tarjetas] = None,
 ) -> Resultado:
     """Send `texto` to chat `chat_id` from its own line; with `adjunto`, the file with `texto` as its caption (may
-    be empty). `reenvio_de`: the message a forward re-sends (recorded and audited). Raises `ContactoError` (404/403/409/502/503/504). Commits.
+    be empty); with `tarjetas`, those contact cards and no text (`services/whatsapp/contactos`). `reenvio_de`: the
+    message a forward re-sends (recorded and audited). Raises `ContactoError` (404/403/409/502/503/504). Commits.
     A `client_id` replays only for the same user, chat, text, quote and file; any other reuse is 409 and sends nothing.
     Another seller's customer on the shared line raises `ClienteAjeno` (409, nothing recorded) unless confirmed.
     `al_enviar(envio)`: runs once the text went out, in the same transaction as the envío turning `enviado` (W4
@@ -392,7 +425,7 @@ def enviar_texto(
     reply_to = _cita(db, chat, cita_id)
 
     envio = db.query(WhatsappEnvio).filter(WhatsappEnvio.client_id == client_id).first()
-    otro = (chat.id, usuario.id, texto, reply_to, adjunto.sha256 if adjunto else None)
+    otro = (chat.id, usuario.id, texto, reply_to, _huella(adjunto, tarjetas))
     previo = (
         (envio.chat_id, envio.usuario_id, envio.texto, envio.reply_to_waha_id, envio.media_sha256) if envio else None
     )
@@ -416,11 +449,15 @@ def enviar_texto(
 
     session, jid = phone.session, chat.jid  # read now: no query (nor pooled connection) while WAHA answers
     linea = copia_de_linea(phone)
+    contactos = None
+    if tarjetas is not None:
+        release_connection(db)  # it asks WAHA
+        contactos = tarjetas.buscar(linea)
     propio = sender is None
     # before anything is recorded: an unconfigured WAHA leaves nothing behind. A file may take a while to upload.
     waha = sender or (_sender(timeout=120.0) if adjunto else _sender())
     try:
-        envio = _registrar(db, envio, usuario, chat, texto, client_id, reply_to, adjunto, reenvio_de)
+        envio = _registrar(db, envio, usuario, chat, texto, client_id, reply_to, adjunto, reenvio_de, tarjetas)
         if envio is None:
             raise ContactoError("Ese mensaje se está enviando", status=409)
         envio.cliente_ajeno_confirmado_por = usuario.id if ajeno else None
@@ -438,6 +475,8 @@ def enviar_texto(
                     caption=texto or None,
                     reply_to=reply_to,
                 )
+            elif contactos:
+                answer = waha.send_contacts(session, jid, contactos, reply_to=reply_to)
             else:
                 answer = waha.send_text(session, jid, texto, reply_to=reply_to)
         except WahaError as error:
@@ -461,7 +500,7 @@ def enviar_texto(
             logger.error("whatsapp envio %s: sent, but caching its file failed (%s)", envio.id, type(error).__name__)
     if envio.waha_id:
         try:
-            envio.mensaje_id = _guardar_mensaje(db, chat, texto, envio.waha_id, answer, reply_to, adjunto)
+            envio.mensaje_id = _guardar_mensaje(db, chat, texto, envio.waha_id, answer, reply_to, adjunto, contactos)
         except Exception as error:  # noqa: BLE001 - the reconcile stores the message within 5 minutes anyway
             # the error type only: a database error's text may carry the INSERT's parameters (the customer's text)
             logger.error("whatsapp envio %s: sent, but storing its copy failed (%s)", envio.id, type(error).__name__)
@@ -486,6 +525,7 @@ def enviar_texto(
                 "caracteres": len(texto),
                 **({"cliente_ajeno": True, "vendedor": ajeno} if ajeno else {}),
                 **({"adjunto": {"mimetype": adjunto.mimetype, "bytes": len(adjunto.datos)}} if adjunto else {}),
+                **({"contactos": len(contactos)} if contactos else {}),  # how many: never whose
                 **({"reenvio_de": reenvio_de} if reenvio_de else {}),
             },
         )

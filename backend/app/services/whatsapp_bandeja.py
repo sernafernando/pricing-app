@@ -38,6 +38,7 @@ from app.services.cliente_contacto import COMP_ID, ContactoError, genericos
 from app.services.clientes_busqueda import condicion_busqueda
 from app.services.permisos_service import users_with_permissions, verificar_permiso
 from app.services.whatsapp import unread
+from app.services.whatsapp.tarjetas import en_texto
 from app.services.whatsapp_accesos import (
     TODAS_LINEAS,
     Lector,
@@ -150,6 +151,7 @@ class Mensaje:
     read_at: Optional[datetime] = None
     editado_at: Optional[datetime] = None
     editable_hasta: Optional[datetime] = None  # `editable_hasta`: None = never
+    contactos: Optional[List[Dict[str, Any]]] = None  # a contact card: `[{"nombre", "telefonos"}]`
 
 
 @dataclass
@@ -798,9 +800,10 @@ def _mensaje(m: WhatsappMessage, citados: Dict[str, List[WhatsappMessage]]) -> M
         q = _cita_de(m, citados.get(m.reply_to_waha_id, []))
         if q is not None:
             borrado = q.revoked_at is not None
+            texto = None if borrado else (q.body or en_texto(q.contactos))
             cita = Cita(
                 de_mi=bool(q.from_me),
-                texto=None if borrado or not q.body else q.body[:LARGO_VISTA],
+                texto=texto[:LARGO_VISTA] if texto else None,
                 media_tipo=None if borrado or not q.has_media else (q.media_mimetype or "application/octet-stream"),
             )
         else:
@@ -822,6 +825,7 @@ def _mensaje(m: WhatsappMessage, citados: Dict[str, List[WhatsappMessage]]) -> M
         read_at=m.read_at,
         editado_at=m.edited_at,
         editable_hasta=editable_hasta(m),
+        contactos=None if eliminado else m.contactos,
     )
 
 

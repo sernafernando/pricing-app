@@ -79,7 +79,8 @@ def _upsert_chats(db: Session, phone_id: int, mapped: list[MappedMessage]) -> di
 
 
 def store_messages(db: Session, phone_id: int, mapped: list[MappedMessage], changes: Optional[Changes] = None) -> int:
-    """Upsert the chats and messages; returns how many messages are new. A repeated message only raises `ack`.
+    """Upsert the chats and messages; returns how many messages are new. A repeated message only raises `ack` (and
+    completes a contact card stored without its contact).
     `changes` collects the messages stored or raised here, for the caller to publish after its commit."""
     unique = {}
     for m in mapped:
@@ -105,16 +106,19 @@ def store_messages(db: Session, phone_id: int, mapped: list[MappedMessage], chan
             "has_media": m.has_media,
             "media_mimetype": m.media_mimetype,
             "media_size": m.media_size,
+            "contactos": m.contactos,
         }
         for m in unique.values()
     ]
     stmt = insert(WhatsappMessage).values(rows)
     stored, new = WhatsappMessage.ack, stmt.excluded.ack
+    tarjeta, leida = WhatsappMessage.contactos, stmt.excluded.contactos
     stmt = stmt.on_conflict_do_update(
         index_elements=["waha_id"],
-        set_={"ack": func.greatest(stored, new)},
-        # only when the ack rose: a re-read (overlap, resumed page) rewrites nothing, so it leaves no dead tuple
-        where=new.is_not(None) & (stored.is_(None) | (new > stored)),
+        set_={"ack": func.greatest(stored, new), "contactos": func.coalesce(tarjeta, leida)},
+        # only when the ack rose or a card stored without its contact brings it: a re-read (overlap, resumed page)
+        # rewrites nothing, so it leaves no dead tuple
+        where=(new.is_not(None) & (stored.is_(None) | (new > stored))) | (tarjeta.is_(None) & leida.is_not(None)),
     ).returning(literal_column("xmax = 0"), WhatsappMessage.id, WhatsappMessage.chat_id)
     changes = changes if changes is not None else Changes()
     nuevos = 0

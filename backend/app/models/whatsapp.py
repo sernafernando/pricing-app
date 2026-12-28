@@ -133,6 +133,8 @@ class WhatsappMessage(Base):
     edited_at = Column(DateTime(timezone=True), nullable=True)
     revoked_at = Column(DateTime(timezone=True), nullable=True)
     edit_history = Column(JSONB, nullable=True)
+    # A contact card: `[{"nombre", "telefonos"}]` (services/whatsapp/tarjetas.py); NULL for any other message.
+    contactos = Column(JSONB(none_as_null=True), nullable=True)
     created_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
 
     __table_args__ = (

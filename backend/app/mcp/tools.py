@@ -235,6 +235,7 @@ EXCLUDED_ROUTES: dict[str, str] = {
     "/api/whatsapp/chats/{chat_id}": WHATSAPP_PERSONAL,
     "/api/whatsapp/chats/{chat_id}/derivar/vista-previa": WHATSAPP_PERSONAL,
     "/api/whatsapp/chats/{chat_id}/mensajes": WHATSAPP_PERSONAL,
+    "/api/whatsapp/chats/{chat_id}/contactos": WHATSAPP_PERSONAL,
     "/api/whatsapp/mensajes/{mensaje_id}/media": WHATSAPP_PERSONAL,
     "/api/whatsapp/accesos": WHATSAPP_PERSONAL,
     "/api/whatsapp/numeros": WHATSAPP_PERSONAL,
