@@ -3,6 +3,7 @@ import { ChevronRight } from 'lucide-react';
 import { CopyButton } from '../kit';
 import { usePermisos } from '../../contexts/PermisosContext';
 import ProductoMLAsPanel from '../promociones/ProductoMLAsPanel';
+import ClasicaAutoDeleteButton from '../clasicaAutoDelete/ClasicaAutoDeleteButton';
 import PanelPrices from './panel/PanelPrices';
 import { canViewProductPrices, pricePermissions } from '../pricing/productPricePermissions';
 import { buildColumns } from './columns';
@@ -302,6 +303,12 @@ export default function ProductPanel({
               />
               {productItemId != null && <ProductEnvioChoice key={`envio-${productItemId}`} productItemId={productItemId} onSaved={onListReload} />}
               <ProductCuotasConfig key={productItemId} productItemId={productItemId} onRecalculated={onCuotasRecalculated} />
+              <ClasicaAutoDeleteButton
+                key={`clasica-${productItemId}`}
+                itemId={productItemId}
+                descripcion={summary.label}
+                onRestored={onCuotasRecalculated}
+              />
             </>
           ) : (
             <>

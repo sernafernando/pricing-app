@@ -57,6 +57,9 @@ export const clasicaOriginTitle = (origin) => {
   return `Precio Clásica por ${what}: ${formatPercent(origin.markup)} → ${formatPrice(origin.price)}${since}.${rule ? ` Regla: ${rule}.` : ''}`;
 };
 
+// The deletion log (Admin) opened on one product's deletions.
+export const deletionsUrl = (codigo) => `/admin?tab=borrado-clasica&buscar=${encodeURIComponent(codigo)}`;
+
 // Restaurar of a deletion: the reason the button is disabled (the backend's `restore_blocked_reason`).
 export const restoreBlockedText = (d) =>
   d.restore_blocked_reason || 'No se puede restaurar este borrado.';

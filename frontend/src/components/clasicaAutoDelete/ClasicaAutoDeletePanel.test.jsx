@@ -1,6 +1,6 @@
 /** Admin → Borrado Clásica (clasica-auto-delete S1-S4): global criteria form and the undoable deletion list. */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
+import { act, render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import ClasicaAutoDeletePanel from './ClasicaAutoDeletePanel';
 import { reasonsLabel } from './clasicaAutoDelete';
 import { clasicaAutoDeleteAPI } from '../../services/api';
@@ -143,6 +143,49 @@ describe('ClasicaAutoDeletePanel', () => {
     await waitFor(() =>
       expect(clasicaAutoDeleteAPI.listDeletions).toHaveBeenLastCalledWith({ page: 1, page_size: 50, only_active: false }),
     );
+  });
+
+  it('searches the log on the server, from the first page, and says how many it found', async () => {
+    clasicaAutoDeleteAPI.listDeletions.mockResolvedValue({ data: { items: [DELETION], total: 120, page: 1, page_size: 50 } });
+    render(<ClasicaAutoDeletePanel />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Siguiente' }));
+    await waitFor(() => expect(clasicaAutoDeleteAPI.listDeletions).toHaveBeenLastCalledWith({ page: 2, page_size: 50, only_active: true }));
+
+    clasicaAutoDeleteAPI.listDeletions.mockResolvedValue({ data: { items: [], total: 0, page: 1, page_size: 50 } });
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Buscar en los precios borrados' }), { target: { value: ' 779123 ' } });
+
+    await waitFor(() =>
+      expect(clasicaAutoDeleteAPI.listDeletions).toHaveBeenLastCalledWith({ page: 1, page_size: 50, only_active: true, search: '779123' }),
+    );
+    expect(await screen.findByText('Ningún precio borrado coincide con la búsqueda')).toBeInTheDocument();
+    expect(screen.getByText('0 borrados')).toBeInTheDocument();
+  });
+
+  it('opened from a product, starts on its deletions, the restored ones included', async () => {
+    render(<ClasicaAutoDeletePanel initialSearch="COD-1" />);
+    await screen.findByRole('row', { name: /COD-1/ });
+    expect(clasicaAutoDeleteAPI.listDeletions).toHaveBeenCalledTimes(1);
+    expect(clasicaAutoDeleteAPI.listDeletions).toHaveBeenCalledWith({ page: 1, page_size: 50, only_active: false, search: 'COD-1' });
+    expect(screen.getByLabelText('Solo sin restaurar')).not.toBeChecked();
+  });
+
+  it('a slow answer to an older search does not replace the newer rows', async () => {
+    let answerOld;
+    clasicaAutoDeleteAPI.listDeletions.mockImplementation(({ search }) =>
+      search
+        ? Promise.resolve({ data: { items: [{ ...DELETION, codigo: 'NUEVO' }], total: 1 } })
+        : new Promise((resolve) => {
+            answerOld = resolve;
+          }),
+    );
+    render(<ClasicaAutoDeletePanel />);
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'nuevo' } });
+    await screen.findByRole('row', { name: /NUEVO/ });
+
+    await act(async () => answerOld({ data: { items: [{ ...DELETION, codigo: 'VIEJO' }], total: 1 } }));
+
+    expect(screen.queryByRole('row', { name: /VIEJO/ })).not.toBeInTheDocument();
+    expect(screen.getByRole('row', { name: /NUEVO/ })).toBeInTheDocument();
   });
 
   it('says the safety markup replaced an average without Clásica sales', async () => {

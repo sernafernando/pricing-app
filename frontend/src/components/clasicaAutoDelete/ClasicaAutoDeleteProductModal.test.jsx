@@ -9,6 +9,9 @@ vi.mock('../../services/api', () => ({
   clasicaAutoDeleteAPI: { getProduct: vi.fn(), getSettings: vi.fn(), saveProduct: vi.fn(), restore: vi.fn() },
 }));
 
+let granted = () => true;
+vi.mock('../../contexts/PermisosContext', () => ({ usePermisos: () => ({ tienePermiso: (code) => granted(code) }) }));
+
 const DELETION = {
   id: 9,
   item_id: 55,
@@ -42,6 +45,7 @@ const renderModal = (props = {}) =>
 
 beforeEach(() => {
   vi.clearAllMocks();
+  granted = () => true;
   clasicaAutoDeleteAPI.getProduct.mockResolvedValue({ data: STATE });
   clasicaAutoDeleteAPI.getSettings.mockResolvedValue({
     data: { stock_days: 30, paused_days: 45, unchanged_days: 30, action: 'delete', safety_markup: 8 },
@@ -120,6 +124,43 @@ describe('ClasicaAutoDeleteProductModal', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Restaurar' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Sí, restaurar' }));
     await waitFor(() => expect(clasicaAutoDeleteAPI.restore).toHaveBeenCalledWith(9));
+  });
+
+  it('tells the caller after a restore, not when it fails', async () => {
+    const onRestored = vi.fn();
+    clasicaAutoDeleteAPI.restore.mockRejectedValueOnce({ response: { status: 409, data: { detail: 'Ya tiene precio' } } });
+    clasicaAutoDeleteAPI.restore.mockResolvedValue({ data: {} });
+    renderModal({ onRestored });
+    for (const calls of [0, 1]) {
+      fireEvent.click(await screen.findByRole('button', { name: 'Restaurar' }));
+      fireEvent.click(await screen.findByRole('button', { name: 'Sí, restaurar' }));
+      await waitFor(() => expect(clasicaAutoDeleteAPI.restore).toHaveBeenCalledTimes(calls + 1));
+      await waitFor(() => expect(onRestored).toHaveBeenCalledTimes(calls));
+    }
+  });
+
+  it('links to the log filtered by the product, only for who may open Administración', async () => {
+    const { unmount } = renderModal();
+    expect(await screen.findByRole('link', { name: 'Ver borrados' })).toHaveAttribute(
+      'href',
+      '/admin?tab=borrado-clasica&buscar=COD-9',
+    );
+    unmount();
+    granted = (code) => code !== 'admin.ver_panel';
+    renderModal();
+    await screen.findByText('Último borrado');
+    expect(screen.queryByRole('link', { name: 'Ver borrados' })).not.toBeInTheDocument();
+  });
+
+  it('Escape closes the confirmation first, then the modal', async () => {
+    const onClose = vi.fn();
+    renderModal({ onClose });
+    fireEvent.click(await screen.findByRole('button', { name: 'Restaurar' }));
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(screen.queryByText('Confirmar restauración')).not.toBeInTheDocument();
+    expect(onClose).not.toHaveBeenCalled();
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 
   it('shows the 409 detail when the restore conflicts', async () => {

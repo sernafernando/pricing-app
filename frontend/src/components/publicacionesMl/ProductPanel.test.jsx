@@ -82,6 +82,12 @@ vi.mock('./panel/ProductCuotasConfig', () => ({
   ),
 }));
 
+vi.mock('../clasicaAutoDelete/ClasicaAutoDeleteButton', () => ({
+  default: ({ itemId, descripcion, onRestored }) => (
+    <button type="button" onClick={onRestored}>{`borrado clasica of ${itemId} ${descripcion}`}</button>
+  ),
+}));
+
 vi.mock('./panel/ProductEnvioChoice', () => ({
   default: ({ productItemId, onSaved }) => (
     <div data-testid="product-envio">
@@ -630,6 +636,15 @@ describe('ProductPanel', () => {
       expect(screen.getByTestId('product-prices')).toHaveAttribute('data-read-again', '1');
       // A remount would drop a price edit the user has open beside the settings.
       expect(pricesMounts.count).toBe(before);
+      expect(onListReload).toHaveBeenCalledTimes(1);
+    });
+
+    it("a restored Clásica price reads the product's prices again and reloads the list", async () => {
+      const onListReload = vi.fn();
+      renderPanel({ onListReload });
+      await userEvent.click(tab('Precios'));
+      await userEvent.click(screen.getByRole('button', { name: /^borrado clasica of 4101 \S/ }));
+      expect(screen.getByTestId('product-prices')).toHaveAttribute('data-read-again', '1');
       expect(onListReload).toHaveBeenCalledTimes(1);
     });
 
