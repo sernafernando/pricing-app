@@ -46,7 +46,7 @@ beforeEach(() => {
     }
     return { data: { logisticas: logisticas(), codigos_postales: CPS } };
   });
-  api.put.mockResolvedValue({ data: { cambiados: 1, apagados: ['1814'] } });
+  api.put.mockResolvedValue({ data: { cambiados: ['1814'], apagados: ['1814'] } });
 });
 
 const PANTALLAS = [

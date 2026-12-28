@@ -63,7 +63,8 @@ class CambiarZonasRequest(BaseModel):
 
 
 class CambiarZonasResponse(BaseModel):
-    cambiados: int
+    # What this change really turned on or off: undoing it must touch only these.
+    cambiados: List[str]
     # What the logistics does not do after the change.
     apagados: List[str]
 
@@ -192,7 +193,7 @@ def cambiar_zonas(
         .filter(LogisticaCpApagado.logistica_id == logistica_id)
         .order_by(LogisticaCpApagado.codigo_postal)
     )
-    return CambiarZonasResponse(cambiados=len(cambiados), apagados=[cp for (cp,) in apagados])
+    return CambiarZonasResponse(cambiados=cambiados, apagados=[cp for (cp,) in apagados])
 
 
 @router.get(
