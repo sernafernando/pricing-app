@@ -3,7 +3,7 @@
 It is a manual shipment like any other (`etiquetas_envio`): Envíos lists it, scans it and pays it as always. What makes
 it of a sale is `sale_order_id`, never its invoice: another invoice of the same sale leaves it as it is.
 
-- It is loaded as soon as the sale is saved. A second one while another is active has to be asked for.
+- It is loaded as soon as the sale is saved. A second one is loaded only by who was seeing the first.
 - From here it is corrected only until it is scanned or sent. Afterwards, in Envíos.
 - Annulling the sale cancels it, unless it is already on its way: somebody has to go and get it.
 - Its cost has the sources of ventas por fuera (`ventas_fuera_pdf/envios`), and it always counts in the sale's markup,
@@ -32,7 +32,15 @@ from app.models.odoo_cliente import OdooCliente
 from app.models.tb_customer import TBCustomer
 from app.models.transporte import Transporte
 from app.models.usuario import Usuario
-from app.models.venta_pedido import ANULADO, EMITIDO, FACTURA, NOTA_CREDITO, VentaDocumento, VentaPedido
+from app.models.venta_pedido import (
+    ANULADO,
+    EMITIDO,
+    FACTURA,
+    NOTA_CREDITO,
+    VentaDocumento,
+    VentaDocumentoLinea,
+    VentaPedido,
+)
 from app.schemas.sale_shipments import (
     CarrierOut,
     NewShipmentIn,
@@ -204,8 +212,8 @@ def load(db: Session, usuario: Usuario, pedido_id: int, data: NewShipmentIn) -> 
         .select_from(EtiquetaEnvio)
         .where(EtiquetaEnvio.sale_order_id == pedido.id, EtiquetaEnvio.flag_envio.is_(None))
     )
-    if active and not data.another:
-        raise CambioAjeno("Esta venta ya tiene un envío cargado. Fijate si es el mismo antes de cargar otro.")
+    if active > data.seen:
+        raise CambioAjeno("Esta venta ya tiene un envío cargado. Fijate en la caja Envío antes de cargar otro.")
     _check_choices(db, data)
     shipment = manual_shipment.create(
         db,
@@ -320,13 +328,26 @@ def _shown(db: Session, field: str, value: object) -> Optional[str]:
 
 
 def is_invoiced() -> ColumnElement[bool]:
-    """SQL: the shipment's sale has an invoice that was issued and not credited."""
+    """SQL: the shipment's sale has an invoice that was issued and not wholly credited (`ventas_pedidos.acreditadas`)."""
     invoice, note = aliased(VentaDocumento), aliased(VentaDocumento)
-    credited = exists().where(note.origen_id == invoice.id, note.clase == NOTA_CREDITO, note.estado == EMITIDO)
+    of_invoice, of_note = aliased(VentaDocumentoLinea), aliased(VentaDocumentoLinea)
+    invoiced = (
+        select(func.sum(of_invoice.cantidad))
+        .where(of_invoice.documento_id == invoice.id)
+        .correlate(invoice)
+        .scalar_subquery()
+    )
+    credited = (
+        select(func.coalesce(func.sum(of_note.cantidad), 0))
+        .join(note, of_note.documento_id == note.id)
+        .where(note.origen_id == invoice.id, note.clase == NOTA_CREDITO, note.estado == EMITIDO)
+        .correlate(invoice)
+        .scalar_subquery()
+    )
     return (
         exists()
         .where(invoice.pedido_id == EtiquetaEnvio.sale_order_id, invoice.clase == FACTURA, invoice.estado == EMITIDO)
-        .where(~credited)
+        .where(credited < invoiced)
         .correlate(EtiquetaEnvio)
     )
 

@@ -7,7 +7,7 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import Annotated, Optional
 
-from pydantic import BaseModel, ConfigDict, StringConstraints, field_validator
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
 
 
 def _text(maximum: int):
@@ -40,8 +40,8 @@ class ShipmentIn(BaseModel):
 
 
 class NewShipmentIn(ShipmentIn):
-    # The person knows that the sale has one already.
-    another: bool = False
+    # How many in force the person was seeing: with more there, somebody loaded one meanwhile, or this one was sent twice.
+    seen: int = Field(default=0, ge=0)
 
 
 class CarrierOut(BaseModel):

@@ -27,7 +27,7 @@ from app.models.odoo_cliente import OdooCliente
 from app.models.tb_customer import TBCustomer
 from app.models.transporte import Transporte
 from app.models.usuario import AuthProvider, Usuario
-from app.models.venta_pedido import CONFIRMADO, VentaPedido, VentaPedidoLinea
+from app.models.venta_pedido import CONFIRMADO, VentaPedido, VentaPedidoLinea, NOTA_CREDITO, VentaDocumento
 from app.routers import ventas_fuera_pedidos as router
 from app.schemas.sale_shipments import NewShipmentIn
 from app.services import sale_shipments
@@ -190,11 +190,21 @@ def test_a_second_one_is_asked_for_on_purpose(client, db) -> None:
     first = _loaded(client, sale)
     r = _load(client, sale)
     assert r.status_code == 409 and "ya tiene un envío" in _mensaje(r)
-    assert _loaded(client, sale, another=True)["shipping_id"] != first["shipping_id"]
+    assert _loaded(client, sale, seen=1)["shipping_id"] != first["shipping_id"]
     for s in _view(client, sale)["shipments"]:
         _row(db, s["shipping_id"]).flag_envio = "envio_cancelado"
     db.flush()
     assert _load(client, sale).status_code == 201  # the cancelled ones do not count
+
+
+def test_a_second_one_sent_twice_is_one(client) -> None:
+    """The first answer was lost, and the person tries again."""
+    sale = _guardar(client)
+    _loaded(client, sale)
+    assert _load(client, sale, seen=1).status_code == 201
+    r = _load(client, sale, seen=1)
+    assert r.status_code == 409 and "Fijate en la caja" in _mensaje(r)
+    assert len(_view(client, sale)["shipments"]) == 2
 
 
 @pytest.fixture()
@@ -286,17 +296,17 @@ def test_who_may(client, db, usuario) -> None:
     seen = _view(client, sale)
     assert (seen["can_load"], seen["prefill"], seen["logisticas"]) == (False, None, [])
     assert seen["shipments"][0]["can_correct"] is False
-    assert client.post(path, json=_data(another=True)).status_code == 403
+    assert client.post(path, json=_data(seen=1)).status_code == 403
     assert client.put(f"{path}/{shipment['shipping_id']}", json=_data()).status_code == 403
 
     usuario._permisos_cache = {LOAD, SEE}
     assert client.get(path).status_code == 403
-    assert client.post(path, json=_data(another=True)).status_code == 403
+    assert client.post(path, json=_data(seen=1)).status_code == 403
 
     usuario._permisos_cache = {PERMISO, LOAD}
     usuario.sm_id = BETO  # the sale is Ana's
     assert client.get(path).status_code == 403
-    assert client.post(path, json=_data(another=True)).status_code == 403
+    assert client.post(path, json=_data(seen=1)).status_code == 403
     assert client.put(f"{path}/{shipment['shipping_id']}", json=_data()).status_code == 403
     assert _cancel(client, sale).status_code == 403
 
@@ -307,7 +317,7 @@ def test_switched_off_nothing_is_loaded(client, db, monkeypatch) -> None:
     monkeypatch.setattr(settings, "SALE_SHIPMENTS_ENABLED", False)
     seen = _view(client, sale)
     assert (seen["enabled"], seen["can_load"], len(seen["shipments"])) == (False, False, 1)
-    r = _load(client, sale, another=True)
+    r = _load(client, sale, seen=1)
     assert r.status_code == 409 and "todavía no está habilitado" in _mensaje(r)
     path = f"{URL}/{sale['id']}/envios/{shipment['shipping_id']}"
     assert client.put(path, json=_data(phone="1")).status_code == 409
@@ -435,7 +445,7 @@ def test_the_cost_always_counts_in_the_markup_and_once(client, db, usuario, carr
     db.flush()
     assert _view(client, charged)["markup"] == "15.01"
 
-    _loaded(client, charged, logistica_id=carrier.id, another=True)
+    _loaded(client, charged, logistica_id=carrier.id, seen=1)
     assert _view(client, charged)["markup"] == "-40.59"  # both are paid
 
 
@@ -500,6 +510,11 @@ def test_envios_says_whether_the_sale_is_invoiced(client, db, usuario, venta, wo
     assert shown() == (venta["id"], "Sin facturar")
     _credited_after(client, venta, worker, lambda: shown() == (venta["id"], "Facturado"))
     assert shown() == (venta["id"], "Sin facturar")
+    # Credited in part, the invoice is still the sale's.
+    note = db.scalars(select(VentaDocumento).where(VentaDocumento.clase == NOTA_CREDITO)).one()
+    note.lineas[0].cantidad -= 1
+    db.flush()
+    assert shown() == (venta["id"], "Facturado")
 
 
 def _credited_after(client, sale, worker, check) -> None:
@@ -523,6 +538,8 @@ def test_what_is_done_in_envios_is_in_the_history(client, db, usuario) -> None:
         False,
     )
     masivo = {"shipping_ids": [number], "flag_envio": None}
+    assert client.put("/api/etiquetas-envio/flag-masivo", json=masivo).status_code == 200
+    # Sent again, it changes nothing and says nothing.
     assert client.put("/api/etiquetas-envio/flag-masivo", json=masivo).status_code == 200
     r = client.request("DELETE", "/api/etiquetas-envio", json={"shipping_ids": [number]})
     assert r.status_code == 200, r.text

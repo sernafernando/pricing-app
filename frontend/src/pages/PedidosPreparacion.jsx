@@ -121,8 +121,12 @@ export default function PedidosPreparacion() {
 
   // Tab activa — se resuelve dinámicamente según permisos
   // `?tab=envios-flex&fecha=2026-12-29&envio=MAN_...`: the link of a shipment in its venta por fuera.
-  const [pedido] = useState(() => Object.fromEntries(new URLSearchParams(window.location.search)));
+  const [pedido, setPedido] = useState(() => Object.fromEntries(new URLSearchParams(window.location.search)));
   const [tabActiva, setTabActiva] = useState('');
+  const elegirTab = (tab) => {
+    setPedido({}); // the link opens it once, not each time that somebody comes back to the tab
+    setTabActiva(tab);
+  };
 
   // Filtros
   const [tipoEnvio, setTipoEnvio] = useState('');
@@ -503,7 +507,7 @@ export default function PedidosPreparacion() {
         {puedeVerPreparacion && (
           <button
             className={`${styles.tabBtn} ${tabActiva === 'preparacion' ? styles.tabActiva : ''}`}
-            onClick={() => setTabActiva('preparacion')}
+            onClick={() => elegirTab('preparacion')}
           >
             <Package size={16} /> Preparación
           </button>
@@ -511,7 +515,7 @@ export default function PedidosPreparacion() {
         {puedeVerPendientes && (
           <button
             className={`${styles.tabBtn} ${tabActiva === 'export' ? styles.tabActiva : ''}`}
-            onClick={() => setTabActiva('export')}
+            onClick={() => elegirTab('export')}
           >
             <ClipboardList size={16} /> Pedidos Pendientes
           </button>
@@ -519,7 +523,7 @@ export default function PedidosPreparacion() {
         {puedeVerCodigosPostales && (
           <button
             className={`${styles.tabBtn} ${tabActiva === 'codigos-postales' ? styles.tabActiva : ''}`}
-            onClick={() => setTabActiva('codigos-postales')}
+            onClick={() => elegirTab('codigos-postales')}
           >
             <MapPin size={16} /> Códigos Postales
           </button>
@@ -527,7 +531,7 @@ export default function PedidosPreparacion() {
         {puedeVerEnviosFlex && (
           <button
             className={`${styles.tabBtn} ${tabActiva === 'envios-flex' ? styles.tabActiva : ''}`}
-            onClick={() => setTabActiva('envios-flex')}
+            onClick={() => elegirTab('envios-flex')}
           >
             <Truck size={16} /> Envíos Flex
           </button>
@@ -535,7 +539,7 @@ export default function PedidosPreparacion() {
         {puedeVerCheckeoColecta && (
           <button
             className={`${styles.tabBtn} ${tabActiva === 'checkeo-colecta' ? styles.tabActiva : ''}`}
-            onClick={() => setTabActiva('checkeo-colecta')}
+            onClick={() => elegirTab('checkeo-colecta')}
           >
             <ClipboardCheck size={16} /> Checkeo Colecta
           </button>
@@ -543,7 +547,7 @@ export default function PedidosPreparacion() {
         {puedeVerPistoleado && (
           <button
             className={`${styles.tabBtn} ${tabActiva === 'pistoleado' ? styles.tabActiva : ''}`}
-            onClick={() => setTabActiva('pistoleado')}
+            onClick={() => elegirTab('pistoleado')}
           >
             <ScanBarcode size={16} /> Pistoleado
           </button>
@@ -551,7 +555,7 @@ export default function PedidosPreparacion() {
         {puedeVerEtiquetasML && (
           <button
             className={`${styles.tabBtn} ${tabActiva === 'etiquetas-ml' ? styles.tabActiva : ''}`}
-            onClick={() => setTabActiva('etiquetas-ml')}
+            onClick={() => elegirTab('etiquetas-ml')}
           >
             <Printer size={16} /> Etiquetas ML
           </button>

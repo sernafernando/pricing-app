@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { ExternalLink, Pencil, Printer, Truck } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { usePermisos } from '../../contexts/PermisosContext';
+import { useCoalescedReload } from '../../hooks/useCoalescedReload';
 import { useSSEChannel } from '../../hooks/useSSEChannel';
 import api from '../../services/api';
 import { emptyShipment, shipmentBody } from '../../utils/shipmentForm';
@@ -61,7 +62,9 @@ function useShipments(saleId, version) {
       turn.current += 1;
     };
   }, [refresh, version]);
-  useSSEChannel('etiquetas:changed', refresh, { onOpen: refresh });
+  // Of every shipment there is: a burst of scans is one reading.
+  const changed = useCoalescedReload(refresh);
+  useSSEChannel('etiquetas:changed', changed, { onOpen: changed });
   return { ...state, url, show, refresh };
 }
 
@@ -151,7 +154,7 @@ function Warnings({ shipments, cancelled }) {
 export default function SaleShipments({ saleId, version, cancelled, unsaved }) {
   const { tienePermiso } = usePermisos();
   const { data, error, url, show, refresh } = useShipments(saleId, version);
-  // `{ form, shippingId, another }`: a new one has no `shippingId`; `another`, it was asked for with one there already.
+  // `{ form, shippingId, seen }`: a new one has no `shippingId`; `seen`, how many were in force when it was asked for.
   const [editing, setEditing] = useState(null);
   const [printing, setPrinting] = useState(null);
   const [saving, setSaving] = useState(false);
@@ -165,14 +168,14 @@ export default function SaleShipments({ saleId, version, cancelled, unsaved }) {
   };
 
   const save = async () => {
-    const { form, shippingId, another } = editing;
+    const { form, shippingId, seen } = editing;
     setSaving(true);
     setProblem(null);
     try {
       const body = shipmentBody(form);
       const answer = shippingId
         ? await api.put(`${url}/${encodeURIComponent(shippingId)}`, body)
-        : await api.post(url, { ...body, another });
+        : await api.post(url, { ...body, seen });
       show(answer.data);
       setEditing(null);
       setNotice(shippingId ? 'Se corrigió el envío.' : 'Se cargó el envío.');
@@ -259,7 +262,7 @@ export default function SaleShipments({ saleId, version, cancelled, unsaved }) {
                 type="button"
                 className={`btn-tesla ${active.length ? 'ghost sm' : 'outline-subtle-primary'}`}
                 disabled={unsaved}
-                onClick={() => open(data.prefill, { another: active.length > 0 })}
+                onClick={() => open(data.prefill, { seen: active.length })}
               >
                 <Truck size={16} aria-hidden="true" /> {active.length ? 'Cargar otro envío' : 'Cargar envío'}
               </button>

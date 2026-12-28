@@ -1,6 +1,7 @@
 /** The link of a shipment in its venta por fuera opens Envíos Flex on it, and only for who may see that tab. */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import PedidosPreparacion from './PedidosPreparacion';
 
 let permisos;
@@ -27,5 +28,16 @@ describe('the link of a shipment', () => {
     permisos = CODIGOS.concat(flex ? FLEX : []);
     render(<PedidosPreparacion />);
     expect(await screen.findByText(text)).toBeInTheDocument();
+  });
+
+  it('opens it once: coming back to the tab is as always', async () => {
+    const user = userEvent.setup();
+    window.history.replaceState({}, '', '/pedidos-preparacion?tab=envios-flex&fecha=2026-12-29&envio=MAN_1');
+    permisos = CODIGOS.concat(FLEX);
+    render(<PedidosPreparacion />);
+    await screen.findByText('envíos 2026-12-29 MAN_1');
+    await user.click(screen.getByRole('button', { name: /Códigos Postales/i }));
+    await user.click(screen.getByRole('button', { name: /Envíos Flex/i }));
+    expect(screen.getByText('envíos undefined undefined')).toBeInTheDocument();
   });
 });

@@ -83,7 +83,7 @@ describe('loading it', () => {
       deposito_mensaje: 'Frágil',
       logistica_id: 2,
       transporte_id: null,
-      another: false,
+      seen: 0,
     });
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(screen.getByText('Pendiente')).toBeVisible();
@@ -101,7 +101,7 @@ describe('loading it', () => {
     expect(dialog().getByLabelText('Observaciones')).toHaveValue('Timbre 2');
     await waitFor(() => expect(button('Cargar otro envío')).not.toBeNull());
     await user.click(dialog().getByRole('button', { name: 'Crear envío' }));
-    expect(api.post.mock.calls.map(([, { another }]) => another)).toEqual([false, false]);
+    expect(api.post.mock.calls.map(([, { seen }]) => seen)).toEqual([0, 0]);
   });
 
   it('another one is asked for on purpose', async () => {
@@ -110,7 +110,7 @@ describe('loading it', () => {
     await user.click(button('Cargar otro envío'));
     api.post.mockResolvedValue({ data: SHIPMENTS.loaded });
     await user.click(dialog().getByRole('button', { name: 'Crear envío' }));
-    expect(api.post.mock.calls[0][1].another).toBe(true);
+    expect(api.post.mock.calls[0][1].seen).toBe(1);
   });
 
   it('not with changes that are not saved', async () => {
@@ -173,7 +173,17 @@ describe('one that is there', () => {
     const [[url, body]] = api.put.mock.calls;
     expect(url).toBe(ONE);
     expect(body).toMatchObject({ street_number: '900', logistica_id: 9, fecha_envio: '2026-12-29' });
-    expect(body).not.toHaveProperty('another');
+    expect(body).not.toHaveProperty('seen');
+  });
+
+  it('says why a label is not printed', async () => {
+    const user = userEvent.setup();
+    await show(SHIPMENTS.loaded);
+    await user.click(button('Imprimir etiqueta'));
+    api.get.mockRejectedValueOnce(failure(404, 'Ese envío no está.'));
+    await user.click(button('Imprimir'));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Ese envío no está.');
+    expect(printZpl).not.toHaveBeenCalled();
   });
 
   it('prints a label for each package', async () => {
@@ -190,7 +200,6 @@ describe('one that is there', () => {
     expect(await screen.findByRole('status')).toHaveTextContent('La etiqueta se mandó a la impresora.');
     expect(api.get).toHaveBeenCalledWith(`/etiquetas-envio/${SHIPMENT.shipping_id}/etiqueta-manual`, {
       params: { num_bultos: 3, tipo_domicilio_manual: 'Comercial' },
-      responseType: 'text',
     });
     expect(printZpl).toHaveBeenCalledWith('^XA^XZ', SHIPMENT.shipping_id);
   });
@@ -200,6 +209,9 @@ describe('one that is there', () => {
     change({ version: 'v2' });
     await waitFor(() => expect(reads()).toBe(2));
     expect(live.channel).toBe('etiquetas:changed');
+    // A burst is one reading.
+    await act(async () => [1, 2, 3].forEach(() => live.callback()));
+    await waitFor(() => expect(reads()).toBe(3));
     await act(async () => live.callback());
     expect(reads()).toBe(3);
   });

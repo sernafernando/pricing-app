@@ -20,9 +20,9 @@ export default function PrintLabelDialog({ shippingId, onDone, onClose }) {
     setPrinting(true);
     setError(null);
     try {
+      // Without a `responseType`: the ZPL comes as text anyway, and a refusal as the object that says why.
       const { data } = await api.get(`/etiquetas-envio/${shippingId}/etiqueta-manual`, {
         params: { num_bultos: count, tipo_domicilio_manual: address },
-        responseType: 'text',
       });
       const { method } = await printZpl(data, shippingId);
       onDone(method === 'zebra' ? 'La etiqueta se mandó a la impresora.' : 'No hay impresora Zebra: la etiqueta se descargó.');
