@@ -22,6 +22,7 @@ import logging
 import re
 from collections import defaultdict
 from collections.abc import Iterable, Sequence
+from datetime import UTC, date, datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any, Optional
 
@@ -66,13 +67,21 @@ _NUMBER = re.compile(r"^(\d{5})-(\d{8})$")
 ZERO, CENT = Decimal(0), Decimal("0.01")
 # Two amounts of the same sale, rounded by different systems.
 SAME_AMOUNT = Decimal(1)
+# How long after its last invoice or shipment a sale's shipping cost is still looked at: it runs every few minutes.
+SHIPPING_WINDOW = timedelta(days=90)
 
 DOC, OP, LINE = VentaDocumento, VentaFueraOperacion, VentaFueraOperacionLinea
 
 
-def sync(db: Session) -> dict[str, int]:
-    """Writes the operations that are missing and puts every shipping cost up to date. The caller commits."""
-    done = {"operations": _add_missing(db), "shipping": _update_shipping(db)}
+def sync(db: Session, today: Optional[date] = None) -> dict[str, int]:
+    """Writes the operations that are missing and puts the shipping costs up to date (`SHIPPING_WINDOW`). The caller
+    commits. What fails is logged, tried again the next time, and does not stop the rest."""
+    done = {"operations": _add_missing(db), "shipping": 0}
+    try:
+        with db.begin_nested():
+            done["shipping"] = _update_shipping(db, today or datetime.now(UTC).date())
+    except Exception:  # noqa: BLE001 - the operations are kept without it
+        logger.exception("the shipping costs of the sales of Pricing were not updated")
     return {name: count for name, count in done.items() if count}
 
 
@@ -122,9 +131,14 @@ def _add_missing(db: Session) -> int:
         if number is None:
             logger.error("document %s has a number that is not a document's: left out", document.id)
             continue
-        db.add(_operation(document, number, sm_id, sellers.get(sm_id) or "", customer or "", codes, costs))
+        document_id = document.id
+        try:
+            with db.begin_nested():
+                db.add(_operation(document, number, sm_id, sellers.get(sm_id) or "", customer or "", codes, costs))
+        except Exception:  # noqa: BLE001 - one of them does not hold the others back
+            logger.exception("document %s was not added to the operations", document_id)
+            continue
         added += 1
-    db.flush()
     return added
 
 
@@ -209,8 +223,13 @@ def _shipments(db: Session, sale_ids: Iterable[int]) -> dict[int, list[tuple[Eti
     return of_sale
 
 
-def _update_shipping(db: Session) -> int:
+def _update_shipping(db: Session, today: date) -> int:
     """How many invoices changed."""
+    since = today - SHIPPING_WINDOW
+    recent = or_(
+        DOC.pedido_id.in_(select(VentaDocumento.pedido_id).where(VentaDocumento.fecha >= since)),
+        DOC.pedido_id.in_(select(EtiquetaEnvio.sale_order_id).where(EtiquetaEnvio.fecha_envio >= since)),
+    )
     costed = exists().where(LINE.operacion_id == OP.id, LINE.item_id.in_(ENVIOS), LINE.precio_costo != 0)
     shipped = exists().where(EtiquetaEnvio.sale_order_id == DOC.pedido_id)
     given_back, note = aliased(VentaDocumentoLinea), aliased(VentaDocumento)
@@ -228,7 +247,7 @@ def _update_shipping(db: Session) -> int:
     rows = db.execute(
         select(DOC.pedido_id, OP, ventas_pedidos.is_credited(DOC), charge_given_back)
         .join(OP, _is_operation_of(DOC))
-        .where(DOC.clase == FACTURA, or_(shipped.correlate(DOC), costed.correlate(OP)))
+        .where(DOC.clase == FACTURA, recent, or_(shipped.correlate(DOC), costed.correlate(OP)))
         .options(selectinload(OP.lineas))
         .order_by(DOC.id)
     ).all()
@@ -242,6 +261,8 @@ def _update_shipping(db: Session) -> int:
         standing = [operation for operation, credited, _ in invoices if not credited]
         bearer = standing[0] if standing else invoices[-1][0]
         total = _cents(sum((cost for _, cost in shipments.get(sale_id, ())), ZERO))
+        if any(_by_hand(line) for operation, _, _ in invoices for line in operation.lineas):
+            total = ZERO  # that cost is the one of the shipment, on whichever invoice it was typed
         for operation, _, returned in invoices:
             changed += _put_shipping(operation, total if operation is bearer else ZERO, returned)
     db.flush()
@@ -249,14 +270,10 @@ def _update_shipping(db: Session) -> int:
 
 
 def _put_shipping(operation: VentaFueraOperacion, cost: Decimal, charge_given_back: bool) -> bool:
-    """The invoice's shipping cost, in one line. A cost typed by hand is the shipment's: nothing is added to it."""
+    """The invoice's shipping cost, in one line. A cost typed by hand is never touched."""
     own = next((ln for ln in operation.lineas if is_own_row(ln)), None)
-    charges = [ln for ln in operation.lineas if ln.item_id in ENVIOS and ln is not own]
-    if any(ln.override_estado == APLICADO for ln in charges):
-        carrier, cost = None, ZERO
-        charges = []
-    else:
-        carrier = None if charge_given_back else lleva_el_envio(charges)
+    charges = [ln for ln in operation.lineas if ln.item_id in ENVIOS and ln is not own and not _by_hand(ln)]
+    carrier = None if charge_given_back else lleva_el_envio(charges)
     changed = False
     for ln in charges:
         due = cost if ln is carrier else ZERO
@@ -286,6 +303,10 @@ def _put_shipping(operation: VentaFueraOperacion, cost: Decimal, charge_given_ba
     if own is not None and own.precio_costo != due:
         own.precio_costo, changed = due, True
     return changed
+
+
+def _by_hand(line: VentaFueraOperacionLinea) -> bool:
+    return line.item_id in ENVIOS and line.override_estado == APLICADO
 
 
 def is_own_row(line: Any) -> bool:
@@ -344,8 +365,10 @@ def possible_doubles(db: Session, ids: Sequence[int], scope: Optional[Sequence[s
     mine, other = aliased(OP), aliased(OP)
 
     def stands(invoice: Any) -> ColumnElement[bool]:
+        # Pricing knows which invoice each note credits (below). Of the others only the customer and the amount say it.
         note = aliased(OP)
         credited = exists().where(
+            invoice.origen != ORIGEN_PRICING,
             note.origen == invoice.origen,
             note.tipo == CREDIT_NOTE,
             note.cliente_codigo == invoice.cliente_codigo,
@@ -359,7 +382,14 @@ def possible_doubles(db: Session, ids: Sequence[int], scope: Optional[Sequence[s
         )
 
     consulta = (
-        select(mine.id, other.tipo, other.letra, other.punto_venta, other.numero)
+        select(
+            mine.id,
+            case((mine.origen == ORIGEN_PRICING, mine.id), else_=other.id),
+            other.tipo,
+            other.letra,
+            other.punto_venta,
+            other.numero,
+        )
         .join(
             other,
             and_(
@@ -374,7 +404,18 @@ def possible_doubles(db: Session, ids: Sequence[int], scope: Optional[Sequence[s
     )
     if scope is not None:
         consulta = consulta.where(other.vendedor.in_(list(scope)))
+    found = db.execute(consulta).all()
+    if not found:
+        return {}
+    standing = set(
+        db.scalars(
+            select(OP.id)
+            .join(DOC, _is_operation_of(DOC))
+            .where(OP.id.in_({ours for _, ours, *_ in found}), ~ventas_pedidos.is_credited(DOC))
+        )
+    )
     return {
         operation_id: f"{kind} {letter} {point:05d}-{number:08d}"
-        for operation_id, kind, letter, point, number in db.execute(consulta)
+        for operation_id, ours, kind, letter, point, number in found
+        if ours in standing
     }

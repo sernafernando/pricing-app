@@ -165,8 +165,8 @@ def _marker(db: Session) -> None:
     db.flush()
 
 
-def _sync(db: Session) -> dict:
-    done = sale_operations.sync(db)
+def _sync(db: Session, today: date = DAY) -> dict:
+    done = sale_operations.sync(db, today)
     db.expire_all()
     return done
 
@@ -291,6 +291,17 @@ def test_the_same_sale_loaded_in_gbp_by_hand_is_told_and_nothing_is_removed(clie
     # Somebody credits it in GBP: solved.
     _elsewhere(db, 54, tipo="Nc", importe=Decimal("-121.40"), fecha=date(2026, 12, 30))
     assert told() == {}
+
+
+def test_the_double_of_an_invoice_made_again_the_same_day_is_told(client, db) -> None:
+    sale = _sale(db)
+    first = _issued(db, sale, 1)
+    _credit(db, first, 2)
+    _issued(db, sale, 3)
+    _elsewhere(db, 50)
+    _sync(db)
+    told = {o["numero"]: o["possible_double"] for o in _list(client)["operaciones"]}
+    assert told == {1: None, 2: None, 3: "Fc A 00001-00000050", 50: "Fc A 00001-00000003"}
 
 
 def test_the_double_of_another_seller_is_not_told(client, db, usuario) -> None:
@@ -469,6 +480,35 @@ def test_a_cost_typed_by_hand_stays_and_is_the_only_one(db, carrier) -> None:
     assert _shipping(db) == {1: [(4000, 2800)]}
 
 
+def test_a_cost_typed_by_hand_is_not_repeated_on_the_next_invoice(db, carrier) -> None:
+    sale = _sale(db)
+    invoice = _issued(db, sale, 1, charge=4000)
+    _shipment(db, sale, carrier)
+    _sync(db)
+    line = db.scalars(select(VentaFueraOperacionLinea).where(VentaFueraOperacionLinea.item_id == SHIPPING_ITEM)).one()
+    line.precio_costo, line.override_estado = Decimal(2800), "aplicado"
+    _credit(db, invoice, 2, charge=4000)
+    _issued(db, sale, 3, charge=4000)
+    _sync(db)
+    assert _shipping(db) == {1: [(4000, 2800)], 2: [(-4000, 0)], 3: [(4000, 0)]}
+
+
+def test_an_old_sale_is_not_looked_at_every_time(db, carrier) -> None:
+    sale = _sale(db)
+    _issued(db, sale, 1)
+    label = _shipment(db, sale, carrier)
+    _sync(db)
+    label = db.get(EtiquetaEnvio, label.id)
+    label.costo_override = Decimal(3000)
+    db.flush()
+    later = DAY + sale_operations.SHIPPING_WINDOW + timedelta(days=2)
+    assert _sync(db, later) == {}
+    # Invoiced again, it is of today, with its old invoice and shipment.
+    _issued(db, sale, 2, fecha=later)
+    assert _sync(db, later) == {"operations": 1, "shipping": 1}
+    assert _shipping(db) == {1: [(0, 3000)]}
+
+
 def test_recosting_the_shipping_lines_of_tienda_nube_leaves_it(db, carrier) -> None:
     sale = _sale(db)
     _issued(db, sale, 1)
@@ -478,6 +518,30 @@ def test_recosting_the_shipping_lines_of_tienda_nube_leaves_it(db, carrier) -> N
 
 
 # --- Who writes them ---------------------------------------------------------------------------------------------
+
+
+def test_what_fails_does_not_stop_the_rest(db, carrier, monkeypatch) -> None:
+    broken, sale = _sale(db), _sale(db)
+    _issued(db, broken, 1)
+    _issued(db, sale, 2)
+    _shipment(db, sale, carrier)
+
+    def fails(*_):
+        raise RuntimeError("demo")
+
+    with monkeypatch.context() as m:
+        m.setattr(sale_operations, "_update_shipping", fails)
+        original = sale_operations._operation
+
+        def operation(document, *args):
+            if document.pedido_id == broken.id:
+                raise RuntimeError("demo")
+            return original(document, *args)
+
+        m.setattr(sale_operations, "_operation", operation)
+        assert _sync(db) == {"operations": 1}
+    assert [o.numero for o in db.query(VentaFueraOperacion)] == [2]
+    assert _sync(db) == {"operations": 1, "shipping": 1}
 
 
 def _worker(db: Session) -> OdooInvoicesHandler:
@@ -511,7 +575,7 @@ def test_the_worker_writes_it_when_it_is_issued_and_looks_again_later(db, monkey
 
 
 def test_a_failure_there_does_not_fail_the_invoices(db, monkeypatch) -> None:
-    def fails(_db):
+    def fails(*_):
         raise RuntimeError("demo")
 
     monkeypatch.setattr(envio, "enviar_pendientes", lambda *_: {"issued": 1})
