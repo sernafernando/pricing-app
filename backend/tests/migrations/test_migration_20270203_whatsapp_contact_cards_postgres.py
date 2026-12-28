@@ -1,4 +1,4 @@
-"""`20270203_wa_contact_cards`: nullable `whatsapp_messages.contactos` (jsonb); the rows already there read NULL. The
+"""`20270206_wa_contact_cards`: nullable `whatsapp_messages.contactos` (jsonb); the rows already there read NULL. The
 downgrade drops it and keeps the rows."""
 
 from __future__ import annotations
@@ -11,7 +11,7 @@ from sqlalchemy import text
 from tests.migrations.test_migration_20270155_tn_push_pendiente_postgres import _columnas
 from tests.services.ml_ads.test_contributions_migration import run_migration, throwaway_schema
 
-REVISION = "20270203_wa_contact_cards"
+REVISION = "20270206_wa_contact_cards"
 _PATH = Path(__file__).resolve().parents[2] / "alembic" / "versions" / f"{REVISION}.py"
 
 

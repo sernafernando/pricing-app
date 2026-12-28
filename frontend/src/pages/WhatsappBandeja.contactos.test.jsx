@@ -94,6 +94,14 @@ describe('received cards', () => {
     expect(within(conv).getAllByRole('button', { name: 'Reenviar este mensaje' })).toHaveLength(1);
   });
 
+  it('quoting one says it is a contact, also one stored without its data', async () => {
+    const { user, conv } = await abrir();
+    for (const i of [1, 2]) {
+      await user.click(within(conv).getAllByRole('button', { name: 'Responder este mensaje' })[i]);
+      expect(within(conv).getByRole('group', { name: 'Respondiendo a' })).toHaveTextContent('ClienteContacto');
+    }
+  });
+
   it('the list says the last message is a contact', async () => {
     render(<WhatsappBandeja />, { wrapper: MemoryRouter });
     expect(await screen.findByRole('button', { name: /Martín/ })).toHaveTextContent('Contacto');
@@ -171,6 +179,27 @@ describe('sharing', () => {
     const [a, b, c] = envios().map((x) => x.client_id);
     expect(a).toBe(b);
     expect(c).not.toBe(a);
+  });
+
+  it('a contact sent whose copy is not stored yet says it will show in a few minutes', async () => {
+    enviar = () => Promise.resolve({ status: 202, data: { detail: 'x' } });
+    const { user, conv, dialogo } = await eligiendo();
+    await user.click(await within(dialogo).findByRole('checkbox', { name: /Diego Técnico/ }));
+    await user.click(screen.getByRole('button', { name: 'Enviar contacto' }));
+    expect(await within(conv).findByText('Enviado. Aparece en el chat en unos minutos.')).toBeInTheDocument();
+    expect(screen.queryByRole('dialog', { name: 'Compartir contacto' })).not.toBeInTheDocument();
+  });
+
+  it('up to 20: one more cannot be picked, and one picked can be left out', async () => {
+    const items = Array.from({ length: 21 }, (_, i) => ({ nombre: `Demo ${i}`, telefono: String(5491100000100 + i) }));
+    agenda = () => Promise.resolve({ data: { linea: 'Ventas general', items } });
+    const { user, dialogo } = await eligiendo();
+    const casillas = await within(dialogo).findAllByRole('checkbox');
+    for (const c of casillas.slice(0, 20)) await user.click(c);
+    expect(screen.getByRole('button', { name: 'Enviar 20 contactos' })).toBeEnabled();
+    expect(casillas[20]).toBeDisabled();
+    await user.click(casillas[0]);
+    expect(casillas[20]).toBeEnabled();
   });
 
   it('an uncertain send is not offered again', async () => {

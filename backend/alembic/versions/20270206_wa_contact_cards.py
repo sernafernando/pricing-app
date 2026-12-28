@@ -1,6 +1,6 @@
 """whatsapp_messages.contactos: the name and phones of a contact card
 
-Revision ID: 20270203_wa_contact_cards
+Revision ID: 20270206_wa_contact_cards
 Revises: 20270201_mp_transferencias
 Create Date: 2026-12-28
 
@@ -18,7 +18,7 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects import postgresql
 
-revision: str = "20270203_wa_contact_cards"
+revision: str = "20270206_wa_contact_cards"
 down_revision: Union[str, None] = "20270201_mp_transferencias"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None

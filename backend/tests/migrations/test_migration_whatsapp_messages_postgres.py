@@ -108,7 +108,7 @@ _ADDED_LATER = {
         "vinculando_qr_at",
         "vinculando_qr_usuario_id",
     },
-    # 20270169_whatsapp_adjuntos_citas, 20270179_wa_message_receipts, 20270203_wa_contact_cards
+    # 20270169_whatsapp_adjuntos_citas, 20270179_wa_message_receipts, 20270206_wa_contact_cards
     "whatsapp_messages": {"reply_to_body", "delivered_at", "read_at", "contactos"},
     "whatsapp_chats": {
         "cust_id",

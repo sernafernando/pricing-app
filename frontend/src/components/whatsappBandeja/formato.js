@@ -132,6 +132,8 @@ export function tamano(bytes) {
 // The API's error envelope is `{error: {code, message}}` (app/core/exceptions.py).
 // The API reason: the error envelope's message, a `detail` string, or FastAPI's 422 list (`[{msg}]`, its
 // "Value error, " prefix dropped). Never an object's "[object Object]".
+export const INCIERTO = 'Puede que se haya enviado. Revisá el chat antes de reintentar.';
+
 /**
  * A send that may have gone out: W1 answers `codigo: 'envio_incierto'` (on a 502 or a 504); a 504 without a code is
  * treated the same. It is not "No se envió": the thread is asked again and no blind retry is offered.

@@ -94,3 +94,15 @@ def test_the_card_of_a_business_as_captured() -> None:
     m = map_message(raw, {})
     assert (m.kind, m.body, m.has_media) == ("contactMessage", None, False)
     assert m.contactos == [{"nombre": "Nombre Demo", "telefonos": ["5491100000001"]}]
+
+
+def test_what_the_database_refuses_is_dropped() -> None:
+    """A NUL or half a surrogate pair cannot be stored: one such card would stop its whole page of messages."""
+    v = _vcard("FN:Die\x00go \ud83d Demo", "TEL:0800\x00 1", "TEL;waid=549\x0011:x")
+    assert leer_vcard(v, None) == {"nombre": "Diego Demo", "telefonos": ["0800 1", "54911"]}
+
+
+@pytest.mark.parametrize("vcard", [None, "", "BEGIN:VCARD\nEND:VCARD"])
+def test_a_card_with_nothing_to_read_counts_as_not_read(vcard) -> None:
+    """So a later read, with its contact, completes it."""
+    assert map_message(_mensaje("contactMessage", {"vcard": vcard}, None), {}).contactos is None

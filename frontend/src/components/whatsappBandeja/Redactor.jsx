@@ -4,10 +4,9 @@ import api from '../../services/api';
 import CompartirContacto from './CompartirContacto';
 import MenuAdjuntar from './MenuAdjuntar';
 import PreguntaAjeno from './PreguntaAjeno';
-import { envioIncierto, motivo, nombreMedia, nuevoId } from './formato';
+import { INCIERTO, envioIncierto, esTarjeta, motivo, nombreMedia, nuevoId } from './formato';
 import styles from './WhatsappBandeja.module.css';
 
-const INCIERTO = 'Puede que se haya enviado. Revisá el chat antes de reintentar.';
 // The backend's limit when the chat does not say it (`adjunto_max_mb`, WHATSAPP_ADJUNTO_MAX_MB).
 const MAX_MB = 14;
 const grande = (mb) => `El archivo supera ${mb} MB y WhatsApp no lo envía desde acá.`;
@@ -187,7 +186,7 @@ export default function Redactor({ chatId, cita, esTelefono, vendedorAjeno, onQu
           <div className={styles.cita}>
             <span className={styles.citaQuien}>{cita.de_mi ? 'Vos' : 'Cliente'}</span>
             <span className={styles.citaTexto}>
-              {cita.texto ?? (cita.tiene_media || cita.contactos ? nombreMedia(cita.tipo, cita.media_tipo) : 'Mensaje')}
+              {cita.texto ?? (cita.tiene_media || esTarjeta(cita) ? nombreMedia(cita.tipo, cita.media_tipo) : 'Mensaje')}
             </span>
           </div>
           <button

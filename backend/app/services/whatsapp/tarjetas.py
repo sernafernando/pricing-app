@@ -10,11 +10,14 @@ TIPO_UNA, TIPO_VARIAS = "contactMessage", "contactsArrayMessage"  # the message'
 MAX_TARJETAS = 100
 _MAX_NOMBRE, _MAX_TELEFONO, _MAX_TELEFONOS = 200, 40, 10
 
+# A NUL or half a surrogate pair: jsonb refuses it, and the card would stop the page of messages it came in.
+_NO_SE_GUARDA = re.compile("[\x00\ud800-\udfff]")
+
 
 def _texto(valor: str) -> str:
-    """A vCard value without its escapes (`\\,` `\\;` `\\n`), in one line."""
+    """A vCard value without its escapes (`\\,` `\\;` `\\n`), in one line, and without what Postgres refuses to store."""
     valor = re.sub(r"\\(.)", lambda m: " " if m[1] in "nN" else m[1], valor)
-    return " ".join(valor.split())
+    return " ".join(_NO_SE_GUARDA.sub("", valor).split())
 
 
 def leer_vcard(vcard: Any, mostrado: Optional[str] = None) -> dict[str, Any]:
@@ -35,7 +38,7 @@ def leer_vcard(vcard: Any, mostrado: Optional[str] = None) -> dict[str, Any]:
             armado = " ".join(x for x in (prefijo, de_pila, otros, apellido, sufijo) if x)
         elif propiedad == "TEL":
             waid = next((x[5:] for x in parametros if x.lower().startswith("waid=")), "")
-            telefono = (re.sub(r"\D", "", waid) or _texto(valor))[:_MAX_TELEFONO]
+            telefono = (re.sub(r"[^0-9]", "", waid) or _texto(valor))[:_MAX_TELEFONO]
             if telefono and telefono not in telefonos and len(telefonos) < _MAX_TELEFONOS:
                 telefonos.append(telefono)
     nombre = nombre or armado or (_texto(mostrado) if isinstance(mostrado, str) else "")
@@ -43,14 +46,16 @@ def leer_vcard(vcard: Any, mostrado: Optional[str] = None) -> dict[str, Any]:
 
 
 def de_mensaje(raw: Mapping[str, Any], kind: Optional[str], contenido: Any) -> Optional[list[dict[str, Any]]]:
-    """The cards of a WAHA message, None when it has none: WAHA's own list (`vCards`), else the message's."""
+    """The cards of a WAHA message: WAHA's own list (`vCards`), else the message's. None when it has none, or none could
+    be read (a later read may bring them)."""
     if kind not in (TIPO_UNA, TIPO_VARIAS) or not isinstance(contenido, dict):
         return None
     propias = [contenido] if kind == TIPO_UNA else contenido.get("contacts") or []
     propias = [x if isinstance(x, dict) else {} for x in propias]
     vcards = raw.get("vCards") or [x.get("vcard") for x in propias]
     nombres = [x.get("displayName") for x in propias] + [None] * len(vcards)
-    return [leer_vcard(v, n) for v, n in zip(vcards[:MAX_TARJETAS], nombres)] or None
+    leidas = [leer_vcard(v, n) for v, n in zip(vcards[:MAX_TARJETAS], nombres)]
+    return [x for x in leidas if x["nombre"] or x["telefonos"]] or None
 
 
 def en_texto(contactos: Optional[Sequence[Mapping[str, Any]]]) -> Optional[str]:

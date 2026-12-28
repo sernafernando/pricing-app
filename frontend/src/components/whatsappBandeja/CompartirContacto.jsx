@@ -2,12 +2,11 @@ import { useEffect, useRef, useState } from 'react';
 import { Search } from 'lucide-react';
 import api from '../../services/api';
 import ModalTesla from '../ModalTesla';
-import { envioIncierto, motivo, nuevoId, telefono } from './formato';
+import { INCIERTO, envioIncierto, motivo, nuevoId, telefono } from './formato';
 import styles from './WhatsappBandeja.module.css';
 
 const MAX_ELEGIDOS = 20; // the backend's limit
 const A_LA_VISTA = 100; // a phone may hold thousands: the search narrows them
-const INCIERTO = 'Puede que se haya enviado. Revisá el chat antes de reintentar.';
 
 const llano = (t) => t.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
 

@@ -51,11 +51,17 @@ def waha(monkeypatch):
     from app.services.whatsapp import envios
 
     estado = {"pedidos": [], "leidos": [], "falla": None, "conectado": PROPIO, "sesion": "WORKING", "agenda": AGENDA}
+    estado["no_leen"] = {}  # GET path ending -> the status it answers, or None: no answer
 
     def responder(request: httpx.Request) -> httpx.Response:
         ruta = request.url.path
         if request.method == "GET":
             estado["leidos"].append(ruta)
+            for fin, status in estado["no_leen"].items():
+                if ruta.endswith(fin):
+                    if status is None:
+                        raise httpx.ReadTimeout("lento", request=request)
+                    return httpx.Response(status, json={"error": "boom"})
             if ruta == "/api/contacts/all":
                 return httpx.Response(200, json=estado["agenda"])
             if ruta.endswith("/lids"):
@@ -168,6 +174,27 @@ def test_another_phone_connected_or_a_line_down_reads_no_contacts(client, auth_h
     assert r.status_code == 409 and "contactos" in r.json()["detail"]
     assert _enviar(client, auth_headers, lineas["general"]).status_code == 409
     assert "/api/contacts/all" not in waha["leidos"] and waha["pedidos"] == []
+
+
+@pytest.mark.parametrize("metodo", ["get", "post"])
+@pytest.mark.parametrize("status,responde", [(500, 502), (None, 504)])
+def test_contacts_that_cannot_be_read_say_so_and_send_nothing(
+    client, auth_headers, lineas, waha, db, metodo, status, responde
+):
+    waha["no_leen"] = {"/contacts/all": status}
+    cuerpo = {"json": {"telefonos": [DIEGO], "client_id": "c-0001-abcd"}} if metodo == "post" else {}
+    r = getattr(client, metodo)(URL.format(lineas["general"].id), headers=auth_headers, **cuerpo)
+    assert (r.status_code, "codigo" in r.json()) == (responde, False)
+    assert waha["pedidos"] == [] and db.query(WhatsappEnvio).count() == 0
+
+
+def test_the_lid_map_is_read_for_the_list_and_for_a_send_only_when_it_is_needed(client, auth_headers, lineas, waha):
+    waha["agenda"] = [*AGENDA, {"id": "100000000000640@lid", "name": "", "pushname": "Solo por LID"}]
+    waha["no_leen"] = {"/lids": 500}
+    chat = lineas["general"]
+    assert client.get(URL.format(chat.id), headers=auth_headers).status_code == 502  # never a list cut in silence
+    assert _enviar(client, auth_headers, chat, [DIEGO]).status_code == 201
+    assert _enviar(client, auth_headers, chat, ["5491100000641"], client_id="c-0002-abcd").status_code == 502
 
 
 # --- sending ---

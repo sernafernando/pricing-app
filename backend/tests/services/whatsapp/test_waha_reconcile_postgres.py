@@ -380,10 +380,10 @@ def test_a_contact_card_is_stored_and_other_messages_keep_a_real_null(sessions) 
 
 def test_a_card_stored_without_its_contact_gets_it_when_read_again_and_never_loses_it(sessions) -> None:
     phone = _phone(sessions).id
-    reconcile_phone(sessions, FakeWaha([_tarjeta()]), phone, now=NOW)
+    sin_datos = {**_tarjeta(), "vCards": None}
+    reconcile_phone(sessions, FakeWaha([sin_datos]), phone, now=NOW)
     with sessions() as db:
-        db.query(WhatsappMessage).update({"contactos": None})
-        db.commit()
+        assert db.query(WhatsappMessage).one().contactos is None
     reconcile_phone(sessions, FakeWaha([_tarjeta()]), phone, now=NOW)
     vacia = _tarjeta(ack=3)
     vacia["vCards"] = None
