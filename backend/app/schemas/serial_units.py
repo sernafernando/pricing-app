@@ -21,6 +21,7 @@ class PurchaseSummary(BaseModel):
 class PurchasesOut(BaseModel):
     enabled: bool
     purchases: list[PurchaseSummary]
+    more: bool = Field(False, description="There are older ones: only the last to arrive are listed")
 
 
 class LineIn(BaseModel):

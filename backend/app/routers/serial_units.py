@@ -72,11 +72,12 @@ def scan(pedido_id: int, data: ScanIn, db: Session = Depends(get_db), user: Usua
         serial_loading.check_operator(db, data.operador_id)
         line = PurchaseLine(pedido_id=pedido_id, **data.line.model_dump())
         loaded = serial_units.load(db, line, [data.serial], user, data.operador_id)
+        after = serial_loading.purchase(db, pedido_id)
         db.commit()
         rejected = loaded.rejected[0] if loaded.rejected else None
         in_gbp = next(iter(loaded.in_gbp.values()), None)
         return ScanOut(
-            purchase=serial_loading.purchase(db, pedido_id),
+            purchase=after,
             rejected=RejectedOut(serial=rejected.serial, code=rejected.code, reason=rejected.reason)
             if rejected
             else None,
@@ -95,5 +96,8 @@ def take_out(
     with _answers(db):
         serial_loading.check_operator(db, operador_id)
         pedido_id = serial_loading.take_out(db, unit_id, user, operador_id)
+        after = serial_loading.purchase(
+            db, pedido_id
+        )  # before saving: it refuses a purchase that is not of this screen
         db.commit()
-        return serial_loading.purchase(db, pedido_id)
+        return after

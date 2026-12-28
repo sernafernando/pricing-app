@@ -156,6 +156,37 @@ def test_a_cross_takes_the_unit_out(http: TestClient, world: Session) -> None:  
     assert http.delete(f"{URL}/{unit_id}", params={"operador_id": 1}).status_code == 409
 
 
+def test_a_serial_of_a_purchase_from_before_stays(http: TestClient, world: Session) -> None:  # noqa: F811
+    pedido_id = _counted(world, 1, (MONITOR, 1))
+    unit = _scan(http, pedido_id, MONITOR, "A").json()["purchase"]["lines"][0]["units"][0]["id"]
+    world.query(Configuracion).filter_by(clave=serial_loading.SINCE).update({"valor": "2027-02-01"})
+    world.commit()
+    assert http.delete(f"{URL}/{unit}", params={"operador_id": 1}).status_code == 404
+    world.expire_all()
+    assert world.get(SerialUnit, unit).removed_at is None
+
+
+def test_the_list_says_when_there_are_more(  # noqa: F811
+    http: TestClient,
+    world: Session,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(serial_loading, "MAX_PURCHASES", 2)
+    for number in (1, 2):
+        _counted(world, number, (MONITOR, 1))
+    assert http.get(f"{URL}/purchases").json()["more"] is False
+    _counted(world, 3, (MONITOR, 1))
+    answer = http.get(f"{URL}/purchases").json()
+    assert (len(answer["purchases"]), answer["more"]) == (2, True)
+
+
+def test_turning_it_on_again_keeps_its_day(world: Session, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
+    monkeypatch.setattr(serials_switch, "get_background_db", lambda: nullcontext(world))
+    serials_switch.main(["--encender", "--desde", "2026-12-01"])
+    serials_switch.main(["--encender"])
+    assert serial_loading.since(world).isoformat() == "2026-12-01"
+
+
 def test_the_pin_while_the_screen_asks_for_it(http: TestClient, world: Session) -> None:  # noqa: F811
     world.add(Operador(id=2, pin="9999", nombre="Gone", activo=False))
     pedido_id = _counted(world, 1, (MONITOR, 2))
@@ -175,7 +206,7 @@ def test_nothing_while_it_is_off(http: TestClient, world: Session, value: str | 
     switch = world.query(Configuracion).filter_by(clave=serial_loading.SINCE)
     switch.delete() if value is None else switch.update({"valor": value})
     world.commit()
-    assert http.get(f"{URL}/purchases").json() == {"enabled": False, "purchases": []}
+    assert http.get(f"{URL}/purchases").json() == {"enabled": False, "purchases": [], "more": False}
     assert http.get(f"{URL}/purchases/{pedido_id}").status_code == 404
     assert _scan(http, pedido_id, MONITOR, "B").status_code == 404
     assert http.delete(f"{URL}/{unit_id}", params={"operador_id": 1}).status_code == 404

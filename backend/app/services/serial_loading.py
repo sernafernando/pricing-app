@@ -67,13 +67,14 @@ def purchases(db: Session, query: str = "") -> PurchasesOut:
                 Proveedor.nombre.icontains(query, autoescape=True),
             )
         )
-    found = db.execute(rows.order_by(counted.c.first.desc(), PedidoCompra.id.desc()).limit(MAX_PURCHASES))
+    found = db.execute(rows.order_by(counted.c.first.desc(), PedidoCompra.id.desc()).limit(MAX_PURCHASES + 1)).all()
     return PurchasesOut(
         enabled=True,
         purchases=[
             PurchaseSummary(**_head(order, supplier, first), products=products, missing=missing)
-            for order, supplier, first, products, missing in found
+            for order, supplier, first, products, missing in found[:MAX_PURCHASES]
         ],
+        more=len(found) > MAX_PURCHASES,
     )
 
 

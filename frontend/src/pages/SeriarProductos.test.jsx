@@ -136,6 +136,24 @@ describe('Seriar productos', () => {
     expect(within(row('Monitor demo 24" IPS')).getByText('Faltan 4 de 6')).toBeInTheDocument();
   });
 
+  it('without an answer it reads the purchase again instead of saying it was not loaded', async () => {
+    const field = await open();
+    api.post.mockRejectedValue(new Error('Network Error'));
+    api.get.mockResolvedValueOnce({ data: purchase([monitor('SN-1', 'SN-2', 'SN-3'), memory()]) });
+    await scan(field, 'SN-3');
+    expect(await screen.findByText('SN-3: fijate abajo cómo quedó antes de seguir.')).toBeInTheDocument();
+    expect(within(row('Monitor demo 24" IPS')).getByText('Faltan 3 de 6')).toBeInTheDocument();
+    api.get.mockRejectedValueOnce(new Error('Network Error'));
+    await scan(field, 'SN-4');
+    expect(await screen.findByText(/SN-4: no sabemos si se guardó/)).toBeInTheDocument();
+  });
+
+  it('says that there are more purchases than the ones it lists', async () => {
+    list = { ...purchases, more: true };
+    await open('/seriar-productos');
+    expect(await screen.findByText(/Se ven las 2 últimas que llegaron/)).toBeInTheDocument();
+  });
+
   it('the cross takes a serial out', async () => {
     const field = await open();
     api.delete.mockResolvedValue({ data: purchase([monitor('SN-2'), memory()]) });

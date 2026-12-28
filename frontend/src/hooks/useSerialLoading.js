@@ -49,19 +49,32 @@ export default function useSerialLoading(purchaseId, operatorId) {
   }, []);
 
   const enqueue = useCallback(
-    (task, failed) => {
+    (task, failed, subject) => {
       const box = now.current;
       if (box.waiting === 0) setMessages([]);
       box.waiting += 1;
       box.queue = box.queue
         .then(task)
-        .catch((err) => say({ tone: 'danger', title: failed, text: mensajeError(err, 'Probá de nuevo.') }))
+        .catch(async (err) => {
+          if (err.response) {
+            say({ tone: 'danger', title: failed, text: mensajeError(err, 'Probá de nuevo.') });
+            return;
+          }
+          // No answer: it may have been saved. What the purchase has now is what counts.
+          const read = await api.get(`/serial-units/purchases/${purchaseId}`).catch(() => null);
+          if (read) keep(read.data);
+          say({
+            tone: 'danger',
+            title: 'Se cortó la conexión',
+            text: `${subject}: ${read ? 'fijate abajo cómo quedó antes de seguir.' : 'no sabemos si se guardó. Recargá la página antes de seguir.'}`,
+          });
+        })
         .finally(() => {
           box.waiting -= 1;
         });
       return box.queue;
     },
-    [say],
+    [say, keep, purchaseId],
   );
 
   /** In its turn, like a scan: the ones still waiting belong to the product that was chosen when they were read. */
@@ -102,7 +115,7 @@ export default function useSerialLoading(purchaseId, operatorId) {
           title: `Cargada: ${line.name}`,
           text: data.notice ? `${loaded} ${data.notice}. Revisá que sea la de esta caja.` : loaded,
         });
-      }, `No se cargó ${code}`);
+      }, `No se cargó ${code}`, code);
     },
     [enqueue, choose, keep, say, purchaseId, operatorId],
   );
@@ -113,7 +126,7 @@ export default function useSerialLoading(purchaseId, operatorId) {
         const { data } = await api.delete(`/serial-units/${unit.id}`, { params: { operador_id: operatorId ?? undefined } });
         keep(data);
         say({ tone: 'success', title: 'Serie sacada', text: `${unit.serial} salió del stock. Esa unidad vuelve a faltar.` });
-      }, `No se sacó ${unit.serial}`),
+      }, `No se sacó ${unit.serial}`, unit.serial),
     [enqueue, keep, say, operatorId],
   );
 

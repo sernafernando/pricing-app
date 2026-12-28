@@ -53,6 +53,7 @@ export default function PurchasePicker({ onPick }) {
           </li>
         ))}
       </ul>
+      {data?.more && <p className={page.nota}>Se ven las {data.purchases.length} últimas que llegaron. Las demás, buscalas por número o proveedor.</p>}
     </section>
   );
 }

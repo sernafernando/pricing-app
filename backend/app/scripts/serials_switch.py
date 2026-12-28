@@ -33,7 +33,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         parser.error("--desde va con --encender")
     with get_background_db() as db:
         if args.encender or args.apagar:
-            day = args.desde or datetime.now(ZoneInfo(BUSINESS_TIMEZONE)).date()
+            # Already on: its day stays, or the purchases being loaded would leave the screen.
+            day = args.desde or serial_loading.since(db) or datetime.now(ZoneInfo(BUSINESS_TIMEZONE)).date()
             db.merge(
                 Configuracion(
                     clave=serial_loading.SINCE,
