@@ -1,12 +1,20 @@
 /* Linking a line's phone: the notice over the inbox and the QR window. */
 
-.aviso {
+.avisos {
   flex: none;
+  max-height: 40vh;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.aviso {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 8px 12px;
-  padding: 10px 16px;
+  padding: 6px 16px;
   font-size: 14px;
   color: var(--cf-text-primary);
   background: color-mix(in srgb, var(--cf-accent-orange) 14%, var(--cf-bg-card));
@@ -40,6 +48,19 @@
   color: var(--cf-text-secondary);
 }
 
+.numero {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 14px;
+  color: var(--cf-text-primary);
+}
+
+.entrada {
+  composes: input from '../../styles/forms-tesla.css';
+  width: 100%;
+}
+
 .espera {
   text-align: center;
 }
@@ -71,7 +92,8 @@
   color: var(--cf-accent-green);
 }
 
-.mal {
+.centro .mal,
+.numero .mal {
   color: var(--cf-accent-red);
 }
 

@@ -269,7 +269,7 @@ function Linea({ linea, duenios, guardar, version, ocupado, onPreguntarActivar }
           </button>
         </div>
         <p className={styles.nota}>
-          {linea.numero ? 'Solo se guardan los chats del celular con este número.' : 'Falta: sin el número no se puede vincular el celular desde Pricing, y si la línea no venía funcionando no se guardan ni se envían mensajes.'}
+          {linea.numero ? 'Solo se guardan los chats del celular con este número.' : 'Si no lo cargás, se pide al vincular el celular; hasta entonces no se guarda ni se envía nada. Solo se acepta el celular con ese número.'}
         </p>
       </div>
       <div className={styles.campo}>
@@ -477,7 +477,7 @@ export default function Lineas({ guardar, version, ocupado }) {
               </select>
             </div>
             <div className={styles.campo}>
-              <label htmlFor="linea-nueva-numero">Número (con código de área)</label>
+              <label htmlFor="linea-nueva-numero">Número (opcional, con código de área)</label>
               <input id="linea-nueva-numero" type="tel" className={styles.entrada} value={nueva.numero} maxLength={40} onChange={(e) => setNueva({ ...nueva, numero: e.target.value })} />
             </div>
             <p className={styles.nota}>Se crea inactiva: no se lee nada hasta que la actives. Cargá antes los familiares del dueño.</p>

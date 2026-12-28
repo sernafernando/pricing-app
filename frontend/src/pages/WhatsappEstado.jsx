@@ -15,6 +15,13 @@ import styles from './WhatsappEstado.module.css';
 const BUENOS_AIRES_MS = -3 * 60 * 60 * 1000;
 const dos = (n) => String(n).padStart(2, '0');
 
+/** What to say of the phone connected to a line, when it is not the line's; null when there is nothing to say. */
+function avisoDe(v) {
+  if (v?.estado === 'falta_numero') return 'Hay un celular conectado, pero falta escribir el número de la línea';
+  if (v?.estado !== 'otro_numero') return null;
+  return v.puede ? 'El celular conectado tiene otro número' : 'El celular conectado tiene otro número. Desvinculalo en ese celular, en Dispositivos vinculados';
+}
+
 /** "09/12 14:50" in Buenos Aires time (the full date in its tooltip), or "Nunca". */
 function Momento({ valor }) {
   if (!valor) return <span className={styles.apagado}>Nunca</span>;
@@ -59,19 +66,18 @@ export default function WhatsappEstado() {
   }, [releer]);
   const vincular = (l) => {
     const v = vinculables.find((x) => x.phone_id === l.phone_id);
-    const ajeno = v?.estado === 'otro_numero' && <span className={styles.sesion}>El celular conectado tiene otro número</span>;
+    const texto = avisoDe(v);
+    const aviso = texto && <span className={styles.sesion}>{texto}</span>;
     if (v?.puede)
       return (
         <>
-          {ajeno}
+          {aviso}
           <button type="button" className={`btn-tesla outline-subtle-primary sm ${styles.vincular}`} aria-label={`Vincular celular de ${l.linea}`} onClick={() => setVinculando(v)}>
             <QrCode size={14} aria-hidden="true" /> Vincular celular
           </button>
         </>
       );
-    if (ajeno) return ajeno;
-    if (v && !v.ultimos4) return <span className={styles.sesion}>Falta cargar su número</span>;
-    return null;
+    return aviso;
   };
 
   return (
