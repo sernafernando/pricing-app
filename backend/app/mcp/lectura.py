@@ -680,6 +680,13 @@ LECTURA.update(
             ("preparacion.etiquetas_ml",),
             requiere=_PREPARACION,
         ),
+        "logistica_preparacion_etiquetas_ml_proximo_dia": Entrada(
+            "/api/preparacion/etiquetas-ml/proximo-dia",
+            "Logística",
+            "Próximo día de despacho con etiquetas ML y cuántas hay",
+            ("preparacion.etiquetas_ml",),
+            requiere=_PREPARACION,
+        ),
         "logistica_colectas_siguiente_numero": Entrada(
             "/api/colectas/siguiente-numero",
             "Logística",
