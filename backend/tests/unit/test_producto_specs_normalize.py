@@ -377,3 +377,102 @@ class TestWinner:
         assert n.ganador(candidatos).mla == "MLA0"
         assert n.ganador(candidatos[:3]).mla == "MLA1"
         assert n.ganador([]) is None
+
+
+@pytest.mark.parametrize(
+    ("pulgadas", "resolucion", "real"),
+    [
+        ("15", "1366x768", "15.6"),
+        ("15.0", "1920x1080", "15.6"),
+        ("15", "2560x1440", "15.6"),
+        ("15", "3840x2160", "15.6"),
+        ("15", "1920x1200", "15"),
+        ("15", None, "15"),
+        ("14", "1920x1080", "14"),
+        ("15.3", "1920x1080", "15.3"),
+    ],
+)
+def test_a_16_9_screen_of_15_is_the_15_6_one(pulgadas, resolucion, real):
+    assert n.pulgadas_reales(Decimal(pulgadas), resolucion) == Decimal(real)
+
+
+@pytest.mark.parametrize(
+    ("titulo", "es"),
+    [
+        ("NB HP 255 16GB FDOS (1)", True),
+        ("NB HP 255 FREEDOS", True),
+        ("NB HP 255 FREE DOS", True),
+        ("NB HP 255 W11H", False),
+        ("NB HP 255 FDOS W11H", False),
+        ("NB HP 255", False),
+        (None, False),
+    ],
+)
+def test_the_title_says_freedos(titulo, es):
+    assert n.titulo_freedos(titulo) is es
+
+
+@pytest.mark.parametrize(
+    ("titulo", "cpu"),
+    [
+        ('NB ASUS VIVOBOOK 14 C3-304 8GB D5 256GB 14" FHD', ("Core 3", "304")),
+        ("NB X CORE 5 210H 16GB", ("Core 5", "210H")),
+        ("NB X CORE ULTRA 5 125H 16GB", ("Core Ultra 5", "125H")),
+        ("NB HP U5-225U 16GB D5", ("Core Ultra 5", "225U")),
+        ("NB X I3-100U 8GB", ("Core i3", "100U")),
+        ("NB X C5 512GB", (None, None)),
+    ],
+)
+def test_the_core_3_5_7_of_a_title(titulo, cpu):
+    specs = n.nombre_erp_specs(titulo, NOTEBOOK)
+    assert (specs.get("cpu_linea"), specs.get("cpu_modelo")) == cpu
+
+
+@pytest.mark.parametrize(
+    ("titulo", "ram", "disco"),
+    [
+        ('NB X CELERON N4020 14" 120GB 4GB FREE DOS', 4, 120),  # 7798346200460: the disk comes first
+        ('NB X CELERON N4020 14" 120GB 8GB FREE DOS', 8, 120),  # G41D4CELHFDC100+GB
+        ("NB X I7-1255U 2X8GB 512SSD", 16, 512),  # 196802081993: two modules
+        ("NB X I7-1255U 2 X 16GB 1TB SSD", 32, 1024),
+        ('NB X 128GB 8GB 14"', 8, 128),
+        ('NB X 128GB SSD 14"', None, 128),
+        ("NB X 64GB 1TB RTX4060 8GB", 64, 1024),
+        ("NB X 16GB 512GB RTX3050 4GB", 16, 512),
+        ("NB X 4GB 64GB EMMC", 4, 64),
+        ("NB X 120GB SSD", None, 120),  # no RAM is 120 GB: left to the ad
+    ],
+)
+def test_the_ram_and_the_disk_of_a_title(titulo, ram, disco):
+    specs = n.nombre_erp_specs(titulo, NOTEBOOK)
+    assert (specs.get("ram_gb"), specs.get("disco_gb")) == (ram, disco)
+
+
+def test_a_disk_without_its_unit():
+    specs = n.nombre_erp_specs('NB LENOVO IDEAPAD 1 15,6" RYZEN 7 3700U 8GB 512SSD', NOTEBOOK)
+    assert (specs["ram_gb"], specs["disco_gb"], specs["disco_tipo"]) == (8, 512, "SSD")
+    specs = n.nombre_erp_specs('NB DELL VOSTRO 3405 14" AMD RYZEN 5 8GB SSD 256 UBT 1Y', NOTEBOOK)
+    assert (specs["ram_gb"], specs["disco_gb"], specs["disco_tipo"]) == (8, 256, "SSD")
+
+
+def test_there_is_no_rtx_1650():
+    assert n.nombre_erp_specs("NB BANGHO I5-12500H RTX1650 16GB", NOTEBOOK)["gpu_modelo"] == "GTX 1650"
+    assert n.nombre_erp_specs("NB X I5-12500H RTX3050 16GB", NOTEBOOK)["gpu_modelo"] == "RTX 3050"
+
+
+@pytest.mark.parametrize(
+    ("uno", "otro", "mismo"),
+    [
+        ("1115", "1115G4", True),
+        ("111G4", "1115G4", True),  # a digit missing
+        ("562U", "5625U", True),
+        ("225U", "225U", True),
+        ("12450H", "12450HX", False),
+        ("350", "3500U", False),
+        ("1115G4", "1135G7", False),
+        ("100U", "1005U", False),
+    ],
+)
+def test_the_same_processor_model(uno, otro, mismo):
+    assert n.mismo_modelo(uno, otro) is mismo
+    assert n.mismo_modelo(otro, uno) is mismo

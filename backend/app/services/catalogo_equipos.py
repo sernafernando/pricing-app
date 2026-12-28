@@ -4,10 +4,9 @@ base with its variants under it, and per-component filters that cascade.
 Owner L3: "una vista que tenga cada columna como procesador, mother, ram, disco, so, entonces ves por columnas que es
 cada uno, agrupados por el item base y cada variante dentro de un spoiler". The specs are the ABM's (`producto_specs`).
 
-The item base is read from the combo bill of materials (`combo_componentes`, the mirror of the ERP's
-`tb_item_association`) with the same rule as Auditoría de stock (`stock_audit.classify_combos`): a notebook combo with
-one notebook component is a variant of that notebook (with two, of the most expensive one). A PC is one row even
-when it is built as a combo of its parts (owner: "las pcs que son un combo persé pero en realidad es un item solo").
+The item base of a notebook is the one its specs follow (`producto_specs.familias`): by its code, else by its combo. A
+PC is one row even when it is built as a combo of its parts (owner: "las pcs que son un combo persé pero en realidad es
+un item solo").
 
 Owner L4 filters: "es procesador, marca y eso deriva en modelo también, lo mismo con el resto de componentes
 disponibles". Each spec field is a facet counted over the items (bases and variants) that match every OTHER selected
@@ -26,9 +25,7 @@ from typing import Any, Iterable, Optional
 from sqlalchemy import bindparam, text
 from sqlalchemy.orm import Session
 
-from app.services.ml_publications.view.filters import erp_categories_select
-from app.services.ml_publications.view.stock_audit import VARIANTE, classify_combos
-from app.services.producto_specs import store
+from app.services.producto_specs import familias, store
 from app.models.producto_spec import MAX_VALOR_LENGTH
 from app.services.producto_specs.campos import NOTEBOOK, NUMERICO, Campo, campos_de, clave, en_rango
 
@@ -75,52 +72,6 @@ def _specs(db: Session, ids: list[int], campos: tuple[Campo, ...]) -> dict[int, 
     return {r["item_id"]: {c.nombre: r[c.nombre] for c in campos} for r in rows}
 
 
-def _bases(db: Session, ids: set[int]) -> dict[int, int]:
-    """variant -> its item base, both among `ids` (the notebooks)."""
-    components: dict[int, list[tuple[int, Decimal]]] = {}
-    rows = db.execute(
-        text(
-            "SELECT combo_item_id, componente_item_id, cantidad FROM combo_componentes "
-            "WHERE combo_item_id IN :ids AND cantidad > 0"
-        ).bindparams(bindparam("ids", expanding=True)),
-        {"ids": sorted(ids) or [-1]},
-    ).all()
-    for combo, item, qty in rows:
-        components.setdefault(combo, []).append((item, Decimal(qty)))
-    involved = sorted(set(components) | {item for parts in components.values() for item, _ in parts})
-    if not involved:
-        return {}
-    categories = {i: (cat, sub) for i, cat, sub in db.execute(erp_categories_select(involved)).all()}
-    costs = dict(
-        db.execute(
-            text("SELECT item_id, costo FROM productos_erp WHERE item_id IN :ids").bindparams(
-                bindparam("ids", expanding=True)
-            ),
-            {"ids": involved},
-        ).all()
-    )
-    kinds = classify_combos(components, categories, costs)
-    direct = {
-        combo: kind.base
-        for combo, kind in kinds.items()
-        if kind.kind == VARIANTE and kind.base in ids and kind.base != combo
-    }
-    return {combo: raiz for combo in direct if (raiz := _raiz(combo, direct)) is not None}
-
-
-def _raiz(combo: int, direct: dict[int, int]) -> Optional[int]:
-    """The root base of a variant: a combo built on another variant (the 16 GB one plus Windows) belongs to the
-    notebook that one is built on. None for a cycle, which then stays a row of its own."""
-    seen = {combo}
-    base = direct[combo]
-    while base in direct:
-        if base in seen:
-            return None
-        seen.add(base)
-        base = direct[base]
-    return base
-
-
 def cargar(db: Session, tipo: str) -> list[Grupo]:
     """Every notebook (or PC) of the ERP as groups: each item base with its variants, by name."""
     campos = campos_de(tipo)
@@ -129,7 +80,7 @@ def cargar(db: Session, tipo: str) -> list[Grupo]:
     equipos = {
         p.item_id: Equipo(p.item_id, p.codigo, p.descripcion, p.marca, p.stock, specs.get(p.item_id, {})) for p in prods
     }
-    base_of = _bases(db, set(equipos)) if tipo == NOTEBOOK else {}
+    base_of = familias.cargar(db, ((p.item_id, p.codigo) for p in prods)).raices() if tipo == NOTEBOOK else {}
     grupos = {i: Grupo(e) for i, e in equipos.items() if i not in base_of}
     for variant, base in base_of.items():
         grupos[base].variantes.append(equipos[variant])

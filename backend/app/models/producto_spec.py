@@ -2,11 +2,12 @@
 
 Numeric fields are numbers in a fixed unit; categorical fields hold one value of that field's normalized list
 (`producto_spec_valores`), so the later Publicaciones ML view can filter and sort on plain indexed columns. `origenes`
-remembers where each field came from (`ml`, `erp_name`, `combo`, `manual`); a pre-load never touches a `manual` one.
+remembers where each field came from (`ml`, `erp_name`, `combo`, `manual`; in a notebook variant also `base` and
+`codigo`); a pre-load never touches a `manual` one.
 No foreign key to `productos_erp`: the ERP sync owns that table and must never be blocked by a row here.
 """
 
-from sqlalchemy import CheckConstraint, Column, DateTime, Integer, Numeric, String, Text, func
+from sqlalchemy import Boolean, CheckConstraint, Column, DateTime, Integer, Numeric, String, Text, func, text
 from sqlalchemy.dialects.postgresql import JSONB
 
 from app.core.database import Base
@@ -53,7 +54,9 @@ class ProductoSpec(Base):
     refrigeracion_marca = Column(String(MAX_VALOR_LENGTH))
     refrigeracion_modelo = Column(String(MAX_VALOR_LENGTH))
 
-    origenes = Column(JSONB, nullable=False, server_default="{}")  # {field: ml | erp_name | combo | manual | no_aplica}
+    origenes = Column(JSONB, nullable=False, server_default="{}")  # {field: one of campos.ORIGENES}
+    # A variant follows its base (`producto_specs.herencia`). False: a row older than the rule, until its list is approved.
+    hereda = Column(Boolean, nullable=False, server_default=text("true"))
     fuente_mla = Column(Text)  # the ML publication the `ml` fields came from (the winner, see the pre-load)
     precargado_at = Column(DateTime(timezone=True))
     updated_by = Column(Integer)  # usuarios.id of the last manual edit

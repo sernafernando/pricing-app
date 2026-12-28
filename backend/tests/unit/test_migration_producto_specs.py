@@ -31,6 +31,7 @@ def test_the_migration_matches_the_model_and_the_seeded_lists() -> None:
     module = _script().get_revision(_REVISION).module
     migrated = {"item_id", "tipo", "origenes", "fuente_mla", "precargado_at", "updated_by", "updated_at"}
     migrated |= {name for name, _ in module.NUMERIC_COLUMNS} | set(module.CATEGORICAL_COLUMNS)
+    migrated |= {_script().get_revision("20270202_specs_hereda").module.COLUMN}
     assert migrated == {c.name for c in ProductoSpec.__table__.columns}
     assert set(module.INDEXED) == set(INDEXED_COLUMNS)
     assert module.SEED == VALORES_INICIALES

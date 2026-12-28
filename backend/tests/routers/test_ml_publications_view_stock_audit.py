@@ -35,7 +35,7 @@ from app.services.ml_daily_metrics import board
 from app.services.ml_publications.view import stock_audit
 from app.services.ml_publications.view.markup import PublicationMarkup
 from app.services.ml_publications.view.markup_service import ItemMarkup
-from app.services.ml_publications.view.stock_audit import KIT, PACK, PC, VARIANTE, ComboKind, classify_combos
+from app.services.combos.clases import KIT, PACK, PC, VARIANTE, ComboKind, classify_combos
 from tests.routers.test_ml_publications_links import grant
 from tests.routers.test_ml_publications_view import seed_rows
 from tests.routers.test_ml_publications_view_kpis import pg, view_pg  # noqa: F401
