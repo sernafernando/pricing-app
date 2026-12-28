@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { clasicaAutoDeleteAPI } from '../../services/api';
 import ModalTesla, { ModalFooterButtons } from '../ModalTesla';
 import { apiErrorMessage } from '../../utils/apiErrorMessage';
+import { useDebounce } from '../../hooks/useDebounce';
 import PhoneTable from '../kit/PhoneTable';
 import styles from './ClasicaAutoDeletePanel.module.css';
 import {
@@ -21,15 +22,20 @@ const PAGE_SIZE = 50;
 
 // Admin → Borrado Clásica: the global criteria (N, N1, action, safety markup) and the log of deleted Clásica prices
 // with its Restaurar button. Only admins can save; the backend answers 403 otherwise and its message is shown.
-export default function ClasicaAutoDeletePanel() {
+// `initialSearch` opens the log on one product's deletions, the restored ones included ("Ver borrados").
+export default function ClasicaAutoDeletePanel({ initialSearch = '' }) {
   const [form, setForm] = useState(null);
   const [updatedInfo, setUpdatedInfo] = useState(null);
   const [message, setMessage] = useState(null);
   const [saving, setSaving] = useState(false);
   const [items, setItems] = useState([]);
-  const [total, setTotal] = useState(0);
+  // null until the current search is answered: a pending or failed read is not "0 borrados".
+  const [total, setTotal] = useState(null);
   const [page, setPage] = useState(1);
-  const [onlyActive, setOnlyActive] = useState(true);
+  const [onlyActive, setOnlyActive] = useState(!initialSearch);
+  const [searchText, setSearchText] = useState(initialSearch);
+  const search = useDebounce(searchText.trim(), 400);
+  const [reloads, setReloads] = useState(0);
   const [listError, setListError] = useState(null);
   const [toRestore, setToRestore] = useState(null);
 
@@ -51,20 +57,27 @@ export default function ClasicaAutoDeletePanel() {
       .catch((err) => setMessage({ type: 'error', text: apiErrorMessage(err, 'No se pudo cargar la configuración') }));
   }, []);
 
-  const loadDeletions = useCallback(() => {
+  useEffect(() => {
+    // A slow answer to an older search must not replace the newer one's rows.
+    let current = true;
     clasicaAutoDeleteAPI
-      .listDeletions({ page, page_size: PAGE_SIZE, only_active: onlyActive })
+      .listDeletions({ page, page_size: PAGE_SIZE, only_active: onlyActive, search: search || undefined })
       .then(({ data }) => {
+        if (!current) return;
         setItems(data.items || []);
         setTotal(data.total || 0);
         setListError(null);
       })
-      .catch((err) => setListError(apiErrorMessage(err, 'No se pudo cargar la lista de precios borrados')));
-  }, [page, onlyActive]);
-
-  useEffect(() => {
-    loadDeletions();
-  }, [loadDeletions]);
+      .catch((err) => {
+        if (!current) return;
+        setItems([]);
+        setTotal(null);
+        setListError(apiErrorMessage(err, 'No se pudo cargar la lista de precios borrados'));
+      });
+    return () => {
+      current = false;
+    };
+  }, [page, onlyActive, search, reloads]);
 
   const setField = (key, value) => setForm((f) => ({ ...f, [key]: value }));
 
@@ -99,7 +112,7 @@ export default function ClasicaAutoDeletePanel() {
     try {
       await clasicaAutoDeleteAPI.restore(deletion.id);
       setMessage({ type: 'ok', text: `Precio de ${deletion.codigo} restaurado` });
-      loadDeletions();
+      setReloads((n) => n + 1);
     } catch (err) {
       setMessage({ type: 'error', text: apiErrorMessage(err, 'No se pudo restaurar el precio') });
     }
@@ -195,6 +208,18 @@ export default function ClasicaAutoDeletePanel() {
 
       <div className={styles.encabezado}>
         <h3 className={styles.titulo}>Precios Clásica borrados</h3>
+        <input
+          type="search"
+          className={styles.buscador}
+          aria-label="Buscar en los precios borrados"
+          placeholder="Código, EAN, nombre o marca"
+          maxLength={200}
+          value={searchText}
+          onChange={(e) => {
+            setSearchText(e.target.value);
+            setPage(1);
+          }}
+        />
         <label className={styles.filtro}>
           <input
             type="checkbox"
@@ -206,6 +231,9 @@ export default function ClasicaAutoDeletePanel() {
           />
           Solo sin restaurar
         </label>
+        <span className={styles.meta} role="status">
+          {total !== null && (total === 1 ? '1 borrado' : `${total.toLocaleString('es-AR')} borrados`)}
+        </span>
       </div>
 
       {listError && <div className={`${styles.mensaje} ${styles.error}`}>{listError}</div>}
@@ -257,10 +285,10 @@ export default function ClasicaAutoDeletePanel() {
                 </td>
               </tr>
             ))}
-            {items.length === 0 && (
+            {total === 0 && (
               <tr>
                 <td colSpan={10} className={styles.meta}>
-                  No hay precios borrados
+                  {search ? 'Ningún precio borrado coincide con la búsqueda' : 'No hay precios borrados'}
                 </td>
               </tr>
             )}
