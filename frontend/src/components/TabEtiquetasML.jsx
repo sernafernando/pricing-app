@@ -1,5 +1,5 @@
-import { Fragment, useCallback, useEffect, useState } from 'react';
-import { ChevronDown, ChevronRight, Download, History, Printer, RefreshCw, RotateCcw, Truck } from 'lucide-react';
+import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
+import { CalendarDays, ChevronDown, ChevronRight, Download, History, Printer, RefreshCw, RotateCcw, Truck } from 'lucide-react';
 import api from '../services/api';
 import { descargarZpl, guardarImpresora, impresoraGuardada, listarImpresoras, printZpl } from '../services/zebraPrint';
 import { usePermisos } from '../contexts/PermisosContext';
@@ -123,10 +123,11 @@ const resumenDeCopia = (n) =>
     : `${n} son la copia guardada.`;
 
 /** The list request's params, the same ones a print records as its filters (S3). */
-function paramsLista({ tipo, tamano, domicilio, zona, incluirImpresos, precioMin, precioMax, buscar }) {
-  // Looking for shipments by number leaves out every other filter but the tipo.
-  if (buscar) return tipo ? { buscar, tipo } : { buscar };
-  const params = { incluir_impresos: incluirImpresos };
+function paramsLista({ tipo, tamano, domicilio, zona, incluirImpresos, precioMin, precioMax, buscar, fecha }) {
+  const dia = fecha ? { fecha_despacho: fecha } : {};
+  // Looking for shipments by number leaves out every other filter but the tipo and the day of the list.
+  if (buscar) return tipo ? { buscar, tipo, ...dia } : { buscar, ...dia };
+  const params = { incluir_impresos: incluirImpresos, ...dia };
   if (tipo) params.tipo = tipo;
   if (tamano) params.tamano = tamano;
   if (domicilio) params.domicilio = domicilio;
@@ -145,6 +146,30 @@ const fechaOriginal = (valor) => {
 
 // Today in Argentina (YYYY-MM-DD), the business day the server lists the dispatches by, whatever the PC's zone.
 const hoyArgentina = () => new Date().toLocaleDateString('en-CA', { timeZone: 'America/Argentina/Buenos_Aires' });
+const mananaArgentina = () => {
+  const d = new Date(`${hoyArgentina()}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + 1);
+  return d.toISOString().slice(0, 10);
+};
+
+// "Ver etiquetas de mañana" (owner, 28/12): the next dispatch day with labels has its own list, never mixed with
+// today's. It is tomorrow, or a later day when tomorrow has none (a Sunday, a holiday): then it is named.
+const URL_PROXIMO_DIA = '/preparacion/etiquetas-ml/proximo-dia';
+const diaLargo = (valor) => {
+  const semana = new Date(`${valor}T00:00:00Z`).toLocaleDateString('es-AR', { weekday: 'long', timeZone: 'UTC' });
+  return `${semana} ${valor.slice(8, 10)}/${valor.slice(5, 7)}`;
+};
+const deQueDia = (valor) => (!valor || valor === mananaArgentina() ? 'de mañana' : `del ${diaLargo(valor)}`);
+/** The next dispatch day and how many labels it has; null when it cannot be read (the button stays, without a number). */
+async function leerProximoDia(tipo) {
+  try {
+    const { data } = await api.get(URL_PROXIMO_DIA, { params: tipo ? { tipo } : {} });
+    return /^\d{4}-\d{2}-\d{2}$/.test(data?.fecha ?? '') ? data : null;
+  } catch {
+    return null;
+  }
+}
+
 const atrasado = (valor) => valor < hoyArgentina();
 
 // The day ML expects the shipment dispatched (only today's and late ones are listed): "Despacho 16/12", late ones
@@ -165,6 +190,11 @@ const diaLocal = (offset = 0) => {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 };
 const FECHA_INICIAL = { opcion: 'hoy', elegida: '' };
+// The day preselected in "¿Para cuándo?": the one of the list on screen, always changeable.
+const fechaInicial = (dia) => {
+  if (!dia || dia === diaLocal()) return FECHA_INICIAL;
+  return dia === diaLocal(1) ? { opcion: 'manana', elegida: '' } : { opcion: 'elegir', elegida: dia };
+};
 
 function resumenCarga(r) {
   const partes = [];
@@ -183,7 +213,11 @@ export default function TabEtiquetasML() {
   // The shipment numbers looked for: never part of a preset. It finds the ones already with the mensajería too.
   const [numero, setNumero] = useState('');
   const [logisticas, setLogisticas] = useState([]);
-  const [envios, setEnvios] = useState([]);
+  // The list and the dispatch day it was asked for (null = today's): a print always goes with the day of its rows.
+  const [{ envios, fecha: fechaLista }, setLista] = useState({ envios: [], fecha: null });
+  const [verProximo, setVerProximo] = useState(false);
+  const [proximo, setProximo] = useState(null);
+  const ultimaCarga = useRef(0);
   const [loading, setLoading] = useState(false);
   const [imprimiendo, setImprimiendo] = useState(false);
   const [seleccion, setSeleccion] = useState(new Set());
@@ -253,24 +287,46 @@ export default function TabEtiquetasML() {
   }, []);
 
   const cargar = useCallback(async () => {
+    ultimaCarga.current += 1;
+    const esta = ultimaCarga.current;
+    // A late answer never replaces the list of what was asked after it: today's rows would show as tomorrow's.
+    const vigente = () => esta === ultimaCarga.current;
     setLoading(true);
     try {
-      const params = paramsLista({ tipo, tamano, domicilio, zona, incluirImpresos, precioMin, precioMax, buscar });
+      const pedidoProximo = leerProximoDia(tipo).then((dia) => {
+        if (vigente()) setProximo(dia);
+        return dia;
+      });
+      let fecha = null;
+      if (verProximo) {
+        const dia = await pedidoProximo;
+        if (!dia) throw new Error('proximo-dia');
+        fecha = dia.fecha;
+      }
+      const params = paramsLista({ tipo, tamano, domicilio, zona, incluirImpresos, precioMin, precioMax, buscar, fecha });
       const { data } = await api.get('/preparacion/etiquetas-ml', { params });
-      setEnvios(data);
+      if (!vigente()) return;
+      setLista({ envios: data, fecha });
       setSeleccion(new Set());
     } catch (err) {
+      if (!vigente()) return;
       // An error of something else replaces the print's notice: its retry button goes with it.
       setReintento(null);
       setMensaje({ tipo: 'error', texto: detalle(err, 'No se pudo cargar la lista') });
     } finally {
-      setLoading(false);
+      if (vigente()) setLoading(false);
     }
-  }, [tipo, tamano, domicilio, zona, incluirImpresos, precioMin, precioMax, buscar]);
+  }, [tipo, tamano, domicilio, zona, incluirImpresos, precioMin, precioMax, buscar, verProximo]);
 
   useEffect(() => {
     cargar();
   }, [cargar]);
+
+  const cambiarDia = () => {
+    setLista({ envios: [], fecha: null });
+    setSeleccion(new Set());
+    setVerProximo((prev) => !prev);
+  };
 
   // After the labels are out (sent to the Zebra or downloaded): the summary and, with a preset, its mensajería.
   const terminar = async (trabajo, resultado) => {
@@ -363,20 +419,36 @@ export default function TabEtiquetasML() {
     }
   };
 
-  // Every print asks "¿Para cuándo?" first, with Hoy preselected (S2). It goes out for one tipo (S4) and records its
+  // Every print asks "¿Para cuándo?" first, with the day of the list preselected (S2). It goes out for one tipo (S4) and records its
   // mode, whether it is a reprint, and the filters and preset on screen (S3).
   const pedidoDe = (modo, reprint) => {
-    const filtrosImpresion = paramsLista({ tipo, tamano, domicilio, zona, incluirImpresos, precioMin, precioMax, buscar });
+    const filtrosImpresion = paramsLista({
+      tipo,
+      tamano,
+      domicilio,
+      zona,
+      incluirImpresos,
+      precioMin,
+      precioMax,
+      buscar,
+      fecha: fechaLista,
+    });
     if (presetActivo) {
       filtrosImpresion.preset_id = presetActivo.id;
       filtrosImpresion.preset = presetActivo.nombre;
     }
-    return { tipo, modo, reimpresion: reprint, filtros: filtrosImpresion };
+    return {
+      tipo,
+      modo,
+      reimpresion: reprint,
+      filtros: filtrosImpresion,
+      ...(fechaLista ? { fecha_despacho: fechaLista } : {}),
+    };
   };
 
   const imprimir = (ids, nombre, modo, reprint = false) => {
     if (ids.length === 0 || !tipo) return;
-    setFecha(FECHA_INICIAL);
+    setFecha(fechaInicial(fechaLista));
     setParaCuando({ ids, nombre, pedido: pedidoDe(modo, reprint) });
   };
 
@@ -461,9 +533,12 @@ export default function TabEtiquetasML() {
       return next;
     });
 
-  const grupos = agrupar(envios, { zona: agruparZona, domicilio: agruparDomicilio });
+  // What ML has not enabled yet is listed apart, without anything to tick or print.
+  const retenidas = envios.filter((e) => e.sin_habilitar);
+  const disponibles = envios.filter((e) => !e.sin_habilitar);
+  const grupos = agrupar(disponibles, { zona: agruparZona, domicilio: agruparDomicilio });
   // A printed one is ticked only to download its copy: it is never printed with the selection.
-  const elegidas = envios.filter((e) => seleccion.has(e.shipment_id));
+  const elegidas = disponibles.filter((e) => seleccion.has(e.shipment_id));
   const aImprimir = elegidas.filter((e) => !e.impreso).map((e) => e.shipment_id);
   const aDescargar = elegidas.filter((e) => e.impreso).map((e) => e.shipment_id);
   const hayEleccion = aImprimir.length > 0;
@@ -544,7 +619,9 @@ export default function TabEtiquetasML() {
                   <span className={styles.detalle}>
                     {e.productos.map((x) => `${x.cantidad} × ${x.codigo}`).join(', ')}
                   </span>
-                  {e.impreso ? (
+                  {e.reimprimible === false ? (
+                    <span className={styles.despacho}>Se imprimió desde Mercado Libre</span>
+                  ) : e.impreso ? (
                     <>
                       <button
                         className={styles.boton}
@@ -585,6 +662,32 @@ export default function TabEtiquetasML() {
 
   return (
     <div className={styles.container}>
+      <div className={`${styles.dia} ${verProximo ? styles.diaProximo : ''}`}>
+        {verProximo && (
+          <p className={styles.diaTexto} role="status">
+            <strong>Estás viendo las etiquetas {deQueDia(proximo?.fecha)}</strong>
+            {proximo && (
+              <span>
+                {diaLargo(proximo.fecha)}: {proximo.para_imprimir} para imprimir
+                {proximo.impresas > 0 && ` · ${proximo.impresas} ya impresas`}
+                {proximo.sin_habilitar > 0 && ` · ${proximo.sin_habilitar} que ML todavía no habilita`}
+              </span>
+            )}
+          </p>
+        )}
+        <button
+          type="button"
+          className={verProximo ? styles.boton : styles.botonPrimario}
+          onClick={cambiarDia}
+          title={verProximo ? undefined : 'Para adelantar: se imprimen aparte de las de hoy'}
+        >
+          <CalendarDays size={14} aria-hidden="true" />
+          {verProximo
+            ? 'Ver las de hoy'
+            : `Ver etiquetas ${deQueDia(proximo?.fecha)}${proximo ? ` (${proximo.para_imprimir})` : ''}`}
+        </button>
+      </div>
+
       <div className={styles.controles}>
         <PresetMenu
           presets={presets}
@@ -959,8 +1062,8 @@ export default function TabEtiquetasML() {
       {!loading && grupos.length === 0 && (
         <p className={styles.vacio}>
           {buscar
-            ? 'No encontramos ese envío: no hay que despacharlo hoy ni tiene una copia guardada.'
-            : 'No hay etiquetas para imprimir.'}
+            ? `No encontramos ese envío: no hay que despacharlo ${verProximo ? 'ese día' : 'hoy'} ni tiene una copia guardada.`
+            : `No hay etiquetas ${verProximo ? `${deQueDia(proximo?.fecha)} ` : ''}para imprimir.`}
         </p>
       )}
 
@@ -1003,6 +1106,30 @@ export default function TabEtiquetasML() {
           )}
         </section>
       ))}
+
+      {retenidas.length > 0 && (
+        <section className={styles.tamano} aria-label="ML todavía no la habilita">
+          <header className={styles.tamanoHeader}>
+            <h3>
+              ML todavía no la habilita <span className={styles.conteo}>· {retenidas.length} envíos</span>
+            </h3>
+          </header>
+          <ul className={`${styles.envios} ${styles.retenidas}`}>
+            {retenidas.map((e) => (
+              <li key={e.shipment_id}>
+                <span>{e.shipment_id}</span>
+                <span className={styles.tipo}>{e.tipo}</span>
+                <span className={styles.despacho}>
+                  {fechaOriginal(e.habilita_el)
+                    ? `Se habilita el ${fechaOriginal(e.habilita_el).slice(0, 5)}`
+                    : 'ML no dice cuándo la habilita'}
+                </span>
+                <span className={styles.detalle}>{e.productos.map((x) => `${x.cantidad} × ${x.codigo}`).join(', ')}</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
     </div>
   );
 }
