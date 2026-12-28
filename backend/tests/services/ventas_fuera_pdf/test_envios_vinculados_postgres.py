@@ -747,3 +747,16 @@ class TestScript:
         script.main([])
         # One standing sale of 100,000 at 63,900 less its 5,000: the same before and after.
         assert "31,100.00 -> 31,100.00" in capsys.readouterr().out
+
+    def test_the_report_counts_a_withdrawn_question_as_removed(self, db, engine, monkeypatch, capsys):
+        _marcar_gbp(db)
+        _venta(db, 1)
+        _envio(db, 11, manual_cust_id=900)
+        _sync(db)
+        db.execute(text("UPDATE etiquetas_envio SET sale_order_id = 40"))
+        db.commit()
+        monkeypatch.setattr(script, "SessionLocal", sessionmaker(bind=engine))
+        script.main([])
+        salida = capsys.readouterr().out
+        assert "envio atado sin costo real todavia: 0" in salida
+        assert "vinculos que se quitan o bajan de costo: 1" in salida

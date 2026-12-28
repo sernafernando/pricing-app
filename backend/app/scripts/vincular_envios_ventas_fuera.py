@@ -41,7 +41,7 @@ def resumen(db: Session, plan: ev.Plan, hoy: date) -> str:
         factura = plan.facturas.get(cambio.ct)
         if cambio.despues is not None and cambio.despues[0] == ev.PROBABLE:
             probables += 1
-        elif factura is None or cambio.suma < 0:
+        elif factura is None or cambio.despues is None or cambio.suma < 0:
             quitados += 1
         elif factura.cobra_envio:
             con_cobro.add(cambio.ct)
@@ -59,7 +59,7 @@ def resumen(db: Session, plan: ev.Plan, hoy: date) -> str:
         f"ya cobran envio (no cambian): {len(con_cobro)}",
         f"envio atado sin costo real todavia: {sin_costo}",
         f"por confirmar: {probables}",
-        f"ventas a las que se les quita o baja el costo: {quitados}",
+        f"vinculos que se quitan o bajan de costo: {quitados}",
         "mes      ventas        costo envio   Total Gauss antes -> despues            markup antes -> despues",
     ]
     for mes in sorted(m for m in por_mes if por_mes[m] or ventas[m]):
