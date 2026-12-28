@@ -147,6 +147,17 @@ class TestNoList8TakesTheGbpListCost:
         assert (result.resolved, result.written) == (1, 1)
         assert result.written_by_fuente[resolver.FUENTE_TP_LISTA_GBP] == 1
 
+    def test_the_wait_for_list_8s_first_price_never_holds_the_gbp_list(self, db, monkeypatch):
+        """Nobody retries this fallback: a list-1 price loaded today is taken on entry."""
+        monkeypatch.setattr(resolver, "ahora_local", lambda: datetime(2026, 10, 15, 12))
+        _venta(db, 1)
+        _hist(db, 500, "9.25", date(2026, 10, 15))
+        db.commit()
+
+        resolver.completar_lista_gbp(db, 1)
+
+        assert _row(db, 1).costo_tp_fuente == resolver.FUENTE_TP_LISTA_GBP
+
     def test_two_sales_on_different_dates_use_their_own_rates(self, db):
         _venta(db, 1, when=date(2026, 9, 20), tipo_cambio="1400")
         _venta(db, 2, when=date(2026, 10, 20), tipo_cambio="1600")
