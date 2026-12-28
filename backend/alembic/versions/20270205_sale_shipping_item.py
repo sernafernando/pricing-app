@@ -1,7 +1,7 @@
 """The shipping item of a sale: the prices by zone and size, and what each sale charges for its shipment
 
 Revision ID: 20270205_sale_shipping_item
-Revises: 20270201_mp_transferencias
+Revises: 20270202_specs_hereda
 Create Date: 2026-12-28
 
 Two new, empty tables and three empty columns: nothing stored changes.
@@ -14,7 +14,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "20270205_sale_shipping_item"
-down_revision: Union[str, None] = "20270201_mp_transferencias"
+down_revision: Union[str, None] = "20270202_specs_hereda"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
