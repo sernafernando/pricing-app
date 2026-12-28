@@ -106,7 +106,7 @@ def _arrive(db: Session, pedido_id: int, units: int, item_id: int = MONITOR, pod
         )
     )
     db.flush()
-    return PurchaseLine(pedido_id, 1, 1, 1, pod_id)
+    return PurchaseLine(pedido_id, 1, 1, 1, pod_id, item_id)
 
 
 def _user(db: Session) -> Usuario:
@@ -209,7 +209,7 @@ def test_without_the_combos_nothing_is_guessed(world: Session) -> None:
 
 
 def test_a_line_not_counted_yet_takes_none(world: Session) -> None:
-    line = PurchaseLine(_purchase(world), 1, 1, 1, 7)
+    line = PurchaseLine(_purchase(world), 1, 1, 1, 7, MONITOR)
     with pytest.raises(SerialsRefused, match="todavía no se contó"):
         load(world, line, ["A"], _user(world))
 
@@ -236,6 +236,21 @@ def test_the_check_lists_only_what_differs(world: Session) -> None:
     assert serial_units.lines_over(world) == []
     world.query(PedidoCompraIngreso).update({"cantidad_recibida": 1})
     assert [(u.line, u.arrived, u.serials) for u in serial_units.lines_over(world)] == [(line, 1, 2)]
+    # Nothing arrived any more, and then not even the purchase.
+    world.query(PedidoCompraIngreso).delete()
+    assert [(u.line, u.arrived, u.serials) for u in serial_units.lines_over(world)] == [(line, 0, 2)]
+    world.query(PedidoCompra).delete()
+    assert [(u.line, u.arrived, u.serials) for u in serial_units.lines_over(world)] == [
+        (line._replace(pedido_id=None), 0, 2)
+    ]
+
+
+def test_a_line_that_changed_product_keeps_each_ones_units(world: Session) -> None:
+    pedido_id = _purchase(world)
+    first, second = _arrive(world, pedido_id, 1), _arrive(world, pedido_id, 2, NOTEBOOK)
+    load(world, second, ["A", "B"], _user(world))
+    assert (_state(world, first), _state(world, second)) == ((1, 0, 1), (2, 2, 0))
+    assert stock(world, [MONITOR, NOTEBOOK]) == {MONITOR: 0, NOTEBOOK: 2}
 
 
 def _gbp(db: Session) -> None:
@@ -352,6 +367,23 @@ def test_the_script_only_fails_for_pricing(
     out = capsys.readouterr().out
     assert f"producto {MONITOR}: llegaron 1, series 2" in out
     assert f"producto {MONITOR}: unidades 3, series 2" in out
+
+    # GBP's list is a help: when it can't be read, Pricing's answer stays and its exit code too.
+    def _slow(db: Session) -> list[Difference]:
+        db.execute(text("SELECT 1 / 0"))
+        return []
+
+    monkeypatch.setattr(serial_units, "gbp_differences", _slow)
+    assert serials_check.main([]) == 1
+    with committed() as db:
+        db.query(PedidoCompraIngreso).update({"cantidad_recibida": 2})
+        db.commit()
+    capsys.readouterr()
+    assert serials_check.main([]) == 0
+    assert capsys.readouterr().out.splitlines() == [
+        "Pricing, renglones con más series que unidades: 0",
+        "GBP: no se pudo leer (DataError)",
+    ]
 
 
 def _migrate(eng: Engine, step: str) -> None:
