@@ -49,9 +49,12 @@
 .table th,
 .table td {
   padding: 6px var(--spacing-md);
-  text-align: right;
   white-space: nowrap;
   border-bottom: 1px solid var(--border-color);
+}
+
+.table td {
+  text-align: right;
 }
 
 .table tbody tr:last-child > * {
@@ -61,17 +64,17 @@
 .table thead th {
   font-size: 12px;
   font-weight: 500;
+  text-align: center;
   color: var(--text-secondary);
 }
 
 .table .position {
   width: 1%;
   padding-right: 0;
-  text-align: left;
 }
 
-.table .brand {
-  text-align: left;
+.table tbody .position {
+  text-align: center;
 }
 
 .name {
@@ -82,6 +85,7 @@
 }
 
 .table tbody .brand {
+  text-align: left;
   font-size: 13px;
   font-weight: 500;
   color: var(--text-primary);

@@ -75,6 +75,8 @@ describe.each(['light', 'dark'])('Ranking de marcas (visual, %s)', (theme) => {
     const heads = [...document.querySelectorAll('thead th')].slice(2);
     expect(heads.map((th) => th.textContent)).toEqual(FIGURES);
     expect(heads.every((th) => shown(th) !== phone)).toBe(true);
+    // App-wide rule: every column title is centred, Puesto and Marca too.
+    for (const th of document.querySelectorAll('thead th')) expect(getComputedStyle(th).textAlign).toBe('center');
     for (const row of rows) {
       const cells = [...row.querySelectorAll('[data-figure]')];
       expect(cells.map((cell) => cell.firstChild.textContent)).toEqual(FIGURES);
