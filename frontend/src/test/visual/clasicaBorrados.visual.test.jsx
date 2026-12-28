@@ -150,6 +150,12 @@ describe.each([
       await userEvent.click(button);
       await expectFramedModal();
       await shot(`tienda-modal-${width}-${theme}`);
+      // Escape closes the modal alone: the panel under it stays, and closes with the next one.
+      await userEvent.keyboard('{Escape}');
+      await expect.element(page.getByText('Último borrado')).not.toBeInTheDocument();
+      await expect.element(button).toBeVisible();
+      await userEvent.keyboard('{Escape}');
+      await expect.element(button).not.toBeInTheDocument();
     });
   });
 });

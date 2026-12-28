@@ -225,3 +225,26 @@ describe('useTiendaKeyboard — límites del colIndex', () => {
     expect(result.current.columnasEditables[colIndex]).toBeDefined();
   });
 });
+
+describe('useTiendaKeyboard: Escape with the row panel open', () => {
+  const press = ({ taken }) => {
+    const args = makeArgs();
+    args.ui.panelAbierto = true;
+    args.ui.cerrarPanel = vi.fn();
+    renderHook(() => useTiendaKeyboard(args));
+    const event = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+    if (taken) event.preventDefault();
+    act(() => {
+      window.dispatchEvent(event);
+    });
+    return args.ui.cerrarPanel;
+  };
+
+  it('closes the panel', () => {
+    expect(press({ taken: false })).toHaveBeenCalledTimes(1);
+  });
+
+  it('leaves the panel open when a modal over it already took the key', () => {
+    expect(press({ taken: true })).not.toHaveBeenCalled();
+  });
+});

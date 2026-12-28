@@ -43,6 +43,7 @@ const plural = (n, one, many) => (n === 1 ? one : many);
 // `checkedIds`: the products behind the checked rows; `checkedRowCount`: how many rows are checked, and
 // `checkedPublications`: how many of them are publications (the rest are product rows of the Producto view).
 // `offPageCount`: how many checked rows the list does not show now (the selection outlives filters and pages).
+// `unpublishedCount`: how many checked products have no publications.
 // `pending`: the screen's filters are not settled yet (the layer, a preset, a filter change still waiting): the set is
 // not asked until they are, so the first load asks once, and the menu fails closed meanwhile (pubml-lentitud S3).
 export default function BulkActions({
@@ -52,6 +53,7 @@ export default function BulkActions({
   checkedPublications = 0,
   checkedRowCount = checkedPublications,
   offPageCount = 0,
+  unpublishedCount = 0,
   onClearChecked,
   canSeeMargin,
   onDone,
@@ -107,6 +109,8 @@ export default function BulkActions({
       : `${n} ${plural(n, 'producto', 'productos')}`;
   const notas = checked
     ? [
+        unpublishedCount > 0 &&
+          `${unpublishedCount} de los marcados no ${plural(unpublishedCount, 'tiene', 'tienen')} publicaciones`,
         offPageCount > 0 &&
           `${offPageCount} ${plural(offPageCount, 'fila marcada no está', 'filas marcadas no están')} en esta página (se eligieron con otros filtros o en otra página)`,
       ].filter(Boolean)

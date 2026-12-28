@@ -25,7 +25,7 @@ from app.api.endpoints.productos_shared import (
     RecalcularCuotasMasivoRequest,
 )
 from app.models.auditoria import Auditoria
-from app.models.producto import ProductoPricing
+from app.models.producto import ProductoERP, ProductoPricing
 from app.services.ml_publications.view import products as products_service
 from tests.integration.test_productos_masivo_cross_db_filters import _seed
 from tests.costo_si_lista import costo_si_lista  # noqa: F401  (fixture)
@@ -212,3 +212,74 @@ class TestRecalcularCuotasItemIds:
         assert exc_info.value.status_code == 422
         assert str(GONE) in str(exc_info.value.detail)
         assert loaded == []
+
+
+# Which products a run left without a price, and why (#2928's R1): the count alone did not say it.
+
+
+def _skipped(result) -> dict[int, str]:
+    return {row["item_id"]: row["reason"] for row in result["skipped"]}
+
+
+@pytest.mark.parametrize("endpoint, model, base", _ENDPOINTS)
+def test_the_run_names_the_product_without_cost_it_skipped(db, endpoint, model, base) -> None:
+    user = _seed(db)
+    db.get(ProductoERP, 2).costo = None
+    db.commit()
+
+    result = endpoint(request=model(**base, item_ids=[1, 2]), db=db, current_user=user)
+
+    row = next(r for r in result["skipped"] if r["item_id"] == 2)
+    assert row == {"item_id": 2, "codigo": "COD2", "descripcion": "Producto 2", "reason": "sin_costo"}
+    assert result["calculated"] == 2 - len(result["skipped"])
+    assert result["procesados"] == 1  # as before
+
+
+def test_web_names_the_products_that_keep_their_own_percentage(db) -> None:
+    user = _seed(db)
+    db.query(ProductoPricing).filter_by(item_id=2).one().preservar_porcentaje_web = True
+    db.commit()
+
+    result = calcular_web_masivo(request=CalculoWebMasivoRequest(**WEB, item_ids=[1, 2]), db=db, current_user=user)
+
+    assert _skipped(result)[2] == "preservar_porcentaje"
+
+
+def test_web_names_the_products_whose_price_could_not_be_computed(db) -> None:
+    """It sets n on them and counts them in `procesados`, but their price stays as it was."""
+    user = _seed(db)
+    db.get(ProductoERP, 2).iva = None
+    db.commit()
+
+    result = calcular_web_masivo(request=CalculoWebMasivoRequest(**WEB, item_ids=[2]), db=db, current_user=user)
+
+    assert (result["procesados"], result["calculated"]) == (1, 0)
+    assert _skipped(result) == {2: "sin_iva"}
+
+
+def test_pvp_names_the_products_without_vat(db) -> None:
+    user = _seed(db)
+    db.get(ProductoERP, 2).iva = None
+    db.commit()
+
+    result = calcular_pvp_masivo(request=CalculoPVPMasivoRequest(**PVP, item_ids=[2]), db=db, current_user=user)
+
+    assert (result["procesados"], result["calculated"]) == (0, 0)
+    assert _skipped(result) == {2: "sin_iva"}
+
+
+@pytest.mark.parametrize("fails", ["error", "raise", None])
+def test_pvp_names_the_products_whose_calculation_failed(db, monkeypatch, fails) -> None:
+    user = _seed(db)
+
+    def calcular(**_kwargs):
+        if fails == "raise":
+            raise RuntimeError("invented failure")
+        return {"error": "invented"} if fails == "error" else {"precio": 1500.0}
+
+    monkeypatch.setattr("app.services.pricing_calculator.calcular_precio_producto", calcular)
+
+    result = calcular_pvp_masivo(request=CalculoPVPMasivoRequest(**PVP, item_ids=[2]), db=db, current_user=user)
+
+    assert _skipped(result) == ({2: "error_calculo"} if fails else {})
+    assert result["calculated"] == (0 if fails else 1)
