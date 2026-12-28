@@ -76,7 +76,7 @@ Todos los días a las 06:30, después de la foto de stock de las 06:00, el siste
 
 - lleva **N días sin stock** (ERP + Full), o
 - todas sus publicaciones de Mercado Libre (las vinculadas y las que el ERP tiene publicadas, sin contar las cerradas) llevan **N1 días pausadas**, aunque tenga stock, y nadie guardó el precio Clásica después de que se pausó la última, o
-- el precio Clásica **no varió en N2 días** (90 por defecto): la fecha es el último cambio de precio que figura en el historial del producto. Si el historial no tiene ningún cambio de precio, se cuenta desde que se cargó el precio (la última vez que se guardó). Con N2 = 0 esta condición no se usa.
+- el precio Clásica **no varió en N2 días** (90 por defecto): la fecha es el último cambio de precio que figura en el historial del producto. Si el historial no tiene ningún cambio de precio, se cuenta desde que se cargó el precio (la última vez que se guardó). También cuenta como cambio cuando se movió el precio que paga el comprador en la publicación de la que sale el precio Clásica (la activa más barata), lo haya movido una persona o una promoción: al entrar, al cambiar o al terminar. Vale la fecha más reciente. Estar en una promoción sin que el precio se mueva no renueva los días. Con N2 = 0 esta condición no se usa.
 
 Antes de borrar, el mismo proceso pone en cada producto el precio Clásica de su **publicación Clásica activa más barata** (ver la ayuda de **Productos**). El borrado cuenta como una decisión manual: el precio no vuelve a ponerse solo hasta que esa publicación cambie de precio o de estado.
 
