@@ -271,8 +271,9 @@ def _update_shipping(db: Session, today: date) -> int:
 
 def _put_shipping(operation: VentaFueraOperacion, cost: Decimal, charge_given_back: bool) -> bool:
     """The invoice's shipping cost, in one line. A cost typed by hand is never touched."""
-    own = next((ln for ln in operation.lineas if is_own_row(ln)), None)
-    charges = [ln for ln in operation.lineas if ln.item_id in ENVIOS and ln is not own and not _by_hand(ln)]
+    ours = [ln for ln in operation.lineas if ln.item_id in ENVIOS and not _by_hand(ln)]
+    own = next((ln for ln in ours if is_own_row(ln)), None)
+    charges = [ln for ln in ours if ln is not own]
     carrier = None if charge_given_back else lleva_el_envio(charges)
     changed = False
     for ln in charges:

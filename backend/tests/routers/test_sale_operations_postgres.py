@@ -493,6 +493,27 @@ def test_a_cost_typed_by_hand_is_not_repeated_on_the_next_invoice(db, carrier) -
     assert _shipping(db) == {1: [(4000, 2800)], 2: [(-4000, 0)], 3: [(4000, 0)]}
 
 
+def test_a_cost_typed_by_hand_on_the_row_of_its_own_stays(db, carrier) -> None:
+    sale = _sale(db)
+    _issued(db, sale, 1)
+    _shipment(db, sale, carrier)
+    _sync(db)
+    line = db.scalars(select(VentaFueraOperacionLinea).where(VentaFueraOperacionLinea.item_id == SHIPPING_ITEM)).one()
+    line.precio_costo, line.override_estado = Decimal(2800), "aplicado"
+    db.flush()
+    assert _sync(db) == {}
+    assert _shipping(db) == {1: [(0, 2800)]}
+
+
+def test_an_old_invoice_with_a_shipment_of_today_has_its_cost(db, carrier) -> None:
+    sale = _sale(db)
+    _issued(db, sale, 1)
+    later = DAY + sale_operations.SHIPPING_WINDOW + timedelta(days=2)
+    _shipment(db, sale, carrier, fecha_envio=later)
+    assert _sync(db, later) == {"operations": 1, "shipping": 1}
+    assert _shipping(db) == {1: [(0, 3500)]}
+
+
 def test_an_old_sale_is_not_looked_at_every_time(db, carrier) -> None:
     sale = _sale(db)
     _issued(db, sale, 1)
