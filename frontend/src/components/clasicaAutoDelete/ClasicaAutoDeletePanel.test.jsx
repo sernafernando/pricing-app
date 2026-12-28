@@ -161,6 +161,28 @@ describe('ClasicaAutoDeletePanel', () => {
     expect(screen.getByText('0 borrados')).toBeInTheDocument();
   });
 
+  it('a pending or failed read shows no count, and drops the rows of the search before', async () => {
+    let fail;
+    clasicaAutoDeleteAPI.listDeletions.mockImplementation(({ search }) =>
+      search
+        ? new Promise((_, reject) => {
+            fail = reject;
+          })
+        : Promise.resolve({ data: { items: [DELETION], total: 1 } }),
+    );
+    render(<ClasicaAutoDeletePanel />);
+    expect(screen.queryByText(/\d+ borrados?$/)).not.toBeInTheDocument();
+    await screen.findByText('1 borrado');
+
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'otro' } });
+    await waitFor(() => expect(fail).toBeDefined());
+    await act(async () => fail({ response: { status: 500, data: {} } }));
+
+    expect(screen.queryByText(/\d+ borrados?$/)).not.toBeInTheDocument();
+    expect(screen.queryByRole('row', { name: /COD-1/ })).not.toBeInTheDocument();
+    expect(screen.queryByText('Ningún precio borrado coincide con la búsqueda')).not.toBeInTheDocument();
+  });
+
   it('opened from a product, starts on its deletions, the restored ones included', async () => {
     render(<ClasicaAutoDeletePanel initialSearch="COD-1" />);
     await screen.findByRole('row', { name: /COD-1/ });

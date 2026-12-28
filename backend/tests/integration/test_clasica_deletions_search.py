@@ -68,6 +68,8 @@ class TestDeletionsSearch:
             ("7790000000017", [1]),
             ("0000031", [3]),
             ("ean:7790000000024", [2]),
+            ("codigo:7790000000031-1TWH", [3]),
+            ("codigo:7790000000031", []),  # the whole code, as "Ver borrados" asks
             ("router", [2]),
             ("acme", [1, 2]),
             ("marca:globex", [3]),

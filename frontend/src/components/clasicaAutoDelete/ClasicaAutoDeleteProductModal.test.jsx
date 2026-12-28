@@ -143,7 +143,7 @@ describe('ClasicaAutoDeleteProductModal', () => {
     const { unmount } = renderModal();
     expect(await screen.findByRole('link', { name: 'Ver borrados' })).toHaveAttribute(
       'href',
-      '/admin?tab=borrado-clasica&buscar=COD-9',
+      '/admin?tab=borrado-clasica&buscar=codigo%3ACOD-9',
     );
     unmount();
     granted = (code) => code !== 'admin.ver_panel';

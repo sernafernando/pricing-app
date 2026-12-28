@@ -57,8 +57,9 @@ export const clasicaOriginTitle = (origin) => {
   return `Precio Clásica por ${what}: ${formatPercent(origin.markup)} → ${formatPrice(origin.price)}${since}.${rule ? ` Regla: ${rule}.` : ''}`;
 };
 
-// The deletion log (Admin) opened on one product's deletions.
-export const deletionsUrl = (codigo) => `/admin?tab=borrado-clasica&buscar=${encodeURIComponent(codigo)}`;
+// The deletion log (Admin) opened on one product's deletions: `codigo:` matches the whole code, so a code contained in
+// another one does not bring both products. `Admin.jsx` reads `tab` and `buscar`.
+export const deletionsUrl = (codigo) => `/admin?tab=borrado-clasica&buscar=${encodeURIComponent(`codigo:${codigo}`)}`;
 
 // Restaurar of a deletion: the reason the button is disabled (the backend's `restore_blocked_reason`).
 export const restoreBlockedText = (d) =>

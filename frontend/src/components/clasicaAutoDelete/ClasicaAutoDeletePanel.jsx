@@ -29,7 +29,8 @@ export default function ClasicaAutoDeletePanel({ initialSearch = '' }) {
   const [message, setMessage] = useState(null);
   const [saving, setSaving] = useState(false);
   const [items, setItems] = useState([]);
-  const [total, setTotal] = useState(0);
+  // null until the current search is answered: a pending or failed read is not "0 borrados".
+  const [total, setTotal] = useState(null);
   const [page, setPage] = useState(1);
   const [onlyActive, setOnlyActive] = useState(!initialSearch);
   const [searchText, setSearchText] = useState(initialSearch);
@@ -67,7 +68,12 @@ export default function ClasicaAutoDeletePanel({ initialSearch = '' }) {
         setTotal(data.total || 0);
         setListError(null);
       })
-      .catch((err) => current && setListError(apiErrorMessage(err, 'No se pudo cargar la lista de precios borrados')));
+      .catch((err) => {
+        if (!current) return;
+        setItems([]);
+        setTotal(null);
+        setListError(apiErrorMessage(err, 'No se pudo cargar la lista de precios borrados'));
+      });
     return () => {
       current = false;
     };
@@ -226,7 +232,7 @@ export default function ClasicaAutoDeletePanel({ initialSearch = '' }) {
           Solo sin restaurar
         </label>
         <span className={styles.meta} role="status">
-          {total === 1 ? '1 borrado' : `${total.toLocaleString('es-AR')} borrados`}
+          {total !== null && (total === 1 ? '1 borrado' : `${total.toLocaleString('es-AR')} borrados`)}
         </span>
       </div>
 
@@ -279,7 +285,7 @@ export default function ClasicaAutoDeletePanel({ initialSearch = '' }) {
                 </td>
               </tr>
             ))}
-            {items.length === 0 && (
+            {total === 0 && (
               <tr>
                 <td colSpan={10} className={styles.meta}>
                   {search ? 'Ningún precio borrado coincide con la búsqueda' : 'No hay precios borrados'}
