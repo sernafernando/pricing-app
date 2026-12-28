@@ -7,7 +7,7 @@
 ## Cómo se usa
 
 - En **Preparación → Etiquetas ML**, escribí el número en **N° de envío**. Encuentra también los que ya se despacharon.
-- **Descargar** baja la etiqueta en un archivo `.zpl`. Para bajar varias juntas, tildalas y usá **Descargar seleccionadas**.
+- **Descargar** baja la etiqueta en un archivo `.zpl`. Para bajar varias juntas, tildalas y usá **Descargar seleccionadas**. Las de envíos cancelados quedan afuera, y el aviso dice cuáles.
 - **Reimprimir** usa primero la copia y el aviso lo dice. Si no hay copia, le pide la etiqueta a MercadoLibre.
 - En **Envíos Flex**, el botón de impresora de cada envío hace lo mismo.
 - **Checkeo Colecta** tiene ahora un botón **Reimprimir** en cada fila.

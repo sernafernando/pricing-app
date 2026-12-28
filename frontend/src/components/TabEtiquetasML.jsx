@@ -99,7 +99,7 @@ const MOTIVO_SIN_DESPACHO = 'Los que quedan están sin fecha de despacho de ML: 
 // Every print leaves a copy of its labels in the server for some days (Config Operaciones → Tamaños de bulto).
 const URL_COPIAS = '/preparacion/etiquetas-ml/copias';
 const FUERA = { despachado: 'Ya despachado', cancelado: 'Cancelado' };
-const resumenCopias = ({ encontradas, sin_copia: sinCopia }) => {
+const resumenCopias = ({ encontradas, sin_copia: sinCopia, canceladas = [], sin_confirmar: sinConfirmar = [] }) => {
   const lineas = [];
   if (encontradas.length) {
     lineas.push(`Se descargó la copia de ${encontradas.length} ${encontradas.length === 1 ? 'etiqueta' : 'etiquetas'}.`);
@@ -107,6 +107,12 @@ const resumenCopias = ({ encontradas, sin_copia: sinCopia }) => {
   if (sinCopia.length) {
     lineas.push(
       `Sin copia guardada: ${sinCopia.join(', ')}. Se imprimió hace más días de los que se guardan, o no se imprimió desde acá.`,
+    );
+  }
+  if (canceladas.length) lineas.push(`No se descargó, el envío está cancelado: ${canceladas.join(', ')}.`);
+  if (sinConfirmar.length) {
+    lineas.push(
+      `No se descargó, no se pudo confirmar si el envío está cancelado: ${sinConfirmar.join(', ')}. Reintentá en unos minutos.`,
     );
   }
   return lineas.join('\n');
@@ -441,7 +447,7 @@ export default function TabEtiquetasML() {
       if (data.encontradas.length) {
         descargarZpl(data.zpl, ids.length === 1 ? ids[0] : `copias-${data.encontradas.length}`);
       }
-      setMensaje({ tipo: data.sin_copia.length ? 'aviso' : 'ok', texto: resumenCopias(data) });
+      setMensaje({ tipo: data.encontradas.length < ids.length ? 'aviso' : 'ok', texto: resumenCopias(data) });
     } catch (err) {
       setMensaje({ tipo: 'error', texto: detalle(err, 'No se pudo descargar la etiqueta') });
     }

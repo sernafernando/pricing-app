@@ -232,6 +232,15 @@ def _leer_en_ml(db: Session, shipment_ids: List[str]) -> dict[str, dict]:
     return {**confiables, **{str(sid): envio for sid, envio in en_ml.items()}}
 
 
+def _estado_de_copias(db: Session, shipment_ids: List[str]) -> reimpresion.Estado:
+    """Which copies may come out, for Reimprimir and Descargar: never a cancelled one (`reimpresion`)."""
+    actual = reimpresion.estado(db, shipment_ids)
+    if actual.sin_confirmar:
+        db.commit()
+        anyio.from_thread.run(reimpresion.confirmar, actual, LECTURA_ML_SEGUNDOS)
+    return actual
+
+
 def _registrar_lote(db: Session, usuario_id: int, impresos: List[str]) -> uuid.UUID:
     """Record the print batch (and delete the expired ones, so the table never grows); committed right away, before
     the auto-load, which may roll back."""
@@ -276,10 +285,7 @@ def imprimir_etiquetas_ml(
     puede_cargar = verificar_permiso(db, current_user, PERMISO_CARGA)
     # Only ML's own answer clears a label to print; an explicit reprint does not need it.
     # A reprint uses our copy first, and ML is not asked about what has one (`reimpresion`).
-    guardadas = reimpresion.estado(db, body.shipment_ids) if body.reimpresion else reimpresion.Estado()
-    if guardadas.sin_confirmar:
-        db.commit()
-        anyio.from_thread.run(reimpresion.confirmar, guardadas, LECTURA_ML_SEGUNDOS)
+    guardadas = _estado_de_copias(db, body.shipment_ids) if body.reimpresion else reimpresion.Estado()
     en_ml = _leer_en_ml(db, [sid for sid in body.shipment_ids if sid not in guardadas.con_copia | guardadas.cancelados])
     pedido = servicio.validar_pedido(db, body.shipment_ids, en_ml, exigir_ml=not body.reimpresion)
     # Read before anything is claimed: if this fails, nothing stays reserved.
@@ -442,20 +448,29 @@ class CopiasResponse(BaseModel):
     encontradas: List[str]
     # Never printed from here, or printed longer ago than the days a copy is kept.
     sin_copia: List[str]
+    # Left out: cancelled, or nobody could say whether they are.
+    canceladas: List[str]
+    sin_confirmar: List[str]
 
 
 @router.post("/preparacion/etiquetas-ml/copias", response_model=CopiasResponse)
 def descargar_copias(
     body: CopiasRequest, db: Session = Depends(get_db), current_user: Usuario = Depends(get_current_user)
 ) -> CopiasResponse:
-    """The kept labels of these shipments, one after the other as they were printed, and which have none. Nothing is
-    asked to ML nor printed. It takes the permission that prints: a label has the buyer's name and address."""
+    """The kept labels of these shipments, one after the other as they were printed, and which have none.
+    Nothing is printed nor asked to ML for the label. A cancelled shipment is left out, by the same rule as Reimprimir
+    (owner, 28/12). It takes the permission that prints: a label has the buyer's name and address."""
     _exigir(db, current_user, PERMISO_TAB)
-    guardadas = copias.leer(db, body.shipment_ids)
+    pedidas = list(dict.fromkeys(body.shipment_ids))
+    actual = _estado_de_copias(db, pedidas)
+    afuera = actual.cancelados | actual.sin_confirmar
+    guardadas = copias.leer(db, [sid for sid in pedidas if sid not in afuera])
     return CopiasResponse(
         zpl="".join(guardadas.values()),
         encontradas=list(guardadas),
-        sin_copia=[sid for sid in dict.fromkeys(body.shipment_ids) if sid not in guardadas],
+        sin_copia=[sid for sid in pedidas if sid not in guardadas and sid not in afuera],
+        canceladas=[sid for sid in pedidas if sid in actual.cancelados],
+        sin_confirmar=[sid for sid in pedidas if sid in actual.sin_confirmar],
     )
 
 

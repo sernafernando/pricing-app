@@ -93,6 +93,28 @@ describe('Descargar the copy', () => {
     expect(descargarZpl).toHaveBeenCalledWith('COPIA', 'copias-1');
   });
 
+  it('leaves the cancelled ones out, says which, and still downloads the rest', async () => {
+    copias = { zpl: 'COPIA', encontradas: ['1'], sin_copia: [], canceladas: ['2'], sin_confirmar: ['4'] };
+    render(<TabEtiquetasML />);
+    await abrirR1();
+    ['1', '2'].forEach((id) => fireEvent.click(screen.getByLabelText(`Seleccionar envío ${id}`)));
+    fireEvent.click(screen.getByRole('button', { name: 'Descargar seleccionadas (2)' }));
+    const aviso = await screen.findByRole('status');
+    expect(aviso).toHaveTextContent('Se descargó la copia de 1 etiqueta.');
+    expect(aviso).toHaveTextContent('No se descargó, el envío está cancelado: 2.');
+    expect(aviso).toHaveTextContent('No se descargó, no se pudo confirmar si el envío está cancelado: 4. Reintentá en unos minutos.');
+    expect(descargarZpl).toHaveBeenCalledWith('COPIA', 'copias-1');
+  });
+
+  it('of a cancelled one downloads nothing', async () => {
+    copias = { zpl: '', encontradas: [], sin_copia: [], canceladas: ['1'], sin_confirmar: [] };
+    render(<TabEtiquetasML />);
+    await abrirR1();
+    fireEvent.click(screen.getByRole('button', { name: 'Descargar etiqueta 1' }));
+    expect(await screen.findByRole('status')).toHaveTextContent('No se descargó, el envío está cancelado: 1.');
+    expect(descargarZpl).not.toHaveBeenCalled();
+  });
+
   it('keeps the button that prints again the ones that failed', async () => {
     impresion = {
       zpl: '', impresos: [], errores: [{ shipment_id: '3', error: 'ML caído' }], reintentar: ['3'], carga_activa: false, copias: [],

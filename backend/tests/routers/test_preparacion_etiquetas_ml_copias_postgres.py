@@ -399,7 +399,41 @@ def test_descargar_una_o_varias_y_dice_cuales_no_tienen_copia(hacer_cliente, des
         "zpl": _etiqueta("103") + _etiqueta("101"),
         "encontradas": ["103", "101"],
         "sin_copia": ["105"],
+        "canceladas": [],
+        "sin_confirmar": [],
     }
+
+
+@pytest.mark.parametrize("lo_sabe", ["nuestra fila", "el espejo del ERP", "ML, con el drain caido"])
+def test_descargar_deja_afuera_los_cancelados_y_baja_el_resto(hacer_cliente, escenario, pgdb, lo_sabe):
+    """Owner, 28/12: «dale, bloquealo». The same rule as Reimprimir."""
+    c = hacer_cliente()
+    _imprimir(c, pedido(["101"]), _MLReal())
+    _imprimir(c, pedido(["103"], tipo="colecta"), _MLReal())
+    en_ml = {}
+    if lo_sabe == "nuestra fila":
+        _estado(pgdb, 101, "cancelled")
+    elif lo_sabe == "el espejo del ERP":
+        _espejo_cancelado(pgdb)
+    else:
+        en_ml = {"101": {"status": "cancelled"}}
+    with _en_ml(**en_ml):
+        varias = c.post(COPIAS, json={"shipment_ids": ["101", "103"]}).json()
+        una = c.post(COPIAS, json={"shipment_ids": ["101"]}).json()
+    assert (varias["zpl"], varias["encontradas"]) == (_etiqueta("103"), ["103"])
+    assert (varias["canceladas"], varias["sin_copia"]) == (["101"], [])
+    assert (una["zpl"], una["encontradas"], una["canceladas"]) == ("", [], ["101"])
+
+
+def test_descargar_sin_saber_si_esta_cancelado_no_la_baja(hacer_cliente, escenario, pgdb):
+    c = hacer_cliente()
+    _imprimir(c, pedido(["101"]), _MLReal())
+    with _en_ml(**{"101": NO_CONTESTA}):
+        body = c.post(COPIAS, json={"shipment_ids": ["101"]}).json()
+    assert (body["zpl"], body["sin_confirmar"], body["sin_copia"]) == ("", ["101"], [])
+    _drain(pgdb)
+    with _sin_preguntarle_a_ml():
+        assert c.post(COPIAS, json={"shipment_ids": ["101"]}).json()["zpl"] == _etiqueta("101")
 
 
 def test_descargar_pide_el_mismo_permiso_que_imprimir(hacer_cliente, despachado):
