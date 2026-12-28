@@ -5,7 +5,7 @@ Incluye:
 - POST /etiquetas-envio/re-enriquecer (re-enrichment batch)
 - POST /etiquetas-envio/geocodificar (geocodificación masiva)
 - POST /etiquetas-envio/{shipping_id}/geocodificar (geocodificación individual)
-- GET /etiquetas-envio/{shipping_id}/etiqueta (ZPL desde ML)
+- GET /etiquetas-envio/{shipping_id}/etiqueta (ZPL: nuestra copia, o ML si no hay)
 - GET /etiquetas-envio/{shipping_id}/etiqueta-manual (ZPL local para manuales)
 """
 
@@ -37,7 +37,7 @@ from app.services.etiqueta_enrichment_service import (
     re_enriquecer_desde_db,
     re_enriquecer_por_http,
 )
-from app.services.ml_webhook_service import fetch_shipment_label_zpl
+from app.services.preparacion_etiquetas import reimpresion
 from app.services.geocoding_service import geocode_address
 from app.services.ventas_fuera_pdf.ventas import ENVIOS
 
@@ -138,18 +138,10 @@ async def re_enriquecer_etiquetas(
 
 # ── Impresión de etiquetas ZPL ──────────────────────────────────
 
-# Errores de ML traducidos al español
-_ML_LABEL_ERRORS: dict = {
-    "NOT_PRINTABLE_STATUS": "El envío no está listo para imprimir (ya fue despachado, entregado o cancelado)",
-    "invalid_shipment_ff_public": "Los envíos Fulfillment no permiten imprimir etiquetas desde acá",
-    "invalid_shipment_mode": "Este envío no es de tipo ME2 (MercadoEnvíos 2)",
-    "invalid_shipment_caller": "Usuario no autorizado para este envío",
-}
-
 
 @router.get(
     "/etiquetas-envio/{shipping_id}/etiqueta",
-    summary="Obtiene la etiqueta ZPL de un envío desde ML",
+    summary="Obtiene la etiqueta ZPL de un envío: la copia guardada, o la de ML si no hay",
 )
 async def obtener_etiqueta_zpl(
     shipping_id: str,
@@ -157,12 +149,12 @@ async def obtener_etiqueta_zpl(
     db: Session = Depends(get_async_db),
 ) -> dict:
     """
-    Obtiene la etiqueta ZPL de un envío desde MercadoLibre vía ml-webhook proxy.
+    La etiqueta ZPL de ML de un envío: nuestra copia si hay una, y si no la que dé MercadoLibre. Un envío cancelado
+    nunca se imprime (`preparacion_etiquetas.reimpresion`).
 
-    Devuelve {ok: true, zpl: "^XA..."} si la etiqueta está disponible,
+    Devuelve {ok: true, zpl: "^XA..."}, con copia: true si es la copia guardada,
     o {ok: false, error: "...", code: "..."} con error descriptivo en español.
 
-    Solo se puede imprimir si el envío está en ready_to_ship / ready_to_print o printed.
     Requiere permiso envios_flex.ver.
     """
     _check_permiso(db, current_user, "envios_flex.ver")
@@ -172,15 +164,7 @@ async def obtener_etiqueta_zpl(
     if not etiqueta:
         raise HTTPException(status_code=404, detail="Etiqueta no encontrada")
 
-    resultado = await fetch_shipment_label_zpl(shipping_id)
-
-    if not resultado["ok"]:
-        # Traducir error de ML al español
-        code = resultado.get("code", "")
-        error_es = _ML_LABEL_ERRORS.get(code, resultado.get("error", "Error desconocido"))
-        return {"ok": False, "error": error_es, "code": code}
-
-    return resultado
+    return await reimpresion.reimprimir(db, shipping_id)
 
 
 # ── Impresión de etiquetas ZPL para envíos manuales ─────────────────

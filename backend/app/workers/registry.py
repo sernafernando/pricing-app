@@ -31,6 +31,7 @@ from app.workers.handlers.order_metrics import divergence as _order_metrics_dive
 from app.workers.handlers.order_metrics import drain as _order_metrics_drain
 from app.workers.handlers.order_metrics import reconcile as _order_metrics_reconcile
 from app.workers.handlers.padron_arca import handler as _padron_arca
+from app.workers.handlers.preparacion_copias import handler as _preparacion_copias
 from app.workers.handlers.producto_specs_preload import preload as _producto_specs_preload
 from app.workers.handlers.odoo_clientes import handler as _odoo_clientes
 from app.workers.handlers.odoo_clientes_carga import handler as _odoo_clientes_carga
@@ -122,6 +123,7 @@ class JobHandler(Protocol):
 # odoo-roadmap P6 appends `odoo.invoices` (own thread, every 5 s; sends the invoices of Venta por fuera to Odoo).
 # odoo-roadmap P6 appends `odoo.messages` (own thread, every minute; the messages of an invoiced sale into Odoo).
 # ventas-fuera-costo-envio appends `ventas_fuera.envios` (every 10 min; the real shipping cost of sales that charge none).
+# preparacion-copia-etiquetas appends `preparacion.copias_etiquetas` (daily 04:10; deletes the old label copies).
 REGISTRY: List[JobHandler] = [
     _order_metrics_drain,
     _order_metrics_reconcile,
@@ -162,6 +164,7 @@ REGISTRY: List[JobHandler] = [
     _odoo_invoices,
     _odoo_messages,
     _ventas_fuera_envios,
+    _preparacion_copias,
 ]
 
 # The ML publications store runs in its OWN process (`pricing-worker-ml.service`,

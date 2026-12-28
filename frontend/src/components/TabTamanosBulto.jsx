@@ -11,7 +11,8 @@ const CAMPOS = [
   { key: 'grande_lado_cm', label: 'Grande si algún lado supera (cm)' },
 ];
 
-// Config Operaciones → Tamaños de bulto: the cutoffs of the Preparación → Etiquetas ML tab and its auto-load switch.
+// Config Operaciones → Tamaños de bulto: the cutoffs of the Preparación → Etiquetas ML tab, its auto-load switch and the
+// days the copy of each printed label is kept.
 export default function TabTamanosBulto() {
   const [valores, setValores] = useState(null);
   const [guardando, setGuardando] = useState(false);
@@ -29,7 +30,7 @@ export default function TabTamanosBulto() {
     setGuardando(true);
     setMensaje(null);
     try {
-      const body = { auto_cargar: valores.auto_cargar };
+      const body = { auto_cargar: valores.auto_cargar, dias_copia: Number(valores.dias_copia) };
       CAMPOS.forEach(({ key }) => {
         body[key] = Number(valores[key]);
       });
@@ -76,6 +77,19 @@ export default function TabTamanosBulto() {
           onChange={(e) => setValores({ ...valores, auto_cargar: e.target.checked })}
         />
         Al imprimir, cargar automáticamente (Flex en Envíos Flex, Colecta en un lote de colecta)
+      </label>
+      <label className={styles.check}>
+        <span>Días que se guarda la copia de cada etiqueta impresa</span>
+        <input
+          type="number"
+          min="1"
+          max="365"
+          step="1"
+          required
+          className={styles.select}
+          value={valores.dias_copia ?? ''}
+          onChange={(e) => setValores({ ...valores, dias_copia: e.target.value })}
+        />
       </label>
       {mensaje && (
         <div className={`${styles.mensaje} ${styles[mensaje.tipo]}`} role="status">

@@ -575,6 +575,7 @@ def test_shipping_cost_files_live_calls_and_staff_activity_stay_excluded():
     for path in (
         "/api/etiquetas-envio/export",
         "/api/etiquetas-envio/{shipping_id}/etiqueta",
+        "/api/etiquetas-colecta/{shipping_id}/etiqueta",
         "/api/etiquetas-envio/{shipping_id}/etiqueta-manual",
         "/api/pedidos-simple/{soh_id}/etiqueta-zpl",
         "/api/turbo/envios/{shipping_id}/detalle",
@@ -587,8 +588,8 @@ def test_shipping_cost_files_live_calls_and_staff_activity_stay_excluded():
 
 def test_slice_b_modules_are_decided():
     gets = [p for p in GETS if p.startswith(RESTO_B)]
-    # 36: + the "Generar PDF" download of Envíos Flex (excluded: a binary file).
-    assert len(gets) == 36 and not [p for p in gets if _pendiente(p)]
+    # 37: + the "Generar PDF" download of Envíos Flex and the label of Checkeo Colecta (excluded: files).
+    assert len(gets) == 37 and not [p for p in gets if _pendiente(p)]
     decididas = _curadas() | set(tools.EXCLUDED_ROUTES) | {e.path for e in lectura.LECTURA.values()}
     assert sorted(p for p in gets if p not in decididas) == []
 

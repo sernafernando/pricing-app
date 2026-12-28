@@ -136,7 +136,8 @@ class MlOrderItemCosto(Base):
     # 'lista8_carga_posterior') and never rewrite a set one -- except
     # 'lista_gbp': a TP-store sale never on list 8 takes the GBP list-1 cost
     # at its own `tipo_cambio`, replaced by list 8 if it shows up later
-    # (`tp_cost_resolver`).
+    # -- and a first price ('lista8_primer_precio') corrected within its first
+    # 24 hours (`tp_cost_resolver`).
     costo_tp_origen = Column(Numeric(14, 4), nullable=True)
     costo_tp_moneda = Column(String(3), nullable=True)
     costo_tp_tipo_cambio = Column(Numeric(14, 4), nullable=True)

@@ -21,7 +21,15 @@ invoice (`_reemplazos`), a confirmed one too.
 ones unless `todo`: the past is filled by `app/scripts/vincular_envios_ventas_fuera.py`.
 
 `filas()` is THE one SQL source of the rows that count, read by the operations list and by Métricas. A document that
-charges shipping (`cobra_envio`) has none, checked when it is read, so its shipping is never counted twice.
+charges shipping with a cost of its own (`cobra_envio`) has none, checked when it is read, so its shipping is never
+counted twice.
+
+A shipping line without a cost does not stop it (owner 28/12, "sí, como en todos los casos de envío"): one typed by hand
+at $ 0 or $ 1, or a shipping item (`ventas.ENVIOS`) whose carrier cost nobody knows (0, `envios.costear_envios`). The
+real cost goes on that line, in place of the symbolic one (`filas().linea_id`, `en_lineas`), so its charge counts too,
+as on any line with a cost. It is replaced when read: the stored line stays as it was. So two invoices of one order that
+charge the same shipment split it, and a credit note takes nothing of it back. A shipping item with a carrier cost
+stored (a Tienda Nube sale's) is not touched.
 """
 
 from __future__ import annotations
@@ -45,6 +53,7 @@ from app.services import ventas_costo_manual as costo_manual
 from app.services.logistica_costo_service import costos_de_etiquetas
 from app.services.ventas_fuera_gbp.borrado_en_gbp import documento_presente
 from app.services.ventas_fuera_gbp.vigencia import ORIGEN_GBP, VIVO_DESDE
+from app.services.ventas_fuera_pdf.costo_erp import costo_manual_aplicado
 from app.services.ventas_fuera_pdf.tn_envio import cp_de_etiqueta
 from app.services.ventas_fuera_pdf.ventas import es_envio
 
@@ -59,6 +68,8 @@ ANTES = timedelta(days=90)
 # What the worker ties by itself; anything older is the script's.
 RECIENTE = timedelta(days=7)
 CENTAVO = Decimal("0.01")
+# A shipping line typed by hand up to this cost has none: GBP asks for a number.
+COSTO_SIMBOLICO = 1
 
 EV = VentaFueraEnvio.__table__
 OP = VentaFueraOperacion.__table__
@@ -73,19 +84,68 @@ class EnvioYaRespondido(Exception):
     """The tie is not waiting for an answer."""
 
 
-def cobra_envio(operacion_id: Any) -> Any:
-    """SQL: the document already has its shipping: a shipping item (`ventas.ENVIOS`) or a line named envío by hand."""
+def _a_mano() -> Any:
+    """SQL: a shipping line typed by hand: no product, and named envío."""
     nombre = or_(*(LN.c.articulo.ilike(f"%{palabra}%") for palabra in ("envio", "envío", "ENVÍO")))
-    return select(LN.c.id).where(LN.c.operacion_id == operacion_id, or_(es_envio(LN.c.item_id), nombre)).exists()
+    return and_(LN.c.item_id.is_(None), nombre)
+
+
+def _de_envio() -> Any:
+    """SQL: a line that charges the shipping: an item of the catalogue or one typed by hand."""
+    return or_(es_envio(LN.c.item_id), _a_mano())
+
+
+def _simbolico() -> Any:
+    """SQL (inside a query over `OP`): the line's cost is not a cost: $ 0 or $ 1, and not a user's fix, which is never
+    replaced whatever it says."""
+    # Tied to THIS document: two levels below its query, SQLAlchemy would not do it by itself.
+    a_usuario = costo_manual_aplicado().correlate(OP, LN)
+    return and_(LN.c.moneda == "ARS", func.abs(LN.c.precio_costo) <= COSTO_SIMBOLICO, ~a_usuario)
+
+
+def cobra_envio(operacion_id: Any) -> Any:
+    """SQL: the document already has its shipping's cost: a shipping line with a cost of its own."""
+    return select(LN.c.id).where(LN.c.operacion_id == operacion_id, _de_envio(), ~_simbolico()).exists()
+
+
+def _linea_simbolica(operacion_id: Any, columna: Any) -> Any:
+    """SQL: `columna` of the document's shipping line that takes the real cost: of those with a symbolic one, the
+    catalogue's first (2953 before 460, as `envios.lleva_el_envio`), then by renglon; NULL without one."""
+    return (
+        select(columna)
+        .where(LN.c.operacion_id == operacion_id, _de_envio(), _simbolico())
+        .order_by(LN.c.item_id.desc().nulls_last(), LN.c.renglon, LN.c.id)
+        .limit(1)
+        .correlate(OP)
+        .scalar_subquery()
+    )
 
 
 def filas() -> Any:
-    """SQL: the shipments that count: `envio_id`, `operacion_id`, `etiqueta_id`, `costo`; one row per shipment."""
+    """SQL: the shipments that count: `envio_id`, `operacion_id`, `etiqueta_id`, `costo`, and `linea_id`, the
+    shipping line that takes the cost (NULL: a row of its own); one row per shipment."""
     return (
-        select(EV.c.id.label("envio_id"), OP.c.id.label("operacion_id"), EV.c.etiqueta_id, EV.c.costo)
+        select(
+            EV.c.id.label("envio_id"),
+            OP.c.id.label("operacion_id"),
+            EV.c.etiqueta_id,
+            EV.c.costo,
+            _linea_simbolica(OP.c.id, LN.c.id).label("linea_id"),
+        )
         .select_from(EV.join(OP, and_(OP.c.ct_transaction == EV.c.ct_transaction, OP.c.origen == ORIGEN_GBP)))
         .where(EV.c.estado.in_(CUENTAN), EV.c.costo > 0, ~cobra_envio(OP.c.id))
         .subquery("vf_envios_vinculados")
+    )
+
+
+def en_lineas() -> Any:
+    """SQL: `linea_id`, `costo`: the real cost each shipping line without one takes."""
+    f = filas()
+    return (
+        select(f.c.linea_id, func.sum(f.c.costo).label("costo"))
+        .where(f.c.linea_id.is_not(None))
+        .group_by(f.c.linea_id)
+        .subquery("vf_envios_en_lineas")
     )
 
 
@@ -106,6 +166,8 @@ class Factura:
     cliente: Optional[int]
     importe: Optional[Decimal]
     cobra_envio: bool
+    # Its shipping line with a symbolic cost: that cost and what it charges.
+    en_linea: Optional[tuple[Decimal, Decimal]] = None
 
 
 @dataclass(frozen=True)
@@ -129,6 +191,9 @@ class Cambio:
 class Plan:
     facturas: dict[int, Factura] = field(default_factory=dict)
     cambios: list[Cambio] = field(default_factory=list)
+    # The shipping cost that counts on each invoice: stored now, and once the changes are written.
+    antes: dict[int, Decimal] = field(default_factory=dict)
+    despues: dict[int, Decimal] = field(default_factory=dict)
 
 
 def _facturas(db: Session) -> list[Factura]:
@@ -143,15 +208,39 @@ def _facturas(db: Session) -> list[Factura]:
             CT.c.cust_id,
             CT.c.ct_total,
             cobra_envio(OP.c.id),
+            _linea_simbolica(OP.c.id, LN.c.precio_costo),
+            _linea_simbolica(OP.c.id, LN.c.precio),
         )
         .select_from(OP.join(CT, CT.c.ct_transaction == OP.c.ct_transaction))
         .where(OP.c.origen == ORIGEN_GBP, OP.c.tipo == FACTURA, OP.c.fecha >= VIVO_DESDE)
         .order_by(OP.c.ct_transaction)
     )
     return [
-        Factura(ct, fecha, total, (soh, bra) if soh and bra is not None else None, cliente, importe, cobra)
-        for ct, fecha, total, soh, bra, cliente, importe, cobra in db.execute(consulta)
+        Factura(
+            ct,
+            fecha,
+            total,
+            (soh, bra) if soh and bra is not None else None,
+            cliente,
+            importe,
+            cobra,
+            None if simbolico is None else (simbolico, precio),
+        )
+        for ct, fecha, total, soh, bra, cliente, importe, cobra, simbolico, precio in db.execute(consulta)
     ]
+
+
+def con_costo_propio(db: Session) -> list[Any]:
+    """The invoices' shipping lines typed by hand with a cost that is not symbolic: nobody knows if it is the real one,
+    so they are left out and the script lists them."""
+    return list(
+        db.execute(
+            select(OP.c.letra, OP.c.punto_venta, OP.c.numero, LN.c.articulo, LN.c.moneda, LN.c.precio_costo)
+            .select_from(OP.join(LN, LN.c.operacion_id == OP.c.id))
+            .where(OP.c.origen == ORIGEN_GBP, OP.c.tipo == FACTURA, OP.c.fecha >= VIVO_DESDE, _a_mano(), ~_simbolico())
+            .order_by(OP.c.fecha, OP.c.id, LN.c.renglon)
+        )
+    )
 
 
 _NOTAS_DE_CREDITO = f"""
@@ -344,6 +433,13 @@ def planificar(db: Session, hoy: date, *, todo: bool = False) -> Plan:
         if antes is None and not en_alcance(*par):
             continue
         plan.cambios.append(Cambio(*par, antes, despues))
+    plan.antes = defaultdict(Decimal)
+    for (ct, _), (estado, costo) in guardados.items():
+        if estado in CUENTAN:
+            plan.antes[ct] += costo or 0
+    plan.despues = plan.antes.copy()
+    for cambio in plan.cambios:
+        plan.despues[cambio.ct] += cambio.suma
     return plan
 
 
@@ -379,7 +475,7 @@ def de_operaciones(db: Session, operacion_ids: list[int]) -> tuple[dict[int, lis
         return {}, {}
     f = filas()
     cuentan = db.execute(
-        select(f.c.operacion_id, f.c.envio_id, f.c.etiqueta_id, f.c.costo, EV.c.estado)
+        select(f.c.operacion_id, f.c.envio_id, f.c.etiqueta_id, f.c.costo, f.c.linea_id, EV.c.estado)
         .join(EV, EV.c.id == f.c.envio_id)
         .where(f.c.operacion_id.in_(operacion_ids))
         .order_by(f.c.envio_id)
@@ -402,9 +498,11 @@ def de_operaciones(db: Session, operacion_ids: list[int]) -> tuple[dict[int, lis
         )
     }
     por_op: dict[int, list[dict]] = defaultdict(list)
-    for operacion_id, envio_id, etiqueta_id, costo, estado in cuentan:
+    for operacion_id, envio_id, etiqueta_id, costo, linea_id, estado in cuentan:
         via = "pedido" if estado == SEGURO else "cliente"
-        por_op[operacion_id].append({"id": envio_id, "costo": costo, "via": via, **etiquetas[etiqueta_id]})
+        por_op[operacion_id].append(
+            {"id": envio_id, "costo": costo, "linea_id": linea_id, "via": via, **etiquetas[etiqueta_id]}
+        )
     pregunta = {
         operacion_id: {"id": envio_id, "costo": costo, **etiquetas[etiqueta_id]}
         for operacion_id, envio_id, etiqueta_id, costo, _ in esperan
