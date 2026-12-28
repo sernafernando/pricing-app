@@ -664,6 +664,8 @@ LOGISTICA_GATES = {
     # slice B
     "logistica_codigos_postales": (("envios_flex.ver_codigos_postales",), PREP),
     "logistica_codigos_postales_estadisticas": (("envios_flex.ver_codigos_postales",), PREP),
+    "logistica_zonas": (("envios_flex.ver_codigos_postales",), PREP),
+    "logistica_zonas_historial": (("envios_flex.ver_codigos_postales",), PREP),
     "logistica_etiquetas_colecta_estadisticas": (("envios_flex.ver",), PREP),
     "logistica_etiquetas_colecta_lotes": (("envios_flex.ver",), PREP),
     "logistica_etiquetas_colecta_estadisticas_por_dia": (PREP_O_SEGUIMIENTO, ("envios_flex.ver",)),

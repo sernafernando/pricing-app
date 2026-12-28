@@ -9,10 +9,12 @@ import unicodedata
 from collections.abc import Iterable
 from typing import Optional
 
+from sqlalchemy import Subquery, func
 from sqlalchemy.orm import Session
 
 from app.models.codigo_postal_cordon import CodigoPostalCordon
 from app.models.logistica_cp_apagado import LogisticaCpApagado
+from app.models.mercadolibre_order_shipping import MercadoLibreOrderShipping
 
 
 def clave_barrio(nombre: str) -> str:
@@ -70,3 +72,21 @@ def zonas_de_cps(db: Session, cps: Iterable[str]) -> dict[str, tuple[Optional[st
         for cp, cordon, barrio, localidad in filas:
             zonas[cp] = (cordon, barrio_de(barrio, localidad))
     return zonas
+
+
+def cps_de_flex(db: Session) -> Subquery:
+    """Every postal code of ML's Flex shipments (`cp`), with ML's most frequent city and how many shipments it had."""
+    return (
+        db.query(
+            MercadoLibreOrderShipping.mlzip_code.label("cp"),
+            func.mode().within_group(MercadoLibreOrderShipping.mlcity_name).label("localidad_frecuente"),
+            func.count().label("cantidad_envios"),
+        )
+        .filter(
+            MercadoLibreOrderShipping.ml_logistic_type == "self_service",
+            MercadoLibreOrderShipping.mlzip_code.isnot(None),
+            MercadoLibreOrderShipping.mlzip_code != "",
+        )
+        .group_by(MercadoLibreOrderShipping.mlzip_code)
+        .subquery()
+    )
