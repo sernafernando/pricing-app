@@ -420,7 +420,7 @@ _NO_SE_CIERRA = {
     "incierta": (
         "Puede haberse emitido, así que no se cerró. Avisale a Sistemas: pasales el número de la venta y qué "
         "encontraste en ARCA, y ellos lo resuelven en Odoo. Cuando te confirmen que "
-        "no se emitió (o que se anuló), cerrala acá."
+        "no se emitió (o que se anuló), cerrala acá. Si te dicen que se emitió, tocá Preguntar de nuevo."
     ),
     "publicada": "En Odoo está publicada sin CAE, así que no se cerró. Primero hay que corregirla allá.",
 }

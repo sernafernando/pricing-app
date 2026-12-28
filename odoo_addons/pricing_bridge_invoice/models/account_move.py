@@ -397,6 +397,45 @@ class AccountMove(models.Model):
                 self.env(cr=cr)["pricing.afip.request"].sudo().browse(request["id"]).write({"state": state})
         return next_number
 
+    def _pricing_recover_by_hand(self, record):
+        """A person found `record`, a request of this invoice, issued in ARCA. Their word is not enough: ARCA is asked
+        for that number, and it has to be what was sent. Also when the invoice was cancelled in Odoo meanwhile."""
+        self.ensure_one()
+        request = record.read(["environment", "state", *FROZEN_FIELDS, *REQUEST_FIELDS])[0]
+        environment = self.company_id._pricing_arca()
+        if request["environment"] != environment:
+            raise UserError(_("It was sent to the ARCA of %s, and Odoo is in %s.", request["environment"], environment))
+        self._pricing_check_unchanged(request)
+        number = request["number"]
+        with self._pricing_series():
+            with self._pricing_cursor() as cr:
+                other = arca.rival(cr, self.id, request)
+            if other:
+                name = self.browse(other).exists().pricing_clave or f"id {other}"
+                raise UserError(
+                    _(
+                        "Number %s was also sent for the invoice %s, and it is not known whose it is. Solve that one first.",
+                        number,
+                        name,
+                    )
+                )
+            ws = self.company_id.get_connection("wsfe").connect()
+            try:
+                voucher = arca.voucher(ws, request["doc_type"], request["pos"], number)
+            except arca.NoAnswer as error:
+                raise UserError(_("ARCA does not say that it issued number %s: %s", number, error)) from error
+            if not arca.same(request, voucher):
+                raise UserError(_("Number %s is another voucher in ARCA, not this invoice.", number))
+            if self.afip_auth_code and self.afip_auth_code != voucher["cae"]:
+                raise UserError(_("This invoice already has the CAE %s.", self.afip_auth_code))
+            holder = self.search([("afip_auth_code", "=", voucher["cae"])], limit=1)
+            if holder and holder != self:
+                raise UserError(_("Number %s already belongs to the invoice %s.", number, holder.display_name))
+            if not holder:
+                if self.state == "cancel":
+                    self.button_draft()
+                self._pricing_recover(voucher, request)
+
     def _pricing_recover(self, voucher, request):
         """Give this invoice the CAE that ARCA approved and Odoo never got to save."""
         move = self.exists()

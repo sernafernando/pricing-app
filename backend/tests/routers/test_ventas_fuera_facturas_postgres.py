@@ -406,7 +406,8 @@ def _que_espera_a_alguien(client: TestClient, odoo: FakeOdoo, venta: dict, worke
     _facturar(client, venta)
     odoo.arca = "calla"
     assert worker() == {"unanswered": 1}
-    next(iter(odoo.movimientos.values()))["pricing_huella"] = "otra"
+    movimiento = next(iter(odoo.movimientos.values()))
+    movimiento.update(pricing_huella="otra", la_de_pricing=movimiento["pricing_huella"])
     assert worker(5) == {"unanswered": 1}
     odoo.arca = "aprueba"
     documento = _ultimo(client, venta)
@@ -594,10 +595,29 @@ def test_one_whose_answer_was_lost_is_first_solved_in_odoo(client, odoo, venta, 
     r = _cerrar(client, venta, documento)
     assert r.status_code == 409 and "Avisale a Sistemas" in r.text
     assert "Cuando te confirmen que no se emitió (o que se anuló), cerrala acá" in r.text
+    assert "Si te dicen que se emitió, tocá Preguntar de nuevo" in r.text
     assert _ultimo(client, venta) == documento
     _facturar(client, client.get(f"{URL}/{venta['id']}").json())
     worker(60)
     assert (len(_ver(client, venta)["documentos"]), _emitidas(odoo)) == (1, 1)
+
+
+@pytest.mark.parametrize("como", ["preguntar", "cerrar"])
+def test_one_solved_in_odoo_as_issued_is_recorded_as_issued(client, odoo, venta, worker, como) -> None:
+    """Also with the wrong button: it is never closed."""
+    documento = _que_espera_a_alguien(client, odoo, venta, worker)
+    (movimiento,) = odoo.movimientos.values()
+    _se_emite_en_odoo(odoo)
+    if como == "preguntar":
+        movimiento["pricing_huella"] = movimiento["la_de_pricing"]  # it was put back as it was
+        assert client.post(f"{URL}/{venta['id']}/documentos/{documento['id']}/preguntar").status_code == 202
+        assert worker() == {"issued": 1}
+    else:
+        assert _cerrar(client, venta, documento).status_code == 200
+    assert worker() == {"pdf": 1}
+    (emitida,) = _ver(client, venta)["documentos"]
+    assert (emitida["estado"], emitida["numero"], emitida["puede_acreditar"]) == ("emitido", "00001-00000099", True)
+    assert _emitidas(odoo) == 1
 
 
 def test_a_closed_draft_cannot_be_posted_later_in_odoo(client, odoo, venta, worker) -> None:

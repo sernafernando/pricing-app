@@ -269,3 +269,34 @@ def test_a_draft_that_arrives_while_or_after_closing_is_refused(connect, fresca)
         with pytest.raises(arca.KeyClosed):
             arca.refuse_closed(other, fresca, CLAVE)
         arca.refuse_closed(other, fresca, "demo-2")
+
+
+@pytest.mark.parametrize(
+    ("cambio", "rival"),
+    [
+        ({}, 2),
+        ({"state": "absent"}, 2),
+        ({"state": "issued"}, 2),
+        ({"state": "solved"}, None),
+        ({"state": "rejected"}, None),
+        ({"state": "not_issued"}, None),
+        ({"move_id": 1}, None),  # an earlier attempt of the same invoice
+        ({"number": 6}, None),
+        ({"journal_id": 9}, None),
+        ({"doc_type": "1"}, None),
+        ({"environment": "production"}, None),
+    ],
+)
+def test_who_else_may_have_that_number(fresca, cambio, rival) -> None:
+    de_uno = {"move_id": 1, "journal_id": 8, "doc_type": "6", "state": "solved", "environment": "homologation"}
+    de_uno["number"] = 5
+    otro = {**de_uno, "move_id": 2, "state": "open", **cambio}
+    with fresca() as cr:
+        cr.execute("ALTER TABLE pricing_afip_request ADD COLUMN number int")
+        for pedido in (de_uno, otro):
+            cr.execute(
+                "INSERT INTO pricing_afip_request (move_id, journal_id, doc_type, state, environment, number) VALUES "
+                "(%(move_id)s, %(journal_id)s, %(doc_type)s, %(state)s, %(environment)s, %(number)s)",
+                pedido,
+            )
+        assert arca.rival(cr, 1, de_uno) == rival

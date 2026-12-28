@@ -192,6 +192,61 @@ class TestPricingBridgeInvoice(TestArCommon):
     def test_an_approval_whose_cae_was_not_saved_is_recovered(self):
         self._recover("issued")
 
+    def _lost(self, key, number=1, total=121.0):
+        """ARCA has `number`, for `total`; Odoo only has the draft and its request."""
+        move = self._draft(key)
+        today = self.env["account.move"]._pricing_today().strftime("%Y%m%d")
+        receiver = int(move.commercial_partner_id.vat)
+        amounts = {"receiver_type": 80, "receiver": receiver, "date": today, "net": 100.0, "vat": 21.0}
+        values = {"move_id": move.id, "environment": "homologation", "number": number, **move._pricing_content()}
+        request = self.env["pricing.afip.request"].sudo().create({**values, **amounts})
+        voucher = {"cbt_desde": number, "tipo_doc": 80, "nro_doc": receiver, "fecha_cbte": today, "moneda_id": "PES"}
+        self.issued.append({**voucher, "imp_total": total, "imp_neto": 100.0, "imp_iva": 21.0})
+        return move, request
+
+    def test_one_that_a_person_found_issued_gets_its_cae_and_can_be_credited(self):
+        """Cancelled in Odoo meanwhile: the next invoice of the series could not recover it."""
+        move, request = self._lost("ARS-1")
+        move.button_cancel()
+        request.solve("Found in ARCA", True)
+        state = self.env["account.move"].pricing_estado("ARS-1")
+        self.assertEqual(
+            (state["estado"], state["cae"], state["ambiente"]), ("emitida", "86000000000001", "homologation")
+        )
+        self.assertTrue(state["numero"].endswith("-00000001"))
+        self.assertEqual((move.state, request.state, len(self.issued)), ("posted", "issued", 1))
+        self.assertEqual(self._close("ARS-1"), "emitida")
+        self.env["account.move"].pricing_acreditar("NC-1", "ARS-1", "Demo")
+        self.assertEqual(self._issue("NC-1")["estado"], "emitida")
+
+    def test_one_closed_by_mistake_and_found_issued_later_is_issued(self):
+        """Pricing keeps looking for the closed ones, and tells it."""
+        move, request = self._lost("ARS-1")
+        request.solve("Not in ARCA", False)
+        self.assertEqual((self._close("ARS-1"), self._state("ARS-1"), move.state), ("cerrada", "cerrada", "cancel"))
+        request.solve("It was there", True)
+        self.assertEqual((self._state("ARS-1"), self._close("ARS-1")), ("emitida", "emitida"))
+        self.assertEqual((move.state, request.state, len(self.issued)), ("posted", "issued", 1))
+
+    def test_a_number_another_invoice_may_have_is_not_given_away(self):
+        """The first one was not issued and was closed; the sale's second one took its number, and its answer was lost."""
+        first, request = self._lost("ARS-1")
+        request.solve("Not in ARCA", False)
+        self._close("ARS-1")
+        second, other = self._lost("ARS-2")
+        self.issued.pop()  # it is one voucher
+        with self.assertRaisesRegex(UserError, "ARS-2"):
+            request.solve("Found in ARCA", True)
+        self.assertEqual((self._state("ARS-1"), first.state, request.state), ("cerrada", "cancel", "solved"))
+        other.solve("Found in ARCA", True)
+        self.assertEqual((self._state("ARS-2"), second.state, len(self.issued)), ("emitida", "posted", 1))
+
+    def test_the_word_of_a_person_is_checked_in_arca(self):
+        move, request = self._lost("ARS-1", total=242.0)
+        with self.assertRaisesRegex(UserError, "another voucher"):
+            request.solve("Found in ARCA", True)
+        self.assertEqual((move.state, request.state, self._state("ARS-1")), ("draft", "open", "incierta"))
+
     def _recover(self, state):
         """What a lost answer leaves: ARCA has the voucher, Odoo a draft and the request written down."""
         move = self._draft("ARS-1")
@@ -267,7 +322,7 @@ class TestPricingBridgeInvoice(TestArCommon):
             with self.subTest(state=state):
                 self.assertEqual((self._close("ARS-1"), move.state), ("incierta", "draft"))
         self.assertFalse(self.env["pricing.closed.key"].search([]))
-        request.solve("Demo")
+        request.solve("Demo", False)
         self.assertEqual((self._close("ARS-1"), self._state("ARS-1")), ("cerrada", "cerrada"))
 
     def test_an_issued_one_is_not_closed_and_a_note_is_asked(self):
@@ -323,7 +378,7 @@ class TestPricingBridgeInvoice(TestArCommon):
             self._issue("ARS-1")
         self.assertEqual(len(self.issued), 1)
 
-        request.solve("Demo")
+        request.solve("Demo", False)
 
         self.assertEqual(request.state, "solved")
         self.assertTrue(self._issue("ARS-1")["numero"].endswith("-00000002"))
