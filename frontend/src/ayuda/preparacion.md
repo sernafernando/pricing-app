@@ -42,7 +42,7 @@ Arriba se elige entre **Códigos postales** y **Zonas por logística**.
 
 - Los que no tienen cordón están en **Sin asignar**, primeros en la lista. Los que no tienen barrio, en **Sin barrio**.
 - El buscador encuentra un código postal o un barrio y lo muestra abierto.
-- El barrio es el que informa MercadoLibre. Con el lápiz se corrige el de un código postal o el nombre de un barrio entero. Con el nombre de otro barrio del mismo cordón, quedan juntos. **Volver al nombre de Mercado Libre** deshace la corrección.
+- El barrio es el que informa MercadoLibre. Con el lápiz se corrige el de un código postal o el nombre de un barrio entero, también en sus códigos que nunca tuvieron un envío. Con el nombre de otro barrio del mismo cordón, quedan juntos. **Volver al nombre de Mercado Libre** deshace la corrección.
 - Un barrio con códigos en dos cordones aparece en los dos.
 
 **Zonas por logística** dice qué zonas hace cada logística: una fila por cordón, que se abre en sus barrios y códigos postales, y una columna por logística.
