@@ -29,7 +29,15 @@ def waha(monkeypatch):
     from app.core.config import settings
     from app.services.whatsapp import envios
 
-    estado = {"pedidos": [], "estados": [], "falla": None, "timeout": False, "sesion": "WORKING", "sesion_falla": None}
+    estado = {
+        "pedidos": [],
+        "estados": [],
+        "falla": None,
+        "timeout": False,
+        "sesion": "WORKING",
+        "sesion_falla": None,
+        "me": {"id": "5491100000860@c.us"},
+    }
 
     def responder(request: httpx.Request) -> httpx.Response:
         if request.method == "GET":
@@ -38,7 +46,8 @@ def waha(monkeypatch):
                 raise httpx.ReadTimeout("WAHA is slow", request=request)
             if estado["sesion_falla"]:
                 return httpx.Response(estado["sesion_falla"], json={"error": "boom"})
-            return httpx.Response(200, json={"name": request.url.path.split("/")[-1], "status": estado["sesion"]})
+            nombre = request.url.path.split("/")[-1]
+            return httpx.Response(200, json={"name": nombre, "status": estado["sesion"], "me": estado["me"]})
         cuerpo = json.loads(request.content)
         estado["pedidos"].append((request.method, request.url.path, cuerpo))
         if estado["timeout"]:
@@ -67,12 +76,12 @@ def waha(monkeypatch):
 def lineas(db):
     """Chats on: the shared line, Beto's own line, Ana's own line, the WAHA `test` session and an inactive phone."""
     phones = {
-        "general": WhatsappPhone(session="Ventas_Prueba", label="General", active=True),
-        "beto": WhatsappPhone(session="Beto_Prueba", label="Beto", sm_id=BETO, active=True),
-        "ana": WhatsappPhone(session="Ana_Prueba", label="Ana", sm_id=ANA, active=True),
-        "test": WhatsappPhone(session="test", label="Prueba WAHA", active=True),
-        "TEST": WhatsappPhone(session="TEST", label="Prueba WAHA 2", active=True),
-        "apagado": WhatsappPhone(session="Viejo_Prueba", label="Viejo", active=False),
+        "general": WhatsappPhone(session="Ventas_Prueba", label="General", active=True, numero="5491100000860"),
+        "beto": WhatsappPhone(session="Beto_Prueba", label="Beto", sm_id=BETO, active=True, numero="5491100000860"),
+        "ana": WhatsappPhone(session="Ana_Prueba", label="Ana", sm_id=ANA, active=True, numero="5491100000860"),
+        "test": WhatsappPhone(session="test", label="Prueba WAHA", active=True, numero="5491100000860"),
+        "TEST": WhatsappPhone(session="TEST", label="Prueba WAHA 2", active=True, numero="5491100000860"),
+        "apagado": WhatsappPhone(session="Viejo_Prueba", label="Viejo", active=False, numero="5491100000860"),
     }
     db.add_all(phones.values())
     db.flush()
@@ -655,3 +664,33 @@ def test_a_message_sent_from_pricing_is_told_to_the_other_open_inboxes_once_stor
     assert publicados == [{lineas["general"].id: {r.json()["id"]: True}}]
     _enviar(client, auth_headers, lineas["general"])  # a replay sent nothing
     assert len(publicados) == 1
+
+
+def test_nothing_goes_out_from_another_phone(client, auth_headers, lineas, responder, waha, db):
+    """The line's session is connected, but with another number (scanned by mistake): the customer never gets it."""
+    chat = lineas["general"]
+    phone = db.get(WhatsappPhone, chat.phone_id)
+    phone.numero = "5491100000860"
+    db.commit()
+    waha["me"] = {"id": "5491100000907@c.us"}
+    datos = {"texto": "Hola", "client_id": "otro-numero-1"}
+    r = client.post(URL.format(chat.id), json=datos, headers=auth_headers)
+    assert r.status_code == 409 and waha["pedidos"] == [], r.text
+    waha["me"] = {"id": "5491100000860@c.us"}
+    r = client.post(URL.format(chat.id), json=datos, headers=auth_headers)
+    assert r.status_code == 201 and len(waha["pedidos"]) == 1, r.text
+
+
+@pytest.mark.parametrize(
+    "numero,me,detalle",
+    [(None, "5491100000907", "Falta cargar el número"), ("5491100000860", None, "todavía no confirmó")],
+)
+def test_nothing_is_sent_from_a_phone_not_known_to_be_the_lines(
+    client, auth_headers, lineas, responder, waha, db, numero, me, detalle
+):
+    db.query(WhatsappPhone).filter_by(session="Ventas_Prueba").update({"numero": numero})
+    db.commit()
+    waha["me"] = {"id": f"{me}@c.us"} if me else None
+    r = _enviar(client, auth_headers, lineas["general"])
+    assert r.status_code == 409 and detalle in r.json()["detail"], r.text
+    assert waha["pedidos"] == []

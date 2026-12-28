@@ -51,7 +51,10 @@ def waha(monkeypatch, tmp_path):
             if "/messages/" in request.url.path:
                 estado["descargas"].append(request.url.path)
                 return httpx.Response(200, json={"id": "x", "hasMedia": True, "media": None})
-            return httpx.Response(200, json={"name": request.url.path.split("/")[-1], "status": "WORKING"})
+            return httpx.Response(
+                200,
+                json={"name": request.url.path.split("/")[-1], "status": "WORKING", "me": {"id": "5491100000860@c.us"}},
+            )
         cuerpo = json.loads(request.content)
         estado["pedidos"].append((request.url.path, cuerpo))
         if estado["falla"]:
@@ -79,10 +82,10 @@ def waha(monkeypatch, tmp_path):
 def lineas(db):
     """One chat on: the shared line (two customers), Beto's own line and Ana's own line."""
     phones = {
-        "general": WhatsappPhone(session="Ventas_Prueba", label="General", active=True),
+        "general": WhatsappPhone(session="Ventas_Prueba", label="General", active=True, numero="5491100000860"),
         "general2": None,
-        "beto": WhatsappPhone(session="Beto_Prueba", label="Beto", sm_id=BETO, active=True),
-        "ana": WhatsappPhone(session="Ana_Prueba", label="Ana", sm_id=ANA, active=True),
+        "beto": WhatsappPhone(session="Beto_Prueba", label="Beto", sm_id=BETO, active=True, numero="5491100000860"),
+        "ana": WhatsappPhone(session="Ana_Prueba", label="Ana", sm_id=ANA, active=True, numero="5491100000860"),
     }
     for p in phones.values():
         if p is not None:

@@ -191,3 +191,8 @@
     border-bottom: 0;
   }
 }
+
+.vincular {
+  display: flex;
+  margin-top: 6px;
+}

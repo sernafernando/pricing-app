@@ -18,6 +18,7 @@ from typing import Any, Callable, Mapping, Optional
 from app.models.whatsapp import WhatsappChat, WhatsappMessage, WhatsappPhone
 from app.services.whatsapp.live import Changes, publish_changes
 from app.services.whatsapp.messages import chat_jid, map_message
+from app.services.whatsapp.numero import numero_de, rechazo
 from app.services.whatsapp.reconcile import SessionFactory, store_messages
 from app.services.whatsapp_accesos import es_familiar
 
@@ -167,6 +168,10 @@ def procesar_evento(
         )
         if phone is None:
             return "sesion_desconocida"
+        # Before anything is read or stamped: another phone linked to this line leaves nothing here.
+        motivo = rechazo(phone, numero_de(evento.get("me")), ahora)
+        if motivo is not None:
+            return motivo
         changes = Changes()
         resultado = (
             _guardar_mensaje(db, phone, payload, client_factory, changes)

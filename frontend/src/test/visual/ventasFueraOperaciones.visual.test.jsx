@@ -14,7 +14,7 @@ import { setTheme } from './visualHelpers';
 import VentasFueraOperaciones from '../../pages/VentasFueraOperaciones';
 import VentasML from '../../pages/VentasML';
 import api from '../../services/api';
-import { LISTADO, OPERACION_CON_ENVIO, OPERACION_ENVIO_PROBABLE, RESUMEN_SIN_PRODUCTO } from '../../components/ventasFueraOperaciones/fixtures';
+import { LISTADO, OPERACION_CON_ENVIO, OPERACION_ENVIO_A_MANO, OPERACION_ENVIO_PROBABLE, RESUMEN_SIN_PRODUCTO } from '../../components/ventasFueraOperaciones/fixtures';
 import { SALES_RESPONSE, KPI_RESPONSE, ORDER_DETAIL_RESPONSE, PACK_DETAIL_RESPONSE } from './ventasMlFixtures';
 
 // Same isolation the other page-level visual tests use: a live react-router-dom pulls a second React graph into
@@ -152,7 +152,7 @@ describe('Operaciones por Fuera (visual)', () => {
 describe('Operaciones por Fuera: a sale with its own shipment (visual)', () => {
   beforeEach(() => {
     api.get.mockReset();
-    const conEnvios = { ...LISTADO, operaciones: [OPERACION_CON_ENVIO, OPERACION_ENVIO_PROBABLE, ...LISTADO.operaciones] };
+    const conEnvios = { ...LISTADO, operaciones: [OPERACION_CON_ENVIO, OPERACION_ENVIO_PROBABLE, OPERACION_ENVIO_A_MANO, ...LISTADO.operaciones] };
     api.get.mockImplementation((url) =>
       Promise.resolve(url === '/ventas-fuera-pdf/operaciones/listado' ? { data: conEnvios } : routeGet(url)),
     );
@@ -171,6 +171,12 @@ describe('Operaciones por Fuera: a sale with its own shipment (visual)', () => {
       await expect.element(panel.getByRole('button', { name: 'Sí, es de esta venta' })).toBeVisible();
       expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(size.width);
       await shot(`envio-por-confirmar-${size.name}`, size);
+      await panel.getByRole('button', { name: 'Cerrar líneas' }).click();
+
+      await screen.getByText('Fc A 00008-00018053').click();
+      await expect.element(panel.getByText(/Costo real del envío/)).toBeVisible();
+      expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(size.width);
+      await shot(`envio-a-mano-${size.name}`, size);
       screen.unmount();
     });
   }

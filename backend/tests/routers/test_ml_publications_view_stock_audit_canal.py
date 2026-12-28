@@ -50,7 +50,7 @@ from tests.services.ml_daily_metrics.test_board_canal_postgres import (  # noqa:
 )
 from tests.services.ml_daily_metrics.test_board_sell_in_out_postgres import CONSUMPTION_DDL
 from tests.services.ml_publications.conftest import mlpub_pg  # noqa: F401
-from tests.services.sell._schema import PRICING_CONSTANTS_TEMP, VENTAS_FUERA_ENVIOS_TEMP
+from tests.services.sell._schema import PRICING_CONSTANTS_TEMP, VENTAS_FUERA_ENVIOS_TEMP, VENTAS_FUERA_FIXES_TEMP
 
 pytestmark = pytest.mark.usefixtures("costo_si_lista", "no_split")
 
@@ -304,6 +304,7 @@ def fuera_db(fuera_engine, monkeypatch):
     connection.execute(text(CONSUMPTION_DDL))
     connection.execute(text(PRICING_CONSTANTS_TEMP))
     connection.execute(text(VENTAS_FUERA_ENVIOS_TEMP))
+    connection.execute(text(VENTAS_FUERA_FIXES_TEMP))
     session = Session(bind=connection, autoflush=False)
     _products(session)
     _doc(session, date(2026, 9, 10), "4840", [_monitor("2000", "1600", cantidad="2")])

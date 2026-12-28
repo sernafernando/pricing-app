@@ -14,6 +14,7 @@ from app.core.database import get_db, get_async_db
 from app.models.venta_ml import VentaML
 from app.models.usuario import Usuario
 from app.models.marca_pm import MarcaPM
+from app.services.ml_orders_ingestion.list_history import PRECIO_ACTUAL_VIGENTE_SQL
 from app.services.ml_ventas_metricas_costo import COSTO_SI_JOIN, COSTO_SIN_IVA_SQL, sin_costo
 from app.services.pm_scope import is_full_view
 from app.api.deps import get_current_user, require_permiso
@@ -552,7 +553,17 @@ class OperacionConMetricasResponse(BaseModel):
 
 # The cost SQL of a list other than 1 (TP-Link list 8, D3): that list's cost on the sale date x that date's rate.
 # List 1 is costo SI (`COSTO_SIN_IVA_SQL`, S13).
-_COSTO_LISTA_SQL = """COALESCE(
+_COSTO_LISTA_SQL = f"""COALESCE(
+                CASE WHEN {PRECIO_ACTUAL_VIGENTE_SQL} THEN
+                    CASE WHEN ticl.curr_id = 2 THEN
+                        ticl.coslis_price * COALESCE(
+                            (SELECT tc.venta FROM tipo_cambio tc WHERE tc.moneda = 'USD' AND tc.fecha <= tmloh.mlo_cd::date ORDER BY tc.fecha DESC LIMIT 1),
+                            (SELECT ceh.ceh_exchange FROM tb_cur_exch_history ceh WHERE ceh.ceh_cd <= tmloh.mlo_cd ORDER BY ceh.ceh_cd DESC LIMIT 1)
+                        )
+                    ELSE
+                        ticl.coslis_price
+                    END
+                END,
                 (
                     SELECT CASE
                         WHEN iclh.curr_id = 2 THEN  -- USD

@@ -41,13 +41,19 @@ from app.services import whatsapp_media
 from app.services.whatsapp_accesos import Lector, visible
 from app.services.whatsapp_bandeja import Mensaje, _citados, _linea_util, _mensaje, mensaje_legible
 from app.services.whatsapp.live import Changes, publish_changes
-from app.services.whatsapp.waha_client import WahaError
+from app.services.whatsapp.numero import rechazo
+from app.services.whatsapp.waha_client import SesionWaha, WahaError
 from app.services.whatsapp.waha_sender import IMAGENES_EN_LINEA, WahaSender
 
 _INCIERTO = "El mensaje puede haberse enviado: mirá el chat en unos minutos antes de enviarlo de nuevo"
 # Failures where the request surely never reached WhatsApp: only these may be resent with the same client_id.
 _NO_SALIO = ("ConnectError", "ConnectTimeout", "PoolTimeout", "NotAllowed")
 _PENDIENTE_VENCIDO = timedelta(minutes=2)
+_RECHAZOS = {
+    "otro_numero": "El celular conectado a esta línea tiene otro número: no se envió nada",
+    "falta_numero": "Falta cargar el número de esta línea: pedíselo a quien configura WhatsApp. No se envió nada",
+    "sin_conectado": "WhatsApp todavía no confirmó qué celular está conectado: no se envió nada, probá de nuevo",
+}
 _DESCONECTADA = "La línea está desconectada; el mensaje no se envió."
 # No answer at all: answered 504 (any other uncertain failure is 502).
 _TIMEOUTS = ("ReadTimeout", "WriteTimeout")
@@ -56,7 +62,7 @@ logger = logging.getLogger(__name__)
 
 
 class Sender(Protocol):
-    def session_status(self, session: str) -> Optional[str]: ...
+    def session_info(self, session: str) -> SesionWaha: ...
 
     def send_text(self, session: str, chat_id: str, text: str, reply_to: Optional[str] = None) -> dict[str, Any]: ...
 
@@ -221,20 +227,27 @@ def _reclamar(db: Session, envio: WhatsappEnvio, texto: str) -> bool:
     return filas == 1
 
 
-def _linea_conectada(db: Session, waha: Sender, session: str, envio: WhatsappEnvio) -> None:
+def _linea_conectada(db: Session, waha: Sender, linea: WhatsappPhone, envio: WhatsappEnvio) -> None:
     """Read the line's WAHA session status before sending. Not WORKING (stopped, failed, waiting for its QR...), or
-    the read itself failing: nothing is sent and the send is marked `error`, so the same `client_id` retries."""
+    the read itself failing: nothing is sent and the send is marked `error`, so the same `client_id` retries. The same
+    when the phone connected is not known to be the line's: the customer must not get it from somebody else's WhatsApp.
+    `linea`: a copy of the line's row, so no connection is taken while WAHA answers."""
     try:
-        estado = waha.session_status(session)
+        sesion = waha.session_info(linea.session)
     except WahaError as error:
         envio.estado, envio.error, envio.updated_at = "error", str(error)[:200], datetime.now(UTC)
         db.commit()
         codigo = 504 if error.kind in _TIMEOUTS else 502
         raise ContactoError("No se pudo consultar la línea de WhatsApp; probá de nuevo", status=codigo) from error
-    if estado != "WORKING":
-        envio.estado, envio.error, envio.updated_at = "error", f"session {estado}"[:200], datetime.now(UTC)
+    if sesion.estado != "WORKING":
+        motivo, detalle = f"session {sesion.estado}", _DESCONECTADA
+    else:
+        motivo = rechazo(linea, sesion.numero, datetime.now(UTC))
+        detalle = _RECHAZOS.get(motivo or "", "")
+    if motivo is not None:
+        envio.estado, envio.error, envio.updated_at = "error", motivo[:200], datetime.now(UTC)
         db.commit()
-        raise ContactoError(_DESCONECTADA, status=409)
+        raise ContactoError(detalle, status=409)
 
 
 class EnvioIncierto(ContactoError):
@@ -375,6 +388,12 @@ def enviar_texto(
         raise ClienteAjeno(ajeno)  # before the client_id is claimed: the same one + the flag sends
 
     session, jid = phone.session, chat.jid  # read now: no query (nor pooled connection) while WAHA answers
+    linea = WhatsappPhone(  # a copy, never added to the session
+        session=phone.session,
+        numero=phone.numero,
+        webhook_last_at=phone.webhook_last_at,
+        last_reconciled_at=phone.last_reconciled_at,
+    )
     propio = sender is None
     # before anything is recorded: an unconfigured WAHA leaves nothing behind. A file may take a while to upload.
     waha = sender or (_sender(timeout=120.0) if adjunto else _sender())
@@ -385,7 +404,7 @@ def enviar_texto(
         envio.cliente_ajeno_confirmado_por = usuario.id if ajeno else None
         # The connection goes back to the pool while WAHA works (up to 120 s for a file; pool incidents 09-25, 11-18).
         release_connection(db)
-        _linea_conectada(db, waha, session, envio)
+        _linea_conectada(db, waha, linea, envio)
         try:
             if adjunto is not None:
                 answer = waha.send_file(

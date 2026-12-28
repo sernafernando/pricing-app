@@ -22,12 +22,14 @@ class LineaOut(BaseModel):
     activa: bool
     owner: Optional[DuenoOut] = None
     familiares: int
+    numero: Optional[str] = None
 
 
 class LineaIn(BaseModel):
     session: str = Field(..., min_length=1, max_length=100)
     label: str = Field(..., min_length=1, max_length=100)
     owner_usuario_id: Optional[int] = Field(None, ge=1)
+    numero: Optional[str] = Field(None, max_length=40)
 
 
 class LineaCambios(BaseModel):
@@ -36,6 +38,7 @@ class LineaCambios(BaseModel):
     label: Optional[str] = Field(None, min_length=1, max_length=100)
     owner_usuario_id: Optional[int] = Field(None, ge=1)
     activa: Optional[bool] = None
+    numero: Optional[str] = Field(None, max_length=40)
     confirmar_sin_familiares: bool = False
 
 
