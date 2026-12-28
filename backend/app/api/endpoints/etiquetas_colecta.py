@@ -15,7 +15,6 @@ Nota: "id" puede NO ser el primer campo del JSON (ej: carrier_data va primero).
 """
 
 import logging
-import re
 import json
 import uuid
 import zipfile
@@ -42,11 +41,10 @@ from app.models.sale_order_header_history import SaleOrderHeaderHistory
 from app.models.sale_order_status import SaleOrderStatus
 from app.services.permisos_service import verificar_permiso
 from app.services.preparacion_etiquetas import reimpresion
+from app.services.preparacion_etiquetas.zpl import QR_JSON_REGEX
 from app.core.sse import sse_publish, sse_publish_bg
 
 router = APIRouter()
-
-QR_JSON_REGEX = re.compile(r'\{[^}]*"id":"[^}]+\}')
 
 logger = logging.getLogger(__name__)
 
