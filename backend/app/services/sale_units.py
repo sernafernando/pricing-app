@@ -552,8 +552,10 @@ def release(db: Session, sale_id: int, user_id: int) -> None:
 
 def give_back(db: Session, entry: ControlDepoItem, user_id: int) -> Optional[str]:
     """The customer returned it: free again once the depot scanned it back and RMA marked it fit for sale, whichever
-    comes last. If RMA changes its mind it goes back to that sale, unless another one has it already. Returns what to tell whoever did it; None when that serial is in no sale of Pricing that left."""
-    if entry.estado != "deposito" or not entry.serial_number:
+    comes last. If RMA changes its mind it goes back to that sale, unless another one has it already. Returns what to
+    tell whoever did it; None when that serial is in no sale of Pricing that left."""
+    scanned = entry.pistoleado_depo_fecha
+    if entry.estado != "deposito" or not entry.serial_number or scanned is None:
         return None
     unit = db.scalars(
         select(SerialUnit)
@@ -563,10 +565,9 @@ def give_back(db: Session, entry: ControlDepoItem, user_id: int) -> Optional[str
     ).first()
     if unit is None or entry.item_id not in (None, unit.item_id):
         return None
-    scanned = entry.pistoleado_depo_fecha
     tick = _tick_of(db, unit) or _last_returned(db, unit, scanned)
     # A return from before that sale says nothing of it.
-    if tick is None or scanned is None or scanned < tick.created_at:
+    if tick is None or scanned < tick.created_at:
         return None
     sale = db.get(VentaPedido, tick.sale_id) if tick.sale_id else None
     if sale is not None and not _went_out(db, sale):
@@ -602,7 +603,7 @@ def _went_out(db: Session, sale: VentaPedido) -> bool:
     return sale.estado == ANULADO or bool(db.scalar(select(issued.exists())))
 
 
-def _last_returned(db: Session, unit: SerialUnit, scanned: Optional[datetime]) -> Optional[SaleUnit]:
+def _last_returned(db: Session, unit: SerialUnit, scanned: datetime) -> Optional[SaleUnit]:
     """The sale it came back from with that scan of the depot, if nothing has it since."""
     return db.scalars(
         select(SaleUnit)

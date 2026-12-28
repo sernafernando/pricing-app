@@ -15,6 +15,7 @@ import pytest
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
 from app.models.combo_componente import ComboComponente
+from app.models.rma_control_deposito_item import ControlDepoItem
 from app.models.etiqueta_envio import EtiquetaEnvio
 from app.models.odoo_cliente import OdooCliente
 from app.models.configuracion import Configuracion
@@ -403,6 +404,15 @@ def test_rma_changes_its_mind_and_the_unit_is_not_sold(client, db, gbp, invoiced
     assert _says(client, other, "RAT-1")[0] == "success"
     assert client.put(url, json={"apto_venta_id": rma.fit["Scrap"].id}).status_code == 200
     assert _read(client, other)["done"] == 1
+
+
+def test_an_entry_without_the_date_of_its_scan_changes_nothing(client, db, gbp, rma, usuario) -> None:
+    usuario._permisos_cache |= {"rma.gestionar"}
+    item, _ = rma("MON-1", None)
+    db.query(ControlDepoItem).update({"pistoleado_depo_fecha": None})
+    db.commit()
+    r = client.put(f"/api/rma-seguimiento/{item.caso_id}/items/{item.id}", json={"apto_venta_id": rma.fit["Nuevo"].id})
+    assert r.status_code == 200, r.text
 
 
 def test_an_old_return_or_a_sale_that_did_not_leave_frees_nothing(client, db, gbp, rma) -> None:
