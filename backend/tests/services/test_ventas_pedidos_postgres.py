@@ -366,12 +366,26 @@ def test_a_document_closed_by_a_person_does_not_stop_the_pedido(db) -> None:
     assert (perdida.estado, perdida.resuelto_por_usuario_id) == (CERRADO, 1)
     nueva = _facturar(db, pedido)
     assert (nueva.estado, nueva.clave != perdida.clave) == (EMITIDO, True)
-    for accion in (
-        lambda: servicio.reenviar(db, perdida.id, RECEPTOR),
-        lambda: servicio.registrar_emision(db, perdida.id, **_comprobante(2)),
-    ):
-        with pytest.raises(CambioInvalido):
-            accion()
+    with pytest.raises(CambioInvalido):
+        servicio.reenviar(db, perdida.id, RECEPTOR)
+    # It had been issued after all: it is never lost, with the other one there too.
+    servicio.registrar_emision(db, perdida.id, **_comprobante(2))
+    assert (perdida.estado, servicio.por_facturar(db, pedido.id)) == (EMITIDO, {})
+    with pytest.raises(CambioInvalido):
+        servicio.registrar_emision(db, perdida.id, **_comprobante(3))
+
+
+def test_the_note_of_an_invoice_whose_sale_was_corrected_since_has_all_its_lines(db) -> None:
+    pedido = _pedido(db)
+    factura = servicio.nueva_factura(db, pedido.id, RECEPTOR)
+    servicio.registrar_rechazo(db, factura.id, "fecha")
+    servicio.abrir_para_editar(db, pedido.id).lineas.clear()
+    db.flush()
+    db.expire_all()
+    servicio.registrar_emision(db, factura.id, **_comprobante())
+    nota = servicio.nueva_nota_credito(db, factura.id)
+    assert [(ln.item_id, ln.cantidad) for ln in nota.lineas] == [(ln.item_id, ln.cantidad) for ln in factura.lineas]
+    assert len(nota.lineas) == 2
 
 
 def test_a_person_finds_out_that_it_had_been_issued(db) -> None:
@@ -718,8 +732,9 @@ def test_an_interrupted_step_does_not_stay_forgotten(db) -> None:
     db.refresh(factura)
     assert factura.proximo_intento_el == ahora + timedelta(minutes=5)
     servicio.registrar_rechazo(db, factura.id, "CUIT inválido")
-    assert factura.proximo_intento_el is None
-    assert servicio.reenviar(db, factura.id, RECEPTOR).proximo_intento_el is not None
+    # Not to be sent: to look whether it was issued after all.
+    assert timedelta(minutes=9) < factura.proximo_intento_el - datetime.now(UTC) <= timedelta(minutes=10)
+    assert servicio.reenviar(db, factura.id, RECEPTOR).proximo_intento_el <= datetime.now(UTC)
 
 
 def test_dollars_are_never_sent_without_their_rate(db) -> None:

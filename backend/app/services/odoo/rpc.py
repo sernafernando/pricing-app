@@ -59,6 +59,10 @@ class OdooValidacion(OdooError):
         self.mensaje_odoo = mensaje
 
 
+class OdooMetodoInexistente(OdooError):
+    """The addon installed in Odoo is older than this code: it does not have the method."""
+
+
 class OdooNoResponde(OdooError):
     """Timeout, connection error, HTTP error or a non JSON-RPC answer (503)."""
 
@@ -186,6 +190,8 @@ class OdooRpc:
             if identidad.key:
                 mensaje = mensaje.replace(identidad.key, "***")
             logger.warning("odoo %s uid=%s error %.0fms", operacion, identidad.uid, ms)
+            if mensaje == f"The method '{operacion}' does not exist":  # an AttributeError, as many others
+                raise OdooMetodoInexistente(operacion, mensaje)
             raise _ERRORES_ODOO.get(str(datos.get("name") or ""), OdooError)(operacion, mensaje)
         logger.info("odoo %s uid=%s %.0fms", operacion, identidad.uid, ms)
         return cuerpo.get("result")

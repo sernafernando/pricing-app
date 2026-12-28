@@ -86,9 +86,10 @@ CERRADO = "cerrado"
 # From each state of a document, the ones it can go to.
 TRANSICIONES_DOCUMENTO: dict[str, tuple[str, ...]] = {
     ENVIANDO: (EMITIDO, RECHAZADO, CERRADO),
-    RECHAZADO: (ENVIANDO,),
+    # To `emitido`: it turned out later that ARCA had it (`ventas_pedidos.registrar_emision`).
+    RECHAZADO: (ENVIANDO, EMITIDO),
     EMITIDO: (),
-    CERRADO: (),
+    CERRADO: (EMITIDO,),
 }
 # It exists or it may exist.
 VIVOS = (ENVIANDO, EMITIDO)

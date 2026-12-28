@@ -16,7 +16,11 @@
 - `POST /ventas-fuera-pedidos/{id}/abrir`: back to draft, to correct one whose invoice was refused.
 - `GET /ventas-fuera-pedidos/{id}/documentos/{doc}/pdf`: as it was printed, with the mark of a test.
 
-Nothing here calls Odoo or writes in GBP.
+- `POST /ventas-fuera-pedidos/{id}/documentos/{doc}/preguntar` and `.../cerrar`, with `usuarios.gestionar_odoo`: the
+  way out of one whose answer never came. 409: Odoo refuses to close it, and says why. 503: Odoo did not answer, or its
+  addon is too old. Neither closes anything.
+
+Only `cerrar` calls Odoo, to close the document there. Nothing writes in GBP.
 """
 
 from __future__ import annotations
@@ -31,7 +35,7 @@ from app.api.deps import require_permiso
 from app.core.database import get_db
 from app.core.exceptions import ErrorCode, api_error
 from app.models.usuario import Usuario
-from app.schemas.ventas_fuera_facturas import AcreditarIn, DocumentosOut, FacturarIn
+from app.schemas.ventas_fuera_facturas import AcreditarIn, CerrarIn, DocumentosOut, FacturarIn
 from app.schemas.ventas_fuera_pedidos import (
     CalculoIn,
     CalculoOut,
@@ -47,6 +51,7 @@ from app.schemas.ventas_fuera_pedidos import (
 from app.services import clientes_alta
 from app.services import ventas_fuera_facturas as facturas
 from app.services import ventas_fuera_pedidos as servicio
+from app.services.odoo.credenciales import PERMISO_GESTIONAR
 from app.services.ventas_pedidos import PedidoNoEncontrado
 
 PERMISO = "ventas_fuera.enter_orders"
@@ -54,6 +59,7 @@ PERMISO = "ventas_fuera.enter_orders"
 router = APIRouter(prefix="/ventas-fuera-pedidos", tags=["Ventas por fuera (carga)"])
 _puede = require_permiso(PERMISO)
 _puede_facturar = require_permiso(facturas.PERMISO_FACTURAR)
+_puede_resolver = require_permiso(PERMISO_GESTIONAR)
 _Busqueda = Query(min_length=2, max_length=100, description="At least two characters")
 
 
@@ -69,6 +75,8 @@ def _errores() -> Iterator[None]:
         raise api_error(409, ErrorCode.CONFLICT, str(error)) from error
     except PedidoNoEncontrado as error:
         raise api_error(404, ErrorCode.NOT_FOUND, "Esa venta no existe.") from error
+    except facturas.OdooNoContesta as error:
+        raise api_error(503, ErrorCode.INTERNAL_ERROR, str(error)) from error
     except facturas.SinPdf as error:
         raise api_error(404, ErrorCode.NOT_FOUND, "Ese comprobante todavía no tiene PDF.") from error
 
@@ -179,6 +187,32 @@ def acreditar(
     """Ask for the credit note of the whole of an issued invoice."""
     with _errores():
         return facturas.acreditar(db, usuario, pedido_id, documento_id, datos.motivo)
+
+
+@router.post(
+    "/{pedido_id}/documentos/{documento_id}/preguntar",
+    response_model=DocumentosOut,
+    status_code=status.HTTP_202_ACCEPTED,
+)
+def preguntar(
+    pedido_id: Id, documento_id: Id, db: Session = Depends(get_db), usuario: Usuario = Depends(_puede_resolver)
+) -> DocumentosOut:
+    """Ask Odoo again, now, for a document that waits for a person."""
+    with _errores():
+        return facturas.preguntar(db, usuario, pedido_id, documento_id)
+
+
+@router.post("/{pedido_id}/documentos/{documento_id}/cerrar", response_model=DocumentosOut)
+def cerrar(
+    pedido_id: Id,
+    documento_id: Id,
+    datos: CerrarIn,
+    db: Session = Depends(get_db),
+    usuario: Usuario = Depends(_puede_resolver),
+) -> DocumentosOut:
+    """Close a document that waits for a person and was not issued, in Odoo and here. One that Odoo has as issued comes back `emitido`."""
+    with _errores():
+        return facturas.cerrar(db, usuario, pedido_id, documento_id, datos.nota)
 
 
 @router.post("/{pedido_id}/abrir", response_model=PedidoOut)

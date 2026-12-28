@@ -37,8 +37,8 @@ it('links the mention to its sale', async () => {
   expect(await screen.findByRole('link', { name: /Ana te mencionó/ })).toHaveAttribute('href', '/ventas-fuera-pedidos?venta=41');
 });
 
-it('links an invoice without an answer to its sale', async () => {
-  const aviso = { ...mention, tipo: 'odoo.factura_sin_respuesta', mensaje: 'No sabemos si se emitió la factura' };
+it.each(['odoo.factura_sin_respuesta', 'odoo.factura_inesperada'])('links a notice of an invoice (%s) to its sale', async (tipo) => {
+  const aviso = { ...mention, tipo, mensaje: 'No sabemos si se emitió la factura' };
   api.get.mockImplementation((url) => {
     const grupo = { ...group, tipo: aviso.tipo, notificacion_reciente: aviso };
     const answers = { '/notificaciones/agrupadas': [grupo], '/notificaciones': [aviso], '/notificaciones/total': { total: 1 } };

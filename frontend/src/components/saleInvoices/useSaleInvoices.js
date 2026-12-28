@@ -112,6 +112,12 @@ export function useSaleInvoices(saleId, { version, editable, onChange }) {
       send('/facturar', { actualizado_el: version, total }, 'No se pudo pedir la factura. Probá de nuevo: no se emite dos veces.'),
     credit: (documentId, motivo) =>
       send(`/documentos/${documentId}/acreditar`, { motivo }, 'No se pudo pedir la nota de crédito. Probá de nuevo: no se emite dos veces.'),
+    askAgain: (documentId) => send(`/documentos/${documentId}/preguntar`, undefined, 'No se pudo preguntar de nuevo. Probá otra vez.'),
+    /** Also says whether it was issued after all: then it is not closed. */
+    close: async (documentId, nota) => {
+      const wrong = await send(`/documentos/${documentId}/cerrar`, { nota }, 'No sabemos si se cerró. Fijate cómo quedó antes de probar de nuevo.');
+      return { wrong, issued: !wrong && known.current.split(',').includes(`${documentId}:${ISSUED}`) };
+    },
     reopen: async () => {
       try {
         await api.post(`${url}/abrir`);

@@ -55,8 +55,25 @@ requests.solve("what was done, and who did it")
 env.cr.commit()
 ```
 
-That invoice is closed for good, whatever was found: its draft is never sent nor deleted, and Pricing keeps seeing its key
-as `incierta`, with the note. If the sale turned out not to be invoiced, it is invoiced again with another key.
+Its draft is never sent nor deleted after that, whatever was found, and Pricing keeps seeing its key as `incierta`, with
+the note. If the sale turned out not to be invoiced, somebody closes it in Pricing ("Cerrar sin factura") and it is
+invoiced again with another key.
+
+## Closing one from Pricing
+
+`pricing_cerrar` closes a key that was not issued, so that its sale can be invoiced with another one. Only Odoo can
+promise that the first one never comes out, so it is done here, holding the same lock an invoice is sent with.
+
+| It answers | When | What was closed |
+|---|---|---|
+| `cerrada` | it was not issued, a person already solved it above, or it was already closed | the key, for good |
+| `emitida` | it has its CAE | nothing |
+| `ocupada` | it is being created, posted or sent at this moment | nothing |
+| `incierta` | ARCA may have issued it and nobody solved it: do the three steps above first | nothing |
+| `publicada` | it was posted without a CAE, in a journal that is not electronic | nothing |
+
+A closed key stays in `pricing.closed.key` with its note. Its draft is cancelled. Setting it back to draft and posting it,
+or a call of Pricing that arrives late with the same key, is refused, even if there was no draft yet.
 
 ## Customers Pricing does not invoice
 
@@ -97,9 +114,10 @@ The QR carries the same rate and the customer document that were sent, and the a
 
 | Method | What it does |
 |---|---|
-| `pricing_estado(clave)` | `inexistente`, `borrador`, `incierta`, `rechazada` or `emitida`, with number, CAE, QR and `ambiente` (which ARCA) |
+| `pricing_estado(clave)` | `inexistente`, `borrador`, `incierta`, `rechazada`, `cerrada` or `emitida`, with number, CAE, QR and `ambiente` (which ARCA) |
 | `pricing_emitir(clave, ambiente)` | Issues the draft with that key, or recovers it. An issued one is only returned |
 | `pricing_acreditar(clave, clave_origen, motivo)` | Draft credit note for the whole invoice, while nothing of it is credited |
+| `pricing_cerrar(clave, nota)` | Closes a key that was not issued, or says why not |
 | `pricing_pdf(clave)` | The issued document's PDF, base64 |
 
 The draft is created with Odoo's normal `create`, giving `pricing_clave` (unique), `pricing_huella` and, in foreign
@@ -111,14 +129,16 @@ data up to date.
 ## Install
 
 Only after the owner's OK, in homologation first, with a fresh backup. Update the apps list and install
-**Pricing bridge invoice**. It adds three columns, one unique index and one table.
+**Pricing bridge invoice**. It adds three columns, two unique indexes and two
+tables.
 
 ## Tests
 
 Odoo `TransactionCase`, tag `/pricing_bridge_invoice`; ARCA is a stand-in. Do not run them on the real database
 (one exception, below).
 `arca.py` and the foreign currency fix also run in Pricing's own CI
-(`backend/tests/services/odoo/test_odoo_arca_addon*.py`), and the credit limit there on Postgres with two sessions.
+(`backend/tests/services/odoo/test_odoo_arca_addon*.py`), and the credit limit and the
+closing of a key there on Postgres with two sessions.
 
 **One exception on the real database**, agreed on 23/12/2026 because this Odoo has no test copy: the runs before the
 pilot of the customers' load. All of this has to hold:

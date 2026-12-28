@@ -10,7 +10,9 @@ taken, ARCA is asked for that voucher and its data says whether it is ours.
 
 import base64
 import json
+import zlib
 from collections.abc import Callable
+from contextlib import AbstractContextManager
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
@@ -47,6 +49,20 @@ CREDIT_NOTES = (3, 8, 13, 53, 203, 208, 213)
 # ARCA's codes of the VAT rates that go through: 10.5, 21 and 27 %. The rest waits for a trial in homologation.
 VAT_RATES = ("4", "5", "6")
 
+# First keys of the advisory locks: one invoice at a time into each ARCA series, one call at a time per invoice, and one
+# transaction at a time that gives a Pricing key to a draft, posts it or closes it.
+SERIES_LOCK = 842170
+INVOICE_LOCK = 842171
+KEY_LOCK = 842172
+
+# What Pricing is told when it asks to close a key (`may_close`). `FREE` is not an answer: it can be closed.
+FREE = "libre"
+CLOSED = "cerrada"
+WITH_CAE = "emitida"
+BUSY = "ocupada"  # being created, posted or sent right now
+UNCERTAIN = "incierta"  # ARCA may have issued it, and nobody solved it here
+POSTED = "publicada"  # without a CAE: it counts in the accounting
+
 HOMOLOGATION, PRODUCTION = "homologation", "production"
 INVOICE_SERVICES = ("wsfe", "wsfex", "wsbfe", "wsmtxca")
 
@@ -65,6 +81,14 @@ class CreditBusy(Exception):
 
 class CreditExceeded(Exception):
     """The credit notes would add up to more than their invoice."""
+
+
+class KeyBusy(Exception):
+    """Somebody else is creating, posting or closing the invoice of this key."""
+
+
+class KeyClosed(Exception):
+    """Pricing closed this key: nothing may send or post it."""
 
 
 class NoAnswer(Exception):
@@ -153,6 +177,62 @@ def take_credit(cr: Any, invoice_id: int, credit_id: int, amount: Any) -> None:
     credited = float(cr.fetchone()[0])
     if credited + float(amount) - float(invoice[0]) > 0.005:
         raise CreditExceeded(f"{credited:.2f} of {float(invoice[0]):.2f} is already credited, drafts included")
+
+
+def lock(cr: Any, kind: int, key: int) -> bool:
+    """Whether `cr` got it. It is held until `cr` commits or is undone."""
+    cr.execute("SELECT pg_try_advisory_xact_lock(%s, %s)", (kind, key))
+    return cr.fetchone()[0]
+
+
+def _lock_key(cr: Any, clave: str) -> bool:
+    return lock(cr, KEY_LOCK, zlib.crc32(clave.encode()) - 2**31)  # two keys with the same number only wait
+
+
+def is_closed(cr: Any, clave: str) -> bool:
+    cr.execute("SELECT 1 FROM pricing_closed_key WHERE clave = %s", (clave,))
+    return cr.fetchone() is not None
+
+
+def refuse_closed(cr: Any, fresh: Callable[[], AbstractContextManager[Any]], clave: str) -> None:
+    """Before `cr` gives `clave` to a draft, posts it or sends it. Nobody closes it from now until `cr` ends.
+
+    `fresh` opens a new transaction: `cr` may have begun before the key was closed, and would not see it.
+    """
+    if not _lock_key(cr, clave):
+        raise KeyBusy("another call is creating, posting or closing it")
+    with fresh() as now:
+        if is_closed(now, clave):
+            raise KeyClosed("it was closed from Pricing")
+
+
+def may_close(cr: Any, fresh: Callable[[], AbstractContextManager[Any]], clave: str) -> tuple[str, int | None]:
+    """Whether `cr` may close `clave`, and its invoice, if there is one. With `FREE`, nothing creates, posts or sends
+    it until `cr` ends. A request of either ARCA counts: closing says that none of them ends in an invoice."""
+    if not _lock_key(cr, clave):
+        return BUSY, None
+    with fresh() as now:
+        now.execute("SELECT id FROM account_move WHERE pricing_clave = %s", (clave,))
+        move_id = (now.fetchone() or [None])[0]
+    if move_id and not lock(cr, INVOICE_LOCK, move_id):
+        return BUSY, move_id
+    with fresh() as now:  # after the lock: what a call that has just ended left written
+        if move_id:
+            now.execute("SELECT state, afip_auth_code FROM account_move WHERE id = %s", (move_id,))
+            state, cae = now.fetchone() or (None, None)
+            if cae:
+                return WITH_CAE, move_id
+        if is_closed(now, clave):
+            return CLOSED, move_id
+        if not move_id:
+            return FREE, None
+        now.execute(
+            "SELECT 1 FROM pricing_afip_request WHERE move_id = %s AND state IN ('open', 'absent', 'issued') LIMIT 1",
+            (move_id,),
+        )
+        if now.fetchone():
+            return UNCERTAIN, move_id
+    return (POSTED if state == "posted" else FREE), move_id
 
 
 def _problem(ws: Any) -> str:
