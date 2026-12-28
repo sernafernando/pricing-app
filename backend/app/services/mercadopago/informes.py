@@ -291,13 +291,18 @@ def _el_pedido(lista: list[dict[str, Any]], pedido: _Pedido) -> dict[str, Any] |
     return None
 
 
-def _de_la_tarea(sesion: Sesion, cliente: MpCliente, pedido: _Pedido) -> tuple[dict[str, Any] | None, str | None]:
-    """Mercado Pago's own task for this request, and its last known state. Unread, the list still decides."""
+def _de_la_tarea(
+    sesion: Sesion, cliente: MpCliente, pedido: _Pedido, hace_falta: bool
+) -> tuple[dict[str, Any] | None, str | None]:
+    """Mercado Pago's own task for this request, and its last known state. Unread, the list still decides; if it
+    `hace_falta` (the list does not have the file), a passing failure waits for the next pass."""
     if not pedido.tarea_id:
         return None, None
     try:
         tarea = cliente.tarea(pedido.tarea_id)
     except MpError as exc:
+        if hace_falta and isinstance(exc, MpSinRespuesta):
+            raise
         logger.warning("mercadopago.informes: task of report %s not read: %s", pedido.id, exc)
         return None, pedido.tarea_estado
     estado = estado_tarea(tarea)
@@ -396,9 +401,11 @@ def _avanzar(sesion: Sesion, cliente: MpCliente, lista: list[dict[str, Any]], pe
         except MpSinRespuesta:
             pass  # it may have been created
         return
-    tarea, estado = _de_la_tarea(sesion, cliente, pedido)
+    informe = next((i for i in lista if i.get("file_name") == pedido.archivo), None) if pedido.archivo else None
+    tarea, estado = _de_la_tarea(sesion, cliente, pedido, hace_falta=bool(pedido.archivo) and not informe)
     if pedido.archivo:
-        informe = next((i for i in [*lista, tarea or {}] if i.get("file_name") == pedido.archivo), None)
+        if not informe and tarea and tarea.get("file_name") == pedido.archivo:
+            informe = tarea
         if not informe:
             with sesion() as db:
                 db.query(MpInforme).filter(MpInforme.id == pedido.id).update({"archivo": None})

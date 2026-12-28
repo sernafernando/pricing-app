@@ -649,6 +649,11 @@ def test_an_unread_file_only_the_task_knows_is_read_again(client, auth_headers, 
     mp.archivo = bueno
     _media_hora_despues(monkeypatch)
     _pedir(client, auth_headers)
+    tarea, mp.tarea = mp.tarea, 500  # a passing failure never forgets the file
+    correr()
+    informe = db.query(MpInforme).one()
+    assert (informe.estado, informe.archivo) == (GENERANDO, "release-1.csv")
+    mp.tarea = tarea
     correr()
     assert db.query(MpInforme).one().estado == LISTO and len(mp.creados) == 1
 
