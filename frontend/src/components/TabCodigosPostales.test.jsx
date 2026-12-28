@@ -39,9 +39,10 @@ beforeEach(() => {
   });
   api.put.mockImplementation(async (url, body) => {
     const set = new Set(elite);
+    const cambiados = body.codigos_postales.filter((c) => set.has(c) === body.hace);
     body.codigos_postales.forEach((c) => (body.hace ? set.delete(c) : set.add(c)));
     elite = [...set].sort();
-    return { data: { cambiados: 1, apagados: elite } };
+    return { data: { cambiados, apagados: elite } };
   });
 });
 
@@ -112,6 +113,17 @@ describe('Zonas por logística', () => {
     await waitFor(() => expect(casilla('ELITE hace Cordón 3')).toBeChecked());
     await user.click(screen.getByRole('button', { name: 'Deshacer' }));
     expect(api.put).toHaveBeenLastCalledWith('/logisticas-zonas/1', { codigos_postales: ['1814'], hace: false });
+  });
+
+  it('Deshacer does not turn on what another person turned off after this screen loaded', async () => {
+    const user = userEvent.setup();
+    await abrirMatriz(user);
+    elite = ['1814']; // somebody else, on another computer: this screen still shows Cañuelas as done
+    await user.click(casilla('ELITE hace Cordón 3'));
+    await user.click(await screen.findByRole('button', { name: 'Deshacer' }));
+    expect(api.put).toHaveBeenLastCalledWith('/logisticas-zonas/1', { codigos_postales: ['1629'], hace: true });
+    await waitFor(() => expect(casilla('ELITE hace Cordón 3').indeterminate).toBe(true));
+    expect(elite).toEqual(['1814']);
   });
 
   it('a refused change leaves the tick as it was and says so', async () => {

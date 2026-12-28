@@ -73,9 +73,8 @@ export default function MatrizZonas() {
         ...prev,
         logisticas: prev.logisticas.map((l) => (l.id === logistica.id ? { ...l, apagados: data.apagados } : l)),
       }));
-      // Only what this click really changed: undoing it must not touch what was already on or off.
-      const cambiados = cps.filter((cp) => logistica.fuera.has(cp) === hace);
-      setUltimo({ logistica: logistica.id, nombre, cps: cambiados, hace, esDeshacer });
+      // What the server really changed, not what this screen had loaded: another person may have changed it meanwhile.
+      setUltimo({ logistica: logistica.id, nombre, cps: data.cambiados, hace, esDeshacer });
     } catch (err) {
       setError(err.response?.data?.detail || `No se pudo guardar el cambio de ${logistica.nombre}`);
     } finally {

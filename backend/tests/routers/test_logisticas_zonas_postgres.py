@@ -57,14 +57,14 @@ def test_nothing_configured_does_everything_and_every_known_cp_is_in_sight(clien
 
 def test_turning_a_barrio_off_and_on_leaves_who_and_what(client, auth_headers, active_user, db, elite):
     r = _cambiar(client, auth_headers, elite, ["1814", " 1815 ", "1814"], False)
-    assert r.json() == {"cambiados": 2, "apagados": ["1814", "1815"]}
+    assert r.json() == {"cambiados": ["1814", "1815"], "apagados": ["1814", "1815"]}
     assert cps_apagados(db, elite) == {"1814", "1815"}
     # The cordón's click only changes what was still on.
-    assert _cambiar(client, auth_headers, elite, ["1629", "1814", "1815"], False).json()["cambiados"] == 1
+    assert _cambiar(client, auth_headers, elite, ["1629", "1814", "1815"], False).json()["cambiados"] == ["1629"]
     # Nothing to change: no history row.
-    assert _cambiar(client, auth_headers, elite, ["1629"], False).json()["cambiados"] == 0
+    assert _cambiar(client, auth_headers, elite, ["1629"], False).json()["cambiados"] == []
     assert _cambiar(client, auth_headers, elite, ["1814"], True).json() == {
-        "cambiados": 1,
+        "cambiados": ["1814"],
         "apagados": ["1629", "1815"],
     }
     historial = client.get(f"{URL}/historial", headers=auth_headers).json()
@@ -78,7 +78,7 @@ def test_turning_a_barrio_off_and_on_leaves_who_and_what(client, auth_headers, a
 
 def test_a_whole_big_cordon_goes_in_one_click(client, auth_headers, elite):
     cps = [str(n) for n in range(20000, 40000)]
-    assert _cambiar(client, auth_headers, elite, cps, False).json()["cambiados"] == 20000
+    assert _cambiar(client, auth_headers, elite, cps, False).json()["cambiados"] == cps
 
 
 def test_refuses_an_unknown_or_inactive_logistics_and_an_empty_cp(client, auth_headers, db, elite):
