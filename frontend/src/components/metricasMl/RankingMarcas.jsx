@@ -5,11 +5,11 @@ import { SegmentedControl } from '../kit';
 import { rankingFigure, rankingSort } from './rankingMarcas';
 import styles from './RankingMarcas.module.css';
 
-// The brands shown: five, four where five do not fit (owner: "intentemos ver si entran las primeras 5 sino 4").
+// The brands shown (owner: "las primeras 5").
 export const RANKING_SIZE = 5;
 export const RANKING_URL = '/ml-metricas/board/ranking-marcas';
 
-/** The selector's metrics (owner: "unidades, monto, ganancia y markup ... que venga en default por ventas"). Ventas is
+/** The figures of a brand, all shown at once, and the orders the selector offers (owner: "unidades, monto, ganancia y markup ... que venga en default por ventas"). Ventas is
  * the number of sales (operations: packs or lone orders, the Operaciones KPI's count; owner: "tiene el total de plata
  * de las ventas no la cantidad de ventas"), Monto the money. Ganancia and markup need the profit view; with sell out
  * they rank and show the figure c/ SO (metricas-auditoria S9). */
@@ -21,12 +21,14 @@ const METRICAS = [
   { value: 'markup', label: 'Markup', margin: true },
 ];
 
-/**
- * "Ranking de marcas" (metricas-auditoria S8): the top brands of the period by the chosen metric, over the SAME
- * filters as the rest of the board (`params`, the board's own query: S10), answered by `/board/ranking-marcas` (the
- * board grouped by brand, sorted by the metric, five rows).
- */
 const NINGUNA = new Set();
+
+/**
+ * "Ranking de marcas" (metricas-auditoria S8): the top brands of the period with every figure (owner 28/12: "todos los
+ * datos en una sola vista, que solo se pueda ordenar por el otro tipo de dato"), over the SAME filters as the rest of
+ * the board (`params`, the board's own query: S10), answered by `/board/ranking-marcas` (the board grouped by brand,
+ * sorted by the chosen order, five rows). The order can change which brands are the five, so the server is asked.
+ */
 
 export default function RankingMarcas({ params, canSeeMargin = false, ocultas = NINGUNA, conSellOut = false, sinIva = false }) {
   const [metric, setMetric] = useState('operations');
@@ -58,34 +60,60 @@ export default function RankingMarcas({ params, canSeeMargin = false, ocultas = 
           <Trophy size={16} aria-hidden="true" />
           Ranking de marcas
         </h3>
-        <SegmentedControl label="Ordenar ranking por" options={options} value={shown} onChange={setMetric} />
+        <div className={styles.order}>
+          <span className={styles.orderLabel}>Ordenar por</span>
+          <SegmentedControl label="Ordenar ranking por" options={options} value={shown} onChange={setMetric} />
+        </div>
       </header>
       {state.error ? (
         <p className={styles.note} role="alert">
           No se pudo traer el ranking.
         </p>
-      ) : !state.loading && state.rows.length === 0 ? (
-        <p className={styles.note}>No hay ventas de marcas con estos filtros.</p>
+      ) : state.rows.length === 0 ? (
+        !state.loading && <p className={styles.note}>No hay ventas de marcas con estos filtros.</p>
       ) : (
-        <ol className={styles.list}>
-          {state.rows.map((row, i) => {
-            const [main, secondary] = rankingFigure(row, shown, { conSellOut, sinIva });
-            return (
-              <li key={row.key} className={styles.item}>
-                <span className={styles.position} aria-hidden="true">
-                  {i + 1}
-                </span>
-                <span className={styles.brand} title={row.title}>
-                  {row.title}
-                </span>
-                <strong className={styles.value} data-money>
-                  {main}
-                </strong>
-                {secondary && <span className={styles.secondary}>{secondary}</span>}
-              </li>
-            );
-          })}
-        </ol>
+        <table className={styles.table}>
+          <thead>
+            <tr>
+              <th scope="col" className={styles.position}>
+                Puesto
+              </th>
+              <th scope="col" className={styles.brand}>
+                Marca
+              </th>
+              {options.map(({ value, label }) => (
+                <th key={value} scope="col" className={value === shown ? styles.sorted : undefined} aria-sort={value === shown ? 'descending' : undefined}>
+                  {label}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {state.rows.map((row, i) => (
+              <tr key={row.key}>
+                <td className={styles.position}>
+                  <span className={styles.badge}>{i + 1}</span>
+                </td>
+                <th scope="row" className={styles.brand} title={row.title}>
+                  <span className={styles.name}>{row.title}</span>
+                </th>
+                {options.map(({ value, label }) => {
+                  const [main, secondary] = rankingFigure(row, value, { conSellOut, sinIva });
+                  return (
+                    <td key={value} data-figure={value} className={value === shown ? styles.sorted : undefined}>
+                      {/* The column's name, read next to the figure on a phone, where the header row is gone. */}
+                      <span className={styles.label}>{label}</span>
+                      <strong className={styles.value} data-money>
+                        {main || '—'}
+                      </strong>
+                      {secondary && <span className={styles.secondary}>{secondary}</span>}
+                    </td>
+                  );
+                })}
+              </tr>
+            ))}
+          </tbody>
+        </table>
       )}
     </section>
   );

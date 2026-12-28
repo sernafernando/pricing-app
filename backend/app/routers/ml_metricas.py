@@ -204,9 +204,9 @@ class BoardRow(BaseModel):
     publications_count: int
     # Distinct products of a group row (the "Agrupado" view); null elsewhere.
     products_count: Optional[int] = None
-    # Operations of a group row in the period (packs or lone orders, the Operaciones KPI's count): only when the
-    # page is sorted by them (`sort=operations`, the "Ranking de marcas" "Ventas"); absent otherwise, so every other
-    # answer keeps its bytes.
+    # Operations of a group row in the period (packs or lone orders, the Operaciones KPI's count): only on the
+    # "Ranking de marcas" (its "Ventas") and on a page sorted by them (`sort=operations`); absent otherwise, so every
+    # other answer keeps its bytes.
     operations: Optional[int] = Field(default=None, exclude_if=lambda value: value is None)
     # The tree level of a row of the "Agrupado" view (a level kind, or
     # "product" at the leaf) and what it opens into (null at the leaf);
@@ -1400,11 +1400,12 @@ def get_ranking_marcas(
     board grouped by brand, first page of five, over EXACTLY the board's filters and the viewer's scope (S10). The
     same permissions and answers as `/board` (a margin sort without the profit view is 403). The filter is checked
     for the product view, so the brand view's own rules are checked here: a `tplink.solo` user only groups by tienda
-    (422), and only the ranking's sorts are taken (422)."""
+    (422), and only the ranking's sorts are taken (422). Whatever the sort, each brand carries every figure, its
+    operations included: the page shows them all and `sort` is only the order (owner 28/12)."""
     if f.sort not in RANKING_SORTS:
         raise HTTPException(status_code=422, detail=f"El ranking no se ordena por {f.sort}")
     return get_board(
-        replace(f, group_by="group", dimension="marca"),
+        replace(f, group_by="group", dimension="marca", count_operations=True),
         limit=RANKING_MARCAS,
         offset=0,
         current_user=current_user,

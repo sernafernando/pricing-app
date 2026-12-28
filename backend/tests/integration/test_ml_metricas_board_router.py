@@ -1547,6 +1547,33 @@ class TestRankingMarcas:
         # The money ranking is unchanged and still answered.
         assert _ranking(client, admin_auth_headers, sort="gross", sort_dir="desc") == ["Epson", "Lenovo", "TP-Link"]
 
+    def test_every_order_answers_every_figure_of_each_brand(self, client, board_data, admin_auth_headers):
+        """Owner 28/12: "que traiga todos los datos en una sola vista, que solo se pueda ordenar por el otro tipo de
+        dato": the order changes the order, never a brand's figures."""
+        epson = {"operations": 4, "units": 7, "gross": 700, "total_gauss": 120, "markup_pct": 24}
+        lenovo = {"operations": 1, "units": 5, "gross": 500, "total_gauss": 50, "markup_pct": 12.5}
+        tplink = {"operations": 2, "units": 2, "gross": 300, "total_gauss": 30, "markup_pct": 15}
+        # gross_sin_iva is por fuera's own.
+        for sort in (s for s in ml_metricas.RANKING_SORTS if s != "gross_sin_iva"):
+            resp = client.get(
+                RANKING_URL, params={**PERIODO, "sort": sort, "sort_dir": "desc"}, headers=admin_auth_headers
+            )
+            assert resp.status_code == 200, (sort, resp.text)
+            rows = {r["title"]: {k: r.get(k) for k in epson} for r in resp.json()["rows"]}
+            assert rows == {"Epson": epson, "Lenovo": lenovo, "TP-Link": tplink}, sort
+            assert all(r["sell_in_out"] is not None for r in resp.json()["rows"]), sort
+
+    def test_without_the_profit_view_the_answer_has_no_margin_figure(
+        self, client, db, board_data, rol_admin, admin_auth_headers, monkeypatch
+    ):
+        monkeypatch.setattr(ml_metricas, "_viewer", lambda *a, **k: (False, None))
+        monkeypatch.setattr(ml_metricas, "_margen_base", lambda *a, **k: False)
+        for sort in ("operations", "gross", "units"):
+            rows = client.get(RANKING_URL, params={**PERIODO, "sort": sort}, headers=admin_auth_headers).json()["rows"]
+            assert sorted(r["operations"] for r in rows) == [1, 2, 4], sort
+            for row in rows:
+                assert (row["total_gauss"], row["markup_pct"], row["sell_in_out"]) == (None, None, None), sort
+
     def test_operations_follow_the_board_filters(self, client, board_data, admin_auth_headers):
         septiembre = {"date_from": "2026-09-01", "date_to": "2026-09-30"}
         resp = client.get(
@@ -1581,12 +1608,11 @@ class TestRankingMarcas:
             assert "operations" in resp.text
 
     def test_other_board_answers_carry_no_operations(self, client, board_data, admin_auth_headers):
-        # Only a page sorted by them counts them: every other answer keeps its bytes (no `operations: null`).
+        # Only the ranking and a page sorted by them count them: every other answer keeps its bytes (no
+        # `operations: null`).
         for params in ({}, {"group_by": "group", "dimension": "marca"}):
             body = _get(client, admin_auth_headers, **PERIODO, **params)
             assert all("operations" not in row for row in body["rows"]), params
-        ranking = client.get(RANKING_URL, params={**PERIODO, "sort": "gross"}, headers=admin_auth_headers).json()
-        assert all("operations" not in row for row in ranking["rows"])
         # The row's schema keeps every field, `operations` included (optional).
         props = ml_metricas.BoardRow.model_json_schema(mode="serialization")["properties"]
         assert {"title", "gross", "units", "operations"} <= set(props)

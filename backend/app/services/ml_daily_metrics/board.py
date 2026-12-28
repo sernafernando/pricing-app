@@ -463,6 +463,9 @@ class BoardFilter:
     # What `stock=anywhere` keeps, resolved by the router; also given without that filter, for its chip's count. None
     # (the default) emits the very same SQL as before the field existed.
     stocked: Optional[FrozenSet[int]] = None
+    # The "group" view's nodes count their operations whatever the sort: the brand ranking shows every figure at once
+    # (owner 28/12). OFF (the default) emits the very same SQL as before the field existed.
+    count_operations: bool = False
 
     def __post_init__(self) -> None:
         if isinstance(self.q, str):
@@ -526,6 +529,7 @@ NAVIGATION_FIELDS = frozenset(
         "canal",
         "costo",
         "stocked",
+        "count_operations",
     }
 )
 
@@ -690,7 +694,7 @@ class Row:
     # Distinct products of a group row (a "group" view row only).
     products_count: int = 0
     # Operations of a group row in the period (packs or lone orders, each once): only when the page is sorted by
-    # them (`sort=operations`, the "group" view), None otherwise.
+    # them (`sort=operations`, the "group" view) or asks for them (`count_operations`), None otherwise.
     operations: Optional[int] = None
     # The tree level of a node of the "group" view (one of `groups.LEVEL_KINDS`)
     # and what it opens into (a level, or "product"); None on other rows.
@@ -2930,7 +2934,7 @@ class Board:
             func.coalesce(g.c.last_day, g.c.start_day).label("ref_day"),
             *self._sell_sort_columns(g),
         )
-        if self.f.sort == "operations":
+        if self.f.sort == "operations" or self.f.count_operations:
             ops = self._group_operations(gp, key)
             q = q.add_columns(func.coalesce(ops.c.operations, 0).label("operations")).outerjoin(ops, ops.c.rk == g.c.rk)
         if self.f.solo_con_ventas:

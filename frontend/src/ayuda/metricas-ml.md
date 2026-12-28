@@ -118,7 +118,7 @@ El botón **Paneles** (arriba, junto a **Indicadores**) lista todos los paneles:
 
 ## Ranking de marcas
 
-El panel **Ranking de marcas** muestra las 5 marcas que más vendieron en el período (4 si la pantalla es angosta), con los mismos filtros que el resto de la página: fechas, búsqueda, canal, tienda, producto, etc. Arriba a la derecha se elige por qué se ordenan: **Ventas** (la cantidad de ventas, la opción por defecto: cada carrito o venta suelta cuenta una vez, igual que la tarjeta **Operaciones**), **Monto** (el monto facturado, con o sin IVA según el interruptor de la página), **Unidades**, **Ganancia** o **Markup** (estas dos solo con permiso de ganancia). Cada marca muestra su puesto, su nombre y la cifra elegida. Con sell out, **Ganancia** y **Markup** se ordenan y se muestran con el sell out sumado, y debajo, en chico, la cifra sin sell out.
+El panel **Ranking de marcas** muestra las 5 marcas primeras del período, cada una con todas sus cifras a la vez, con los mismos filtros que el resto de la página: fechas, búsqueda, canal, tienda, producto, etc. Las cifras son **Ventas** (la cantidad de ventas: cada carrito o venta suelta cuenta una vez, igual que la tarjeta **Operaciones**), **Monto** (el monto facturado, con o sin IVA según el interruptor de la página), **Unidades**, **Ganancia** y **Markup** (estas dos solo con permiso de ganancia). **Ordenar por**, arriba a la derecha, solo cambia el orden: por defecto van por **Ventas**, y la cifra que ordena se ve resaltada. Al cambiarlo pueden entrar otras marcas entre las 5. Con sell out, **Ganancia** y **Markup** se ordenan y se muestran con el sell out sumado, y debajo, en chico, la cifra sin sell out.
 
 ## Filtros y columnas
 

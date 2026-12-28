@@ -121,9 +121,12 @@ const expectStripFits = (width) => {
 const expectRankingUnderResumen = (screen, width) => {
   const panels = [...document.querySelectorAll('[data-panel]')].map((el) => el.dataset.panel);
   expect(panels[panels.indexOf('kpis') + 1]).toBe('ranking_marcas_auditoria');
-  const brands = screen.getByRole('region', { name: 'Ranking de marcas' }).element().querySelectorAll('li');
+  const brands = screen.getByRole('region', { name: 'Ranking de marcas' }).element().querySelectorAll('tbody tr');
   expect(brands.length).toBe(MARCAS.length);
-  for (const brand of brands) expect(brand.getBoundingClientRect().right).toBeLessThanOrEqual(width);
+  for (const brand of brands) {
+    expect(brand.getBoundingClientRect().right).toBeLessThanOrEqual(width);
+    expect(brand.querySelectorAll('[data-figure]').length).toBe(5);
+  }
 };
 
 beforeEach(() => {
