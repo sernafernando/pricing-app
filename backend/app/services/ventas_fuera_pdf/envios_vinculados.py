@@ -27,9 +27,10 @@ counted twice.
 A shipping line without a cost does not stop it (owner 28/12, "sí, como en todos los casos de envío"): one typed by hand
 at $ 0 or $ 1, or a shipping item (`ventas.ENVIOS`) whose carrier cost nobody knows (0, `envios.costear_envios`). The
 real cost goes on that line, in place of the symbolic one (`filas().linea_id`, `en_lineas`), so its charge counts too,
-as on any line with a cost. It is replaced when read: the stored line stays as it was. So two invoices of one order that
-charge the same shipment split it, and a credit note takes nothing of it back. A shipping item with a carrier cost
-stored (a Tienda Nube sale's) is not touched.
+as on any line with a cost. A user's fix up to $ 1 is as symbolic; one above it is a real cost and stays. It is
+replaced when read: the stored line stays as it was. So two invoices of one order that charge the same shipment split
+it, and a credit note takes nothing of it back. A shipping item with a carrier cost stored (a Tienda Nube sale's) is not
+touched.
 """
 
 from __future__ import annotations
@@ -53,7 +54,6 @@ from app.services import ventas_costo_manual as costo_manual
 from app.services.logistica_costo_service import costos_de_etiquetas
 from app.services.ventas_fuera_gbp.borrado_en_gbp import documento_presente
 from app.services.ventas_fuera_gbp.vigencia import ORIGEN_GBP, VIVO_DESDE
-from app.services.ventas_fuera_pdf.costo_erp import costo_manual_aplicado
 from app.services.ventas_fuera_pdf.tn_envio import cp_de_etiqueta
 from app.services.ventas_fuera_pdf.ventas import es_envio
 
@@ -68,7 +68,7 @@ ANTES = timedelta(days=90)
 # What the worker ties by itself; anything older is the script's.
 RECIENTE = timedelta(days=7)
 CENTAVO = Decimal("0.01")
-# A shipping line typed by hand up to this cost has none: GBP asks for a number.
+# A shipping line up to this cost has none: whoever typed it did not know it.
 COSTO_SIMBOLICO = 1
 
 EV = VentaFueraEnvio.__table__
@@ -96,11 +96,8 @@ def _de_envio() -> Any:
 
 
 def _simbolico() -> Any:
-    """SQL (inside a query over `OP`): the line's cost is not a cost: $ 0 or $ 1, and not a user's fix, which is never
-    replaced whatever it says."""
-    # Tied to THIS document: two levels below its query, SQLAlchemy would not do it by itself.
-    a_usuario = costo_manual_aplicado().correlate(OP, LN)
-    return and_(LN.c.moneda == "ARS", func.abs(LN.c.precio_costo) <= COSTO_SIMBOLICO, ~a_usuario)
+    """SQL: the line's cost is not a cost: $ 0 or $ 1, whoever typed it, in GBP or as a fix in Pricing (owner 28/12)."""
+    return and_(LN.c.moneda == "ARS", func.abs(LN.c.precio_costo) <= COSTO_SIMBOLICO)
 
 
 def cobra_envio(operacion_id: Any) -> Any:

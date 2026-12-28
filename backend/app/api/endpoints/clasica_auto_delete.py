@@ -13,6 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy.orm import Session
 
 from app.api.deps import require_algun_permiso, require_role
+from app.api.endpoints.productos_shared import aplicar_busqueda_productos
 from app.core.database import get_db
 from app.models.clasica_auto_delete import (
     ClasicaAutoDeleteOverride,
@@ -315,12 +316,18 @@ def list_deletions(
     page: int = Query(1, ge=1),
     page_size: int = Query(50, ge=1, le=200),
     only_active: bool = Query(True, description="Only deletions not restored yet"),
+    search: Optional[str] = Query(
+        None, max_length=200, description="Code/EAN, name or brand, with the product search's operators"
+    ),
     db: Session = Depends(get_db),
 ) -> DeletionPage:
-    """Deleted Clásica prices, newest first."""
+    """Deleted Clásica prices, newest first; `search` keeps those of the products it matches."""
     query = db.query(ClasicaPriceDeletion)
     if only_active:
         query = query.filter(ClasicaPriceDeletion.restored_at.is_(None))
+    if search and search.strip():
+        query = query.join(ProductoERP, ProductoERP.item_id == ClasicaPriceDeletion.item_id)
+        query = aplicar_busqueda_productos(query, search.strip())
     total = query.count()
     rows = (
         query.order_by(ClasicaPriceDeletion.deleted_at.desc(), ClasicaPriceDeletion.id.desc())

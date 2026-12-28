@@ -692,20 +692,15 @@ def test_nothing_of_another_phone_is_stored(client, sesiones, me) -> None:
         assert db.query(WhatsappPhone).one().webhook_last_at is None
 
 
-def test_a_line_read_until_now_takes_its_phones_number_and_a_down_one_does_not(client, sesiones) -> None:
+def test_a_line_without_its_number_stores_nothing_and_never_takes_the_phones(client, sesiones) -> None:
     with sesiones() as db:
         phone = db.query(WhatsappPhone).one()
-        phone.numero, phone.last_reconciled_at = None, AHORA - timedelta(days=3)
+        phone.numero, phone.last_reconciled_at = None, AHORA - timedelta(minutes=20)
         db.commit()
     _post(client, _evento("message.any", _entrante()))
     assert _mensajes(sesiones) == []
     with sesiones() as db:
-        db.query(WhatsappPhone).one().last_reconciled_at = AHORA - timedelta(minutes=20)
-        db.commit()
-    _post(client, _evento("message.any", _entrante()))
-    assert len(_mensajes(sesiones)) == 1
-    with sesiones() as db:
-        assert db.query(WhatsappPhone).one().numero == PROPIO
+        assert db.query(WhatsappPhone).one().numero is None
 
 
 # --- edits: made on the phone, by the customer, or our own coming back (owner 28/12) --------------------------------
