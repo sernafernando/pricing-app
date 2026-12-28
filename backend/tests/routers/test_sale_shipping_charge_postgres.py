@@ -339,6 +339,27 @@ def test_a_price_that_cannot_be_worked_out_again_stays_and_says_so(client, db) -
     assert _saved(client, _sale(client, sale), lines)["lineas"][-1]["precio_con_iva"] == "4000.00"
 
 
+@pytest.mark.parametrize("said", [{}, {"charge": {}}])
+def test_a_price_kept_does_not_stop_correcting_something_else(client, db, said) -> None:
+    sale = _small(client)
+    shipment = _loaded(client, sale)
+    db.get(TBItem, (1, MOUSE)).item_weight = None
+    db.flush()
+    lines = [*_lines(_sale(client, sale)), _linea("10", item_id=MOUSE)]
+    saved = _saved(client, _sale(client, sale), lines)
+    assert _correct(client, sale, shipment, phone="1100000000", **said)["charge"]["price"] == "4000.00"
+    assert _sale(client, sale) == saved
+    r = client.put(f"{URL}/{sale['id']}/envios/{shipment['shipping_id']}", json=_data(zip_code="1800", **said))
+    assert r.status_code == 422 and "escribí cuánto se le cobra" in _mensaje(r)
+
+
+def test_one_for_free_moves_to_a_place_without_a_price(client) -> None:
+    sale = _small(client)
+    shipment = _loaded(client, sale, charge={"waived": True})
+    charge = _correct(client, sale, shipment, zip_code="5000")["charge"]
+    assert (charge["waived"], charge["price"]) == (True, "4000.00")
+
+
 # --- A person's price --------------------------------------------------------------------------------------------
 
 
