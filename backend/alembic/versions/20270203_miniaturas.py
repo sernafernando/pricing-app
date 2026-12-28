@@ -1,7 +1,7 @@
 """miniaturas_fotos and miniaturas_logos: what the notebook images are drawn from
 
 Revision ID: 20270203_miniaturas
-Revises: 20270202_specs_hereda
+Revises: 20270206_wa_contact_cards
 Create Date: 2026-12-28
 
 Two new tables, nothing else changes. The files live in `MINIATURAS_UPLOADS_DIR`; the downgrade leaves them there.
@@ -14,7 +14,7 @@ from alembic import op
 from sqlalchemy.dialects.postgresql import JSONB
 
 revision: str = "20270203_miniaturas"
-down_revision: Union[str, None] = "20270202_specs_hereda"
+down_revision: Union[str, None] = "20270206_wa_contact_cards"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
