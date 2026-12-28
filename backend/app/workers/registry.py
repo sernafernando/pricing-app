@@ -51,6 +51,7 @@ from app.workers.handlers.tn_vinculaciones import handler as _tn_vinculaciones
 from app.workers.handlers.tn_vinculaciones_push import handler as _tn_vinculaciones_push
 from app.workers.handlers.tn_vinculaciones_revision import handler as _tn_vinculaciones_revision
 from app.workers.handlers.tp_cost_fill import fill as _tp_cost_fill
+from app.workers.handlers.ventas_fuera_envios import envios as _ventas_fuera_envios
 from app.workers.handlers.ventas_fuera_gbp_vivo import vivo as _ventas_fuera_gbp_vivo
 from app.workers.handlers.web_transferencia_recalc import web_transferencia_recalc as _web_transferencia_recalc
 from app.workers.handlers.whatsapp_media_prefetch import prefetch as _whatsapp_media_prefetch
@@ -120,6 +121,7 @@ class JobHandler(Protocol):
 # odoo-roadmap P5 appends `odoo.clientes_carga` (what changed in the customers into Odoo, only after the first full load).
 # odoo-roadmap P6 appends `odoo.invoices` (own thread, every 5 s; sends the invoices of Venta por fuera to Odoo).
 # odoo-roadmap P6 appends `odoo.messages` (own thread, every minute; the messages of an invoiced sale into Odoo).
+# ventas-fuera-costo-envio appends `ventas_fuera.envios` (every 10 min; the real shipping cost of sales that charge none).
 REGISTRY: List[JobHandler] = [
     _order_metrics_drain,
     _order_metrics_reconcile,
@@ -159,6 +161,7 @@ REGISTRY: List[JobHandler] = [
     _scheduled_jobs_watch,
     _odoo_invoices,
     _odoo_messages,
+    _ventas_fuera_envios,
 ]
 
 # The ML publications store runs in its OWN process (`pricing-worker-ml.service`,

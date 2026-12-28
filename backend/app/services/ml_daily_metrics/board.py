@@ -168,6 +168,7 @@ from app.services.product_facets import (
     product_facet_options,
 )
 from app.services.sell_out.resumen import ARS_FILA, Remanente, remanentes
+from app.services.ventas_fuera_pdf.ventas import ENVIOS
 
 # "group" is the "Agrupado" view: the pairs summed by `BoardFilter.dimension`.
 GROUP_BY = ("product", "publication", "group")
@@ -2344,6 +2345,7 @@ class Board:
                 # A publication row's kind rank (a product row: its best publication's), for `listing_kind`.
                 func.min(listing_rank(fp.c.listing_kind)).label("listing_rank"),
                 *self._canal_columns(fp),
+                *self._shipping_cost(fp),
             )
             .group_by(fp.c.rk)
             .subquery("g")
@@ -2419,10 +2421,24 @@ class Board:
         return columns
 
     def _has_activity(self, c: Any) -> Any:
-        """The "solo con ventas" predicate on a summed row: a sale in the period, or (toggle ON) ads in it.
+        """The "solo con ventas" predicate on a summed row: a sale in the period, or (toggle ON) ads in it, or a
+        shipping cost (`_shipping_cost`).
         Ads by ML's GROSS spend: a brand contribution can take the net cost to zero or below, and that row must stay
         (its contribution is in Total Gauss and in the KPI Ads block alike)."""
-        return or_(c.units > 0, c.ads_cost_api > 0) if self.ads else c.units > 0
+        activity = [c.units > 0]
+        if self.ads:
+            activity.append(c.ads_cost_api > 0)
+        if self.canal != "ml":
+            activity.append(c.shipping_cost != 0)
+        return or_(*activity) if len(activity) > 1 else activity[0]
+
+    def _shipping_cost(self, pairs: Any) -> List[Any]:
+        """The summed cost of the shipping items (`ventas.ENVIOS`), for `_has_activity`: the shipment tied to a venta
+        por fuera (`fuera._envios_vinculados`) has a cost and no unit, and its row must stay or Total Gauss would not
+        subtract it. None with ML alone, whose statements stay as they are."""
+        if self.canal == "ml":
+            return []
+        return [func.sum(case((pairs.c.product.in_(ENVIOS), pairs.c.costo), else_=0)).label("shipping_cost")]
 
     def _next_table(self, prefix: str) -> str:
         self._table_seq += 1
@@ -2919,6 +2935,7 @@ class Board:
                 func.min(gp.c.start_day).label("start_day"),
                 func.sum(case((gp.c.first_in_group == 1, gp.c.stock), else_=None)).label("stock"),
                 *self._canal_columns(gp),
+                *self._shipping_cost(gp),
             )
             .group_by(key)
             .subquery("g")
@@ -3133,6 +3150,7 @@ class Board:
                 func.max(gp.c.last_at).label("last_at"),
                 func.min(gp.c.start_day).label("start_day"),
                 func.sum(case((gp.c.first_in_group == 1, gp.c.stock), else_=None)).label("stock"),
+                *self._shipping_cost(gp),
             )
             .group_by(*path, gp.c.product)
             .subquery("g")
@@ -3709,7 +3727,7 @@ class Board:
             )
             .join(OP, OP.c.id == period.c.operacion_id)
             .outerjoin(P, P.c.item_id == period.c.product)
-            .where(period.c.cliente == cliente)
+            .where(period.c.cliente == cliente, period.c.envio_vinculado.is_(False))
             .group_by(
                 period.c.operacion_id,
                 period.c.momento,

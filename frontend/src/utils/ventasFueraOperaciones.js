@@ -53,6 +53,7 @@ export function buildListadoParams({
   tipo = '',
   sinProducto = false,
   revisar = false,
+  envioPorConfirmar = false,
   costo = 'costo_d',
   page = 1,
   pageSize = PAGE_SIZE,
@@ -65,6 +66,7 @@ export function buildListadoParams({
   if (tipo) params.tipo = tipo;
   if (sinProducto) params.sin_producto = true;
   if (revisar) params.revisar = true;
+  if (envioPorConfirmar) params.envio_por_confirmar = true;
   return { ...params, costo, page, page_size: pageSize, sort };
 }
 
@@ -133,6 +135,7 @@ export function lineaParaModalCosto(linea, operacion) {
 export const FUENTES_COSTO_ENVIO = {
   real_flex: 'costo real (etiqueta Flex)',
   real_enviopack: 'costo real (cargo EnvioPack)',
+  real_manual: 'costo real (envío cargado a mano, atado a esta venta)',
   estimado_cp: 'costo estimado (envíos previos al mismo código postal)',
   estimado_cordon: 'costo estimado (envíos previos al mismo cordón)',
   estimado_localidad: 'costo estimado (envíos previos a la misma localidad)',
@@ -140,6 +143,15 @@ export const FUENTES_COSTO_ENVIO = {
   desconocido: 'costo desconocido (todavía no hay etiqueta, cargo ni envíos previos a ese destino)',
   manual: 'costo cargado a mano, es el de todo el envío',
 };
+
+/** How a sale's own shipment was tied to it (`envio_vinculado.via`). */
+export const VIAS_ENVIO = {
+  pedido: 'Mismo número de pedido',
+  cliente: 'Mismo cliente, confirmado a mano',
+};
+
+/** The lines the document brings: without the "Gastos de envío" row the API adds for a shipment it does not charge. */
+export const lineasPropias = (operacion) => (operacion.lineas || []).filter((l) => !l.envio_vinculado);
 
 // The GBP "Descuento cupon tienda nube" items (backend `DESCUENTOS_SIN_COSTO`): a discount, never a product.
 export const ITEMS_CUPON = [2956, 4709];

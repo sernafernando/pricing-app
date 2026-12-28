@@ -86,7 +86,7 @@ def costos_envio(db: Session, operacion_ids: Iterable[int]) -> dict[int, CostoEn
     transacciones = _transacciones(db, operaciones)
     ordenes = _ordenes_tn(db, transacciones.values())
     etiquetas = _etiquetas_de_ordenes(db, operaciones, transacciones, ordenes)
-    reales = costos_de_etiquetas(db, list(etiquetas.values()), {e.id: _cp_de_etiqueta(e) for e in etiquetas.values()})
+    reales = costos_de_etiquetas(db, list(etiquetas.values()), {e.id: cp_de_etiqueta(e) for e in etiquetas.values()})
     clientes = _cp_de_clientes(db, [t.cust_id for t in transacciones.values() if t.cust_id is not None])
 
     resultado: dict[int, CostoEnvio] = {}
@@ -113,7 +113,7 @@ def costos_envio(db: Session, operacion_ids: Iterable[int]) -> dict[int, CostoEn
 
 def costos_de_envios(db: Session, etiquetas: Sequence[EtiquetaEnvio]) -> dict[int, CostoEnvio]:
     """The same chain for labels whose sale is already known: what the carrier charges, or the estimate by postcode."""
-    reales = costos_de_etiquetas(db, etiquetas, {e.id: _cp_de_etiqueta(e) for e in etiquetas})
+    reales = costos_de_etiquetas(db, etiquetas, {e.id: cp_de_etiqueta(e) for e in etiquetas})
     resultado = {
         e.id: SIN_COSTO if (c := reales.get(e.id)) is None else CostoEnvio(c, FUENTE_REAL_FLEX) for e in etiquetas
     }
@@ -245,7 +245,7 @@ def _cp_de_orden(orden: Optional[TnOrder]) -> str:
     return _digitos(((orden.raw or {}).get("shipping_address") or {}).get("zipcode"))
 
 
-def _cp_de_etiqueta(etiqueta: EtiquetaEnvio) -> Optional[str]:
+def cp_de_etiqueta(etiqueta: EtiquetaEnvio) -> Optional[str]:
     """The postcode that decides a label's cordon: the transport's depot when one is assigned (the carrier is paid
     for THAT trip), else the label's own postcode. Same rule as the ML sales breakdown."""
     if etiqueta.transporte is not None and etiqueta.transporte.cp:
@@ -274,7 +274,7 @@ def _estimados(db: Session, destinos: dict[int, tuple[str, date]]) -> dict[int, 
         )
         .all()
     )
-    costos = costos_de_etiquetas(db, historia, {e.id: _cp_de_etiqueta(e) for e in historia})
+    costos = costos_de_etiquetas(db, historia, {e.id: cp_de_etiqueta(e) for e in historia})
     cps = {_digitos(e.manual_zip_code) for e in historia} | {cp for cp, _ in destinos.values()}
     lugares = {
         c.codigo_postal: c

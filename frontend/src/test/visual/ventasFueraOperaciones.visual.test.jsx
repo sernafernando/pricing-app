@@ -14,7 +14,7 @@ import { setTheme } from './visualHelpers';
 import VentasFueraOperaciones from '../../pages/VentasFueraOperaciones';
 import VentasML from '../../pages/VentasML';
 import api from '../../services/api';
-import { LISTADO, RESUMEN_SIN_PRODUCTO } from '../../components/ventasFueraOperaciones/fixtures';
+import { LISTADO, OPERACION_CON_ENVIO, OPERACION_ENVIO_PROBABLE, RESUMEN_SIN_PRODUCTO } from '../../components/ventasFueraOperaciones/fixtures';
 import { SALES_RESPONSE, KPI_RESPONSE, ORDER_DETAIL_RESPONSE, PACK_DETAIL_RESPONSE } from './ventasMlFixtures';
 
 // Same isolation the other page-level visual tests use: a live react-router-dom pulls a second React graph into
@@ -144,6 +144,33 @@ describe('Operaciones por Fuera (visual)', () => {
           aside.getBoundingClientRect().left + 1,
         );
       }
+      screen.unmount();
+    });
+  }
+});
+
+describe('Operaciones por Fuera: a sale with its own shipment (visual)', () => {
+  beforeEach(() => {
+    api.get.mockReset();
+    const conEnvios = { ...LISTADO, operaciones: [OPERACION_CON_ENVIO, OPERACION_ENVIO_PROBABLE, ...LISTADO.operaciones] };
+    api.get.mockImplementation((url) =>
+      Promise.resolve(url === '/ventas-fuera-pdf/operaciones/listado' ? { data: conEnvios } : routeGet(url)),
+    );
+  });
+
+  for (const size of SIZES) {
+    it(`${size.name} ${size.width}: the Gastos de envío row and the question fit the panel`, async () => {
+      const screen = await mount(size, <VentasFueraOperaciones />);
+      await screen.getByText('Fc A 00008-00018051').click();
+      const panel = screen.getByRole('complementary', { name: 'Líneas del comprobante' });
+      await expect.element(panel.getByText('Gastos de envío')).toBeVisible();
+      await shot(`gastos-de-envio-${size.name}`, size);
+      await panel.getByRole('button', { name: 'Cerrar líneas' }).click();
+
+      await screen.getByText('Fc A 00008-00018052').click();
+      await expect.element(panel.getByRole('button', { name: 'Sí, es de esta venta' })).toBeVisible();
+      expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(size.width);
+      await shot(`envio-por-confirmar-${size.name}`, size);
       screen.unmount();
     });
   }

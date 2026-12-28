@@ -12,6 +12,8 @@ import { currentMonthRange } from '../utils/dateRangePresets';
 import {
   LISTADO,
   LISTADO_SIN_GANANCIA,
+  OPERACION_CON_ENVIO,
+  OPERACION_ENVIO_PROBABLE,
   RESUMEN_SIN_PRODUCTO,
   PRODUCTOS_ERP,
 } from '../components/ventasFueraOperaciones/fixtures';
@@ -405,5 +407,62 @@ describe('Operaciones por Fuera: manual fixes (subir_pdf)', () => {
     await user.click(within(filaLinea(panel, 1)).getByRole('button', { name: 'Quitar corrección de la línea 1' }));
     expect(await within(panel).findByRole('alert')).toHaveTextContent('La línea no existe');
     expect(alertSpy).not.toHaveBeenCalled();
+  });
+});
+
+describe('Operaciones por Fuera: the shipment of a sale that charges none', () => {
+  const conEnvios = { ...LISTADO, operaciones: [...LISTADO.operaciones, OPERACION_CON_ENVIO, OPERACION_ENVIO_PROBABLE] };
+  const confirmar = '/ventas-fuera-pdf/envios/13/confirmar';
+  const rechazar = '/ventas-fuera-pdf/envios/13/rechazar';
+
+  beforeEach(() => {
+    listado = conEnvios;
+  });
+
+  it('shows the cost in its own Gastos de envío row, with its shipment and no fixes', async () => {
+    const user = await renderPage();
+    const panel = await abrirDocumento(user, 'Fc A 00008-00018051');
+    const fila = within(panel).getByRole('row', { name: /Gastos de envío/ });
+    expect(fila).toHaveTextContent('MAN_20261110120000_1');
+    expect(fila).toHaveTextContent('Mismo número de pedido');
+    expect(fila).toHaveTextContent('5.000');
+    expect(within(fila).queryByRole('button')).not.toBeInTheDocument();
+    expect(within(filaLinea(panel, 1)).getByRole('button', { name: 'Editar costo de la línea 1' })).toBeInTheDocument();
+  });
+
+  it('marks the document Envío real and still names its only product', async () => {
+    await renderPage();
+    const fila = screen.getByRole('row', { name: /00018051/ });
+    expect(within(fila).getByText('Envío real')).toHaveAttribute('title', 'Envío: costo real (envío cargado a mano, atado a esta venta)');
+    expect(fila).toHaveTextContent('Monitor de prueba 24"');
+    expect(fila).not.toHaveTextContent('2 líneas');
+  });
+
+  it('asks about a probable shipment and saves the answer', async () => {
+    const user = await renderPage();
+    expect(within(screen.getByRole('row', { name: /00018052/ })).getByText('Envío por confirmar')).toBeInTheDocument();
+    const panel = await abrirDocumento(user, 'Fc A 00008-00018052');
+    const pregunta = within(panel).getByRole('region', { name: 'Envío por confirmar' });
+    expect(pregunta).toHaveTextContent('MAN_20261110120000_2');
+    expect(pregunta).toHaveTextContent('4.190');
+    const antes = listadoCalls().length;
+    await user.click(within(pregunta).getByRole('button', { name: 'Sí, es de esta venta' }));
+    expect(api.post).toHaveBeenCalledWith(confirmar);
+    await waitFor(() => expect(listadoCalls().length).toBe(antes + 1));
+    await user.click(within(pregunta).getByRole('button', { name: 'No es de esta venta' }));
+    expect(api.post).toHaveBeenCalledWith(rechazar);
+  });
+
+  it('only shows the question, without buttons, to who cannot edit costs', async () => {
+    const user = await renderPage([VER, SUBIR, VER_COSTO, VER_GANANCIA, VER_MARKUP]);
+    const panel = await abrirDocumento(user, 'Fc A 00008-00018052');
+    const pregunta = within(panel).getByRole('region', { name: 'Envío por confirmar' });
+    expect(within(pregunta).queryByRole('button')).not.toBeInTheDocument();
+  });
+
+  it('lists only the ones to confirm', async () => {
+    const user = await renderPage();
+    await user.click(screen.getByRole('switch', { name: 'Envío por confirmar' }));
+    await waitFor(() => expect(lastParams().envio_por_confirmar).toBe(true));
   });
 });

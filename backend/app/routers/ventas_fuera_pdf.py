@@ -57,6 +57,7 @@ from app.services.ventas_fuera_pdf.carga import (
 from app.services import ventas_costo_manual as costo_manual
 from app.services.permisos_service import PermisosService
 from app.services.ml_daily_metrics import visibilidad as vis
+from app.services.ventas_fuera_pdf import envios_vinculados as envios_svc
 from app.services.ventas_fuera_pdf import listado as listado_svc
 from app.services.ventas_fuera_pdf import overrides as overrides_svc
 from app.services.ventas_fuera_pdf.parser import ReporteInvalido, parse_detallada, parse_resumen
@@ -621,13 +622,21 @@ class SellOutListado(BaseModel):
     markup_sell: Optional[float] = None
 
 
+class EnvioVinculado(BaseModel):
+    """The shipment behind a "Gastos de envío" row; `via`: tied by its order number, or by customer and confirmed."""
+
+    shipping_id: str
+    fecha_envio: date
+    via: Literal["pedido", "cliente"]
+
+
 class LineaListadoResponse(SellOutListado):
     """A line: `costo` on the chosen basis; `total_gauss` / `markup` (%) null when the line is not ARS or has no cost,
     or without `ventas_fuera.ver_ganancia`; `precio_costo` the ERP cost list's (or a manual cost),
     `precio_costo_pdf` the PDF's "Precio Costo", only as a reference (vpf-costo-d-erp)."""
 
     id: int
-    renglon: int
+    renglon: Optional[int]
     codigo: Optional[str]
     articulo: str
     cantidad: float
@@ -654,6 +663,7 @@ class LineaListadoResponse(SellOutListado):
         Literal[
             "real_flex",
             "real_enviopack",
+            "real_manual",
             "estimado_cp",
             "estimado_cordon",
             "estimado_localidad",
@@ -662,6 +672,22 @@ class LineaListadoResponse(SellOutListado):
             "manual",
         ]
     ] = None
+    # The row of a shipment the document does not charge (`envios_vinculados`): no stored line, nothing to correct.
+    envio_vinculado: Optional[EnvioVinculado] = None
+
+
+class EnvioPorConfirmar(BaseModel):
+    """A shipment that may be the sale's (same customer, near date), waiting for an answer; `costo` null: not known."""
+
+    id: int
+    shipping_id: str
+    fecha_envio: date
+    costo: Optional[float]
+
+
+class EnvioRespondido(BaseModel):
+    id: int
+    estado: Literal["confirmado", "rechazado"]
 
 
 class OperacionListadoResponse(SellOutListado):
@@ -687,6 +713,7 @@ class OperacionListadoResponse(SellOutListado):
     sin_producto_lineas: int
     revisar_lineas: int
     sell_out_pendientes: int = 0
+    envio_por_confirmar: Optional[EnvioPorConfirmar] = None
     lineas: list[LineaListadoResponse]
 
 
@@ -758,6 +785,7 @@ def listado_operaciones(
     tipo: Optional[Literal["Fc", "Nc", "Nd"]] = Query(None),
     sin_producto: bool = Query(False),
     revisar: bool = Query(False),
+    envio_por_confirmar: bool = Query(False, description="Solo los que tienen un envío por confirmar"),
     costo: Literal["costo_d", "costo"] = Query("costo_d"),
     page: int = Query(1, ge=1),
     page_size: int = Query(50, ge=1, le=200),
@@ -784,6 +812,7 @@ def listado_operaciones(
         tipo=tipo,
         sin_producto=sin_producto,
         revisar=revisar,
+        envio_por_confirmar=envio_por_confirmar,
         costo=costo,
         page=page,
         page_size=page_size,
@@ -917,3 +946,37 @@ def confirmar_override(
     except overrides_svc.OverrideNoEncontrado as exc:
         raise api_error(404, ErrorCode.NOT_FOUND, "La línea no tiene corrección") from exc
     return _respuesta_linea(db, usuario, linea)
+
+
+@router.post("/envios/{envio_id}/confirmar", response_model=EnvioRespondido)
+def confirmar_envio(
+    envio_id: int,
+    usuario: Usuario = Depends(require_permiso(PERMISO_SUBIR)),
+    db: Session = Depends(get_db),
+) -> EnvioRespondido:
+    """The probable shipment is this sale's: its real cost counts from now on. Audited; it changes the sale's cost, so
+    it needs what a manual cost needs (`_exigir_costo`)."""
+    return _responder_envio(db, usuario, envio_id, True)
+
+
+@router.post("/envios/{envio_id}/rechazar", response_model=EnvioRespondido)
+def rechazar_envio(
+    envio_id: int,
+    usuario: Usuario = Depends(require_permiso(PERMISO_SUBIR)),
+    db: Session = Depends(get_db),
+) -> EnvioRespondido:
+    """The probable shipment is not this sale's: it is not asked again. Same permissions as confirming."""
+    return _responder_envio(db, usuario, envio_id, False)
+
+
+def _responder_envio(db: Session, usuario: Usuario, envio_id: int, es_de_esta_venta: bool) -> EnvioRespondido:
+    _exigir_costo(db, usuario)
+    try:
+        estado = envios_svc.responder(
+            db, envio_id, es_de_esta_venta=es_de_esta_venta, usuario_id=usuario.id, alcance=_alcance(db, usuario)
+        )
+    except envios_svc.EnvioNoEncontrado as exc:
+        raise api_error(404, ErrorCode.NOT_FOUND, "El envío no existe") from exc
+    except envios_svc.EnvioYaRespondido as exc:
+        raise api_error(409, ErrorCode.CONFLICT, "Ese envío ya no está por confirmar: actualizá la lista") from exc
+    return EnvioRespondido(id=envio_id, estado=estado)

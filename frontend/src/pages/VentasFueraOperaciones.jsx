@@ -40,6 +40,7 @@ import {
   TITULO_CUPON,
   cuponDe,
   envioDe,
+  lineasPropias,
 } from '../utils/ventasFueraOperaciones';
 import styles from './VentasFueraOperaciones.module.css';
 
@@ -69,6 +70,11 @@ function Marcas({ operacion }) {
           {envio.texto}
         </StatusPill>
       )}
+      {operacion.envio_por_confirmar && (
+        <StatusPill tone="warning" title="Hay un envío del mismo cliente, cerca de esta fecha: abrí el comprobante y decí si es de esta venta">
+          Envío por confirmar
+        </StatusPill>
+      )}
       {cupon !== null && (
         <StatusPill tone="neutral" title={TITULO_CUPON}>
           {`Cupón ${dinero(cupon)}`}
@@ -89,7 +95,7 @@ function Marcas({ operacion }) {
 }
 
 function productoDe(operacion) {
-  const lineas = operacion.lineas || [];
+  const lineas = lineasPropias(operacion);
   if (lineas.length === 1) return lineas[0].producto || lineas[0].articulo;
   return lineasTexto(lineas.length);
 }
@@ -162,7 +168,7 @@ export default function VentasFueraOperaciones() {
   const puedeEditarCosto = tienePermiso(PERMISO_EDITAR_COSTO) && tienePermiso('ventas_fuera.ver_costo');
 
   const [rango, setRango] = useState(() => ({ ...currentMonthRange(), filtro: 'mesActual' }));
-  const [filtros, setFiltros] = useState({ empresa: '', vendedor: '', q: '', tipo: '', sinProducto: false, revisar: false, costo: 'costo_d', sort: 'fecha_desc' });
+  const [filtros, setFiltros] = useState({ empresa: '', vendedor: '', q: '', tipo: '', sinProducto: false, revisar: false, envioPorConfirmar: false, costo: 'costo_d', sort: 'fecha_desc' });
   const [busqueda, setBusqueda] = useState('');
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(PAGE_SIZE);
@@ -288,6 +294,7 @@ export default function VentasFueraOperaciones() {
       onProducto={(linea) => setLineaProducto(linea)}
       onQuitar={(linea) => accionLinea(() => api.delete(override(linea)))}
       onConfirmar={(linea) => accionLinea(() => api.post(`${override(linea)}/confirmar`))}
+      onEnvio={(envio, respuesta) => accionLinea(() => api.post(`${BASE}/envios/${envio.id}/${respuesta}`))}
     />
   );
 
@@ -352,6 +359,7 @@ export default function VentasFueraOperaciones() {
           <SegmentedControl label="Tipo" options={TIPOS} value={filtros.tipo} onChange={(tipo) => cambiarFiltro({ tipo })} />
           <SwitchChip label="Sin producto" checked={filtros.sinProducto} onChange={(sinProducto) => cambiarFiltro({ sinProducto })} />
           <SwitchChip label="Revisar" checked={filtros.revisar} onChange={(revisar) => cambiarFiltro({ revisar })} />
+          <SwitchChip label="Envío por confirmar" checked={filtros.envioPorConfirmar} onChange={(envioPorConfirmar) => cambiarFiltro({ envioPorConfirmar })} />
           <SegmentedControl label="Costo" options={BASES_COSTO} value={filtros.costo} onChange={(costo) => cambiarFiltro({ costo })} />
         </div>
         {empresas.options.length > 0 && (
