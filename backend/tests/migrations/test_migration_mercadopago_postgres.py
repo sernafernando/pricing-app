@@ -14,6 +14,7 @@ from sqlalchemy import Column, Engine, Integer, MetaData, Table, text
 from sqlalchemy.exc import IntegrityError
 
 from app.models.mercadopago import MpInforme, MpTransferencia
+from tests.conftest import _restore_pristine_pg_types
 from tests.services.sell._schema import throwaway_schema
 
 pytestmark = pytest.mark.postgres
@@ -44,6 +45,8 @@ def test_upgrade_and_downgrade() -> None:
         _step(engine, "upgrade")
         metadata = MetaData()
         Table("usuarios", metadata, Column("id", Integer, primary_key=True))
+        # Other tests leave the models with SQLite's types.
+        _restore_pristine_pg_types([MpInforme.__table__, MpTransferencia.__table__])
         for modelo in (MpInforme, MpTransferencia):
             modelo.__table__.to_metadata(metadata)
         with engine.connect() as conn:
