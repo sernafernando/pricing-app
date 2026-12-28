@@ -1364,7 +1364,7 @@ def get_board(
 
 
 # "Ranking de marcas" (metricas-auditoria S8, owner: "intentemos ver si entran las primeras 5"): the brands one ranking
-# answers. The page shows them all, or four where five do not fit.
+# answers. The page always shows them all.
 RANKING_MARCAS = 5
 # The sorts the ranking offers: Ventas (operations), Monto (with or without VAT), units, ganancia and markup (with or
 # without sell out).
