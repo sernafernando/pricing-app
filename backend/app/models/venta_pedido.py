@@ -6,7 +6,8 @@ Three things that move on their own:
 
        borrador <-> confirmado          both -> anulado
 
-   Its content changes only in `borrador`. It goes back there while no document is alive and the stock did not move.
+   Its content changes only in `borrador`. It goes back there while no document is in force (alive, and not an invoice
+   wholly credited or its note) and the stock did not move.
 
 2. Its documents (`VentaDocumento`), as many as it needs: invoices, whole or in parts, and their credit notes. Each has
    its own `clave`, saved BEFORE it is sent, because with no answer that key is the only way to find it.

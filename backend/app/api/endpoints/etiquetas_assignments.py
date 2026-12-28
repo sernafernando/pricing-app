@@ -27,6 +27,7 @@ from app.models.logistica import Logistica
 from app.models.transporte import Transporte
 from app.models.operador import Operador
 from app.models.operador_actividad import OperadorActividad
+from app.services import sale_shipments
 from app.services.etiquetas.logistica_historial_consulta import (
     historial_de_etiqueta,
     motivo_no_deshacer,
@@ -657,7 +658,13 @@ def toggle_flag_envio(
         etiqueta.flag_envio_at = None
         etiqueta.flag_envio_usuario_id = None
 
+    ventas = (
+        sale_shipments.note_flag(db, [shipping_id], payload.flag_envio, payload.motivo, current_user.id)
+        if payload.flag_envio != valor_anterior
+        else set()
+    )
     db.commit()
+    sale_shipments.publish(ventas)
     sse_publish_bg("etiquetas:changed", {"hint": "reload"})
 
     return {
@@ -712,7 +719,9 @@ def toggle_flag_envio_masivo(
         .filter(EtiquetaEnvio.shipping_id.in_(payload.shipping_ids))
         .update(update_values, synchronize_session="fetch")
     )
+    ventas = sale_shipments.note_flag(db, payload.shipping_ids, payload.flag_envio, payload.motivo, current_user.id)
     db.commit()
+    sale_shipments.publish(ventas)
     sse_publish_bg("etiquetas:changed", {"hint": "reload"})
 
     return {

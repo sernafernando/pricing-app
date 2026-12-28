@@ -227,7 +227,7 @@ def test_a_credit_note_for_the_whole_invoice(client, odoo, venta, worker) -> Non
     assert (nota["estado"], nota["numero"], nota["total"]) == ("emitido", "00001-00000002", "1469.82")
     assert (nota["puede_acreditar"], odoo.emitidas) == (False, 2)
     assert list(odoo.movimientos.values())[-1]["motivo"] == "Devolución demo"
-    # What was credited is corrected in a new sale.
+    # What was credited is not invoiced again until the sale is opened to be corrected.
     assert (_ver(client, venta)["puede_facturar"], client.get(URL).json()["pedidos"][0]["factura"]["acreditada"]) == (
         False,
         True,

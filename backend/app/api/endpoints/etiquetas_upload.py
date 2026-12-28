@@ -25,6 +25,7 @@ from app.api.deps import get_current_user
 from app.models.usuario import Usuario
 from app.models.etiqueta_envio import EtiquetaEnvio
 from app.models.etiqueta_envio_audit import EtiquetaEnvioAudit
+from app.services import sale_shipments
 from app.services.etiqueta_enrichment_service import enriquecer_etiquetas_sync
 
 from app.api.endpoints.etiquetas_shared import (
@@ -290,12 +291,15 @@ def borrar_etiquetas(
             pistoleado_at=etiq.pistoleado_at,
             pistoleado_caja=etiq.pistoleado_caja,
             pistoleado_operador_id=etiq.pistoleado_operador_id,
+            sale_order_id=etiq.sale_order_id,
             original_created_at=etiq.created_at,
             original_updated_at=etiq.updated_at,
             deleted_by=current_user.id,
             delete_comment=payload.comment,
         )
         db.add(audit)
+
+    ventas = sale_shipments.note_deleted(db, payload.shipping_ids, current_user.id)
 
     # Desasociar items de RMA que referencian estas etiquetas
     if payload.shipping_ids:
@@ -314,6 +318,7 @@ def borrar_etiquetas(
     )
 
     db.commit()
+    sale_shipments.publish(ventas)
     sse_publish_bg("etiquetas:changed", {"hint": "reload"})
 
     return {"ok": True, "eliminadas": deleted}

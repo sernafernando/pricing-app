@@ -48,6 +48,7 @@ from app.api.endpoints.etiquetas_shared import (
     EtiquetaPaginatedResponse,
     LoteEnvioResponse,
 )
+from app.services import sale_shipments
 from app.services.logistica_costo_service import cordon_normalizado_sql
 
 
@@ -103,6 +104,7 @@ def _etiqueta_response(row: Row) -> EtiquetaEnvioResponse:
         es_manual=row.es_manual,
         manual_bra_id=row.manual_bra_id,
         manual_soh_id=row.manual_soh_id,
+        sale_order_id=row.sale_order_id,
         manual_cust_id=row.manual_cust_id,
         manual_comment=row.manual_comment,
         manual_phone=row.manual_phone,
@@ -302,6 +304,7 @@ def listar_etiquetas(
             EtiquetaEnvio.es_manual,
             EtiquetaEnvio.manual_bra_id,
             EtiquetaEnvio.manual_soh_id,
+            EtiquetaEnvio.sale_order_id,
             EtiquetaEnvio.manual_cust_id,
             EtiquetaEnvio.manual_comment,
             EtiquetaEnvio.manual_phone,
@@ -347,7 +350,9 @@ def listar_etiquetas(
                     ),
                     "Facturado",
                 ),
-                else_=None,
+                (EtiquetaEnvio.sale_order_id.is_(None), None),
+                (sale_shipments.is_invoiced(), "Facturado"),
+                else_="Sin facturar",
             ).label("ssos_name"),
             case(
                 (
@@ -361,7 +366,9 @@ def listar_etiquetas(
                     ),
                     "#22c55e",
                 ),
-                else_=None,
+                (EtiquetaEnvio.sale_order_id.is_(None), None),
+                (sale_shipments.is_invoiced(), "#22c55e"),
+                else_="#f59e0b",
             ).label("ssos_color"),
             func.coalesce(
                 cast(EtiquetaEnvio.costo_override, Numeric(12, 2)),

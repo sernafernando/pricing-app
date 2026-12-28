@@ -630,6 +630,8 @@ class EtiquetaEnvioResponse(BaseModel):
     es_manual: bool = False
     manual_bra_id: Optional[int] = None
     manual_soh_id: Optional[int] = None
+    # The venta por fuera of Pricing it is of.
+    sale_order_id: Optional[int] = None
     manual_cust_id: Optional[int] = None
     manual_comment: Optional[str] = None
     manual_phone: Optional[str] = None

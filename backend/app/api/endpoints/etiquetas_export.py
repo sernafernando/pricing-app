@@ -39,6 +39,7 @@ from app.api.endpoints.etiquetas_shared import (
     EXPORT_MANUALES_COLUMNS,
     ExportManualesRequest,
 )
+from app.services import sale_shipments
 from app.services.logistica_costo_service import cordon_normalizado_sql
 
 router = APIRouter()
@@ -170,7 +171,9 @@ def exportar_etiquetas(
                     ),
                     "Facturado",
                 ),
-                else_=None,
+                (EtiquetaEnvio.sale_order_id.is_(None), None),
+                (sale_shipments.is_invoiced(), "Facturado"),
+                else_="Sin facturar",
             ).label("ssos_name"),
             func.coalesce(
                 cast(EtiquetaEnvio.costo_override, Numeric(12, 2)),

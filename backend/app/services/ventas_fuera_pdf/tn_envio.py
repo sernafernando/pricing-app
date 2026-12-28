@@ -31,7 +31,7 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 from decimal import Decimal
 from statistics import median
-from typing import Iterable, Optional
+from typing import Iterable, Optional, Sequence
 
 from sqlalchemy import BigInteger, func, tuple_
 from sqlalchemy.orm import Session
@@ -109,6 +109,20 @@ def costos_envio(db: Session, operacion_ids: Iterable[int]) -> dict[int, CostoEn
         fechas = {op.id: op.fecha for op in operaciones}
         resultado.update(_estimados(db, {i: (cp, fechas[i]) for i, cp in destinos.items()}))
     return resultado
+
+
+def costos_de_envios(db: Session, etiquetas: Sequence[EtiquetaEnvio]) -> dict[int, CostoEnvio]:
+    """The same chain for labels whose sale is already known: what the carrier charges, or the estimate by postcode."""
+    reales = costos_de_etiquetas(db, etiquetas, {e.id: _cp_de_etiqueta(e) for e in etiquetas})
+    resultado = {
+        e.id: SIN_COSTO if (c := reales.get(e.id)) is None else CostoEnvio(c, FUENTE_REAL_FLEX) for e in etiquetas
+    }
+    destinos = {
+        e.id: (_digitos(e.manual_zip_code), e.fecha_envio)
+        for e in etiquetas
+        if resultado[e.id] is SIN_COSTO and _digitos(e.manual_zip_code)
+    }
+    return resultado | _estimados(db, destinos) if destinos else resultado
 
 
 def _transacciones(db: Session, operaciones: list[VentaFueraOperacion]) -> dict[int, CommercialTransaction]:

@@ -24,7 +24,7 @@ from __future__ import annotations
 import logging
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
-from typing import Callable, Iterable, Optional
+from typing import Any, Callable, Iterable, Optional
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -102,8 +102,14 @@ def fuentes(db: Session, lineas: Iterable[VentaFueraOperacionLinea]) -> dict[int
     return resultado
 
 
-def _orden(linea: VentaFueraOperacionLinea) -> tuple:
+def _orden(linea: Any) -> tuple:
+    """Which shipping line of a document carries its shipment's cost: the first in this order."""
     return (linea.item_id != ENVIO_TIENDA_NUBE, linea.renglon)
+
+
+def lleva_el_envio(lineas: Iterable[Any]) -> Optional[Any]:
+    """The line that carries the shipment's cost, of a document's or a pedido's; None when it charges no shipping."""
+    return min((linea for linea in lineas if linea.item_id in ENVIOS), key=_orden, default=None)
 
 
 def _sin_fuente(envio: Optional[CostoEnvio]) -> bool:

@@ -24,6 +24,12 @@ class AcreditarIn(BaseModel):
     motivo: Annotated[str, StringConstraints(strip_whitespace=True, min_length=3, max_length=200)]
 
 
+class AnularIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    motivo: Annotated[str, StringConstraints(strip_whitespace=True, min_length=3, max_length=200)]
+
+
 class CerrarIn(BaseModel):
     """What was found out of a document whose answer never came."""
 
@@ -87,6 +93,11 @@ class DocumentosOut(BaseModel):
     # The version of the sale these are of: `facturar` asks for it.
     actualizado_el: datetime
     puede_facturar: bool
+    # `borrador`, `confirmado` or `anulado`.
+    sale_state: str
+    # Its invoice was credited: the sale is corrected and invoiced again, or annulled.
+    needs_decision: bool
+    can_cancel: bool
     motivos: list[MotivoOut]
     receptor: ReceptorOut
     total: Decimal

@@ -39,7 +39,6 @@ from app.models.venta_pedido import (
     FUERA,
     NOTA_CREDITO,
     UNIQUE_REQUEST_KEY,
-    VIVOS,
     VentaDocumento,
     VentaPedido,
     VentaPedidoLinea,
@@ -74,7 +73,7 @@ from app.services.pricing_calculator import (
 )
 from app.services.document_history import SALES_ORDER, Change
 from app.services.ventas_fuera_motivos import motivo_producto
-from app.services.ventas_pedidos import PedidoNoEncontrado, espera_respuesta, tomar
+from app.services.ventas_pedidos import PedidoNoEncontrado, en_vigor, espera_respuesta, tomar
 
 COMP_ID = 1
 LIMITE = 20
@@ -540,11 +539,7 @@ def corregir(db: Session, usuario: Usuario, pedido_id: int, datos: PedidoIn, lei
     _exigir_propio(db, usuario, pedido)
     if pedido.estado != BORRADOR:
         raise CambioAjeno("Esa venta ya no es un borrador: no se puede cambiar.")
-    if db.scalar(
-        select(VentaDocumento.id)
-        .where(VentaDocumento.pedido_id == pedido.id, VentaDocumento.estado.in_(VIVOS))
-        .limit(1)
-    ):
+    if en_vigor(db, pedido.id):
         # Its invoice was refused, it went back to draft, and it turned out to be issued.
         raise CambioAjeno("Esa venta ya está facturada: no se puede cambiar.")
     if pedido.actualizado_el != leido_el:
