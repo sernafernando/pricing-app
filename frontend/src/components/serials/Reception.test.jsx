@@ -84,6 +84,15 @@ describe('The reception of a purchase whose serials are loaded here', () => {
     expect(posted()[1]).toEqual({ lineas: [], faltantes_texto: 'Faltan mouses' });
   });
 
+  it('what was already said missing is said again only with something new to count', async () => {
+    listed = order({ estado: 'con_faltantes' });
+    saldos = balances({ estado: 'con_faltantes' });
+    await open();
+    expect(screen.getByRole('button', { name: 'Marcar con faltantes' })).toBeDisabled();
+    await count('Memoria demo 8 GB', 4);
+    expect(screen.getByRole('button', { name: 'Marcar con faltantes' })).toBeEnabled();
+  });
+
   it('going to load the serials saves the count first, and stays if it could not', async () => {
     await open();
     await userEvent.click(screen.getByRole('button', { name: /Faltan 4 de 6/ }));

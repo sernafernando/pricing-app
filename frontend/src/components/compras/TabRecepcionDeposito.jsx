@@ -789,7 +789,8 @@ function AccordionBodyConOc({ pedido, onRefreshList, onSerials }) {
   // "Marcar con faltantes" enabled: at least one input > 0, no errors, NOT all covered
   // With serials the count can be saved half way, so there may be nothing new to count when it is said what is missing.
   const countedBefore = lineasErp.some((l) => Number(l.cantidad_recibida_total) > 0);
-  const canSubmitFaltantes = (tandaLineas.length > 0 || (withSerials && countedBefore)) && !anyInputError && !allCovered;
+  const saysMissingLater = withSerials && countedBefore && saldos.estado === 'recibido';
+  const canSubmitFaltantes = (tandaLineas.length > 0 || saysMissingLater) && !anyInputError && !allCovered;
   const canSubmitRecibido = allCovered && !anyInputError && tandaLineas.length > 0 && !serialsPending;
 
   const handleCheckbox = (podId, checked) => {
