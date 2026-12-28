@@ -107,10 +107,13 @@ describe('lineaParaModalCosto', () => {
     });
   });
 
-  it('a TN shipping line (460, 2953) has no Costo D: the carrier charge as is', () => {
-    const linea = { cantidad: 1, precio: 9000, precio_costo: 6000, item_id: 2953, codigo: null, articulo: 'Envio tienda nube' };
+  it('a shipping line has no Costo D, a product of the catalogue or typed by hand: its cost as is', () => {
+    const linea = { cantidad: 1, precio: 9000, precio_costo: 6000, sin_costo_d: true, item_id: 2953, codigo: null, articulo: 'Envio tienda nube' };
     expect(lineaParaModalCosto(linea, { fecha: '2026-12-01' })).toMatchObject({ costo_pesos_sin_iva: 6000, sin_costo_d: true });
-    expect(lineaParaModalCosto({ ...linea, item_id: 460 }, { fecha: '2026-12-01' }).sin_costo_d).toBe(true);
+    expect(lineaParaModalCosto({ ...linea, item_id: null, articulo: 'Envio moto' }, { fecha: '2026-12-01', costo_d_factor: 1.065 })).toMatchObject({
+      costo_pesos_sin_iva: 6000,
+      sin_costo_d: true,
+    });
   });
 
   it('never divides by a zero quantity', () => {
