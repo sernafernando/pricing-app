@@ -28,6 +28,7 @@ from app.models.mercadolibre_order_shipping import MercadoLibreOrderShipping
 from app.models.operador import Operador
 from app.models.operador_actividad import OperadorActividad
 from app.services import sale_shipments
+from app.services.etiquetas import zonas_apagadas
 from app.services.etiquetas.logistica_historial_origen import marcar_origen_logistica
 
 from app.api.endpoints.etiquetas_shared import (
@@ -119,6 +120,23 @@ def pistolear_etiqueta(
     logistica_pistoleando = db.query(Logistica).filter(Logistica.id == payload.logistica_id).first()
     if not logistica_pistoleando:
         raise HTTPException(404, "Logística de pistoleado no encontrada")
+
+    # A scan that would assign this logistics: refused before, with the parcel still in hand.
+    asignaria = etiqueta.logistica_id != payload.logistica_id and (
+        logistica_pistoleando.pistoleado_asigna or (etiqueta.logistica_id is None and payload.forzar_asignacion)
+    )
+    if asignaria:
+        zona = zonas_apagadas.etiquetas_fuera_de_zona(db, logistica_pistoleando.id, [etiqueta.shipping_id]).get(
+            etiqueta.shipping_id
+        )
+        if zona:
+            raise HTTPException(
+                422,
+                detail={
+                    "code": "FUERA_DE_ZONA",
+                    "message": f"{etiqueta.shipping_id}: {zonas_apagadas.motivo(logistica_pistoleando.nombre, zona)}",
+                },
+            )
 
     fue_asignada = False
     if etiqueta.logistica_id is not None and etiqueta.logistica_id != payload.logistica_id:

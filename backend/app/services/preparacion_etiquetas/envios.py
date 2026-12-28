@@ -29,6 +29,7 @@ from app.models.etiqueta_envio import EtiquetaEnvio
 from app.models.ml_orders_ops import MlOrderItemOps, MlOrdersOps, MlShipmentOps
 from app.models.preparacion_etiquetas_config import CONFIG_ID, PreparacionEtiquetasConfig
 from app.models.tb_item import TBItem
+from app.services.etiquetas import zonas_apagadas
 from app.services.preparacion_etiquetas import copias
 from app.services.preparacion_etiquetas.clasificacion import Cortes, MedidasProducto, bulto
 from app.services.preparacion_etiquetas.impresiones import reclamados_de
@@ -136,6 +137,14 @@ def _clave_zona(cordon: Optional[str]) -> str:
 def _cp(envio: MlShipmentOps) -> Optional[str]:
     cp = (envio.receiver_address or {}).get("zip_code")
     return str(cp).strip() if cp else None
+
+
+def fuera_de_zona(db: Session, logistica_id: Optional[int], envios: list) -> dict[str, str]:
+    """The Flex/Turbo shipments of a zone the chosen mensajería does not do, with the zone's name."""
+    if logistica_id is None:
+        return {}
+    cps = {str(e.shipment_id): _cp(e) for e in envios if tipo_envio(e) in CON_ZONA}
+    return zonas_apagadas.fuera_de_zona(db, logistica_id, cps)
 
 
 def zonas_de(db: Session, envios: list) -> dict[int, Optional[str]]:
@@ -265,6 +274,7 @@ def listar(
     precio_max: Optional[Decimal] = None,
     buscar: Optional[list[int]] = None,
     fecha_despacho: Optional[date] = None,
+    logistica_id: Optional[int] = None,
 ) -> list[dict]:
     """Printable shipments with their products, units, parcel size, address type, zone, ML sale price and dispatch
     day, oldest first. The price range leaves out the shipments priced outside it; a shipment without a price stays
@@ -273,6 +283,9 @@ def listar(
 
     `fecha_despacho` ("Ver etiquetas de mañana"): only the ones to dispatch that day instead, plus the ones whose label
     ML has not enabled yet, marked `sin_habilitar`; its printed ones include what was printed on ML's own site.
+
+    `logistica_id`, the chosen mensajería: the ones still to print of a zone it does not do are marked `fuera_de_zona`
+    (the zone's name), never left out in silence.
 
     `buscar`: exactly these shipments, whatever the other filters but the shipping type, printed ones included. The ones
     whose label's copy is kept, in any state and of any day; the rest, with the dispatch day limit of the list."""
@@ -341,6 +354,7 @@ def listar(
     ya_salidos = reclamados | guardados
     impreso = {e.shipment_id: e.substatus in IMPRESOS_ML or str(e.shipment_id) in ya_salidos for e in envios}
     originales = fechas_originales(db, [e for e in envios if impreso[e.shipment_id]])
+    afuera = fuera_de_zona(db, logistica_id, [e for e in envios if not impreso[e.shipment_id]])
     resultado = []
     for e in envios:
         productos = list(productos_por_envio[e.shipment_id].values())
@@ -366,6 +380,7 @@ def listar(
                 else FUERA.get(e.status, "despachado"),
                 "sin_habilitar": e.shipment_id in retenidos,
                 "habilita_el": dia_que_habilita(e) if e.shipment_id in retenidos else None,
+                "fuera_de_zona": afuera.get(str(e.shipment_id)),
                 # Printed: the date of its first print, which a reprint keeps (no date modal on a reprint).
                 "fecha_envio_original": originales.get(e.shipment_id),
                 "fecha": e.date_created,
@@ -508,6 +523,7 @@ def validar_pedido(
     en_ml: Optional[dict[str, dict]] = None,
     exigir_ml: bool = False,
     fecha_despacho: Optional[date] = None,
+    logistica_id: Optional[int] = None,
 ) -> Pedido:
     """The asked shipments that can be printed now (pending or already printed at ML), and why the rest not.
 
@@ -518,7 +534,8 @@ def validar_pedido(
     printed (`SIN_CONFIRMAR`): our copy alone could print it twice. Without it, our copy decides.
 
     `fecha_despacho` is the day of the list it was printed from (None = today's list): one of another day is refused
-    (`es_de_la_vista`), so a batch never mixes them. A reprint is of a label already out, of any day."""
+    (`es_de_la_vista`), so a batch never mixes them. `logistica_id` is the chosen mensajería: a shipment of a zone it
+    does not do is refused. A reprint is of a label already out, of any day and whoever took it."""
     en_ml = en_ml or {}
     pedidos = list(dict.fromkeys(str(s) for s in shipment_ids))
     # ASCII digits only: str.isdigit() also takes "²", which int() refuses.
@@ -536,6 +553,8 @@ def validar_pedido(
     motivos = {sid: SIN_CONFIRMAR for sid in sin_confirmar}
     if exigir_ml:
         motivos |= {sid: de_otra_lista(e) for sid, e in imprimibles.items() if not es_de_la_vista(e, fecha_despacho)}
+        afuera = fuera_de_zona(db, logistica_id, list(imprimibles.values()))
+        motivos |= {sid: f"La mensajería elegida no hace {zona}" for sid, zona in afuera.items()}
     validos = [sid for sid in pedidos if sid in imprimibles and sid not in motivos]
     errores = [
         {"shipment_id": sid, "error": motivos.get(sid, "El envío no está listo para imprimir")}

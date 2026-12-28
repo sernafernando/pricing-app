@@ -31,6 +31,7 @@ import Toast from './Toast';
 import SearchInput from './SearchInput';
 import GenerarPdf from './enviosFlex/GenerarPdf';
 import PhoneTable from './kit/PhoneTable';
+import AvisoFueraDeZona from './enviosFlex/AvisoFueraDeZona';
 import phone from '../styles/phone.module.css';
 import styles from './TabEnviosFlex.module.css';
 
@@ -324,6 +325,8 @@ export default function TabEnviosFlex({ operador = null, fecha = '', envio = '' 
   const [deshacerSeleccionIds, setDeshacerSeleccionIds] = useState(null);
   const [showOperacionesMasivas, setShowOperacionesMasivas] = useState(false);
   const [sobrescribir, setSobrescribir] = useState(null);
+  // What the last mass assignment left out: { logistica, envios: [{ shipping_id, zona }] }.
+  const [fueraDeZona, setFueraDeZona] = useState(null);
   const [flagType, setFlagType] = useState('mal_pasado');
   const [flagMotivo, setFlagMotivo] = useState('');
   const [flagLoading, setFlagLoading] = useState(false);
@@ -1126,6 +1129,15 @@ export default function TabEnviosFlex({ operador = null, fecha = '', envio = '' 
     setBulkTransporteId('');
   };
 
+  // The labels a mass assignment left out because the logistics does not do their zone: said until closed, and left
+  // ticked so that another one can be chosen for them at once.
+  const avisarFueraDeZona = (asignado, logistica) => {
+    const envios = asignado.fuera_de_zona ?? [];
+    setFueraDeZona(envios.length > 0 ? { logistica, envios } : null);
+    if (envios.length > 0) setSelectedIds(new Set(envios.map((e) => e.shipping_id)));
+    return envios.length > 0;
+  };
+
   // ── Filas expandidas (detalle de productos) ─────────────────
 
   const toggleExpanded = async (shippingId) => {
@@ -1180,18 +1192,22 @@ export default function TabEnviosFlex({ operador = null, fecha = '', envio = '' 
         logistica_id: logisticaId,
         solo_sin_logistica: true,
       });
+      const log = logisticas.find(l => l.id === logisticaId);
       if (asignado.salteadas > 0) {
         showErrorToast(
           `${asignado.salteadas} etiqueta${asignado.salteadas === 1 ? '' : 's'} recién recibió otra logística y se salteó.`,
           'warning',
         );
+      }
+      const hayFuera = avisarFueraDeZona(asignado, log?.nombre ?? '');
+      if (asignado.salteadas > 0 || hayFuera) {
         // No local update: the SSE "etiquetas:changed" of this assignment reloads the real state.
-        limpiarSeleccion();
+        if (hayFuera) setBulkLogisticaId('');
+        else limpiarSeleccion();
         return;
       }
 
       // Actualizar localmente
-      const log = logisticas.find(l => l.id === parseInt(bulkLogisticaId, 10));
       setEtiquetas(prev =>
         prev.map(e =>
           selectedIds.has(e.shipping_id)
@@ -2466,6 +2482,12 @@ export default function TabEnviosFlex({ operador = null, fecha = '', envio = '' 
       )}
 
       {/* Contenido principal: tabla, mapa o calendario */}
+      {fueraDeZona && (
+        <AvisoFueraDeZona {...fueraDeZona} onClose={() => setFueraDeZona(null)}>
+          No se asignaron: quedaron tildados para elegirles otra logística.
+        </AvisoFueraDeZona>
+      )}
+
       {loading ? (
         <div className={styles.loading}>Cargando etiquetas...</div>
       ) : error ? (
@@ -4483,8 +4505,9 @@ export default function TabEnviosFlex({ operador = null, fecha = '', envio = '' 
           logistica={sobrescribir.logistica}
           sobrescribiria={sobrescribir.sobrescribiria}
           onClose={() => setSobrescribir(null)}
-          onAsignado={(_data, { soloSinLogistica }) => {
+          onAsignado={(asignado, { soloSinLogistica }) => {
             limpiarSeleccion();
+            avisarFueraDeZona(asignado, sobrescribir.logistica.nombre);
             // Overwrite all needs no report: close and let the reload show it. Only-without stays open with the counts.
             if (!soloSinLogistica) setSobrescribir(null);
           }}

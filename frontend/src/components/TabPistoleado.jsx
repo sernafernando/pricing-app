@@ -414,7 +414,7 @@ export default function TabPistoleado({ operador = null }) {
       const errBody = err.response?.data?.error || err.response?.data?.detail;
       const info = typeof errBody === 'object' ? errBody : {};
 
-      if (info.code === 'VENTA_ANULADA') {
+      if (info.code === 'VENTA_ANULADA' || info.code === 'FUERA_DE_ZONA') {
         addLog('error', info.message, { shippingId: parsed.shippingId });
         if (ttsEnabled) playSound('invalid_scan');
       } else if (status === 409) {

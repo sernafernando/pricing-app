@@ -112,3 +112,30 @@ describe.each([
     await foto(`para-cuando-${nombre}`);
   });
 });
+
+describe.each([
+  ['1440', 1440, 900],
+  ['celular', 390, 1100],
+])('Etiquetas ML, zones the mensajería does not do (%s)', (nombre, ancho, alto) => {
+  it('says how many and which, without overflow', async () => {
+    api.get.mockImplementation(async (url, { params } = {}) => {
+      if (url === '/logisticas') return { data: [{ id: 7, nombre: 'ELITE', activa: true }] };
+      if (url.endsWith('/proximo-dia')) {
+        return { data: { fecha: enDias(1), para_imprimir: 109, impresas: 0, sin_habilitar: 0 } };
+      }
+      const flex = { tipo: 'flex', zona: 'cordon_3' };
+      const fuera = { ...flex, fuera_de_zona: params?.logistica_id ? 'Cañuelas (CP 1814)' : null };
+      return { data: [envio(1, 0, flex), envio(2, 0, flex), envio(3, 0, fuera), envio(4, 0, { ...fuera, ...switchDemo })] };
+    });
+    setTheme('light');
+    await page.viewport(ancho, alto);
+    const screen = await render(<TabEtiquetasML />);
+    await screen.getByRole('button', { name: 'Flex', exact: true }).click();
+    await expect.element(screen.getByRole('option', { name: 'ELITE' })).toBeInTheDocument();
+    await screen.getByLabelText('Mensajería del preset').selectOptions('7');
+    await screen.getByRole('button', { name: 'Ver cuáles' }).click();
+    await expect.element(screen.getByText('Cañuelas (CP 1814)').first()).toBeVisible();
+    expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(ancho);
+    await foto(`zonas-${nombre}`);
+  });
+});

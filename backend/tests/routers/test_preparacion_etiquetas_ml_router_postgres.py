@@ -608,6 +608,7 @@ def test_asignar_sin_sobrescribir_respeta_la_otra_mensajeria_y_audita(hacer_clie
         "asignadas": ["102"],
         "conservadas": ["101"],
         "sin_etiqueta": ["111"],
+        "fuera_de_zona": [],
     }
     assert _logisticas(pgdb) == {"101": 2, "102": 1, "107": 2}
     assert _historial(pgdb) == [("102", None, 1, USUARIO_ID, "impresion")]
@@ -1133,3 +1134,64 @@ def test_la_impresa_en_la_pagina_de_ml_se_reimprime_si_se_pierde_el_papel(hacer_
     with patch(FETCH, AsyncMock(side_effect=_fetch_ok)) as ml:
         assert hacer_cliente().post(f"{URL}/imprimir", json=cuerpo).json()["impresos"] == ["531"]
     assert ml.call_args.args[0] == ["531"]
+
+
+# ── Zonas que la mensajería elegida no hace (logisticas-zonas, parte 3) ────
+
+
+@pytest.fixture()
+def con_zona_apagada(pgdb, config):
+    """Mensajería 1 does everything but 1814 (Cañuelas). 601 and 602 (Turbo) go there; 603 to Balvanera; 604 has no
+    postal code; 605 is a colecta to 1814; 606 is one of 1814 already printed."""
+    from app.models.logistica_cp_apagado import LogisticaCpApagado
+
+    _producto(pgdb, 1, "CHICO1", 400, 1500)
+    _logistica(pgdb, 1, "Elite Demo")
+    _logistica(pgdb, 2, "Otra Demo")
+    _preset_etiquetas(pgdb, 10, 1)
+    pgdb.add(CodigoPostalCordon(codigo_postal="1814", cordon="Cordón 3", localidad="CAÑUELAS"))
+    pgdb.add(LogisticaCpApagado(logistica_id=1, codigo_postal="1814"))
+    _envio(pgdb, 601, "self_service", [("CHICO1", 1)])
+    _envio(pgdb, 602, "self_service", [("CHICO1", 1)], turbo=True)
+    _envio(pgdb, 603, "self_service", [("CHICO1", 1)])
+    _envio(pgdb, 604, "self_service", [("CHICO1", 1)])
+    _envio(pgdb, 605, "cross_docking", [("CHICO1", 1)])
+    _envio(pgdb, 606, "self_service", [("CHICO1", 1)], substatus="printed")
+    pgdb.flush()
+    for sid, cp in ((601, "1814"), (602, " 1814 "), (603, "1034"), (605, "1814"), (606, "1814")):
+        pgdb.get(MlShipmentOps, sid).receiver_address = {"zip_code": cp}
+    pgdb.commit()
+
+
+def test_la_lista_marca_las_zonas_que_la_mensajeria_no_hace_y_no_esconde_ninguna(hacer_cliente, con_zona_apagada):
+    c = hacer_cliente()
+    params = {"logistica_id": 1, "incluir_impresos": True}
+    zonas = {sid: e["fuera_de_zona"] for sid, e in _por_id(c.get(URL, params=params)).items()}
+    canuelas = "Cañuelas (CP 1814)"
+    assert zonas == {"601": canuelas, "602": canuelas, "603": None, "604": None, "605": None, "606": None}
+    for otros in ({"logistica_id": 2}, {}):
+        assert {e["fuera_de_zona"] for e in c.get(URL, params=otros).json()} == {None}
+
+
+def test_con_esa_mensajeria_no_se_imprimen_aunque_la_pantalla_las_mande(hacer_cliente, con_zona_apagada):
+    c = hacer_cliente()
+    with patch(FETCH, AsyncMock(side_effect=_fetch_ok)) as ml:
+        r = c.post(f"{URL}/imprimir", json=pedido(["601", "603", "604"], logistica_id=1)).json()
+        assert ml.call_args.args[0] == ["603", "604"]
+        assert r["errores"] == [{"shipment_id": "601", "error": "La mensajería elegida no hace Cañuelas (CP 1814)"}]
+        # Without that mensajería it can be printed: none is left behind.
+        assert c.post(f"{URL}/imprimir", json=pedido(["601"])).json()["impresos"] == ["601"]
+        # A colecta has no zones, and a reprint is of a label somebody already has.
+        assert c.post(f"{URL}/imprimir", json=pedido(["605"], tipo="colecta", logistica_id=1)).json()["impresos"]
+        cuerpo = pedido(["606"], modo="individual", reimpresion=True, logistica_id=1)
+        assert c.post(f"{URL}/imprimir", json=cuerpo).json()["impresos"] == ["606"]
+
+
+def test_la_mensajeria_del_preset_no_se_asigna_a_una_zona_que_no_hace(hacer_cliente, con_zona_apagada, pgdb):
+    # Printed by a page that did not say its mensajería (one opened before this).
+    c = hacer_cliente()
+    with patch(FETCH, _fetch_ok):
+        lote = c.post(f"{URL}/imprimir", json=pedido(["601", "603"])).json()["lote_id"]
+    r = c.post(MENSAJERIA_URL, json={"lote_id": lote, "preset_id": 10}).json()
+    assert (r["asignadas"], r["fuera_de_zona"], r["sin_etiqueta"]) == (["603"], ["601"], [])
+    assert _logisticas(pgdb) == {"601": None, "603": 1}

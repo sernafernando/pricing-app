@@ -8,6 +8,7 @@ import ModalTesla from './ModalTesla';
 import PresetMenu from './publicacionesMl/presets/PresetMenu';
 import usePresets from './publicacionesMl/presets/usePresets';
 import ZebraGuiaModal from './zebra/ZebraGuiaModal';
+import AvisoFueraDeZona from './enviosFlex/AvisoFueraDeZona';
 import HistorialImpresiones from './etiquetasMl/HistorialImpresiones';
 import styles from './TabEtiquetasML.module.css';
 import {
@@ -67,6 +68,7 @@ function resumenAsignacion(a) {
   const partes = [`Mensajería ${a.mensajeria}: ${a.asignadas.length} asignadas`];
   if (a.conservadas.length) partes.push(`${a.conservadas.length} conservaron la suya`);
   if (a.sin_etiqueta.length) partes.push(`${a.sin_etiqueta.length} sin cargar en Envíos Flex (no se les asigna)`);
+  if (a.fuera_de_zona?.length) partes.push(`${a.fuera_de_zona.length} de zonas que no hace (no se les asigna)`);
   return partes.join(', ');
 }
 
@@ -123,8 +125,12 @@ const resumenDeCopia = (n) =>
     : `${n} son la copia guardada.`;
 
 /** The list request's params, the same ones a print records as its filters (S3). */
-function paramsLista({ tipo, tamano, domicilio, zona, incluirImpresos, precioMin, precioMax, buscar, fecha }) {
-  const dia = fecha ? { fecha_despacho: fecha } : {};
+function paramsLista({ tipo, tamano, domicilio, zona, incluirImpresos, precioMin, precioMax, buscar, fecha, mensajeria }) {
+  // The day of the list and the mensajería chosen: they hold whatever is looked for.
+  const dia = {
+    ...(fecha ? { fecha_despacho: fecha } : {}),
+    ...(mensajeria ? { logistica_id: Number(mensajeria) } : {}),
+  };
   // Looking for shipments by number leaves out every other filter but the tipo and the day of the list.
   if (buscar) return tipo ? { buscar, tipo, ...dia } : { buscar, ...dia };
   const params = { incluir_impresos: incluirImpresos, ...dia };
@@ -303,7 +309,7 @@ export default function TabEtiquetasML() {
         if (!dia) throw new Error('proximo-dia');
         fecha = dia.fecha;
       }
-      const params = paramsLista({ tipo, tamano, domicilio, zona, incluirImpresos, precioMin, precioMax, buscar, fecha });
+      const params = paramsLista({ tipo, tamano, domicilio, zona, incluirImpresos, precioMin, precioMax, buscar, fecha, mensajeria });
       const { data } = await api.get('/preparacion/etiquetas-ml', { params });
       if (!vigente()) return;
       setLista({ envios: data, fecha });
@@ -316,7 +322,7 @@ export default function TabEtiquetasML() {
     } finally {
       if (vigente()) setLoading(false);
     }
-  }, [tipo, tamano, domicilio, zona, incluirImpresos, precioMin, precioMax, buscar, verProximo]);
+  }, [tipo, tamano, domicilio, zona, incluirImpresos, precioMin, precioMax, buscar, verProximo, mensajeria]);
 
   useEffect(() => {
     cargar();
@@ -432,6 +438,7 @@ export default function TabEtiquetasML() {
       precioMax,
       buscar,
       fecha: fechaLista,
+      mensajeria,
     });
     if (presetActivo) {
       filtrosImpresion.preset_id = presetActivo.id;
@@ -443,6 +450,8 @@ export default function TabEtiquetasML() {
       reimpresion: reprint,
       filtros: filtrosImpresion,
       ...(fechaLista ? { fecha_despacho: fechaLista } : {}),
+      // The server refuses the ones of a zone it does not do, whatever this screen sends.
+      ...(mensajeria ? { logistica_id: Number(mensajeria) } : {}),
     };
   };
 
@@ -535,7 +544,9 @@ export default function TabEtiquetasML() {
 
   // What ML has not enabled yet is listed apart, without anything to tick or print.
   const retenidas = envios.filter((e) => e.sin_habilitar);
-  const disponibles = envios.filter((e) => !e.sin_habilitar);
+  // Neither what the chosen mensajería does not reach: the notice says how many and which.
+  const fueraDeZona = envios.filter((e) => e.fuera_de_zona && !e.sin_habilitar);
+  const disponibles = envios.filter((e) => !e.sin_habilitar && !e.fuera_de_zona);
   const grupos = agrupar(disponibles, { zona: agruparZona, domicilio: agruparDomicilio });
   // A printed one is ticked only to download its copy: it is never printed with the selection.
   const elegidas = disponibles.filter((e) => seleccion.has(e.shipment_id));
@@ -835,6 +846,17 @@ export default function TabEtiquetasML() {
       </div>
 
       {sinTipo && envios.length > 0 && <p className={styles.avisoTipo}>{MOTIVO_TIPO}.</p>}
+
+      <AvisoFueraDeZona
+        logistica={nombreLogistica(mensajeria)}
+        envios={fueraDeZona.map((e) => ({
+          shipping_id: e.shipment_id,
+          zona: e.fuera_de_zona,
+          detalle: e.productos.map((x) => `${x.cantidad} × ${x.codigo}`).join(', '),
+        }))}
+      >
+        No se imprimen con esta mensajería: para imprimirlos, elegí otra.
+      </AvisoFueraDeZona>
 
       <div className={styles.impresora}>
         {zebra.estado === 'buscando' && <span>Buscando impresora Zebra…</span>}

@@ -26,6 +26,7 @@ from sqlalchemy.schema import CreateTable
 from app.api.endpoints import etiquetas_assignments, etiquetas_shared
 from app.models.etiqueta_envio import EtiquetaEnvio
 from app.models.logistica import Logistica
+from app.models.logistica_cp_apagado import LogisticaCpApagado
 from app.models.operador import Operador
 from app.models.transporte import Transporte
 from app.models.usuario import Usuario
@@ -34,7 +35,14 @@ from tests.services.sell._schema import throwaway_schema
 
 _BACKEND_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 _MIGRATION = os.path.join(_BACKEND_ROOT, "alembic", "versions", "20261203_etiquetas_logistica_historial.py")
-_TABLES = [Logistica.__table__, Transporte.__table__, Operador.__table__, EtiquetaEnvio.__table__, Usuario.__table__]
+_TABLES = [
+    Logistica.__table__,
+    LogisticaCpApagado.__table__,
+    Transporte.__table__,
+    Operador.__table__,
+    EtiquetaEnvio.__table__,
+    Usuario.__table__,
+]
 _USUARIO_ID = 7
 _OPERADOR_ID = 12
 

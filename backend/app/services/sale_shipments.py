@@ -52,7 +52,7 @@ from app.schemas.sale_shipments import (
 from app.services import document_history, ventas_fuera_pedidos, ventas_pedidos
 from app.services import ventas_fuera_precios as precios
 from app.services.document_history import SALES_ORDER, Change
-from app.services.etiquetas import manual_shipment
+from app.services.etiquetas import manual_shipment, zonas_apagadas
 from app.services.etiquetas.logistica_historial_origen import marcar_origen_logistica
 from app.services.permisos_service import PermisosService
 from app.services.ventas_fuera_pdf.envios import FUENTE_DESCONOCIDO, lleva_el_envio
@@ -310,6 +310,20 @@ def _check_choices(db: Session, data: ShipmentIn, shipment: Optional[EtiquetaEnv
             continue
         if not db.scalar(select(model.activa).where(model.id == chosen)):
             raise DatosInvalidos(f"{text} ya no está en uso. Elegí otra opción.")
+    _check_zone(db, data, shipment)
+
+
+def _check_zone(db: Session, data: ShipmentIn, shipment: Optional[EtiquetaEnvio]) -> None:
+    """The carrier does that zone, or already had this shipment for that place."""
+    if data.logistica_id is None:
+        return
+    zip_code = zonas_apagadas.cp_de_destino(db, data.transporte_id, data.zip_code)
+    if shipment is not None and shipment.logistica_id == data.logistica_id:
+        if zip_code == zonas_apagadas.cp_de_destino(db, shipment.transporte_id, shipment.manual_zip_code):
+            return
+    zone = zonas_apagadas.fuera_de_zona(db, data.logistica_id, {"": zip_code}).get("")
+    if zone:
+        raise DatosInvalidos(zonas_apagadas.motivo(_shown(db, "logistica_id", data.logistica_id), zone))
 
 
 def _shown(db: Session, field: str, value: object) -> Optional[str]:
