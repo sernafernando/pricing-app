@@ -337,8 +337,11 @@ def saldos_with_serials(session: Session, pedido: PedidoCompra) -> SaldosRespons
     if on:
         try:
             need = serial_units.which_need(session, [l.item_id for l in saldos.lineas if l.item_id is not None])
-        except CombosNoSincronizados:  # nobody knows which ones need a serial: the units can still be looked at
-            return saldos.model_copy(update={"serials": None})
+        except (
+            CombosNoSincronizados
+        ):  # nobody knows which ones need a serial: the units, and how many serials there are
+            known = SerialsSummary(on=False, loaded=loaded, products=products) if loaded else None
+            return saldos.model_copy(update={"serials": known})
         counted = {
             (u.line.oc_poh_id, u.line.pod_id): u.serials for u in serial_units.of_purchase(session, int(pedido.id))
         }
@@ -1063,7 +1066,8 @@ def undo_control_with_serials(
     session: Session, pedido: PedidoCompra, user: Usuario, expected: int
 ) -> RevertirControlResponse:
     """Undo the control and take out every serial of the purchase, all or nothing. `expected`: how many the person was
-    told. The serials stay in the history, with who took them out, and can be loaded again.
+    told. The serials stay in the history, with who took them out, and can be loaded again. One that is in a sale can't
+    come out: then nothing is touched, and it says which ones and in which sale.
     Permission: deposito.undo_control_with_serials (router)."""
     pedido = _lock_pedido_recepcion(session, pedido)
     loaded, _ = serial_units.loaded_in(session, int(pedido.id))
@@ -1072,7 +1076,11 @@ def undo_control_with_serials(
             status_code=status.HTTP_409_CONFLICT,
             detail=f"Las series de esta compra cambiaron: ahora son {loaded}. No se tocó nada. Mirala de nuevo.",
         )
-    return _undo_control(session, pedido, user, serial_units.take_out_all(session, int(pedido.id), user))
+    try:
+        taken_out = serial_units.take_out_all(session, int(pedido.id), user)
+    except serial_units.SerialsRefused as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=f"{exc}.") from exc
+    return _undo_control(session, pedido, user, taken_out)
 
 
 def revertir_control(

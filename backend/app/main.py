@@ -80,6 +80,7 @@ from app.routers import (
     api_docs,
     ventas_fuera_pdf,
     document_messages,
+    sale_units,
     serial_units,
     ventas_fuera_pedidos,
     consultas,
@@ -413,6 +414,7 @@ app.include_router(api_docs.router, prefix="/api", tags=["API docs"])
 app.include_router(ventas_fuera_pdf.router, prefix="/api")
 app.include_router(ventas_fuera_pedidos.router, prefix="/api")
 app.include_router(serial_units.router, prefix="/api")
+app.include_router(sale_units.router, prefix="/api")
 app.include_router(document_messages.router, prefix="/api")
 app.include_router(extension.router, prefix="/api")
 app.include_router(usuarios.router, prefix="/api", tags=["usuarios"])

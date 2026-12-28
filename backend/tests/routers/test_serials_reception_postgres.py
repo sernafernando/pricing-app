@@ -14,8 +14,10 @@ from app.models.configuracion import Configuracion
 from app.models.pedido_compra import PedidoCompra
 from app.models.pedido_compra_ingresos import PedidoCompraIngreso
 from app.models.purchase_order_detail import PurchaseOrderDetail
+from app.models.sale_unit import SaleUnit
 from app.models.serial_unit import SerialUnit
 from app.models.usuario import Usuario
+from app.models.venta_pedido import VentaPedido
 from app.scripts import serials_switch
 from app.services import recepcion_service, serial_loading
 from app.services.oc_mirror_sync_service import recalcular_estado_controlado
@@ -150,7 +152,12 @@ def test_turned_off_nothing_changes(http: TestClient, world: Session, order: int
 
 
 def test_without_the_combos_the_purchase_can_still_be_seen(http: TestClient, world: Session, order: int) -> None:  # noqa: F811
+    _count(http, order, 1, 0, 0, keep_open=True)
+    _scan(http, order, MONITOR, "A")
     world.query(ComboComponente).delete()
+    world.commit()
+    assert _serials(http, order) == ({"on": False, "loaded": 1, "products": 1}, [None, None, None])
+    world.query(SerialUnit).delete()
     world.commit()
     assert _serials(http, order) == (None, [None, None, None])
 
@@ -250,3 +257,38 @@ def test_turning_it_off_half_way_leaves_no_purchase_stuck(
     assert _events(world, order)[-1] == "recepcion_registrada"
     for pedido_id in (order, half):
         assert http.post(f"{COMPRAS}/{pedido_id}/recepcion/revertir-control").json()["estado_nuevo"] == "recibido"
+
+
+def _sell(db: Session, *serials: str) -> int:
+    sale = VentaPedido(canal="fuera", estado="borrador")
+    db.add(sale)
+    db.flush()
+    for unit in db.query(SerialUnit).filter(SerialUnit.serial.in_(serials)):
+        db.add(SaleUnit(sale_id=sale.id, item_id=unit.item_id, serial_unit_id=unit.id))
+    db.commit()
+    return sale.id
+
+
+def test_serials_that_are_in_a_sale_do_not_come_out(http: TestClient, world: Session, order: int) -> None:  # noqa: F811
+    """It says which ones and in which sale, and touches nothing."""
+    _count(http, order, 2, 1, 5)
+    for item_id, serial, pod_id in ((MONITOR, "A", 1), (MONITOR, "B", 1), (NOTEBOOK, "C", 2)):
+        _scan(http, order, item_id, serial, pod_id)
+    one, other = _sell(world, "A", "C"), _sell(world, "B")
+    _allow(world, recepcion_service.PERMISSION_UNDO_WITH_SERIALS)
+    r = http.post(f"{COMPRAS}/{order}/recepcion/undo-control-with-serials", json={"serials": 3})
+    assert r.status_code == 409
+    assert (
+        f"No se tocó nada: A, C están en la venta N° {one}; B está en la venta N° {other}. "
+        "Las series que ya están en una venta no se pueden sacar." in r.text
+    )
+    assert _state(world, order) == "controlado"
+    assert world.query(SerialUnit).filter(SerialUnit.removed_at.is_(None)).count() == 3
+    _allow(world, serial_loading.PERMISSION)
+    unit = world.query(SerialUnit).filter_by(serial="B").one().id
+    refused = _message(http.delete(f"{URL}/{unit}", params={"operador_id": 1}))
+    assert refused == (409, f"No se puede sacar: B está en la venta N° {other}. Primero sacala de la venta")
+    # Annulled, its units are free and come out again.
+    world.query(SaleUnit).update({"removed_at": "2027-01-11"})
+    world.commit()
+    assert http.delete(f"{URL}/{unit}", params={"operador_id": 1}).status_code == 200

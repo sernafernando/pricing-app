@@ -19,7 +19,7 @@ from app.models.odoo_cliente import OdooCliente
 from app.models.producto import ProductoERP
 from app.models.venta_pedido import HOMOLOGACION, PRODUCCION, VentaPedido
 from app.schemas.ventas_fuera_facturas import MotivoOut
-from app.services import trial_products
+from app.services import sale_units, trial_products
 from app.services.clientes_condicion_iva import condicion_iva_efectiva
 from app.services.gbp.clientes import TIPO_DOCUMENTO_GBP
 from app.services.odoo import clientes, clientes_reglas, on_choice
@@ -63,7 +63,7 @@ def motivos(db: Session, pedido: VentaPedido, cliente: Optional[clientes_reglas.
         if motivo and linea.item_id not in vistos:
             vistos.add(linea.item_id)
             encontrados.append(MotivoOut(texto=f"{linea.descripcion}: {motivo}", item_id=linea.item_id))
-    return encontrados
+    return encontrados + [MotivoOut(texto=texto) for texto in sale_units.reasons(db, pedido)]
 
 
 # --- The customer ------------------------------------------------------------------------------------------------

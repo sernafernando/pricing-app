@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import importlib.util
 import threading
+from collections.abc import Callable
 from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
@@ -21,6 +22,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.models.combo_componente import ComboComponente
+from app.models.configuracion import Configuracion
 from app.models.empresa import Empresa
 from app.models.operador import Operador
 from app.models.pedido_compra import PedidoCompra
@@ -32,8 +34,9 @@ from app.models.stock_por_deposito import StockPorDeposito
 from app.models.tb_item import TBItem
 from app.models.tb_item_serials import TbItemSerial
 from app.models.usuario import Usuario
+from app.models.venta_pedido import VentaPedido, VentaPedidoLinea
 from app.scripts import serials_check
-from app.services import recepcion_service, serial_units
+from app.services import recepcion_service, sale_units, serial_loading, serial_units
 from app.services.combos.componentes import CombosNoSincronizados
 from app.services.serial_units import Difference, PurchaseLine, SerialsRefused, load, stock, take_out
 from app.services.wipe_compras_service import wipe_compras
@@ -358,7 +361,7 @@ def committed(engine: Engine) -> Iterator[sessionmaker]:  # noqa: F811 - the fix
     maker = sessionmaker(bind=engine, autoflush=False)
     tables = (
         "serial_units, pedido_compra_ingresos, pedidos_compra, combo_componentes, tb_item, operadores, proveedores, "
-        "empresas, productos_erp, stock_por_deposito, tb_item_serials, usuarios"
+        "empresas, configuracion, ventas_pedidos, productos_erp, stock_por_deposito, tb_item_serials, usuarios"
     )
     try:
         with maker() as db:
@@ -413,6 +416,56 @@ def _both(maker: sessionmaker, first: tuple[PurchaseLine, str], second: tuple[Pu
     thread.join(timeout=20)
     assert not thread.is_alive()
     return results
+
+
+def _sale(db: Session) -> int:
+    line = VentaPedidoLinea(renglon=1, item_id=MONITOR, descripcion="Monitor", cantidad=1, precio_neto=1, iva=21)
+    sale = VentaPedido(canal="fuera", estado="borrador", lineas=[line])
+    db.add(sale)
+    db.flush()
+    return sale.id
+
+
+def _while_it_is_scanned(maker: sessionmaker, sale_id: int, other: Callable[[Session], str]) -> str:
+    """What the other person gets, who starts before the scan of A in that sale is saved, and has to wait for it."""
+    results: list[str] = []
+
+    def run() -> None:
+        with maker() as db:
+            try:
+                results.append(other(db))
+                db.commit()
+            except SerialsRefused as exc:
+                results.append(str(exc))
+
+    with maker() as db:
+        assert sale_units.scan(db, sale_id, "A", _user(db)).tone == "success"
+        thread = threading.Thread(target=run)
+        thread.start()
+        thread.join(timeout=1)
+        assert thread.is_alive(), "the other one did not wait"
+        db.commit()
+    thread.join(timeout=20)
+    assert not thread.is_alive()
+    return results[0]
+
+
+def test_two_people_never_sell_the_same_unit_nor_take_out_one_being_sold(committed: sessionmaker) -> None:
+    with committed() as db:
+        db.add(Configuracion(clave=serial_loading.SINCE, valor="2026-12-01"))
+        load(db, _arrive(db, _purchase(db), 1), ["A"], _user(db))
+        one, other = _sale(db), _sale(db)
+        db.commit()
+    title = _while_it_is_scanned(committed, one, lambda db: sale_units.scan(db, other, "a", _user(db)).title)
+    assert title == f"Esa unidad ya está en la venta N° {one}"
+    with committed() as db:
+        sale_units.release(db, one, 1)
+        db.commit()
+        unit = db.query(SerialUnit).one()
+    refused = _while_it_is_scanned(committed, other, lambda db: str(take_out(db, unit.id, _user(db))))
+    assert refused.startswith(f"No se puede sacar: A está en la venta N° {other}")
+    with committed() as db:
+        assert stock(db, [MONITOR]) == {MONITOR: 0}
 
 
 def test_the_script_only_fails_for_pricing(

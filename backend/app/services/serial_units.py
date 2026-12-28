@@ -5,6 +5,7 @@
   brings more, none of it goes in: nobody can guess which ones are left over.
 - A number belongs to one unit among all the products. A repeated one is refused, saying who has it.
 - Only the maker's number: Pricing makes none up.
+- A unit ticked on a sale (`services/sale_units`) is not in stock any more, and cannot be taken out from here.
 
 Nothing here writes in GBP or changes the stock any other screen uses. The callers commit.
 """
@@ -27,7 +28,6 @@ from sqlalchemy import (
     and_,
     cast,
     func,
-    literal,
     or_,
     select,
     text,
@@ -42,10 +42,12 @@ from app.models.operador import Operador
 from app.models.pedido_compra import PedidoCompra
 from app.models.pedido_compra_ingresos import PedidoCompraIngreso
 from app.models.producto import ProductoERP
+from app.models.sale_unit import SaleUnit
 from app.models.serial_unit import SerialUnit
 from app.models.tb_item import TBItem
 from app.models.tb_item_serials import TbItemSerial
 from app.models.usuario import Usuario
+from app.services import trial_products
 from app.services.combos.componentes import exigir_combos_disponibles
 from app.services.costo_si.lote import CATEGORIA_SERVICIOS
 from app.services.sell_in import order_sell_ins
@@ -135,28 +137,34 @@ def _needs_serial(item_id: ColumnElement[int]) -> ColumnElement[bool]:
 
 
 def needs_serial(db: Session, item_id: int) -> bool:
-    exigir_combos_disponibles(db)
-    return bool(db.scalar(select(_needs_serial(literal(item_id)))))
+    return item_id in which_need(db, [item_id])
 
 
-def which_need(db: Session, item_ids: Sequence[int]) -> set[int]:
-    """The products of those that need a serial."""
+def which_need(db: Session, item_ids: Iterable[int]) -> set[int]:
+    """The products of those that need a serial. A trial one says it itself: GBP doesn't have it."""
+    ids = set(item_ids)
+    trial = {item_id for item_id, product in trial_products.read(db, ids).items() if product.needs_serial}
+    real = sorted(i for i in ids if not trial_products.is_trial(i))
+    if not real:
+        return trial
     exigir_combos_disponibles(db)
-    if not item_ids:
-        return set()
-    asked = select(func.unnest(array(sorted(set(item_ids)), type_=Integer)).label("item_id")).subquery()
-    return set(db.scalars(select(asked.c.item_id).where(_needs_serial(asked.c.item_id))))
+    asked = select(func.unnest(array(real, type_=Integer)).label("item_id")).subquery()
+    return trial | set(db.scalars(select(asked.c.item_id).where(_needs_serial(asked.c.item_id))))
 
 
 def stock(db: Session, item_ids: Iterable[int]) -> dict[int, int]:
-    """Units in stock per product: its serials. The only place that says it."""
+    """Units in stock per product: its serials that are in no sale. The only place that says it."""
     ids = set(item_ids)
     counted = db.execute(
         select(SerialUnit.item_id, func.count())
-        .where(SerialUnit.item_id.in_(ids), SerialUnit.removed_at.is_(None))
+        .where(SerialUnit.item_id.in_(ids), SerialUnit.removed_at.is_(None), ~_sold().exists())
         .group_by(SerialUnit.item_id)
     )
     return {**dict.fromkeys(ids, 0), **{item_id: units for item_id, units in counted}}
+
+
+def _sold() -> Select:
+    return select(SaleUnit.id).where(SaleUnit.serial_unit_id == SerialUnit.id, SaleUnit.removed_at.is_(None))
 
 
 def _arrived() -> Subquery:
@@ -172,7 +180,7 @@ def _arrived() -> Subquery:
 
 
 def _loaded() -> Subquery:
-    """Serials in stock, by purchase line."""
+    """Serials loaded, by purchase line, the units already sold too: they came on it."""
     key = [getattr(SerialUnit, name) for name in PurchaseLine._fields]
     return select(*key, func.count().label("units")).where(SerialUnit.removed_at.is_(None)).group_by(*key).subquery()
 
@@ -316,6 +324,8 @@ def take_out(db: Session, unit_id: int, user: Usuario, operador_id: Optional[int
     )
     if unit is None or unit.removed_at is not None:
         raise SerialsRefused("Esa serie ya no está cargada")
+    if sold := _in_sales(db, [unit]):
+        raise SerialsRefused(f"No se puede sacar: {_say(sold)}. Primero sacala de la venta")
     unit.removed_at = datetime.now(UTC)
     unit.removed_by_id = user.id
     unit.removed_operador_id = operador_id
@@ -324,7 +334,8 @@ def take_out(db: Session, unit_id: int, user: Usuario, operador_id: Optional[int
 
 
 def take_out_all(db: Session, pedido_id: int, user: Usuario) -> list[SerialUnit]:
-    """Every serial of the purchase, whose turn the caller already has (`lock_purchase`). They stay in the history."""
+    """Every serial of the purchase, whose turn the caller already has (`lock_purchase`). They stay in the history. If
+    some unit is in a sale, sold, delivered or returned, none comes out: `SerialsRefused` says which ones and where."""
     units = list(
         db.scalars(
             select(SerialUnit)
@@ -334,11 +345,34 @@ def take_out_all(db: Session, pedido_id: int, user: Usuario) -> list[SerialUnit]
             .execution_options(populate_existing=True)
         )
     )
+    if sold := _in_sales(db, units):
+        raise SerialsRefused(f"No se tocó nada: {_say(sold)}. Las series que ya están en una venta no se pueden sacar")
     now = datetime.now(UTC)
     for unit in units:
         unit.removed_at, unit.removed_by_id = now, user.id
     db.flush()
     return units
+
+
+def _in_sales(db: Session, units: Sequence[SerialUnit]) -> dict[Optional[int], list[str]]:
+    """The serials of those units that are in a sale, by sale. With the units locked: nobody is ticking one meanwhile."""
+    by_id = {unit.id: unit.serial for unit in units}
+    sold: dict[Optional[int], list[str]] = {}
+    for sale_id, unit_id in db.execute(
+        select(SaleUnit.sale_id, SaleUnit.serial_unit_id)
+        .where(SaleUnit.serial_unit_id.in_(by_id), SaleUnit.removed_at.is_(None))
+        .order_by(SaleUnit.sale_id, SaleUnit.serial_unit_id)
+    ):
+        sold.setdefault(sale_id, []).append(by_id[unit_id])
+    return sold
+
+
+def _say(sold: dict[Optional[int], list[str]]) -> str:
+    return "; ".join(
+        f"{', '.join(serials)} {'está' if len(serials) == 1 else 'están'} en "
+        f"{f'la venta N° {sale_id}' if sale_id else 'una venta anterior'}"
+        for sale_id, serials in sold.items()
+    )
 
 
 def lines_over(db: Session) -> list[LineUnits]:
