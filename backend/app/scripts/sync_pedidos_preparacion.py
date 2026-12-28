@@ -1,6 +1,6 @@
 """
 Script para sincronización de pedidos en preparación desde la query 67 del ERP.
-Trunca y actualiza la tabla pedido_preparacion_cache cada ejecución.
+Reemplaza la lista de pedido_preparacion_cache en cada ejecución.
 
 Ejecutar desde el directorio backend:
     cd /var/www/html/pricing-app/backend
@@ -28,9 +28,8 @@ import httpx
 import logging
 from datetime import datetime
 from decimal import Decimal
-from sqlalchemy.orm import Session
 from sqlalchemy import text
-from app.core.database import SessionLocal, get_background_db
+from app.core.database import get_background_db
 
 logger = logging.getLogger(__name__)
 
@@ -55,53 +54,44 @@ async def fetch_query_67() -> list:
         return response.json()
 
 
-def truncate_cache(db: Session):
-    """Trunca la tabla de cache con lock para evitar condiciones de carrera"""
-    # Adquirir lock exclusivo en la tabla para evitar que múltiples workers ejecuten esto a la vez
-    db.execute(text("LOCK TABLE pedido_preparacion_cache IN ACCESS EXCLUSIVE MODE"))
-    # Usar DELETE en lugar de TRUNCATE para mejor compatibilidad
-    db.execute(text("DELETE FROM pedido_preparacion_cache"))
-    # Reiniciar la secuencia del autoincrement
-    db.execute(text("ALTER SEQUENCE pedido_preparacion_cache_id_seq RESTART WITH 1"))
-    db.commit()
-    logger.debug("Tabla truncada correctamente")
+def replace_cache(data: list) -> int:
+    """Replaces the whole list in one transaction and returns how many rows it holds.
 
-
-def insert_cache(db: Session, data: list) -> int:
-    """
-    Inserta los datos en la tabla de cache.
-    Retorna la cantidad de registros insertados.
+    The lock keeps two syncs apart and lets everyone read: the nightly backup holds every table open for reading for
+    minutes, and a lock that shut readers out waited for it until the database cut it. Readers see the old list until
+    the commit, and a load that fails leaves it in place.
     """
     inserted = 0
-    for row in data:
-        try:
-            cache_item = PedidoPreparacionCache(
-                item_id=int(row.get("item_id")) if row.get("item_id") else None,
-                item_code=str(row.get("item_code", ""))[:100] if row.get("item_code") else None,
-                item_desc=str(row.get("item_desc", ""))[:500] if row.get("item_desc") else None,
-                cantidad=Decimal(str(row.get("cantidad", 0))) if row.get("cantidad") else Decimal(0),
-                ml_logistic_type=str(row.get("ML_logistic_type", ""))[:50] if row.get("ML_logistic_type") else None,
-                prepara_paquete=int(row.get("PreparaPaquete", 0)) if row.get("PreparaPaquete") else 0,
-            )
-            db.add(cache_item)
-            inserted += 1
-        except Exception as e:
-            logger.warning("Error insertando fila: %s - %s", row, e)
-            continue
-
-    db.commit()
+    with get_background_db() as db:
+        db.execute(text("LOCK TABLE pedido_preparacion_cache IN SHARE ROW EXCLUSIVE MODE"))
+        db.execute(text("DELETE FROM pedido_preparacion_cache"))
+        for row in data:
+            try:
+                cache_item = PedidoPreparacionCache(
+                    item_id=int(row.get("item_id")) if row.get("item_id") else None,
+                    item_code=str(row.get("item_code", ""))[:100] if row.get("item_code") else None,
+                    item_desc=str(row.get("item_desc", ""))[:500] if row.get("item_desc") else None,
+                    cantidad=Decimal(str(row.get("cantidad", 0))) if row.get("cantidad") else Decimal(0),
+                    ml_logistic_type=str(row.get("ML_logistic_type", ""))[:50] if row.get("ML_logistic_type") else None,
+                    prepara_paquete=int(row.get("PreparaPaquete", 0)) if row.get("PreparaPaquete") else 0,
+                )
+                db.add(cache_item)
+                inserted += 1
+            except Exception as e:
+                logger.warning("Error insertando fila: %s - %s", row, e)
+                continue
+        db.commit()
     return inserted
 
 
-async def sync_pedidos_preparacion(db: Session = None) -> dict:
+async def sync_pedidos_preparacion() -> dict:
     """
     Sincroniza pedidos en preparación desde la query 67 del ERP.
-    Trunca la tabla y la recarga con los datos nuevos.
+    Reemplaza la lista entera con los datos nuevos.
     Usa un lock para evitar ejecuciones simultáneas.
 
-    Cuando corre como background task en uvicorn y no recibe db,
-    usa get_background_db() para no retener conexiones del pool
-    durante el fetch HTTP al ERP.
+    No tiene ninguna conexión abierta mientras espera al ERP, y la parte de base corre en un hilo aparte:
+    si tiene que esperar a otro que escribe, la API sigue contestando.
     """
     # Intentar adquirir el lock - si otro proceso está sincronizando, retorna inmediatamente
     if _sync_lock.locked():
@@ -122,16 +112,8 @@ async def sync_pedidos_preparacion(db: Session = None) -> dict:
 
             logger.debug("Recibidos %d registros", len(data))
 
-            # 2. Truncar + insertar con sesión corta
-            # Si nos pasaron db (llamada desde endpoint), usamos esa.
-            # Si no (background task), abrimos y cerramos con get_background_db().
-            if db is not None:
-                truncate_cache(db)
-                inserted = insert_cache(db, data)
-            else:
-                with get_background_db() as bg_db:
-                    truncate_cache(bg_db)
-                    inserted = insert_cache(bg_db, data)
+            # 2. Reemplazar la lista, fuera del event loop
+            inserted = await asyncio.to_thread(replace_cache, data)
 
             logger.debug("Sincronización completada: %d registros insertados", inserted)
 
