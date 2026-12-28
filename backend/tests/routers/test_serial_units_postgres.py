@@ -261,11 +261,22 @@ def _step(eng: Engine, step: str) -> None:
 
 
 def test_the_migration_gives_it_to_admin_only_and_asks_for_the_pin() -> None:
-    setup = [_DDL, "INSERT INTO roles (id, codigo) VALUES (2, 'ADMIN')"]
+    setup = [
+        _DDL,
+        "INSERT INTO roles (id, codigo) VALUES (2, 'ADMIN')",
+        "CREATE TABLE product_serials (id SERIAL PRIMARY KEY, item_id INT, serial TEXT UNIQUE, sold BOOL DEFAULT false, created_at TIMESTAMPTZ)",
+        "INSERT INTO product_serials (item_id, serial, sold, created_at) VALUES (900000001, 'P-1', false, '2026-12-28'), (900000001, 'P-2', false, '2026-12-28'), (900000001, 'P-3', true, '2026-12-28')",
+        "CREATE TABLE serial_units (id SERIAL, item_id INT, serial TEXT, created_at TIMESTAMPTZ, usuario_id INT NOT NULL, removed_at TIMESTAMPTZ)",
+        "INSERT INTO serial_units (item_id, serial, usuario_id) VALUES (501, 'REAL', 1)",
+    ]
     with throwaway_schema("load_serials", [OperadorConfigTab.__table__], setup) as eng:
         _step(eng, "upgrade")
         _step(eng, "upgrade")  # twice leaves it the same
+        kept = "SELECT serial FROM product_serials ORDER BY 1"
+        units = "SELECT serial, usuario_id, created_at IS NULL FROM serial_units ORDER BY 1"
         with eng.connect() as conn:
+            assert conn.execute(text(kept)).scalars().all() == ["P-3"]  # the one already sold
+            assert conn.execute(text(units)).all() == [("P-1", None, False), ("P-2", None, False), ("REAL", 1, True)]
             roles = "SELECT r.codigo, p.codigo FROM roles_permisos_base b JOIN roles r ON r.id = b.rol_id JOIN permisos p ON p.id = b.permiso_id"
             assert sorted(conn.execute(text(roles)).all()) == [
                 ("ADMIN", "deposito.load_serials"),
@@ -279,7 +290,10 @@ def test_the_migration_gives_it_to_admin_only_and_asks_for_the_pin() -> None:
                     "INSERT INTO usuarios_permisos_override (usuario_id, permiso_id, concedido) SELECT 1, id, true FROM permisos"
                 )
             )
+            conn.execute(text("UPDATE serial_units SET removed_at = now() WHERE serial = 'P-2'"))
         _step(eng, "downgrade")
         with eng.connect() as conn:
+            assert conn.execute(text(kept)).scalars().all() == ["P-1", "P-3"]
+            assert conn.execute(text(units)).all() == [("REAL", 1, True)]
             for table in ("permisos", "roles_permisos_base", "usuarios_permisos_override", "operador_config_tab"):
                 assert conn.execute(text(f"SELECT count(*) FROM {table}")).scalar() == 0, table

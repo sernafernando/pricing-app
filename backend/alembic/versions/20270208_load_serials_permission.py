@@ -9,6 +9,10 @@ to undo a purchase's control with all its serials at once, for SUPERADMIN (which
 button comes with the reception in Compras. The loading screen asks for the operator's
 PIN, as Envíos Flex does (`operador_config_tab`), so it is known who scanned. It is turned off anyway until
 `serials.since` holds a date. The downgrade also takes out the permissions from whoever got it by hand.
+
+The serials of the trial products (20270204) move from `product_serials` to `serial_units`, the only table with units in
+stock: they came in no purchase and nobody loaded them, so `usuario_id` can be empty. The one already sold stays there
+until a unit can say in which sale it left. The downgrade gives back the ones still in stock.
 """
 
 from typing import Sequence, Union
@@ -45,6 +49,14 @@ def _run(sql: str, **values: object) -> None:
 
 
 def upgrade() -> None:
+    _run("SET LOCAL lock_timeout = '5s'")
+    _run("ALTER TABLE serial_units ALTER COLUMN usuario_id DROP NOT NULL")
+    _run(
+        """
+        WITH moved AS (DELETE FROM product_serials WHERE NOT sold RETURNING item_id, serial, created_at)
+        INSERT INTO serial_units (item_id, serial, created_at) SELECT item_id, serial, created_at FROM moved
+        """
+    )
     for code, name, description, order, critical in PERMISSIONS:
         _run(
             """
@@ -78,6 +90,16 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    _run("SET LOCAL lock_timeout = '5s'")
+    _run(
+        """
+        INSERT INTO product_serials (item_id, serial, created_at)
+        SELECT item_id, serial, created_at FROM serial_units WHERE usuario_id IS NULL AND removed_at IS NULL
+        ON CONFLICT DO NOTHING
+        """
+    )
+    _run("DELETE FROM serial_units WHERE usuario_id IS NULL")
+    _run("ALTER TABLE serial_units ALTER COLUMN usuario_id SET NOT NULL")
     _run("DELETE FROM operador_config_tab WHERE tab_key = :tab AND page_path = :path", **TAB)
     for code, *_ in PERMISSIONS:
         for table in ("usuarios_permisos_override", "roles_permisos_base"):

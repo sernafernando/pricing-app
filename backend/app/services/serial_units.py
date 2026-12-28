@@ -372,12 +372,13 @@ def _who_has(db: Session, serials: dict[str, str]) -> dict[str, str]:
             func.coalesce(Operador.nombre, Usuario.nombre),
             SerialUnit.created_at,
         )
-        .join(Usuario, Usuario.id == SerialUnit.usuario_id)
+        .outerjoin(Usuario, Usuario.id == SerialUnit.usuario_id)
         .outerjoin(Operador, Operador.id == SerialUnit.operador_id)
         .outerjoin(TBItem, (TBItem.item_id == SerialUnit.item_id) & (TBItem.comp_id == _GBP_COMPANY))
         .where(func.upper(SerialUnit.serial).in_(list(serials)), SerialUnit.removed_at.is_(None))
     )
     return {
-        key: f"Es de {name or item_id}: la cargó {who} el {when.astimezone(ZoneInfo(BUSINESS_TIMEZONE)):%d/%m/%Y %H:%M}"
+        key: f"Es de {name or item_id}: {f'la cargó {who} el' if who else 'está desde el'} "
+        f"{when.astimezone(ZoneInfo(BUSINESS_TIMEZONE)):%d/%m/%Y %H:%M}"
         for key, item_id, name, who, when in rows
     }

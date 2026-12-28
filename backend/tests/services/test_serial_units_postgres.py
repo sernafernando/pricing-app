@@ -210,6 +210,16 @@ def test_the_wipe_of_compras_takes_its_serials_and_leaves_the_loose_ones(world: 
     assert load(world, _arrive(world, _purchase(world, 2), 1), ["A"], user).units  # the number is free again
 
 
+def test_a_unit_that_nobody_loaded_says_since_when_it_is(world: Session) -> None:
+    """The trial products' ones came with a migration."""
+    world.add(
+        SerialUnit(item_id=NOTEBOOK, serial="T-1", created_at=datetime.fromisoformat("2026-12-28T15:05:00+00:00"))
+    )
+    world.flush()
+    loaded = load(world, _arrive(world, _purchase(world), 1), ["t-1"], _user(world))
+    assert [r.reason for r in loaded.rejected] == ["Es de NOT-1: está desde el 28/12/2026 12:05"]
+
+
 def test_taking_one_out_goes_back_to_pending_and_stays_in_the_history(world: Session) -> None:
     user = _user(world)
     line = _arrive(world, _purchase(world), 1)
@@ -471,7 +481,9 @@ def test_migration(engine: Engine) -> None:  # noqa: F811 - the fixture above
     insert = "INSERT INTO serial_units (item_id, serial, usuario_id, pedido_id) VALUES (1, 'a', 1, 1)"
     with throwaway_schema("serial_units", [], parents) as eng:
         _migrate(eng, "upgrade")
-        assert _shape(eng) == _shape(engine)
+        built = _shape(eng)
+        built["columns"]["usuario_id"] = ("INTEGER", True)  # 20270208 lets it be empty
+        assert built == _shape(engine)
         with eng.begin() as conn:
             conn.execute(text(insert))
         for wrong in (insert.replace("'a'", "'A'"), insert.replace("'a'", "' b'")):
