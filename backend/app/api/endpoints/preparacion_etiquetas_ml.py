@@ -50,6 +50,7 @@ from app.services.permisos_service import verificar_permiso
 from app.services.preparacion_etiquetas import copias
 from app.services.preparacion_etiquetas import envios as servicio
 from app.services.preparacion_etiquetas import impresiones as log_impresiones
+from app.services.preparacion_etiquetas import reimpresion
 from app.services.preparacion_etiquetas.clasificacion import TAMANOS
 
 router = APIRouter()
@@ -187,7 +188,7 @@ class ImprimirResponse(BaseModel):
     # Shipments that failed only because ML was saturated or down, after the automatic retries: the client offers ONE
     # "reintentar las que fallaron" for exactly these (their claims were released).
     reintentar: List[str] = []
-    # Reprinted from our copy because ML does not give their label anymore (already with the mensajería).
+    # Reprinted from our copy: ML was not asked for their label.
     copias: List[str] = []
 
 
@@ -274,9 +275,14 @@ def imprimir_etiquetas_ml(
     auto_cargar = bool(servicio.cargar_config(db).auto_cargar)
     puede_cargar = verificar_permiso(db, current_user, PERMISO_CARGA)
     # Only ML's own answer clears a label to print; an explicit reprint does not need it.
-    en_ml = _leer_en_ml(db, body.shipment_ids)
+    # A reprint uses our copy first, and ML is not asked about what has one (`reimpresion`).
+    guardadas = reimpresion.estado(db, body.shipment_ids) if body.reimpresion else reimpresion.Estado()
+    if guardadas.sin_confirmar:
+        db.commit()
+        anyio.from_thread.run(reimpresion.confirmar, guardadas, LECTURA_ML_SEGUNDOS)
+    en_ml = _leer_en_ml(db, [sid for sid in body.shipment_ids if sid not in guardadas.con_copia | guardadas.cancelados])
     pedido = servicio.validar_pedido(db, body.shipment_ids, en_ml, exigir_ml=not body.reimpresion)
-    de_copia = servicio.sumar_copias(db, pedido, en_ml) if body.reimpresion else []
+    de_copia = reimpresion.sumar_copias(db, pedido, guardadas) if body.reimpresion else []
     otro_tipo = [f"{sid} ({pedido.tipos[sid]})" for sid in pedido.validos + de_copia if pedido.tipos[sid] != body.tipo]
     if otro_tipo:
         db.rollback()
@@ -331,14 +337,17 @@ def imprimir_etiquetas_ml(
         log_impresiones.liberar(db, impresion_id)
         db.commit()
         raise
-    if body.reimpresion:
-        # ML does not give it anymore (not a failure worth retrying): our copy of the last print.
-        resueltos = {*impresion.impresos, *impresion.reintentables, *impresion.perdidos}
-        faltan = [sid for sid in reclamados if sid not in resueltos]
-        # One ML did not answer about may be cancelled: `sumar_copias` already checked the ones in `de_copia`.
-        confirmados = [sid for sid in faltan if sid in de_copia or sid in en_ml]
-        impresion.usar_copias(copias.leer(db, confirmados), pedido.familia)
-        impresion.sin_estado([sid for sid in faltan if sid not in confirmados])
+    if de_copia:
+        etiquetas = copias.leer(db, [sid for sid in reclamados if sid in de_copia])
+        impresion.usar_copias(etiquetas, pedido.familia)
+        # Deleted since it was found (the nightly clean-up): a second try asks ML.
+        impresion.errores += [
+            {"shipment_id": sid, "error": reimpresion.SIN_COPIA} for sid in de_copia if sid not in etiquetas
+        ]
+    # Refused for good, with a copy nobody could say is not of a cancelled shipment: it stays put.
+    for e in impresion.errores:
+        if e["shipment_id"] in guardadas.sin_confirmar and e["shipment_id"] not in impresion.reintentables:
+            e["error"] = reimpresion.SIN_CONFIRMAR
     # Only what this print still owns is delivered: a label whose claim it lost is dropped from the ZPL.
     perdidos = log_impresiones.cerrar(db, log, impresion.impresos)
     db.commit()

@@ -161,9 +161,9 @@ def test_impresa_en_ml_se_rechaza_salvo_reimpresion(hacer_cliente, escenario, pg
     assert resp.json()["ya_impresos"] == ["105"] and resp.json()["impresos"] == [] and ml.llamadas == []
     assert _reclamos(pgdb) == []
 
-    for _ in range(2):  # a reprint is never restricted
+    for a_ml in ([["105"]], []):  # a reprint is never restricted; the second one comes out of the copy
         resp, ml = _imprimir(c, pedido(["105"], modo="individual", reimpresion=True))
-        assert resp.json()["impresos"] == ["105"] and resp.json()["ya_impresos"] == [] and ml.llamadas == [["105"]]
+        assert resp.json()["impresos"] == ["105"] and resp.json()["ya_impresos"] == [] and ml.llamadas == a_ml
     assert _reclamos(pgdb) == [("105", True, "impreso"), ("105", True, "impreso")]
     assert [i.reimpresion for i in _impresiones(pgdb)] == [False, True, True]
 

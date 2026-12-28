@@ -1,6 +1,5 @@
 /**
- * Envíos Flex: printing a dispatched label again says it is the kept copy; and Checkeo Colecta as it is today, which has
- * no button to print a label. Real CSS in Chromium at 1440, both themes, invented data.
+ * Envíos Flex and Checkeo Colecta: printing a label again says it is the kept copy. Real CSS in Chromium at 1440, both themes, invented data.
  *   VITE_REIMPRIMIR_COPIA_SHOTS_DIR=<dir> run_tests.sh frontend src/test/visual/reimprimirCopia.visual.test.jsx
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -53,12 +52,16 @@ describe.each(['light', 'dark'])('reprint from the kept copy (%s)', (theme) => {
     await foto(`envios-flex-copia-${theme}`);
   });
 
-  it('Checkeo Colecta has no button to print a label', async () => {
+  it('Checkeo Colecta has Reimprimir in each row, on one line, and says it is the copy', async () => {
     setTheme(theme);
     await page.viewport(1440, 800);
     const screen = await render(<TabCheckeoColecta />);
-    await expect.element(screen.getByText('47000000001')).toBeInTheDocument();
-    expect([...document.querySelectorAll('button')].filter((b) => /imprim/i.test(`${b.textContent}${b.title}${b.ariaLabel}`))).toEqual([]);
-    await foto(`checkeo-colecta-sin-boton-${theme}`);
+    const boton = screen.getByRole('button', { name: 'Reimprimir etiqueta 47000000001' });
+    await expect.element(boton).toBeVisible();
+    expect(boton.element().getBoundingClientRect().height).toBeLessThanOrEqual(36);
+    expect(boton.element().getBoundingClientRect().right).toBeLessThanOrEqual(1440);
+    await boton.click();
+    await expect.element(screen.getByText('Etiqueta 47000000001 enviada a la impresora. Es la copia guardada.')).toBeVisible();
+    await foto(`checkeo-colecta-reimprimir-${theme}`);
   });
 });

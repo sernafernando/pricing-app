@@ -411,6 +411,11 @@
   vertical-align: middle;
 }
 
+.table .accionesCell {
+  text-align: center;
+  white-space: nowrap;
+}
+
 .table tbody tr:hover {
   background: var(--bg-secondary);
 }

@@ -12,6 +12,7 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
+from app.models.mercadolibre_order_shipping import MercadoLibreOrderShipping
 from app.models.ml_orders_ops import MlShipmentOps
 from app.models.preparacion_etiqueta_copia import PreparacionEtiquetaCopia
 from app.services.preparacion_etiquetas import copias
@@ -97,11 +98,11 @@ def test_la_copia_es_byte_por_byte_lo_que_va_a_la_zebra(hacer_cliente, escenario
 
 def test_volver_a_imprimir_renueva_la_copia(hacer_cliente, escenario, pgdb):
     c = hacer_cliente()
-    _imprimir(c, pedido(["101"]))
+    _imprimir(c, pedido(["101"]), _MLReal())
     vieja = datetime.now(timezone.utc) - timedelta(days=5)
     pgdb.query(PreparacionEtiquetaCopia).update({"guardada_at": vieja})
     pgdb.commit()
-    _imprimir(c, pedido(["101"], reimpresion=True), _MLReal())
+    _imprimir(c, pedido(["101"], reimpresion=True), _ML())
     assert _guardadas(pgdb) == {"101": _etiqueta("101")}
     assert pgdb.query(PreparacionEtiquetaCopia).one().guardada_at > vieja + timedelta(days=4)
 
@@ -224,73 +225,91 @@ def con_copia(en_flex, pgdb):
 
 
 def _sin_leer(pgdb):
-    """ML notified a change of 101 that we have not read yet: our row alone does not say how it is."""
+    """ML notified a change of 101 that the drain has not read yet."""
     fila = pgdb.query(MlShipmentOps).filter_by(shipment_id=101).one()
     fila.notified_at = fila.last_synced_at + timedelta(seconds=1)
     pgdb.commit()
 
 
-@pytest.mark.parametrize("estado", ["ready_to_ship", "shipped"])
-def test_envios_flex_reimprime_de_la_copia_sin_pedirle_la_etiqueta_a_ml(con_copia, pgdb, estado):
+@contextmanager
+def _sin_preguntarle_a_ml():
+    """Any question to ML about how a shipment is fails the test."""
+
+    async def nunca(*_, **__):
+        raise AssertionError("asked ML how the shipment is")
+
+    with patch("app.services.ml_orders_ingestion.shipment_refresh.fetch_shipments", nunca):
+        yield
+
+
+def _espejo_cancelado(pgdb):
+    """The ERP mirror of the shipment, the state both screens show, says cancelled."""
+    pgdb.add(MercadoLibreOrderShipping(comp_id=1, mlm_id=1, mlo_id=1, mlshippingid="101", mlstatus="cancelled"))
+    pgdb.commit()
+
+
+@pytest.mark.parametrize("estado", ["ready_to_ship", "pending", "shipped", "sin leer"])
+def test_envios_flex_reimprime_de_la_copia_sin_llamar_a_ml(con_copia, pgdb, estado):
+    """Owner, 28/12: «para qué consumir una llamada si ya tenemos la copia?». Neither for the label nor for the state:
+    with the drain working, our newest row decides. "sin leer" is the small window that leaves."""
     vieja = datetime.now(timezone.utc) - timedelta(days=5)
     pgdb.query(PreparacionEtiquetaCopia).update({"guardada_at": vieja})
-    _estado(pgdb, 101, estado)
+    _drain(pgdb)
+    _sin_leer(pgdb) if estado == "sin leer" else _estado(pgdb, 101, estado)
     ml = _ML()
-    assert _de_envios_flex(con_copia, ml).json() == {"ok": True, "zpl": _etiqueta("101"), "copia": True}
+    with _sin_preguntarle_a_ml():
+        assert _de_envios_flex(con_copia, ml).json() == {"ok": True, "zpl": _etiqueta("101"), "copia": True}
     assert ml.llamadas == []
     assert pgdb.query(PreparacionEtiquetaCopia).one().guardada_at > vieja + timedelta(days=4)
 
 
-@pytest.mark.parametrize("lo_sabe", ["pricing", "solo ml"])
+@pytest.mark.parametrize("lo_sabe", ["nuestra fila", "el espejo del ERP"])
 def test_envios_flex_nunca_imprime_un_cancelado(con_copia, pgdb, lo_sabe):
-    if lo_sabe == "pricing":
-        _estado(pgdb, 101, "cancelled")
-    else:
-        _sin_leer(pgdb)
+    _drain(pgdb)
+    _estado(pgdb, 101, "cancelled") if lo_sabe == "nuestra fila" else _espejo_cancelado(pgdb)
     ml = _ML()
-    with _en_ml(**{"101": {"status": "cancelled"}}):
+    with _sin_preguntarle_a_ml():
         r = _de_envios_flex(con_copia, ml)
+        pgdb.query(PreparacionEtiquetaCopia).delete()
+        pgdb.commit()
+        assert _de_envios_flex(con_copia, ml).json() == r.json()
     assert r.json() == {"ok": False, "error": "El envío está cancelado: no se imprime su etiqueta", "code": "CANCELLED"}
     assert ml.llamadas == []
 
 
-def _fila_que_no_alcanza(pgdb, caso):
-    """Our row of 101 alone does not say whether ML cancelled it."""
+@pytest.mark.parametrize("caso", ["sin fila", "drain caido"])
+def test_envios_flex_con_datos_viejos_le_pregunta_el_estado_a_ml(con_copia, pgdb, caso):
     if caso == "sin fila":
+        _drain(pgdb)
         pgdb.query(MlShipmentOps).filter_by(shipment_id=101).delete()
         pgdb.commit()
-    elif caso == "drain atrasado":
-        _drain(pgdb, timedelta(hours=2))
     else:
-        _estado(pgdb, 101, "pending")
-
-
-@pytest.mark.parametrize("caso", ["sin fila", "drain atrasado", "todavia no lista"])
-def test_envios_flex_no_se_fia_de_una_fila_que_no_alcanza(con_copia, pgdb, caso):
-    _fila_que_no_alcanza(pgdb, caso)
+        _drain(pgdb, timedelta(hours=2))
     ml = _ML()
     with _en_ml(**{"101": {"status": "cancelled"}}):
         assert _de_envios_flex(con_copia, ml).json()["code"] == "CANCELLED"
     with _en_ml(**{"101": {"status": "shipped"}}):
         assert _de_envios_flex(con_copia, ml).json() == {"ok": True, "zpl": _etiqueta("101"), "copia": True}
     assert ml.llamadas == []
+    # Nobody says how it is: the copy stays put, and ML decides by giving the label or not.
+    with _en_ml(**{"101": NO_CONTESTA}):
+        r = _de_envios_flex(con_copia, _MLNoLaDa()).json()
+        assert (r["ok"], r["error"]) == (
+            False,
+            "No se pudo confirmar si el envío está cancelado; reintentá en unos minutos",
+        )
+        assert _de_envios_flex(con_copia, ml).json() == {"ok": True, "zpl": _zpl("101")}
 
 
-def test_reimprimir_no_usa_la_copia_de_uno_que_no_figura_despachado(con_copia, hacer_cliente, pgdb):
-    # ML may have cancelled it after our last read: only a dispatched row is final.
-    _estado(pgdb, 101, "pending")
-    body = _imprimir(hacer_cliente(), pedido(["101"], reimpresion=True), _MLNoLaDa())[0].json()
-    assert not body.get("copias")
-    assert "no se pudo confirmar si el envío está cancelado" in str(body)
+def test_envios_flex_con_el_drain_caido_un_despachado_no_se_pregunta(con_copia, pgdb):
+    _drain(pgdb, timedelta(hours=2))
+    _estado(pgdb, 101, "delivered")
+    with _sin_preguntarle_a_ml():
+        assert _de_envios_flex(con_copia, _ML()).json()["copia"] is True
 
 
-def test_envios_flex_sin_copia_no_espera_el_estado_de_ml(en_flex, pgdb):
-    _sin_leer(pgdb)
-
-    async def nunca(*_, **__):
-        raise AssertionError("asked ML how the shipment is")
-
-    with patch("app.services.ml_orders_ingestion.shipment_refresh.fetch_shipments", nunca):
+def test_envios_flex_sin_copia_no_pregunta_el_estado(en_flex, pgdb):
+    with _sin_preguntarle_a_ml():
         assert _de_envios_flex(en_flex, _MLReal()).json() == {"ok": True, "zpl": _etiqueta("101")}
 
 
@@ -301,14 +320,6 @@ def test_envios_flex_sin_copia_y_todavia_no_lista(en_flex, pgdb, caplog):
         r = _de_envios_flex(en_flex, _MLNoLaDa()).json()
     assert r["error"] == "MercadoLibre todavía no da esta etiqueta: el envío no está listo para imprimir"
     assert "ML no dio la etiqueta de 101" in caplog.text and "NOT_PRINTABLE_STATUS" in caplog.text
-
-
-def test_envios_flex_sin_saber_si_esta_cancelado_le_pide_la_etiqueta_a_ml(con_copia, pgdb):
-    _sin_leer(pgdb)
-    with _en_ml(**{"101": NO_CONTESTA}):
-        assert _de_envios_flex(con_copia, _ML()).json() == {"ok": True, "zpl": _zpl("101")}
-        r = _de_envios_flex(con_copia, _MLNoLaDa()).json()
-    assert r["ok"] is False and "no se pudo confirmar si el envío está cancelado" in r["error"]
 
 
 def test_envios_flex_sin_copia_y_ml_no_la_da_lo_dice_claro(en_flex, pgdb):
@@ -339,6 +350,41 @@ def test_envios_flex_imprime_igual_si_no_puede_leer_las_copias(con_copia, pgdb, 
 
 def test_envios_flex_pide_el_permiso_de_siempre(con_copia, hacer_cliente):
     r = _de_envios_flex(hacer_cliente(SOLO_PESTANA), _ML())
+    assert r.status_code == 403 and "Demo 123" not in r.text
+
+
+# ── Checkeo Colecta: Reimprimir in each row ─────────────────────────────────
+
+
+def _de_colecta(c, ml, shipping_id="103"):
+    with patch(FETCH, ml):
+        return c.get(f"/api/etiquetas-colecta/{shipping_id}/etiqueta")
+
+
+@pytest.fixture()
+def en_colecta(hacer_cliente, escenario, pgdb):
+    """103 is in a colecta, with the copy its print left."""
+    _drain(pgdb)
+    _imprimir(hacer_cliente(), pedido(["103"], tipo="colecta"), _MLReal())
+    return hacer_cliente(SOLO_PESTANA)
+
+
+def test_colecta_reimprime_como_envios_flex(en_colecta, pgdb):
+    ml = _ML()
+    with _sin_preguntarle_a_ml():
+        assert _de_colecta(en_colecta, ml).json() == {"ok": True, "zpl": _etiqueta("103"), "copia": True}
+    assert ml.llamadas == []
+    pgdb.query(PreparacionEtiquetaCopia).delete()
+    pgdb.commit()
+    assert _de_colecta(en_colecta, _MLReal()).json() == {"ok": True, "zpl": _etiqueta("103")}
+    assert _guardadas(pgdb) == {"103": _etiqueta("103")}
+    _estado(pgdb, 103, "cancelled")
+    assert _de_colecta(en_colecta, ml).json()["code"] == "CANCELLED"
+
+
+def test_colecta_pide_el_permiso_de_etiquetas_ml_y_que_este_en_una_colecta(en_colecta, hacer_cliente):
+    assert _de_colecta(en_colecta, _ML(), "104").status_code == 404
+    r = _de_colecta(hacer_cliente({"envios_flex.ver", "envios_flex.subir_etiquetas"}), _ML())
     assert r.status_code == 403 and "Demo 123" not in r.text
 
 
@@ -377,40 +423,51 @@ def test_reimprimir_un_despachado_usa_la_copia_y_lo_dice(hacer_cliente, despacha
     assert body["flex"] == {"nuevas": 0, "duplicadas": 1, "errores": 0}
 
 
-def test_si_ml_la_niega_al_reimprimir_usa_la_copia(hacer_cliente, escenario, pgdb):
-    """Our row still says ready to ship, and ML does not give the label anymore."""
+def test_reimprimir_usa_la_copia_primero_y_solo_pide_a_ml_la_que_no_tiene(hacer_cliente, escenario, pgdb):
+    """Both still ready to ship at ML, which would give their label again."""
+    _drain(pgdb)
+    c = hacer_cliente()
+    _imprimir(c, pedido(["103", "104"], tipo="colecta"), _MLReal())
+    ml = _ML()
+    with _sin_preguntarle_a_ml():
+        body = _imprimir(c, pedido(["104", "103"], tipo="colecta", reimpresion=True), ml)[0].json()
+        assert ml.llamadas == []
+        assert (body["zpl"], body["copias"]) == (_etiqueta("104") + "\n" + _etiqueta("103"), ["104", "103"])
+        pgdb.query(PreparacionEtiquetaCopia).filter_by(shipment_id="104").delete()
+        pgdb.commit()
+        body, ml = _imprimir(c, pedido(["103", "104"], tipo="colecta", reimpresion=True), _MLReal())
+    body = body.json()
+    assert ml.llamadas == [["104"]]
+    assert (body["copias"], sorted(body["impresos"]), body["errores"]) == (["103"], ["103", "104"], [])
+    assert _etiqueta("103") in body["zpl"] and _etiqueta("104") in body["zpl"]
+
+
+@pytest.mark.parametrize("lo_sabe", ["nuestra fila", "el espejo del ERP", "ML, con el drain caido"])
+def test_reimprimir_nunca_saca_un_cancelado(hacer_cliente, escenario, pgdb, lo_sabe):
     c = hacer_cliente()
     _imprimir(c, pedido(["101"]), _MLReal())
-    resp, ml = _imprimir(c, pedido(["101"], reimpresion=True), _MLNoLaDa())
-    body = resp.json()
-    assert ml.llamadas == [["101"]]
-    assert (body["zpl"], body["copias"], body["errores"]) == (_etiqueta("101"), ["101"], [])
+    ml, en_ml = _ML(), {}
+    if lo_sabe == "nuestra fila":
+        _estado(pgdb, 101, "cancelled")
+    elif lo_sabe == "el espejo del ERP":
+        _espejo_cancelado(pgdb)
+    else:
+        en_ml = {"101": {"status": "cancelled"}}
+    with _en_ml(**en_ml):
+        body = _imprimir(c, pedido(["101"], reimpresion=True), ml)[0].json()
+    assert (body["zpl"], body["copias"], body["impresos"], ml.llamadas) == ("", [], [], [])
+    assert body["errores"] == [{"shipment_id": "101", "error": "El envío está cancelado"}]
 
 
-def test_un_cancelado_que_solo_sabe_ml_no_se_reimprime_de_la_copia(hacer_cliente, escenario, pgdb):
-    """Our row still says ready to ship: ML says cancelled, or it does not answer and refuses the label."""
+def test_reimprimir_con_el_drain_caido_y_ml_mudo_no_saca_la_copia(hacer_cliente, escenario, pgdb):
     c = hacer_cliente()
     _imprimir(c, pedido(["101"]), _MLReal())
     with _en_ml(**{"101": NO_CONTESTA}):
         body = _imprimir(c, pedido(["101"], reimpresion=True), _MLNoLaDa())[0].json()
-    assert (body["zpl"], body["copias"], body["impresos"]) == ("", [], [])
-    assert body["errores"] == [
-        {
-            "shipment_id": "101",
-            "error": "MercadoLibre no dio la etiqueta y no se pudo confirmar si el envío está cancelado; reintentá",
-        }
-    ]
-    with _en_ml(**{"101": {"status": "cancelled"}}):
-        body = _imprimir(c, pedido(["101"], reimpresion=True), _MLNoLaDa())[0].json()
     assert (body["zpl"], body["copias"]) == ("", [])
-    assert body["errores"] == [{"shipment_id": "101", "error": "El envío está cancelado"}]
-
-
-def test_si_ml_la_da_no_usa_la_copia(hacer_cliente, escenario):
-    c = hacer_cliente()
-    _imprimir(c, pedido(["101"]), _MLReal())
-    resp, _ = _imprimir(c, pedido(["101"], reimpresion=True))
-    assert (resp.json()["zpl"], resp.json()["copias"]) == (_zpl("101"), [])
+    assert body["errores"] == [
+        {"shipment_id": "101", "error": "No se pudo confirmar si el envío está cancelado; reintentá en unos minutos"}
+    ]
 
 
 def test_reimprimir_sin_copia_lo_dice(hacer_cliente, despachado, pgdb):

@@ -136,9 +136,9 @@ describe('a parcel already with the mensajería', () => {
     expect(fila).not.toHaveTextContent('atrasado');
     fireEvent.click(within(fila).getByRole('button', { name: 'Reimprimir envío 48000000001' }));
     const dialogo = (await screen.findByRole('heading', { name: 'Reimprimir etiqueta' })).closest('.modal-tesla');
-    expect(dialogo).toHaveTextContent('MercadoLibre ya no da esta etiqueta: se imprime la copia guardada.');
+    expect(dialogo).toHaveTextContent('Ya se despachó: se imprime la copia guardada.');
     fireEvent.click(within(dialogo).getByRole('button', { name: 'Reimprimir' }));
-    expect(await screen.findByRole('status')).toHaveTextContent('Es la copia guardada: MercadoLibre ya no da esta etiqueta.');
+    expect(await screen.findByRole('status')).toHaveTextContent('Es la copia guardada.');
     expect(printZpl).toHaveBeenCalledWith('ZPL', 'reimpresion-48000000001', { reintentable: true });
   });
 

@@ -113,8 +113,8 @@ const resumenCopias = ({ encontradas, sin_copia: sinCopia }) => {
 };
 const resumenDeCopia = (n) =>
   n === 1
-    ? 'Es la copia guardada: MercadoLibre ya no da esta etiqueta.'
-    : `${n} son la copia guardada: MercadoLibre ya no da esas etiquetas.`;
+    ? 'Es la copia guardada.'
+    : `${n} son la copia guardada.`;
 
 /** The list request's params, the same ones a print records as its filters (S3). */
 function paramsLista({ tipo, tamano, domicilio, zona, incluirImpresos, precioMin, precioMax, buscar }) {
@@ -941,7 +941,7 @@ export default function TabEtiquetasML() {
               : 'No tiene fecha de una primera impresión: elegí para cuándo.'}
           </p>
           {reimpresion.fuera === 'despachado' && (
-            <p>MercadoLibre ya no da esta etiqueta: se imprime la copia guardada.</p>
+            <p>Ya se despachó: se imprime la copia guardada.</p>
           )}
         </ModalTesla>
       )}

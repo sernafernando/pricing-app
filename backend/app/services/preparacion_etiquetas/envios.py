@@ -336,7 +336,7 @@ class Impresion:
     respuestas: list[tuple[str, str]] = field(default_factory=list)
     impresos: list[str] = field(default_factory=list)
     errores: list[dict] = field(default_factory=list)
-    # Reprinted from our copy, because ML does not give the label anymore.
+    # Printed from our copy, without asking ML for the label.
     copias: list[str] = field(default_factory=list)
     # Shipments whose claim this print lost while downloading (another print took it over): never delivered.
     perdidos: list[str] = field(default_factory=list)
@@ -356,17 +356,11 @@ class Impresion:
         return [zpl for fam, zpl in self.respuestas if fam == COLECTA]
 
     def usar_copias(self, etiquetas: dict[str, str], familia: dict[str, str]) -> None:
-        """Deliver our copy of the labels ML did not give: they are printed ones, and their error goes away."""
+        """Deliver our copy of these labels: they are printed ones, after what ML gave."""
         for sid, zpl in etiquetas.items():
             self.respuestas.append((familia[sid], zpl))
         self.impresos.extend(etiquetas)
         self.copias.extend(etiquetas)
-        self.errores = [e for e in self.errores if e["shipment_id"] not in etiquetas]
-
-    def sin_estado(self, ids: list[str]) -> None:
-        """ML refused these labels and did not say how the shipment is: it may be cancelled, so our copy stays put."""
-        self.errores = [e for e in self.errores if e["shipment_id"] not in ids]
-        self.errores.extend({"shipment_id": sid, "error": SIN_ESTADO} for sid in ids)
 
     def quitar(self, ids: set[str], error: str) -> None:
         """Drop the labels of `ids` from the ZPL (each `^XA...^XZ` label whose QR names one of them), take them out of
@@ -462,35 +456,6 @@ def validar_pedido(
     familia = {sid: COLECTA if tipo == COLECTA else FLEX for sid, tipo in tipos.items()}
     impresos_ml = {sid for sid in validos if imprimibles[sid].substatus == IMPRESO or impresa_en_ml(en_ml.get(sid, {}))}
     return Pedido(pedidos, validos, familia, tipos, impresos_ml, errores)
-
-
-CANCELADO = "El envío está cancelado"
-SIN_ESTADO = "MercadoLibre no dio la etiqueta y no se pudo confirmar si el envío está cancelado; reintentá"
-SIN_COPIA = "MercadoLibre ya no da esta etiqueta y no hay copia guardada"
-
-
-# Our row is final about these: the parcel left, ML cannot cancel it anymore. Any other row may be behind a cancel.
-DESPACHADO = {"shipped", "delivered", "not_delivered"}
-
-
-def sumar_copias(db: Session, pedido: Pedido, en_ml: dict[str, dict]) -> list[str]:
-    """For a reprint: the asked shipments ML does not have ready to ship anymore (already with the mensajería) whose label
-    we kept, never a cancelled one. Their type and family go into `pedido`, and `pedido.errores` keeps why for the rest."""
-    fuera = {sid for sid in pedido.pedidos if sid not in pedido.validos}
-    envios = {str(e.shipment_id): e for e in envios_por_id(db, copias.con_copia(db, fuera))}
-    cancelados = {sid for sid, e in envios.items() if "cancelled" in (e.status, en_ml.get(sid, {}).get("status"))}
-    # Neither ML nor a final row says how it is: it may be cancelled.
-    en_duda = {sid for sid, e in envios.items() if sid not in en_ml and e.status not in DESPACHADO} - cancelados
-    de_copia = [sid for sid in pedido.pedidos if sid in envios and sid not in cancelados | en_duda]
-    for sid in de_copia:
-        pedido.tipos[sid] = tipo_envio(envios[sid])
-        pedido.familia[sid] = COLECTA if pedido.tipos[sid] == COLECTA else FLEX
-    pedido.errores = [
-        {"shipment_id": sid, "error": CANCELADO if sid in cancelados else SIN_ESTADO if sid in en_duda else SIN_COPIA}
-        for sid in pedido.pedidos
-        if sid in fuera and sid not in de_copia
-    ]
-    return de_copia
 
 
 PERDIDA = "Otra impresión tomó este envío mientras se descargaba: no se entregó su etiqueta para no duplicarla"

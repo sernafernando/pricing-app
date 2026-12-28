@@ -41,6 +41,7 @@ from app.models.sale_order_header import SaleOrderHeader, presente_en_gbp
 from app.models.sale_order_header_history import SaleOrderHeaderHistory
 from app.models.sale_order_status import SaleOrderStatus
 from app.services.permisos_service import verificar_permiso
+from app.services.preparacion_etiquetas import reimpresion
 from app.core.sse import sse_publish, sse_publish_bg
 
 router = APIRouter()
@@ -1108,6 +1109,25 @@ def reasignar_etiquetas_colecta(
         colecta_destino_fecha=destino.fecha,
         colecta_destino_numero=destino.numero,
     )
+
+
+@router.get(
+    "/etiquetas-colecta/{shipping_id}/etiqueta",
+    summary="Reimprimir: la etiqueta ZPL de un envío de colecta, la copia guardada o la de ML si no hay",
+)
+async def obtener_etiqueta_zpl_colecta(
+    shipping_id: str,
+    db: Session = Depends(get_async_db),
+    current_user: Usuario = Depends(get_current_user),
+) -> dict:
+    """
+    Igual que `GET /etiquetas-envio/{shipping_id}/etiqueta` (Envíos Flex), para una etiqueta que está en una colecta.
+    Requiere el permiso de reimprimir en Etiquetas ML (preparacion.etiquetas_ml).
+    """
+    _check_permiso(db, current_user, "preparacion.etiquetas_ml")
+    if not db.query(EtiquetaColecta.shipping_id).filter(EtiquetaColecta.shipping_id == shipping_id).first():
+        raise HTTPException(404, f"Etiqueta {shipping_id} no encontrada")
+    return await reimpresion.reimprimir(db, shipping_id)
 
 
 @router.get(
