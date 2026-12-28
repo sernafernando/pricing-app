@@ -8,7 +8,7 @@
 
 - Los mensajes de texto que enviamos tienen un **lápiz** mientras WhatsApp permite editarlos.
 - Un mensaje cambiado dice **Editado**. También se ve cuando se edita desde el teléfono o cuando lo edita el cliente.
-- El texto anterior queda guardado en la auditoría, con quién lo cambió.
+- El texto anterior queda guardado en la auditoría, con quién lo cambió. Ahí el texto lo ve solo quien puede leer ese chat.
 
 ## Cómo se usa
 

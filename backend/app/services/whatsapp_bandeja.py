@@ -18,7 +18,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
-from typing import Dict, List, Literal, Optional, Sequence, Set, Tuple, Union
+from typing import Any, Dict, List, Literal, Optional, Sequence, Set, Tuple, Union
 
 from sqlalchemy import Date, and_, case, exists, false, func, literal, not_, or_, select, union_all
 from sqlalchemy.ext.compiler import compiles
@@ -26,6 +26,7 @@ from sqlalchemy.sql.functions import FunctionElement
 from sqlalchemy.orm import Session
 
 from app.core.constants import BUSINESS_TIMEZONE
+from app.models.auditoria import Auditoria, TipoAccion
 from app.models.cliente_contacto import ClienteVendedor
 from app.models.crm_clasificacion import CIERRES, CrmClasificacion
 from app.models.tb_customer import TBCustomer
@@ -35,9 +36,17 @@ from app.models.whatsapp_carpetas import WhatsappCarpeta, WhatsappChatCarpeta, W
 from app.services import cliente_contacto
 from app.services.cliente_contacto import COMP_ID, ContactoError, genericos
 from app.services.clientes_busqueda import condicion_busqueda
-from app.services.permisos_service import users_with_permissions
+from app.services.permisos_service import users_with_permissions, verificar_permiso
 from app.services.whatsapp import unread
-from app.services.whatsapp_accesos import TODAS_LINEAS, Lector, con_acceso, linea_visible, oculto_familiar, visible
+from app.services.whatsapp_accesos import (
+    TODAS_LINEAS,
+    Lector,
+    con_acceso,
+    lector_de,
+    linea_visible,
+    oculto_familiar,
+    visible,
+)
 from app.services.whatsapp_vinculos import busqueda_chat, columnas_estado
 
 Filtro = Literal["mios", "sin_responder", "por_vincular", "internos"]
@@ -554,6 +563,25 @@ def legibles(db: Session, chat_ids: Sequence[int], lector: Lector, ahora: Option
         return set()
     consulta = desde_chats(con_ultimo=False)(select(C.id)).where(C.id.in_(set(chat_ids)), visible(lector, ahora))
     return set(db.scalars(consulta))
+
+
+def auditoria_sin_texto(db: Session, usuario: Usuario, filas: Sequence[Auditoria]) -> Set[int]:
+    """The audit rows whose message text this user may not read (owner 28/12: "Solo el que tiene acceso al
+    whatsapp"): an edited message of a chat that is not in his inbox, or whose chat is gone."""
+    ediciones = {f.id: f.entidad_id for f in filas if f.tipo_accion == TipoAccion.WHATSAPP_MENSAJE_EDITADO}
+    if not ediciones:
+        return set()
+    if not verificar_permiso(db, usuario, "whatsapp.ver"):
+        return set(ediciones)
+    lee = legibles(db, [c for c in ediciones.values() if c is not None], lector_de(db, usuario))
+    return {fila for fila, chat_id in ediciones.items() if chat_id not in lee}
+
+
+def sin_texto(valores: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """An audit row's values without the message's text, saying that it is hidden."""
+    if not isinstance(valores, dict) or "texto" not in valores:
+        return valores
+    return {**{k: v for k, v in valores.items() if k != "texto"}, "texto_oculto": True}
 
 
 def ids_de_cliente(db: Session, cust_id: int) -> List[int]:

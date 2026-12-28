@@ -98,7 +98,7 @@ La respuesta sale **del mismo número al que escribió el cliente**: la línea d
 2. Cambiar el texto en la caja y tocar el **tilde** azul (en la computadora también con **Enter**). Con la **X** o **Esc** queda como estaba. Si tenías una respuesta a medio escribir, vuelve al terminar.
 3. El mensaje queda con el texto nuevo y dice **Editado**, igual que en el WhatsApp del cliente.
 
-Lo puede editar quien puede responder en esa línea. El texto anterior queda guardado en la auditoría, con quién lo cambió. Si WhatsApp no lo acepta, el mensaje queda como estaba y se ve el motivo. Si WhatsApp no contesta, avisa que **puede que se haya editado**: revisá el chat antes de probar de nuevo. Las fotos, los documentos y sus textos no se editan desde Pricing.
+Lo puede editar quien puede responder en esa línea. El texto anterior queda guardado en la auditoría, con quién lo cambió. Ahí el texto lo ve solo quien puede leer ese chat. Si WhatsApp no lo acepta, el mensaje queda como estaba y se ve el motivo. Si WhatsApp no contesta, avisa que **puede que se haya editado**: revisá el chat antes de probar de nuevo. Las fotos, los documentos y sus textos no se editan desde Pricing.
 
 **Adjuntar una foto o un documento**:
 
