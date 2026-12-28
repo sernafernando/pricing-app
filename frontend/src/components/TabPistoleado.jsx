@@ -5,6 +5,7 @@ import {
 } from 'lucide-react';
 import api from '../services/api';
 import { toLocalDateString } from '../utils/dateUtils';
+import { useAsignarIgual } from '../hooks/useAsignarIgual';
 import styles from './TabPistoleado.module.css';
 
 // ── Comandos QR (texto plano escaneado) ─────────────────────────────
@@ -151,6 +152,7 @@ export default function TabPistoleado({ operador = null }) {
   });
   const [processing, setProcessing] = useState(false);
   const scanRef = useRef(null);
+  const { conPregunta, pregunta: preguntaFueraDeZona } = useAsignarIgual({ cancelar: 'No asignar' });
 
   // Buffer de etiquetas sin logística (doble escaneo para asignar)
   const sinLogisticaBuffer = useRef([]);
@@ -371,13 +373,32 @@ export default function TabPistoleado({ operador = null }) {
     // Pistolear
     setProcessing(true);
     try {
-      const { data } = await api.post('/etiquetas-envio/pistolear', {
-        shipping_id: parsed.shippingId,
-        caja: cajaActiva,
-        logistica_id: Number(logisticaId),
-        operador_id: operador.operadorActivo.id,
-        ...(enBuffer && { forzar_asignacion: true }),
-      });
+      let preguntado = null;
+      const respuesta = await conPregunta(
+        (extra) =>
+          api.post('/etiquetas-envio/pistolear', {
+            shipping_id: parsed.shippingId,
+            caja: cajaActiva,
+            logistica_id: Number(logisticaId),
+            operador_id: operador.operadorActivo.id,
+            ...(enBuffer && { forzar_asignacion: true }),
+            ...extra,
+          }),
+        {
+          envio: parsed.shippingId,
+          onPregunta: (info) => {
+            preguntado = info;
+            if (ttsEnabled) playSound('invalid_scan');
+          },
+        },
+      );
+      if (!respuesta) {
+        addLog('error', `${parsed.shippingId}: no se asignó ni se pistoleó. ${preguntado.message}`, {
+          shippingId: parsed.shippingId,
+        });
+        return;
+      }
+      const { data } = respuesta;
 
       // Limpiar del buffer si se asignó por doble escaneo
       if (enBuffer) {
@@ -476,6 +497,8 @@ export default function TabPistoleado({ operador = null }) {
 
   return (
     <div className={styles.container}>
+      {preguntaFueraDeZona}
+
       {/* Controles superiores */}
       <div className={styles.controlsBar}>
         <div className={styles.controlGroup}>

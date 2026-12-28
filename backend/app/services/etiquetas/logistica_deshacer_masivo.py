@@ -21,7 +21,7 @@ from app.models.etiqueta_envio import EtiquetaEnvio
 from app.models.etiqueta_envio_logistica_historial import EtiquetaEnvioLogisticaHistorial
 from app.models.logistica import Logistica
 from app.models.usuario import Usuario
-from app.services.etiquetas.logistica_historial_consulta import motivo_no_deshacer_con
+from app.services.etiquetas.logistica_historial_consulta import es_cambio, motivo_no_deshacer_con
 from app.services.etiquetas.logistica_historial_origen import marcar_origen_logistica
 
 _Historial = EtiquetaEnvioLogisticaHistorial
@@ -71,7 +71,7 @@ def _ultimos_cambios(db: Session, shipping_ids: Set[str]) -> Dict[str, EtiquetaE
         .over(partition_by=_Historial.shipping_id, order_by=(_Historial.cambiado_en.desc(), _Historial.id.desc()))
         .label("orden")
     )
-    sub = db.query(_Historial.id, orden).filter(_Historial.shipping_id.in_(shipping_ids)).subquery()
+    sub = db.query(_Historial.id, orden).filter(_Historial.shipping_id.in_(shipping_ids), es_cambio()).subquery()
     filas = db.query(_Historial).join(sub, sub.c.id == _Historial.id).filter(sub.c.orden == 1).all()
     return {h.shipping_id: h for h in filas}
 

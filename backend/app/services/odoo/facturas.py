@@ -116,6 +116,14 @@ class Renglon:
     cantidad: Decimal
     precio_neto: Decimal  # per unit, without VAT, in the invoice's currency
     iva: Decimal  # the rate: 21, 10.5
+    # What one given for free was worth, as `precio_neto`, which is 0 (owner, 28/12: the customer sees it).
+    waived_price: Optional[Decimal] = None
+
+    def odoo_price(self) -> dict[str, float]:
+        """The only place that says how a shipping given for free is printed: with its price and 100 % off."""
+        if self.waived_price:
+            return {"price_unit": float(self.waived_price), "discount": 100.0}
+        return {"price_unit": float(self.precio_neto)}
 
 
 @dataclass(frozen=True)
@@ -135,6 +143,8 @@ class Factura:
             raise ValueError("cotizacion is pesos per unit: 1 for ARS, the real rate for any other currency")
         if any(r.cantidad <= 0 or r.precio_neto < 0 for r in self.renglones):
             raise ValueError("a line needs a positive quantity and a price that is not negative")
+        if any(r.waived_price and r.precio_neto for r in self.renglones):
+            raise ValueError("a line given for free is not charged")
 
     def huella(self) -> str:
         """Identifies the content: equal amounts written differently (10, 10.00) are the same content."""
@@ -142,7 +152,11 @@ class Factura:
         def simple(valor: Any) -> str:
             return f"{valor.normalize():f}" if isinstance(valor, Decimal) else str(valor)
 
-        return hashlib.sha256(json.dumps(asdict(self), sort_keys=True, default=simple).encode()).hexdigest()
+        content = asdict(self)
+        for line in content["renglones"]:
+            if line["waived_price"] is None:  # the ones already sent did not say it
+                del line["waived_price"]
+        return hashlib.sha256(json.dumps(content, sort_keys=True, default=simple).encode()).hexdigest()
 
 
 @dataclass(frozen=True)
@@ -272,7 +286,7 @@ class _Odoo:
                         "product_id": productos[r.item_id],
                         "name": r.descripcion,
                         "quantity": float(r.cantidad),
-                        "price_unit": float(r.precio_neto),
+                        **r.odoo_price(),
                         "tax_ids": [[6, 0, [impuestos[r.iva]]]],
                     },
                 ]

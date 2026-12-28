@@ -139,9 +139,10 @@ def test_they_are_never_beside_a_real_one_but_for_the_shipping(client, db) -> No
     for path, body in ((f"{URL}/calcular", {"lineas": lines}), (URL, _pedido(lineas=lines, total="157421.00"))):
         r = client.post(path, json=body)
         assert r.status_code == 422 and MIXED in _mensaje(r)
-    db.add(ProductoERP(item_id=ENVIOS[0], codigo="ENVIO", descripcion="Envío demo", iva=21.0, activo=True))
+    # The other one, 460, only comes in with its shipment: `test_sale_shipping_charge_postgres`.
+    db.add(ProductoERP(item_id=ENVIOS[1], codigo="ENVIO", descripcion="Envío demo", iva=21.0, activo=True))
     db.flush()
-    with_shipping = [_linea("130000", item_id=SCREEN), _linea("8000", item_id=ENVIOS[0])]
+    with_shipping = [_linea("130000", item_id=SCREEN), _linea("8000", item_id=ENVIOS[1])]
     assert _guardar(client, lineas=with_shipping)["neto"] == "138000.00"
 
 

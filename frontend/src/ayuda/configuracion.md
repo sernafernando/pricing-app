@@ -8,7 +8,7 @@ Permiso: Pedile a un administrador el permiso para configurar los envíos Flex.
 
 Sirve para configurar todo lo que rodea a los envíos Flex: los operadores que se identifican con PIN, los costos de envío por logística y cordón, el recargo por lluvia, las logísticas disponibles y los transportes interprovinciales.
 
-Al entrar ves el título **Config Operaciones** y cinco pestañas: **Operadores**, **Costos Envío**, **Logísticas**, **Transportes** y **Tamaños de bulto**.
+Al entrar ves el título **Config Operaciones** y seis pestañas: **Operadores**, **Costos Envío**, **Precios Envío**, **Logísticas**, **Transportes** y **Tamaños de bulto**.
 
 Esta pantalla no oculta botones según permisos: quien tiene acceso ve todas las acciones.
 
@@ -44,6 +44,14 @@ Si no hay logísticas activas, dice No hay logísticas activas. Crealas primero 
 Más abajo está **Offset por Lluvia**, que define un recargo adicional sobre el costo turbo cuando llueve. El texto aclara: Recargo adicional sobre el costo turbo cuando hay lluvia. Solo se aplica a envíos marcados como turbo + lluvia.
 
 Elegí el **Tipo:** **Fijo ($)** o **Porcentaje (%)**, cargá el **Valor:** y, si es mayor que cero, la pantalla muestra un ejemplo con Ej: turbo $3400 → $.... Cuando hay cambios aparece **Guardar**. Al guardar bien muestra **Offset lluvia guardado**; si el valor no es válido, avisa **Valor de lluvia inválido**.
+
+### Precios Envío
+
+Es lo que le cobramos al cliente por el envío de una venta por fuera, con IVA. Lo que nos cobra la logística está en **Costos Envío**.
+
+La tabla tiene un precio por zona (**CABA**, **Cordón 1**, **Cordón 2** y **Cordón 3**) y por tamaño (**Chico**, **Mediano** y **Grande**). La zona sale del código postal; si el envío va por un transporte, es la zona del transporte. El tamaño sale de las medidas de los productos, con los cortes de **Tamaños de bulto**. La última columna muestra lo que nos cuesta hoy cada zona, sin IVA, de la logística más barata a la más cara.
+
+Para cambiar un precio escribilo, elegí desde qué fecha vale en su zona y tocá **Guardar todo**. Con una fecha futura, el de hoy sigue valiendo hasta ese día y abajo se lee el que viene. Un cambio vale para los envíos que se carguen desde esa fecha: los que ya tienen su precio no se mueven.
 
 ### Logísticas
 
@@ -90,6 +98,7 @@ Usá **Guardar**. Cada cambio queda registrado con quién lo hizo y cuándo.
 | Operadores | Casilla **Mostrar inactivos** | PIN, Nombre, Estado, Acciones |
 | Operadores (Tabs con PIN) | Sin filtros | Página, Tab, Timeout, Estado, Acciones |
 | Costos Envío | Sin filtros; fecha de vigencia por logística | Logística, CABA, Cordon 1, Cordon 2, Cordon 3 |
+| Precios Envío | Sin filtros; fecha de vigencia por zona | Zona, Chico, Mediano, Grande, Nos cuesta hoy |
 | Costos Envío (Offset por Lluvia) | Sin filtros | Tipo y Valor del recargo |
 | Logísticas | Sin filtros | Color, Nombre, Estado, Acciones |
 | Transportes | Sin filtros | Color, Nombre, CUIT, Dirección, CP, Localidad, Teléfono, Horario, Estado, Acciones |
@@ -100,6 +109,7 @@ Usá **Guardar**. Cada cambio queda registrado con quién lo hizo y cuándo.
 - **Agregar** en Tabs con PIN: guarda la configuración de una pestaña.
 - **Guardar** y **Cancelar** en las ediciones de operadores, logísticas y transportes.
 - **Guardar** y **Guardar todo** en Costos Envío: guardan una fila o todas las logísticas con cambios.
+- **Guardar todo** en Precios Envío: guarda todos los precios que cambiaste, o ninguno si uno está mal.
 - **Guardar** en Offset por Lluvia: guarda el recargo por lluvia.
 - Interruptores de estado: activan o desactivan operadores, tabs con PIN, logísticas y transportes.
 - El ícono de tacho en Tabs con PIN, Logísticas y Transportes: elimina la configuración o desactiva el registro.

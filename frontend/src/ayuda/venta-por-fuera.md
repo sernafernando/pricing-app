@@ -69,8 +69,23 @@ Al abrir una venta guardada aparece la caja **Factura** (al costado en la comput
 Si está habilitado, al abrir una venta guardada aparece la caja **Envío**, debajo de **Factura**. El envío se puede cargar **antes de facturar**. Mientras la página está en pruebas, viene apagado: los envíos son de verdad y los vería Preparación.
 
 1. Tocá **Cargar envío**. Se abre la misma ventana que en **Preparación → Pedidos Pendientes**, con el nombre, el teléfono y la dirección del cliente ya puestos.
-2. Revisá la dirección, elegí la **Logística** y, si va al interior, el **Transporte**. Tocá **Crear envío**.
+2. Revisá la dirección, elegí la **Logística** y, si va al interior, el **Transporte**. Tocá **Crear envío**. Si esa logística no hace la zona del destino, la app te avisa: tocá **Asignar igual** para cargarlo así o **Elegir otra** para cambiarla.
 3. El envío queda en **Preparación → Envíos Flex**, como cualquier otro. Desde la caja, tocá su número para verlo ahí o **Imprimir etiqueta** para imprimir una por bulto: sale con los productos de la venta.
+
+### Lo que se le cobra al cliente
+
+Al cargar el envío, la venta suma sola una línea **Gastos de envío**, con el precio de la tabla según la **zona** y el **tamaño**. La zona sale del código postal; con **Transporte**, sale de la dirección del transporte, porque solo se cobra el viaje hasta ahí. El tamaño sale de las medidas de todos los productos de la venta. La tabla está en **Config Operaciones → Precios Envío**.
+
+- **Bonificar:** un toque en la línea, y **Guardar borrador**. No se le cobra, y queda anotado quién lo bonificó, cuándo y cuánto valía. En la factura sale con su precio y 100 % de descuento. **Volver a cobrar** lo deshace.
+- **Otro precio:** escribilo en la línea. Queda ese aunque cambie la dirección, y al lado aparece **Usar el de la tabla** para volver.
+- **Si cambian la dirección, el transporte o los productos**, el precio de la tabla se calcula de nuevo. Si la dirección o el transporte se cambian en Envíos Flex, el precio se actualiza recién cuando abrís la venta y la guardás: hacelo antes de facturar. Si cambia la tabla, las ventas ya cargadas no se mueven.
+- **Si falta algo** (el código postal no tiene zona, un producto no tiene medidas o no hay un precio cargado), la ventana lo pide. Nunca se cobra $ 0 sin que alguien lo decida.
+- **Un segundo envío** no se cobra solo: marcá **Cobrarle también este envío al cliente** en la ventana, o tocá **Cobrar este envío** en la caja. Corregir un envío que no se cobra no cambia lo que paga el cliente, tampoco si el primero se canceló.
+- **Si el envío se cancela o se borra**, acá o en Envíos Flex, la línea se va sola mientras la venta no esté facturada.
+- **Con la venta ya facturada**, el envío se carga igual, la factura no cambia y la caja dice **No se le cobra**.
+- **El precio del pedido** no toca el envío: la diferencia la toman los productos.
+
+### Después de cargarlo
 
 - **Corregir:** se puede hasta que se pistolea o sale. Después, se corrige en Envíos Flex.
 - **Cargar otro envío:** solo si la venta sale en dos envíos. Los dos se pagan.
@@ -143,6 +158,8 @@ Al abrir una venta guardada aparece su chat, con lo más nuevo arriba. **Es inte
 **Dice que alguien cambió la venta.** Otra persona la guardó mientras la tenías abierta y tus cambios no se guardaron. Volvé a abrirla desde la lista para ver cómo quedó.
 
 **Dice "Guardá los cambios antes de facturar".** Se factura lo que está guardado. Tocá **Guardar borrador** y después **Facturar**.
+
+**¿Por qué no puedo quitar la línea Gastos de envío?** Porque va con el envío. Si no se lo querés cobrar, tocá **Bonificar**. Si el envío no va, cancelalo en Envíos Flex y la línea se va sola.
 
 **¿Por qué no aparece el botón Cargar envío?** Porque todavía no está habilitado, porque tu usuario no tiene ese permiso o porque la venta está anulada.
 
