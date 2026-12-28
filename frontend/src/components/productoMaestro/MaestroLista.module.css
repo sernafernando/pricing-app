@@ -29,6 +29,10 @@
   gap: 8px;
 }
 
+.familia {
+  grid-column: 1 / -1;
+}
+
 .head,
 .row {
   display: grid;

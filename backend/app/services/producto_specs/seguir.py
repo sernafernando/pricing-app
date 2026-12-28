@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections import Counter
 from dataclasses import astuple, dataclass
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -90,6 +91,25 @@ def cambios_de(c: store.Calculo, notebooks: Mapping[int, store.Producto]) -> lis
 def es_sobrante(prod: store.Producto) -> bool:
     propio = (prod.codigo or "").partition("-")[0]
     return propio in SOBRANTES_DE and normalize.titulo_freedos(prod.descripcion)
+
+
+@dataclass(frozen=True)
+class Resumen:
+    """The families of notebooks, as the ABM's list filters them."""
+
+    bases: dict[int, int]  # base -> how many variants its table shows
+    variantes: set[int]
+    sin_seguir: dict[int, int]  # base -> how many of them could follow it and do not (a leftover never does)
+
+
+def resumen(db: Session) -> Resumen:
+    """A base is a notebook with variants that is not itself a variant; without variants it is not a base."""
+    notebooks = {p.item_id: p for p in store.productos(db) if p.tipo == NOTEBOOK}
+    raices = store.familias_de(db, notebooks.values()).raices()
+    tabla = ProductoSpec.__table__
+    sueltas = set(db.execute(select(tabla.c.item_id).where(tabla.c.hereda.is_(False))).scalars())
+    pendientes = (base for v, base in raices.items() if v in sueltas and not es_sobrante(notebooks[v]))
+    return Resumen(dict(Counter(raices.values())), set(raices), dict(Counter(pendientes)))
 
 
 @dataclass(frozen=True)
