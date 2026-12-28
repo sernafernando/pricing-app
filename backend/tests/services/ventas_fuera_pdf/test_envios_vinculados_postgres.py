@@ -36,7 +36,7 @@ from app.models.venta_fuera_pdf import VentaFueraOperacionLinea
 from app.routers import ventas_fuera_pdf
 from app.scripts import vincular_envios_ventas_fuera as script
 from app.services.ventas_fuera_pdf import envios_vinculados as ev
-from app.services.ventas_fuera_pdf import listado
+from app.services.ventas_fuera_pdf import listado, overrides
 from app.workers.handlers import ventas_fuera_envios as handler
 from tests.conftest import _patch_pg_types_for_sqlite, _restore_pristine_pg_types
 from tests.services.sell._schema import throwaway_schema
@@ -749,6 +749,17 @@ class TestEnvioEscritoAMano:
         ev.responder(db, pregunta["id"], es_de_esta_venta=True, usuario_id=7, alcance=None)
         assert self._fila(db)["lineas"][1]["costo"] == 5000.0
 
+    def test_the_fixed_cost_of_another_document_does_not_count_here(self, db):
+        for ct in (1, 2):
+            _venta(db, ct, pedido=70 + ct, lineas=(A_MANO[1],))
+            _envio(db, 10 + ct, manual_soh_id=70 + ct, manual_bra_id=1)
+        _sync(db)
+        ids = {f["numero"]: f["lineas"][1]["id"] for f in _listar(db).operaciones}
+        overrides.guardar(db, ids[1], {"costo_unitario": 1}, recordar_mapeo=False, usuario_id=7)
+        overrides.guardar(db, ids[2], {"costo_unitario": None}, recordar_mapeo=False, usuario_id=7)
+        costos = {f["numero"]: f["lineas"][1]["precio_costo"] for f in _listar(db).operaciones}
+        assert costos == {1: 1.0, 2: 5000.0}
+
     def test_the_answer_of_a_fix_shows_the_same_line(self, db):
         op = _venta(db, 1, pedido=70, lineas=(A_MANO[1],))
         _envio(db, 11, manual_soh_id=70, manual_bra_id=1)
@@ -759,6 +770,22 @@ class TestEnvioEscritoAMano:
             )
         ).one()
         assert listado.linea_listado(db, ln, True) == self._fila(db)["lineas"][1]
+
+    @pytest.mark.parametrize("costo", [0.5, 1, 800])
+    def test_a_cost_typed_by_a_user_wins_and_removing_it_brings_the_real_one_back(self, db, costo):
+        _venta(db, 1, pedido=70, lineas=(A_MANO[1],))
+        _envio(db, 11, manual_soh_id=70, manual_bra_id=1)
+        _sync(db)
+        con_real = self._fila(db)
+        linea_id = con_real["lineas"][1]["id"]
+        overrides.guardar(db, linea_id, {"costo_unitario": costo}, recordar_mapeo=False, usuario_id=7)
+        fila = self._fila(db)
+        assert [ln["precio_costo"] for ln in fila["lineas"]] == [60000.0, costo]
+        assert fila["lineas"][1]["envios_reales"] == []
+        overrides.quitar(db, linea_id, usuario_id=7)
+        otra_vez = self._fila(db)
+        assert [otra_vez[k] for k in ("costo", "total_gauss")] == [con_real[k] for k in ("costo", "total_gauss")]
+        assert otra_vez["lineas"][1]["envios_reales"] == con_real["lineas"][1]["envios_reales"]
 
 
 class TestEndpoints:

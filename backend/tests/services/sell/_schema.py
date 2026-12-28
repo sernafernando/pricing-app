@@ -69,6 +69,14 @@ _ENVIOS_COLUMNAS = (
 VENTAS_FUERA_ENVIOS = f"CREATE TABLE IF NOT EXISTS {_ENVIOS_COLUMNAS}"
 VENTAS_FUERA_ENVIOS_TEMP = f"CREATE TEMP TABLE IF NOT EXISTS {_ENVIOS_COLUMNAS} ON COMMIT DROP"
 
+# The manual fixes of the sales por fuera, which the same source reads to respect a cost typed by a user.
+_FIXES_COLUMNAS = (
+    "ventas_fuera_linea_overrides (id SERIAL PRIMARY KEY, origen VARCHAR(10), empresa VARCHAR(200), tipo VARCHAR(2), "
+    "letra VARCHAR(1), punto_venta INTEGER, numero INTEGER, renglon INTEGER, costo_unitario NUMERIC(18, 6))"
+)
+VENTAS_FUERA_FIXES = f"CREATE TABLE IF NOT EXISTS {_FIXES_COLUMNAS}"
+VENTAS_FUERA_FIXES_TEMP = f"CREATE TEMP TABLE IF NOT EXISTS {_FIXES_COLUMNAS} ON COMMIT DROP"
+
 
 _CREDIT_NOTE_STAND_INS = (
     "CREATE TABLE IF NOT EXISTS tb_commercial_transactions (ct_transaction BIGINT PRIMARY KEY, ct_date TIMESTAMP)",
@@ -156,6 +164,13 @@ def throwaway_schema(
         with engine.begin() as conn:
             conn.execute(text(PRICING_CONSTANTS))
             conn.execute(text(VENTAS_FUERA_ENVIOS))
+            # Not in a world as it was before the migration that creates the fixes (it adds this column too).
+            con_fixes = text(
+                "SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema() "
+                "AND table_name = 'ventas_fuera_operacion_lineas' AND column_name = 'override_estado'"
+            )
+            if conn.scalar(con_fixes):
+                conn.execute(text(VENTAS_FUERA_FIXES))
         yield engine
     finally:
         engine.dispose()

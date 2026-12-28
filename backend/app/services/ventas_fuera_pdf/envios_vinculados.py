@@ -50,6 +50,7 @@ from app.services import ventas_costo_manual as costo_manual
 from app.services.logistica_costo_service import costos_de_etiquetas
 from app.services.ventas_fuera_gbp.borrado_en_gbp import documento_presente
 from app.services.ventas_fuera_gbp.vigencia import ORIGEN_GBP, VIVO_DESDE
+from app.services.ventas_fuera_pdf.costo_erp import costo_manual_aplicado
 from app.services.ventas_fuera_pdf.tn_envio import cp_de_etiqueta
 from app.services.ventas_fuera_pdf.ventas import es_envio
 
@@ -87,8 +88,11 @@ def _a_mano() -> Any:
 
 
 def _simbolico() -> Any:
-    """SQL: the line's cost is not a cost: $ 0 or $ 1."""
-    return and_(LN.c.moneda == "ARS", func.abs(LN.c.precio_costo) <= COSTO_SIMBOLICO)
+    """SQL (inside a query over `OP`): the line's cost is not a cost: $ 0 or $ 1, and not a user's fix, which is never
+    replaced whatever it says."""
+    # Tied to THIS document: two levels below its query, SQLAlchemy would not do it by itself.
+    a_usuario = costo_manual_aplicado().correlate(OP, LN)
+    return and_(LN.c.moneda == "ARS", func.abs(LN.c.precio_costo) <= COSTO_SIMBOLICO, ~a_usuario)
 
 
 def cobra_envio(operacion_id: Any) -> Any:
