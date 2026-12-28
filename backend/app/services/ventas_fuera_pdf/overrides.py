@@ -35,6 +35,7 @@ from app.models.venta_fuera_pdf import (
     VentaFueraOperacionLinea,
 )
 from app.services import ventas_costo_manual as costo_manual
+from app.services.ventas_fuera_gbp.vigencia import ORIGEN_PRICING
 from app.services.ventas_fuera_pdf.costo_erp import (
     combos_desglosados,
     costos_unitarios,
@@ -403,7 +404,7 @@ def _recordar(
 
 def quitar(db: Session, linea_id: int, usuario_id: int, motivo: Optional[str] = None) -> VentaFueraOperacionLinea:
     """Delete the fix: the line goes back to the automatic product and its costo SI cost (a shipping line: its
-    shipment's carrier cost, `envios`). Removing a manual cost is
+    shipment's carrier cost, `envios`, or `sale_operations` for a sale of Pricing). Removing a manual cost is
     audited in the same commit. Commits."""
     linea = _linea(db, linea_id)
     override = override_de(db, linea)
@@ -415,6 +416,10 @@ def quitar(db: Session, linea_id: int, usuario_id: int, motivo: Optional[str] = 
     linea.precio_costo = _costo_erp(db, linea)
     linea.override_estado = None
     costear_sin_bloquear(db, [linea], "fix removed")
+    if linea.operacion.origen == ORIGEN_PRICING and linea.item_id in ENVIOS:
+        from app.services import sale_operations  # it imports this module
+
+        sale_operations.restore_shipping(db, linea.operacion_id)
     _auditar_costo(db, linea, antes, _foto_costo(linea, None), usuario_id, motivo)
     db.commit()
     return linea

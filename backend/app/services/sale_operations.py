@@ -79,7 +79,7 @@ def sync(db: Session, today: Optional[date] = None) -> dict[str, int]:
     done = {"operations": _add_missing(db), "shipping": 0}
     try:
         with db.begin_nested():
-            done["shipping"] = _update_shipping(db, today or datetime.now(UTC).date())
+            done["shipping"] = _update_shipping(db, _recent(today or datetime.now(UTC).date()))
     except Exception:  # noqa: BLE001 - the operations are kept without it
         logger.exception("the shipping costs of the sales of Pricing were not updated")
     return {name: count for name, count in done.items() if count}
@@ -168,6 +168,8 @@ def _operation(
                 precio=_cents(quantity * ln.precio_neto * document.cotizacion),
                 precio_costo=precio_costo(costs.get((ln.item_id, document.fecha)), quantity),
                 precio_costo_pp=ZERO,
+                # Its cost will be a carrier's, not GBP's placeholder (`envios._heredado`).
+                precio_costo_pdf=ZERO if ln.item_id in ENVIOS else None,
             )
         )
     return VentaFueraOperacion(
@@ -223,13 +225,27 @@ def _shipments(db: Session, sale_ids: Iterable[int]) -> dict[int, list[tuple[Eti
     return of_sale
 
 
-def _update_shipping(db: Session, today: date) -> int:
-    """How many invoices changed."""
+def restore_shipping(db: Session, operation_id: int) -> None:
+    """The real shipping cost of the operation's sale, once a cost typed by hand is taken away: at once, because `sync`
+    no longer looks at an old sale. The caller commits. A failure is logged and does not stop the caller."""
+    try:
+        with db.begin_nested():
+            for sale_id, _ in _sales_of(db, [operation_id]).values():
+                _update_shipping(db, DOC.pedido_id == sale_id)
+    except Exception:  # noqa: BLE001 - as `envios.costear_sin_bloquear`: the fix is removed all the same
+        logger.exception("the shipping cost of operation %s was not restored", operation_id)
+
+
+def _recent(today: date) -> ColumnElement[bool]:
     since = today - SHIPPING_WINDOW
-    recent = or_(
+    return or_(
         DOC.pedido_id.in_(select(VentaDocumento.pedido_id).where(VentaDocumento.fecha >= since)),
         DOC.pedido_id.in_(select(EtiquetaEnvio.sale_order_id).where(EtiquetaEnvio.fecha_envio >= since)),
     )
+
+
+def _update_shipping(db: Session, which: ColumnElement[bool]) -> int:
+    """Of the documents `which`. How many invoices changed."""
     costed = exists().where(LINE.operacion_id == OP.id, LINE.item_id.in_(ENVIOS), LINE.precio_costo != 0)
     shipped = exists().where(EtiquetaEnvio.sale_order_id == DOC.pedido_id)
     given_back, note = aliased(VentaDocumentoLinea), aliased(VentaDocumento)
@@ -247,7 +263,7 @@ def _update_shipping(db: Session, today: date) -> int:
     rows = db.execute(
         select(DOC.pedido_id, OP, ventas_pedidos.is_credited(DOC), charge_given_back)
         .join(OP, _is_operation_of(DOC))
-        .where(DOC.clase == FACTURA, recent, or_(shipped.correlate(DOC), costed.correlate(OP)))
+        .where(DOC.clase == FACTURA, which, or_(shipped.correlate(DOC), costed.correlate(OP)))
         .options(selectinload(OP.lineas))
         .order_by(DOC.id)
     ).all()

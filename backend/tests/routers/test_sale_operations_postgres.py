@@ -18,6 +18,7 @@ from app.models.codigo_postal_cordon import CodigoPostalCordon
 from app.models.etiqueta_envio import EtiquetaEnvio
 from app.models.logistica import Logistica
 from app.models.logistica_costo_cordon import LogisticaCostoCordon
+from app.models.producto import ProductoERP
 from app.models.venta_fuera_envio import VentaFueraEnvio
 from app.models.venta_fuera_pdf import (
     VentaFueraGbpRespaldo,
@@ -37,6 +38,7 @@ from app.models.venta_pedido import (
 from app.services import sale_operations
 from app.services import ventas_documentos_envio as envio
 from app.services.ml_daily_metrics import board
+from app.services.ventas_fuera_pdf import overrides
 from app.services.ventas_fuera_pdf.envios import costear_envios
 from app.services.ventas_fuera_pdf.ventas import VENTAS_FUERA_OFFSETS_SQL, VentasPdf
 from app.workers.handlers.odoo_invoices import SYNC_EVERY, OdooInvoicesHandler
@@ -549,12 +551,29 @@ def test_an_old_sale_is_not_looked_at_every_time(db, carrier) -> None:
     assert _shipping(db) == {1: [(0, 3000)]}
 
 
-def test_recosting_the_shipping_lines_of_tienda_nube_leaves_it(db, carrier) -> None:
+@pytest.mark.parametrize("charge", [None, 4000], ids=["ours", "charged"])
+def test_recosting_the_shipping_lines_of_tienda_nube_leaves_it(db, carrier, charge) -> None:
     sale = _sale(db)
-    _issued(db, sale, 1)
+    _issued(db, sale, 1, charge)
     _shipment(db, sale, carrier)
     _sync(db)
     assert costear_envios(db, aplicar=True, commit=False) == []
+    assert _shipping(db) == {1: [(charge or 0, 3500)]}
+
+
+def test_taking_a_typed_cost_away_brings_the_real_one_back(db, carrier, usuario) -> None:
+    """At once: nothing looks at an old sale again."""
+    db.add(ProductoERP(item_id=SHIPPING_ITEM, codigo="C460", descripcion="Gastos de Envio", costo=0, activo=True))
+    sale = _sale(db)
+    _issued(db, sale, 1, charge=4000)
+    _shipment(db, sale, carrier)
+    _sync(db)
+    line = db.scalars(select(VentaFueraOperacionLinea).where(VentaFueraOperacionLinea.item_id == SHIPPING_ITEM)).one()
+    overrides.guardar(db, line.id, {"costo_unitario": 2800}, False, usuario.id)
+    assert _shipping(db) == {1: [(4000, 2800)]}
+    overrides.quitar(db, line.id, usuario.id)
+    db.expire_all()
+    assert _shipping(db) == {1: [(4000, 3500)]}
 
 
 # --- Who writes them ---------------------------------------------------------------------------------------------
