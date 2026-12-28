@@ -20,6 +20,15 @@ Tocá **Nueva venta** y:
 4. En cada producto poné la **Cantidad** y el **precio**. Los botones **Gremio** y **Sugerido** ponen el precio que muestra Tienda hoy; también podés escribirlo, con hasta dos decimales. Ningún precio viene puesto.
 5. Revisá el **Neto**, el **IVA** y el **Total**, y tocá **Guardar borrador**.
 
+## Productos de prueba
+
+Sirven para practicar una venta completa sin tocar un producto de verdad ni su stock. Los ve y los usa solo quien tiene ese permiso; por ahora, los administradores.
+
+- Buscá **prueba** en **Productos**, o pistoleá su EAN. Dicen **Producto de prueba** en la búsqueda y en la venta.
+- Hay con serie, sin serie, con IVA 10,5 % y una PC armada con partes. El botón **Gremio** pone su precio; no tienen **Sugerido**.
+- No se mezclan con productos de verdad en la misma venta. El envío sí se puede agregar.
+- Nunca salen en una factura de verdad: solo en las de prueba.
+
 ## Con IVA, sin IVA o por markup
 
 Arriba de los productos elegís cómo cargar los precios: **Con IVA**, **Sin IVA** o **Markup %**. La pantalla abre en **Con IVA** y recuerda lo último que elegiste. Cambiar de forma no cambia el precio: debajo de cada campo se ven los otros valores.
@@ -111,9 +120,19 @@ Al abrir una venta guardada aparece su chat, con lo más nuevo arriba. **Es inte
 
 **¿Por qué un cliente guardado dice "Está inactivo"?** Porque lo desactivaron después de cargar la venta. Para volver a guardarla hay que elegir otro.
 
-**¿Por qué un cliente dice "Falta pasarlo a Odoo"?** Porque todavía no tiene su ficha propia en Pricing, que es la que se usa para facturar. Se muestra para que sepas que existe, pero no se puede elegir.
+**¿Qué quiere decir "Pasando a Odoo…"?** Que ese cliente o producto todavía no estaba en Odoo y está pasando solo, porque lo elegiste. No hace falta esperar: seguí cargando la venta y guardala. Cuando termina, el aviso desaparece. Solo para facturar tiene que estar en Odoo.
 
-**¿Por qué no puedo elegir un producto?** Debajo del nombre está el motivo: falta pasarlo a Odoo o su IVA no se puede facturar.
+**Dice "Todavía no está en Odoo".** Al lado está el motivo. La venta se guarda igual:
+
+- **El pase a Odoo está apagado:** queda esperando y pasa solo cuando se encienda.
+- **Odoo no contesta, o no lo aceptó:** se vuelve a intentar solo.
+- **Ya hay un contacto con su documento:** alguien tiene que vincularlo en Odoo. Avisale a un administrador.
+- **Al producto le falta un dato:** hay que corregirlo en GBP.
+- **Es un producto de prueba:** todavía no se pasan a Odoo. La venta se guarda, pero para facturarla (prueba) hay que esperar a que se habiliten.
+
+**¿Por qué no puedo elegir un cliente o un producto?** Debajo del nombre está el motivo: el cliente está inactivo o es nuestra propia empresa, o el IVA del producto no se puede facturar.
+
+**Dice que los productos de prueba y los de verdad no van en la misma venta.** Quitá unos u otros. Si estabas practicando, dejá solo los de prueba.
 
 **¿Por qué el botón Gremio o Sugerido está apagado?** Porque ese producto no tiene ese precio en Tienda. Escribí el precio a mano.
 

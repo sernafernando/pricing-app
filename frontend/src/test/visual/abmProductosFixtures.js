@@ -221,3 +221,41 @@ export const CATEGORIAS = [
   { id: 61, nombre: 'CONECTIVIDAD', activa: true, subcategorias: [{ id: 3855, nombre: 'ANTENAS WIFI', activa: true }] },
   { id: 46, nombre: 'NOTEBOOK', activa: true, subcategorias: [{ id: 3901, nombre: 'OFICINA', activa: true }] },
 ];
+
+const imagenDe = (item_id, sufijo, ram_gb, disco_gb, so_edicion, over = {}) => ({
+  item_id,
+  codigo: sufijo ? `${COD}-${sufijo}` : COD,
+  sufijo,
+  ram_gb,
+  disco_gb,
+  so_nombre: so_edicion ? 'Windows' : 'FreeDOS',
+  so_edicion,
+  problema: null,
+  cargar_en: null,
+  version: `v${item_id}`,
+  ...over,
+});
+
+export const IMAGENES = {
+  item_id: 4874,
+  codigo: COD,
+  foto: { ancho: 1200, alto: 1000, esquinas: [[182, 70], [1018, 70], [1018, 596], [182, 596]], pantalla: 'negra', version: 'f1' },
+  linea: 'Ryzen 5',
+  procesador: 'AMD Ryzen 5',
+  pantalla: '14" WUXGA',
+  logo: 'manual',
+  logo_fabrica: true,
+  falta: null,
+  listas: 5,
+  imagenes: [
+    imagenDe(9000, null, 16, 512, null),
+    imagenDe(9005, 'OB', null, null, null, {
+      so_nombre: null, version: null, cargar_en: 9005, problema: 'No se entiende «OB». Faltan RAM, disco y sistema',
+    }),
+    imagenDe(9002, '1T', 16, 1024, null),
+    imagenDe(9003, '1TWH', 16, 1024, 'Home'),
+    imagenDe(9007, '321TWP', 32, 1024, 'Pro'),
+    imagenDe(9009, '32WH', 32, 512, 'Home'),
+  ],
+  can_edit: true,
+};

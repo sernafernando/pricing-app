@@ -55,7 +55,7 @@ from app.services.logistica_costo_service import costos_de_etiquetas
 from app.services.ventas_fuera_gbp.borrado_en_gbp import documento_presente
 from app.services.ventas_fuera_gbp.vigencia import ORIGEN_GBP, VIVO_DESDE
 from app.services.ventas_fuera_pdf.tn_envio import cp_de_etiqueta
-from app.services.ventas_fuera_pdf.ventas import es_envio
+from app.services.ventas_fuera_pdf.ventas import es_envio_a_mano, es_linea_de_envio
 
 SEGURO, PROBABLE, CONFIRMADO, RECHAZADO = "seguro", "probable", "confirmado", "rechazado"
 CUENTAN = (SEGURO, CONFIRMADO)
@@ -84,15 +84,8 @@ class EnvioYaRespondido(Exception):
     """The tie is not waiting for an answer."""
 
 
-def _a_mano() -> Any:
-    """SQL: a shipping line typed by hand: no product, and named envío."""
-    nombre = or_(*(LN.c.articulo.ilike(f"%{palabra}%") for palabra in ("envio", "envío", "ENVÍO")))
-    return and_(LN.c.item_id.is_(None), nombre)
-
-
 def _de_envio() -> Any:
-    """SQL: a line that charges the shipping: an item of the catalogue or one typed by hand."""
-    return or_(es_envio(LN.c.item_id), _a_mano())
+    return es_linea_de_envio(LN.c.item_id, LN.c.articulo)
 
 
 def _simbolico() -> Any:
@@ -234,7 +227,13 @@ def con_costo_propio(db: Session) -> list[Any]:
         db.execute(
             select(OP.c.letra, OP.c.punto_venta, OP.c.numero, LN.c.articulo, LN.c.moneda, LN.c.precio_costo)
             .select_from(OP.join(LN, LN.c.operacion_id == OP.c.id))
-            .where(OP.c.origen == ORIGEN_GBP, OP.c.tipo == FACTURA, OP.c.fecha >= VIVO_DESDE, _a_mano(), ~_simbolico())
+            .where(
+                OP.c.origen == ORIGEN_GBP,
+                OP.c.tipo == FACTURA,
+                OP.c.fecha >= VIVO_DESDE,
+                es_envio_a_mano(LN.c.item_id, LN.c.articulo),
+                ~_simbolico(),
+            )
             .order_by(OP.c.fecha, OP.c.id, LN.c.renglon)
         )
     )

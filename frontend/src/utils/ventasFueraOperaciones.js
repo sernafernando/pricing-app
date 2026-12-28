@@ -14,9 +14,6 @@ export function factorCostoD(operacion) {
   return factor > 0 ? factor : null;
 }
 
-/** The TN shipping items (backend `ventas.ENVIOS`): their cost is the carrier's charge, taken as is, never × Costo D. */
-export const ITEMS_ENVIO = [460, 2953];
-
 export const PAGE_SIZE = 50;
 
 /** Why a line has no product, as the listado and /sin-producto/resumen name it. */
@@ -108,7 +105,7 @@ export function lineaParaModalCosto(linea, operacion) {
   const precio = Number(linea.precio) || 0;
   const sinCosto = linea.precio_costo === null || linea.precio_costo === undefined;
   const precioCosto = Number(linea.precio_costo) || 0;
-  const envio = ITEMS_ENVIO.includes(linea.item_id);
+  const envio = Boolean(linea.sin_costo_d); // a shipping line: its cost as is, never × Costo D
   const factor = factorCostoD(operacion);
   return {
     codigo_item: linea.codigo,
