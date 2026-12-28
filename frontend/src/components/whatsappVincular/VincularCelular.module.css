@@ -57,7 +57,7 @@
   width: 248px;
   max-width: 100%;
   padding: 12px;
-  background: #fff;
+  background: var(--cf-qr-bg);
   border-radius: 12px;
   image-rendering: pixelated;
 }

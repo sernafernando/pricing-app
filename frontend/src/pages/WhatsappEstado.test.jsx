@@ -1,6 +1,6 @@
 /**
  * "Estado de WhatsApp" (whatsapp.config): each line's health, so the owner can confirm the WAHA webhook after deploying
- * it. It reads, and links an unlinked phone. it only reads `GET /whatsapp/estado`. Invented sessions.
+ * it. It reads and links an unlinked phone; it only reads `GET /whatsapp/estado`. Invented sessions.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, within } from '@testing-library/react';
