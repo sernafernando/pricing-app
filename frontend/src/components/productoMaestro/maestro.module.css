@@ -24,6 +24,8 @@
 /* Segmented tabs */
 .tablist {
   display: flex;
+  max-width: 100%;
+  overflow-x: auto;
   gap: 4px;
   background: var(--cf-bg-hover);
   padding: 4px;
@@ -31,6 +33,8 @@
 }
 
 .tab {
+  flex-shrink: 0;
+  white-space: nowrap;
   appearance: none;
   border: 0;
   background: transparent;

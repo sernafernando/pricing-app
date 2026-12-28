@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 
 import pytest
 
@@ -30,21 +30,18 @@ def test_reads_the_connected_number(me, numero):
 
 
 @pytest.mark.parametrize(
-    "numero,conectado,leida_hace,motivo",
+    "numero,conectado,motivo",
     [
-        (PROPIO, PROPIO, None, None),
-        (PROPIO, AJENO, 0, "otro_numero"),
-        (PROPIO, None, 0, "sin_conectado"),
-        (None, None, 0, "sin_conectado"),
-        (None, PROPIO, 0.5, None),  # being read until now: the phone it already had
-        (None, PROPIO, 2, "falta_numero"),
-        ("5491140000000", "541140000000", None, None),  # a landline: WhatsApp names it without the 9
-        ("5491140000000", "541140000001", None, "otro_numero"),
-        (None, PROPIO, None, "falta_numero"),
+        (PROPIO, PROPIO, None),
+        (PROPIO, AJENO, "otro_numero"),
+        (PROPIO, None, "sin_conectado"),
+        (None, None, "sin_conectado"),
+        (None, PROPIO, "falta_numero"),  # never taken from the phone connected
+        ("5491140000000", "541140000000", None),  # a landline: WhatsApp names it without the 9
+        ("5491140000000", "541140000001", "otro_numero"),
     ],
 )
-def test_only_the_lines_own_phone_may_store(numero, conectado, leida_hace, motivo):
-    leida = None if leida_hace is None else AHORA - timedelta(hours=leida_hace)
-    phone = WhatsappPhone(numero=numero, last_reconciled_at=leida)
-    assert rechazo(phone, conectado, AHORA) == motivo
-    assert phone.numero == (numero or PROPIO if motivo is None else numero)
+def test_only_the_lines_own_phone_may_store(numero, conectado, motivo):
+    phone = WhatsappPhone(numero=numero)
+    assert rechazo(phone, conectado) == motivo
+    assert phone.numero == numero

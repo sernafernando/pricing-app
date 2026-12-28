@@ -47,6 +47,22 @@ El **Costo SI** se puede pisar desde la ficha, como una carga manual de costo en
 - Los campos van agrupados por componente, cada grupo con cuántos tiene completos. Cada campo dice de dónde salió: **ML** (la publicación ganadora), **ERP** (el nombre del producto), **Combo** (los componentes de la PC) o **Manual** (cargado a mano). Mientras no guardes, lo que escribiste dice **Manual · sin guardar**.
 - Marcá **No aplica** en un campo que no corresponde (por ejemplo, la placa de video dedicada de una notebook que no tiene): queda vacío pero cuenta como completo.
 - **Precargar de nuevo** vuelve a leer el producto de Mercado Libre, del nombre del ERP y del combo. Lo cargado a mano y lo marcado como **No aplica** no se pisa.
+- Si el título de GBP dice **FDOS** o **FreeDOS**, el sistema es **FreeDOS**, aunque Mercado Libre diga otra cosa. Solo lo cambia una carga a mano.
+- Si una publicación **finalizada** o borrada contradice el título de GBP, vale el título. Lo que el título no dice se sigue tomando de la publicación.
+- Una pantalla de **15** con resolución 16:9 (por ejemplo, 1920x1080) se guarda como **15,6**, que es la medida real.
+
+### Notebooks base y sus variantes
+
+Una variante es una notebook armada sobre otra: su código es el de la base más un guion y lo que cambia (por ejemplo, `-32WH` es 32 GB de RAM y Windows Home). Todo lo demás es **igual a la base**, incluido el sistema.
+
+- **Corregir la base corrige sus variantes** en el mismo guardado. Antes de guardar, el aviso **Al guardar también se corrigen las variantes** muestra cada dato que cambia, en cuáles y cuáles **No cambian** porque su código o su título ya dicen otra cosa.
+- Vaciar un dato de la base no borra el de la variante: cada una vuelve a su propio dato, si lo tiene.
+- La pestaña **Variantes** de la base las lista con su RAM, disco y sistema; lo que cambia está resaltado.
+- En la ficha de una variante, cada dato dice **Base** o **Código** y no se edita ahí: **Abrir la base** lleva a donde se corrige (este botón está en ABM de productos).
+- **No se entiende «…»** quiere decir que el final del código no se puede leer. Con **Cargar a mano** se completan la RAM, el disco y el sistema de esa variante.
+- **El título dice FreeDOS**, en una variante cuyo código dice Windows, marca una contradicción: hay que cargar el sistema a mano.
+- **Todavía no sigue a la base** aparece en las variantes que ya existían y en las que alguien cargó a mano antes de que llegara su base: conservan sus datos y se editan como siempre hasta que se les aplique la regla.
+- Una variante nueva aparece sola, ya con los datos de la base, a los pocos minutos de entrar en Pricing.
 
 ### Pestaña Mercado (con permiso Ver datos de mercado)
 

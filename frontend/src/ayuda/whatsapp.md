@@ -19,7 +19,9 @@ Con el permiso **Responder chats de WhatsApp** (whatsapp.responder) se contesta 
 
 ## Vincular el celular de una línea
 
-Si el celular de una línea se desvincula, no entran ni salen mensajes y arriba de la Bandeja aparece un aviso con **Vincular celular**. Lo ven el dueño de la línea y, si la línea es compartida, todos los que usan WhatsApp. No hace falta ningún otro permiso.
+Si el celular de una línea se desvincula, no entran ni salen mensajes y arriba de la Bandeja aparece un aviso con **Vincular celular**. Lo ven el dueño de la línea y, si la línea es compartida, todos los que usan WhatsApp. Quien configura WhatsApp ve el de todas las líneas. Cada línea tiene su renglón y su botón: se vinculan en cualquier orden.
+
+La cruz cierra el aviso de esa línea en tu navegador. Vuelve a aparecer si la línea se vincula y se desvincula otra vez, si cambia lo que hay que hacer, o al otro día si sigue caída.
 
 1. Tocá **Vincular celular**. Pricing prepara la conexión y muestra un código.
 2. En el celular de la línea abrí WhatsApp, entrá en **Dispositivos vinculados** y tocá **Vincular dispositivo**.
@@ -28,7 +30,9 @@ Si el celular de una línea se desvincula, no entran ni salen mensajes y arriba 
 - El código se renueva solo. Si nadie lo escanea en unos minutos dice **El código venció**: tocá **Generar otro código**.
 - **Ese celular tiene otro número**: se escaneó con un celular que no es el de la línea. Pricing lo desvincula y no guarda ninguno de sus chats.
 - Vincula una persona a la vez: si otra lo está haciendo, Pricing dice quién.
-- Si el aviso dice que falta cargar el número, o WhatsApp pide una clave de acceso, avisale a quien configura WhatsApp.
+- Si la línea todavía no tiene su número, la ventana lo pide antes de mostrar el código: escribilo con código de área y tocá **Seguir**. Se escribe una sola vez y solo se puede vincular ese celular; después lo cambia quien configura WhatsApp.
+- El mismo número no puede estar en dos líneas: si ya es de otra, Pricing dice de cuál.
+- Si WhatsApp pide una clave de acceso, avisale a quien configura WhatsApp.
 - No compartas el código ni le saques foto: quien lo escanea conecta su WhatsApp a la línea.
 
 ## Cómo se usa

@@ -176,6 +176,18 @@ def test_another_phone_connected_or_a_line_down_reads_no_contacts(client, auth_h
     assert "/api/contacts/all" not in waha["leidos"] and waha["pedidos"] == []
 
 
+def test_a_line_without_its_number_reads_no_contacts_and_says_where_to_write_it(client, auth_headers, db, lineas, waha):
+    """Also with a phone connected: its number is never taken from it."""
+    chat = lineas["general"]
+    db.get(WhatsappPhone, chat.phone_id).numero = None
+    db.commit()
+    r = client.get(URL.format(chat.id), headers=auth_headers)
+    assert r.status_code == 409 and "Vincular celular" in r.json()["detail"]
+    assert _enviar(client, auth_headers, chat).status_code == 409
+    assert "/api/contacts/all" not in waha["leidos"] and waha["pedidos"] == []
+    assert db.query(WhatsappPhone.numero).filter_by(id=chat.phone_id).scalar() is None
+
+
 @pytest.mark.parametrize("metodo", ["get", "post"])
 @pytest.mark.parametrize("status,responde", [(500, 502), (None, 504)])
 def test_contacts_that_cannot_be_read_say_so_and_send_nothing(

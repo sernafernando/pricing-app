@@ -1,7 +1,7 @@
 """whatsapp_messages.contactos: the name and phones of a contact card
 
 Revision ID: 20270206_wa_contact_cards
-Revises: 20270201_mp_transferencias
+Revises: 20270202_specs_hereda
 Create Date: 2026-12-28
 
 Owner 28/12: share a contact from Pricing, and read the ones that arrive. A card came in as a message without text, so
@@ -19,7 +19,7 @@ from alembic import op
 from sqlalchemy.dialects import postgresql
 
 revision: str = "20270206_wa_contact_cards"
-down_revision: Union[str, None] = "20270201_mp_transferencias"
+down_revision: Union[str, None] = "20270202_specs_hereda"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

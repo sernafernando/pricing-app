@@ -683,7 +683,7 @@ def test_nothing_goes_out_from_another_phone(client, auth_headers, lineas, respo
 
 @pytest.mark.parametrize(
     "numero,me,detalle",
-    [(None, "5491100000907", "Falta cargar el número"), ("5491100000860", None, "todavía no confirmó")],
+    [(None, "5491100000907", "falta el número de esta línea"), ("5491100000860", None, "todavía no confirmó")],
 )
 def test_nothing_is_sent_from_a_phone_not_known_to_be_the_lines(
     client, auth_headers, lineas, responder, waha, db, numero, me, detalle

@@ -2,11 +2,13 @@
 grow the normalized value lists, and re-pre-load one product.
 
 Reading needs `productos.ver` (anyone who can see products); editing, adding list values and re-pre-loading need
-`productos.editar_specs`. The logic lives in `app.services.producto_specs.store`.
+`productos.editar_specs`. The logic lives in `app.services.producto_specs.store`. A notebook variant follows its base:
+saving a base saves its variants, and a variant only takes by hand what its code fails to say.
 """
 
 from __future__ import annotations
 
+import re
 from datetime import datetime
 from typing import Any, Literal, Optional
 
@@ -18,8 +20,10 @@ from app.api.deps import require_permiso
 from app.core.database import get_db
 from app.models.usuario import Usuario
 from app.services.permisos_service import PermisosService
-from app.services.producto_specs import store
-from app.services.producto_specs.campos import CAMPOS, NOMBRES, ORIGEN_NO_APLICA, POR_NOMBRE, campos_de
+from app.services.producto_specs import normalize, store
+from app.services.producto_specs.campos import CAMPOS, NOMBRES, NOTEBOOK, POR_NOMBRE, campos_de
+from app.services.producto_specs.familias import CAMPOS_DEL_CODIGO
+from app.services.producto_specs.herencia import no_aplica
 
 PERMISO_VER = "productos.ver"
 PERMISO_EDITAR = "productos.editar_specs"
@@ -52,7 +56,37 @@ class ValorCampo(BaseModel):
     grupo: str
     etiqueta: str
     valor: Any
-    origen: Optional[str]  # ml | erp_name | combo | manual | no_aplica; None: empty and never set by hand
+    valor_base: Any = None  # in a variant that follows its base, the base's value
+    origen: Optional[str]  # one of campos.ORIGENES (`base` and empty: no aplica there); None: empty and never set
+
+
+class VarianteDe(BaseModel):
+    """The base of a notebook variant and what can be loaded by hand in it."""
+
+    item_id: int
+    codigo: Optional[str]
+    sufijo: Optional[str]  # None: the base comes from the combo, not from the code
+    entendido: bool
+    contradice: bool  # its code says Windows and its GBP title FreeDOS
+    hereda: bool  # false: a product older than the rule, until its list is approved
+    editables: list[str]
+
+
+class VarianteInfo(BaseModel):
+    item_id: int
+    codigo: Optional[str]
+    descripcion: Optional[str]
+    sufijo: Optional[str]
+    entendido: bool
+    contradice: bool
+    hereda: bool
+    nombra: list[str]  # the fields its code names
+    fijos: list[str]  # the fields a correction of the base does not change
+    faltan: list[str]  # the fields a person has to load: its code does not settle them
+    ram_gb: Optional[int]
+    disco_gb: Optional[int]
+    so_nombre: Optional[str]
+    so_edicion: Optional[str]
 
 
 class ProductoSpecsResponse(BaseModel):
@@ -68,6 +102,9 @@ class ProductoSpecsResponse(BaseModel):
     precargado_at: Optional[datetime]
     updated_at: Optional[datetime]
     can_edit: bool
+    variante_de: Optional[VarianteDe] = None
+    variantes: list[VarianteInfo] = Field(default_factory=list)
+    avisos: list[str] = Field(default_factory=list)  # a base whose title says another processor or system
 
 
 class ListaItem(BaseModel):
@@ -131,7 +168,7 @@ def _response(prod: store.Producto, row: Optional[dict], can_edit: bool) -> Prod
         descripcion=prod.descripcion,
         marca=prod.marca,
         campos=campos,
-        completos=sum(1 for c in campos if c.valor is not None or c.origen == ORIGEN_NO_APLICA),
+        completos=sum(1 for c in campos if c.valor is not None or no_aplica(c.valor, c.origen)),
         total=len(campos),
         fuente_mla=row.get("fuente_mla"),
         precargado_at=row.get("precargado_at"),
@@ -140,12 +177,69 @@ def _response(prod: store.Producto, row: Optional[dict], can_edit: bool) -> Prod
     )
 
 
+def _avisos(prod: store.Producto, row: dict) -> list[str]:
+    """What the base's own title contradicts: a mistake there reaches every variant."""
+    out = []
+    titulo = (prod.descripcion or "").upper()
+    modelo = row.get("cpu_modelo")
+    numero = re.search(r"\d{2,}", modelo or "")
+    if titulo and numero and numero.group(0) not in titulo:
+        out.append(f"El título no nombra el procesador {modelo}")
+    sistema = normalize.nombre_erp_specs(prod.descripcion, prod.tipo).get("so_nombre")
+    if sistema and row.get("so_nombre") and sistema != row["so_nombre"]:
+        out.append(f"El título dice {sistema} y acá figura {row['so_nombre']}")
+    return out
+
+
+def _con_familia(db: Session, prod: store.Producto, row: Optional[dict], response: ProductoSpecsResponse) -> None:
+    if prod.tipo != NOTEBOOK:
+        return
+    row = row or {}
+    base, variantes = store.leer_familia(db, prod.item_id)
+    if base is not None:
+        base_prod, vinculo = base
+        hereda = row.get("hereda", True)
+        response.variante_de = VarianteDe(
+            item_id=base_prod.item_id,
+            codigo=base_prod.codigo,
+            sufijo=vinculo.sufijo,
+            entendido=vinculo.dice is not None,
+            contradice=vinculo.contradice(normalize.titulo_freedos(prod.descripcion)),
+            hereda=hereda,
+            editables=store.editables(prod, vinculo, hereda),
+        )
+        if hereda:
+            fila = store.filas(db, [base_prod.item_id]).get(base_prod.item_id, {})
+            for campo in response.campos:
+                campo.valor_base = store.numero_json(fila.get(campo.campo))
+    response.variantes = [
+        VarianteInfo(
+            item_id=v.producto.item_id,
+            codigo=v.producto.codigo,
+            descripcion=v.producto.descripcion,
+            sufijo=v.vinculo.sufijo,
+            entendido=v.vinculo.dice is not None,
+            hereda=v.hereda,
+            nombra=v.nombra,
+            fijos=v.fijos,
+            contradice=v.contradice,
+            faltan=v.faltan,
+            **{c: v.row.get(c) for c in CAMPOS_DEL_CODIGO},
+        )
+        for v in variantes
+    ]
+    if variantes:
+        response.avisos = _avisos(prod, row)
+
+
 def _read(store_db: Session, item_id: int, can_edit: bool) -> ProductoSpecsResponse:
     try:
         prod, row = store.leer(store_db, item_id)
     except store.ProductoNoEncontrado:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "El producto no es una notebook ni una PC") from None
-    return _response(prod, row, can_edit)
+    response = _response(prod, row, can_edit)
+    _con_familia(store_db, prod, row, response)
+    return response
 
 
 def _campo(campo: str) -> str:

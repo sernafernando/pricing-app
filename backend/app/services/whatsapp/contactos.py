@@ -23,7 +23,7 @@ from app.services.whatsapp_accesos import Lector, familiares_ocultos
 
 _SIN_LEER = {
     "otro_numero": "El celular conectado a esta línea tiene otro número: no se leyeron sus contactos",
-    "falta_numero": "Falta cargar el número de esta línea para leer sus contactos: pedíselo a quien configura WhatsApp",
+    "falta_numero": "No se leyeron los contactos: falta el número de esta línea. Escribilo en Vincular celular, en el aviso de la Bandeja o en Estado de WhatsApp",
     "sin_conectado": "WhatsApp todavía no confirmó qué celular está conectado: probá de nuevo para ver sus contactos",
     "desconectada": "La línea está desconectada: no se pueden leer sus contactos",
 }

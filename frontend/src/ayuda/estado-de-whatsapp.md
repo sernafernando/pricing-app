@@ -16,7 +16,7 @@ Muestra cómo está cada línea de WhatsApp: si está activa, si WAHA la tiene c
    - **Cómo se lee** en **Webhook: lee cada 30 min** quiere decir que el webhook está mandando avisos: los mensajes llegan al instante y Pricing igual revisa la línea cada 30 minutos por las dudas.
    - **Sin webhook: lee cada 5 min** quiere decir que en los últimos 30 minutos no llegó ningún aviso del webhook (no está configurado o se cortó): Pricing revisa la línea cada 5 minutos.
    - **No se lee**: la línea está apagada.
-3. Si el celular de una línea se desvinculó, tocá **Vincular celular** en su fila y escaneá el código (ver la ayuda de **WhatsApp**). Si dice **Falta cargar su número**, cargalo antes en **Números para vincular → Líneas**. **El celular conectado tiene otro número** quiere decir que Pricing no guarda ningún chat de ese celular: desvinculalo desde el propio celular y vinculá el correcto.
+3. Si el celular de una línea se desvinculó, tocá **Vincular celular** en su fila y escaneá el código (ver la ayuda de **WhatsApp**). Si la línea todavía no tiene su número, la misma ventana lo pide antes del código. **El celular conectado tiene otro número** quiere decir que Pricing no guarda ningún chat de ese celular: desvinculalo desde el propio celular y vinculá el correcto.
 4. Tocá **Actualizar** para volver a leer el estado.
 
 ## Columnas
