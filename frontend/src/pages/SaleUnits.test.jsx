@@ -33,7 +33,7 @@ beforeEach(() => {
   api.get.mockImplementation(async (url) => {
     if (url === '/config-operaciones/tabs') return { data: [] };
     if (url === '/sale-units') return { data: WAITING };
-    if (url.endsWith('/envios')) return { data: SHIPMENTS.loaded };
+    if (url.endsWith('/envios')) return { data: SHIPMENTS.depot };
     return responder({ '/41': pedido, '/productos/elegidos': SALE_PRODUCTS, units: sale, '/41/documentos': INVOICES.ready })(url);
   });
   api.post.mockImplementation(async (url, body) =>
