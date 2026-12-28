@@ -22,6 +22,7 @@ from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.models.document_message import DocumentMessage
 from app.models.notificacion import Notificacion
+from app.models.configuracion import Configuracion
 from app.models.odoo_cliente import OdooCliente
 from app.models.odoo_producto import OdooProducto
 from app.models.producto import ProductoERP
@@ -30,7 +31,7 @@ from app.models.usuario import Usuario
 from app.models.venta_pedido import NO_APLICA, VentaDocumento, VentaPedido
 from app.services import ventas_documentos_envio as envio
 from app.services import ventas_pedidos
-from app.services.odoo import clientes, facturas
+from app.services.odoo import clientes, facturas, on_choice
 from app.services.odoo.credenciales import PERMISO_GESTIONAR
 from app.services.odoo.rpc import (
     Identidad,
@@ -94,6 +95,7 @@ def odoo(monkeypatch: pytest.MonkeyPatch) -> FakeOdoo:
 def venta(client: TestClient, db: Session, usuario: Usuario, odoo: FakeOdoo) -> dict:
     """A saved draft that can be invoiced: 3 cables with 21 % and a mouse with 10.5 %, $ 1.469,82."""
     db.get(OdooCliente, CLIENTE).marcar_odoo_creado(40)
+    db.add(Configuracion(clave=on_choice.SWITCH, valor=on_choice.ON, tipo="string"))
     db.flush()
     usuario._permisos_cache = {PERMISO, FACTURAR, PERMISO_GESTIONAR}
     return _guardar(client)
@@ -780,7 +782,7 @@ def _sin_condicion(db: Session) -> None:
         (_cliente(cust_taxnumber="30-00000000-1"), "documento del cliente está mal", "cust_id"),
         (_cliente(cust_taxnumber="20123456"), "necesita CUIT", "cust_id"),
         (_sin_condicion, "condición de IVA", "cust_id"),
-        (_sin_odoo, "Cable demo: Falta pasarlo a Odoo", "item_id"),
+        (_sin_odoo, "Cable demo: Todavía no está en Odoo", "item_id"),
         (_producto(activo=False), "Cable demo: Está dado de baja", "item_id"),
         (_producto(iva=5.0), "Cable demo: Su IVA todavía no está habilitado", "item_id"),
         (lambda db: db.execute(text("UPDATE ventas_pedido_lineas SET iva = 2.5")), "Su IVA todavía", "item_id"),
@@ -797,6 +799,26 @@ def test_what_is_missing_is_said_and_nothing_is_sent(client, db, odoo, venta, ro
     r = _facturar(client, venta, total=vista["total"])
     assert r.status_code == 422 and texto in _mensaje(r)
     assert (db.query(VentaDocumento).count(), db.get(VentaPedido, venta["id"]).estado) == (0, "borrador")
+
+
+def test_with_the_pass_to_odoo_off_it_is_said_in_plain_words(client, db, odoo, venta) -> None:
+    db.get(Configuracion, on_choice.SWITCH).valor = "apagada"
+    _sin_llegar(db)
+    db.query(OdooCliente).update({"origen": "backfill"})  # chosen, not created from Pricing
+    _sin_odoo(db)
+    db.commit()
+    db.expire_all()
+    vista = _ver(client, venta)
+    assert vista["puede_facturar"] is False
+    assert [m["texto"] for m in vista["motivos"]] == [f"Cliente: {on_choice.OFF}", f"Cable demo: {on_choice.OFF}"]
+
+
+def test_a_customer_that_arrives_while_it_is_read_is_no_reason(client, db, odoo, venta, monkeypatch) -> None:
+    _sin_llegar(db)
+    db.commit()
+    db.expire_all()
+    monkeypatch.setattr(on_choice, "customer_notice", lambda *_: None)
+    assert _ver(client, venta)["motivos"] == []
 
 
 def test_what_broke_after_the_button_is_refused_before_sending(client, db, odoo, venta, worker) -> None:

@@ -41,6 +41,7 @@ from app.workers.handlers.odoo_clientes_carga import handler as _odoo_clientes_c
 from app.workers.handlers.odoo_invoices import handler as _odoo_invoices
 from app.workers.handlers.odoo_cumpleanos import odoo_cumpleanos as _odoo_cumpleanos
 from app.workers.handlers.odoo_messages import handler as _odoo_messages
+from app.workers.handlers.odoo_on_choice import handler as _odoo_on_choice
 from app.workers.handlers.odoo_productos import handler as _odoo_productos
 from app.workers.handlers.rrhh_horas_extras import horas_extras as _rrhh_horas_extras
 from app.workers.handlers.scheduled_jobs_watch import watch as _scheduled_jobs_watch
@@ -124,6 +125,7 @@ class JobHandler(Protocol):
 # crons-al-worker appends `item_taxes.sync` (own thread; 04:00 and hourly 06-21 h; replaces its two crontab lines).
 # odoo-roadmap P5 appends `odoo.clientes_carga` (what changed in the customers into Odoo, only after the first full load).
 # odoo-roadmap P6 appends `odoo.invoices` (own thread, every 5 s; sends the invoices of Venta por fuera to Odoo).
+# odoo-roadmap H appends `odoo.on_choice` (own thread, every 5 s; what is chosen in a sale into Odoo; off by a switch).
 # odoo-roadmap P6 appends `odoo.messages` (own thread, every minute; the messages of an invoiced sale into Odoo).
 # ventas-fuera-costo-envio appends `ventas_fuera.envios` (every 10 min; the real shipping cost of sales that charge none).
 # preparacion-copia-etiquetas appends `preparacion.copias_etiquetas` (daily 04:10; deletes the old label copies).
@@ -173,6 +175,7 @@ REGISTRY: List[JobHandler] = [
     _preparacion_copias,
     _mercadopago_informes,
     _producto_specs_nuevos,
+    _odoo_on_choice,
     _mercadopago_releases,
 ]
 

@@ -32,7 +32,7 @@ import hashlib
 import json
 import logging
 from collections import Counter, defaultdict
-from collections.abc import Callable, Iterable, Iterator, Sequence
+from collections.abc import Collection, Callable, Iterable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -45,7 +45,7 @@ from sqlalchemy.orm import Session
 from app.core.database import get_background_db
 from app.models.configuracion import Configuracion
 from app.models.odoo_producto import OBSERVADO, PENDIENTE, SINCRONIZADO, OdooProducto
-from app.services.combos.componentes import exigir_combos_disponibles
+from app.services.combos.componentes import CombosNoSincronizados, exigir_combos_disponibles
 from app.services.ml_publicar_padron import DEFAULT_COMP_ID, _parse_gbp_bool
 from app.services.odoo.cumpleanos import identidad_sistema
 from app.services.odoo.rpc import (
@@ -57,7 +57,7 @@ from app.services.odoo.rpc import (
     cliente,
 )
 from app.utils.text import decode_html_entities
-from app.workers.handlers.odoo_sync import _descripcion_error
+from app.workers.handlers.odoo_sync import _descripcion_error, backoff
 
 logger = logging.getLogger(__name__)
 
@@ -89,6 +89,7 @@ VARIOS_IVA = "varios_iva"
 IVA_CERO = "iva_cero"
 IVA_NO_ESTA_EN_ODOO = "iva_no_esta_en_odoo"
 NUMERO_PERDIDO = "numero_perdido_en_odoo"
+NO_SE_VENDE = "no_se_vende"
 
 
 class OtraCorridaEnCurso(RuntimeError):
@@ -681,14 +682,16 @@ def ejecutar(
     limite: Optional[int] = None,
     solo_datos: bool = False,
     aceptar_cambios: bool = False,
+    solo: Optional[Collection[int]] = None,
     seguir: Callable[[], bool] = lambda: True,
 ) -> Resumen:
     """One run. Without `aplicar` nothing is written, in Odoo or here; `solo_datos` does not call Odoo at all.
 
-    `limite` caps the products sent; `seguir` is asked before each batch and each update. A full run (no limit, nothing
-    left, nothing failed) turns the worker on. Raises `OdooNoConfigurado`, `OtraCorridaEnCurso`,
-    `CombosNoSincronizados`, `CambioSospechoso` (unless `aceptar_cambios`), an `OdooError` before the batches, or
-    `Interrumpida` while sending them.
+    `solo`: only these products are sent or written, here and in Odoo, though all are compared (a barcode is given among
+    all of them). `limite` caps the products sent; `seguir` is asked before each batch and each update. A full run (all
+    of them, no limit, nothing left, nothing failed) turns the worker on. Raises `OdooNoConfigurado`,
+    `OtraCorridaEnCurso`, `CombosNoSincronizados`, `CambioSospechoso` (unless `aceptar_cambios`), an `OdooError` before
+    the batches, or `Interrumpida` while sending them.
     """
     if aplicar and solo_datos:
         raise ValueError("solo_datos never writes")
@@ -725,37 +728,47 @@ def ejecutar(
             return resumen
 
         resumen.observados.update((i, NUMERO_PERDIDO) for i in ajenos)
+        if solo is not None:
+            conocidos = {p.item_id for p in productos}
+            resumen.observados.update((i, NO_SE_VENDE) for i in solo if i not in conocidos)
         for p in productos:
             if p.item_id not in resumen.observados and None in catalogo.impuestos_de(p):
                 resumen.observados[p.item_id] = IVA_NO_ESTA_EN_ODOO
         resumen.perdidos, resumen.a_reenlazar = len(perdidos), len(reenlazar)
-        if aplicar and not aceptar_cambios:
+        if aplicar and solo is None and not aceptar_cambios:  # with `solo` nothing is written of the others
             _exigir_cambio_normal(enviados, resumen)  # before the first write, categories and brands included
 
-        claves = {clave_categoria(p, categorias) for p in productos if p.item_id not in resumen.observados} - {None}
+        alcance = productos if solo is None else [p for p in productos if p.item_id in solo]
+        claves = {clave_categoria(p, categorias) for p in alcance if p.item_id not in resumen.observados} - {None}
         claves |= {categorias[c].padre for c in claves if categorias[c].padre}
         resumen.categorias_nuevas = len(claves - set(catalogo.categorias))
         if aplicar:
             for item_id, hallado in reenlazar.items():
-                odoo.devolver_numero(item_id, hallado)
+                if solo is None or item_id in solo:
+                    odoo.devolver_numero(item_id, hallado)
             odoo.asegurar_categorias([categorias[c] for c in sorted(claves)], catalogo.categorias)
             if catalogo.marcas is not None:
-                marcas = {p.marca for p in productos if p.marca and p.item_id not in resumen.observados}
+                marcas = {p.marca for p in alcance if p.marca and p.item_id not in resumen.observados}
                 odoo.asegurar_marcas(sorted(marcas), catalogo.marcas)
         tareas = _planificar(productos, categorias, catalogo, enviados, resumen)
         # Disabling needs no VAT: an observed product must not stay for sale in Odoo.
         archivar = [
             en_odoo[p.item_id].template_id
-            for p in productos
+            for p in alcance
             if p.item_id in resumen.observados and not p.activo and p.item_id in en_odoo and en_odoo[p.item_id].activo
         ]
         resumen.a_archivar = len(archivar)
         if not aplicar:
             return resumen
 
-        _soltar_perdidos(catalogo, resumen.observados)
-        _guardar_observados(resumen.observados)
-        elegidas = tareas if limite is None else tareas[:limite]
+        if solo is None:
+            _soltar_perdidos(catalogo, resumen.observados)
+            _guardar_observados(resumen.observados)
+            mias = tareas
+        else:
+            _guardar_observados({i: motivo for i, motivo in resumen.observados.items() if i in solo})
+            mias = [t for t in tareas if t.item_id in solo]
+        elegidas = mias if limite is None else mias[:limite]
         if archivar:
             odoo.archivar(archivar)
         odoo.liberar_barcodes(tareas, elegidas)
@@ -778,11 +791,64 @@ def ejecutar(
                 resumen.actualizados += len(hechos)
             resumen.fallidos += len(fallos)
             resumen.errores.update((t.item_id, _descripcion_error(exc)) for t, exc in fallos)
-            resumen.pendientes = len(tareas) - intentadas
+            resumen.pendientes = len(mias) - intentadas
             if general is not None:
                 raise Interrumpida(resumen, general)
-        resumen.pendientes = len(tareas) - intentadas
-        if limite is None and not resumen.pendientes and not resumen.fallidos:
+        resumen.pendientes = len(mias) - intentadas
+        if solo is None and limite is None and not resumen.pendientes and not resumen.fallidos:
             _activar()
         logger.info("odoo.productos: %s", resumen.contadores())
         return resumen
+
+
+# --- One by one, when it is chosen in a sale (`on_choice`) ----------------------------------------------------------
+
+
+def _ahora() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def pasar_pendientes(seguir: Callable[[], bool] = lambda: True) -> dict[str, int]:
+    """Send the products that wait for Odoo and are due, in one run for all of them, with the full load on or off. One
+    that did not go, for any reason, is tried again after its backoff. Returns the counts, empty when nobody waits."""
+    ahora = _ahora()
+    with get_background_db() as db:
+        filas = db.query(OdooProducto.pricing_item_id, OdooProducto.intentos, OdooProducto.ultimo_intento_el).filter(
+            OdooProducto.odoo_product_id.is_(None)
+        )
+        # A failure `ejecutar` counts by itself is counted once.
+        previos = {
+            f.pricing_item_id: int(f.intentos)
+            for f in filas
+            if f.ultimo_intento_el is None or f.ultimo_intento_el + backoff(f.intentos) <= ahora
+        }
+    solo = previos.keys()
+    if not solo:
+        return {}
+    error: Optional[str] = None
+    try:
+        ejecutar(aplicar=True, solo=solo, seguir=seguir)
+    except OtraCorridaEnCurso:
+        return {"products_waiting": len(solo)}
+    except Interrumpida as exc:
+        error = str(exc)
+    except (OdooError, OdooNoConfigurado, CombosNoSincronizados) as exc:
+        error = _descripcion_error(exc)
+    except Exception as exc:
+        # Whatever it is, it is written down and waits its turn: it would come back every 5 seconds.
+        logger.exception("odoo.on_choice: products")
+        error = type(exc).__name__
+    if error:
+        logger.warning("odoo.on_choice: products: %s", error)
+    fallidos = 0
+    with get_background_db() as db:
+        for fila in db.query(OdooProducto).filter(
+            OdooProducto.pricing_item_id.in_(solo), OdooProducto.odoo_product_id.is_(None)
+        ):
+            if error:
+                fila.estado, fila.ultimo_error = PENDIENTE, error
+            elif fila.ultimo_error is None:
+                continue  # out of time before its turn
+            fallidos += 1
+            fila.intentos, fila.ultimo_intento_el = previos[fila.pricing_item_id] + 1, ahora
+    return {"products": len(solo) - fallidos, "products_failed": fallidos}
