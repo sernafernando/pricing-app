@@ -382,6 +382,29 @@ def test_what_is_not_recognised_stops_with_its_reason_never_wrong_data(antes, de
         archivo.leer(ARCHIVO.replace(antes, despues).encode())
 
 
+def test_a_later_row_or_report_without_the_name_never_hides_it(client, auth_headers, ver, mp, correr, db, active_user):
+    sin_nombre = ["", "Mercado Pago", "", *EXTRAS[2][3:]]
+    mp.archivo = "\n".join(";".join(fila) for fila in [*EXTRAS, sin_nombre]).encode()
+    _informe_listo(mp, client, auth_headers, correr)
+    recibida = _get(client, auth_headers, sentido="recibidas")["movimientos"][0]
+    assert recibida["contraparte"] == "EMPRESA INVENTADA SA"
+
+    informe = db.query(MpInforme).one()
+    db.add(
+        MpTransferencia(
+            informe_id=informe.id,
+            sentido="recibida",
+            mp_id="5001",
+            fecha_at=AHORA,
+            importe=1500.50,
+            otros={"BUSINESS_UNIT": "Otro"},
+        )
+    )
+    db.commit()
+    recibida = _get(client, auth_headers, sentido="recibidas")["movimientos"][0]
+    assert recibida["contraparte"] == "EMPRESA INVENTADA SA" and recibida["otros"] == {"BUSINESS_UNIT": "Otro"}
+
+
 def test_a_file_without_titles_never_tells_its_cells():
     with pytest.raises(MpError) as error:
         archivo.leer(ARCHIVO.split("\n")[6].encode())

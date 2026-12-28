@@ -79,10 +79,20 @@ def _nombres(db: Session, filas: list[dict[str, Any]]) -> None:
         .filter(MpTransferencia.sentido == "recibida", MpTransferencia.mp_id.in_(ids))
         .order_by(MpTransferencia.id)
     }
+    nombres = dict(
+        db.query(MpTransferencia.mp_id, MpTransferencia.contraparte)
+        .filter(
+            MpTransferencia.sentido == "recibida",
+            MpTransferencia.mp_id.in_(ids),
+            MpTransferencia.contraparte.isnot(None),  # a later report without the name never hides it
+        )
+        .order_by(MpTransferencia.id)
+        .all()
+    )
     for fila in filas:
         guardada = guardadas.get(fila["mp_id"])
         if guardada:
-            fila.update(contraparte=guardada.contraparte or NO_DISPONIBLE, otros=_otros(guardada))
+            fila.update(contraparte=nombres.get(fila["mp_id"], NO_DISPONIBLE), otros=_otros(guardada))
 
 
 def _enviadas(db: Session, cobertura: list[informes.Dia]) -> list[dict[str, Any]]:

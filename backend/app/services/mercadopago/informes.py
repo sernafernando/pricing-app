@@ -314,7 +314,10 @@ def _guardar(
         except MpError as exc:
             logger.warning("mercadopago.informes: names of report %s not read: %s", pedido.id, exc)
             recibidas = set()
-        propias = {f.mp_id: f for f in del_pedido if (f.pagador or f.otros) and f.mp_id in recibidas}
+        propias = {}
+        for f in del_pedido:  # an operation can have several rows: the one with the name wins
+            if f.mp_id in recibidas and (f.pagador or (f.otros and f.mp_id not in propias)):
+                propias[f.mp_id] = f
         nuevas += [
             MpTransferencia(
                 **comunes,
