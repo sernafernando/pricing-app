@@ -1,0 +1,14 @@
+.pasando,
+.demorado {
+  font-size: var(--font-xs);
+  color: var(--cf-text-tertiary);
+}
+
+.demorado {
+  color: var(--tone-warning-fg);
+}
+
+.pasando:empty,
+.demorado:empty {
+  display: none;
+}

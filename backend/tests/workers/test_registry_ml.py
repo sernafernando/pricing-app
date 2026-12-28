@@ -49,6 +49,7 @@ from app.workers.handlers import (
     odoo_clientes_carga,
     odoo_invoices,
     odoo_messages,
+    odoo_on_choice,
     preparacion_copias,
     odoo_productos,
     odoo_sync,
@@ -105,6 +106,7 @@ class TestExistingRegistryIsUntouched:
             ventas_fuera_envios,
             preparacion_copias.handler,
             mercadopago_informes,
+            odoo_on_choice.handler,
         ]
         assert [h.name for h in registry.REGISTRY] == [
             "order_metrics.drain",
@@ -148,6 +150,7 @@ class TestExistingRegistryIsUntouched:
             "ventas_fuera.envios",
             "preparacion.copias_etiquetas",
             "mercadopago.informes",
+            "odoo.on_choice",
         ]
 
     def test_no_ml_publications_handler_leaks_into_the_default_registry(self) -> None:

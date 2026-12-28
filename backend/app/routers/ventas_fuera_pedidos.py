@@ -6,6 +6,8 @@
   `/productos/elegidos?item_id=`: the same for those of a draft that is opened again.
 - `POST /ventas-fuera-pedidos/calcular`: what the prices typed are worth, or the order's price or markup spread over
   its lines. It saves nothing.
+- `POST /ventas-fuera-pedidos/odoo`: what was chosen goes to Odoo by itself (`services/odoo/on_choice`), and `GET` how it
+  is. Neither calls Odoo.
 - `GET /ventas-fuera-pedidos`: the loaded sales, searched, filtered and by pages (`services/sales_list`).
 - `GET /ventas-fuera-pedidos/{id}`: one of them. Its chat and history: `routers/document_messages`.
 - `POST /ventas-fuera-pedidos` and `PUT /ventas-fuera-pedidos/{id}`: save a draft, or correct it whole. 403: another
@@ -49,6 +51,8 @@ from app.schemas.ventas_fuera_pedidos import (
     CalculoOut,
     ClienteOut,
     Id,
+    OdooIn,
+    OdooOut,
     OpcionesOut,
     PedidoCambioIn,
     PedidoNuevoIn,
@@ -135,6 +139,22 @@ def calcular(datos: CalculoIn, db: Session = Depends(get_db), usuario: Usuario =
     """The lines' prices in every way and the order's totals, as they will be saved and invoiced."""
     with _errores():
         return servicio.calcular(db, usuario, datos)
+
+
+@router.post("/odoo", response_model=OdooOut, status_code=status.HTTP_202_ACCEPTED, dependencies=[Depends(_puede)])
+def pasar_a_odoo(datos: OdooIn, db: Session = Depends(get_db)) -> OdooOut:
+    """The customer and products just chosen: the ones that are not in Odoo go by themselves, nobody waits for it."""
+    return servicio.pasar_a_odoo(db, datos.cust_id, datos.item_ids)
+
+
+@router.get("/odoo", response_model=OdooOut, dependencies=[Depends(_puede)])
+def estado_en_odoo(
+    cust_id: Optional[Id] = None,
+    item_id: list[Id] = Query(default=[], max_length=200),
+    db: Session = Depends(get_db),
+) -> OdooOut:
+    """Which of them are not in Odoo yet, and why."""
+    return servicio.estado_en_odoo(db, cust_id, item_id)
 
 
 @router.get("", response_model=PedidosOut)

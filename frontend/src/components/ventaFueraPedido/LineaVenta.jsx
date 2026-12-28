@@ -11,6 +11,7 @@ import {
   precioEscrito,
   problemaDe,
 } from '../../utils/ventaFueraPedido';
+import AvisoOdoo from './AvisoOdoo';
 import styles from './LineaVenta.module.css';
 
 const LISTAS = [
@@ -30,9 +31,9 @@ function precioDeLista(producto, campo, vista) {
 
 /**
  * One product of the sale. No price is put by default: one of Tienda's is tapped, or it is typed in the way chosen for
- * the screen (`vista`); the others are shown. `calculada`: its figures from the server, null while they are coming.
+ * the screen (`vista`); the others are shown. `avisoOdoo`: it is not in Odoo yet. `calculada`: its figures from the server, null while they are coming.
  */
-export default function LineaVenta({ linea, vista, verMarkup, calculada, mostrarProblema, onCambiar, onQuitar }) {
+export default function LineaVenta({ linea, avisoOdoo, vista, verMarkup, calculada, mostrarProblema, onCambiar, onQuitar }) {
   const { producto } = linea;
   const nombre = producto.descripcion || producto.codigo;
   const actual = VISTAS.find((v) => v.value === vista);
@@ -53,6 +54,7 @@ export default function LineaVenta({ linea, vista, verMarkup, calculada, mostrar
         <span className={styles.codigo}>
           {producto.codigo} · IVA {porcentaje(producto.iva)}
         </span>
+        <AvisoOdoo aviso={avisoOdoo} />
       </div>
       <div className={styles.botones}>
         <button

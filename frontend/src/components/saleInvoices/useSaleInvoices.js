@@ -21,9 +21,10 @@ function pollEvery(data) {
 /**
  * The invoices of a sale, read again while one is on its way. `version`: the sale on the screen (`actualizado_el`).
  * `onChange` is called when a document changed its state, or when the sale on the screen looks like a draft
- * (`editable`) and is not one any more: the sale has to be read again.
+ * (`editable`) and is not one any more: the sale has to be read again. `waitingForOdoo`: something of it is not in Odoo;
+ * when that changes, so does why it cannot be invoiced.
  */
-export function useSaleInvoices(saleId, { version, editable, onChange }) {
+export function useSaleInvoices(saleId, { version, editable, waitingForOdoo, onChange }) {
   const url = `/ventas-fuera-pedidos/${saleId}`;
   const [state, setState] = useState({ data: null, version: null, error: null });
   const turn = useRef(0);
@@ -63,7 +64,7 @@ export function useSaleInvoices(saleId, { version, editable, onChange }) {
 
   useEffect(() => {
     refresh();
-  }, [refresh, version]);
+  }, [refresh, version, waitingForOdoo]);
 
   // Also after an error: `state` is a new one each time.
   useEffect(() => {

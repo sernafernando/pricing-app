@@ -110,9 +110,16 @@ Al abrir una venta guardada aparece su chat, con lo más nuevo arriba. **Es inte
 
 **¿Por qué un cliente guardado dice "Está inactivo"?** Porque lo desactivaron después de cargar la venta. Para volver a guardarla hay que elegir otro.
 
-**¿Por qué un cliente dice "Falta pasarlo a Odoo"?** Porque todavía no tiene su ficha propia en Pricing, que es la que se usa para facturar. Se muestra para que sepas que existe, pero no se puede elegir.
+**¿Qué quiere decir "Pasando a Odoo…"?** Que ese cliente o producto todavía no estaba en Odoo y está pasando solo, porque lo elegiste. No hace falta esperar: seguí cargando la venta y guardala. Cuando termina, el aviso desaparece. Solo para facturar tiene que estar en Odoo.
 
-**¿Por qué no puedo elegir un producto?** Debajo del nombre está el motivo: falta pasarlo a Odoo o su IVA no se puede facturar.
+**Dice "Todavía no está en Odoo".** Al lado está el motivo. La venta se guarda igual:
+
+- **El pase a Odoo está apagado:** queda esperando y pasa solo cuando se encienda.
+- **Odoo no contesta, o no lo aceptó:** se vuelve a intentar solo.
+- **Ya hay un contacto con su documento:** alguien tiene que vincularlo en Odoo. Avisale a un administrador.
+- **Al producto le falta un dato:** hay que corregirlo en GBP.
+
+**¿Por qué no puedo elegir un cliente o un producto?** Debajo del nombre está el motivo: el cliente está inactivo o es nuestra propia empresa, o el IVA del producto no se puede facturar.
 
 **¿Por qué el botón Gremio o Sugerido está apagado?** Porque ese producto no tiene ese precio en Tienda. Escribí el precio a mano.
 
