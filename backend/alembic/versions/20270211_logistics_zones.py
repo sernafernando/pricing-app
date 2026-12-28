@@ -1,7 +1,7 @@
 """logistica_cp_apagado, logistica_zona_cambios, cp_cordones.barrio: which zones each logistics does not do
 
 Revision ID: 20270211_logistics_zones
-Revises: 20270209_mp_pending_releases
+Revises: 20270205_sale_shipping_item
 Create Date: 2026-12-28
 
 Owner 28/12: a matrix logistics x zones, so that no label is printed for a logistics that does not reach that zone.
@@ -20,7 +20,7 @@ from alembic import op
 from sqlalchemy.dialects import postgresql
 
 revision: str = "20270211_logistics_zones"
-down_revision: Union[str, None] = "20270209_mp_pending_releases"
+down_revision: Union[str, None] = "20270205_sale_shipping_item"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
