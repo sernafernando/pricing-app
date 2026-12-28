@@ -41,6 +41,7 @@ PERMITIDOS = {
     "links through whatsapp_vinculos (familiar refused)",
     "services/whatsapp_bandeja.py": "inbox reads, all through `visible` (plan #1-#12)",
     "services/whatsapp/derivar.py": "hand-off (W4): chat checked through `visible`, a familiar chat is a 409 es_familiar",
+    "services/whatsapp/edicion.py": "edit of a sent text: message checked through `visible`; and the webhook ingest",
     "services/whatsapp/envios.py": "send: chat checked through `visible` (plan #13)",
     "services/whatsapp/reconcile.py": "ingest (writes, no user)",
     "services/whatsapp/estado.py": "line status panel: a line's newest message leaves out every familiar chat",

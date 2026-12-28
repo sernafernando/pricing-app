@@ -706,3 +706,76 @@ def test_a_line_read_until_now_takes_its_phones_number_and_a_down_one_does_not(c
     assert len(_mensajes(sesiones)) == 1
     with sesiones() as db:
         assert db.query(WhatsappPhone).one().numero == PROPIO
+
+
+# --- edits: made on the phone, by the customer, or our own coming back (owner 28/12) --------------------------------
+
+
+def _editado(msg_id: str, texto: str, *, minuto: int, from_me: bool = True, **kwargs: Any) -> bytes:
+    """WAHA GOWS's `message.edited`: a message of its own, with its own id and time, that names the edited one by
+    WhatsApp's bare id (shape from WAHA's source, `session.gows.core.ts`)."""
+    crudo = p.message(f"EDICION{minuto}", from_me=from_me, ts=TS + minuto * 60, **kwargs)
+    return _evento(
+        "message.edited", {**crudo, "body": texto, "editedMessageId": msg_id}, cuando=AHORA + timedelta(minutes=minuto)
+    )
+
+
+def _texto(sesiones) -> tuple[str, Optional[datetime], Optional[list[str]]]:
+    with sesiones() as db:
+        m = db.query(WhatsappMessage).one()
+        return m.body, m.edited_at, m.edit_history and [h["texto"] for h in m.edit_history]
+
+
+@pytest.mark.parametrize("from_me", [True, False])
+def test_an_edit_replaces_the_text_and_keeps_the_one_it_had(client, sesiones, cambios, from_me) -> None:
+    _post(client, _evento("message.any", _entrante("M1", from_me=from_me)))
+    cambios.clear()
+    assert _post(client, _editado("M1", "corregido", minuto=3, from_me=from_me)).status_code == 200
+    assert _texto(sesiones) == ("corregido", _min(3), ["x" * 12])
+    assert [list(c.values()) for c in cambios] == [[{1: True}]]  # the chat list shows it too
+    _post(client, _editado("M1", "corregido", minuto=3, from_me=from_me))  # WAHA's retry, or our own edit coming back
+    assert _texto(sesiones) == ("corregido", _min(3), ["x" * 12])
+    assert len(cambios) == 1
+
+
+def test_an_older_edit_that_arrives_late_does_not_come_back(client, sesiones, saliente) -> None:
+    _post(client, _editado("OUT1", "segunda", minuto=5))
+    _post(client, _editado("OUT1", "primera", minuto=2))
+    assert _texto(sesiones) == ("segunda", _min(5), ["x" * 12])
+
+
+def test_a_customer_never_edits_our_message(client, sesiones, saliente) -> None:
+    _post(client, _editado("OUT1", "trampa", minuto=1, from_me=False))
+    assert _texto(sesiones)[0] == "x" * 12
+
+
+def test_an_edit_without_text_or_target_changes_nothing(client, sesiones, saliente) -> None:
+    _post(client, _editado("OUT1", "", minuto=1))
+    _post(client, _editado("", "algo", minuto=1))
+    assert _texto(sesiones) == ("x" * 12, None, None)
+
+
+def test_an_edit_of_a_group_message_finds_it_by_its_sender(client, sesiones) -> None:
+    grupo, quien = "120363000000000001@g.us", "5491100000333@c.us"
+    _post(client, _evento("message.any", p.message("G1", chat=grupo, participant=quien, ts=TS)))
+    _post(client, _editado("G1", "corregido", minuto=1, from_me=False, chat=grupo, participant=quien))
+    assert _texto(sesiones)[0] == "corregido"
+
+
+def test_a_familiar_chats_edit_never_stamps_the_line(client, sesiones, saliente) -> None:
+    with sesiones() as db:
+        phone = db.query(WhatsappPhone).one()
+        phone.webhook_last_at = None
+        db.add(WhatsappFamiliar(phone_id=phone.id, numero=p.CUSTOMER_PHONE))
+        db.commit()
+    _post(client, _editado("OUT1", "corregido", minuto=1))
+    assert _texto(sesiones)[0] == "corregido"
+    with sesiones() as db:
+        assert db.query(WhatsappPhone).one().webhook_last_at is None
+
+
+def test_an_edit_from_another_phone_changes_nothing(client, sesiones, saliente) -> None:
+    evento = json.loads(_editado("OUT1", "ajeno", minuto=1))
+    evento["me"] = {"id": f"{AJENO}@c.us"}
+    _post(client, json.dumps(evento).encode())
+    assert _texto(sesiones)[0] == "x" * 12

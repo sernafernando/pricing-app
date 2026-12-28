@@ -31,6 +31,7 @@ CONOCIDOS = {
     "services/crm_clasificaciones.py",  # the shared cierre mark: the chat's last messages' times, after the router check
     "services/crm_nuevos_clientes.py",  # CRM conversions: joins chats only to leave familiar ones out
     "services/crm_whatsapp_conversaciones.py",  # CRM daily activity: familiar and internal chats out, ts/from_me only
+    "services/whatsapp/edicion.py",  # edits: after mensaje_legible (familiar out), and the webhook ingest
     "services/whatsapp/envios.py",
     "services/whatsapp/estado.py",  # the Estado panel: familiar chats left out for everyone
     "services/whatsapp/reconcile.py",

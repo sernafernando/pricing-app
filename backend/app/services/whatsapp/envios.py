@@ -53,8 +53,9 @@ _RECHAZOS = {
     "otro_numero": "El celular conectado a esta línea tiene otro número: no se envió nada",
     "falta_numero": "Falta cargar el número de esta línea: pedíselo a quien configura WhatsApp. No se envió nada",
     "sin_conectado": "WhatsApp todavía no confirmó qué celular está conectado: no se envió nada, probá de nuevo",
+    "desconectada": "La línea está desconectada; el mensaje no se envió.",
+    "sin_respuesta": "No se pudo consultar la línea de WhatsApp; probá de nuevo",
 }
-_DESCONECTADA = "La línea está desconectada; el mensaje no se envió."
 # No answer at all: answered 504 (any other uncertain failure is 502).
 _TIMEOUTS = ("ReadTimeout", "WriteTimeout")
 
@@ -76,6 +77,8 @@ class Sender(Protocol):
         caption: Optional[str] = None,
         reply_to: Optional[str] = None,
     ) -> dict[str, Any]: ...
+
+    def edit_text(self, session: str, chat_id: str, message_id: str, text: str) -> dict[str, Any]: ...
 
 
 @dataclass(frozen=True)
@@ -227,35 +230,59 @@ def _reclamar(db: Session, envio: WhatsappEnvio, texto: str) -> bool:
     return filas == 1
 
 
-def _linea_conectada(db: Session, waha: Sender, linea: WhatsappPhone, envio: WhatsappEnvio) -> None:
-    """Read the line's WAHA session status before sending. Not WORKING (stopped, failed, waiting for its QR...), or
-    the read itself failing: nothing is sent and the send is marked `error`, so the same `client_id` retries. The same
-    when the phone connected is not known to be the line's: the customer must not get it from somebody else's WhatsApp.
+class LineaNoLista(Exception):
+    """The line cannot write now. `codigo`: a key of `_RECHAZOS`; `registro`: what a failed send keeps."""
+
+    def __init__(self, codigo: str, registro: str, status: int = 409) -> None:
+        super().__init__(codigo)
+        self.codigo, self.registro, self.status = codigo, registro, status
+
+
+def copia_de_linea(phone: WhatsappPhone) -> WhatsappPhone:
+    """What `comprobar_linea` reads of the line, never added to the session."""
+    return WhatsappPhone(
+        session=phone.session,
+        numero=phone.numero,
+        webhook_last_at=phone.webhook_last_at,
+        last_reconciled_at=phone.last_reconciled_at,
+    )
+
+
+def comprobar_linea(waha: Sender, linea: WhatsappPhone) -> None:
+    """Read the line's WAHA session status before writing to a customer. `LineaNoLista` when it is not WORKING
+    (stopped, failed, waiting for its QR...), when the read itself fails, or when the phone connected is not known to
+    be the line's: the customer must not get it from somebody else's WhatsApp.
     `linea`: a copy of the line's row, so no connection is taken while WAHA answers."""
     try:
         sesion = waha.session_info(linea.session)
     except WahaError as error:
-        envio.estado, envio.error, envio.updated_at = "error", str(error)[:200], datetime.now(UTC)
-        db.commit()
-        codigo = 504 if error.kind in _TIMEOUTS else 502
-        raise ContactoError("No se pudo consultar la línea de WhatsApp; probá de nuevo", status=codigo) from error
+        raise LineaNoLista("sin_respuesta", str(error), 504 if error.kind in _TIMEOUTS else 502) from error
     if sesion.estado != "WORKING":
-        motivo, detalle = f"session {sesion.estado}", _DESCONECTADA
-    else:
-        motivo = rechazo(linea, sesion.numero, datetime.now(UTC))
-        detalle = _RECHAZOS.get(motivo or "", "")
+        raise LineaNoLista("desconectada", f"session {sesion.estado}")
+    motivo = rechazo(linea, sesion.numero, datetime.now(UTC))
     if motivo is not None:
-        envio.estado, envio.error, envio.updated_at = "error", motivo[:200], datetime.now(UTC)
+        raise LineaNoLista(motivo, motivo)
+
+
+def _linea_conectada(db: Session, waha: Sender, linea: WhatsappPhone, envio: WhatsappEnvio) -> None:
+    """`comprobar_linea` for a send: refused, nothing is sent and the send is marked `error`, so the same `client_id`
+    retries."""
+    try:
+        comprobar_linea(waha, linea)
+    except LineaNoLista as error:
+        envio.estado, envio.error, envio.updated_at = "error", error.registro[:200], datetime.now(UTC)
         db.commit()
-        raise ContactoError(detalle, status=409)
+        raise ContactoError(_RECHAZOS[error.codigo], status=error.status) from error
 
 
 class EnvioIncierto(ContactoError):
     """The text may have gone out (WAHA failed after taking the request, or a retry of such a send): answered with
     `codigo` envio_incierto so the composer says "maybe sent", never "not sent". Never resent by itself."""
 
+    mensaje = _INCIERTO
+
     def __init__(self, status: int) -> None:
-        super().__init__(_INCIERTO, status=status)
+        super().__init__(self.mensaje, status=status)
 
 
 class ClienteAjeno(ContactoError):
@@ -388,12 +415,7 @@ def enviar_texto(
         raise ClienteAjeno(ajeno)  # before the client_id is claimed: the same one + the flag sends
 
     session, jid = phone.session, chat.jid  # read now: no query (nor pooled connection) while WAHA answers
-    linea = WhatsappPhone(  # a copy, never added to the session
-        session=phone.session,
-        numero=phone.numero,
-        webhook_last_at=phone.webhook_last_at,
-        last_reconciled_at=phone.last_reconciled_at,
-    )
+    linea = copia_de_linea(phone)
     propio = sender is None
     # before anything is recorded: an unconfigured WAHA leaves nothing behind. A file may take a while to upload.
     waha = sender or (_sender(timeout=120.0) if adjunto else _sender())

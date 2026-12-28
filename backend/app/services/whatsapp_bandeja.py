@@ -139,6 +139,7 @@ class Mensaje:
     # Ours only: when the customer's phone received and read it; None = not yet, or not known (never made up).
     delivered_at: Optional[datetime] = None
     read_at: Optional[datetime] = None
+    editable_hasta: Optional[datetime] = None  # `editable_hasta`: None = never
 
 
 @dataclass
@@ -750,6 +751,17 @@ def mensaje_legible(db: Session, mensaje_id: int, lector: Lector) -> Optional[Tu
     return tuple(fila) if fila else None
 
 
+PLAZO_EDICION = timedelta(minutes=15)  # WhatsApp's own limit
+TIPOS_TEXTO = ("conversation", "extendedTextMessage")
+
+
+def editable_hasta(m: WhatsappMessage) -> Optional[datetime]:
+    """Until when WhatsApp lets us edit it; None when it is not a text of ours, or was deleted."""
+    if not m.from_me or m.has_media or m.revoked_at is not None or m.kind not in TIPOS_TEXTO or not m.body:
+        return None
+    return m.ts + PLAZO_EDICION
+
+
 def _mensaje(m: WhatsappMessage, citados: Dict[str, List[WhatsappMessage]]) -> Mensaje:
     eliminado = m.revoked_at is not None
     cita = None
@@ -779,6 +791,7 @@ def _mensaje(m: WhatsappMessage, citados: Dict[str, List[WhatsappMessage]]) -> M
         cita=cita,
         delivered_at=m.delivered_at,
         read_at=m.read_at,
+        editable_hasta=editable_hasta(m),
     )
 
 
