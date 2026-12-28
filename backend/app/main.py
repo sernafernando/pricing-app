@@ -81,6 +81,7 @@ from app.routers import (
     ventas_fuera_pdf,
     document_messages,
     ventas_fuera_pedidos,
+    shipping_prices,
     consultas,
     ml_bot,
     administracion_bancos,
@@ -410,6 +411,7 @@ app.include_router(admin.router, prefix="/api", tags=["Admin"])
 app.include_router(api_docs.router, prefix="/api", tags=["API docs"])
 app.include_router(ventas_fuera_pdf.router, prefix="/api")
 app.include_router(ventas_fuera_pedidos.router, prefix="/api")
+app.include_router(shipping_prices.router, prefix="/api")
 app.include_router(document_messages.router, prefix="/api")
 app.include_router(extension.router, prefix="/api")
 app.include_router(usuarios.router, prefix="/api", tags=["usuarios"])

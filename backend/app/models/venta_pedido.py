@@ -232,6 +232,8 @@ class _Renglon:
     # give back what was typed or paid (`services/ventas_fuera_precios`). Odoo keeps the whole unit price.
     precio_neto = Column(Numeric(22, 10), nullable=False)
     iva = Column(Numeric(4, 2), nullable=False)
+    # Of a shipping given for free: what it was worth, as `precio_neto`, which is 0. The sums never read it.
+    waived_price = Column(Numeric(22, 10), nullable=True)
 
 
 def _checks_renglon(tabla: str) -> tuple[CheckConstraint, ...]:
@@ -258,6 +260,8 @@ class VentaPedidoLinea(_Renglon, Base):
     # cost is always costo SI.
     unit_cost = Column(Numeric(18, 6), nullable=True)
     unit_cost_rate = Column(Numeric(18, 6), nullable=True)
+    # The shipment that this line charges (`services/sale_shipping_charge`). NULL: it is a product.
+    shipment_id = Column(Integer, ForeignKey("etiquetas_envio.id", ondelete="SET NULL"), nullable=True)
 
     __table_args__ = (
         UniqueConstraint("pedido_id", "renglon", name="uq_ventas_pedido_lineas_renglon"),
@@ -265,6 +269,7 @@ class VentaPedidoLinea(_Renglon, Base):
         CheckConstraint("(price_mode IS NULL) = (price_entered IS NULL)", name="ck_ventas_pedido_lineas_price_entered"),
         *_checks_renglon("ventas_pedido_lineas"),
         Index("ix_ventas_pedido_lineas_item_id", "item_id"),
+        Index("ix_ventas_pedido_lineas_shipment_id", "shipment_id"),
     )
 
 

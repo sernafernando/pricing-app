@@ -245,6 +245,12 @@ LECTURA.update(
         "productos_config_operaciones_operadores": Entrada(
             "/api/config-operaciones/operadores", "Productos y precios", "Listar operadores", ("envios_flex.config",)
         ),
+        "productos_config_operaciones_precios_envio": Entrada(
+            "/api/config-operaciones/precios-envio",
+            "Productos y precios",
+            "Lo que se cobra por un envío, por zona y tamaño",
+            ("envios_flex.config",),
+        ),
         "productos_config_operaciones_tamanos_bulto": Entrada(
             "/api/config-operaciones/tamanos-bulto",
             "Productos y precios",

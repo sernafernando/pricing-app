@@ -245,6 +245,7 @@ from app.models.ml_costo_si import MlCostoSiDirty, MlOrderItemCostoBackup
 from app.models.web_transferencia import WebTransferenciaCambio, WebTransferenciaEstado
 from app.models.mercadopago import MpInforme, MpTransferencia
 from app.models.nubimetrics import NubimetricsCache, NubimetricsCupo
+from app.models.shipping_price import SaleShippingCharge, ShippingPrice
 from app.models.whatsapp import (
     WhatsappAccesoCliente,
     WhatsappChat,
@@ -733,6 +734,8 @@ __all__ = [
     "WhatsappEtiqueta",
     "NubimetricsCache",
     "NubimetricsCupo",
+    "SaleShippingCharge",
+    "ShippingPrice",
     "MpInforme",
     "MpTransferencia",
     "WhatsappAccesoCliente",

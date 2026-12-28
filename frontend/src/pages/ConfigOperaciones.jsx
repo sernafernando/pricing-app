@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
   Users, DollarSign, Truck, Plus, ToggleLeft, ToggleRight,
-  Trash2, Save, RefreshCw, Clock, Hash, ChevronDown, Building, Pencil, X, Package,
+  Trash2, Save, RefreshCw, Clock, Hash, ChevronDown, Building, Pencil, X, Package, Tag,
 } from 'lucide-react';
 import api from '../services/api';
 import { toLocalDateString } from '../utils/dateUtils';
@@ -12,6 +12,7 @@ import Toast from '../components/Toast';
 import PhoneTable from '../components/kit/PhoneTable';
 import styles from './ConfigOperaciones.module.css';
 import phone from '../styles/phone.module.css';
+import TabPreciosEnvio from '../components/TabPreciosEnvio';
 import TabTamanosBulto from '../components/TabTamanosBulto';
 
 registrarPagina({
@@ -20,6 +21,7 @@ registrarPagina({
   tabs: [
     { tabKey: 'operadores', label: 'Operadores' },
     { tabKey: 'costos', label: 'Costos Envío' },
+    { tabKey: 'precios-envio', label: 'Precios Envío' },
     { tabKey: 'logisticas', label: 'Logísticas' },
     { tabKey: 'transportes', label: 'Transportes' },
     { tabKey: 'tamanos-bulto', label: 'Tamaños de bulto' },
@@ -1790,6 +1792,12 @@ export default function ConfigOperaciones() {
           <DollarSign size={16} /> Costos Envío
         </button>
         <button
+          className={`${styles.tabBtn} ${tabActiva === 'precios-envio' ? styles.tabActiva : ''}`}
+          onClick={() => setTabActiva('precios-envio')}
+        >
+          <Tag size={16} /> Precios Envío
+        </button>
+        <button
           className={`${styles.tabBtn} ${tabActiva === 'logisticas' ? styles.tabActiva : ''}`}
           onClick={() => setTabActiva('logisticas')}
         >
@@ -1812,6 +1820,7 @@ export default function ConfigOperaciones() {
       {/* Tab content */}
       {tabActiva === 'operadores' && <TabOperadores />}
       {tabActiva === 'costos' && <TabCostosEnvio />}
+      {tabActiva === 'precios-envio' && <TabPreciosEnvio />}
       {tabActiva === 'logisticas' && <TabLogisticas />}
       {tabActiva === 'transportes' && <TabTransportes />}
       {tabActiva === 'tamanos-bulto' && <TabTamanosBulto />}
