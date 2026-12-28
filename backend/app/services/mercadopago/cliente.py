@@ -37,6 +37,10 @@ class MpSinRespuesta(MpError):
     """The call may or may not have been done: a POST is never repeated blindly after this."""
 
 
+class MpEspera(MpSinRespuesta):
+    """Too many calls (429): it was not done, and it is worth trying again later."""
+
+
 def iso_utc(momento: datetime) -> str:
     return momento.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
@@ -60,19 +64,30 @@ class MpCliente:
             raise MpError("No hay acceso a Mercado Pago en este momento")
         return {"Authorization": f"Bearer {datos['access_token']}", "Accept": "*/*"}
 
+    def _leer(self, metodo: str, ruta: str, **kwargs: Any) -> httpx.Response:
+        """The whole answer, but never more than MAX_ARCHIVO in memory."""
+        with self._http.stream(metodo, ruta, headers=self._cabeceras(), **kwargs) as respuesta:
+            partes, bajado = [], 0
+            for parte in respuesta.iter_bytes():
+                bajado += len(parte)
+                if bajado > MAX_ARCHIVO:
+                    raise MpError("El informe es demasiado grande: pedí menos días")
+                partes.append(parte)
+        return httpx.Response(respuesta.status_code, content=b"".join(partes))
+
     def _pedir(self, metodo: str, ruta: str, **kwargs: Any) -> httpx.Response:
         if not settings.ML_USER_ID:
             raise MpError("Falta configurar la cuenta de Mercado Pago")
         try:
-            respuesta = self._http.request(metodo, ruta, headers=self._cabeceras(), **kwargs)
+            respuesta = self._leer(metodo, ruta, **kwargs)
             if respuesta.status_code == 401:  # ml-webhook may have just refreshed it
-                respuesta = self._http.request(metodo, ruta, headers=self._cabeceras(), **kwargs)
+                respuesta = self._leer(metodo, ruta, **kwargs)
         except httpx.HTTPError as exc:
             raise MpSinRespuesta("Mercado Pago no respondió") from exc
         if respuesta.status_code >= 500:
             raise MpSinRespuesta(f"Mercado Pago falló (HTTP {respuesta.status_code})")
         if respuesta.status_code == 429:
-            raise MpError("Mercado Pago pidió esperar (HTTP 429)")
+            raise MpEspera("Mercado Pago pidió esperar (HTTP 429)")
         if respuesta.status_code >= 300:
             raise MpError(f"Mercado Pago rechazó la consulta (HTTP {respuesta.status_code})")
         return respuesta
@@ -114,6 +129,8 @@ class MpCliente:
                 if pago.get("operation_type") != RECIBIDA:
                     raise MpError("Mercado Pago mezcló las transferencias con otras operaciones")
                 self._verificar_cuenta(pago.get("collector_id"))
+                if not pago.get("id"):
+                    raise MpError("Mercado Pago contestó algo que no se pudo leer")
                 filas[str(pago["id"])] = pago
             total = (datos.get("paging") or {}).get("total")
             if len(datos["results"]) < PAGINA or (total is not None and (pagina + 1) * PAGINA >= total):
@@ -139,7 +156,4 @@ class MpCliente:
     def bajar(self, archivo: str) -> bytes:
         if not _ARCHIVO.fullmatch(archivo) or ".." in archivo:
             raise MpError("Mercado Pago dio un nombre de archivo inesperado")
-        contenido = self._pedir("GET", f"{INFORMES}/{archivo}").content
-        if len(contenido) > MAX_ARCHIVO:
-            raise MpError("El informe es demasiado grande: pedí menos días")
-        return contenido
+        return self._pedir("GET", f"{INFORMES}/{archivo}").content

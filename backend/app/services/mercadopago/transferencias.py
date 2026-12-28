@@ -20,6 +20,8 @@ AVISOS = (
     "El día es el de Mercado Pago: el banco puede haberla acreditado otro día.",
     "Mercado Pago no informa el nombre de quien recibe una enviada, ni si la cuenta es propia. Una transferencia a "
     "otra cuenta de Mercado Pago puede no figurar entre las enviadas.",
+    "Una recibida desde otra cuenta de Mercado Pago no figura: llega con el mismo tipo que las bonificaciones de "
+    "Mercado Libre.",
 )
 
 

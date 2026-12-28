@@ -176,7 +176,7 @@ def test_received_reads_every_page_and_only_credited_ones_add_up(client, auth_he
 
 
 def test_a_mixed_type_or_another_account_is_an_error_not_a_transfer(client, auth_headers, ver, mp):
-    for malo in (_pago(1, 1, operation_type="money_transfer"), _pago(1, 1, collector_id=999)):
+    for malo in (_pago(1, 1, operation_type="money_transfer"), _pago(1, 1, collector_id=999), _pago(None, 1)):
         mp.pagos = [malo]
         respuesta = client.get(URL, params={**NOV, "sentido": "recibidas"}, headers=auth_headers)
         assert respuesta.status_code == 502
@@ -270,6 +270,43 @@ def test_a_refused_report_failed_with_its_reason_and_waits_to_be_asked_again(
     monkeypatch.setattr(informes, "ahora", lambda: AHORA + timedelta(minutes=31))
     _pedir(client, auth_headers)
     assert db.query(MpInforme).filter_by(estado=PENDIENTE).count() == 1
+
+
+def test_too_many_calls_waits_and_never_spends_another_report(client, auth_headers, ver, mp, correr, db):
+    mp.respuesta_post = 429
+    _pedir(client, auth_headers)
+    correr()
+    assert db.query(MpInforme).one().estado == PENDIENTE
+    mp.respuesta_post = 202
+    correr()
+    mp.listo("2026-11-01T03:00:00Z", "2026-11-04T02:59:59Z", AHORA)
+    mp.falla = 429
+    correr()
+    assert db.query(MpInforme).one().estado == GENERANDO  # finished there: it is read on a later pass
+    mp.falla = None
+    correr()
+    assert db.query(MpInforme).one().estado == LISTO and len(mp.creados) == 2
+
+
+def test_a_request_mercado_pago_never_takes_fails_with_the_reason(
+    client, auth_headers, ver, mp, correr, db, monkeypatch
+):
+    mp.falla = 403
+    _pedir(client, auth_headers)
+    correr()
+    assert db.query(MpInforme).one().estado == PENDIENTE
+    monkeypatch.setattr(informes, "ahora", lambda: AHORA + timedelta(hours=2, minutes=1))
+    correr()
+    informe = db.query(MpInforme).one()
+    assert informe.estado == FALLO and "HTTP 403" in informe.error
+
+
+def test_a_huge_or_broken_file_is_an_error_with_a_reason(mp, monkeypatch):
+    monkeypatch.setattr(cliente, "MAX_ARCHIVO", 10)
+    with cliente.MpCliente() as c, pytest.raises(MpError, match="demasiado grande"):
+        c.bajar("release-1.csv")
+    with pytest.raises(MpError, match="No se pudo leer"):
+        archivo.leer(b"PK not a workbook")
 
 
 def test_a_report_never_finished_fails_after_two_hours(client, auth_headers, ver, correr, db, monkeypatch):

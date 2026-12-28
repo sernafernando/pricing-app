@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal, InvalidOperation
 from typing import Any
+from zipfile import BadZipFile
 
 from openpyxl import load_workbook
 
@@ -95,6 +96,6 @@ def leer(contenido: bytes) -> tuple[list[str], list[Fila]]:
         return [c for c in columnas if c], filas
     except MpError:
         raise
-    except (ValueError, InvalidOperation, KeyError, OSError) as exc:
+    except (ValueError, InvalidOperation, KeyError, OSError, BadZipFile, csv.Error) as exc:
         # The text of the error could carry a cell of the file: only its type.
         raise MpError(f"No se pudo leer el informe ({type(exc).__name__})") from None

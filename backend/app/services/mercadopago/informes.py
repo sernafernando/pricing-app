@@ -19,7 +19,7 @@ from app.core.config import settings
 from app.core.constants import BUSINESS_TIMEZONE
 from app.models.mercadopago import EN_CURSO, FALLO, GENERANDO, LISTO, PENDIENTE, MpInforme, MpTransferencia
 from app.services.mercadopago import archivo
-from app.services.mercadopago.cliente import MpCliente, MpError, MpSinRespuesta
+from app.services.mercadopago.cliente import MpCliente, MpError, MpEspera, MpSinRespuesta
 
 logger = logging.getLogger(__name__)
 
@@ -205,6 +205,11 @@ class _Pedido:
     desde: datetime
     corte: datetime
     generado_at: datetime | None
+    pedido_at: datetime
+
+    @property
+    def vencido(self) -> bool:
+        return ahora() - (self.generado_at or self.pedido_at) > VENCE
 
 
 def _momento(valor: Any) -> datetime | None:
@@ -316,6 +321,10 @@ def _avanzar(sesion: Sesion, cliente: MpCliente, lista: list[dict[str, Any]], pe
             db.query(MpInforme).filter(MpInforme.id == pedido.id).update({"estado": GENERANDO, "generado_at": _ya()})
         try:
             cliente.crear_informe(pedido.desde, pedido.corte)
+        except MpEspera:  # not created: the next pass asks again
+            with sesion() as db:
+                db.query(MpInforme).filter(MpInforme.id == pedido.id).update({"estado": PENDIENTE, "generado_at": None})
+            raise
         except MpSinRespuesta:
             pass  # it may have been created
         return
@@ -323,7 +332,7 @@ def _avanzar(sesion: Sesion, cliente: MpCliente, lista: list[dict[str, Any]], pe
     if informe and _hecho(informe):
         columnas, filas = archivo.leer(cliente.bajar(informe["file_name"]))
         _guardar(sesion, cliente, pedido, informe, columnas, filas)
-    elif ahora() - pedido.generado_at > VENCE:
+    elif pedido.vencido:
         _cerrar(sesion, pedido, "Mercado Pago no terminó el informe en 2 horas")
 
 
@@ -343,6 +352,7 @@ def procesar(
                 inicio(i.desde),
                 con_zona(i.corte_at),
                 con_zona(i.generado_at) if i.generado_at else None,
+                con_zona(i.pedido_at),
             )
             for i in db.query(MpInforme).filter(MpInforme.estado.in_(EN_CURSO)).order_by(MpInforme.id)
         ]
@@ -355,7 +365,7 @@ def procesar(
         except MpError as exc:
             logger.warning("mercadopago.informes: %s", exc)
             for pedido in pedidos:
-                if pedido.generado_at and ahora() - pedido.generado_at > VENCE:
+                if pedido.vencido:
                     _cerrar(sesion, pedido, str(exc))
             return {"pedidos": len(pedidos), "fallos": 1}
         for pedido in pedidos:
@@ -365,7 +375,7 @@ def procesar(
                 _avanzar(sesion, cliente, lista, pedido)
             except MpSinRespuesta as exc:
                 logger.warning("mercadopago.informes: report %s waits: %s", pedido.id, exc)
-                if pedido.generado_at and ahora() - pedido.generado_at > VENCE:
+                if pedido.vencido:
                     _cerrar(sesion, pedido, str(exc))
             except MpError as exc:
                 fallos += 1
