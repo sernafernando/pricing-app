@@ -99,6 +99,7 @@ from app.models.operador import Operador
 from app.models.operador_config_tab import OperadorConfigTab
 from app.models.operador_actividad import OperadorActividad
 from app.models.logistica_costo_cordon import LogisticaCostoCordon
+from app.models.logistica_cp_apagado import LogisticaCpApagado, LogisticaZonaCambio
 from app.models.mercadolibre_user_data import MercadoLibreUserData
 from app.models.tb_sale_order_serial import TbSaleOrderSerial
 from app.models.tb_storage import TbStorage
@@ -245,6 +246,7 @@ from app.models.costo_si import (
 from app.models.ml_costo_si import MlCostoSiDirty, MlOrderItemCostoBackup
 from app.models.web_transferencia import WebTransferenciaCambio, WebTransferenciaEstado
 from app.models.mercadopago import MpInforme, MpTransferencia
+from app.models.mercadopago_releases import MpReleaseDay, MpReleasePayment
 from app.models.nubimetrics import NubimetricsCache, NubimetricsCupo
 from app.models.whatsapp import (
     WhatsappAccesoCliente,
@@ -483,6 +485,8 @@ __all__ = [
     "OperadorConfigTab",
     "OperadorActividad",
     "LogisticaCostoCordon",
+    "LogisticaCpApagado",
+    "LogisticaZonaCambio",
     "MercadoLibreUserData",
     "TbSaleOrderSerial",
     "TbStorage",
@@ -738,6 +742,8 @@ __all__ = [
     "NubimetricsCache",
     "NubimetricsCupo",
     "MpInforme",
+    "MpReleaseDay",
+    "MpReleasePayment",
     "MpTransferencia",
     "WhatsappAccesoCliente",
     "AnuraCredencial",
