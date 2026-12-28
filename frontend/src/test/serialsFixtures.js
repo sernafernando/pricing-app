@@ -106,3 +106,50 @@ export const severalProducts = () => [
     ],
   }),
 ];
+
+const received = (pod_id, item_code, item_nombre, pod_qty, counted, serials) => ({
+  pod_id,
+  item_id: 500 + pod_id,
+  item_code,
+  item_nombre,
+  deposito_nombre: 'Central',
+  pod_qty: `${pod_qty}.000000`,
+  cantidad_recibida_total: `${counted}.000000`,
+  saldo_pendiente: `${pod_qty - counted}.000000`,
+  sobrante: '0',
+  oc_comp_id: 1,
+  oc_bra_id: 1,
+  oc_poh_id: 5120,
+  serials,
+});
+
+/** A purchase in Depósito, as the listing answers. */
+export const order = (changes) => ({
+  id: 7,
+  numero: 'P-1204',
+  proveedor_id: 1,
+  proveedor_nombre: 'Proveedor Demo SRL',
+  estado: 'recibido',
+  requiere_envio: false,
+  oc_comp_id: 1,
+  oc_bra_id: 1,
+  oc_poh_id: 5120,
+  ...changes,
+});
+
+/** `GET /recepcion/saldos` of that purchase, half counted and half serialised. */
+export const balances = (changes) => ({
+  pedido_id: 7,
+  tiene_oc: true,
+  estado: 'recibido',
+  requiere_envio: false,
+  serials: { on: true, loaded: 5, products: 2 },
+  lineas: [
+    received(1, 'MOU-DEMO-W', 'Mouse inalámbrico demo', 50, 0, null),
+    received(2, 'TEC-DEMO-N', 'Teclado demo negro', 20, 18, null),
+    received(3, 'MON-DEMO-24', 'Monitor demo 24" IPS', 6, 6, 2),
+    received(4, 'MEM-DEMO-8', 'Memoria demo 8 GB', 4, 0, 0),
+    received(5, 'DIS-DEMO-480', 'Disco demo 480 GB', 3, 3, 3),
+  ],
+  ...changes,
+});

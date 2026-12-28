@@ -24,6 +24,7 @@ from sqlalchemy import Engine, text
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.models.compra_evento import CompraEvento
+from app.models.configuracion import Configuracion
 from app.models.pedido_compra import PedidoCompra
 from app.models.pedido_compra_arribo_progreso import PedidoCompraArriboProgreso
 from app.models.pedido_compra_ingresos import PedidoCompraIngreso
@@ -66,6 +67,7 @@ TABLES = [
     PedidoCompraSobrante.__table__,
     TbStorage.__table__,
     ProductoERP.__table__,
+    Configuracion.__table__,
 ]
 PK = {"comp_id": 1, "bra_id": 45, "poh_id": 500}
 HEADER = {**PK, "supp_id": 99, "poh_total": 1500, "poh_cd": "2026-03-10T12:00:00"}

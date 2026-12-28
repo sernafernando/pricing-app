@@ -194,6 +194,20 @@ export default function useRecepcionDeposito() {
     [wrap]
   );
 
+  /** Undoes the control and takes out every serial. `serials`: how many the person was told; with others by now, it is
+   * refused and nothing is touched. */
+  const undoControlWithSerials = useCallback(
+    (pedidoId, serials) =>
+      wrap(async () => {
+        const { data } = await api.post(
+          `/administracion/compras/pedidos/${pedidoId}/recepcion/undo-control-with-serials`,
+          { serials }
+        );
+        return data;
+      }),
+    [wrap]
+  );
+
   /**
    * GET /pedidos/{id}/recepcion/eventos
    * @returns {Promise<EventosRecepcionResponse>}
@@ -288,6 +302,7 @@ export default function useRecepcionDeposito() {
     registrarArriboProgreso,
     deshacerRecibido,
     revertirControl,
+    undoControlWithSerials,
     getEventos,
     getDireccionesProveedor,
     generarRetiro,

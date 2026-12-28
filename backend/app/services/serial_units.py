@@ -33,7 +33,7 @@ from sqlalchemy import (
     text,
     true,
 )
-from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.dialects.postgresql import array, insert
 from sqlalchemy.orm import Session
 
 from app.core.constants import BUSINESS_TIMEZONE
@@ -139,6 +139,15 @@ def needs_serial(db: Session, item_id: int) -> bool:
     return bool(db.scalar(select(_needs_serial(literal(item_id)))))
 
 
+def which_need(db: Session, item_ids: Sequence[int]) -> set[int]:
+    """The products of those that need a serial."""
+    exigir_combos_disponibles(db)
+    if not item_ids:
+        return set()
+    asked = select(func.unnest(array(sorted(set(item_ids)), type_=Integer)).label("item_id")).subquery()
+    return set(db.scalars(select(asked.c.item_id).where(_needs_serial(asked.c.item_id))))
+
+
 def stock(db: Session, item_ids: Iterable[int]) -> dict[int, int]:
     """Units in stock per product: its serials. The only place that says it."""
     ids = set(item_ids)
@@ -224,13 +233,14 @@ def line_of(unit: SerialUnit) -> PurchaseLine:
     return PurchaseLine(*(getattr(unit, name) for name in PurchaseLine._fields))
 
 
-def has_serials(db: Session, pedido_id: int) -> bool:
-    return (
-        db.scalar(
-            select(SerialUnit.id).where(SerialUnit.pedido_id == pedido_id, SerialUnit.removed_at.is_(None)).limit(1)
+def loaded_in(db: Session, pedido_id: int) -> tuple[int, int]:
+    """How many serials the purchase has, and of how many products."""
+    serials, products = db.execute(
+        select(func.count(), func.count(SerialUnit.item_id.distinct())).where(
+            SerialUnit.pedido_id == pedido_id, SerialUnit.removed_at.is_(None)
         )
-        is not None
-    )
+    ).one()
+    return serials, products
 
 
 def load(
@@ -297,6 +307,10 @@ def load_lines(
 
 def take_out(db: Session, unit_id: int, user: Usuario, operador_id: Optional[int] = None) -> SerialUnit:
     """The serial was a mistake: one unit less in stock, back to "falta seriar". It stays in the history."""
+    # The purchase first, as whoever loads one or undoes the whole control: nobody waits for the other for ever.
+    purchase = db.scalar(select(SerialUnit.pedido_id).where(SerialUnit.id == unit_id))
+    if purchase is not None:
+        lock_purchase(db, purchase)
     unit = db.scalar(
         select(SerialUnit).where(SerialUnit.id == unit_id).with_for_update().execution_options(populate_existing=True)
     )
@@ -307,6 +321,24 @@ def take_out(db: Session, unit_id: int, user: Usuario, operador_id: Optional[int
     unit.removed_operador_id = operador_id
     db.flush()
     return unit
+
+
+def take_out_all(db: Session, pedido_id: int, user: Usuario) -> list[SerialUnit]:
+    """Every serial of the purchase, whose turn the caller already has (`lock_purchase`). They stay in the history."""
+    units = list(
+        db.scalars(
+            select(SerialUnit)
+            .where(SerialUnit.pedido_id == pedido_id, SerialUnit.removed_at.is_(None))
+            .order_by(SerialUnit.id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+    )
+    now = datetime.now(UTC)
+    for unit in units:
+        unit.removed_at, unit.removed_by_id = now, user.id
+    db.flush()
+    return units
 
 
 def lines_over(db: Session) -> list[LineUnits]:

@@ -135,6 +135,29 @@ def purchase(db: Session, pedido_id: int) -> PurchaseOut:
     )
 
 
+def takes(db: Session, pedido_id: int) -> bool:
+    """It is on, and that purchase's serials are loaded here."""
+    start = since(db)
+    if start is None:
+        return False
+    counted = _counted()
+    return bool(
+        db.scalar(
+            select(func.coalesce(_of_this_screen(start, counted), False))
+            .select_from(PedidoCompra)
+            .outerjoin(counted, counted.c.pedido_id == PedidoCompra.id)
+            .where(PedidoCompra.id == pedido_id)
+        )
+    )
+
+
+def pending(db: Session, pedido_id: int) -> int:
+    """Units that arrived in the purchase and still have no serial; none when they are not loaded here."""
+    if not takes(db, pedido_id):
+        return 0
+    return sum(max(units.pending, 0) for units in serial_units.of_purchase(db, pedido_id, only_with_serial=True))
+
+
 def check_operator(db: Session, operador_id: Optional[int]) -> None:
     """Whoever scans says who they are with their PIN, while the screen asks for it (Operaciones, Configuración)."""
     if operador_id is not None:

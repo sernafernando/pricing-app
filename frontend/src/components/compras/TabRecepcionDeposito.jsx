@@ -22,6 +22,11 @@ import { usePermisos } from '../../contexts/PermisosContext';
 import AdjuntosPanel from './AdjuntosPanel';
 import ModalCargarRetiro from './ModalCargarRetiro';
 import PhoneTable from '../kit/PhoneTable';
+import PendingSerials from '../serials/PendingSerials';
+import ReceptionLines from '../serials/ReceptionLines';
+import ReceptionScan from '../serials/ReceptionScan';
+import UndoControl from '../serials/UndoControl';
+import { arrival } from '../serials/reception';
 import styles from './TabRecepcionDeposito.module.css';
 
 // ponytail: this file is 884+ lines and already violates the ~200-line
@@ -671,7 +676,8 @@ function ControlEvidenceFields({ pedidoId, observaciones, onObservacionesChange,
 
 // ── Accordion body — CON OC ───────────────────────────────────────
 
-function AccordionBodyConOc({ pedido, onRefreshList }) {
+function AccordionBodyConOc({ pedido, onRefreshList, onSerials }) {
+  const { tienePermiso } = usePermisos();
   const { getSaldos, registrarIngresos, getUsuariosResponsableFaltantes } = useRecepcionDeposito();
 
   const [saldos, setSaldos] = useState(null);
@@ -752,7 +758,10 @@ function AccordionBodyConOc({ pedido, onRefreshList }) {
   const ocs = linkedOcs(pedido, lineasErp);
   // Controlados: exhibit all ERP lines (incl. saldo 0). Recibido/faltantes keep the hide.
   const isControlado = pedido.estado === 'controlado';
-  const lineasVisibles = isControlado ? lineasErp : lineas;
+  // Its serials are loaded here (Seriar productos): every line stays in sight until the purchase is controlled.
+  const withSerials = Boolean(saldos.serials?.on);
+  const serialsPending = withSerials && lineasErp.some((l) => arrival(l, tanda).pending > 0);
+  const lineasVisibles = isControlado || withSerials ? lineasErp : lineas;
   // Owner 15/12: units received above a quantity GBP lowered. Shown read-only: Depósito cannot delete them.
   const lineasConSobrante = lineasErp.filter((l) => Number(l.sobrante || 0) > 0);
 
@@ -778,8 +787,10 @@ function AccordionBodyConOc({ pedido, onRefreshList }) {
   });
 
   // "Marcar con faltantes" enabled: at least one input > 0, no errors, NOT all covered
-  const canSubmitFaltantes = tandaLineas.length > 0 && !anyInputError && !allCovered;
-  const canSubmitRecibido = allCovered && !anyInputError && tandaLineas.length > 0;
+  // With serials the count can be saved half way, so there may be nothing new to count when it is said what is missing.
+  const countedBefore = lineasErp.some((l) => Number(l.cantidad_recibida_total) > 0);
+  const canSubmitFaltantes = (tandaLineas.length > 0 || (withSerials && countedBefore)) && !anyInputError && !allCovered;
+  const canSubmitRecibido = allCovered && !anyInputError && tandaLineas.length > 0 && !serialsPending;
 
   const handleCheckbox = (podId, checked) => {
     const saldo = lineas.find((l) => l.pod_id === podId);
@@ -817,34 +828,42 @@ function AccordionBodyConOc({ pedido, onRefreshList }) {
     setTanda((prev) => ({ ...prev, [podId]: value }));
   };
 
-  const handleSubmit = async ({ completo }) => {
-    if (!completo && !faltantesTexto.trim()) {
+  const handleSubmit = async ({ completo, keepOpen = false }) => {
+    if (!completo && !keepOpen && !faltantesTexto.trim()) {
       setSubmitError('El texto de faltantes es requerido.');
-      return;
+      return false;
     }
     setSubmitting(true);
     setSubmitError(null);
     setSubmitSuccess(null);
     try {
       const payload = { lineas: tandaLineas };
-      if (!completo) {
+      if (keepOpen) payload.keep_open = true;
+      else if (!completo) {
         payload.faltantes_texto = faltantesTexto.trim();
         if (responsableId) payload.responsable_id = Number(responsableId);
       }
       const obs = observaciones.trim();
       if (obs) payload.observaciones = obs;
       await registrarIngresos(pedido.id, payload);
-      setSubmitSuccess('Control registrado correctamente.');
+      setSubmitSuccess(keepOpen ? 'Guardado. Podés seguir después.' : 'Control registrado correctamente.');
       await fetchSaldos();
       onRefreshList();
+      return true;
     } catch (err) {
       const detail = err.response?.data?.detail;
       setSubmitError(
         typeof detail === 'string' ? detail : 'Error al registrar ingresos.'
       );
+      return false;
     } finally {
       setSubmitting(false);
     }
+  };
+
+  // What was counted is saved before leaving: the serials go on units that arrived.
+  const handleSerials = async () => {
+    if (tandaLineas.length === 0 || (await handleSubmit({ completo: false, keepOpen: true }))) onSerials(pedido.id);
   };
 
   const isChecked = (podId) => {
@@ -877,6 +896,8 @@ function AccordionBodyConOc({ pedido, onRefreshList }) {
         </div>
       )}
 
+      {withSerials && !isControlado && <ReceptionScan orderId={pedido.id} lines={lineasErp} counts={tanda} />}
+
       {(ocs.length > 0 ? ocs : [null]).map((oc) => {
         const blockLineas = oc ? lineasDeOc(lineasVisibles, oc) : lineasVisibles;
         const erpLineas = oc ? lineasDeOc(lineasErp, oc) : lineasErp;
@@ -888,6 +909,14 @@ function AccordionBodyConOc({ pedido, onRefreshList }) {
         {oc && <h3 className={styles.ocBlockTitle}>OC #{oc.oc_poh_id}</h3>}
         {erpMissing ? (
           <p className={styles.ocErpMissing}>{OC_ERP_MISSING_COPY}</p>
+        ) : withSerials ? (
+          <ReceptionLines
+            orderId={pedido.id}
+            lines={blockLineas}
+            counts={tanda}
+            onCount={isControlado || submitting ? null : handleInputChange}
+            onSerials={onSerials && tienePermiso('deposito.load_serials') && !submitting && !anyInputError ? handleSerials : null}
+          />
         ) : isControlado ? (
       <PhoneTable className={styles.tableWrapper}>
         <table className={styles.itemTable}>
@@ -1019,6 +1048,8 @@ function AccordionBodyConOc({ pedido, onRefreshList }) {
         );
       })}
 
+      {withSerials && !isControlado && <PendingSerials lines={lineasErp} counts={tanda} />}
+
       {!isControlado && (
         <>
       <div className={styles.observacionesInline}>
@@ -1058,6 +1089,16 @@ function AccordionBodyConOc({ pedido, onRefreshList }) {
           >
             {allMarked ? 'Desmarcar todo' : 'Marcar todo'}
           </button>
+          {withSerials && (
+            <button
+              type="button"
+              className={styles.btnSecondary}
+              onClick={() => handleSubmit({ completo: false, keepOpen: true })}
+              disabled={tandaLineas.length === 0 || submitting || anyInputError}
+            >
+              Guardar y seguir después
+            </button>
+          )}
         </div>
         <div className={styles.actionBarRight}>
           <button
@@ -1081,6 +1122,18 @@ function AccordionBodyConOc({ pedido, onRefreshList }) {
         </div>
       </div>
         </>
+      )}
+      {saldos.serials && (
+        <UndoControl
+          orderId={pedido.id}
+          state={saldos.estado}
+          serials={saldos.serials}
+          counted={countedBefore}
+          onDone={async () => {
+            await fetchSaldos();
+            onRefreshList();
+          }}
+        />
       )}
     </>
   );
@@ -1288,7 +1341,7 @@ function AccordionBodySinOc({ pedido, onRefreshList }) {
 
 // ── Single accordion card ─────────────────────────────────────────
 
-function PedidoAccordion({ pedido, onRefreshList, onCopyOutcome, defaultOpen = false }) {
+function PedidoAccordion({ pedido, onRefreshList, onSerials, onCopyOutcome, defaultOpen = false }) {
   const { deshacerRecibido, revertirControl } = useRecepcionDeposito();
   const { tienePermiso } = usePermisos();
   const canDespacharRetiro = tienePermiso('deposito.despachar_retiro');
@@ -1522,7 +1575,7 @@ function PedidoAccordion({ pedido, onRefreshList, onCopyOutcome, defaultOpen = f
             pedido.estado === 'pagado' || pedido.estado === 'en_cuenta_corriente' ? (
               <AccordionBodyConOcArribo pedido={pedido} onRefreshList={onRefreshList} />
             ) : (
-              <AccordionBodyConOc pedido={pedido} onRefreshList={onRefreshList} />
+              <AccordionBodyConOc pedido={pedido} onRefreshList={onRefreshList} onSerials={onSerials} />
             )
           ) : (
             <AccordionBodySinOc pedido={pedido} onRefreshList={onRefreshList} />
@@ -1567,7 +1620,8 @@ function PedidoAccordion({ pedido, onRefreshList, onCopyOutcome, defaultOpen = f
 
 // ── Main tab ──────────────────────────────────────────────────────
 
-export default function TabRecepcionDeposito() {
+/** `onSerials(pedidoId)`: goes to load the serials of a purchase. */
+export default function TabRecepcionDeposito({ onSerials }) {
   // `filtro` holds a FILTER_TABS id, i.e. the raw `estado` query param — which
   // may be a comma-separated list of estados, not a single one.
   const focusPedidoId = readPedidoQuery();
@@ -1854,6 +1908,7 @@ export default function TabRecepcionDeposito() {
               key={p.id}
               pedido={p}
               onRefreshList={handleRefreshList}
+              onSerials={onSerials}
               onCopyOutcome={handleCopyOutcome}
               defaultOpen={
                 (focusPedidoId != null && String(p.id) === String(focusPedidoId))

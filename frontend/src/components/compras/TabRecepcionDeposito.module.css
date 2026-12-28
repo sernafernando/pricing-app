@@ -527,11 +527,15 @@
 }
 
 .actionBarLeft {
+  display: flex;
   flex: 1;
+  flex-wrap: wrap;
+  gap: var(--spacing-sm);
 }
 
 .actionBarRight {
   display: flex;
+  flex-wrap: wrap;
   gap: var(--spacing-sm);
   align-items: center;
 }

@@ -1,0 +1,188 @@
+"""The reception of a purchase that needs serials, and undoing it with all of them, on Postgres. Invented data."""
+
+from __future__ import annotations
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy.orm import Session
+
+from app.models.compra_evento import CompraEvento
+from app.models.configuracion import Configuracion
+from app.models.pedido_compra import PedidoCompra
+from app.models.pedido_compra_ingresos import PedidoCompraIngreso
+from app.models.purchase_order_detail import PurchaseOrderDetail
+from app.models.serial_unit import SerialUnit
+from app.models.usuario import Usuario
+from app.services import recepcion_service, serial_loading
+from app.services.oc_mirror_sync_service import recalcular_estado_controlado
+from tests.routers._pg_app import engine  # noqa: F401 - Postgres instead of the conftest's SQLite
+from tests.routers.test_serial_units_postgres import BEFORE, URL, _counted, _message, _scan, http  # noqa: F401
+from tests.services.test_serial_units_postgres import MONITOR, MOUSE, NOTEBOOK, _purchase, world  # noqa: F401
+
+pytestmark = pytest.mark.postgres
+
+COMPRAS = "/api/administracion/compras/pedidos"
+
+
+@pytest.fixture()
+def order(http: TestClient, world: Session) -> int:  # noqa: F811
+    """It arrived and nobody counted it: 2 monitors, 1 notebook, 5 mice (no serial)."""
+    _allow(world, serial_loading.PERMISSION, recepcion_service.PERMISO_RECEPCION)
+    pedido_id = _purchase(world, 1, "recibido")
+    for pod_id, (item_id, units) in enumerate(((MONITOR, 2), (NOTEBOOK, 1), (MOUSE, 5)), start=1):
+        world.add(PurchaseOrderDetail(comp_id=1, bra_id=1, poh_id=1, pod_id=pod_id, item_id=item_id, pod_qty=units))
+    world.commit()
+    return pedido_id
+
+
+def _allow(db: Session, *permissions: str) -> None:
+    db.get(Usuario, 1)._permisos_cache = set(permissions)
+
+
+def _count(http: TestClient, order: int, *units: int, **data) -> str:  # noqa: F811
+    """Counts those units of each line; the state it is left in."""
+    lines = [{"pod_id": pod_id, "cantidad_recibida": n} for pod_id, n in enumerate(units, start=1)]
+    r = http.post(f"{COMPRAS}/{order}/recepcion/ingresos", json={"lineas": lines, **data})
+    assert r.status_code == 201, r.text
+    return r.json()["estado_nuevo"]
+
+
+def _state(db: Session, order: int) -> str:
+    db.expire_all()
+    return db.get(PedidoCompra, order).estado
+
+
+def _serials(http: TestClient, order: int) -> tuple[dict | None, list[int | None]]:  # noqa: F811
+    body = http.get(f"{COMPRAS}/{order}/recepcion/saldos").json()
+    return body["serials"], [line["serials"] for line in body["lineas"]]
+
+
+def _events(db: Session, order: int) -> list[str]:
+    return [e.tipo for e in db.query(CompraEvento).filter_by(entidad_id=order).order_by(CompraEvento.id)]
+
+
+def test_it_is_controlled_with_the_last_serial(http: TestClient, world: Session, order: int) -> None:  # noqa: F811
+    assert _serials(http, order) == ({"on": True, "loaded": 0, "products": 0}, [0, 0, None])
+    assert _count(http, order, 2, 1, 5) == "recibido"
+    for item_id, serial, pod_id in ((MONITOR, "A", 1), (MONITOR, "B", 1)):
+        assert _scan(http, order, item_id, serial, pod_id).status_code == 200
+    assert _state(world, order) == "recibido"
+    assert _scan(http, order, NOTEBOOK, "C", 2).json()["purchase"]["state"] == "controlado"
+    assert _state(world, order) == "controlado"
+    assert _serials(http, order) == ({"on": True, "loaded": 3, "products": 2}, [2, 1, None])
+    assert _events(world, order) == ["recepcion_registrada", "recepcion_registrada"]
+
+
+def test_a_file_with_the_last_ones_controls_it_too(http: TestClient, world: Session, order: int) -> None:  # noqa: F811
+    _count(http, order, 2, 1, 5)
+    for item_id, content, state in ((MONITOR, b"A\nB", "recibido"), (NOTEBOOK, b"C", "controlado")):
+        data = {"operador_id": 1, "item_id": item_id, "save": True}
+        assert http.post(f"{URL}/file", files={"file": ("a.txt", content)}, data=data).status_code == 200
+        assert _state(world, order) == state
+
+
+def test_taking_one_out_leaves_it_without_control(http: TestClient, world: Session, order: int) -> None:  # noqa: F811
+    _count(http, order, 2, 1, 5)
+    for item_id, serial, pod_id in ((MONITOR, "A", 1), (MONITOR, "B", 1), (NOTEBOOK, "C", 2)):
+        _scan(http, order, item_id, serial, pod_id)
+    unit = world.query(SerialUnit).filter_by(serial="B").one().id
+    assert http.delete(f"{URL}/{unit}", params={"operador_id": 1}).json()["state"] == "recibido"
+    assert _state(world, order) == "recibido"
+    _scan(http, order, MONITOR, "B2")
+    assert _state(world, order) == "controlado"
+
+
+def test_saving_to_go_on_later_does_not_say_anything_is_missing(http: TestClient, world: Session, order: int) -> None:  # noqa: F811
+    assert _count(http, order, 1, 0, 5, keep_open=True) == "recibido"
+    _scan(http, order, MONITOR, "A")
+    assert _state(world, order) == "recibido"  # every counted one has its serial, and units are still to arrive
+    # Units missing can be said with serials to load.
+    assert _count(http, order, 1, 0, 0, faltantes_texto="Falta la notebook") == "con_faltantes"
+    _scan(http, order, MONITOR, "B")
+    assert _state(world, order) == "con_faltantes"
+    assert _count(http, order, 0, 1, 0) == "recibido"
+    _scan(http, order, NOTEBOOK, "C", 2)
+    assert _state(world, order) == "controlado"
+
+
+def test_what_is_missing_can_be_said_after_saving_the_count(http: TestClient, world: Session, order: int) -> None:  # noqa: F811
+    assert _count(http, order, 2, 0, 5, keep_open=True) == "recibido"
+    assert _count(http, order, 0, 0, 0) == "recibido"  # nothing counted and nothing said: nothing happens
+    assert _count(http, order, 0, 0, 0, faltantes_texto="Falta la notebook") == "con_faltantes"
+    assert _events(world, order) == ["recepcion_registrada", "recepcion_con_faltantes"]
+
+
+def test_saving_to_go_on_later_keeps_what_was_said_missing(http: TestClient, world: Session, order: int) -> None:  # noqa: F811
+    assert _count(http, order, 1, 0, 0, faltantes_texto="Falta el resto") == "con_faltantes"
+    assert _count(http, order, 0, 0, 2, keep_open=True) == "con_faltantes"
+
+
+def test_turned_off_nothing_changes(http: TestClient, world: Session, order: int) -> None:  # noqa: F811
+    world.query(Configuracion).filter_by(clave=serial_loading.SINCE).delete()
+    world.commit()
+    assert _serials(http, order) == (None, [None, None, None])
+    assert _count(http, order, 2, 1, 5) == "controlado"
+    assert http.post(f"{COMPRAS}/{order}/recepcion/revertir-control").json()["estado_nuevo"] == "recibido"
+    assert http.post(f"{COMPRAS}/{order}/recepcion/revertir-control").status_code == 409
+
+
+def test_a_count_that_waits_for_its_serials_can_be_undone(http: TestClient, world: Session, order: int) -> None:  # noqa: F811
+    _count(http, order, 2, 1, 5)
+    r = http.post(f"{COMPRAS}/{order}/recepcion/revertir-control").json()
+    assert (r["estado_nuevo"], r["ingresos_eliminados"]) == ("recibido", 3)
+    assert http.post(f"{COMPRAS}/{order}/recepcion/revertir-control").status_code == 409  # nothing counted any more
+
+
+@pytest.mark.parametrize("last", ["C", None])  # controlled, or waiting for one serial
+def test_undoing_the_control_with_all_its_serials(
+    http: TestClient,  # noqa: F811
+    world: Session,  # noqa: F811
+    order: int,
+    last: str | None,
+) -> None:
+    _count(http, order, 2, 1, 5)
+    for item_id, serial, pod_id in ((MONITOR, "A", 1), (MONITOR, "B", 1), (NOTEBOOK, last, 2)):
+        if serial:
+            _scan(http, order, item_id, serial, pod_id)
+    loaded = 3 if last else 2
+    undo = f"{COMPRAS}/{order}/recepcion/undo-control-with-serials"
+
+    # The usual buttons say how it is done and by whom, and touch nothing.
+    for action in ["revertir-control"] + ([] if last else ["deshacer-recibido"]):
+        refused = http.post(f"{COMPRAS}/{order}/recepcion/{action}")
+        status, message = _message(refused)
+        assert (status, f"tiene {loaded} series cargadas" in message) == (409, True), message
+        assert "«Deshacer el control y sacar las series»" in message and "un administrador" in message
+    assert http.post(undo, json={"serials": loaded}).status_code == 403
+
+    _allow(world, recepcion_service.PERMISSION_UNDO_WITH_SERIALS)
+    assert http.post(undo, json={"serials": loaded - 1}).status_code == 409  # not what the person was told
+    assert world.query(SerialUnit).filter(SerialUnit.removed_at.is_(None)).count() == loaded
+    r = http.post(undo, json={"serials": loaded}).json()
+    assert (r["estado_nuevo"], r["ingresos_eliminados"], r["serials_taken_out"]) == ("recibido", 3, loaded)
+
+    world.expire_all()
+    assert world.query(PedidoCompraIngreso).filter_by(pedido_id=order).count() == 0
+    assert {(u.removed_at is None, u.removed_by_id) for u in world.query(SerialUnit)} == {(False, 1)}
+    event = world.query(CompraEvento).filter_by(entidad_id=order, tipo="recepcion_undo_control").one()
+    expected = [(MONITOR, "A"), (MONITOR, "B"), (NOTEBOOK, "C")][:loaded]
+    assert (event.usuario_id, [(s["item_id"], s["serial"]) for s in event.payload["serials"]]) == (1, expected)
+    # They can be loaded again.
+    _allow(world, serial_loading.PERMISSION, recepcion_service.PERMISO_RECEPCION)
+    _count(http, order, 2, 1, 5)
+    assert _scan(http, order, MONITOR, "A").json()["rejected"] is None
+
+
+def test_a_change_in_the_order_does_not_control_it_without_its_serials(
+    http: TestClient,  # noqa: F811
+    world: Session,  # noqa: F811
+    order: int,
+) -> None:
+    """Compras lowers a quantity in GBP, or corrects what was left over: nothing is missing any more but the serials."""
+    _count(http, order, 2, 0, 5, faltantes_texto="Falta la notebook")
+    world.query(PurchaseOrderDetail).filter_by(pod_id=2).update({"pod_qty": 0})
+    assert recalcular_estado_controlado(world, world.get(PedidoCompra, order))["despues"] == "recibido"
+    # One controlled before it was turned on has its serials in GBP: it stays.
+    old = world.get(PedidoCompra, _counted(world, 2, (MONITOR, 1), day=BEFORE))
+    assert recalcular_estado_controlado(world, old) is None
+    assert old.estado == "controlado"

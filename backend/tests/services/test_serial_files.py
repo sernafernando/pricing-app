@@ -67,8 +67,25 @@ def test_the_title_of_the_column_is_not_a_serial(title: str) -> None:
     assert [cell.code for cell in column.cells] == ["title", None]
 
 
-def test_one_product_is_only_the_first_column() -> None:
-    assert _serials("a.xlsx", xlsx(["SN-1", "notes"], [None, "more"], ["SN-2"])) == ["SN-1", "SN-2"]
+@pytest.mark.parametrize(
+    ("content", "multiple"),
+    [
+        (xlsx(["Nro", "Serie"], [1, "SN-1"], [2, "SN-2"]), False),
+        (xlsx([None, "SN-1"], [None, "SN-2"]), False),
+        (xlsx(["Nro"], [1], [2], [3]), False),
+        (xlsx(["1"], ["2"]), False),
+        (xlsx(["779-A", "779-B"], [1, "SN-1"], [2, "SN-2"]), True),
+    ],
+)
+def test_a_column_that_only_numbers_the_rows_is_never_loaded(content: bytes, multiple: bool) -> None:
+    with pytest.raises(SerialsRefused, match="más de una columna|número de fila"):
+        read("a.xlsx", content, multiple)
+
+
+def test_a_txt_that_only_numbers_its_rows_is_refused() -> None:
+    with pytest.raises(SerialsRefused, match="número de fila"):
+        read("a.txt", b"1\n2\n3", multiple=False)
+    assert _serials("a.txt", b"1") == ["1"]  # one alone can be a serial
 
 
 def test_a_column_per_product_with_its_ean_on_top() -> None:
