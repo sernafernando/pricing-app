@@ -330,6 +330,14 @@ def historial(db: Session, base_id: int) -> list[Evento]:
     return out
 
 
+def soltadas_a_mano(db: Session) -> set[int]:
+    """The variants whose last word is a person's stop, or undo, of following their base (one never changed is not)."""
+    filas = Auditoria.__table__.c.valores_anteriores
+    rows = db.execute(select(filas["filas"]).where(Auditoria.entidad_tipo == ENTIDAD_SPECS_BASE)).scalars()
+    cambiadas = {int(i) for antes in rows for i in antes}
+    return {i for i, fila in store.filas(db, cambiadas).items() if not fila["hereda"]}
+
+
 def deshacer(db: Session, base_id: int, evento_id: int, usuario_id: int) -> None:
     """Put the variants of that confirmation back as they were before it. The caller commits."""
     descendientes = _de_la_familia(db, base_id, ())

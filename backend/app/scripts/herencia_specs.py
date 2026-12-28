@@ -7,9 +7,9 @@ application once the owner approved it (abm-variantes).
 `--sin-base BASE_CODE` (repeatable) leaves a family out; apply with the same ones the list was made with. Applying
 refuses when the list is no longer the approved one. The backup holds every row it touches, as they were.
 
-Three kinds of rows are listed apart, and applying does not touch them: the leftover variants (`seguir.SOBRANTES_DE`), which
-never start following their base; the variants whose code is not understood, which would lose the RAM, disk and system
-they have; and what the next pre-load changes in any notebook or PC by itself.
+Four kinds of rows are listed apart, and applying does not touch them: the leftover variants (`seguir.SOBRANTES_DE`),
+which never start following their base; the variants a person made stop following it on the screen; the ones whose code
+is not understood, which would lose the RAM, disk and system they have; and what the next pre-load changes in any notebook or PC by itself.
 """
 
 from __future__ import annotations
@@ -28,7 +28,7 @@ from sqlalchemy.orm import Session
 from app.core.database import get_background_db
 from app.services.producto_specs import store
 from app.services.producto_specs.campos import NOTEBOOK
-from app.services.producto_specs.seguir import Cambio, cambios_de, es_sobrante
+from app.services.producto_specs.seguir import Cambio, cambios_de, es_sobrante, soltadas_a_mano
 
 
 class ListaDistinta(RuntimeError):
@@ -43,11 +43,12 @@ class Lista:
     cambios: list[Cambio] = field(default_factory=list)
     precarga: list[Cambio] = field(default_factory=list)  # what the pre-load changes by itself: not applied here
     sin_entender: list[tuple] = field(default_factory=list)  # (base, code, description): the code is not understood
+    destildadas: list[tuple] = field(default_factory=list)  # (base, code, description): a person made them stop
 
     @property
     def huella(self) -> str:
         datos = json.dumps(
-            [self.variantes, self.sobrantes, self.sin_entender, [astuple(c) for c in self.cambios]],
+            [self.variantes, self.sobrantes, self.sin_entender, self.destildadas, [astuple(c) for c in self.cambios]],
             default=str,
             ensure_ascii=False,
         )
@@ -60,6 +61,7 @@ def listar(db: Session, *, sin_bases: Iterable[str] = ()) -> Lista:
     notebooks = {p.item_id: p for p in store.productos(db) if p.tipo == NOTEBOOK}
     familias = store.familias_de(db, notebooks.values())
     raices = familias.raices()
+    a_mano = soltadas_a_mano(db)
     lista = Lista()
     for c in store.calcular(db, solo_lectura=True):
         if c.actual is not None:
@@ -67,17 +69,21 @@ def listar(db: Session, *, sin_bases: Iterable[str] = ()) -> Lista:
         if c.vinculo is None or c.actual is None or c.hereda:
             continue
         base = notebooks[raices[c.producto.item_id]].codigo
+        apartada = (base, c.producto.codigo or str(c.producto.item_id), c.producto.descripcion)
         if es_sobrante(c.producto):
-            lista.sobrantes.append((base, c.producto.codigo, c.producto.descripcion))
+            lista.sobrantes.append(apartada)
         elif base in afuera:
             continue
+        elif c.producto.item_id in a_mano:
+            lista.destildadas.append(apartada)
         elif c.vinculo.dice is None:
-            lista.sin_entender.append((base, c.producto.codigo or str(c.producto.item_id), c.producto.descripcion))
+            lista.sin_entender.append(apartada)
         else:
             lista.variantes.append(c.producto.item_id)
     lista.variantes.sort()
     lista.sobrantes.sort(key=str)
     lista.sin_entender.sort(key=str)
+    lista.destildadas.sort(key=str)
     for c in store.calcular(db, lista.variantes, solo_lectura=True, heredan=lista.variantes):
         if c.vinculo is None or c.actual is None:
             continue
@@ -123,11 +129,15 @@ def main() -> None:
             salida.writerows((*astuple(c), "sola, en la próxima precarga") for c in lista.precarga)
             salida.writerows((*s, "", "", "", "", "", "sobrante: no sigue a la base") for s in lista.sobrantes)
             salida.writerows((*s, "", "", "", "", "", "sin entender: no sigue a la base") for s in lista.sin_entender)
+            salida.writerows(
+                (*s, "", "", "", "", "", "destildada por una persona: no sigue a la base") for s in lista.destildadas
+            )
+    destildadas = ", ".join(codigo for _, codigo, _ in lista.destildadas) or "ninguna"
     sin_entender = ", ".join(codigo for _, codigo, _ in lista.sin_entender) or "ninguna"
     print(
         f"{'aplicada' if args.aplicar else 'lista'} {lista.huella}: {len(lista.variantes)} variantes, "
         f"{len(lista.cambios)} cambios, {len(lista.precarga)} de la precarga, "
-        f"{len(lista.sobrantes)} sobrantes, sin entender: {sin_entender}",
+        f"{len(lista.sobrantes)} sobrantes, sin entender: {sin_entender}; destildadas: {destildadas}",
         file=sys.stderr,
     )
 

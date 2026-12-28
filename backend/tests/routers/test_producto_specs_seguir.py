@@ -5,9 +5,13 @@ changes; all the ones confirmed together or none, and it can be undone. Same har
 
 from __future__ import annotations
 
+from contextlib import contextmanager
+
 import pytest
 from sqlalchemy import text
+from sqlalchemy.orm import Session
 
+from app.scripts import herencia_specs
 from app.services.producto_specs import seguir
 from tests.routers.test_producto_specs import (  # noqa: F401
     BASE,
@@ -20,7 +24,6 @@ from tests.routers.test_producto_specs import (  # noqa: F401
     reader,
 )
 from tests.routers.test_producto_specs_herencia import COD, combo, familia, notebook, put, specs  # noqa: F401
-from tests.services.ml_publications.view import seed
 
 pytestmark = pytest.mark.postgres
 
@@ -29,7 +32,6 @@ pytestmark = pytest.mark.postgres
 def viejas(familia, admin_user):
     """90 (1T), 101 (32WP), 102 (WH) and 103 (OB: nobody understands it) do not follow base 100 yet."""
     with familia.begin() as conn:
-        seed.create_audit_tables(conn)
         conn.execute(
             text("INSERT INTO usuarios (id, nombre, username) VALUES (:i, 'Ana', 'ana')"), {"i": admin_user.id}
         )
@@ -291,6 +293,42 @@ class TestHistory:
         evento = historial(client, editor)[0]
         assert client.post(f"{BASE}/100/herencia/historial/{evento['id']}/deshacer", headers=editor).status_code == 200
         assert filas(viejas)[90] == antes
+
+
+def test_the_owners_list_leaves_out_and_names_the_ones_a_person_unticked(client, viejas, editor, monkeypatch, capsys):
+    """Applying the big list never ties again what somebody unticked on purpose, nor what they undid."""
+    assert confirmar(client, editor, 90, 101).status_code == 200
+    assert cambiar(client, editor, dejar=[90]).status_code == 200
+    assert confirmar(client, editor, 102).status_code == 200
+    evento = historial(client, editor)[0]
+    assert client.post(f"{BASE}/100/herencia/historial/{evento['id']}/deshacer", headers=editor).status_code == 200
+    antes = filas(viejas)
+
+    with Session(viejas) as session:
+        lista = herencia_specs.listar(session)
+        assert (lista.variantes, lista.cambios) == ([], [])
+        assert [codigo for _, codigo, _ in lista.destildadas] == [f"{COD}-1T", f"{COD}-WH"]
+        assert [codigo for _, codigo, _ in lista.sin_entender] == [f"{COD}-OB"]
+        herencia_specs.aplicar(session, lista.huella)
+        session.commit()
+    assert filas(viejas) == antes
+
+    @contextmanager
+    def base():
+        with Session(viejas) as session:
+            yield session
+
+    monkeypatch.setattr(herencia_specs, "get_background_db", base)
+    monkeypatch.setattr("sys.argv", ["herencia_specs"])
+    herencia_specs.main()
+    salida = capsys.readouterr()
+    assert salida.out.count("destildada por una persona: no sigue a la base") == 2
+    assert f"destildadas: {COD}-1T, {COD}-WH" in salida.err
+
+    # Ticked again, it follows its base and is not named any more.
+    assert confirmar(client, editor, 90).status_code == 200
+    with Session(viejas) as session:
+        assert [codigo for _, codigo, _ in herencia_specs.listar(session).destildadas] == [f"{COD}-WH"]
 
 
 def test_reading_is_not_enough_to_change_it(client, viejas, reader):
