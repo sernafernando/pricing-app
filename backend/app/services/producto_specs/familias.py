@@ -2,7 +2,7 @@
 
 A notebook whose code is another notebook's code + "-" + something is a variant of it, and that something is what
 differs from the base. With several candidates the shortest code is the base ("X-16WH" belongs to "X", not to "X-16").
-When the code does not say it, the ERP combo does, with Auditoría de stock's rule (`stock_audit.classify_combos`): a
+When the code does not say it, the ERP combo does, with Auditoría de stock's rule (`combos.clases`): a
 notebook combo with one notebook component is a variant of that notebook (with two, of the most expensive one).
 
 Only notebooks have variants: a PC is one product even when it is built as a combo of its parts.
@@ -17,6 +17,8 @@ from typing import Any, Iterable, Mapping, Optional
 
 from sqlalchemy import bindparam, text
 from sqlalchemy.orm import Session
+
+from app.services.combos.clases import VARIANTE, classify_combos, erp_categories_select
 
 # The fields a code can name. In a variant whose code is not understood, a person loads them.
 CAMPOS_DEL_SISTEMA = ("so_nombre", "so_edicion")
@@ -129,10 +131,6 @@ def _por_codigo(codigos: Mapping[int, Optional[str]]) -> dict[int, Vinculo]:
 
 
 def _por_combo(db: Session, ids: set[int]) -> dict[int, int]:
-    # Imported on use: the sales worker loads this module and must never load the ML store with it (design D1).
-    from app.services.ml_publications.view.filters import erp_categories_select
-    from app.services.ml_publications.view.stock_audit import VARIANTE, classify_combos
-
     components: dict[int, list[tuple[int, Decimal]]] = {}
     rows = db.execute(
         text(

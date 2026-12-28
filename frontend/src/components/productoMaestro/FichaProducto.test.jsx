@@ -681,10 +681,19 @@ describe('Ficha: a notebook base and its variants (abm-variantes)', () => {
     expect(onAbrir).toHaveBeenCalledWith(100);
   });
 
+  it('stops asking once what the code does not settle is loaded', async () => {
+    await abrir(deLaVariante({ sufijo: 'OB', entendido: false, editables: ['ram_gb', 'disco_gb', 'so_nombre', 'so_edicion'] }), /Specs técnicas/);
+    expect(screen.getByText(/ya está cargado a mano/)).toBeInTheDocument();
+    expect(screen.queryByText(/No se entiende/)).not.toBeInTheDocument();
+  });
+
   it('a variant whose code is not understood takes RAM, disk and system by hand', async () => {
     productoSpecsAPI.guardar.mockResolvedValue({ data: deLaVariante() });
     const user = await abrir(
-      deLaVariante({ sufijo: 'OB', entendido: false, editables: ['ram_gb', 'disco_gb', 'so_nombre', 'so_edicion'] }),
+      deLaVariante(
+        { sufijo: 'OB', entendido: false, editables: ['ram_gb', 'disco_gb', 'so_nombre', 'so_edicion'] },
+        CAMPOS.map((c) => (c.campo === 'disco_gb' ? { ...c, valor: null } : c)),
+      ),
       /Specs técnicas/,
     );
     expect(screen.getByText(/No se entiende «OB»/)).toBeInTheDocument();

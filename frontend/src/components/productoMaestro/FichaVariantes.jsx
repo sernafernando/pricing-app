@@ -138,13 +138,20 @@ export function ImpactoEnVariantes({ specs, info, edits }) {
 /** Which base a variant follows and what its code says, on top of its specs. */
 export function VarianteDe({ variante, campos, onAbrir }) {
   const valores = Object.fromEntries(campos.filter((c) => c.origen === 'codigo').map((c) => [c.campo, c.valor]));
+  // Once a person loads what the code does not settle, there is nothing left to ask for.
+  const falta = campos.some(
+    (c) => variante.editables.includes(c.campo) && c.campo !== 'so_edicion' && c.valor == null && c.origen !== 'no_aplica',
+  );
+  const pide = falta && (!variante.entendido || variante.contradice);
+  const resuelta = !pide && (!variante.entendido || variante.contradice);
   const dice = COLUMNAS.map((c) => c.valor(valores)).filter(Boolean).join(' · ');
   return (
     <div className={s.aviso}>
       <p>
         Variante de <span className={m.mono}>{variante.codigo}</span>.{' '}
-        {!variante.entendido && `${problema(variante)}: cargá a mano la RAM, el disco y el sistema. Lo demás se corrige en la base.`}
-        {variante.entendido && variante.contradice && `${problema(variante)}: cargá a mano el sistema. Lo demás se corrige en la base.`}
+        {pide && !variante.entendido && `${problema(variante)}: cargá a mano la RAM, el disco y el sistema. Lo demás se corrige en la base.`}
+        {pide && variante.entendido && `${problema(variante)}: cargá a mano el sistema. Lo demás se corrige en la base.`}
+        {resuelta && 'Lo que su código no resuelve ya está cargado a mano; lo demás se corrige en la base.'}
         {variante.entendido && !variante.contradice && (
           <>
             El código dice <strong>{dice}</strong>; lo demás se corrige en la base.

@@ -42,6 +42,7 @@ from app.services.producto_specs.campos import (
     NOMBRES,
     NOTEBOOK,
     ORIGEN_BASE,
+    ORIGEN_CODIGO,
     ORIGEN_COMBO,
     ORIGEN_MANUAL,
     ORIGEN_ML,
@@ -331,31 +332,42 @@ class Calculo:
     values: dict[str, Any]
     origenes: dict[str, str]
     fuente_mla: Optional[str]
+    hereda: bool
+
+
+def _pierde_lo_manual(antes: dict[str, str], despues: dict[str, str]) -> bool:
+    """Following its base for the first time would drop something a person loaded."""
+    if any(o in (ORIGEN_BASE, ORIGEN_CODIGO) for o in antes.values()):
+        return False
+    return any(o in ORIGENES_A_MANO and despues.get(campo) != o for campo, o in antes.items())
 
 
 def calcular(
     db: Session, item_ids: Optional[Iterable[int]] = None, *, solo_lectura: bool = False, heredan: Sequence[int] = ()
 ) -> list[Calculo]:
     """The specs of the given products and of every variant of theirs, each variant after its base. Locks their rows,
-    unless `solo_lectura`, which writes nothing at all. `heredan`: variants taken as following their base already."""
+    unless `solo_lectura`, which writes nothing at all. `heredan`: variants taken as following their base already.
+
+    A notebook edited by hand before its base arrived does not follow it by itself: it waits in the list, as the ones
+    older than the rule."""
     todos = {p.item_id: p for p in productos(db)}
     familias = familias_de(db, todos.values())
     pedidos = set(todos) if item_ids is None else set(item_ids) & set(todos)
     pedidos |= {v for i in pedidos for v in familias.descendientes(i)}
     vinculos = {i: v for i in pedidos if (v := familias.vinculo(i)) is not None}
-    actuales = filas(db, pedidos | {v.base for v in vinculos.values()}, bloquear=not solo_lectura)
+    con_specs = set(db.execute(text("SELECT item_id FROM producto_specs")).scalars())
     # A base without specs yet is loaded with its variant.
-    pendientes = [v.base for v in vinculos.values() if v.base not in actuales]
+    pendientes = [v.base for v in vinculos.values()]
     while pendientes:
         base = pendientes.pop()
-        if base in pedidos:
+        if base in con_specs or base in pedidos:
             continue
         pedidos.add(base)
         if (vinculo := familias.vinculo(base)) is not None:
             vinculos[base] = vinculo
-            actuales.update(filas(db, [vinculo.base], bloquear=not solo_lectura))
-            if vinculo.base not in actuales:
-                pendientes.append(vinculo.base)
+            pendientes.append(vinculo.base)
+    # Every row at once, in order.
+    actuales = filas(db, pedidos | {v.base for v in vinculos.values()}, bloquear=not solo_lectura)
 
     prods = [todos[i] for i in sorted(pedidos, key=lambda i: (familias.profundidad(i), i))]
     candidatos = _ml_candidatos(db, prods)
@@ -370,30 +382,46 @@ def calcular(
         actual = actuales.get(prod.item_id)
         values, origenes = _merge(prod, actual, ml, nombre, combo, listas)
         vinculo = vinculos.get(prod.item_id)
-        if vinculo is not None and (actual is None or actual["hereda"] or prod.item_id in heredan):
+        aprobada = prod.item_id in heredan
+        hereda = actual is None or actual["hereda"] or aprobada
+        if vinculo is not None and hereda:
             if vinculo.base in hechos:
                 base = (hechos[vinculo.base].values, hechos[vinculo.base].origenes)
             else:
                 fila = actuales[vinculo.base]
                 base = (fila, fila.get("origenes") or {})
-            values, origenes = heredar(
-                vinculo, base, (values, origenes), freedos=normalize.titulo_freedos(prod.descripcion)
-            )
+            heredado = heredar(vinculo, base, (values, origenes), freedos=normalize.titulo_freedos(prod.descripcion))
+            if aprobada or not _pierde_lo_manual(origenes, heredado[1]):
+                values, origenes = heredado
+            else:
+                hereda = False
         _pulgadas(values, values)
         fuente_mla = winner.mla if winner and any(o == ORIGEN_ML for o in origenes.values()) else None
-        hechos[prod.item_id] = Calculo(prod, vinculo, actual, values, origenes, fuente_mla)
+        hechos[prod.item_id] = Calculo(prod, vinculo, actual, values, origenes, fuente_mla, hereda)
     return list(hechos.values())
 
 
-def precargar(db: Session, item_ids: Optional[Iterable[int]] = None, *, now: Optional[datetime] = None) -> dict:
+def precargar(
+    db: Session,
+    item_ids: Optional[Iterable[int]] = None,
+    *,
+    now: Optional[datetime] = None,
+    heredan: Sequence[int] = (),
+) -> dict:
     """Pre-load the given products (all notebooks and PCs when None) and their variants. Idempotent; never touches
-    manual or no-aplica fields. Returns the counts {productos, creados, actualizados, sin_cambios}. The caller commits."""
+    manual or no-aplica fields, but in a variant of `heredan` (approved), where the base wins. Returns the counts {productos, creados, actualizados, sin_cambios}. The caller commits."""
     now = now or datetime.now(UTC)
-    calculos = calcular(db, item_ids)
+    calculos = calcular(db, item_ids, heredan=heredan)
     counts = {"productos": len(calculos), "creados": 0, "actualizados": 0, "sin_cambios": 0}
     for c in calculos:
         item_id, tipo = c.producto.item_id, c.producto.tipo
-        campos = {**c.values, "origenes": c.origenes, "fuente_mla": c.fuente_mla, "precargado_at": now}
+        campos = {
+            **c.values,
+            "origenes": c.origenes,
+            "fuente_mla": c.fuente_mla,
+            "precargado_at": now,
+            "hereda": c.hereda,
+        }
         if c.actual is None:
             inserted = db.execute(
                 pg_insert(_SPECS)
@@ -403,7 +431,8 @@ def precargar(db: Session, item_ids: Optional[Iterable[int]] = None, *, now: Opt
             # A row created meanwhile (a manual edit) wins: it is pre-loaded on the next run, under its lock.
             counts["creados" if inserted.rowcount else "sin_cambios"] += 1
             continue
-        if c.actual["tipo"] == tipo and _same(c.actual, c.values, c.origenes, c.fuente_mla):
+        igual = c.actual["tipo"] == tipo and c.actual["hereda"] == c.hereda
+        if igual and _same(c.actual, c.values, c.origenes, c.fuente_mla):
             counts["sin_cambios"] += 1
             continue
         db.execute(_SPECS.update().where(_SPECS.c.item_id == item_id).values(tipo=tipo, **campos))
@@ -420,8 +449,7 @@ def nuevas(db: Session) -> list[int]:
 def activar_herencia(db: Session, item_ids: Sequence[int]) -> None:
     """These variants follow their base from now on. The caller commits."""
     if item_ids:
-        db.execute(_SPECS.update().where(_SPECS.c.item_id.in_(item_ids)).values(hereda=True))
-        precargar(db, item_ids)
+        precargar(db, item_ids, heredan=item_ids)
 
 
 # ---------------------------------------------------------------------------------------------------------------

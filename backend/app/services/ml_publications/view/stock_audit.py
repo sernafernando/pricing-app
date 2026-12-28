@@ -67,8 +67,8 @@ from sqlalchemy import ARRAY, Integer, Text, bindparam, func, select, text
 from sqlalchemy.orm import Session
 
 from app.models.tipo_cambio import TipoCambio
+from app.services.combos.clases import KIT, PC, ComboKind, classify_combos
 from app.services.combos.pc_bases import PARTS, pc_bases
-from app.services.combos.pcs import CAT_PC  # the one PC rule, shared with sell out (`combos.pcs`)
 from app.services.costo_si import lote
 from app.services.erp_stock import is_unlimited
 from app.services.ml_daily_metrics import board
@@ -77,7 +77,6 @@ from app.services.ml_daily_metrics.kpi_strip import round_money, round_pp
 from app.services.ml_publications.view import real_so
 from app.services.ml_publications.view.cost_lines import siso_markups
 from app.services.ml_publications.view.filters import (
-    NOTEBOOK_ACCESSORY_SUBCATEGORIES,
     PublicationFilter,
     SearchTerm,
     T,
@@ -111,9 +110,8 @@ from app.services.ml_publications.view.row_metrics import (
 )
 from app.services.pricing_calculator import moneda_de
 
-CAT_NOTEBOOK = 46
 
-PRODUCTO, PC, VARIANTE, PACK, KIT = "producto", "pc", "variante", "pack", "kit"
+PRODUCTO = "producto"
 ACTIVE = "active"
 
 # The sales sorts need ml_metricas.ver, the margin ones also ml_metricas.ver_ganancia (`needs_sales`, `needs_margin`).
@@ -156,41 +154,6 @@ def needs_sales(orden: str) -> bool:
 
 def needs_margin(orden: str) -> bool:
     return orden in MARGIN_ORDERS
-
-
-@dataclass(frozen=True)
-class ComboKind:
-    """What a combo is in the audit: `pc`, `variante` / `pack` of `base` (`cantidad` base units each), or `kit`."""
-
-    kind: str
-    base: Optional[int] = None
-    cantidad: Decimal = Decimal(1)
-
-
-def is_notebook(category: Optional[tuple[Optional[int], Optional[int]]]) -> bool:
-    return category is not None and category[0] == CAT_NOTEBOOK and category[1] not in NOTEBOOK_ACCESSORY_SUBCATEGORIES
-
-
-def classify_combos(
-    components: dict[int, list[tuple[int, Decimal]]],
-    categories: dict[int, tuple[Optional[int], Optional[int]]],
-    costs: dict[int, Optional[float]],
-) -> dict[int, ComboKind]:
-    """Each combo of `components` (combo -> [(component, quantity)]) as the module docstring says."""
-    kinds: dict[int, ComboKind] = {}
-    for combo, parts in components.items():
-        own = categories.get(combo)
-        notebooks = [(item, qty) for item, qty in parts if is_notebook(categories.get(item))]
-        if own is not None and own[0] == CAT_PC:
-            kinds[combo] = ComboKind(PC)
-        elif notebooks:
-            item, qty = max(notebooks, key=lambda part: (costs.get(part[0]) or 0, -part[0]))
-            kinds[combo] = ComboKind(VARIANTE, item, qty)
-        elif len(parts) == 1:
-            kinds[combo] = ComboKind(PACK, parts[0][0], parts[0][1])
-        else:
-            kinds[combo] = ComboKind(KIT)
-    return kinds
 
 
 @dataclass(frozen=True)

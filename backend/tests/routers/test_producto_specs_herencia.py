@@ -8,6 +8,7 @@ Same harness as `test_producto_specs`: permissions in the SQLite test database, 
 
 from __future__ import annotations
 
+import json
 from datetime import datetime, timezone
 
 import pytest
@@ -385,6 +386,46 @@ class TestExistingRows:
             session.commit()
         assert specs(client, reader, 90)["ram_gb"] == (24, "erp_name")
 
+    def test_the_freedos_leftovers_of_a_base_are_listed_apart_and_not_touched(self, client, pg, reader, monkeypatch):
+        monkeypatch.setattr(herencia_specs, "SOBRANTES_DE", {COD})
+        with pg.begin() as conn:
+            notebook(conn, 100, COD, "NB HP 255 16GB W11H")
+            notebook(conn, 101, f"{COD}-24", "NB HP 255 I7-1165G7 24GB FREEDOS")
+            notebook(conn, 102, f"{COD}-32WH", "NB HP 255 32GB W11H")
+        preload_all(pg)
+        with pg.begin() as conn:
+            conn.execute(text("UPDATE producto_specs SET hereda = false"))
+        with Session(pg) as session:
+            lista = herencia_specs.listar(session)
+            assert lista.sobrantes == [(COD, f"{COD}-24", "NB HP 255 I7-1165G7 24GB FREEDOS")]
+            assert (lista.variantes, {c.codigo for c in lista.cambios} - {f"{COD}-32WH"}) == ([102], set())
+            herencia_specs.aplicar(session, lista.huella)
+            session.commit()
+        assert read(client, reader, 101)["variante_de"]["hereda"] is False
+        assert read(client, reader, 102)["variante_de"]["hereda"] is True
+
+    def test_the_backup_holds_every_row_it_touches_and_a_refused_code_leaves_no_file(self, viejas, tmp_path):
+        # A new combo built on an old variant already follows it, so applying the old one changes it too.
+        with viejas.begin() as conn:
+            notebook(conn, 110, "OTRO-CODIGO", "NB OTRA")
+            conn.execute(
+                text("INSERT INTO combo_componentes (combo_item_id, componente_item_id, cantidad) VALUES (110, 90, 1)")
+            )
+        preload_all(viejas)
+        archivo = tmp_path / "rows.json"
+        with Session(viejas) as session:
+            lista = herencia_specs.listar(session)
+            assert ("OTRO-CODIGO", "cpu_modelo") in {(c.codigo, c.campo) for c in lista.cambios}
+            with pytest.raises(herencia_specs.ListaDistinta):
+                herencia_specs.aplicar(session, "otra", respaldo=archivo)
+            assert not archivo.exists()
+            session.rollback()
+            herencia_specs.aplicar(session, lista.huella, respaldo=archivo)
+            session.commit()
+        respaldo = json.loads(archivo.read_text())
+        assert {"90", "101", "102", "103", "110"} == set(respaldo)
+        assert respaldo["90"]["ram_gb"] == 24
+
 
 class TestNewItems:
     def test_a_new_variant_gets_its_specs_without_waiting_for_the_night(self, client, familia, reader):
@@ -407,3 +448,23 @@ class TestNewItems:
             notebook(conn, 100, COD)
         nuevos.run(CTX)
         assert specs(client, reader, 101)["ram_gb"] == (16, "base")
+
+    def test_what_a_person_loaded_before_the_base_arrived_is_never_lost(self, client, pg, editor):
+        with pg.begin() as conn:
+            notebook(conn, 101, f"{COD}-1T", "NB NUEVA")
+        nuevos.run(CTX)
+        assert put(client, editor, 101, {"ram_gb": 24}).status_code == 200
+        with pg.begin() as conn:
+            notebook(conn, 100, COD)
+        nuevos.run(CTX)
+
+        assert specs(client, editor, 101)["ram_gb"] == (24, "manual")
+        assert read(client, editor, 101)["variante_de"]["hereda"] is False
+        with Session(pg) as session:
+            lista = herencia_specs.listar(session)
+            assert (f"{COD}-1T", "ram_gb", 24) in {(c.codigo, c.campo, c.hoy) for c in lista.cambios}
+            herencia_specs.aplicar(session, lista.huella)
+            session.commit()
+        assert specs(client, editor, 101)["ram_gb"] == (16, "base")
+        preload_all(pg)
+        assert read(client, editor, 101)["variante_de"]["hereda"] is True

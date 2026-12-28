@@ -6,6 +6,8 @@ application once the owner approved it (abm-variantes).
 
 `--sin-base BASE_CODE` (repeatable) leaves a family out; apply with the same ones the list was made with. Applying
 refuses when the list is no longer the approved one. The backup holds every row it touches, as they were.
+
+The leftover variants (`SOBRANTES_DE`) are listed apart and stay as they are.
 """
 
 from __future__ import annotations
@@ -22,8 +24,13 @@ from typing import Any, Iterable, Optional
 from sqlalchemy.orm import Session
 
 from app.core.database import get_background_db
-from app.services.producto_specs import store
+from app.services.producto_specs import normalize, store
 from app.services.producto_specs.campos import NOTEBOOK, campos_de
+
+
+# Owner, 28/12: «abms freedos sobrantes 197961375732». The variants of these bases whose GBP title says FreeDOS are
+# leftovers: they never start following the base.
+SOBRANTES_DE = {"197961375732"}
 
 
 class ListaDistinta(RuntimeError):
@@ -45,12 +52,16 @@ class Cambio:
 @dataclass
 class Lista:
     variantes: list[int] = field(default_factory=list)  # every variant that would start following its base
+    tocadas: list[int] = field(default_factory=list)  # every row applying it reaches
+    sobrantes: list[tuple] = field(default_factory=list)  # (base, code, description): listed apart, not touched
     cambios: list[Cambio] = field(default_factory=list)
     sin_entender: list[str] = field(default_factory=list)  # codes that are not understood: a person loads them
 
     @property
     def huella(self) -> str:
-        datos = json.dumps([self.variantes, [astuple(c) for c in self.cambios]], default=str, ensure_ascii=False)
+        datos = json.dumps(
+            [self.variantes, self.sobrantes, [astuple(c) for c in self.cambios]], default=str, ensure_ascii=False
+        )
         return hashlib.sha256(datos.encode()).hexdigest()[:12]
 
 
@@ -60,19 +71,22 @@ def listar(db: Session, *, sin_bases: Iterable[str] = ()) -> Lista:
     notebooks = {p.item_id: p for p in store.productos(db) if p.tipo == NOTEBOOK}
     familias = store.familias_de(db, notebooks.values())
     raices = familias.raices()
-    pendientes = {
-        c.producto.item_id
-        for c in store.calcular(db, raices, solo_lectura=True)
-        if c.vinculo
-        and c.actual
-        and not c.actual["hereda"]
-        and notebooks[raices[c.producto.item_id]].codigo not in afuera
-    }
-    lista = Lista(variantes=sorted(pendientes))
-    for c in store.calcular(db, pendientes, solo_lectura=True, heredan=pendientes):
-        if c.producto.item_id not in pendientes:
+    lista = Lista()
+    for c in store.calcular(db, raices, solo_lectura=True):
+        if c.vinculo is None or c.actual is None or c.hereda:
             continue
-        if c.vinculo.dice is None:
+        base = notebooks[raices[c.producto.item_id]].codigo
+        if base in SOBRANTES_DE and normalize.titulo_freedos(c.producto.descripcion):
+            lista.sobrantes.append((base, c.producto.codigo, c.producto.descripcion))
+        elif base not in afuera:
+            lista.variantes.append(c.producto.item_id)
+    lista.variantes.sort()
+    lista.sobrantes.sort(key=str)
+    for c in store.calcular(db, lista.variantes, solo_lectura=True, heredan=lista.variantes):
+        if c.vinculo is None or c.actual is None:
+            continue
+        lista.tocadas.append(c.producto.item_id)
+        if c.vinculo.dice is None and c.producto.item_id in lista.variantes:
             lista.sin_entender.append(c.producto.codigo or str(c.producto.item_id))
         origenes = c.actual.get("origenes") or {}
         for campo in campos_de(NOTEBOOK):
@@ -95,11 +109,17 @@ def listar(db: Session, *, sin_bases: Iterable[str] = ()) -> Lista:
     return lista
 
 
-def aplicar(db: Session, huella: str, *, sin_bases: Iterable[str] = ()) -> Lista:
-    """Make the approved variants follow their base. The caller commits."""
+def aplicar(db: Session, huella: str, *, sin_bases: Iterable[str] = (), respaldo: Optional[Path] = None) -> Lista:
+    """Make the approved variants follow their base, after writing `respaldo`. The caller commits."""
+    # Nobody edits a family between the check, the backup and the change.
+    raices = store.familias_de(db).raices()
+    store.filas(db, {*raices, *raices.values()}, bloquear=True)
     lista = listar(db, sin_bases=sin_bases)
     if lista.huella != huella:
         raise ListaDistinta(f"la lista de ahora es {lista.huella}, no {huella}")
+    if respaldo:
+        with respaldo.open("x", encoding="utf-8") as salida:  # never over another backup
+            json.dump(store.filas(db, lista.tocadas), salida, default=str, ensure_ascii=False)
     store.activar_herencia(db, lista.variantes)
     return lista
 
@@ -113,20 +133,18 @@ def main() -> None:
     if args.aplicar and not args.respaldo:
         parser.error("--aplicar necesita --respaldo")
     with get_background_db() as db:
-        lista = listar(db, sin_bases=args.sin_base)
         if args.aplicar:
-            rows = store.filas(db, lista.variantes)
-            with args.respaldo.open("x", encoding="utf-8") as salida:  # never over another backup
-                json.dump(rows, salida, default=str, ensure_ascii=False)
-            aplicar(db, args.aplicar, sin_bases=args.sin_base)
+            lista = aplicar(db, args.aplicar, sin_bases=args.sin_base, respaldo=args.respaldo)
             db.commit()
         else:
+            lista = listar(db, sin_bases=args.sin_base)
             salida = csv.writer(sys.stdout)
             salida.writerow(Cambio.__dataclass_fields__)
             salida.writerows(astuple(c) for c in lista.cambios)
+            salida.writerows((*sobrante, "sobrante: no se toca", "", "", "", "") for sobrante in lista.sobrantes)
     print(
         f"{'aplicada' if args.aplicar else 'lista'} {lista.huella}: {len(lista.variantes)} variantes, "
-        f"{len(lista.cambios)} cambios, sin entender: {', '.join(lista.sin_entender) or 'ninguna'}",
+        f"{len(lista.cambios)} cambios, {len(lista.sobrantes)} sobrantes sin tocar, sin entender: {', '.join(lista.sin_entender) or 'ninguna'}",
         file=sys.stderr,
     )
 

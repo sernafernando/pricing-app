@@ -64,6 +64,7 @@ from app.models.producto_banlist import ProductoBanlist
 from app.models.tb_item import TBItem
 from app.models.tienda_nube_producto import TiendaNubeProducto
 from app.services import ingresos_stock
+from app.services.combos.clases import erp_categories_select  # noqa: F401 -- read from here by the views
 from app.services.combos.pcs import PC_PARTS
 from app.services.ml_daily_metrics.groups import NO_GROUP, pm_pairs
 from app.services.ml_publications.events import EVENT_TYPES as real_event_types
@@ -1632,15 +1633,4 @@ def catalog_products_select(ids: list[int]) -> Select:
     p = T.p
     return select(p.item_id, p.codigo, p.descripcion, p.marca, p.stock, p.costo, p.moneda_costo).where(
         p.item_id.in_(ids)
-    )
-
-
-def erp_categories_select(ids: list[int]) -> Select:
-    """`(item_id, cat_id, subcat_id)` of `ids` in the ERP item mirror, its first row by company (`comp_id`), as
-    `producto_maestro` reads a product's category."""
-    return (
-        select(TBItem.item_id, TBItem.cat_id, TBItem.subcat_id)
-        .where(TBItem.item_id.in_(ids))
-        .distinct(TBItem.item_id)
-        .order_by(TBItem.item_id, TBItem.comp_id)
     )

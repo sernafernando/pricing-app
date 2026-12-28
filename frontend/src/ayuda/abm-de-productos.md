@@ -60,7 +60,7 @@ Una variante es una notebook armada sobre otra: su código es el de la base más
 - En la ficha de una variante, cada dato dice **Base** o **Código** y no se edita ahí: **Abrir la base** lleva a donde se corrige (este botón está en ABM de productos).
 - **No se entiende «…»** quiere decir que el final del código no se puede leer. Con **Cargar a mano** se completan la RAM, el disco y el sistema de esa variante.
 - **El título dice FreeDOS**, en una variante cuyo código dice Windows, marca una contradicción: hay que cargar el sistema a mano.
-- **Todavía no sigue a la base** aparece en las variantes que ya existían: conservan sus datos y se editan como siempre hasta que se les aplique la regla.
+- **Todavía no sigue a la base** aparece en las variantes que ya existían y en las que alguien cargó a mano antes de que llegara su base: conservan sus datos y se editan como siempre hasta que se les aplique la regla.
 - Una variante nueva aparece sola, ya con los datos de la base, a los pocos minutos de entrar en Pricing.
 
 ### Pestaña Mercado (con permiso Ver datos de mercado)
