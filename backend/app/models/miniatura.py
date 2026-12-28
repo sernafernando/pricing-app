@@ -18,7 +18,7 @@ class MiniaturaFoto(Base):
     ancho = Column(Integer, nullable=False)
     alto = Column(Integer, nullable=False)
     # The screen's corners in pixels of the photo: top left, top right, bottom right, bottom left. NULL: not marked yet.
-    esquinas = Column(JSONB)
+    esquinas = Column(JSONB(none_as_null=True))
     pantalla = Column(String(10), nullable=False, server_default="negra")  # what the photo's screen shows
     updated_by = Column(Integer)
     updated_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())

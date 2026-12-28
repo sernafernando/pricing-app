@@ -284,6 +284,12 @@ def de_fabrica(tmp_path, nombre="ryzen-5", color="yellow"):
     (carpeta / f"{nombre}.png").write_bytes(archivo((300, 300), color))
 
 
+def test_a_photo_without_its_screen_marked_has_no_corners_in_the_database(client, familia, editor):
+    subir(client, editor, "foto", archivo())
+    with familia.begin() as conn:
+        assert conn.execute(text("SELECT esquinas IS NULL FROM miniaturas_fotos")).scalar() is True
+
+
 class TestFactoryLogos:
     def test_a_factory_logo_needs_no_upload_one_by_hand_wins_and_can_be_undone(self, client, familia, editor, tmp_path):
         de_fabrica(tmp_path)
