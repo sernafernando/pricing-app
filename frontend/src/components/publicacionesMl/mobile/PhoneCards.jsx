@@ -1,6 +1,7 @@
 import MarkupCell from '../MarkupCell';
 import PublicationStatusPill from '../PublicationStatusPill';
 import PromoAplicadaBadge from '../PromoAplicadaBadge';
+import AllDeletedBadge from '../AllDeletedBadge';
 import { listingKindLabel } from '../listingKindLabels';
 import { AgeingCell, MarkupRealCell, StockQuantity, UnitsCell } from '../MetricsCells';
 import { formatUnits } from '../../../utils/metricasMlFormat';
@@ -83,7 +84,9 @@ export function ProductCard({ node, canSeeSales, canSeeMargin, selected = false,
     <button type="button" className={styles.card} aria-current={selected || undefined} onClick={() => onSelect(node.key)}>
       <span className={styles.identity}>
         <span className={styles.title}>{node.label}</span>
-        <Meta parts={[node.codigo, node.marca, count]} />
+        <Meta parts={[node.codigo, node.marca, count]}>
+          <AllDeletedBadge node={node} />
+        </Meta>
       </span>
       <span className={styles.figures}>
         {canSeeSales && (

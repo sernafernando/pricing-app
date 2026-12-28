@@ -117,6 +117,19 @@ describe('the product rows', () => {
     expect(within(none).queryByText(/lista/)).not.toBeInTheDocument();
   });
 
+  it('say when all the publications of a product were deleted, apart from the never published ones', async () => {
+    publicacionesMlAPI.products.mockResolvedValue({
+      data: productsResponse([
+        makeProductRow({ publications_count: 0, all_deleted: true }),
+        makeProductRow({ key: '4103', product_item_id: 4103, descripcion: 'Nunca publicado', publications_count: 0 }),
+      ]),
+    });
+    render(<Harness filters={{ ...FILTERS, estado: [], markup_neg: '', mla: 'sin_mla' }} />);
+    const row = (await screen.findByText('Router Archer AX55')).closest('tr');
+    expect(within(row).getByText('Publicaciones borradas')).toHaveAttribute('title', expect.stringContaining('Mercado Libre'));
+    expect(within(rowOf('Nunca publicado')).queryByText('Publicaciones borradas')).not.toBeInTheDocument();
+  });
+
   it("carry Productos' catalog-competition badge beside the name, from the product's own listing", async () => {
     const prices = {
       byId: new Map([[4101, { item_id: 4101, has_catalog: true, catalog_status: 'competing', catalog_price_to_win: 870.1 }]]),

@@ -100,7 +100,7 @@ export function statCardGroups(stats, { canSeeMargin = false, sinMla = false } =
 /** A figure the answer leaves out on purpose: the Sin MLA card while a publication filter is on. */
 export const UNAVAILABLE = 'unavailable';
 
-// Productos' "Sin MLA" card: the products no publication is linked to (`?mla=sin_mla`, the Producto view).
+// Productos' "Sin MLA" card: the products with no publication left (`?mla=sin_mla`, the Producto view).
 function sinMlaGroup(stats) {
   const value = (key) => {
     if (!stats) return null;

@@ -774,6 +774,7 @@ class ProductRowOut(BaseModel):
     descripcion: str
     marca: Optional[str] = None
     publications_count: int
+    all_deleted: Optional[bool] = None  # con_mla=false: it had publications, all deleted; present only when so
     stock: Optional[int] = None
     costo: Optional[ItemCostOut] = None  # present only with ml_metricas.ver_ganancia; null without a product cost
     ppp: Optional[PppPayload] = None  # the lines under the cost, as on a publication row (same gate)
@@ -803,7 +804,7 @@ class ProductsResponse(BaseModel):
     orden: str
     dir: str
     can_see_margin: bool
-    # Productos' "Sin MLA" card: the products the product filters keep that no publication is linked to; absent
+    # Productos' "Sin MLA" card: the products the product filters keep that have no publication left; absent
     # when a publication filter is on (it has nothing to ask of a product with no publication)
     sin_mla_count: Optional[int] = None
 
@@ -1226,7 +1227,7 @@ def filter_query(
     ),
     equipo_id: Optional[int] = Query(None, description="color layer (Productos' teams); omitted = the global one"),
     con_mla: Optional[bool] = Query(
-        None, description="false: the products no publication is linked to (Productos' Sin MLA, Producto view)"
+        None, description="false: the products with no publication left (Sin MLA, Producto view)"
     ),
     estado_mla: Optional[str] = Query(
         None,
@@ -2796,6 +2797,9 @@ def get_products(
         )
         for row in page.rows
     ]
+    for row in rows:
+        if row["key"] in page.all_deleted:
+            row["all_deleted"] = True
     _attach_colors(auth_db, layer, rows, lambda row: row["product_item_id"])
     _attach_pxq(db, rows)
     _attach_oc_pendiente(db, rows)

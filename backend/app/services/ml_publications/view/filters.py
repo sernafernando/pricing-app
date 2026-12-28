@@ -155,7 +155,7 @@ class PublicationFilter:
     # item-level link or a live variation's link).
     producto: Optional[int] = None
     sin_producto: bool = False
-    # Productos' "Sin MLA" (`con_mla=false`): the Producto view lists the ERP products no publication is linked to
+    # Productos' "Sin MLA" (`con_mla=false`): the Producto view lists the ERP products with no publication left
     # (`product_select`); the publication views list nothing, since no publication can match.
     sin_mla: bool = False
     listing: tuple[str, ...] = ()
@@ -1494,12 +1494,24 @@ def _listed_products() -> Select:
     )
 
 
-def _without_mla(audited: bool = False) -> list[ColumnElement]:
+def without_live_publication() -> ColumnElement:
+    """No publication of the product is left: it never had one, or every one was deleted. The one rule of the audit and
+    of "Sin MLA"."""
+    return T.p.item_id.not_in(_listed_products())
+
+
+def ever_linked() -> ColumnElement:
+    """Some publication is or was linked to the product. On a product of "Sin MLA": all of them were deleted."""
     link = aliased(MlItemProductLink, name="l_any")
+    return exists(select(1).where(link.producto_item_id == T.p.item_id, link.match_status == LINK_LINKED))
+
+
+def _without_mla(audited: bool = False) -> list[ColumnElement]:
     if audited:
-        return [T.p.item_id.not_in(_listed_products()), or_(~not_for_sale(), hidden_pc_part(), in_production())]
-    unlinked = ~exists(select(1).where(link.producto_item_id == T.p.item_id, link.match_status == LINK_LINKED))
-    return [unlinked, ~not_for_sale(), ~product_banlisted(), ~sin_mla_banlisted()]
+        return [without_live_publication(), or_(~not_for_sale(), hidden_pc_part(), in_production())]
+    # With all of them deleted, only while it has stock to publish (owner, 2026-12-28)
+    missing = or_(~ever_linked(), and_(T.p.stock > 0, without_live_publication()))
+    return [missing, ~not_for_sale(), ~product_banlisted(), ~sin_mla_banlisted()]
 
 
 def not_for_sale() -> ColumnElement:
@@ -1539,8 +1551,9 @@ def sin_mla_banlisted() -> ColumnElement:
 
 
 def product_conditions(f: PublicationFilter, *, audited: bool = False) -> list[ColumnElement]:
-    """The WHERE of the "Sin MLA" products over `productos_erp` (`T.p`), when `audited` with every one the audit
-    values too: the ones whose publications are all deleted, the ones of both ban lists, PRODUCCIÓN's and the PCs' parts
+    """The WHERE of the "Sin MLA" products over `productos_erp` (`T.p`: never published, or with stock and all their
+    publications deleted), when `audited` with every one the audit
+    values too: the ones of both ban lists, PRODUCCIÓN's and the PCs' parts
     that are not for sale; `FilterError` for a publication filter."""
     refused = publication_filter_in(f)
     if refused is not None:

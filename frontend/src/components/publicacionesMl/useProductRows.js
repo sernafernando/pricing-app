@@ -43,6 +43,7 @@ export function readProduct(raw) {
     key: raw.key,
     label: raw.descripcion || 'Sin producto',
     count: raw.publications_count ?? 0,
+    allDeleted: raw.all_deleted === true, // Sin MLA: it had publications, all deleted
     leaf: true,
     params: raw.params ?? {},
     withoutProduct: raw.product_item_id == null,

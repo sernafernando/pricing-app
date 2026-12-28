@@ -116,8 +116,8 @@ export const PROMO_STATES = ['aplicada', 'sin_aplicar'];
 export const PROMO_APLICADA_VALUES = ['con', 'sin'];
 const PROMO_KEYS = ['promo_tipos', 'promo_estado', 'pxq', 'hay_mejores_ofertas', 'hay_mejores_excluido', 'promo_aplicada'];
 /**
- * Productos' "Sin MLA" (`?mla=sin_mla`, Productos' value): in the Producto view, the products no publication is
- * linked to (`con_mla=false`). Only the product filters apply to them; the backend refuses the others (422).
+ * Productos' "Sin MLA" (`?mla=sin_mla`, Productos' value): in the Producto view, the products never published and
+ * the ones with stock whose publications were all deleted (`con_mla=false`). Only the product filters apply to them; the backend refuses the others (422).
  */
 const MLA_KEY = 'mla';
 export const SIN_MLA = 'sin_mla';

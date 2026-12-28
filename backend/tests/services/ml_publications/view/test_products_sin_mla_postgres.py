@@ -6,6 +6,8 @@ publication with variations links each variation, never the item). Productos rea
 (`tb_mercadolibre_items_publicados`), so its count can differ. As in Productos, the products in its two banlists are
 left out (`items_sin_mla_banlist`, and `producto_banlist` by item id or EAN, which is the product code).
 
+A product with stock whose publications are ALL deleted is there too, marked (owner, 2026-12-28): no other list has it.
+
 Only the filters that read the product apply; a filter about publications has nothing to ask of a product that has
 none and is refused (422), never silently ignored. The publication views list nothing under it.
 """
@@ -13,6 +15,7 @@ none and is refused (422), never silently ignored. The publication views list no
 from __future__ import annotations
 
 from dataclasses import replace
+from datetime import datetime, timezone
 from types import SimpleNamespace
 
 import pytest
@@ -21,8 +24,8 @@ from sqlalchemy.orm import sessionmaker
 
 from app.models.producto import ProductoERP
 from app.services.ml_daily_metrics.sales import NO_PRODUCT
-from app.services.ml_publications.view import listing, products
-from app.services.ml_publications.view.filters import FilterError, MarkupFilter, parse_filter
+from app.services.ml_publications.view import listing, products, stats
+from app.services.ml_publications.view.filters import FilterError, MarkupFilter, T, parse_filter, product_select
 from tests.services.ml_publications.conftest import mlpub_pg  # noqa: F401
 from tests.services.ml_publications.view import seed
 
@@ -216,3 +219,60 @@ class TestBulkAndExport:
         assert ordered == [72, 73, 77]
         page = products.products_for_keys(db, sin_mla(), [73, 72, NO_PRODUCT, 70])
         assert keys(page) == [73, 72]  # a key that has an MLA (or none) is not a Sin MLA row
+
+
+MARKED, VANISHED, GONE_VARIATION = 80, 81, 82  # the ways a publication stops being there
+PAUSED_LEFT, LIVE_LEFT, NO_STOCK, NOT_TO_PUBLISH, BANNED, PRODUCTION = 83, 84, 85, 86, 87, 88
+DELETED = {"status": "closed", "sub_status": ["deleted"]}
+LOST = [MARKED, VANISHED, GONE_VARIATION]
+
+
+class TestAllItsPublicationsDeleted:
+    @pytest.fixture(autouse=True)
+    def lost(self, store) -> None:
+        gone = datetime(2026, 12, 1, tzinfo=timezone.utc)
+        with store.begin() as conn:
+            for item in range(MARKED, PRODUCTION + 1):
+                seed.add_product(
+                    conn, item, f"Z{item}", f"Zeta {item}", marca="Zeta", stock=0 if item == NO_STOCK else 3
+                )
+            for item in (MARKED, PAUSED_LEFT, LIVE_LEFT, NO_STOCK, NOT_TO_PUBLISH, BANNED, PRODUCTION):
+                seed.add_item(conn, f"MLA{item}", **DELETED)
+                seed.add_link(conn, f"MLA{item}", item)
+            seed.add_item(conn, "MLA800", **DELETED)
+            seed.add_link(conn, "MLA800", MARKED)  # two deleted ones: still one row
+            seed.add_item(conn, "MLA81", status="active", gone_at=gone)
+            seed.add_link(conn, "MLA81", VANISHED)
+            seed.add_item(conn, "MLA82", status="active")
+            seed.add_variation(conn, "MLA82", 821, gone_at=gone)
+            seed.add_link(conn, "MLA82", GONE_VARIATION, variation_id=821)
+            for item, status in ((PAUSED_LEFT, "paused"), (LIVE_LEFT, "active")):
+                seed.add_item(conn, f"MLA{item}0", status=status)
+                seed.add_link(conn, f"MLA{item}0", item)
+            conn.execute(text(f"INSERT INTO items_sin_mla_banlist (item_id) VALUES ({NOT_TO_PUBLISH})"))
+            conn.execute(text(f"INSERT INTO producto_banlist (item_id, activo) VALUES ({BANNED}, true)"))
+            conn.execute(text(f"UPDATE productos_erp SET oculto_por_categoria = true WHERE item_id = {PRODUCTION}"))
+
+    def test_one_with_stock_is_listed_and_marked(self, db) -> None:
+        page = products.list_products(db, sin_mla(), "titulo", False, 50, 0)
+        assert keys(page) == [72, 73, 77, *LOST]
+        assert page.all_deleted == {str(item) for item in LOST}  # the never published ones have no mark
+        assert {row.publications_count for row in page.rows} == {0}
+
+    def test_the_count_the_bulk_ids_and_the_export_are_that_list(self, db) -> None:
+        assert products.sin_mla_count(db, parse_filter()) == 6
+        assert products.product_ids(db, sin_mla()).item_ids == [72, 73, 77, *LOST]
+        ordered = products.ordered_product_keys(db, sin_mla(marcas="Zeta"), "titulo", False, None)
+        assert ordered == keys(products.products_for_keys(db, sin_mla(), ordered)) == LOST
+
+    def test_the_cards_count_it_with_stock(self, db, store) -> None:
+        with store.begin() as conn:
+            seed.create_presence_tables(conn, with_pricing=True)
+            conn.execute(text(seed.MARKUP_DDL))
+        got = stats.compute(db, parse_filter(marcas="Zeta"), markups=False, sin_mla=True)
+        assert (got["sin_mla"], got["sin_mla_con_stock"], got["sin_mla_sin_stock"]) == (3, 3, 0)
+
+    def test_it_is_the_audit_s_own_rule(self, db) -> None:
+        query = product_select(sin_mla(marcas="Zeta"), T.p.item_id, audited=True).where(T.p.stock > 0)
+        audited = set(db.execute(query).scalars())
+        assert audited - {NOT_TO_PUBLISH, BANNED} == set(LOST)  # the audit also values both ban lists

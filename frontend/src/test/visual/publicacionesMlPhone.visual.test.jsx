@@ -15,7 +15,7 @@ import { setTheme, tokenColor } from './visualHelpers';
 import PublicacionesML from '../../pages/PublicacionesML';
 import { usePromoFilterStore } from '../../store/promoFilterStore';
 import { equiposAPI, promocionesAPI, publicacionesMlAPI } from '../../services/api';
-import { FACETS, ITEMS, ITEMS_RESPONSE, KPIS_RESPONSE_MARGIN, MARKUP_BREAKDOWN, makeDetail } from './publicacionesMlFixtures';
+import { FACETS, ITEMS, ITEMS_RESPONSE, KPIS_RESPONSE_MARGIN, MARKUP_BREAKDOWN, SIN_MLA_ROWS, makeDetail, productsResponse } from './publicacionesMlFixtures';
 
 
 // The markup column, its filters and the sub-rows' cost are for `ver_ganancia` only.
@@ -260,7 +260,7 @@ const Shell = ({ children }) => (
   </div>
 );
 
-const renderPhone = async ({ theme, entry = '/ml-publicaciones' }) => {
+const renderPhone = async ({ theme, entry = '/ml-publicaciones', first = 'Router TP-Link Archer AX55' }) => {
   await page.viewport(390, 844);
   setTheme(theme);
   document.body.style.background = 'var(--cf-bg-app)';
@@ -272,7 +272,7 @@ const renderPhone = async ({ theme, entry = '/ml-publicaciones' }) => {
       </Shell>
     </MemoryRouter>,
   );
-  await expect.element(screen.getByText('Router TP-Link Archer AX55', { exact: false }).first()).toBeVisible();
+  await expect.element(screen.getByText(first, { exact: false }).first()).toBeVisible();
   return screen;
 };
 
@@ -306,6 +306,20 @@ describe.each(['light', 'dark'])('Publicaciones ML at 390x844 (%s)', (theme) => 
       expect(card.getBoundingClientRect().right).toBeLessThanOrEqual(390 - 16 + 0.5);
     }
     await shot(`pubml-phone-lista-${theme}`);
+  });
+
+  it('marks the Sin MLA products whose publications were all deleted, inside their card', async () => {
+    publicacionesMlAPI.products.mockResolvedValue({ data: productsResponse(SIN_MLA_ROWS, { sin_mla_count: SIN_MLA_ROWS.length }) });
+    const screen = await renderPhone({ theme, entry: '/ml-publicaciones?vista=producto&mla=sin_mla', first: 'Router Archer AX55' });
+    await expect.element(screen.getByText('Publicaciones borradas').first()).toBeVisible();
+    const marks = [...document.querySelectorAll('button[class*="card"] [data-tone="danger"]')];
+    expect(marks.map((el) => el.textContent)).toEqual(['Publicaciones borradas', 'Publicaciones borradas']);
+    for (const mark of marks) {
+      expect(mark.getClientRects()).toHaveLength(1);
+      expect(mark.getBoundingClientRect().right).toBeLessThanOrEqual(mark.closest('button').getBoundingClientRect().right);
+    }
+    noSidewaysScroll();
+    await shot(`sin-mla-390-${theme}`);
   });
 
   it('opens the filters as a bottom sheet over the page', async () => {
