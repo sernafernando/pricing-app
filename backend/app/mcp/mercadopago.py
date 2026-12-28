@@ -40,7 +40,8 @@ async def _transferencias(tool: BuiltTool, args: dict[str, Any], username: str) 
         try:
             pedido = _respuesta(*await loopback.send_write("POST", INFORMES, {}, fechas, cabeceras))
             enviadas["tramos"] = pedido["tramos"]
-            if enviadas["completables"]:
+            if pedido["completando"]:
+                enviadas["completables"] = False
                 datos["avisos"].append(COMPLETANDO)
         except ToolCallError as exc:
             if exc.status == "denied":

@@ -83,6 +83,7 @@ class InformeRequest(BaseModel):
 
 
 class InformeResponse(BaseModel):
+    completando: bool  # days we already held were asked for again, to get their account and reference
     tramos: list[Tramo]
 
 
@@ -114,9 +115,11 @@ def pedir_informe(
 ) -> InformeResponse:
     """Asks Mercado Pago (through the worker) for the days of transfers sent that we do not hold yet."""
     try:
-        informes.pedir(db, pedido.desde, pedido.hasta, usuario.id)
+        completando = informes.pedir(db, pedido.desde, pedido.hasta, usuario.id)
     except informes.RangoInvalido as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     except informes.SinCupo as exc:
         raise HTTPException(status_code=429, detail=str(exc)) from exc
-    return InformeResponse(tramos=informes.tramos(informes.dias(db, pedido.desde, pedido.hasta)))
+    return InformeResponse(
+        completando=completando, tramos=informes.tramos(informes.dias(db, pedido.desde, pedido.hasta))
+    )

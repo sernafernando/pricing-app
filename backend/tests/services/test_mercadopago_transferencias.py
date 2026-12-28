@@ -267,6 +267,51 @@ def test_days_read_without_the_columns_are_asked_again_once_the_account_has_them
     assert datos["enviadas"]["completables"] is False
 
 
+def _leido(db, usuario_id: int, primero: int, ultimo: int, columnas: list[str], hora: int) -> None:
+    hecho = datetime(2026, 12, 20, hora, tzinfo=UTC)  # another day: today's limits are untouched
+    db.add(
+        MpInforme(
+            desde=date(2026, 11, primero),
+            hasta=date(2026, 11, ultimo),
+            corte_at=hecho,
+            estado=LISTO,
+            columnas=columnas,
+            pedido_por_id=usuario_id,
+            pedido_at=hecho,
+            terminado_at=hecho,
+        )
+    )
+    db.commit()
+
+
+def test_the_missing_days_come_before_completing_the_ones_held(
+    client, auth_headers, ver, mp, db, monkeypatch, active_user
+):
+    _leido(db, active_user.id, 1, 3, ["DATE"], 1)
+    _leido(db, active_user.id, 20, 20, ["DATE", "PAYOUT_BANK_ACCOUNT_NUMBER"], 2)
+    monkeypatch.setattr(settings, "MP_REPORTS_PER_USER_PER_DAY", 1)
+    respuesta = _pedir(client, auth_headers, "2026-11-01", "2026-11-05")
+    assert respuesta.status_code == 202 and respuesta.json()["completando"] is False
+    (pedido,) = db.query(MpInforme).filter_by(estado=PENDIENTE)
+    assert (pedido.desde, pedido.hasta) == (date(2026, 11, 4), date(2026, 11, 5))
+    assert _pedir(client, auth_headers).status_code == 429  # nothing left today to complete the others
+
+
+def test_completing_that_failed_waits_before_spending_another_report(
+    client, auth_headers, ver, mp, correr, db, active_user
+):
+    _leido(db, active_user.id, 1, 3, ["DATE"], 1)
+    _leido(db, active_user.id, 20, 20, ["DATE", "PAYOUT_BANK_ACCOUNT_NUMBER"], 2)
+    mp.respuesta_post = 400
+    _pedir(client, auth_headers)
+    correr()
+    assert db.query(MpInforme).filter_by(estado=FALLO).count() == 1
+    datos = _get(client, auth_headers)["enviadas"]
+    assert datos["completables"] is False and datos["completas"] is True
+    _pedir(client, auth_headers)
+    assert db.query(MpInforme).count() == 3
+
+
 def test_a_missing_column_is_no_disponible(client, auth_headers, ver, mp, correr):
     mp.archivo = _sin_columnas()
     _informe_listo(mp, client, auth_headers, correr)
@@ -274,6 +319,34 @@ def test_a_missing_column_is_no_disponible(client, auth_headers, ver, mp, correr
     enviada = next(m for m in datos["movimientos"] if m["mp_id"] == "9001")
     assert enviada["cuenta_destino"] == "no disponible" and enviada["referencias"] == {}
     assert next(m for m in datos["movimientos"] if m["sentido"] == "recibida")["contraparte"] == "no disponible"
+
+
+def test_extra_columns_are_told_by_name_wherever_they_come_and_personal_ones_never(
+    client, auth_headers, ver, mp, correr, db
+):
+    """The account's owner ticked more columns on the website: any order, any place."""
+    mp.archivo = "\n".join(
+        [
+            "PAYER_ID_NUMBER,POI_BANK_NAME,PAYER_NAME,NET_DEBIT_AMOUNT,SOURCE_ID,TRANSACTION_DATE,DESCRIPTION,COLUMNA_NUEVA,"
+            "PAYOUT_BANK_ACCOUNT_NUMBER,NET_CREDIT_AMOUNT,EXTERNAL_REFERENCE,RELEASE_DATE,MP_FEE_AMOUNT",
+            "20111111112,,,500.00,9001,2026-11-01,payout,secreto,0720000000001234,0,COELSA1,2026-11-02T10:00:01.000-04:00,0",
+            "20222222223,Banco Inventado,EMPRESA INVENTADA SA,0,5001,2026-11-02,payment,secreto,,1500.50,,"
+            "2026-11-02T11:00:00.000-04:00,0",
+        ]
+    ).encode()
+    _informe_listo(mp, client, auth_headers, correr)
+    datos = _get(client, auth_headers)
+    enviada, recibida = (next(m for m in datos["movimientos"] if m["mp_id"] == i) for i in ("9001", "5001"))
+    assert enviada["cuenta_destino"] == "termina en 1234" and enviada["importe"] == "500.00"
+    assert enviada["referencias"] == {"external_reference": "COELSA1"}
+    assert enviada["otros"] == {"POI_BANK_NAME": "sin dato", "TRANSACTION_DATE": "2026-11-01"}
+    assert recibida["contraparte"] == "EMPRESA INVENTADA SA"
+    assert recibida["otros"] == {"POI_BANK_NAME": "Banco Inventado", "TRANSACTION_DATE": "2026-11-02"}
+    (aviso,) = [a for a in datos["avisos"] if "PAYER_ID_NUMBER" in a]
+    assert "COLUMNA_NUEVA" in aviso and "MP_FEE_AMOUNT" not in aviso
+    guardado = json.dumps([t.otros for t in db.query(MpTransferencia)])
+    for valor in ("20111111112", "20222222223", "secreto"):
+        assert valor not in json.dumps(datos) and valor not in guardado
 
 
 def test_search_by_amount_id_or_reference(client, auth_headers, ver, mp, correr):

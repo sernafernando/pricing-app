@@ -170,34 +170,45 @@ def enviadas(db: Session, cobertura: list[Dia]) -> list[tuple[MpTransferencia, M
 # ---------------------------------------------------------------- asking for the missing days
 
 
-def pedir(db: Session, desde: date, hasta: date, usuario_id: int) -> None:
-    """Queues the days nobody asked for yet, or held without columns we can get now, all or none. Commits."""
+def _por_tramo(fechas: list[date]) -> list[list[date]]:
+    """Runs of consecutive days, `[first, last]`, of at most MAX_TRAMO days."""
+    corridas: list[list[date]] = []
+    for fecha in fechas:
+        seguido = corridas and corridas[-1][1] + timedelta(days=1) == fecha
+        if seguido and (fecha - corridas[-1][0]).days < MAX_TRAMO:
+            corridas[-1][1] = fecha
+        else:
+            corridas.append([fecha, fecha])
+    return corridas
+
+
+def pedir(db: Session, desde: date, hasta: date, usuario_id: int) -> bool:
+    """Queues the days nobody asked for yet, all or none; then, with what is left of the limits, the ones held
+    without columns we can get now. Commits. True: some of those were queued."""
     validar_rango(desde, hasta)
     if db.get_bind().dialect.name == "postgresql":
         # One request at a time: two users asking the same dates share the report, and the limits hold.
         db.execute(text("SELECT pg_advisory_xact_lock(hashtext(:clave))"), {"clave": _LOCK})
-    faltan = [d.fecha for d in dias(db, desde, hasta) if d.estado == FALTA or d.completable]
-    nuevos: list[list[date]] = []
-    for fecha in faltan:
-        seguido = nuevos and nuevos[-1][1] + timedelta(days=1) == fecha
-        if seguido and (fecha - nuevos[-1][0]).days < MAX_TRAMO:
-            nuevos[-1][1] = fecha
-        else:
-            nuevos.append([fecha, fecha])
+    cobertura = dias(db, desde, hasta)
+    nuevos = _por_tramo([d.fecha for d in cobertura if d.estado == FALTA])
+    completar = _por_tramo([d.fecha for d in cobertura if d.completable])
     momento = ahora()
-    if nuevos:
+    if nuevos or completar:
         hoy = db.query(func.count(MpInforme.id)).filter(MpInforme.pedido_at >= inicio(momento.date()).astimezone(UTC))
         propios = hoy.filter(MpInforme.pedido_por_id == usuario_id).scalar()
-        for usados, limite, quien in (
+        cupos = (
             (propios, settings.MP_REPORTS_PER_USER_PER_DAY, "por usuario"),
             (hoy.scalar(), settings.MP_REPORTS_PER_DAY, "en total"),
-        ):
-            if usados + len(nuevos) > limite:
+        )
+        necesarios = len(nuevos) or 1
+        for usados, limite, quien in cupos:
+            if usados + necesarios > limite:
                 raise SinCupo(
-                    f"Hacen falta {len(nuevos)} informes nuevos y hoy quedan {max(limite - usados, 0)} "
+                    f"Hacen falta {necesarios} informes nuevos y hoy quedan {max(limite - usados, 0)} "
                     f"de {limite} {quien}"
                 )
-    for primero, ultimo in nuevos:
+        completar = completar[: min(limite - usados for usados, limite, _ in cupos) - len(nuevos)]
+    for primero, ultimo in nuevos + completar:
         db.add(
             MpInforme(
                 desde=primero,
@@ -209,6 +220,7 @@ def pedir(db: Session, desde: date, hasta: date, usuario_id: int) -> None:
             )
         )
     db.commit()
+    return bool(completar)
 
 
 # ---------------------------------------------------------------- the worker
