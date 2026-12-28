@@ -1,7 +1,7 @@
 """Trial products: eleven invented ones to try a sale, its serials and its invoice, and who may use them
 
 Revision ID: 20270204_trial_products
-Revises: 20270201_mp_transferencias
+Revises: 20270202_specs_hereda
 Create Date: 2026-12-28
 
 odoo-roadmap J, part 3. Three new tables and the permission `ventas_fuera.use_trial_products`, for ADMIN only.
@@ -19,7 +19,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "20270204_trial_products"
-down_revision: Union[str, None] = "20270201_mp_transferencias"
+down_revision: Union[str, None] = "20270202_specs_hereda"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
