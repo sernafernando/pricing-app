@@ -555,7 +555,7 @@ def test_a_request_mercado_pago_never_takes_fails_with_the_reason(
     _pedir(client, auth_headers)
     correr()
     assert db.query(MpInforme).one().estado == PENDIENTE
-    monkeypatch.setattr(informes, "ahora", lambda: AHORA + timedelta(hours=24, minutes=1))
+    monkeypatch.setattr(informes, "ahora", lambda: AHORA + timedelta(hours=2, minutes=1))
     correr()
     informe = db.query(MpInforme).one()
     assert informe.estado == FALLO and "HTTP 403" in informe.error
@@ -899,6 +899,31 @@ def test_a_late_report_whose_days_were_asked_again_serves_the_new_request(
     correr()
     assert len(mp.creados) == 1
     mp.listo(*WEB[:2], AHORA - timedelta(hours=1))
+    correr()
+    correr()
+    assert sum(ruta.endswith("release-1.csv") for _, ruta in mp.pedidos) == 1  # not read again for the old request
+    assert [i.estado for i in db.query(MpInforme).order_by(MpInforme.id)] == [FALLO, LISTO]
+    assert _get(client, auth_headers, sentido="enviadas")["enviadas"]["completas"] is True
+
+
+def test_a_website_report_that_cannot_be_saved_does_not_end_ours(
+    client, auth_headers, ver, mp, correr, db, monkeypatch
+):
+    _pedir(client, auth_headers)
+    correr()
+    mp.listo("2026-10-31T03:00:00Z", "2026-11-05T02:59:59Z", AHORA + timedelta(minutes=5), "web.csv")
+    guardar = informes._guardar
+
+    def rompe(*args):
+        raise ValueError("internal text")
+
+    monkeypatch.setattr(informes, "_guardar", rompe)
+    correr()
+    monkeypatch.setattr(informes, "_guardar", guardar)
+    nuestro = db.query(MpInforme).order_by(MpInforme.id).first()
+    assert nuestro.estado == GENERANDO
+    assert "internal text" not in (db.query(MpInforme).order_by(MpInforme.id.desc()).first().error or "")
+    mp.listo(*WEB[:2], AHORA + timedelta(hours=3))
     correr()
     assert _get(client, auth_headers, sentido="enviadas")["enviadas"]["completas"] is True
 
