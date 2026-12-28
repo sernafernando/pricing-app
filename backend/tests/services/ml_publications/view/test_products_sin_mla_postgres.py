@@ -223,6 +223,7 @@ class TestBulkAndExport:
 
 MARKED, VANISHED, GONE_VARIATION = 80, 81, 82  # the ways a publication stops being there
 PAUSED_LEFT, LIVE_LEFT, NO_STOCK, NOT_TO_PUBLISH, BANNED, PRODUCTION = 83, 84, 85, 86, 87, 88
+OLD_VARIATION, UNKNOWN_VARIATION = 89, 90  # linked by a variation that is gone, or we never stored; live publication
 DELETED = {"status": "closed", "sub_status": ["deleted"]}
 LOST = [MARKED, VANISHED, GONE_VARIATION]
 
@@ -232,7 +233,7 @@ class TestAllItsPublicationsDeleted:
     def lost(self, store) -> None:
         gone = datetime(2026, 12, 1, tzinfo=timezone.utc)
         with store.begin() as conn:
-            for item in range(MARKED, PRODUCTION + 1):
+            for item in range(MARKED, UNKNOWN_VARIATION + 1):
                 seed.add_product(
                     conn, item, f"Z{item}", f"Zeta {item}", marca="Zeta", stock=0 if item == NO_STOCK else 3
                 )
@@ -243,9 +244,15 @@ class TestAllItsPublicationsDeleted:
             seed.add_link(conn, "MLA800", MARKED)  # two deleted ones: still one row
             seed.add_item(conn, "MLA81", status="active", gone_at=gone)
             seed.add_link(conn, "MLA81", VANISHED)
-            seed.add_item(conn, "MLA82", status="active")
+            seed.add_item(conn, "MLA82", **DELETED)
             seed.add_variation(conn, "MLA82", 821, gone_at=gone)
             seed.add_link(conn, "MLA82", GONE_VARIATION, variation_id=821)
+            seed.add_item(conn, "MLA89", status="active")
+            seed.add_variation(conn, "MLA89", 891, gone_at=gone)
+            seed.add_variation(conn, "MLA89", 892)
+            seed.add_link(conn, "MLA89", OLD_VARIATION, variation_id=891)
+            seed.add_item(conn, "MLA90", status="paused")
+            seed.add_link(conn, "MLA90", UNKNOWN_VARIATION, variation_id=901)
             for item, status in ((PAUSED_LEFT, "paused"), (LIVE_LEFT, "active")):
                 seed.add_item(conn, f"MLA{item}0", status=status)
                 seed.add_link(conn, f"MLA{item}0", item)
@@ -272,7 +279,13 @@ class TestAllItsPublicationsDeleted:
         got = stats.compute(db, parse_filter(marcas="Zeta"), markups=False, sin_mla=True)
         assert (got["sin_mla"], got["sin_mla_con_stock"], got["sin_mla_sin_stock"]) == (3, 3, 0)
 
-    def test_it_is_the_audit_s_own_rule(self, db) -> None:
+    def test_a_live_publication_keeps_it_out_whatever_became_of_its_variation(self, db) -> None:
+        listed = keys(products.list_products(db, sin_mla(marcas="Zeta"), "titulo", False, 50, 0))
+        assert not {OLD_VARIATION, UNKNOWN_VARIATION} & set(listed)
+
+    def test_the_audit_still_values_those_too(self, db) -> None:
+        """No publication row of the audit carries their stock (`product_links`), so it lists them on their own."""
         query = product_select(sin_mla(marcas="Zeta"), T.p.item_id, audited=True).where(T.p.stock > 0)
         audited = set(db.execute(query).scalars())
-        assert audited - {NOT_TO_PUBLISH, BANNED} == set(LOST)  # the audit also values both ban lists
+        # and both ban lists
+        assert audited == {*LOST, NOT_TO_PUBLISH, BANNED, OLD_VARIATION, UNKNOWN_VARIATION}

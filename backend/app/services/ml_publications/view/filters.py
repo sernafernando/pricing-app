@@ -1490,14 +1490,25 @@ def _listed_products() -> Select:
     Uncorrelated, so it is read once and hashed."""
     link, var = _link_aliases("pl_listed")
     item = aliased(MlItem, name="pi_listed")
-    return _live_links(link, var, link.producto_item_id).join(
-        item, and_(item.item_id == link.item_id, item.never_existed.isnot(True), not_(deleted(item)))
-    )
+    return _live_links(link, var, link.producto_item_id).join(item, _still_there(item, link))
 
 
-def without_live_publication() -> ColumnElement:
-    """No publication of the product is left: it never had one, or every one was deleted. The audit and "Sin MLA"
-    share it; each adds its own conditions (`_without_mla`), "Sin MLA" that one with all of them deleted has stock."""
+def _still_there(item: Any, link: Any) -> ColumnElement:
+    """`item` is the publication of `link`, and it is not deleted nor a ghost."""
+    return and_(item.item_id == link.item_id, item.never_existed.isnot(True), not_(deleted(item)))
+
+
+def _published_products() -> Select:
+    """The products linked to some publication that is still there, by whichever variation: one that is gone, or that we
+    never stored, says nothing of the publication. Uncorrelated, as `_listed_products`."""
+    link = aliased(MlItemProductLink, name="pl_published")
+    item = aliased(MlItem, name="pi_published")
+    return select(link.producto_item_id).join(item, _still_there(item, link)).where(link.producto_item_id.isnot(None))
+
+
+def without_listed_publication() -> ColumnElement:
+    """No publication the screen lists carries the product, so the audit lists it on its own: its stock would be nowhere
+    else. Wider than "Sin MLA" (`without_mla`): the product of a variation that is gone is here, published or not."""
     return T.p.item_id.not_in(_listed_products())
 
 
@@ -1507,12 +1518,16 @@ def ever_linked() -> ColumnElement:
     return exists(select(1).where(link.producto_item_id == T.p.item_id, link.match_status == LINK_LINKED))
 
 
+def without_mla() -> ColumnElement:
+    """The product has to be published: it never was, or it has stock and all its publications were deleted (owner,
+    2026-12-28)."""
+    return or_(~ever_linked(), and_(T.p.stock > 0, T.p.item_id.not_in(_published_products())))
+
+
 def _without_mla(audited: bool = False) -> list[ColumnElement]:
     if audited:
-        return [without_live_publication(), or_(~not_for_sale(), hidden_pc_part(), in_production())]
-    # With all of them deleted, only while it has stock to publish (owner, 2026-12-28)
-    missing = or_(~ever_linked(), and_(T.p.stock > 0, without_live_publication()))
-    return [missing, ~not_for_sale(), ~product_banlisted(), ~sin_mla_banlisted()]
+        return [without_listed_publication(), or_(~not_for_sale(), hidden_pc_part(), in_production())]
+    return [without_mla(), ~not_for_sale(), ~product_banlisted(), ~sin_mla_banlisted()]
 
 
 def not_for_sale() -> ColumnElement:
