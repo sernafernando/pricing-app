@@ -340,9 +340,6 @@ def listar(
     cortes = cortes_de(cargar_config(db))
     ya_salidos = reclamados | guardados
     impreso = {e.shipment_id: e.substatus in IMPRESOS_ML or str(e.shipment_id) in ya_salidos for e in envios}
-    # Past `printed` ML's label is not asked for again: only our copy can print it.
-    solo_copia = {str(e.shipment_id) for e in envios if e.substatus in IMPRESOS_ML and e.substatus != IMPRESO}
-    sin_copia = solo_copia - guardados - (copias.con_copia(db, solo_copia) if solo_copia else set())
     originales = fechas_originales(db, [e for e in envios if impreso[e.shipment_id]])
     resultado = []
     for e in envios:
@@ -369,7 +366,6 @@ def listar(
                 else FUERA.get(e.status, "despachado"),
                 "sin_habilitar": e.shipment_id in retenidos,
                 "habilita_el": dia_que_habilita(e) if e.shipment_id in retenidos else None,
-                "reimprimible": str(e.shipment_id) not in sin_copia,
                 # Printed: the date of its first print, which a reprint keeps (no date modal on a reprint).
                 "fecha_envio_original": originales.get(e.shipment_id),
                 "fecha": e.date_created,
@@ -527,7 +523,9 @@ def validar_pedido(
     pedidos = list(dict.fromkeys(str(s) for s in shipment_ids))
     # ASCII digits only: str.isdigit() also takes "²", which int() refuses.
     numericos = [int(s) for s in pedidos if s.isascii() and s.isdigit()]
-    imprimibles = {str(e.shipment_id): e for e in envios_imprimibles(db, True, numericos)}
+    # A reprint also takes the ones past `printed` (a Colecta printed on ML's site): ML says whether it gives the label.
+    substatus = (PENDIENTE, IMPRESO) if exigir_ml else (PENDIENTE, *IMPRESOS_ML)
+    imprimibles = {str(e.shipment_id): e for e in _envios(db, "ready_to_ship", substatus, numericos)}
     imprimibles = {
         sid: e for sid, e in imprimibles.items() if en_ml.get(sid, {}).get("status", "ready_to_ship") == "ready_to_ship"
     }
@@ -546,7 +544,9 @@ def validar_pedido(
     ]
     tipos = {sid: tipo_envio(imprimibles[sid]) for sid in validos}
     familia = {sid: COLECTA if tipo == COLECTA else FLEX for sid, tipo in tipos.items()}
-    impresos_ml = {sid for sid in validos if imprimibles[sid].substatus == IMPRESO or impresa_en_ml(en_ml.get(sid, {}))}
+    impresos_ml = {
+        sid for sid in validos if imprimibles[sid].substatus in IMPRESOS_ML or impresa_en_ml(en_ml.get(sid, {}))
+    }
     return Pedido(pedidos, validos, familia, tipos, impresos_ml, errores)
 
 

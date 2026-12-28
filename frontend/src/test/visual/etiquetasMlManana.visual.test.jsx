@@ -45,7 +45,6 @@ const envio = (n, dia, extra = {}) => ({
   impreso: false,
   fuera: null,
   sin_habilitar: false,
-  reimprimible: true,
   fecha_despacho: enDias(dia),
   productos: [{ codigo: 'RT100', descripcion: 'Router demo RT100', cantidad: 1 }],
   unidades: 1,
@@ -58,7 +57,7 @@ const switchDemo = { productos: [{ codigo: 'SW8', descripcion: 'Switch demo de 8
 const MANANA = [
   envio(1, 1),
   envio(2, 1),
-  envio(3, 1, { impreso: true, reimprimible: false }),
+  envio(3, 1, { impreso: true }),
   envio(4, 1, { ...switchDemo, tamano: 'mediano' }),
   envio(5, 1, { sin_habilitar: true, habilita_el: enDias(1) }),
   envio(6, 1, { ...switchDemo, sin_habilitar: true, habilita_el: enDias(1) }),
@@ -71,7 +70,9 @@ beforeEach(() => {
     if (url.endsWith('/proximo-dia')) {
       return { data: { fecha: enDias(1), para_imprimir: 92, impresas: 101, sin_habilitar: 4 } };
     }
-    return { data: params?.fecha_despacho ? MANANA : [envio(7, 0), envio(8, 0)] };
+    // As the server: the printed ones only with "Incluir ya impresos".
+    const lista = params?.fecha_despacho ? MANANA : [envio(7, 0), envio(8, 0)];
+    return { data: lista.filter((e) => params?.incluir_impresos || !e.impreso) };
   });
   mlPublicationsPresetsAPI.list.mockResolvedValue([]);
   listarImpresoras.mockResolvedValue({ estado: 'ok', impresoras: [{ uid: 'z1', name: 'ZD420' }] });
@@ -100,6 +101,11 @@ describe.each([
     await expect.element(screen.getByRole('region', { name: 'ML todavía no la habilita' })).toBeVisible();
     sinDesborde();
     await foto(`manana-${nombre}`);
+
+    await screen.getByLabelText('Incluir ya impresos').click();
+    await expect.element(screen.getByRole('button', { name: 'Reimprimir envío 40000000003' })).toBeVisible();
+    sinDesborde();
+    await foto(`manana-con-impresas-${nombre}`);
 
     await screen.getByRole('button', { name: 'Imprimir lote chico' }).click();
     await expect.element(screen.getByLabelText('Mañana')).toBeChecked();

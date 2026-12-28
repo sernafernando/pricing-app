@@ -619,9 +619,7 @@ export default function TabEtiquetasML() {
                   <span className={styles.detalle}>
                     {e.productos.map((x) => `${x.cantidad} × ${x.codigo}`).join(', ')}
                   </span>
-                  {e.reimprimible === false ? (
-                    <span className={styles.despacho}>Se imprimió desde Mercado Libre</span>
-                  ) : e.impreso ? (
+                  {e.impreso ? (
                     <>
                       <button
                         className={styles.boton}

@@ -36,7 +36,6 @@ const envio = (id, extra = {}) => ({
   zona: 'caba',
   impreso: false,
   sin_habilitar: false,
-  reimprimible: true,
   productos: [{ codigo: 'R1', descripcion: 'Router', cantidad: 1 }],
   unidades: 1,
   grupo: 'R1',
@@ -169,15 +168,14 @@ describe('Ver etiquetas de mañana', () => {
     expect(api.post.mock.calls[0][1].shipment_ids).toEqual(['21', '22']);
   });
 
-  it("shows as printed the ones printed on ML's site, without a reprint it cannot do", async () => {
-    deManana = [envio('24', { fecha_despacho: MANANA, impreso: true, reimprimible: false })];
+  it("shows as printed the ones printed on ML's site, and they can be printed again", async () => {
+    deManana = [envio('24', { fecha_despacho: MANANA, impreso: true })];
     render(<TabEtiquetasML />);
     fireEvent.click(await boton('Flex'));
     fireEvent.click(await boton(/^Ver etiquetas de mañana/));
     await abrirProducto();
     expect(screen.getByText('Impreso')).toBeInTheDocument();
-    expect(screen.getByText('Se imprimió desde Mercado Libre')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /Reimprimir envío/ })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Reimprimir envío 24' })).toBeEnabled();
   });
 
   it("a late answer of today's list never lands in tomorrow's", async () => {

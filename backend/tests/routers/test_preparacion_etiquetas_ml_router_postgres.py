@@ -1108,16 +1108,28 @@ def test_las_de_manana_impresas_en_la_pagina_de_ml_salen_como_impresas(hacer_cli
     assert c.get(PROXIMO).json() == _conteo(manana, 1, 3)
     assert set(_por_id(c.get(URL, params=vista))) == {"521"}
     envios = _por_id(c.get(URL, params={**vista, "incluir_impresos": True}))
-    assert {sid: (e["impreso"], e["reimprimible"]) for sid, e in envios.items()} == {
-        "521": (False, True),
-        "522": (True, True),
-        # ML does not take them back to print and we have no copy.
-        "523": (True, False),
-        "524": (True, False),
-    }
+    assert {sid: e["impreso"] for sid, e in envios.items()} == {"521": False, "522": True, "523": True, "524": True}
     with patch(FETCH, AsyncMock(side_effect=_fetch_ok)) as ml:
         cuerpo = pedido(["521", "522", "523"], tipo="colecta", fecha_despacho=manana.isoformat())
         assert c.post(f"{URL}/imprimir", json=cuerpo).json()["impresos"] == ["521"]
     assert ml.call_args.args[0] == ["521"]
     # Printed from here: out of the count at once, before ML's sync.
     assert c.get(PROXIMO).json() == _conteo(manana, 0, 4)
+
+
+@pytest.mark.parametrize("substatus", ["printed", "ready_for_pickup", "in_hub"])
+def test_la_impresa_en_la_pagina_de_ml_se_reimprime_si_se_pierde_el_papel(hacer_cliente, pgdb, config, substatus):
+    # No lock of ours: ML is asked for the label again, and if it does not give it the screen says why.
+    manana = _hoy_ar() + timedelta(days=1)
+    _producto(pgdb, 1, "CHICO1", 400, 1500)
+    _envio(pgdb, 531, "cross_docking", [("CHICO1", 1)], substatus=substatus, despacho=_cutoff(manana))
+    pgdb.commit()
+    cuerpo = pedido(["531"], tipo="colecta", modo="individual", reimpresion=True, fecha_despacho=manana.isoformat())
+    negada = {"ok": False, "code": "NOT_PRINTABLE_STATUS", "error": "ML no da esta etiqueta"}
+    with patch(FETCH, AsyncMock(return_value=negada)):
+        r = hacer_cliente().post(f"{URL}/imprimir", json=cuerpo).json()
+    assert r["impresos"] == []
+    assert r["errores"] == [{"shipment_id": "531", "error": "ML no da esta etiqueta"}]
+    with patch(FETCH, AsyncMock(side_effect=_fetch_ok)) as ml:
+        assert hacer_cliente().post(f"{URL}/imprimir", json=cuerpo).json()["impresos"] == ["531"]
+    assert ml.call_args.args[0] == ["531"]

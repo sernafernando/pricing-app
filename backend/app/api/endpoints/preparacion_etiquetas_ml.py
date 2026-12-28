@@ -93,8 +93,6 @@ class EnvioEtiqueta(BaseModel):
     # Only in the list of a later day: ML has not enabled its label yet, and the day it says it will.
     sin_habilitar: bool = False
     habilita_el: Optional[date] = None
-    # False: printed on ML's site and already past `printed`, without a copy of ours: nothing to print it from.
-    reimprimible: bool = True
     productos: List[ProductoEnvio]
     unidades: int
     grupo: str
