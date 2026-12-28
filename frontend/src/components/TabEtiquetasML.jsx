@@ -1,5 +1,5 @@
 import { Fragment, useCallback, useEffect, useState } from 'react';
-import { ChevronDown, ChevronRight, History, Printer, RefreshCw, RotateCcw, Truck } from 'lucide-react';
+import { ChevronDown, ChevronRight, Download, History, Printer, RefreshCw, RotateCcw, Truck } from 'lucide-react';
 import api from '../services/api';
 import { descargarZpl, guardarImpresora, impresoraGuardada, listarImpresoras, printZpl } from '../services/zebraPrint';
 import { usePermisos } from '../contexts/PermisosContext';
@@ -96,10 +96,36 @@ const MOTIVO_TIPO = 'Elegí Flex, Turbo o Colecta para imprimir';
 // A printed label prints again only through Reimprimir (S2): batches, products and selections leave it out.
 const MOTIVO_IMPRESOS = 'Ya están todas impresas: para volver a imprimir una usá Reimprimir';
 const MOTIVO_SIN_DESPACHO = 'Los que quedan están sin fecha de despacho de ML: elegilos uno por uno para imprimirlos';
-const MOTIVO_YA_IMPRESA = 'Ya impresa: para volver a imprimirla usá Reimprimir';
+// Every print leaves a copy of its labels in the server for some days (Config Operaciones → Tamaños de bulto).
+const URL_COPIAS = '/preparacion/etiquetas-ml/copias';
+const FUERA = { despachado: 'Ya despachado', cancelado: 'Cancelado' };
+const resumenCopias = ({ encontradas, sin_copia: sinCopia, canceladas = [], sin_confirmar: sinConfirmar = [] }) => {
+  const lineas = [];
+  if (encontradas.length) {
+    lineas.push(`Se descargó la copia de ${encontradas.length} ${encontradas.length === 1 ? 'etiqueta' : 'etiquetas'}.`);
+  }
+  if (sinCopia.length) {
+    lineas.push(
+      `Sin copia guardada: ${sinCopia.join(', ')}. Se imprimió hace más días de los que se guardan, o no se imprimió desde acá.`,
+    );
+  }
+  if (canceladas.length) lineas.push(`No se descargó, el envío está cancelado: ${canceladas.join(', ')}.`);
+  if (sinConfirmar.length) {
+    lineas.push(
+      `No se descargó, no se pudo confirmar si el envío está cancelado: ${sinConfirmar.join(', ')}. Reintentá en unos minutos.`,
+    );
+  }
+  return lineas.join('\n');
+};
+const resumenDeCopia = (n) =>
+  n === 1
+    ? 'Es la copia guardada.'
+    : `${n} son la copia guardada.`;
 
 /** The list request's params, the same ones a print records as its filters (S3). */
-function paramsLista({ tipo, tamano, domicilio, zona, incluirImpresos, precioMin, precioMax }) {
+function paramsLista({ tipo, tamano, domicilio, zona, incluirImpresos, precioMin, precioMax, buscar }) {
+  // Looking for shipments by number leaves out every other filter but the tipo.
+  if (buscar) return tipo ? { buscar, tipo } : { buscar };
   const params = { incluir_impresos: incluirImpresos };
   if (tipo) params.tipo = tipo;
   if (tamano) params.tamano = tamano;
@@ -154,6 +180,8 @@ export default function TabEtiquetasML() {
   const presets = usePresets(PRESETS_VISTA);
   const [presetId, setPresetId] = useState(null);
   const [filtros, setFiltros] = useState({});
+  // The shipment numbers looked for: never part of a preset. It finds the ones already with the mensajería too.
+  const [numero, setNumero] = useState('');
   const [logisticas, setLogisticas] = useState([]);
   const [envios, setEnvios] = useState([]);
   const [loading, setLoading] = useState(false);
@@ -191,6 +219,7 @@ export default function TabEtiquetasML() {
   // Typing a price does not ask the server on every key.
   const precioMin = useDebounce(filtros.precio_min ?? '', 400);
   const precioMax = useDebounce(filtros.precio_max ?? '', 400);
+  const buscar = useDebounce(numero.trim(), 400);
 
   const presetActivo = presets.items.find((p) => p.id === presetId) ?? null;
   // The mensajería assigned at print time is the one saved in the active preset, never an unsaved change.
@@ -226,7 +255,7 @@ export default function TabEtiquetasML() {
   const cargar = useCallback(async () => {
     setLoading(true);
     try {
-      const params = paramsLista({ tipo, tamano, domicilio, zona, incluirImpresos, precioMin, precioMax });
+      const params = paramsLista({ tipo, tamano, domicilio, zona, incluirImpresos, precioMin, precioMax, buscar });
       const { data } = await api.get('/preparacion/etiquetas-ml', { params });
       setEnvios(data);
       setSeleccion(new Set());
@@ -237,7 +266,7 @@ export default function TabEtiquetasML() {
     } finally {
       setLoading(false);
     }
-  }, [tipo, tamano, domicilio, zona, incluirImpresos, precioMin, precioMax]);
+  }, [tipo, tamano, domicilio, zona, incluirImpresos, precioMin, precioMax, buscar]);
 
   useEffect(() => {
     cargar();
@@ -298,6 +327,7 @@ export default function TabEtiquetasML() {
         ...pedido,
       });
       const lineas = [`Impresas: ${data.impresos.length} de ${ids.length}`];
+      if (data.copias?.length) lineas.push(resumenDeCopia(data.copias.length));
       if (data.carga_activa && !data.carga_omitida) {
         const carga = resumenCarga(data);
         if (carga) lineas.push(`Cargadas → ${carga}`);
@@ -336,7 +366,7 @@ export default function TabEtiquetasML() {
   // Every print asks "¿Para cuándo?" first, with Hoy preselected (S2). It goes out for one tipo (S4) and records its
   // mode, whether it is a reprint, and the filters and preset on screen (S3).
   const pedidoDe = (modo, reprint) => {
-    const filtrosImpresion = paramsLista({ tipo, tamano, domicilio, zona, incluirImpresos, precioMin, precioMax });
+    const filtrosImpresion = paramsLista({ tipo, tamano, domicilio, zona, incluirImpresos, precioMin, precioMax, buscar });
     if (presetActivo) {
       filtrosImpresion.preset_id = presetActivo.id;
       filtrosImpresion.preset = presetActivo.nombre;
@@ -411,6 +441,18 @@ export default function TabEtiquetasML() {
     terminar(trabajo, { method: 'download', estado: 'manual' });
   };
 
+  const descargarCopias = async (ids) => {
+    try {
+      const { data } = await api.post(URL_COPIAS, { shipment_ids: ids });
+      if (data.encontradas.length) {
+        descargarZpl(data.zpl, ids.length === 1 ? ids[0] : `copias-${data.encontradas.length}`);
+      }
+      setMensaje({ tipo: data.encontradas.length < ids.length ? 'aviso' : 'ok', texto: resumenCopias(data) });
+    } catch (err) {
+      setMensaje({ tipo: 'error', texto: detalle(err, 'No se pudo descargar la etiqueta') });
+    }
+  };
+
   const alternar = (setter, key) =>
     setter((prev) => {
       const next = new Set(prev);
@@ -420,7 +462,11 @@ export default function TabEtiquetasML() {
     });
 
   const grupos = agrupar(envios, { zona: agruparZona, domicilio: agruparDomicilio });
-  const hayEleccion = seleccion.size > 0;
+  // A printed one is ticked only to download its copy: it is never printed with the selection.
+  const elegidas = envios.filter((e) => seleccion.has(e.shipment_id));
+  const aImprimir = elegidas.filter((e) => !e.impreso).map((e) => e.shipment_id);
+  const aDescargar = elegidas.filter((e) => e.impreso).map((e) => e.shipment_id);
+  const hayEleccion = aImprimir.length > 0;
   // What a batch or a product prints: only the ones not printed yet (S2) that ML expects dispatched by today; one
   // without a dispatch day is printed only when chosen one by one.
   const sinImprimir = (lista) => lista.filter((e) => !e.impreso);
@@ -471,8 +517,6 @@ export default function TabEtiquetasML() {
                       type="checkbox"
                       checked={seleccion.has(e.shipment_id)}
                       onChange={() => alternar(setSeleccion, e.shipment_id)}
-                      disabled={e.impreso}
-                      title={e.impreso ? MOTIVO_YA_IMPRESA : undefined}
                       aria-label={`Seleccionar envío ${e.shipment_id}`}
                     />
                     {e.shipment_id}
@@ -481,7 +525,9 @@ export default function TabEtiquetasML() {
                   <span className={styles.tipo}>{domicilioLabel(e.domicilio ?? 'sin_dato')}</span>
                   {e.zona && <span className={styles.tipo}>{zonaLabel(e.zona)}</span>}
                   {e.impreso && <span className={styles.impreso}>Impreso</span>}
-                  {despachoLabel(e.fecha_despacho) ? (
+                  {e.fuera ? (
+                    <span className={styles.impreso}>{FUERA[e.fuera]}</span>
+                  ) : despachoLabel(e.fecha_despacho) ? (
                     <span
                       className={atrasado(e.fecha_despacho) ? styles.despachoAtrasado : styles.despacho}
                     >
@@ -499,15 +545,25 @@ export default function TabEtiquetasML() {
                     {e.productos.map((x) => `${x.cantidad} × ${x.codigo}`).join(', ')}
                   </span>
                   {e.impreso ? (
-                    <button
-                      className={styles.boton}
-                      onClick={() => setReimpresion(e)}
-                      disabled={imprimiendo || sinTipo}
-                      title={motivoTipo ?? 'Volver a imprimir esta etiqueta (pide confirmación)'}
-                      aria-label={`Reimprimir envío ${e.shipment_id}`}
-                    >
-                      <RotateCcw size={14} aria-hidden="true" /> Reimprimir
-                    </button>
+                    <>
+                      <button
+                        className={styles.boton}
+                        onClick={() => setReimpresion(e)}
+                        disabled={imprimiendo || sinTipo}
+                        title={motivoTipo ?? 'Volver a imprimir esta etiqueta (pide confirmación)'}
+                        aria-label={`Reimprimir envío ${e.shipment_id}`}
+                      >
+                        <RotateCcw size={14} aria-hidden="true" /> Reimprimir
+                      </button>
+                      <button
+                        className={styles.boton}
+                        onClick={() => descargarCopias([e.shipment_id])}
+                        title="Descargar la copia guardada de esta etiqueta"
+                        aria-label={`Descargar etiqueta ${e.shipment_id}`}
+                      >
+                        <Download size={14} aria-hidden="true" /> Descargar
+                      </button>
+                    </>
                   ) : (
                     <button
                       className={styles.boton}
@@ -642,16 +698,35 @@ export default function TabEtiquetasML() {
           />
           Incluir ya impresos
         </label>
+        <input
+          type="search"
+          className={styles.inputNumero}
+          placeholder="N° de envío"
+          aria-label="Número de envío"
+          title="Busca uno o varios envíos por su número, también los ya despachados con copia guardada"
+          maxLength={1000}
+          value={numero}
+          onChange={(e) => setNumero(e.target.value)}
+        />
         <button className={styles.boton} onClick={cargar} disabled={loading}>
           <RefreshCw size={14} /> Actualizar
         </button>
         <button
           className={styles.botonPrimario}
-          onClick={() => imprimir([...seleccion], 'seleccion', 'seleccion')}
-          disabled={imprimiendo || sinTipo || seleccion.size === 0}
+          onClick={() => imprimir(aImprimir, 'seleccion', 'seleccion')}
+          disabled={imprimiendo || sinTipo || aImprimir.length === 0}
           title={motivoTipo}
         >
-          <Printer size={14} /> Imprimir seleccionadas ({seleccion.size})
+          <Printer size={14} /> Imprimir seleccionadas ({aImprimir.length})
+        </button>
+        <button
+          type="button"
+          className={styles.boton}
+          onClick={() => descargarCopias(aDescargar)}
+          disabled={aDescargar.length === 0}
+          title="Descargar en un archivo las copias de las ya impresas que tildaste"
+        >
+          <Download size={14} aria-hidden="true" /> Descargar seleccionadas ({aDescargar.length})
         </button>
         <button type="button" className={styles.boton} onClick={() => setHistorialAbierto(true)}>
           <History size={14} aria-hidden="true" /> Historial de impresiones
@@ -871,6 +946,9 @@ export default function TabEtiquetasML() {
               ? `Se va a reimprimir con la fecha de su primera impresión: ${fechaOriginal(reimpresion.fecha_envio_original)}.`
               : 'No tiene fecha de una primera impresión: elegí para cuándo.'}
           </p>
+          {reimpresion.fuera === 'despachado' && (
+            <p>Ya se despachó: se imprime la copia guardada.</p>
+          )}
         </ModalTesla>
       )}
 
@@ -878,7 +956,13 @@ export default function TabEtiquetasML() {
 
       {guiaAbierta && <ZebraGuiaModal onClose={() => setGuiaAbierta(false)} />}
 
-      {!loading && grupos.length === 0 && <p className={styles.vacio}>No hay etiquetas para imprimir.</p>}
+      {!loading && grupos.length === 0 && (
+        <p className={styles.vacio}>
+          {buscar
+            ? 'No encontramos ese envío: no hay que despacharlo hoy ni tiene una copia guardada.'
+            : 'No hay etiquetas para imprimir.'}
+        </p>
+      )}
 
       {grupos.map((t) => (
         <section key={t.key} className={styles.tamano} aria-label={t.label}>

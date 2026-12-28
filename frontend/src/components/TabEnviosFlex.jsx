@@ -21,6 +21,7 @@ import api from '../services/api';
 import { toLocalDateString } from '../utils/dateUtils';
 import { computeStats } from '../utils/envioStats';
 import { printZpl } from '../services/zebraPrint';
+import { reimprimirEtiqueta } from '../services/reimprimirEtiqueta';
 import { usePermisos } from '../contexts/PermisosContext';
 import { useToast } from '../hooks/useToast';
 import { useSSEChannel } from '../hooks/useSSEChannel';
@@ -881,24 +882,9 @@ export default function TabEnviosFlex({ operador = null, fecha = '', envio = '' 
   const imprimirEtiqueta = async (shippingId) => {
     setImprimiendo(shippingId);
     try {
-      const { data } = await api.get(`/etiquetas-envio/${shippingId}/etiqueta`);
-
-      if (!data.ok) {
-        mostrarError(data.error || 'No se pudo obtener la etiqueta');
-        return;
-      }
-
-      const resultado = await printZpl(data.zpl, shippingId);
-
-      if (resultado.method === 'zebra') {
-        // Impreso directamente en la Zebra
-        setScanFeedback({ type: 'success', text: `Etiqueta ${shippingId} enviada a la impresora` });
-        setTimeout(() => setScanFeedback(null), 4000);
-      } else {
-        // Descargado como .zpl
-        setScanFeedback({ type: 'duplicate', text: `Etiqueta ${shippingId} descargada (Zebra no disponible)` });
-        setTimeout(() => setScanFeedback(null), 4000);
-      }
+      // A toast, not the scanner's notice: that one is only on screen for whoever can upload labels.
+      const aviso = await reimprimirEtiqueta(`/etiquetas-envio/${shippingId}/etiqueta`, shippingId);
+      showErrorToast(aviso.message, aviso.type);
     } catch (err) {
       mostrarError(err);
     } finally {

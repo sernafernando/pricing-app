@@ -1,7 +1,7 @@
 """Mercado Pago transfers: the reports asked for, the transfers read from them, and who may see them
 
 Revision ID: 20270201_mp_transferencias
-Revises: 20270198_ventas_fuera_envios
+Revises: 20270199_etiqueta_copias
 Create Date: 2026-12-28
 
 Two new, empty tables and the permission `mercadopago.ver_transferencias`, for SUPERADMIN and ADMIN (owner, 28/12).
@@ -14,7 +14,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "20270201_mp_transferencias"
-down_revision: Union[str, None] = "20270198_ventas_fuera_envios"
+down_revision: Union[str, None] = "20270199_etiqueta_copias"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

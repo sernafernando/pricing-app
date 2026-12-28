@@ -3,12 +3,15 @@ import { useDebounce } from '../hooks/useDebounce';
 import {
   Upload, RefreshCw, Calendar, Table, ExternalLink,
   ScanBarcode, Trash2, X, CheckCircle, AlertCircle, ChevronRight,
-  PackageCheck, RotateCcw, Eye, EyeOff, Move,
+  PackageCheck, RotateCcw, Eye, EyeOff, Move, Printer,
 } from 'lucide-react';
 import CalendarioEnvios from './CalendarioEnvios';
 import api from '../services/api';
 import { toLocalDateString } from '../utils/dateUtils';
 import { usePermisos } from '../contexts/PermisosContext';
+import { useToast } from '../hooks/useToast';
+import { reimprimirEtiqueta } from '../services/reimprimirEtiqueta';
+import Toast from './Toast';
 import SearchInput from './SearchInput';
 import PhoneTable from './kit/PhoneTable';
 import styles from './TabCheckeoColecta.module.css';
@@ -78,6 +81,22 @@ export default function TabCheckeoColecta() {
   const { tienePermiso } = usePermisos();
   const puedeSubir = tienePermiso('envios_flex.subir_etiquetas');
   const puedeEliminar = tienePermiso('envios_flex.eliminar');
+  // The same permission as Reimprimir in Etiquetas ML.
+  const puedeReimprimir = tienePermiso('preparacion.etiquetas_ml');
+  const { toast, showToast, hideToast } = useToast(5000);
+  const [imprimiendo, setImprimiendo] = useState(null); // shipping_id being printed
+
+  const reimprimir = async (shippingId) => {
+    setImprimiendo(shippingId);
+    try {
+      const aviso = await reimprimirEtiqueta(`/etiquetas-colecta/${shippingId}/etiqueta`, shippingId);
+      showToast(aviso.message, aviso.type);
+    } catch (err) {
+      showToast(err.response?.data?.detail || err.message, 'error');
+    } finally {
+      setImprimiendo(null);
+    }
+  };
 
   // Data
   const [etiquetas, setEtiquetas] = useState([]);
@@ -942,6 +961,7 @@ export default function TabCheckeoColecta() {
                     <th>Destinatario</th>
                     <th>Estado ERP</th>
                     <th>Estado ML</th>
+                    {puedeReimprimir && <th>Acciones</th>}
                   </tr>
                 </thead>
                 <tbody>
@@ -1027,11 +1047,25 @@ export default function TabCheckeoColecta() {
                               <span className={styles.cellMuted}>—</span>
                             )}
                           </td>
+                          {puedeReimprimir && (
+                            <td className={styles.accionesCell} onClick={(ev) => ev.stopPropagation()}>
+                              <button
+                                type="button"
+                                className="btn-tesla outline-subtle-primary sm"
+                                onClick={() => reimprimir(e.shipping_id)}
+                                disabled={imprimiendo === e.shipping_id}
+                                title="Volver a imprimir esta etiqueta"
+                                aria-label={`Reimprimir etiqueta ${e.shipping_id}`}
+                              >
+                                <Printer size={14} aria-hidden="true" /> Reimprimir
+                              </button>
+                            </td>
+                          )}
                         </tr>
 
                         {isExpanded && (
                           <tr className={styles.expandedRow}>
-                            <td colSpan={7}>
+                            <td colSpan={puedeReimprimir ? 8 : 7}>
                               {items === 'loading' && (
                                 <div className={styles.expandedLoading}>Cargando productos...</div>
                               )}
@@ -1184,6 +1218,7 @@ export default function TabCheckeoColecta() {
           </div>
         </div>
       )}
+      <Toast toast={toast} onClose={hideToast} />
     </div>
   );
 }

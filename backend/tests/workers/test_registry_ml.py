@@ -49,6 +49,7 @@ from app.workers.handlers import (
     odoo_clientes_carga,
     odoo_invoices,
     odoo_messages,
+    preparacion_copias,
     odoo_productos,
     odoo_sync,
 )
@@ -102,6 +103,7 @@ class TestExistingRegistryIsUntouched:
             odoo_invoices.handler,
             odoo_messages.handler,
             ventas_fuera_envios,
+            preparacion_copias.handler,
             mercadopago_informes,
         ]
         assert [h.name for h in registry.REGISTRY] == [
@@ -144,6 +146,7 @@ class TestExistingRegistryIsUntouched:
             "odoo.invoices",
             "odoo.messages",
             "ventas_fuera.envios",
+            "preparacion.copias_etiquetas",
             "mercadopago.informes",
         ]
 

@@ -224,6 +224,11 @@
   width: 7.5rem;
 }
 
+.inputNumero {
+  composes: input from '../styles/forms-tesla.css';
+  width: 11rem;
+}
+
 .precio {
   font-variant-numeric: tabular-nums;
   color: var(--text-primary);

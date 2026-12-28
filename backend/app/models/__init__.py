@@ -119,6 +119,7 @@ from app.models.preparacion_etiquetas_config import PreparacionEtiquetasConfig, 
 from app.models.preparacion_impresion_lote import PreparacionImpresionLote
 from app.models.preparacion_impresion import PreparacionImpresion, PreparacionImpresionEnvio
 from app.models.etiqueta_pdf import EtiquetaPdf
+from app.models.preparacion_etiqueta_copia import PreparacionEtiquetaCopia
 from app.models.weather_history import WeatherHistory
 
 # RRHH — Recursos Humanos
@@ -790,4 +791,5 @@ __all__ = [
     "PreparacionImpresion",
     "PreparacionImpresionEnvio",
     "EtiquetaPdf",
+    "PreparacionEtiquetaCopia",
 ]
