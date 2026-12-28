@@ -99,6 +99,7 @@ from app.models.operador import Operador
 from app.models.operador_config_tab import OperadorConfigTab
 from app.models.operador_actividad import OperadorActividad
 from app.models.logistica_costo_cordon import LogisticaCostoCordon
+from app.models.logistica_cp_apagado import LogisticaCpApagado, LogisticaZonaCambio
 from app.models.mercadolibre_user_data import MercadoLibreUserData
 from app.models.tb_sale_order_serial import TbSaleOrderSerial
 from app.models.tb_storage import TbStorage
@@ -484,6 +485,8 @@ __all__ = [
     "OperadorConfigTab",
     "OperadorActividad",
     "LogisticaCostoCordon",
+    "LogisticaCpApagado",
+    "LogisticaZonaCambio",
     "MercadoLibreUserData",
     "TbSaleOrderSerial",
     "TbStorage",
