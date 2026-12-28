@@ -647,6 +647,8 @@ class LineaListadoResponse(SellOutListado):
     precio_costo: Optional[float]
     precio_costo_pdf: Optional[float]
     costo: Optional[float]
+    # A shipping line, of the catalogue or typed by hand: its cost never takes Costo D, in the cost window either.
+    sin_costo_d: bool = False
     total_gauss: Optional[float]
     markup: Optional[float]
     item_id: Optional[int]
