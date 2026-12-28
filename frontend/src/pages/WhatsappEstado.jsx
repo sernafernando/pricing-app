@@ -65,8 +65,8 @@ export default function WhatsappEstado() {
         <>
           {ajeno}
           <button type="button" className={`btn-tesla outline-subtle-primary sm ${styles.vincular}`} aria-label={`Vincular celular de ${l.linea}`} onClick={() => setVinculando(v)}>
-          <QrCode size={14} aria-hidden="true" /> Vincular celular
-        </button>
+            <QrCode size={14} aria-hidden="true" /> Vincular celular
+          </button>
         </>
       );
     if (ajeno) return ajeno;

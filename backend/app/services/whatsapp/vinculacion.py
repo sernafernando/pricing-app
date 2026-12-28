@@ -69,7 +69,7 @@ class LineaVinculable:
 
 @dataclass
 class Paso:
-    """`paso`: conectada | iniciando | qr | vinculada | otro_numero | passkey | vencido."""
+    """`paso`: iniciando | qr | vinculada | otro_numero | passkey | vencido."""
 
     paso: str
     linea: str
