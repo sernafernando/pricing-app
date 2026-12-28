@@ -35,7 +35,7 @@ from app.models.stock_por_deposito import StockPorDeposito
 from app.models.tb_item import TBItem
 from app.models.tb_item_serials import TbItemSerial
 from app.models.usuario import Usuario
-from app.models.venta_pedido import VentaPedido, VentaPedidoLinea
+from app.models.venta_pedido import FACTURA, VentaDocumento, VentaDocumentoLinea, VentaPedido, VentaPedidoLinea
 from app.scripts import serials_check
 from app.services import recepcion_service, sale_units, serial_loading, serial_units
 from app.services.combos.componentes import CombosNoSincronizados
@@ -431,6 +431,45 @@ def _sale(db: Session) -> int:
     db.add(sale)
     db.flush()
     return sale.id
+
+
+def test_turning_it_off_waits_for_the_invoice_being_asked(committed: sessionmaker) -> None:
+    """The units of a sale that is invoiced at that moment stay with it."""
+    with committed() as db:
+        db.add(Configuracion(clave=serial_loading.SINCE, valor="2026-12-01"))
+        load(db, _arrive(db, _purchase(db), 1), ["A"], _user(db))
+        sale_id = _sale(db)
+        sale_units.scan(db, sale_id, "A", _user(db))
+        db.commit()
+    freed: list[int] = []
+
+    def turn_off() -> None:
+        with committed() as db:
+            freed.append(sale_units.release_not_invoiced(db))
+            db.commit()
+
+    with committed() as db:
+        db.get(VentaPedido, sale_id, with_for_update=True)
+        line = VentaDocumentoLinea(renglon=1, item_id=MONITOR, descripcion="Monitor", cantidad=1, precio_neto=1, iva=21)
+        receiver = {"receptor_cust_id": 1, "receptor_documento_tipo": "CUIT", "receptor_documento": "30000000007"}
+        db.add(
+            VentaDocumento(
+                pedido_id=sale_id,
+                clase=FACTURA,
+                **receiver,
+                receptor_condicion_iva="Responsable Inscripto",
+                moneda="ARS",
+                cotizacion=1,
+                lineas=[line],
+            )
+        )
+        db.flush()
+        thread = threading.Thread(target=turn_off)
+        thread.start()
+        thread.join(timeout=1)
+        db.commit()
+    thread.join(timeout=20)
+    assert freed == [0]
 
 
 def _while_it_is_scanned(maker: sessionmaker, sale_id: int, other: Callable[[Session], str]) -> str:

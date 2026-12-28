@@ -2,15 +2,19 @@ import { useCallback, useRef, useState } from 'react';
 import { mensajeError } from '../components/ventasFueraPdf/formato';
 
 /** What a scanning place does, one at a time and in order: the scanner is faster than the answer, and none is lost.
- * `reread` reads again what is on the screen, and says whether it could. */
-export default function useScanQueue(reread) {
+ * `reread` reads again what is on the screen, and says whether it could. `owner`: what is being scanned, when the screen
+ * can change to another; each one sees only its messages, also the ones that come late. */
+export default function useScanQueue(reread, owner = null) {
   const [messages, setMessages] = useState([]);
   const box = useRef({ waiting: 0, queue: Promise.resolve() });
 
   /** A burst of scans shows every refusal and notice, and only the last success; the next one alone starts clean. */
   const say = useCallback((message) => {
-    setMessages((shown) => [...shown.filter((m) => m.tone !== 'success'), message]);
-  }, []);
+    setMessages((shown) => [
+      ...shown.filter((m) => m.owner === owner && m.message.tone !== 'success'),
+      { owner, message },
+    ]);
+  }, [owner]);
 
   const enqueue = useCallback(
     (task, failed, subject) => {
@@ -40,5 +44,5 @@ export default function useScanQueue(reread) {
     [say, reread],
   );
 
-  return { messages, say, enqueue };
+  return { messages: messages.filter((m) => m.owner === owner).map(({ message }) => message), say, enqueue };
 }

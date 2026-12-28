@@ -2,7 +2,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { MemoryRouter } from 'react-router-dom';
+import { Link, MemoryRouter } from 'react-router-dom';
 import api from '../services/api';
 import { INVOICES } from '../test/saleInvoicesFixtures';
 import { SHIPMENTS } from '../test/saleShipmentsFixtures';
@@ -174,6 +174,32 @@ describe('Scanning a sale', () => {
     expect(screen.queryByRole('region', { name: 'Pistoleo' })).toBeNull();
     expect(screen.queryByRole('group', { name: /Unidades de/ })).toBeNull();
     expect(invoiceBox().queryByText('Lista para facturar')).toBeNull();
+  });
+
+  it('a late answer of another sale neither hides the one that is open nor offers to count in it', async () => {
+    const other = { ...pedido, id: 42 };
+    const answers = api.get.getMockImplementation();
+    api.get.mockImplementation(async (url) => {
+      if (url === '/sale-units/42') return { data: units(true, { id: 42 }) };
+      return url === '/ventas-fuera-pedidos/42' ? { data: other } : answers(url);
+    });
+    render(
+      <MemoryRouter initialEntries={['/ventas-fuera-pedidos?venta=41']}>
+        <Link to="/ventas-fuera-pedidos?venta=42">the other one</Link>
+        <VentaFueraPedidos />
+      </MemoryRouter>,
+    );
+    await userEvent.type(await field(), 'EAN-1{Enter}');
+    expect(await screen.findByRole('button', { name: 'Sumar 7 iguales' })).toBeInTheDocument();
+    let late;
+    api.post.mockImplementationOnce(() => new Promise((resolve) => { late = resolve; }));
+    await userEvent.type(await field(), 'EAN-1{Enter}');
+    await userEvent.click(screen.getByRole('link', { name: 'the other one' }));
+    await screen.findByRole('heading', { name: 'Borrador N° 42' });
+    expect(await screen.findByText('Está todo pistoleado')).toBeInTheDocument();
+    await act(async () => late({ data: { sale, answer: ANSWERS.same } }));
+    expect(screen.getByText('Está todo pistoleado')).toBeInTheDocument();
+    expect(screen.queryByText(ANSWERS.same.title)).toBeNull();
   });
 
   it('a lost answer: what there is now is read, and it says so', async () => {

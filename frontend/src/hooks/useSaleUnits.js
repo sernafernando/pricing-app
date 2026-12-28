@@ -11,16 +11,18 @@ export default function useSaleUnits(saleId, version) {
   const url = `/sale-units/${saleId}`;
   const [state, setState] = useState({ id: null, data: null, error: null });
   const turn = useRef(0);
+  const open = useRef(saleId); // an answer that comes after changing to another sale is not for the screen
 
   const keep = useCallback(
     (data) => {
+      if (open.current !== saleId) return;
       turn.current += 1; // a reading on its way is older than this answer
       setState({ id: saleId, data, error: null });
     },
     [saleId],
   );
   const refresh = useCallback(async () => {
-    if (saleId === null) return false;
+    if (saleId === null || open.current !== saleId) return false;
     turn.current += 1;
     const mine = turn.current;
     try {
@@ -35,6 +37,9 @@ export default function useSaleUnits(saleId, version) {
   }, [url, saleId]);
 
   useEffect(() => {
+    open.current = saleId;
+  }, [saleId]);
+  useEffect(() => {
     refresh();
     return () => {
       turn.current += 1; // what arrives after leaving is of another sale
@@ -48,7 +53,7 @@ export default function useSaleUnits(saleId, version) {
     { onOpen: refresh },
   );
 
-  const { messages, say, enqueue } = useScanQueue(refresh);
+  const { messages, say, enqueue } = useScanQueue(refresh, saleId);
   const send = useCallback(
     (ask, failed, subject, code) =>
       enqueue(async () => {
