@@ -14,23 +14,19 @@ from decimal import Decimal
 from types import SimpleNamespace
 
 import pytest
-from fastapi.testclient import TestClient
-from pypdf import PdfReader, PdfWriter
-from sqlalchemy import select, text
-from sqlalchemy.orm import Session
-
 from app.core.config import settings
+from app.models.configuracion import Configuracion
 from app.models.document_message import DocumentMessage
 from app.models.notificacion import Notificacion
-from app.models.configuracion import Configuracion
 from app.models.odoo_cliente import OdooCliente
-from app.models.odoo_producto import OdooProducto
+from app.models.odoo_producto import SINCRONIZADO, OdooProducto
 from app.models.producto import ProductoERP
 from app.models.tb_customer import TBCustomer
+from app.models.trial_product import FIRST_TRIAL_ITEM, TrialProduct
 from app.models.usuario import Usuario
 from app.models.venta_pedido import NO_APLICA, VentaDocumento, VentaPedido
+from app.services import trial_products, ventas_fuera_motivos, ventas_pedidos
 from app.services import ventas_documentos_envio as envio
-from app.services import ventas_pedidos
 from app.services.odoo import clientes, facturas, on_choice
 from app.services.odoo.credenciales import PERMISO_GESTIONAR
 from app.services.odoo.rpc import (
@@ -42,6 +38,11 @@ from app.services.odoo.rpc import (
     OdooValidacion,
 )
 from app.workers.handlers.odoo_invoices import OdooInvoicesHandler
+from fastapi.testclient import TestClient
+from pypdf import PdfReader, PdfWriter
+from sqlalchemy import select, text
+from sqlalchemy.orm import Session
+
 from tests.routers._pg_app import engine  # noqa: F401 - Postgres instead of the conftest's SQLite
 from tests.routers.test_ventas_fuera_pedidos_postgres import (  # noqa: F401 - fixtures
     ANA,
@@ -238,6 +239,44 @@ def test_a_credit_note_for_the_whole_invoice(client, odoo, venta, worker) -> Non
     assert (
         client.post(f"{URL}/{venta['id']}/documentos/{nota['id']}/acreditar", json={"motivo": "xxx"}).status_code == 404
     )
+
+
+def test_a_trial_product_is_not_credited_once_production_is_open(
+    client, db, odoo, venta, worker, usuario, monkeypatch
+) -> None:
+    db.add(
+        TrialProduct(
+            item_id=FIRST_TRIAL_ITEM,
+            code="PRUEBA",
+            name="Monitor de prueba",
+            ean="29" + "0" * 11,
+            vat=21,
+            cost=1,
+            price=2,
+        )
+    )
+    db.add(
+        OdooProducto(
+            pricing_item_id=FIRST_TRIAL_ITEM,
+            odoo_product_id=103,
+            odoo_template_id=103,
+            estado=SINCRONIZADO,
+            hash_enviado="x",
+        )
+    )
+    db.flush()
+    odoo.productos[FIRST_TRIAL_ITEM] = 103
+    usuario._permisos_cache.add(trial_products.PERMISSION)
+    trial = _guardar(client, lineas=[_linea("100", item_id=FIRST_TRIAL_ITEM)])
+    invoice = _emitida(client, trial, worker)
+    path = f"{URL}/{trial['id']}/documentos/{invoice['id']}/acreditar"
+    assert client.post(path, json={"motivo": "Devolución demo"}).status_code == 202
+    monkeypatch.setattr(settings, "ODOO_ARCA_AMBIENTE", "production")
+    monkeypatch.setattr(ventas_fuera_motivos, "sin_habilitar", lambda: None)
+    odoo.ambiente = "production"
+    assert (worker(), odoo.emitidas, len(odoo.movimientos)) == ({"refused": 1}, 1, 1)
+    note = db.query(VentaDocumento).filter_by(pedido_id=trial["id"], clase="nota_credito").one()
+    assert note.estado == "rechazado" and "producto de prueba" in note.ultimo_error
 
 
 # --- Never two ---------------------------------------------------------------------------------------------------

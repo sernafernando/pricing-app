@@ -32,6 +32,7 @@ from app.models.mercadolibre_order_shipping import MercadoLibreOrderShipping
 from app.models.sale_order_detail import SaleOrderDetail, de_pedido_presente
 from app.models.producto import ProductoERP
 from app.models.tb_item import TBItem
+from app.models.trial_product import TrialProduct
 from app.models.venta_pedido import VentaPedidoLinea
 from app.services.etiqueta_enrichment_service import (
     re_enriquecer_desde_db,
@@ -170,6 +171,19 @@ async def obtener_etiqueta_zpl(
 # ── Impresión de etiquetas ZPL para envíos manuales ─────────────────
 
 
+def sale_skus(db: Session, sale_id: int) -> tuple[int, str]:
+    """The units and the codes that the label of a sale of Pricing prints, without its shipping."""
+    lines = (
+        db.query(VentaPedidoLinea.cantidad, func.coalesce(ProductoERP.codigo, TrialProduct.code))
+        .outerjoin(ProductoERP, ProductoERP.item_id == VentaPedidoLinea.item_id)
+        .outerjoin(TrialProduct, TrialProduct.item_id == VentaPedidoLinea.item_id)
+        .filter(VentaPedidoLinea.pedido_id == sale_id, VentaPedidoLinea.item_id.notin_(ENVIOS))
+        .order_by(VentaPedidoLinea.renglon)
+        .all()
+    )
+    return sum(units for units, _ in lines), " - ".join(code for _, code in lines if code) or "N/A"
+
+
 @router.get(
     "/etiquetas-envio/{shipping_id}/etiqueta-manual",
     summary="Genera etiqueta ZPL local para un envío manual",
@@ -250,15 +264,7 @@ def generar_etiqueta_manual_zpl(
         skus_concatenados = " - ".join(skus_list) if skus_list else "N/A"
     elif etiqueta.sale_order_id:
         id_pedido = f"Venta {etiqueta.sale_order_id}"
-        renglones = (
-            db.query(VentaPedidoLinea.cantidad, ProductoERP.codigo)
-            .outerjoin(ProductoERP, ProductoERP.item_id == VentaPedidoLinea.item_id)
-            .filter(VentaPedidoLinea.pedido_id == etiqueta.sale_order_id, VentaPedidoLinea.item_id.notin_(ENVIOS))
-            .order_by(VentaPedidoLinea.renglon)
-            .all()
-        )
-        cantidad_total = sum(cantidad for cantidad, _ in renglones)
-        skus_concatenados = " - ".join(codigo for _, codigo in renglones if codigo) or "N/A"
+        cantidad_total, skus_concatenados = sale_skus(db, etiqueta.sale_order_id)
 
     # ── Datos de dirección del envío manual ──────────────────────────
     destinatario = etiqueta.manual_receiver_name or "N/A"

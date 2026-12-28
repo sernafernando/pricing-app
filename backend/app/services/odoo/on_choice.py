@@ -6,7 +6,8 @@ product's row (`odoo_productos`, `pendiente`). The `odoo.on_choice` worker sends
 loads (`clientes_carga.send_waiting`, `productos.pasar_pendientes`), and tries again by itself until they are in.
 
 `SWITCH`, off until the owner turns it on (`scripts/odoo_pasar_al_elegir`): with it off everything can be chosen and
-saved, nothing is written in Odoo, and what waits goes when it is turned on. Only invoicing needs them there."""
+saved, nothing is written in Odoo, and what waits goes when it is turned on. Only invoicing needs them there.
+The trial products also wait for a switch of their own (`trial_products.goes_to_odoo`)."""
 
 from __future__ import annotations
 
@@ -22,6 +23,7 @@ from app.models.configuracion import Configuracion
 from app.models.odoo_cliente import ODOO_PENDIENTE, OdooCliente
 from app.models.odoo_producto import PENDIENTE, OdooProducto
 from app.services.odoo import clientes, clientes_carga, productos
+from app.services.trial_products import goes_to_odoo, is_trial
 
 SWITCH = "odoo.on_choice"
 ON = "activa"
@@ -30,6 +32,7 @@ _NOT_YET = "Todavía no está en Odoo"
 _ALONE = "Se vuelve a intentar solo."
 PASSING = "Pasando a Odoo…"
 OFF = f"{_NOT_YET}: el pase a Odoo está apagado. Cuando se encienda, pasa solo."
+TRIAL_OFF = f"{_NOT_YET}: los productos de prueba no se pasan a Odoo por ahora."
 NOT_ASKED = f"{_NOT_YET}: pasa al guardar la venta."
 NOT_CONFIGURED = f"{_NOT_YET}: Odoo no está configurado."
 _NO_ANSWER = f"{_NOT_YET}: Odoo no contesta. {_ALONE}"
@@ -86,7 +89,7 @@ def ask_products(db: Session, item_ids: Iterable[int]) -> None:
         return
     db.execute(
         insert(OdooProducto)
-        .values([{"pricing_item_id": i, "gbp_item_id": i, "estado": PENDIENTE} for i in ids])
+        .values([{"pricing_item_id": i, "gbp_item_id": None if is_trial(i) else i, "estado": PENDIENTE} for i in ids])
         .on_conflict_do_nothing()
     )
     db.execute(
@@ -129,8 +132,12 @@ def product_notices(db: Session, item_ids: Iterable[int]) -> dict[int, Notice]:
         )
     }
     missing = [i for i in ids if i not in rows or rows[i].odoo_product_id is None]
+    held = {} if goes_to_odoo(db) else {i: Notice(TRIAL_OFF, True) for i in missing if is_trial(i)}
     general = _general(db) if missing else None
-    return {i: general or (_notice(rows[i].ultimo_error) if i in rows else Notice(NOT_ASKED, True)) for i in missing}
+    return {
+        i: held.get(i) or general or (_notice(rows[i].ultimo_error) if i in rows else Notice(NOT_ASKED, True))
+        for i in missing
+    }
 
 
 def _general(db: Session) -> Optional[Notice]:
