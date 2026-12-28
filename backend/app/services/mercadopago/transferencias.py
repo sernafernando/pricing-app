@@ -153,6 +153,7 @@ def consultar(
         enviadas = {
             "completas": len(listos) == len(cobertura),
             "datos_hasta": max(listos, default=None),
+            "completables": any(d.completable for d in cobertura),
             "tramos": informes.tramos(cobertura),
         }
         if not enviadas["completas"]:

@@ -16,6 +16,10 @@ EN_PREPARACION = (
     "El informe de las enviadas está en preparación: puede tardar varios minutos. Volvé a consultar las mismas "
     "fechas; no es que no haya transferencias."
 )
+COMPLETANDO = (
+    "Se pidió de nuevo el informe de días que se habían leído sin cuenta de destino ni referencia: volvé a consultar "
+    "en unos minutos para verlas."
+)
 
 
 def _respuesta(status: int, body: bytes) -> Any:
@@ -31,15 +35,17 @@ async def _transferencias(tool: BuiltTool, args: dict[str, Any], username: str) 
     cabeceras = loopback.identity_headers(username)
     datos = _respuesta(*await loopback.send_request(PATH, args, cabeceras))
     enviadas = datos.get("enviadas")
-    if enviadas and any(t["estado"] == FALTA for t in enviadas["tramos"]):
+    if enviadas and (enviadas["completables"] or any(t["estado"] == FALTA for t in enviadas["tramos"])):
         fechas = {"desde": datos["desde"], "hasta": datos["hasta"]}
         try:
             pedido = _respuesta(*await loopback.send_write("POST", INFORMES, {}, fechas, cabeceras))
             enviadas["tramos"] = pedido["tramos"]
+            if enviadas["completables"]:
+                datos["avisos"].append(COMPLETANDO)
         except ToolCallError as exc:
             if exc.status == "denied":
                 raise
-            datos["avisos"].append(f"No se pidió el informe de los días que faltan: {exc}")
+            datos["avisos"].append(f"No se pidió el informe de los días que faltan o están incompletos: {exc}")
     if enviadas and any(t["estado"] == "en preparación" for t in enviadas["tramos"]):
         datos["avisos"].insert(0, EN_PREPARACION)
     return datos

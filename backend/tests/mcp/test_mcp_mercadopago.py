@@ -3,6 +3,8 @@ says it is being prepared, and the audit row carries no answer."""
 
 from __future__ import annotations
 
+from datetime import UTC, date, datetime
+
 import httpx
 import pytest
 
@@ -46,6 +48,31 @@ def test_missing_days_are_asked_for_once_and_said_to_be_in_preparation(
     informe = db.query(MpInforme).one()
     assert informe.pedido_por_id == mcp_user.id
     assert {c.args_summary["desde"] for c in db.query(McpToolCall)} == {"2026-01-01"}
+
+
+def test_days_held_without_the_columns_are_asked_again_and_it_is_said(
+    mcp_client, mcp_user, rol_admin, grant_permiso, db
+):
+    grant_permiso(rol_admin, "mercadopago.ver_transferencias")
+    for dia, columnas in (((1, 3), ["DATE"]), ((5, 5), ["DATE", "PAYOUT_BANK_ACCOUNT_NUMBER"])):
+        hecho = datetime(2026, 1, 10, dia[0], tzinfo=UTC)
+        db.add(
+            MpInforme(
+                desde=date(2026, 1, dia[0]),
+                hasta=date(2026, 1, dia[1]),
+                corte_at=hecho,
+                estado="listo",
+                columnas=columnas,
+                pedido_por_id=mcp_user.id,
+                pedido_at=hecho,
+                terminado_at=hecho,
+            )
+        )
+    db.commit()
+    conn = connect(mcp_client, mcp_user)
+    assert "Se pidió de nuevo" in tool_text(call_tool(mcp_client, conn.headers, TOOL, FECHAS))
+    assert "Se pidió de nuevo" not in tool_text(call_tool(mcp_client, conn.headers, TOOL, FECHAS))
+    assert db.query(MpInforme).count() == 3
 
 
 def test_only_received_never_asks_for_a_report(mcp_client, mcp_user, rol_admin, grant_permiso, db):

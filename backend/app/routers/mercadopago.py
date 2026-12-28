@@ -59,6 +59,7 @@ class Recibidas(BaseModel):
 
 class Enviadas(BaseModel):
     completas: bool
+    completables: bool  # some days lack account or reference, and asking for them again would bring those
     datos_hasta: date | None
     tramos: list[Tramo]
 

@@ -65,6 +65,7 @@ class MercadoPago:
         self.archivo = ARCHIVO.encode()
         self.respuesta_post = 202
         self.falla: int | None = None
+        self.falla_bajar: int | None = None
 
     def listo(self, desde: str, hasta: str, creado: datetime, nombre: str = "release-1.csv", **otros) -> None:
         self.informes.append(
@@ -99,7 +100,7 @@ class MercadoPago:
             return httpx.Response(200, json={"results": pagina, "paging": {"total": len(self.pagos)}})
         if ruta == "/v1/account/release_report/list":
             return httpx.Response(200, json=self.informes)
-        return httpx.Response(200, content=self.archivo)
+        return httpx.Response(self.falla_bajar or 200, content=self.archivo)
 
 
 @pytest.fixture(autouse=True)
@@ -231,9 +232,43 @@ def test_a_report_is_asked_once_made_and_only_the_transfers_are_kept(client, aut
     assert "COMPRADOR INVENTADO" not in {t.contraparte for t in db.query(MpTransferencia)}
 
 
-def test_a_missing_column_is_no_disponible(client, auth_headers, ver, mp, correr):
+def _sin_columnas() -> bytes:
     lineas = ARCHIVO.split("\n")
-    mp.archivo = "\n".join([VIEJAS] + [",".join(linea.split(",")[:5]) for linea in lineas[1:]]).encode()
+    return "\n".join([VIEJAS] + [",".join(linea.split(",")[:5]) for linea in lineas[1:]]).encode()
+
+
+def test_days_read_without_the_columns_are_asked_again_once_the_account_has_them(
+    client, auth_headers, ver, mp, correr, db
+):
+    mp.archivo = _sin_columnas()
+    _informe_listo(mp, client, auth_headers, correr)
+    assert _get(client, auth_headers)["enviadas"]["completables"] is False
+    _pedir(client, auth_headers)
+    assert db.query(MpInforme).count() == 1  # without the columns another report would say the same
+
+    mp.archivo, mp.informes = ARCHIVO.encode(), []
+    _pedir(client, auth_headers, "2026-11-05", "2026-11-05")
+    correr()
+    mp.listo("2026-11-05T03:00:00Z", "2026-11-06T02:59:59Z", AHORA)
+    correr()
+    datos = _get(client, auth_headers)
+    assert datos["enviadas"]["completables"] is True and datos["enviadas"]["completas"] is True
+    _pedir(client, auth_headers)
+    _pedir(client, auth_headers)
+    assert db.query(MpInforme).count() == 3
+    datos = _get(client, auth_headers)  # meanwhile what we hold is still shown
+    assert datos["enviadas"]["completables"] is False and datos["enviadas"]["completas"] is True
+    correr()
+    mp.listo("2026-11-01T03:00:00Z", "2026-11-04T02:59:59Z", AHORA)
+    correr()
+    datos = _get(client, auth_headers)
+    enviadas = {m["mp_id"]: m for m in datos["movimientos"] if m["sentido"] == "enviada"}
+    assert set(enviadas) == {"9001", "9002"} and enviadas["9001"]["cuenta_destino"] == "termina en 1234"
+    assert datos["enviadas"]["completables"] is False
+
+
+def test_a_missing_column_is_no_disponible(client, auth_headers, ver, mp, correr):
+    mp.archivo = _sin_columnas()
     _informe_listo(mp, client, auth_headers, correr)
     datos = _get(client, auth_headers)
     enviada = next(m for m in datos["movimientos"] if m["mp_id"] == "9001")
@@ -280,10 +315,10 @@ def test_too_many_calls_waits_and_never_spends_another_report(client, auth_heade
     mp.respuesta_post = 202
     correr()
     mp.listo("2026-11-01T03:00:00Z", "2026-11-04T02:59:59Z", AHORA)
-    mp.falla = 429
+    mp.falla_bajar = 429
     correr()
     assert db.query(MpInforme).one().estado == GENERANDO  # finished there: it is read on a later pass
-    mp.falla = None
+    mp.falla_bajar = None
     correr()
     assert db.query(MpInforme).one().estado == LISTO and len(mp.creados) == 2
 

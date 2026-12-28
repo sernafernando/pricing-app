@@ -81,6 +81,11 @@ class Dia:
     fecha: date
     estado: str
     informe: MpInforme | None = None
+    completable: bool = False  # held without the columns, and the account's reports have them now
+
+
+def _con_columnas(informe: MpInforme | None) -> bool:
+    return bool(informe) and archivo.DESTINO in (informe.columnas or [])
 
 
 def dias(db: Session, desde: date, hasta: date) -> list[Dia]:
@@ -91,22 +96,33 @@ def dias(db: Session, desde: date, hasta: date) -> list[Dia]:
         .order_by(MpInforme.id.desc())
         .all()
     )
-    return [_dia(desde + timedelta(days=n), informes, momento) for n in range((hasta - desde).days + 1)]
+    ultimo = (
+        db.query(MpInforme)
+        .filter(MpInforme.estado == LISTO)
+        .order_by(MpInforme.terminado_at.desc(), MpInforme.id.desc())
+        .first()
+    )
+    las_trae = _con_columnas(ultimo)
+    return [_dia(desde + timedelta(days=n), informes, momento, las_trae) for n in range((hasta - desde).days + 1)]
 
 
-def _dia(fecha: date, informes: list[MpInforme], momento: datetime) -> Dia:
+def _dia(fecha: date, informes: list[MpInforme], momento: datetime, las_trae: bool) -> Dia:
     hoy = momento.date()
     if fecha > hoy or (fecha == hoy and not settings.MP_SENT_INCLUDE_TODAY):
         return Dia(fecha, ABIERTO)
     propios = [i for i in informes if i.desde <= fecha <= i.hasta]
+    en_curso = next((i for i in propios if i.estado in EN_CURSO), None)
+    recien_fallo = bool(
+        propios and propios[0].estado == FALLO and momento - con_zona(propios[0].terminado_at) < REINTENTO
+    )
     for informe in propios:
         corte = con_zona(informe.corte_at)
         if informe.estado == LISTO and (corte >= fin(fecha) or (fecha == hoy and momento - corte < VIGENCIA_HOY)):
-            return Dia(fecha, LISTO, informe)
-    for informe in propios:
-        if informe.estado in EN_CURSO:
-            return Dia(fecha, PENDIENTE, informe)
-    if propios and propios[0].estado == FALLO and momento - con_zona(propios[0].terminado_at) < REINTENTO:
+            completable = las_trae and not _con_columnas(informe) and not en_curso and not recien_fallo
+            return Dia(fecha, LISTO, informe, completable)
+    if en_curso:
+        return Dia(fecha, PENDIENTE, en_curso)
+    if recien_fallo:
         return Dia(fecha, FALLO, propios[0])
     return Dia(fecha, FALTA)
 
@@ -155,12 +171,12 @@ def enviadas(db: Session, cobertura: list[Dia]) -> list[tuple[MpTransferencia, M
 
 
 def pedir(db: Session, desde: date, hasta: date, usuario_id: int) -> None:
-    """Queues the days nobody asked for yet, all or none. Commits."""
+    """Queues the days nobody asked for yet, or held without columns we can get now, all or none. Commits."""
     validar_rango(desde, hasta)
     if db.get_bind().dialect.name == "postgresql":
         # One request at a time: two users asking the same dates share the report, and the limits hold.
         db.execute(text("SELECT pg_advisory_xact_lock(hashtext(:clave))"), {"clave": _LOCK})
-    faltan = [d.fecha for d in dias(db, desde, hasta) if d.estado == FALTA]
+    faltan = [d.fecha for d in dias(db, desde, hasta) if d.estado == FALTA or d.completable]
     nuevos: list[list[date]] = []
     for fecha in faltan:
         seguido = nuevos and nuevos[-1][1] + timedelta(days=1) == fecha
