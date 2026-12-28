@@ -31,10 +31,24 @@ LOST_LISTED, PAUSED_OURS, NOT_LINKED, HIDDEN = range(509, 513)
 NOT_LINKED_LOST, ENDED_LONG_AGO, REPUBLISHED = range(513, 516)
 # only in the mirror and never stored by us: paused, with no status; and one ML says never existed
 PAUSED_THERE, NO_STATUS, GHOST = range(516, 519)
-WITHOUT = {NEVER, NEVER_EMPTY, LOST, LOST_LISTED, NOT_LINKED_LOST, ENDED_LONG_AGO, GHOST}
-WITH = {LOST_EMPTY, ONE_PAUSED, LIVE, LOST_UNKNOWN, PAUSED_OURS, NOT_LINKED, REPUBLISHED, PAUSED_THERE, NO_STATUS}
+# the same, ended; and paused by force until a date to come (`ENDED_LONG_AGO` is paused too, and its end date is past)
+ENDED, PAUSED_BY_FORCE = 519, 520
+WITHOUT = {NEVER, NEVER_EMPTY, LOST, LOST_LISTED, NOT_LINKED_LOST, ENDED_LONG_AGO, GHOST, ENDED}
+WITH = {
+    LOST_EMPTY,
+    ONE_PAUSED,
+    LIVE,
+    LOST_UNKNOWN,
+    PAUSED_OURS,
+    NOT_LINKED,
+    REPUBLISHED,
+    PAUSED_THERE,
+    NO_STATUS,
+    PAUSED_BY_FORCE,
+}
 MARKED = {LOST, LOST_LISTED, NOT_LINKED_LOST}  # only what ML's data says was deleted
-CLASICA, ACTIVE, PAUSED, FINISHED = 4, 2, 3, 5
+CLASICA, ACTIVE, PAUSED, FINISHED, FORCED = 4, 2, 3, 5, 6
+END_DATES = {ENDED_LONG_AGO: datetime(2023, 11, 30), PAUSED_BY_FORCE: datetime(2100, 1, 1)}
 
 
 @pytest.fixture()
@@ -48,7 +62,7 @@ def lector(rol_ventas, grant_permiso, auth_headers):
 def catalogo(db, admin_user):
     _guard_incompatible_raw_sql(db)
     old = datetime.now(UTC) - timedelta(days=30)
-    for item_id in range(NEVER, GHOST + 1):
+    for item_id in range(NEVER, PAUSED_BY_FORCE + 1):
         stock = {NEVER_EMPTY: 0, LOST_EMPTY: 0, LOST_UNKNOWN: None, LOST_LISTED: 0}.get(item_id, 5)
         fecha = datetime.now(UTC) if item_id == LOST else old
         db.add(
@@ -63,6 +77,7 @@ def catalogo(db, admin_user):
     mirror = ((LOST, ACTIVE), (LOST, FINISHED), (LOST_EMPTY, FINISHED), (ONE_PAUSED, FINISHED), (LIVE, ACTIVE))
     mirror += ((LOST_UNKNOWN, FINISHED), (NOT_LINKED, FINISHED), (NOT_LINKED_LOST, ACTIVE), (ENDED_LONG_AGO, PAUSED))
     mirror += ((REPUBLISHED, FINISHED), (PAUSED_THERE, PAUSED), (NO_STATUS, None), (GHOST, ACTIVE))
+    mirror += ((ENDED, FINISHED), (PAUSED_BY_FORCE, FORCED))
     for mlp_id, (item_id, status) in enumerate(mirror, start=1):
         db.add(
             MercadoLibreItemPublicado(
@@ -71,7 +86,7 @@ def catalogo(db, admin_user):
                 optval_statusId=status,
                 prli_id=CLASICA,
                 mlp_publicationID=f"MLA{item_id}",
-                mlp_endDate=datetime(2023, 11, 30) if item_id == ENDED_LONG_AGO else None,
+                mlp_endDate=END_DATES.get(item_id),
             )
         )
     db.add(
@@ -112,7 +127,7 @@ class TestTheLists:
 
     def test_without_the_filter_it_is_marked_too(self, client, lector, catalogo, url) -> None:
         rows = get(client, lector, url)["productos"]
-        assert len(rows) == 17 and {p["item_id"] for p in rows if p["all_deleted"]} == MARKED
+        assert len(rows) == 19 and {p["item_id"] for p in rows if p["all_deleted"]} == MARKED
 
 
 @pytest.mark.parametrize("stats", ["/api/stats", "/api/stats-dinamicos"])
@@ -129,7 +144,7 @@ def test_each_figure_of_the_card_is_what_its_click_lists(client, lector, catalog
     }
     assert {card: got[card] for card in clicks} == listed
     assert listed == {
-        "sin_mla_no_banlist": 7, "sin_mla_con_stock": 5, "sin_mla_sin_stock": 2, "sin_mla_nuevos": 1,
+        "sin_mla_no_banlist": 8, "sin_mla_con_stock": 6, "sin_mla_sin_stock": 2, "sin_mla_nuevos": 1,
     }  # fmt: skip
     for con_mla, expected in (("false", WITHOUT), ("true", WITH)):
         assert get(client, lector, stats, con_mla=con_mla)["total_productos"] == len(expected)
