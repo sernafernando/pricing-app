@@ -167,7 +167,7 @@ function Linea({ linea, duenios, guardar, version, ocupado, onPreguntarActivar }
     const valor = numero.trim();
     const ok = await guardar(
       () => api.patch(`/whatsapp/lineas/${linea.phone_id}`, { numero: valor }),
-      valor ? `Número de ${linea.label} guardado` : `${linea.label} quedó sin número`,
+      `Número de ${linea.label} guardado`,
     );
     if (ok) setNumeroEditado(null);
   };
