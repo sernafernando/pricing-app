@@ -12,6 +12,7 @@ from typing import Any, Optional
 
 import pytest
 
+from app.models.trial_product import FIRST_TRIAL_ITEM
 from app.services.odoo import facturas
 from app.services.odoo.facturas import (
     AmbienteInesperado,
@@ -63,7 +64,7 @@ class FakeOdoo:
     def __init__(self) -> None:
         self.partner = {"l10n_latam_identification_type_id": False, "vat": False}
         self.partner["l10n_ar_afip_responsibility_type_id"] = False
-        self.productos = {1: 101, 2: 102}
+        self.productos = {1: 101, 2: 102, FIRST_TRIAL_ITEM: 103}
         self.movimientos: dict[str, dict[str, Any]] = {}
         self.antes: dict[str, Exception] = {}
         self.despues: dict[str, Exception] = {}
@@ -438,6 +439,36 @@ def test_an_invoice_of_the_other_arca_is_never_taken_for_issued(odoo, monkeypatc
     ):
         with pytest.raises(AmbienteInesperado):
             llamada()
+
+
+def _with_a_trial_product(clave: str) -> Factura:
+    trial = replace(FACTURA.renglones[0], item_id=FIRST_TRIAL_ITEM)
+    return replace(FACTURA, clave=clave, renglones=(trial, FACTURA.renglones[1]))
+
+
+def test_a_trial_product_never_reaches_the_real_arca(odoo, monkeypatch) -> None:
+    odoo.ambiente = "production"
+    monkeypatch.setattr(facturas.settings, "ODOO_ARCA_AMBIENTE", "production")
+    with pytest.raises(FacturaNoEmitida, match="producto de prueba"):
+        facturas.emitir(_with_a_trial_product("PED-9"))
+    assert (odoo.movimientos, odoo.emitidas) == ({}, 0)
+    assert facturas.emitir(FACTURA).ambiente == "production"
+
+
+def test_a_draft_with_a_trial_product_made_before_production_is_not_sent(odoo, monkeypatch) -> None:
+    trial = _with_a_trial_product("PED-9")
+    odoo.arca = "rechaza"
+    with pytest.raises(FacturaNoEmitida):
+        facturas.emitir(trial)
+    odoo.arca, odoo.ambiente = "aprueba", "production"
+    monkeypatch.setattr(facturas.settings, "ODOO_ARCA_AMBIENTE", "production")
+    with pytest.raises(FacturaNoEmitida, match="producto de prueba"):
+        facturas.emitir(trial)
+    assert odoo.emitidas == 0
+
+
+def test_a_trial_product_is_invoiced_in_homologation(odoo) -> None:
+    assert facturas.emitir(_with_a_trial_product("PED-9")).ambiente == "homologation"
 
 
 def test_odoo_changing_of_arca_in_the_middle_sends_nothing(odoo) -> None:

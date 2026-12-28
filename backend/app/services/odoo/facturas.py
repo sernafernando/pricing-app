@@ -19,6 +19,7 @@ ARCA down before sending it. When ARCA's answer is lost, the next attempt first 
 
 Which ARCA: `ODOO_ARCA_AMBIENTE`, homologation unless it is set. Odoo says in every answer which one it is in, and with
 any other nothing is created, sent or returned (`AmbienteInesperado`).
+A trial product (`trial_products`) is never invoiced by production's ARCA.
 Foreign currency: `cotizacion` is pesos per unit and goes both to ARCA and to Odoo's accounting.
 """
 
@@ -33,7 +34,7 @@ from decimal import Decimal
 from typing import Any, NoReturn, Optional
 
 from app.core.config import settings
-from app.models.venta_pedido import AMBIENTES_ARCA
+from app.models.venta_pedido import AMBIENTES_ARCA, PRODUCCION
 from app.services.afip_service import (
     CONDICION_CONSUMIDOR_FINAL,
     CONDICION_EXENTO,
@@ -51,6 +52,7 @@ from app.services.odoo.rpc import (
     OdooValidacion,
     cliente,
 )
+from app.services.trial_products import is_trial
 
 
 MOVIMIENTO = "account.move"
@@ -361,6 +363,10 @@ def emitir(factura: Factura) -> Comprobante:
             raise ClaveReutilizada(f"{factura.clave} already belongs to another document")
         if estado["estado"] == "emitida":
             return _comprobante(factura.clave, estado)
+        # One that may have been issued has to be asked for: refusing it here would hide it.
+        if estado["estado"] != "incierta" and settings.ODOO_ARCA_AMBIENTE == PRODUCCION:
+            if prueba := [r.descripcion for r in factura.renglones if is_trial(r.item_id)]:
+                raise FacturaNoEmitida(f"{prueba[0]} es un producto de prueba: no se puede facturar de verdad")
         if estado.get("huella") != factura.huella():
             estado = _preparar(odoo, factura, estado)
     except OdooNoResponde as exc:
