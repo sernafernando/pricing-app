@@ -26,8 +26,21 @@ ORIGEN_NOMBRE_ERP = "erp_name"
 ORIGEN_COMBO = "combo"
 ORIGEN_MANUAL = "manual"
 ORIGEN_NO_APLICA = "no_aplica"
-ORIGENES = (ORIGEN_ML, ORIGEN_NOMBRE_ERP, ORIGEN_COMBO, ORIGEN_MANUAL, ORIGEN_NO_APLICA)
+# A notebook variant's (`herencia`): the same as its base (empty: it does not apply there), or named by its own code.
+ORIGEN_BASE = "base"
+ORIGEN_CODIGO = "codigo"
+ORIGENES = (
+    ORIGEN_ML,
+    ORIGEN_NOMBRE_ERP,
+    ORIGEN_COMBO,
+    ORIGEN_MANUAL,
+    ORIGEN_NO_APLICA,
+    ORIGEN_BASE,
+    ORIGEN_CODIGO,
+)
 ORIGENES_A_MANO = (ORIGEN_MANUAL, ORIGEN_NO_APLICA)
+
+FREEDOS = "FreeDOS"
 
 NUMERICO = "numerico"
 CATEGORICO = "categorico"
@@ -115,7 +128,7 @@ VALORES_INICIALES: dict[str, tuple[str, ...]] = {
     "ram_tipo": ("DDR3", "DDR4", "DDR5", "LPDDR4", "LPDDR4X", "LPDDR5", "LPDDR5X"),
     "pantalla_panel": ("IPS", "OLED", "VA", "TN", "LED", "LCD"),
     "disco_tipo": ("SSD", "HDD", "Híbrido"),
-    "so_nombre": ("Windows", "FreeDOS", "macOS", "Linux", "ChromeOS", "Sin sistema operativo"),
+    "so_nombre": ("Windows", FREEDOS, "macOS", "Linux", "ChromeOS", "Sin sistema operativo"),
     "so_edicion": ("Home", "Pro", "Education", "Enterprise"),
     "gpu_tipo": ("Integrada", "Dedicada"),
     "gpu_marca": ("NVIDIA", "AMD", "Intel", "Apple"),

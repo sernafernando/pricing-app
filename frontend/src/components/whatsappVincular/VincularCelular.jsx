@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { AlertTriangle, CheckCircle2, KeyRound, LoaderCircle, QrCode, RotateCw } from 'lucide-react';
 import api from '../../services/api';
 import ModalTesla from '../ModalTesla';
@@ -24,12 +24,18 @@ function Centro({ icono, tono, titulo, children }) {
 /**
  * Links a line's phone with WAHA's QR (owner 28/12). Opening it asks to link; then it asks for the next step every few
  * seconds until the phone is linked, the QR expires or another number is scanned (the backend logs that one out). An
- * expired QR never starts again by itself. The QR lives only in this component's state: it is never saved.
+ * expired QR never starts again by itself. A line without its number asks for it first (owner 28/12): only that phone
+ * gets in. The QR lives only in this component's state: it is never saved.
  */
 export default function VincularCelular({ linea, onCerrar, onCambio }) {
+  const formulario = useId();
   const url = `/whatsapp/lineas/${linea.phone_id}/vinculacion`;
   const [paso, setPaso] = useState({ paso: 'iniciando' });
   const [error, setError] = useState(null);
+  const [pideNumero, setPideNumero] = useState(!linea.ultimos4);
+  const [numero, setNumero] = useState('');
+  const [errorNumero, setErrorNumero] = useState(null);
+  const campoNumero = useRef(null);
   // One attempt at a time: an answer of an earlier one, or that comes after closing, is dropped.
   const intento = useRef(0);
   const reloj = useRef(null);
@@ -45,7 +51,7 @@ export default function VincularCelular({ linea, onCerrar, onCambio }) {
     enCurso.current.then(() => api.delete(url).catch(() => {})).finally(() => onCambio?.());
   }, [url, onCambio]);
 
-  const empezar = useCallback(() => {
+  const empezar = useCallback((escrito) => {
     clearTimeout(reloj.current);
     intento.current += 1;
     const este = intento.current;
@@ -53,10 +59,12 @@ export default function VincularCelular({ linea, onCerrar, onCambio }) {
     let sinQr = 0;
     tomado.current = true;
     setError(null);
+    setErrorNumero(null);
+    setPideNumero(false);
     setPaso({ paso: 'iniciando' });
-    const pedir = async (ruta) => {
+    const pedir = async (ruta, cuerpo) => {
       try {
-        const { data } = await api.post(ruta);
+        const { data } = await (cuerpo ? api.post(ruta, cuerpo) : api.post(ruta));
         if (este !== intento.current || !montado.current) return;
         fallas = 0;
         setPaso(data);
@@ -80,23 +88,30 @@ export default function VincularCelular({ linea, onCerrar, onCambio }) {
         if (ruta === url || negado || fallas >= FALLAS) {
           if (negado) tomado.current = false;
           liberar();
+          const { status, data } = e?.response ?? {};
+          if (status === 422 || ['numero_existente', 'falta_numero'].includes(data?.codigo)) {
+            setPideNumero(true);
+            setErrorNumero(motivo(e, 'No se pudo guardar el número.'));
+            return;
+          }
+          if (data?.codigo === 'numero_escrito') setNumero(''); // written meanwhile: trying again goes on with that one
           setError(motivo(e, 'No se pudo vincular el celular. Probá de nuevo.'));
           return;
         }
       }
       reloj.current = setTimeout(() => lanzar(`${url}/paso`), CADA_MS);
     };
-    const lanzar = (ruta) => {
-      enCurso.current = pedir(ruta);
+    const lanzar = (ruta, cuerpo) => {
+      enCurso.current = pedir(ruta, cuerpo);
     };
-    lanzar(url);
+    lanzar(url, escrito && { numero: escrito });
   }, [url, onCambio, liberar]);
 
   useEffect(() => {
-    if (abierto.current) return; // once per window, also when React mounts it twice in development
+    if (abierto.current || !linea.ultimos4) return; // once per window, also when React mounts it twice in development
     abierto.current = true;
     empezar();
-  }, [empezar]);
+  }, [empezar, linea.ultimos4]);
   useEffect(() => {
     montado.current = true;
     return () => {
@@ -114,7 +129,8 @@ export default function VincularCelular({ linea, onCerrar, onCambio }) {
     onCerrar();
   };
 
-  const estado = error ? 'error' : paso.paso;
+  const estado = pideNumero ? 'numero' : error ? 'error' : paso.paso;
+  const escrito = numero.trim();
   const ultimos4 = paso.ultimos4 ?? linea.ultimos4;
   const reintento = { vencido: 'Generar otro código', otro_numero: 'Probar con otro celular', error: 'Probar de nuevo' }[estado];
 
@@ -126,6 +142,7 @@ export default function VincularCelular({ linea, onCerrar, onCambio }) {
       subtitle={ultimos4 ? `${linea.linea} · termina en ${ultimos4}` : linea.linea}
       size="sm"
       closeOnOverlay={false}
+      initialFocusRef={campoNumero}
       footer={
         <div className="btn-group-tesla right">
           {estado === 'vinculada' ? (
@@ -137,14 +154,51 @@ export default function VincularCelular({ linea, onCerrar, onCambio }) {
               {estado === 'otro_numero' ? 'Cerrar' : 'Cancelar'}
             </button>
           )}
+          {estado === 'numero' && (
+            <button type="submit" form={formulario} className="btn-tesla outline-subtle-primary" disabled={!escrito}>
+              Seguir
+            </button>
+          )}
           {reintento && (
-            <button type="button" className="btn-tesla outline-subtle-primary" onClick={empezar}>
+            <button type="button" className="btn-tesla outline-subtle-primary" onClick={() => empezar(escrito)}>
               {estado !== 'otro_numero' && <RotateCw size={14} aria-hidden="true" />} {reintento}
             </button>
           )}
         </div>
       }
     >
+      {estado === 'numero' && (
+        <form
+          id={formulario}
+          className={styles.numero}
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (escrito) empezar(escrito);
+          }}
+        >
+          <label htmlFor={`${formulario}-numero`}>Número del celular de {linea.linea}</label>
+          <input
+            ref={campoNumero}
+            id={`${formulario}-numero`}
+            type="tel"
+            className={styles.entrada}
+            value={numero}
+            maxLength={40}
+            placeholder="Con código de área"
+            aria-invalid={errorNumero != null}
+            aria-describedby={`${formulario}-ayuda`}
+            onChange={(e) => setNumero(e.target.value)}
+          />
+          {errorNumero && (
+            <p role="alert" className={`${styles.nota} ${styles.mal}`}>
+              {errorNumero}
+            </p>
+          )}
+          <p id={`${formulario}-ayuda`} className={styles.nota}>
+            Solo se va a poder vincular ese celular. Revisalo antes de seguir: después lo cambia quien configura WhatsApp.
+          </p>
+        </form>
+      )}
       <div role="status">
         {estado === 'iniciando' && (
           <Centro icono={LoaderCircle} tono="gira" titulo="Conectando con WhatsApp">
@@ -173,7 +227,7 @@ export default function VincularCelular({ linea, onCerrar, onCambio }) {
               Escaneaste con un número que termina en <b>{paso.escaneado4}</b> y esta línea es la que termina en <b>{ultimos4}</b>.
             </p>
             <p className={styles.nota}>Lo desvinculamos y no guardamos ninguno de sus chats. La línea sigue sin celular.</p>
-            <p className={styles.nota}>Si la línea cambió de número, pedile a quien configura WhatsApp que lo actualice.</p>
+            <p className={styles.nota}>Si la línea cambió de número o está mal escrito, pedile a quien configura WhatsApp que lo corrija.</p>
           </Centro>
         )}
         {estado === 'error' && (

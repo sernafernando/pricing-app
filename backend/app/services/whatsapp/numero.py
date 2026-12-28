@@ -3,19 +3,14 @@
 
 WAHA links whoever scans the QR. So before anything is stored, the number WAHA says is connected (`me.id`) is compared
 with the line's (`whatsapp_phones.numero`): another one, or unknown, stores nothing. It holds however the phone was
-linked, also from WAHA's own dashboard."""
+linked, also from WAHA's own dashboard. The number is always written by a person, never taken from the phone connected:
+somebody may scan with the wrong one (owner 28/12)."""
 
 from __future__ import annotations
 
-from datetime import UTC, datetime, timedelta
 from typing import Any, Mapping, Optional
 
 from app.models.whatsapp import WhatsappPhone
-
-# A line without a number takes the connected one only while it was being read until now: that is the phone it already
-# had (the lines from before the column). Any other line needs whoever configures it to type the number first.
-# One hour: twice the slowest reading of a healthy line (30 minutes).
-VIVA = timedelta(hours=1)
 
 
 def mismo_numero(a: Optional[str], b: Optional[str]) -> bool:
@@ -39,25 +34,10 @@ def numero_de(me: Any) -> Optional[str]:
     return digitos if servidor in ("c.us", "s.whatsapp.net") and digitos.isascii() and digitos.isdigit() else None
 
 
-def _reciente(momento: Optional[datetime], ahora: datetime) -> bool:
-    if momento is None:
-        return False
-    momento = momento.replace(tzinfo=UTC) if momento.tzinfo is None else momento
-    return momento >= ahora - VIVA
-
-
-def viva(phone: WhatsappPhone, ahora: datetime) -> bool:
-    """Whether the line was being read until now, so without a number it takes the connected phone's."""
-    return _reciente(phone.webhook_last_at, ahora) or _reciente(phone.last_reconciled_at, ahora)
-
-
-def rechazo(phone: WhatsappPhone, conectado: Optional[str], ahora: datetime) -> Optional[str]:
-    """Why nothing read from the phone `conectado` may be stored on this line; None when it may. Fills the number of a
-    line that has none and was being read until now (the caller commits)."""
+def rechazo(phone: WhatsappPhone, conectado: Optional[str]) -> Optional[str]:
+    """Why nothing read from the phone `conectado` may be stored on this line, nor sent from it; None when it may."""
     if conectado is None:
         return "sin_conectado"
     if phone.numero is None:
-        if not viva(phone, ahora):
-            return "falta_numero"
-        phone.numero = conectado
+        return "falta_numero"
     return None if mismo_numero(phone.numero, conectado) else "otro_numero"
