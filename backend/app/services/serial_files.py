@@ -15,7 +15,8 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from io import BytesIO
 from typing import Any, NamedTuple, Optional
-from zipfile import BadZipFile
+from zipfile import BadZipFile, ZipFile
+from zlib import error as ZlibError
 
 from openpyxl import Workbook, load_workbook
 from openpyxl.cell.cell import ERROR_CODES
@@ -27,12 +28,15 @@ from sqlalchemy.orm import Session
 from app.models.pedido_compra import PedidoCompra
 from app.models.producto import ProductoERP
 from app.models.proveedor import Proveedor
+from app.models.tb_item import TBItem
 from app.models.usuario import Usuario
 from app.schemas.serial_units import Choice, FileColumn, FileOut, LeftOut, ProductOption, PurchaseOption
 from app.services import serial_loading, serial_units
 from app.services.serial_units import LineUnits, SerialsRefused, TooManySerials
 
 MAX_BYTES = 5 * 1024 * 1024
+# An .xlsx is a zip: a small one can be huge once opened, and its texts are read whole.
+MAX_OPENED_BYTES = 50 * 1024 * 1024
 MAX_ROWS = 5000
 MAX_COLUMNS = 100
 # Excel keeps a whole number exact up to 15 digits; a longer one has lost some.
@@ -144,11 +148,17 @@ def _read_txt(content: bytes) -> list[Cell]:
 
 def _read_xlsx(content: bytes, multiple: bool) -> list[Column]:
     try:
+        with ZipFile(BytesIO(content)) as parts:
+            if sum(part.file_size for part in parts.infolist()) > MAX_OPENED_BYTES:
+                raise SerialsRefused("El Excel es demasiado grande. Dejá solo las series y volvé a subirlo")
         book = load_workbook(BytesIO(content), read_only=True, data_only=True)
         sheet = book.worksheets[0]
         sheet.reset_dimensions()  # what the file says about its size can be wrong
         rows = list(sheet.iter_rows(max_row=MAX_ROWS + 2, max_col=MAX_COLUMNS + 1 if multiple else 1, values_only=True))
-    except (BadZipFile, InvalidFileException, KeyError, ValueError, IndexError, OSError) as exc:
+    except (
+        *(BadZipFile, InvalidFileException, ZlibError, KeyError, ValueError, IndexError, OSError),
+        *(SyntaxError, TypeError),  # a broken XML inside, or another program's styles
+    ) as exc:
         raise SerialsRefused(
             "No se pudo leer el Excel. Abrilo, guardalo de nuevo como .xlsx y volvé a subirlo"
         ) from exc
@@ -209,15 +219,18 @@ def _targets(
     pedido_id: Optional[int],
     choices: Mapping[int, Choice],
 ) -> list[_Target]:
-    wanted = ProductoERP.item_id == item_id
-    if item_id is None:
-        wanted = func.upper(ProductoERP.codigo).in_({column.ean.upper() for column in columns if column.ean})
-    products: dict[str, dict[int, str]] = defaultdict(dict)
-    for found, code, name in db.execute(
+    eans = {column.ean.upper() for column in columns if column.ean}
+    found_by = (
         select(ProductoERP.item_id, ProductoERP.codigo, ProductoERP.descripcion)
-        .where(wanted)
+        .where(func.upper(ProductoERP.codigo).in_(eans))
         .order_by(ProductoERP.item_id)
-    ):
+    )
+    if item_id is not None:  # chosen in the list of `serial_loading.products`, which reads them from here
+        found_by = select(TBItem.item_id, TBItem.item_code, TBItem.item_desc).where(
+            TBItem.item_id == item_id, TBItem.comp_id == 1
+        )
+    products: dict[str, dict[int, str]] = defaultdict(dict)
+    for found, code, name in db.execute(found_by):
         products[(code or "").upper() if item_id is None else ""][found] = name or str(found)
         if item_id is not None:
             columns[0].ean = code or str(found)

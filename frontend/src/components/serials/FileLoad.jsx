@@ -82,7 +82,7 @@ function Result({ columns, onRestart }) {
 /** "Subir un TXT" and "Subir un Excel". `multiple`: a product per column of the Excel. */
 export default function FileLoad({ excel, multiple, onMultiple, purchaseId, operatorId }) {
   const load = useSerialFile({ multiple, purchaseId, operatorId });
-  const { product, file, preview, result, busy, error } = load;
+  const { product, file, preview, result, busy, saving, error } = load;
   const input = useRef(null);
   const Icon = excel ? FileSpreadsheet : FileText;
 
@@ -91,69 +91,71 @@ export default function FileLoad({ excel, multiple, onMultiple, purchaseId, oper
   const outside = preview ? total(preview, out) : 0;
   return (
     <section className={page.tarjeta}>
-      <h2>{multiple ? 'Varios productos' : 'Un producto'}</h2>
-      <div className={styles.side}>
-        {excel && (
-          <label className={styles.check}>
-            <input type="checkbox" checked={multiple} onChange={(event) => onMultiple(event.target.checked)} />
-            <span>
-              <strong>Subida múltiple</strong>
-              <small>Varios productos en un solo Excel: cada columna es un producto, con el EAN en la primera fila y sus series abajo.</small>
-            </span>
-          </label>
-        )}
-        {!multiple && !product && <ProductPicker onPick={load.setProduct} />}
-        {!multiple && product && (
-          <div className={styles.receipt}>
-            <span><strong>{product.name}</strong> · EAN {product.code} · {units(product.missing, 'unidad', 'unidades')} sin serie</span>
-            <button type="button" className="btn-tesla ghost sm" onClick={() => load.setProduct(null)}>Cambiar producto</button>
-          </div>
-        )}
-        {(multiple || product) && (
-          <div className={styles.file}>
-            <Icon size={22} aria-hidden="true" />
-            <span>
-              <strong>{file?.name || (excel ? 'Elegí el Excel' : 'Elegí el TXT')}</strong>
-              {preview && (
-                <small>{multiple && `${units(preview.length, 'columna', 'columnas')}, `}{units(total(preview, (column) => column.found), 'serie', 'series')}</small>
-              )}
-            </span>
-            <input
-              ref={input}
-              type="file"
-              hidden
-              aria-label="Archivo con las series"
-              accept={excel ? '.xlsx' : '.txt'}
-              onChange={(event) => {
-                const [chosen] = event.target.files;
-                event.target.value = ''; // the same file, corrected, can be chosen again
-                if (chosen) load.setFile(chosen);
-              }}
-            />
-            <button type="button" className={`btn-tesla ${file ? 'ghost' : 'outline-subtle-primary'} sm`} onClick={() => input.current.click()}>
-              {file ? 'Cambiar archivo' : 'Elegir archivo'}
-            </button>
-          </div>
-        )}
-      </div>
-      {error && <p role="alert" className={styles.error}>{error}</p>}
-      {busy && !preview && <p className={page.nota}>Leyendo el archivo…</p>}
-      {preview && (
-        <>
-          <FilePreview columns={preview} onAnswer={load.answer} />
-          <div className={styles.actions}>
-            <button type="button" className="btn-tesla ghost" disabled={busy} onClick={load.restart}>Cancelar</button>
-            <button type="button" className="btn-tesla primary" disabled={busy || enters === 0} onClick={load.save}>
-              <Upload size={16} aria-hidden="true" /> {busy ? 'Cargando…' : `Cargar ${units(enters, 'serie', 'series')}`}
-            </button>
-          </div>
-          {outside > 0 && (
-            <p className={`${page.nota} ${styles.right}`}>
-              {outside === 1 ? 'Queda 1 afuera: después la podés bajar con el motivo.' : `Quedan ${outside} afuera: después las podés bajar con el motivo.`}
-            </p>
+      <fieldset disabled={saving} className={styles.whole}>
+        <h2>{multiple ? 'Varios productos' : 'Un producto'}</h2>
+        <div className={styles.side}>
+          {excel && (
+            <label className={styles.check}>
+              <input type="checkbox" checked={multiple} onChange={(event) => onMultiple(event.target.checked)} />
+              <span>
+                <strong>Subida múltiple</strong>
+                <small>Varios productos en un solo Excel: cada columna es un producto, con el EAN en la primera fila y sus series abajo.</small>
+              </span>
+            </label>
           )}
-        </>
-      )}
+          {!multiple && !product && <ProductPicker onPick={load.setProduct} />}
+          {!multiple && product && (
+            <div className={styles.receipt}>
+              <span><strong>{product.name}</strong> · EAN {product.code} · {units(product.missing, 'unidad', 'unidades')} sin serie</span>
+              <button type="button" className="btn-tesla ghost sm" onClick={() => load.setProduct(null)}>Cambiar producto</button>
+            </div>
+          )}
+          {(multiple || product) && (
+            <div className={styles.file}>
+              <Icon size={22} aria-hidden="true" />
+              <span>
+                <strong>{file?.name || (excel ? 'Elegí el Excel' : 'Elegí el TXT')}</strong>
+                {preview && (
+                  <small>{multiple && `${units(preview.length, 'columna', 'columnas')}, `}{units(total(preview, (column) => column.found), 'serie', 'series')}</small>
+                )}
+              </span>
+              <input
+                ref={input}
+                type="file"
+                hidden
+                aria-label="Archivo con las series"
+                accept={excel ? '.xlsx' : '.txt'}
+                onChange={(event) => {
+                  const [chosen] = event.target.files;
+                  event.target.value = ''; // the same file, corrected, can be chosen again
+                  if (chosen) load.setFile(chosen);
+                }}
+              />
+              <button type="button" className={`btn-tesla ${file ? 'ghost' : 'outline-subtle-primary'} sm`} onClick={() => input.current.click()}>
+                {file ? 'Cambiar archivo' : 'Elegir archivo'}
+              </button>
+            </div>
+          )}
+        </div>
+        {error && <p role="alert" className={styles.error}>{error}</p>}
+        {busy && !preview && <p className={page.nota}>Leyendo el archivo…</p>}
+        {preview && (
+          <>
+            <FilePreview columns={preview} onAnswer={load.answer} />
+            <div className={styles.actions}>
+              <button type="button" className="btn-tesla ghost" disabled={busy} onClick={load.restart}>Cancelar</button>
+              <button type="button" className="btn-tesla primary" disabled={busy || enters === 0} onClick={load.save}>
+                <Upload size={16} aria-hidden="true" /> {busy ? 'Cargando…' : `Cargar ${units(enters, 'serie', 'series')}`}
+              </button>
+            </div>
+            {outside > 0 && (
+              <p className={`${page.nota} ${styles.right}`}>
+                {outside === 1 ? 'Queda 1 afuera: después la podés bajar con el motivo.' : `Quedan ${outside} afuera: después las podés bajar con el motivo.`}
+              </p>
+            )}
+          </>
+        )}
+      </fieldset>
     </section>
   );
 }

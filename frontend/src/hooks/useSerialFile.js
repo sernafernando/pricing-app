@@ -5,11 +5,18 @@ import api from '../services/api';
 const FORM = { headers: { 'Content-Type': 'multipart/form-data' } };
 const START = { product: null, file: null, choices: {}, preview: null, result: null };
 
+/** The product, to load another file of it: what went in is no longer missing. */
+function withLess(product, [column]) {
+  const missing = (product?.missing ?? 0) - column.enters;
+  return missing > 0 ? { ...product, missing } : null;
+}
+
 /** A file with serials: every change (the file, its product, an answer) asks again how it would be, and nothing is saved
  * until `save`. With `multiple` the products come in the file; without it, `product` is needed. */
 export default function useSerialFile({ multiple, purchaseId, operatorId }) {
   const [state, setState] = useState(START);
   const [busy, setBusy] = useState(false);
+  const [saving, setSaving] = useState(false); // nothing can change until it is known what was saved
   const [error, setError] = useState(null);
   const turn = useRef(0); // only the last question's answer counts
 
@@ -23,9 +30,10 @@ export default function useSerialFile({ multiple, purchaseId, operatorId }) {
     if (purchaseId) form.append('pedido_id', purchaseId);
     if (operatorId) form.append('operador_id', operatorId);
     setBusy(true);
+    setSaving(save);
     try {
       const { data } = await api.post('/serial-units/file', form, FORM);
-      if (mine === turn.current) setState({ ...next, preview: save ? null : data.columns, result: save ? data.columns : null });
+      if (mine === turn.current) setState(save ? { ...next, product: withLess(next.product, data.columns), preview: null, result: data.columns } : { ...next, preview: data.columns });
     } catch (err) {
       if (mine !== turn.current) return;
       setError(
@@ -34,11 +42,15 @@ export default function useSerialFile({ multiple, purchaseId, operatorId }) {
           : mensajeError(err, 'No se pudo leer el archivo. Probá de nuevo.'),
       );
     } finally {
-      if (mine === turn.current) setBusy(false);
+      if (mine === turn.current) {
+        setBusy(false);
+        setSaving(false);
+      }
     }
   };
 
   const change = (patch) => {
+    if (saving) return;
     const next = { ...state, preview: null, result: null, ...patch };
     turn.current += 1;
     setBusy(false);
@@ -50,6 +62,7 @@ export default function useSerialFile({ multiple, purchaseId, operatorId }) {
   return {
     ...state,
     busy,
+    saving,
     error,
     setProduct: (product) => change({ product, choices: {} }),
     setFile: (file) => change({ file, choices: {} }),

@@ -13,7 +13,7 @@ from datetime import date, datetime, time
 from typing import Optional
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import ColumnElement, Subquery, func, or_, select
+from sqlalchemy import ColumnElement, Subquery, exists, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.core.constants import BUSINESS_TIMEZONE
@@ -163,8 +163,13 @@ def _midnight(day: date) -> datetime:
 
 
 def _of_this_screen(start: date, counted: Subquery) -> ColumnElement[bool]:
-    """It was not controlled when this was turned on: it isn't yet, or something was counted since."""
-    return or_(PedidoCompra.estado != "controlado", counted.c.last >= _midnight(start))
+    """It was not controlled when this was turned on: it isn't yet, something was counted since, or it already had
+    serials loaded here."""
+    return or_(
+        PedidoCompra.estado != "controlado",
+        counted.c.last >= _midnight(start),
+        exists().where(SerialUnit.pedido_id == PedidoCompra.id),
+    )
 
 
 def _counted() -> Subquery:

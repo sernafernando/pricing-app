@@ -71,8 +71,8 @@ def test_the_preview_saves_nothing_and_says_what_confirming_does(http: TestClien
     ]
     assert saved == {
         "column": None,
-        "code": "779-MON",
-        "name": f"Demo {MONITOR}",
+        "code": "MON-1",
+        "name": "MON-1",
         "purchase": "P-1",
         "found": 9,
         "enters": 3,
@@ -149,6 +149,15 @@ def test_the_lines_of_one_purchase_fill_in_order(http: TestClient, eans: Session
     assert (column["enters"], column["waiting"]) == (3, 4)
     lines = http.get(f"{URL}/purchases/{pedido_id}").json()["lines"]
     assert [[unit["serial"] for unit in line["units"]] for line in lines] == [["A", "B"], ["C"]]
+
+
+def test_a_product_of_the_list_can_always_be_loaded(http: TestClient, world: Session) -> None:  # noqa: F811
+    """It is found where the list reads it, though the products' own table doesn't have it yet."""
+    _counted(world, 1, (MONITOR, 1))
+    assert world.query(ProductoERP).count() == 0
+    (offered,) = http.get(f"{URL}/products").json()
+    (saved,) = _send(http, b"N1", "a.txt", item_id=offered["item_id"], save=True)
+    assert (saved["name"], saved["enters"]) == (offered["name"], 1)
 
 
 def test_the_products_that_wait(http: TestClient, eans: Session) -> None:  # noqa: F811

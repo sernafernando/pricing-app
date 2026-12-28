@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime
 from io import BytesIO
+from zipfile import ZIP_DEFLATED, ZipFile
 
 import pytest
 from openpyxl import Workbook, load_workbook
@@ -79,12 +80,25 @@ def test_a_column_per_product_with_its_ean_on_top() -> None:
     ]
 
 
+def _with_part(name: str, content: bytes) -> bytes:
+    """A good Excel with one of the files it has inside changed."""
+    out = BytesIO()
+    with ZipFile(BytesIO(xlsx(["SN-1"]))) as good, ZipFile(out, "w", ZIP_DEFLATED) as changed:
+        for part in good.namelist():
+            changed.writestr(part, content if part == name else good.read(part))
+        if name not in good.namelist():
+            changed.writestr(name, content)
+    return out.getvalue()
+
+
 @pytest.mark.parametrize(
     ("name", "content", "multiple", "message"),
     [
         ("a.pdf", b"x", False, "tiene que ser .txt o .xlsx"),
         ("a.txt", b"x", True, "va en un Excel"),
         ("a.xlsx", b"not a zip", False, "No se pudo leer el Excel"),
+        ("a.xlsx", _with_part("xl/workbook.xml", b"<broken"), False, "No se pudo leer el Excel"),
+        ("a.xlsx", _with_part("xl/sharedStrings.xml", b" " * (51 * 1024 * 1024)), False, "demasiado grande"),
         ("a.txt", b"\n \n", False, "no tiene ninguna serie"),
         ("a.txt", b"x\n" * 5001, False, "más de 5000 renglones"),
         ("a.txt", b"x" * (5 * 1024 * 1024 + 1), False, "más de 5 MB"),

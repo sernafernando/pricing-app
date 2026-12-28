@@ -75,3 +75,6 @@
 .sheet th { height: 18px; padding: 4px 6px; border: 1px solid var(--cf-border-default); }
 .sheet td { text-align: center; }
 .sheet th { background: var(--tone-info-bg); }
+
+/* Only to turn off everything inside at once. */
+.whole { display: contents; }

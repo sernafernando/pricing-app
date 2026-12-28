@@ -58,6 +58,7 @@ describe('Seriar productos, from a file', () => {
     expect(screen.getByText('Siguen sin serie 2 unidades')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Subir otro archivo' }));
     expect(screen.getByText('Elegí el TXT')).toBeInTheDocument();
+    expect(screen.getByText(/2 unidades sin serie/)).toBeInTheDocument();
     expect(api.post).toHaveBeenCalledTimes(2);
   });
 
@@ -89,6 +90,18 @@ describe('Seriar productos, from a file', () => {
     await waitFor(() => expect(JSON.parse(sent().choices)).toEqual({ 4: { item_id: 602 }, 5: { pedido_id: 8 } }));
     expect(sent().pedido_id).toBe('7');
     expect(sent().save).toBe('false');
+  });
+
+  it('nothing can change while it is being saved', async () => {
+    open('modo=excel&multiple=1');
+    let finish;
+    api.post.mockResolvedValueOnce(answer(severalProducts())).mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
+    await choose(EXCEL);
+    await userEvent.click(await screen.findByRole('button', { name: 'Cargar 145 series' }));
+    for (const name of ['Cambiar archivo', 'Teclado demo blanco', 'Cancelar']) expect(screen.getByRole('button', { name })).toBeDisabled();
+    expect(screen.getByRole('checkbox', { name: /Subida múltiple/ })).toBeDisabled();
+    finish(answer(severalProducts(), true));
+    expect(await screen.findByText(/47 de Monitor demo 24" IPS y 98/)).toBeInTheDocument();
   });
 
   it('nothing to load cannot be loaded, and what stayed out can be downloaded', async () => {

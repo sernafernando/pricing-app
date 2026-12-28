@@ -206,14 +206,15 @@ def test_a_cross_takes_the_unit_out(http: TestClient, world: Session) -> None:  
     assert http.delete(f"{URL}/{unit_id}", params={"operador_id": 1}).status_code == 409
 
 
-def test_a_serial_of_a_purchase_from_before_stays(http: TestClient, world: Session) -> None:  # noqa: F811
-    pedido_id = _counted(world, 1, (MONITOR, 1))
+def test_a_purchase_with_serials_loaded_here_stays_here(http: TestClient, world: Session) -> None:  # noqa: F811
+    """Counted before it was turned on, and controlled after without counting anything else."""
+    pedido_id = _counted(world, 1, (MONITOR, 2), day=BEFORE, state="con_faltantes")
     unit = _scan(http, pedido_id, MONITOR, "A").json()["purchase"]["lines"][0]["units"][0]["id"]
-    world.query(Configuracion).filter_by(clave=serial_loading.SINCE).update({"valor": "2027-02-01"})
+    world.get(PedidoCompra, pedido_id).estado = "controlado"
     world.commit()
-    assert http.delete(f"{URL}/{unit}", params={"operador_id": 1}).status_code == 404
-    world.expire_all()
-    assert world.get(SerialUnit, unit).removed_at is None
+    assert _list(http) == [("P-1", 1, 1)]
+    assert http.delete(f"{URL}/{unit}", params={"operador_id": 1}).json()["missing"] == 2
+    assert _scan(http, pedido_id, MONITOR, "B").status_code == 200
 
 
 def test_the_list_says_when_there_are_more(  # noqa: F811
