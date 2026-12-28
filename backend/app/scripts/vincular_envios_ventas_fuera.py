@@ -1,7 +1,7 @@
 """Fill the shipping cost of the ventas por fuera since October 2026 (owner 28/12), once, after the deploy.
 
 By default this only REPORTS (dry run): how many sales get a real shipping cost, how much, and each month's Total Gauss
-and markup before and after. `--aplicar` writes `ventas_fuera_envios` in one transaction. From then on the worker keeps
+and markup before and after, and the shipping lines typed by hand with a cost of their own, left out. `--aplicar` writes `ventas_fuera_envios` in one transaction. From then on the worker keeps
 it up to date (`ventas_fuera.envios`), so a second run finds nothing to do.
 
     python -m app.scripts.vincular_envios_ventas_fuera
@@ -22,6 +22,7 @@ from typing import Optional
 from sqlalchemy.orm import Session
 
 from app.core.database import SessionLocal
+from app.services import costo_d
 from app.services.ventas_fuera_gbp import vigencia
 from app.services.ventas_fuera_pdf import envios_vinculados as ev
 from app.services.ventas_fuera_pdf.listado import Filtros, listar
@@ -30,6 +31,25 @@ from app.workers.scheduling import ARGENTINA_TZ
 
 def _pct(total_gauss: Decimal, costo: Decimal) -> str:
     return f"{total_gauss / costo * 100:.2f}%" if costo else "-"
+
+
+def _simbolicos(db: Session, plan: ev.Plan) -> dict[date, tuple[Decimal, Decimal]]:
+    """By month, what else changes on the shipping lines typed by hand that start (or stop) taking the real cost: the
+    symbolic cost they lose, and the charge of the ones at $ 0, which Total Gauss left out for having no cost."""
+    factores = costo_d.Factores(db)
+    por_mes: dict[date, tuple[Decimal, Decimal]] = defaultdict(lambda: (Decimal("0"), Decimal("0")))
+    for ct, factura in plan.facturas.items():
+        signo = (plan.despues[ct] > 0) - (plan.antes[ct] > 0)
+        if factura.a_mano is None or factura.cobra_envio or not signo:
+            continue
+        simbolico, precio = factura.a_mano
+        mes = factura.fecha.replace(day=1)
+        costo, cargo = por_mes[mes]
+        por_mes[mes] = (
+            costo + signo * simbolico * factores.factor(factura.fecha),
+            cargo + (0 if simbolico else signo * precio),
+        )
+    return por_mes
 
 
 def resumen(db: Session, plan: ev.Plan, hoy: date) -> str:
@@ -52,10 +72,22 @@ def resumen(db: Session, plan: ev.Plan, hoy: date) -> str:
         if factura is not None and not factura.cobra_envio:
             # What is taken from one invoice too, or a shipment that moves to another would count twice.
             por_mes[factura.fecha.replace(day=1)] += cambio.suma
+    a_mano = [ct for ct, f in plan.facturas.items() if f.a_mano and not f.cobra_envio and plan.despues[ct] > 0]
+    real = sum((plan.despues[ct] for ct in a_mano), Decimal("0"))
+    simbolico = sum((plan.facturas[ct].a_mano[0] for ct in a_mano), Decimal("0"))
+    propios = ev.con_costo_propio(db)
+    simbolicos = _simbolicos(db, plan)
     lineas = [
         f"facturas por fuera desde {vigencia.VIVO_DESDE}: {len(plan.facturas)}",
         f"reciben costo de envio real: {sum(len(v) for v in ventas.values())} ventas, "
         f"$ {sum(por_mes.values(), Decimal('0')):,.2f}",
+        f"con la linea de envio escrita a mano (nuevas y ya atadas): {len(a_mano)} ventas, "
+        f"$ {real:,.2f} en lugar de $ {simbolico:,.2f}",
+        f"con un costo propio en la linea escrita a mano (quedan afuera): {len(propios)}",
+        *(
+            f"  Fc {p.letra} {p.punto_venta}-{p.numero}: {p.articulo}, {p.moneda} {p.precio_costo:,.2f}"
+            for p in propios
+        ),
         f"ya cobran envio (no cambian): {len(con_cobro)}",
         f"envio atado sin costo real todavia: {sin_costo}",
         f"por confirmar: {probables}",
@@ -66,9 +98,11 @@ def resumen(db: Session, plan: ev.Plan, hoy: date) -> str:
         fin = min((mes + timedelta(days=31)).replace(day=1) - timedelta(days=1), hoy)
         totales = listar(db, Filtros(desde=mes, hasta=fin, page_size=1), True).totales
         tg, costo, suma = Decimal(str(totales["total_gauss"])), Decimal(str(totales["costo"])), por_mes[mes]
+        quitado, cargo = simbolicos[mes]
+        tg_despues, costo_despues = tg - suma + quitado + cargo, costo + suma - quitado
         lineas.append(
-            f"{mes:%Y-%m}  {len(ventas[mes]):>6} {suma:>18,.2f}   {tg:,.2f} -> {tg - suma:,.2f}   "
-            f"{_pct(tg, costo)} -> {_pct(tg - suma, costo + suma)}"
+            f"{mes:%Y-%m}  {len(ventas[mes]):>6} {suma:>18,.2f}   {tg:,.2f} -> {tg_despues:,.2f}   "
+            f"{_pct(tg, costo)} -> {_pct(tg_despues, costo_despues)}"
         )
     return "\n".join(lineas)
 

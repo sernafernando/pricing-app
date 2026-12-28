@@ -156,7 +156,9 @@ def _documents() -> Any:
     `vendedor_guardado` the stored name, which the user's seller scope (`FueraScope.alcance`) reads.
 
     Plus one row per shipment tied to a document that charges none (`envio_vinculado`, `envios_vinculados.filas`): the
-    shipping item with its real cost, no sale and no unit, as the operations list shows it."""
+    shipping item with its real cost, no sale and no unit, as the operations list shows it. A shipping line typed by
+    hand at $ 0 or $ 1 takes that real cost itself (`envios_vinculados.en_lineas`)."""
+    real = envios_vinculados.en_lineas()
     p = ProductoERP.__table__.alias("fuera_producto")
     by_document = {"partition_by": LN.c.operacion_id}
     known = p.c.iva.isnot(None)
@@ -165,7 +167,10 @@ def _documents() -> Any:
     sin_producto = -func.min(LN.c.id).over(partition_by=(LN.c.codigo, no_code_article))
     descuento = es_descuento(LN.c.item_id)
     desde, vendedor = con_vendedor(
-        LN.join(OP, OP.c.id == LN.c.operacion_id).outerjoin(p, p.c.item_id == LN.c.item_id), OP
+        LN.join(OP, OP.c.id == LN.c.operacion_id)
+        .outerjoin(p, p.c.item_id == LN.c.item_id)
+        .outerjoin(real, real.c.linea_id == LN.c.id),
+        OP,
     )
     todas = (
         select(
@@ -186,9 +191,11 @@ def _documents() -> Any:
             LN.c.moneda,
             LN.c.precio,
             # A discount line has no cost, whatever it stores, and is no product unit (module docstring).
-            case((descuento, literal(0, Numeric)), else_=LN.c.precio_costo).label("precio_costo"),
+            case((descuento, literal(0, Numeric)), else_=func.coalesce(real.c.costo, LN.c.precio_costo)).label(
+                "precio_costo"
+            ),
             descuento.label("es_descuento"),
-            es_envio(LN.c.item_id).label("es_envio"),
+            or_(es_envio(LN.c.item_id), real.c.costo.isnot(None)).label("es_envio"),
             # Sin producto = no stored product, as the operations list counts it: a line resolved by
             # `tb_item.item_code` (no productos_erp row) has one and is filed under it.
             func.coalesce(LN.c.item_id, sin_producto).label("product"),
@@ -250,7 +257,7 @@ def _envios_vinculados() -> Any:
             true(),
         )
         .select_from(desde)
-        .where(cuenta_en_metricas(OP.c.origen, OP.c.fecha))
+        .where(cuenta_en_metricas(OP.c.origen, OP.c.fecha), e.c.linea_id.is_(None))
     )
 
 

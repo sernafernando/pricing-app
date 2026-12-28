@@ -1009,6 +1009,17 @@ class TestEnvioVinculado:
         # The line's own cost only, with its Costo D as any line: 1704 + 53.25
         assert _get(client, canal="fuera")["kpis"]["total_gauss"]["value"] == 242.75
 
+    @pytest.mark.parametrize("simbolico", ["0", "1"])
+    @pytest.mark.parametrize("solo", [False, True])
+    @pytest.mark.parametrize("canal", ["fuera", "todo"])
+    def test_a_line_typed_by_hand_takes_it_in_place_of_its_symbolic_cost(self, client, db, canal, solo, simbolico):
+        self._vender(db, Ln("400", simbolico, articulo="Envio a domicilio"))
+        body = _get(client, canal=canal, solo_con_ventas=solo)
+        # The charge counts and the real cost too, no Costo D on it: 2000 + 400 - 1704 - 120
+        assert (body["kpis"]["total_gauss"]["value"], body["kpis"]["units"]["value"]) == (576.0, 3)
+        assert [r["total_gauss"] for r in body["rows"] if r["title"] == "Envio a domicilio"] == [280.0]
+        assert len(body["rows"]) == 2
+
     @pytest.mark.parametrize("canal", ["fuera", "todo"])
     def test_the_grouped_view_and_its_export_keep_it_with_solo_con_ventas(self, db, canal):
         self._vender(db)

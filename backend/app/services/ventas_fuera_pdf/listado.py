@@ -169,14 +169,17 @@ def _agregados(costo: str) -> Any:
     """Per document: lines, units, sale, cost, Total Gauss, sin producto lines and sale, lines to review. A combo
     whose document brings its breakdown is no sale (`combo_desglosado`): it counts as a line and as a line to review,
     never in units, sale, cost or Total Gauss. A discount line (`es_descuento`) has no cost and no unit; its precio
-    counts. The shipments tied to a document that charges none (`envios_vinculados.filas`) add their cost."""
+    counts. The shipments tied to a document that charges none (`envios_vinculados.filas`) add their cost, or replace the
+    symbolic one of its shipping line typed by hand (`envios_vinculados.en_lineas`)."""
     venta_linea = ~combo_desglosado(LN)
     ars = and_(LN.c.moneda == "ARS", venta_linea)
     descuento = es_descuento(LN.c.item_id)
-    counted = and_(ars, or_(LN.c.precio_costo != 0, descuento))
+    real = envios_vinculados.en_lineas()
+    counted = and_(ars, or_(LN.c.precio_costo != 0, descuento, real.c.costo.is_not(None)))
     # A shipping line's cost is the carrier's charge: no Costo D factor on it (`ventas.ENVIOS`).
     cost = case(
         (descuento, 0),
+        (real.c.costo.is_not(None), real.c.costo),
         (es_envio(LN.c.item_id), LN.c.precio_costo),
         else_=LN.c.precio_costo * _factor(costo, OP.c.fecha),
     )
@@ -193,13 +196,14 @@ def _agregados(costo: str) -> Any:
             func.sum(case((sin_producto, LN.c.precio), else_=0)).label("sin_producto_venta"),
             func.count().filter(LN.c.override_estado == "revisar").label("revisar_lineas"),
         )
-        .select_from(LN.join(OP, OP.c.id == LN.c.operacion_id))
+        .select_from(LN.join(OP, OP.c.id == LN.c.operacion_id).outerjoin(real, real.c.linea_id == LN.c.id))
         .group_by(LN.c.operacion_id)
         .subquery("vpf_agregados_lineas")
     )
     tied = envios_vinculados.filas()
     envio = (
         select(tied.c.operacion_id, func.sum(tied.c.costo).label("costo"))
+        .where(tied.c.linea_id.is_(None))
         .group_by(tied.c.operacion_id)
         .subquery("vpf_agregados_envio")
     )
@@ -293,8 +297,8 @@ def listar(db: Session, f: Filtros, ver_ganancia: bool) -> Listado:
         .all()
     )
     lineas_por_op = _lineas(db, [fila["id"] for fila in filas])
-    detalle = _detalle(db, [ln for lns in lineas_por_op.values() for ln in lns])
-    envios_op, preguntas = envios_vinculados.de_operaciones(db, [fila["id"] for fila in filas])
+    detalle = _detalle(db, [ln for lns in lineas_por_op.values() for ln in lns], [fila["id"] for fila in filas])
+    preguntas = detalle.envios_por_confirmar
     # Sell out: the lines of every filtered document (the totals), the page's among them.
     todas: list = []
     sell = _SellOut()
@@ -344,7 +348,11 @@ def listar(db: Session, f: Filtros, ver_ganancia: bool) -> Listado:
                 ),
                 "lineas": [
                     *(linea_dict(ln, fila["fecha"], detalle, f.costo, ver_ganancia, sell) for ln in lineas_op),
-                    *(_linea_envio(envio, ver_ganancia) for envio in envios_op.get(fila["id"], [])),
+                    *(
+                        _linea_envio(envio, ver_ganancia)
+                        for envio in detalle.envios_op.get(fila["id"], [])
+                        if envio["linea_id"] is None
+                    ),
                 ],
             }
         )
@@ -408,10 +416,18 @@ class _Detalle:
     fuentes_envio: dict[int, Optional[str]] = field(default_factory=dict)
     # Costo D by the document's date (app/services/costo_d.py).
     factores: Optional[costo_d.Factores] = None
+    # The shipments tied to each document, and the one waiting for an answer (`envios_vinculados.de_operaciones`).
+    envios_op: dict[int, list[dict]] = field(default_factory=dict)
+    envios_por_confirmar: dict[int, dict] = field(default_factory=dict)
+
+    def envios_de(self, ln: Any) -> list[dict]:
+        """The shipments whose real cost the line `ln` takes in place of its own."""
+        return [e for e in self.envios_op.get(ln.operacion_id, []) if e["linea_id"] == ln.id]
 
 
-def _detalle(db: Session, lineas: list[VentaFueraOperacionLinea]) -> _Detalle:
-    """The products (description, brand, category) and the manual fixes (with their user's name) of `lineas`."""
+def _detalle(db: Session, lineas: list[VentaFueraOperacionLinea], operaciones: list[int]) -> _Detalle:
+    """The products (description, brand, category) and the manual fixes (with their user's name) of `lineas`, and the
+    shipments of `operaciones`, their documents."""
     item_ids = {ln.item_id for ln in lineas if ln.item_id is not None}
     productos: dict[int, tuple] = {}
     if item_ids:
@@ -454,7 +470,13 @@ def _detalle(db: Session, lineas: list[VentaFueraOperacionLinea]) -> _Detalle:
             .where(OP.c.id.in_(operacion_ids))
         ).all()
         overrides = {(op_id, o.renglon): (o, nombre) for op_id, o, nombre in filas}
-    return _Detalle(productos, overrides, envios.fuentes(db, lineas), costo_d.Factores(db))
+    return _Detalle(
+        productos,
+        overrides,
+        envios.fuentes(db, lineas),
+        costo_d.Factores(db),
+        *envios_vinculados.de_operaciones(db, operaciones),
+    )
 
 
 def linea_dict(
@@ -468,10 +490,12 @@ def linea_dict(
     """A line as the list shows it; `fecha`: its document's date (the Costo D factor's, given by the caller so no line
     loads its operation); `sell`: the page's sell out (module docstring), read only with `ver_ganancia`."""
     descuento = ln.item_id in DESCUENTOS_SIN_COSTO
-    counted = (descuento and ln.moneda == "ARS") or _contado(ln)
-    envio = ln.item_id in ENVIOS
+    reales = detalle.envios_de(ln)
+    precio_costo = sum((e["costo"] for e in reales), CERO) if reales else Decimal(ln.precio_costo)
+    counted = (descuento and ln.moneda == "ARS") or _contado(ln) or bool(reales)
+    envio = ln.item_id in ENVIOS or bool(reales)
     factor = detalle.factores.factor(fecha) if costo == "costo_d" and not envio else Decimal("1")
-    costo_linea = CERO if descuento else Decimal(ln.precio_costo) * factor
+    costo_linea = CERO if descuento else precio_costo * factor
     tg = Decimal(ln.precio) - costo_linea if counted and ver_ganancia else None
     descripcion, marca, categoria = detalle.productos.get(ln.item_id, (None, None, None))
     override = detalle.overrides.get((ln.operacion_id, ln.renglon))
@@ -484,7 +508,7 @@ def linea_dict(
         "cantidad": _num(ln.cantidad),
         "moneda": ln.moneda,
         "precio": _num(ln.precio),
-        "precio_costo": None if descuento else _num(ln.precio_costo),
+        "precio_costo": None if descuento else _num(precio_costo),
         "precio_costo_pdf": None
         if descuento
         else _num(ln.precio_costo_pdf if ln.precio_costo_pdf is not None else ln.precio_costo),
@@ -493,7 +517,8 @@ def linea_dict(
         "markup": _markup(tg, costo_linea) if tg is not None else None,
         **(_con_so(sell.montos.get(ln.id), tg, costo_linea) if sell is not None else dict(SIN_SELL_OUT)),
         "sell_out_pendiente": sell is not None and ln.id in sell.pendientes,
-        "fuente_costo_envio": detalle.fuentes_envio.get(ln.id),
+        "fuente_costo_envio": envios_vinculados.FUENTE if reales else detalle.fuentes_envio.get(ln.id),
+        "envios_reales": [{k: e[k] for k in ("shipping_id", "fecha_envio", "via")} for e in reales],
         "item_id": ln.item_id,
         "item_origen": ln.item_origen,
         "producto": descripcion,
@@ -550,7 +575,9 @@ def linea_listado(db: Session, ln: VentaFueraOperacionLinea, ver_ganancia: bool,
     """One line as the list shows it (the answer of the fix endpoints)."""
     fecha = db.execute(select(OP.c.fecha).where(OP.c.id == ln.operacion_id)).scalar_one()
     sell = _sell_out(db, [ln.id], fecha, fecha) if ver_ganancia else None
-    return linea_dict(ln, fecha, _detalle(db, [ln]), costo, ver_ganancia, sell)
+    # Only a line typed by hand (no product) may take a shipment's cost.
+    detalle = _detalle(db, [ln], [ln.operacion_id] if ln.item_id is None else [])
+    return linea_dict(ln, fecha, detalle, costo, ver_ganancia, sell)
 
 
 def resumen_sin_producto(
