@@ -269,19 +269,27 @@ def _precio_exacto(
 ) -> Tuple[Optional[Tuple[Decimal, str]], Optional[str]]:
     """The price in effect at `as_of`: `((price, moneda), None)` or
     `(None, reason)`. Never had a real price -> `SKIP_FUERA_CATALOGO`; real
-    prices but none in effect yet -> `_SIN_PRECIO_A_FECHA`; the first one still
-    settling -> `SKIP_PRECIO_RECIENTE`; anything else is
+    prices but none in effect yet -> `_SIN_PRECIO_A_FECHA`; anything else is
     a REJECTED price (companies disagree, unknown currency)."""
     if not any(tiene_precio(row) for row in rows):
         return None, SKIP_FUERA_CATALOGO
-    if _asentandose(rows):
-        return None, SKIP_PRECIO_RECIENTE
     companias = {row.comp_id for row in rows}
     picks = [pick_history_row([r for r in rows if r.comp_id == comp], as_of) for comp in companias]
     picks = [pick for pick in picks if pick is not None]
     if not picks:
         return None, _SIN_PRECIO_A_FECHA
     return _validar(picks)
+
+
+def _precio_lista8(
+    rows: Sequence[ItemCostListHistory], as_of: date
+) -> Tuple[Optional[Tuple[Decimal, str]], Optional[str]]:
+    """`_precio_exacto` of a list-8 history; its first price still settling ->
+    `SKIP_PRECIO_RECIENTE`. Only list 8 waits: its queue retries the sale, and
+    nobody retries the GBP list fallback."""
+    if _asentandose(rows):
+        return None, SKIP_PRECIO_RECIENTE
+    return _precio_exacto(rows, as_of)
 
 
 def _precio_primero(rows: Sequence[ItemCostListHistory]) -> Tuple[Optional[Tuple[Decimal, str]], Optional[str]]:
@@ -324,7 +332,7 @@ def _sumar_componentes(
     motivos = set()
     for componente_id, qty in componentes:
         rows = historia.get(componente_id, [])
-        precio, motivo = _precio_exacto(rows, as_of)
+        precio, motivo = _precio_lista8(rows, as_of)
         aproximado = False
         if precio is None and motivo == _SIN_PRECIO_A_FECHA and con_primer_precio:
             precio, motivo = _precio_primero(rows)
@@ -375,7 +383,7 @@ def _resolver(
     rows = historia.get(erp_id, [])
     componentes = combos.get(erp_id)
 
-    precio, motivo = _precio_exacto(rows, as_of)
+    precio, motivo = _precio_lista8(rows, as_of)
     if precio is not None:
         return _valores_propios(precio, FUENTE_TP_HISTORIA, rates, as_of)
     if motivo not in (SKIP_FUERA_CATALOGO, _SIN_PRECIO_A_FECHA):
