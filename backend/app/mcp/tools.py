@@ -50,6 +50,7 @@ EXCLUDED_ROUTES: dict[str, str] = {
     "/api/ventas-fuera-pedidos/{pedido_id}": VENTA_EN_PRUEBAS,
     "/api/ventas-fuera-pedidos/{pedido_id}/documentos": VENTA_EN_PRUEBAS,
     "/api/ventas-fuera-pedidos/{pedido_id}/envios": VENTA_EN_PRUEBAS,
+    "/api/ventas-fuera-pedidos/{pedido_id}/envios/precio": VENTA_EN_PRUEBAS,
     "/api/ventas-fuera-pedidos/{pedido_id}/documentos/{documento_id}/pdf": VENTA_EN_PRUEBAS,
     "/api/document-messages/{document_kind}/{document_id}": CHAT_INTERNO,
     "/api/document-messages/{document_kind}/{document_id}/people": CHAT_INTERNO,

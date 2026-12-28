@@ -24,6 +24,7 @@ from app.services.clientes_condicion_iva import condicion_iva_efectiva
 from app.services.gbp.clientes import TIPO_DOCUMENTO_GBP
 from app.services.odoo import clientes, clientes_reglas
 from app.services.odoo.clientes_carga import read_customers
+from app.services import sale_shipping_charge as shipping
 
 # Those of ARCA that Odoo's invoices were tried with (`odoo/facturas.CODIGOS_IVA`).
 TASAS_IVA = {Decimal(t) for t in ("10.5", "21", "27")}
@@ -59,6 +60,8 @@ def motivos(db: Session, pedido: VentaPedido, cliente: Optional[clientes_reglas.
         if motivo and linea.item_id not in vistos:
             vistos.add(linea.item_id)
             encontrados.append(MotivoOut(texto=f"{linea.descripcion}: {motivo}", item_id=linea.item_id))
+    if shipping.of_no_shipment(db, pedido):
+        encontrados.append(MotivoOut(texto="Cobra un envío que ya no va: corregí la venta para sacarlo"))
     return encontrados
 
 
@@ -114,7 +117,11 @@ def _motivos_productos(db: Session, item_ids: Iterable[int]) -> dict[int, Option
         .outerjoin(OdooProducto, OdooProducto.pricing_item_id == ProductoERP.item_id)
         .where(ProductoERP.item_id.in_(item_ids))
     )
-    return {
+    motivos = {
         item_id: motivo_producto(activo, producto_id, None if iva is None else round(Decimal(str(iva)), 2))
         for item_id, activo, producto_id, iva in filas
     }
+    if shipping.ITEM in item_ids:  # a service: it is not among the products of GBP that Pricing has
+        en_odoo = db.scalar(select(OdooProducto.odoo_product_id).where(OdooProducto.pricing_item_id == shipping.ITEM))
+        motivos[shipping.ITEM] = motivo_producto(True, en_odoo, shipping.VAT)
+    return motivos
