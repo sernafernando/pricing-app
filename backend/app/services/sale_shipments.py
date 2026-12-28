@@ -64,6 +64,7 @@ from app.services.ventas_fuera_pdf.ventas import ENVIOS
 from app.services.ventas_fuera_pedidos import CambioAjeno, DatosInvalidos
 
 PERMISO_CARGAR = "pedidos.crear_envio_flex"
+PERMISO_VENTAS = "ventas_fuera.enter_orders"
 PERMISO_COSTO = "envios_flex.config"
 CANCELLED = "envio_cancelado"
 READY = "ready_to_ship"
@@ -98,8 +99,13 @@ def view(db: Session, usuario: Usuario, pedido_id: int) -> ShipmentsOut:
         .execution_options(populate_existing=True)
     ).all()
     permisos = PermisosService(db)
+    # The depot reads the box too, to scan the units: it neither loads shipments nor sees what the customer pays.
+    enters_sales = permisos.tiene_permiso(usuario, PERMISO_VENTAS)
     can_load = (
-        settings.SALE_SHIPMENTS_ENABLED and pedido.estado != ANULADO and permisos.tiene_permiso(usuario, PERMISO_CARGAR)
+        settings.SALE_SHIPMENTS_ENABLED
+        and pedido.estado != ANULADO
+        and enters_sales
+        and permisos.tiene_permiso(usuario, PERMISO_CARGAR)
     )
     costs = costos_de_envios(db, shipments) if shipments and permisos.tiene_permiso(usuario, PERMISO_COSTO) else None
     others = {s.manual_cust_id for s in shipments} - {None, pedido.pricing_cust_id}
@@ -111,10 +117,12 @@ def view(db: Session, usuario: Usuario, pedido_id: int) -> ShipmentsOut:
         .all()
     )
     active = [s for s in shipments if s.flag_envio is None]
-    charges = sale_shipping_charge.shown(db, [ln.shipment_id for ln in pedido.lineas if ln.shipment_id])
+    charged = [ln.shipment_id for ln in pedido.lineas if ln.shipment_id] if enters_sales else []
+    charges = sale_shipping_charge.shown(db, charged)
     return ShipmentsOut(
         enabled=settings.SALE_SHIPMENTS_ENABLED,
         can_load=can_load,
+        shows_charge=enters_sales,
         can_charge=can_load and sale_shipping_charge.is_open(db, pedido),
         shipments=[
             _shipment(

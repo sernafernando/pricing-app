@@ -29,7 +29,7 @@ beforeEach(() => {
   api.get.mockImplementation(async (url) => {
     if (url === '/config-operaciones/tabs') return { data: [] };
     if (url === '/sale-units') return { data: WAITING };
-    if (url.endsWith('/envios')) return { data: SHIPMENTS.loaded };
+    if (url.endsWith('/envios')) return { data: SHIPMENTS.depot };
     const complete = sale.done === sale.needed;
     const documentos = complete ? INVOICES.ready : { ...INVOICES.ready, puede_facturar: false, motivos: REASONS.map((texto) => ({ texto, cust_id: null })) };
     return responder({ '/41': pedido, '/productos/elegidos': SALE_PRODUCTS, units: sale, '/41/documentos': documentos })(url);
