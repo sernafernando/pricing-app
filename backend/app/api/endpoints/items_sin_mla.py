@@ -20,7 +20,7 @@ from app.models.ml_tienda_oficial import MlTiendaOficial
 from app.models.usuario import Usuario
 from app.models.ml_publication_snapshot import MLPublicationSnapshot
 from app.services.permisos_service import verificar_permiso
-from app.services.sin_mla import all_deleted_ids
+from app.services.sin_mla import all_deleted_ids, stale_mirror_ids
 from app.scripts.audit_publication_link_coverage import list_anomalies
 
 router = APIRouter()
@@ -248,6 +248,7 @@ def get_items_sin_mla(
     productos = query.order_by(ProductoERP.descripcion).all()
 
     # El espejo del ERP conserva las publicaciones borradas: a estos productos les faltan todas las listas
+    sin_publicar = stale_mirror_ids(db)
     borradas = all_deleted_ids(db)
 
     # Para cada producto, determinar en qué listas NO tiene MLA
@@ -264,7 +265,7 @@ def get_items_sin_mla(
             )
         )
 
-        publicaciones = [] if producto.item_id in borradas else pub_query.all()
+        publicaciones = [] if producto.item_id in sin_publicar else pub_query.all()
 
         # Agrupar: por cada prli_id, qué tiendas oficiales lo tienen
         # prli_to_stores: {prli_id: set de store_ids}

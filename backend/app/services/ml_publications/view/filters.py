@@ -817,6 +817,7 @@ def deleted(i: Any = T.i) -> ColumnElement:
     """A deleted item, the `gone` status token: it vanished from ML (`gone_at` set), or ML marks it deleted in its
     `sub_status` (ML keeps a deleted item as `inactive`/`closed` with `deleted` there, and never sets our `gone_at`)."""
     # IS TRUE: on a NULL sub_status `= ANY` is NULL, and NOT of it would hide every live item without a sub_status
+    # Not `sub_status.any(...)`: the SQLite of the tests has no array column, and both read this spelling
     return or_(i.gone_at.isnot(None), (literal("deleted") == func.any(i.sub_status)).is_(true()))
 
 

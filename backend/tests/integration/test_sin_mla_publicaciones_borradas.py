@@ -12,6 +12,7 @@ from sqlalchemy import text
 
 from app.models.item_sin_mla_banlist import ItemSinMLABanlist
 from app.models.mercadolibre_item_publicado import MercadoLibreItemPublicado
+from app.models.ml_publications import MlItem
 from app.models.producto import ProductoERP, ProductoPricing
 from app.models.tipo_cambio import TipoCambio
 from app.services import sin_mla
@@ -23,11 +24,14 @@ pytestmark = pytest.mark.usefixtures("costo_si_lista")
 
 NEVER, NEVER_EMPTY, LOST, LOST_EMPTY, ONE_PAUSED, LIVE, NOT_TO_PUBLISH, LOST_UNKNOWN = range(501, 509)
 # not in the mirror, all deleted and no stock: listed before, so it stays; the paused one of ours the mirror has not;
-# in the mirror and with no link of ours; hidden from sale by its category
+# in the mirror and with no link of ours, live; hidden from sale by its category
 LOST_LISTED, PAUSED_OURS, NOT_LINKED, HIDDEN = range(509, 513)
-WITHOUT = {NEVER, NEVER_EMPTY, LOST, LOST_LISTED}
-WITH = {LOST_EMPTY, ONE_PAUSED, LIVE, LOST_UNKNOWN, PAUSED_OURS, NOT_LINKED}
-MARKED = {LOST, LOST_LISTED}
+# with no link of ours and its mirror publication deleted; ended and never stored by us; all of ours deleted and a new one
+# only the mirror has yet
+NOT_LINKED_LOST, ENDED_LONG_AGO, REPUBLISHED = range(513, 516)
+WITHOUT = {NEVER, NEVER_EMPTY, LOST, LOST_LISTED, NOT_LINKED_LOST, ENDED_LONG_AGO}
+WITH = {LOST_EMPTY, ONE_PAUSED, LIVE, LOST_UNKNOWN, PAUSED_OURS, NOT_LINKED, REPUBLISHED}
+MARKED = {LOST, LOST_LISTED, NOT_LINKED_LOST}  # only what ML's data says was deleted
 CLASICA, ACTIVE, FINISHED = 4, 2, 3
 
 
@@ -42,7 +46,7 @@ def lector(rol_ventas, grant_permiso, auth_headers):
 def catalogo(db, admin_user):
     _guard_incompatible_raw_sql(db)
     old = datetime.now(UTC) - timedelta(days=30)
-    for item_id in range(NEVER, HIDDEN + 1):
+    for item_id in range(NEVER, REPUBLISHED + 1):
         stock = {NEVER_EMPTY: 0, LOST_EMPTY: 0, LOST_UNKNOWN: None, LOST_LISTED: 0}.get(item_id, 5)
         fecha = datetime.now(UTC) if item_id == LOST else old
         db.add(
@@ -55,10 +59,26 @@ def catalogo(db, admin_user):
         db.add(ProductoPricing(item_id=item_id, precio_lista_ml=1000.0))
     # the mirror still has the rows of the deleted ones, one of them as active
     mirror = ((LOST, ACTIVE), (LOST, FINISHED), (LOST_EMPTY, FINISHED), (ONE_PAUSED, FINISHED), (LIVE, ACTIVE))
-    mirror += ((LOST_UNKNOWN, FINISHED), (NOT_LINKED, FINISHED))
+    mirror += ((LOST_UNKNOWN, FINISHED), (NOT_LINKED, FINISHED), (NOT_LINKED_LOST, ACTIVE), (ENDED_LONG_AGO, FINISHED))
+    mirror += ((REPUBLISHED, FINISHED),)
     for mlp_id, (item_id, status) in enumerate(mirror, start=1):
-        db.add(MercadoLibreItemPublicado(mlp_id=mlp_id, item_id=item_id, optval_statusId=status, prli_id=CLASICA))
-    for item_id in (LOST, LOST_EMPTY, LOST_UNKNOWN, ONE_PAUSED, LOST_LISTED):
+        db.add(
+            MercadoLibreItemPublicado(
+                mlp_id=mlp_id,
+                item_id=item_id,
+                optval_statusId=status,
+                prli_id=CLASICA,
+                mlp_publicationID=f"MLA{item_id}",
+            )
+        )
+    db.add(
+        MercadoLibreItemPublicado(
+            mlp_id=99, item_id=REPUBLISHED, optval_statusId=ACTIVE, prli_id=CLASICA, mlp_publicationID="MLANEW"
+        )
+    )
+    db.add(MlItem(item_id=f"MLA{NOT_LINKED}", status="paused"))
+    db.add(MlItem(item_id=f"MLA{NOT_LINKED_LOST}", status="closed", sub_status=["deleted"]))
+    for item_id in (LOST, LOST_EMPTY, LOST_UNKNOWN, ONE_PAUSED, LOST_LISTED, REPUBLISHED):
         link_publication(db, f"MLA{item_id}", item_id, status="closed", sub_status=["deleted"])
     link_publication(db, f"MLA{ONE_PAUSED}0", ONE_PAUSED, status="paused")
     link_publication(db, f"MLA{PAUSED_OURS}", PAUSED_OURS, status="paused")
@@ -88,7 +108,7 @@ class TestTheLists:
 
     def test_without_the_filter_it_is_marked_too(self, client, lector, catalogo, url) -> None:
         rows = get(client, lector, url)["productos"]
-        assert len(rows) == 11 and {p["item_id"] for p in rows if p["all_deleted"]} == MARKED
+        assert len(rows) == 14 and {p["item_id"] for p in rows if p["all_deleted"]} == MARKED
 
 
 @pytest.mark.parametrize("stats", ["/api/stats", "/api/stats-dinamicos"])
@@ -105,7 +125,7 @@ def test_each_figure_of_the_card_is_what_its_click_lists(client, lector, catalog
     }
     assert {card: got[card] for card in clicks} == listed
     assert listed == {
-        "sin_mla_no_banlist": 4, "sin_mla_con_stock": 2, "sin_mla_sin_stock": 2, "sin_mla_nuevos": 1,
+        "sin_mla_no_banlist": 6, "sin_mla_con_stock": 4, "sin_mla_sin_stock": 2, "sin_mla_nuevos": 1,
     }  # fmt: skip
     for con_mla, expected in (("false", WITHOUT), ("true", WITH)):
         assert get(client, lector, stats, con_mla=con_mla)["total_productos"] == len(expected)
@@ -117,10 +137,13 @@ class TestItemsSinMla:
         assert len(rows[LOST]["listas_sin_mla"]) == 5 and rows[LOST]["listas_con_mla"] == []
         assert rows[LOST]["listas_detalle_con"] == []
         assert {item_id for item_id, row in rows.items() if row["all_deleted"]} == MARKED
-        assert rows[LIVE]["listas_con_mla"] == ["Clásica"]
+        for item_id in (NOT_LINKED_LOST, ENDED_LONG_AGO):
+            assert len(rows[item_id]["listas_sin_mla"]) == 5 and rows[item_id]["listas_con_mla"] == []
+        assert rows[REPUBLISHED]["listas_con_mla"] == rows[LIVE]["listas_con_mla"] == ["Clásica"]
 
+    @pytest.mark.parametrize("item_id", [LOST, LOST_EMPTY])  # nor once its stock is sold
     def test_an_assignment_of_it_is_not_closed_by_the_mirror_s_old_rows(
-        self, client, lector, catalogo, db, admin_user
+        self, client, lector, catalogo, db, admin_user, item_id
     ) -> None:
         db.execute(  # raw: SQLite takes no UUID object
             text(
@@ -128,12 +151,12 @@ class TestItemsSinMla:
                 " estado, origen, fecha_asignacion) VALUES (:t, 'item_sin_mla', :p, 'Clásica', :u, :u,"
                 " 'pendiente', 'manual', '2026-12-01 00:00:00.000000')"
             ),
-            {"t": uuid4().hex, "p": LOST, "u": admin_user.id},
+            {"t": uuid4().hex, "p": item_id, "u": admin_user.id},
         )
         db.commit()
         response = client.post("/api/asignaciones/verificar-estado", headers=lector)
         assert response.status_code == 200, response.text
-        assert {r["item_id"]: r["resuelta"] for r in response.json()} == {LOST: False}
+        assert {r["item_id"]: r["resuelta"] for r in response.json()} == {item_id: False}
 
 
 def test_the_mark_is_asked_only_of_the_page(db, catalogo) -> None:

@@ -29,7 +29,7 @@ from app.api.deps import get_current_user
 from app.models.asignacion import Asignacion
 from app.models.usuario import Usuario
 from app.services.permisos_service import verificar_permiso
-from app.services.sin_mla import all_deleted_ids
+from app.services.sin_mla import stale_mirror_ids
 from app.api.endpoints.items_sin_mla import LISTAS_PRECIOS, LISTAS_WEB_A_PVP
 from app.models.mercadolibre_item_publicado import MercadoLibreItemPublicado
 
@@ -602,7 +602,7 @@ def verificar_estado_asignaciones(
         query = query.filter(Asignacion.id.in_(asignacion_ids))
 
     asignaciones = query.all()
-    borradas = all_deleted_ids(db, {a.referencia_id for a in asignaciones})
+    borradas = stale_mirror_ids(db, {a.referencia_id for a in asignaciones}, any_stock=True)
 
     listas_relevantes = list(LISTAS_PRECIOS.keys())
     resultados = []
