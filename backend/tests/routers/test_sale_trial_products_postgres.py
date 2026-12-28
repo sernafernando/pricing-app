@@ -15,6 +15,7 @@ from app.models.usuario import Usuario
 from app.models.venta_pedido import PRODUCCION, VentaPedido
 from app.services import trial_products, ventas_fuera_motivos
 from app.services.ventas_fuera_pdf.ventas import ENVIOS
+from app.services.ventas_fuera_pedidos import LIMITE
 from tests.routers._pg_app import engine  # noqa: F401
 from tests.routers.test_ventas_fuera_pedidos_postgres import (  # noqa: F401
     CABLE,
@@ -90,6 +91,17 @@ def test_they_are_found_with_their_own_price_and_marked(client, usuario) -> None
     assert [(p["item_id"], p["trial"]) for p in _search(client, "cable")] == [(CABLE, False)]
     usuario._permisos_cache |= {VER_MARKUP}
     assert _search(client, "prueba-serie")[0]["markup_gremio"] == "30.00"
+
+
+def test_a_full_page_of_real_ones_does_not_hide_them(client, db) -> None:  # noqa: F811
+    for n in range(LIMITE + 5):
+        db.add(
+            ProductoERP(item_id=8000 + n, codigo=f"M{n}", descripcion=f"Monitor demo {n:02d}", iva=21.0, activo=True)
+        )
+    db.flush()
+    found = _search(client, "monitor")
+    assert [p["item_id"] for p in found if p["trial"]] == [SCREEN]
+    assert (len(found), found[0]["codigo"], found[-1]["codigo"]) == (LIMITE, "M0", "PRUEBA-SERIE")
 
 
 def test_without_the_permission_they_are_not_offered_nor_accepted(client, db, usuario) -> None:  # noqa: F811

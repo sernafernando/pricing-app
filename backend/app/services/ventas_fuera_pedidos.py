@@ -220,8 +220,9 @@ def buscar_productos(db: Session, usuario: Usuario, texto: str) -> list[Producto
     )
     ids = list(db.scalars(consulta))
     if trial_products.may_use(db, usuario):
-        ids += [p.item_id for p in trial_products.search(db, texto, LIMITE)]
-    return leer_productos(db, usuario, ids[:LIMITE])
+        de_prueba = [p.item_id for p in trial_products.search(db, texto, LIMITE)]
+        ids = ids[: LIMITE - len(de_prueba)] + de_prueba  # a full page of real ones does not hide them
+    return leer_productos(db, usuario, ids)
 
 
 def leer_productos(db: Session, usuario: Usuario, ids: Sequence[int]) -> list[ProductoOut]:

@@ -363,7 +363,8 @@ def emitir(factura: Factura) -> Comprobante:
             raise ClaveReutilizada(f"{factura.clave} already belongs to another document")
         if estado["estado"] == "emitida":
             return _comprobante(factura.clave, estado)
-        # One that may have been issued has to be asked for: refusing it here would hide it.
+        # One that may have been issued has to be asked for: refusing it here would hide it. It
+        # cannot be sent to the real ARCA either: one of homologation was already refused by `_del_ambiente`.
         if estado["estado"] != "incierta" and settings.ODOO_ARCA_AMBIENTE == PRODUCCION:
             if prueba := [r.descripcion for r in factura.renglones if is_trial(r.item_id)]:
                 raise FacturaNoEmitida(f"{prueba[0]} es un producto de prueba: no se puede facturar de verdad")

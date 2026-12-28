@@ -8,6 +8,8 @@ odoo-roadmap J, part 3. Three new tables and the permission `ventas_fuera.use_tr
 Nothing that exists changes, and nothing is written in GBP nor in Odoo.
 - PRUEBA-SERIE has one unit that arrived and has no serial yet, so it is not stock, to try giving it its number, and one serial already sold.
 - The EANs start with 2, the range of a shop's own codes: no maker uses them.
+- Going back leaves the drafts that have a trial product, and its row in `odoo_productos`: nothing invoices them,
+  because a product that does not exist cannot be invoiced. Annul those sales first.
 down_revision must be the single alembic head of origin/main at merge; re-chain it if main advanced.
 """
 
