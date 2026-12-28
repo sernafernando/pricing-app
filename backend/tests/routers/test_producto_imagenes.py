@@ -14,9 +14,6 @@ import pytest
 from PIL import Image, ImageDraw
 from sqlalchemy import text
 from sqlalchemy.orm import Session
-from sqlalchemy import text
-from sqlalchemy import text
-from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.models.miniatura import MiniaturaFoto, MiniaturaLogo

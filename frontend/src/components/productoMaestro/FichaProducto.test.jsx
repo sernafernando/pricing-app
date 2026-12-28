@@ -21,7 +21,7 @@ vi.mock('../../services/api', () => ({
   default: { get: vi.fn(), interceptors: { request: { use: vi.fn() }, response: { use: vi.fn() } } },
   productoMaestroAPI: { leer: vi.fn(), guardar: vi.fn() },
   productoSpecsAPI: { leer: vi.fn(), guardar: vi.fn(), precargar: vi.fn(), valores: vi.fn(), campos: vi.fn() },
-  productoImagenesAPI: { leer: vi.fn(), subirFoto: vi.fn(), subirLogo: vi.fn(), marcarPantalla: vi.fn(), foto: vi.fn(), imagen: vi.fn(), zip: vi.fn() },
+  productoImagenesAPI: { leer: vi.fn(), subirFoto: vi.fn(), subirLogo: vi.fn(), volverAlLogoDeFabrica: vi.fn(), marcarPantalla: vi.fn(), foto: vi.fn(), imagen: vi.fn(), zip: vi.fn() },
   productoTnVinculosAPI: { leer: vi.fn(), candidatos: vi.fn(), vincular: vi.fn() },
   productoMarcasAPI: { listar: vi.fn() },
   productoCategoriasAPI: { listar: vi.fn() },
@@ -647,7 +647,7 @@ describe('Ficha: a notebook base and its variants (abm-variantes)', () => {
   it('the images are made in the base, and what it lacks is loaded in its specs', async () => {
     productoImagenesAPI.leer.mockResolvedValue({
       data: {
-        foto: null, linea: null, procesador: null, pantalla: null, logo: false, falta: 'foto', listas: 0, can_edit: true,
+        foto: null, linea: null, procesador: null, pantalla: null, logo: null, logo_fabrica: false, falta: 'foto', listas: 0, can_edit: true,
         imagenes: [{ item_id: 100, codigo: COD, sufijo: null, problema: 'Falta procesador', cargar_en: 100, version: null }],
       },
     });
