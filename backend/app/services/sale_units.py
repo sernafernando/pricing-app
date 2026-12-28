@@ -27,7 +27,7 @@ from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Optional
 
-from sqlalchemy import Exists, and_, func, or_, select, update
+from sqlalchemy import ColumnElement, Exists, and_, func, or_, select, update
 from sqlalchemy.orm import InstrumentedAttribute, Session, selectinload
 
 from app.models.etiqueta_envio import EtiquetaEnvio
@@ -138,8 +138,8 @@ def read(db: Session, sale: VentaPedido) -> SaleUnitsOut:
     )
 
 
-def _invoiced(sale_id: InstrumentedAttribute[int] = VentaPedido.id) -> Exists:
-    """The sale of the row has an invoice, or one on its way."""
+def _invoiced(*more: ColumnElement[bool], sale_id: InstrumentedAttribute[int] = VentaPedido.id) -> Exists:
+    """The sale of the row has an invoice, or one on its way. `more`: which one."""
     return (
         select(VentaDocumento.id)
         .where(
@@ -147,6 +147,7 @@ def _invoiced(sale_id: InstrumentedAttribute[int] = VentaPedido.id) -> Exists:
             VentaDocumento.clase == FACTURA,
             VentaDocumento.estado.in_(VIVOS),
             ~ventas_pedidos.is_credited(VentaDocumento),
+            *more,
         )
         .exists()
     )
@@ -288,13 +289,15 @@ def _ticked(db: Session, sales: Sequence[VentaPedido]) -> dict[int, _Ticked]:
 
 
 def _live(db: Session, sale_ids: Sequence[int]) -> list[tuple[SaleUnit, Optional[str]]]:
-    """What is ticked on those sales. While its invoice stands, also what the customer gave back: it went out in it."""
+    """What is ticked on those sales. While its invoice stands, also what the customer gave back: it went out in it.
+    An invoice made after it came back is another one, with other units."""
+    left_in_it = _invoiced(VentaDocumento.creado_el <= SaleUnit.removed_at, sale_id=SaleUnit.sale_id)
     rows = db.execute(
         select(SaleUnit, SerialUnit.serial)
         .outerjoin(SerialUnit, SerialUnit.id == SaleUnit.serial_unit_id)
         .where(
             SaleUnit.sale_id.in_(sale_ids),
-            or_(SaleUnit.removed_at.is_(None), and_(SaleUnit.returned, _invoiced(SaleUnit.sale_id))),
+            or_(SaleUnit.removed_at.is_(None), and_(SaleUnit.returned, left_in_it)),
         )
         .order_by(SaleUnit.id)
         .execution_options(populate_existing=True)

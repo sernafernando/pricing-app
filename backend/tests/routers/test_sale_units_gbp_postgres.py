@@ -45,7 +45,7 @@ from tests.routers.test_sale_units_postgres import (  # noqa: F401
     _scan,
     goods,
 )
-from tests.routers.test_ventas_fuera_facturas_postgres import _emitida, _ver, odoo, worker  # noqa: F401
+from tests.routers.test_ventas_fuera_facturas_postgres import _emitida, _facturar, _ver, odoo, worker  # noqa: F401
 from tests.routers.test_ventas_fuera_pedidos_postgres import (  # noqa: F401
     CABLE,
     CLIENTE,
@@ -449,3 +449,30 @@ def test_a_prearmado_does_not_take_a_unit_that_is_in_a_sale(client, db, gbp, inv
     said = prearmado._validar_serial_core("rat-1", MOUSE)
     assert (said.valid, said.motivo, said.usado_en_venta_id) == (False, "InPricingSale", invoiced["id"])
     assert db.get(VentaPedido, invoiced["id"]) and db.query(SaleUnit).count() == 1
+
+
+def test_a_returned_unit_is_not_part_of_the_next_invoice_of_that_sale(client, db, gbp, invoiced, rma, worker) -> None:
+    sale, invoice = invoiced["id"], invoiced["invoice"]["id"]
+    # All of a test is one transaction, where now() stands still: the first invoice is from before.
+    db.execute(text("UPDATE ventas_documentos SET creado_el = now() - interval '1 day'"))
+    db.commit()
+    rma("RAT-1", "Nuevo")
+    assert sale_units.serials_of(db, sale) == {MOUSE: ["RAT-1"]}
+    r = client.post(f"{SALES}/{sale}/documentos/{invoice}/acreditar", json={"motivo": "Devolución demo"})
+    assert r.status_code == 202 and (worker(), worker()) == ({"issued": 1}, {"pdf": 1})
+    assert client.post(f"{SALES}/{sale}/abrir").status_code == 200
+    assert _reasons(db, sale) == ["Mouse demo: falta 1 serie de 1"]
+    assert _says(client, sale, "RAT-2")[0] == "success"
+    assert _facturar(client, client.get(f"{SALES}/{sale}").json()).status_code == 202
+    db.execute(
+        text(
+            "UPDATE ventas_documentos SET creado_el = now() + interval '1 day' WHERE id > :first AND clase = 'factura'"
+        ),
+        {"first": invoice},
+    )
+    db.commit()
+    came = worker()  # it checks the units again before sending it
+    assert came == {"issued": 1}, _ver(client, {"id": sale})["documentos"][-1]["error"]
+    seen = _read(client, sale)
+    assert (seen["done"], seen["needed"], seen["left_over"]) == (1, 1, [])
+    assert sale_units.serials_of(db, sale) == {MOUSE: ["RAT-2"]}
