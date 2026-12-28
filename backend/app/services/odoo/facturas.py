@@ -2,7 +2,7 @@
 
 The caller gives each document its own `clave`, and the same `clave` never issues two:
 
-    comprobante = emitir(factura)                          # or acreditar(clave, clave_origen, motivo)
+    comprobante = emitir(factura)                          # or acreditar(clave, clave_origen, motivo, item_ids)
     comprobante = consultar(clave)                         # None while it has not been issued
     contenido = pdf(clave)
     cerrar(clave, nota)                                    # a person found that it was not issued: never sent again
@@ -19,6 +19,7 @@ ARCA down before sending it. When ARCA's answer is lost, the next attempt first 
 
 Which ARCA: `ODOO_ARCA_AMBIENTE`, homologation unless it is set. Odoo says in every answer which one it is in, and with
 any other nothing is created, sent or returned (`AmbienteInesperado`).
+A trial product (`trial_products`) is never invoiced by production's ARCA.
 Foreign currency: `cotizacion` is pesos per unit and goes both to ARCA and to Odoo's accounting.
 """
 
@@ -27,13 +28,14 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+from collections.abc import Iterable
 from dataclasses import asdict, dataclass
 from datetime import date
 from decimal import Decimal
 from typing import Any, NoReturn, Optional
 
 from app.core.config import settings
-from app.models.venta_pedido import AMBIENTES_ARCA
+from app.models.venta_pedido import AMBIENTES_ARCA, PRODUCCION
 from app.services.afip_service import (
     CONDICION_CONSUMIDOR_FINAL,
     CONDICION_EXENTO,
@@ -51,7 +53,7 @@ from app.services.odoo.rpc import (
     OdooValidacion,
     cliente,
 )
-
+from app.services.trial_products import is_trial
 
 MOVIMIENTO = "account.move"
 # Odoo asks ARCA up to three things in this call, and ARCA may be slow.
@@ -114,6 +116,14 @@ class Renglon:
     cantidad: Decimal
     precio_neto: Decimal  # per unit, without VAT, in the invoice's currency
     iva: Decimal  # the rate: 21, 10.5
+    # What one given for free was worth, as `precio_neto`, which is 0 (owner, 28/12: the customer sees it).
+    waived_price: Optional[Decimal] = None
+
+    def odoo_price(self) -> dict[str, float]:
+        """The only place that says how a shipping given for free is printed: with its price and 100 % off."""
+        if self.waived_price:
+            return {"price_unit": float(self.waived_price), "discount": 100.0}
+        return {"price_unit": float(self.precio_neto)}
 
 
 @dataclass(frozen=True)
@@ -133,6 +143,8 @@ class Factura:
             raise ValueError("cotizacion is pesos per unit: 1 for ARS, the real rate for any other currency")
         if any(r.cantidad <= 0 or r.precio_neto < 0 for r in self.renglones):
             raise ValueError("a line needs a positive quantity and a price that is not negative")
+        if any(r.waived_price and r.precio_neto for r in self.renglones):
+            raise ValueError("a line given for free is not charged")
 
     def huella(self) -> str:
         """Identifies the content: equal amounts written differently (10, 10.00) are the same content."""
@@ -140,7 +152,11 @@ class Factura:
         def simple(valor: Any) -> str:
             return f"{valor.normalize():f}" if isinstance(valor, Decimal) else str(valor)
 
-        return hashlib.sha256(json.dumps(asdict(self), sort_keys=True, default=simple).encode()).hexdigest()
+        content = asdict(self)
+        for line in content["renglones"]:
+            if line["waived_price"] is None:  # the ones already sent did not say it
+                del line["waived_price"]
+        return hashlib.sha256(json.dumps(content, sort_keys=True, default=simple).encode()).hexdigest()
 
 
 @dataclass(frozen=True)
@@ -270,7 +286,7 @@ class _Odoo:
                         "product_id": productos[r.item_id],
                         "name": r.descripcion,
                         "quantity": float(r.cantidad),
-                        "price_unit": float(r.precio_neto),
+                        **r.odoo_price(),
                         "tax_ids": [[6, 0, [impuestos[r.iva]]]],
                     },
                 ]
@@ -361,6 +377,11 @@ def emitir(factura: Factura) -> Comprobante:
             raise ClaveReutilizada(f"{factura.clave} already belongs to another document")
         if estado["estado"] == "emitida":
             return _comprobante(factura.clave, estado)
+        # One that may have been issued has to be asked for: refusing it here would hide it. It
+        # cannot be sent to the real ARCA either: one of homologation was already refused by `_del_ambiente`.
+        if estado["estado"] != "incierta" and settings.ODOO_ARCA_AMBIENTE == PRODUCCION:
+            if prueba := [r.descripcion for r in factura.renglones if is_trial(r.item_id)]:
+                raise FacturaNoEmitida(f"{prueba[0]} es un producto de prueba: no se puede facturar de verdad")
         if estado.get("huella") != factura.huella():
             estado = _preparar(odoo, factura, estado)
     except OdooNoResponde as exc:
@@ -375,14 +396,19 @@ def emitir(factura: Factura) -> Comprobante:
     return _enviar(odoo, factura.clave)
 
 
-def acreditar(clave: str, clave_origen: str, motivo: str) -> Comprobante:
+def acreditar(clave: str, clave_origen: str, motivo: str, item_ids: Iterable[int]) -> Comprobante:
     """Issue the credit note for the whole of an issued invoice, at the invoice's own exchange rate, or return it if
-    this `clave` was already issued. Raises as `emitir`."""
+    this `clave` was already issued. `item_ids`: the products of the invoice. Raises as `emitir`."""
     odoo = _Odoo()
     pedido = (MOVIMIENTO, "pricing_acreditar", clave, clave_origen, motivo)
     try:
-        if odoo.estado(clave).get("huella"):  # only an invoice has it
+        estado = odoo.estado(clave)
+        if estado.get("huella"):  # only an invoice has it
             raise ClaveReutilizada(f"{clave} already belongs to an invoice")
+        # As in `emitir`: one that was issued, or may have been, is not hidden.
+        if estado["estado"] not in ("emitida", "incierta") and settings.ODOO_ARCA_AMBIENTE == PRODUCCION:
+            if any(is_trial(i) for i in item_ids):
+                raise FacturaNoEmitida("La factura tiene un producto de prueba: no se puede acreditar de verdad")
         try:
             odoo.llamar(*pedido)
         except OdooValidacion:

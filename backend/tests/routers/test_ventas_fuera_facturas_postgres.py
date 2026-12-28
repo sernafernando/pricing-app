@@ -14,23 +14,20 @@ from decimal import Decimal
 from types import SimpleNamespace
 
 import pytest
-from fastapi.testclient import TestClient
-from pypdf import PdfReader, PdfWriter
-from sqlalchemy import select, text
-from sqlalchemy.orm import Session
-
 from app.core.config import settings
+from app.models.configuracion import Configuracion
 from app.models.document_message import DocumentMessage
 from app.models.notificacion import Notificacion
 from app.models.odoo_cliente import OdooCliente
-from app.models.odoo_producto import OdooProducto
+from app.models.odoo_producto import SINCRONIZADO, OdooProducto
 from app.models.producto import ProductoERP
 from app.models.tb_customer import TBCustomer
+from app.models.trial_product import FIRST_TRIAL_ITEM, TrialProduct
 from app.models.usuario import Usuario
 from app.models.venta_pedido import NO_APLICA, VentaDocumento, VentaPedido
+from app.services import trial_products, ventas_fuera_motivos, ventas_pedidos
 from app.services import ventas_documentos_envio as envio
-from app.services import ventas_pedidos
-from app.services.odoo import clientes, facturas
+from app.services.odoo import clientes, facturas, on_choice
 from app.services.odoo.credenciales import PERMISO_GESTIONAR
 from app.services.odoo.rpc import (
     Identidad,
@@ -41,6 +38,11 @@ from app.services.odoo.rpc import (
     OdooValidacion,
 )
 from app.workers.handlers.odoo_invoices import OdooInvoicesHandler
+from fastapi.testclient import TestClient
+from pypdf import PdfReader, PdfWriter
+from sqlalchemy import select, text
+from sqlalchemy.orm import Session
+
 from tests.routers._pg_app import engine  # noqa: F401 - Postgres instead of the conftest's SQLite
 from tests.routers.test_ventas_fuera_pedidos_postgres import (  # noqa: F401 - fixtures
     ANA,
@@ -94,6 +96,7 @@ def odoo(monkeypatch: pytest.MonkeyPatch) -> FakeOdoo:
 def venta(client: TestClient, db: Session, usuario: Usuario, odoo: FakeOdoo) -> dict:
     """A saved draft that can be invoiced: 3 cables with 21 % and a mouse with 10.5 %, $ 1.469,82."""
     db.get(OdooCliente, CLIENTE).marcar_odoo_creado(40)
+    db.add(Configuracion(clave=on_choice.SWITCH, valor=on_choice.ON, tipo="string"))
     db.flush()
     usuario._permisos_cache = {PERMISO, FACTURAR, PERMISO_GESTIONAR}
     return _guardar(client)
@@ -236,6 +239,44 @@ def test_a_credit_note_for_the_whole_invoice(client, odoo, venta, worker) -> Non
     assert (
         client.post(f"{URL}/{venta['id']}/documentos/{nota['id']}/acreditar", json={"motivo": "xxx"}).status_code == 404
     )
+
+
+def test_a_trial_product_is_not_credited_once_production_is_open(
+    client, db, odoo, venta, worker, usuario, monkeypatch
+) -> None:
+    db.add(
+        TrialProduct(
+            item_id=FIRST_TRIAL_ITEM,
+            code="PRUEBA",
+            name="Monitor de prueba",
+            ean="29" + "0" * 11,
+            vat=21,
+            cost=1,
+            price=2,
+        )
+    )
+    db.add(
+        OdooProducto(
+            pricing_item_id=FIRST_TRIAL_ITEM,
+            odoo_product_id=103,
+            odoo_template_id=103,
+            estado=SINCRONIZADO,
+            hash_enviado="x",
+        )
+    )
+    db.flush()
+    odoo.productos[FIRST_TRIAL_ITEM] = 103
+    usuario._permisos_cache.add(trial_products.PERMISSION)
+    trial = _guardar(client, lineas=[_linea("100", item_id=FIRST_TRIAL_ITEM)])
+    invoice = _emitida(client, trial, worker)
+    path = f"{URL}/{trial['id']}/documentos/{invoice['id']}/acreditar"
+    assert client.post(path, json={"motivo": "Devolución demo"}).status_code == 202
+    monkeypatch.setattr(settings, "ODOO_ARCA_AMBIENTE", "production")
+    monkeypatch.setattr(ventas_fuera_motivos, "sin_habilitar", lambda: None)
+    odoo.ambiente = "production"
+    assert (worker(), odoo.emitidas, len(odoo.movimientos)) == ({"refused": 1}, 1, 1)
+    note = db.query(VentaDocumento).filter_by(pedido_id=trial["id"], clase="nota_credito").one()
+    assert note.estado == "rechazado" and "producto de prueba" in note.ultimo_error
 
 
 # --- Never two ---------------------------------------------------------------------------------------------------
@@ -780,7 +821,7 @@ def _sin_condicion(db: Session) -> None:
         (_cliente(cust_taxnumber="30-00000000-1"), "documento del cliente está mal", "cust_id"),
         (_cliente(cust_taxnumber="20123456"), "necesita CUIT", "cust_id"),
         (_sin_condicion, "condición de IVA", "cust_id"),
-        (_sin_odoo, "Cable demo: Falta pasarlo a Odoo", "item_id"),
+        (_sin_odoo, "Cable demo: Todavía no está en Odoo", "item_id"),
         (_producto(activo=False), "Cable demo: Está dado de baja", "item_id"),
         (_producto(iva=5.0), "Cable demo: Su IVA todavía no está habilitado", "item_id"),
         (lambda db: db.execute(text("UPDATE ventas_pedido_lineas SET iva = 2.5")), "Su IVA todavía", "item_id"),
@@ -797,6 +838,26 @@ def test_what_is_missing_is_said_and_nothing_is_sent(client, db, odoo, venta, ro
     r = _facturar(client, venta, total=vista["total"])
     assert r.status_code == 422 and texto in _mensaje(r)
     assert (db.query(VentaDocumento).count(), db.get(VentaPedido, venta["id"]).estado) == (0, "borrador")
+
+
+def test_with_the_pass_to_odoo_off_it_is_said_in_plain_words(client, db, odoo, venta) -> None:
+    db.get(Configuracion, on_choice.SWITCH).valor = "apagada"
+    _sin_llegar(db)
+    db.query(OdooCliente).update({"origen": "backfill"})  # chosen, not created from Pricing
+    _sin_odoo(db)
+    db.commit()
+    db.expire_all()
+    vista = _ver(client, venta)
+    assert vista["puede_facturar"] is False
+    assert [m["texto"] for m in vista["motivos"]] == [f"Cliente: {on_choice.OFF}", f"Cable demo: {on_choice.OFF}"]
+
+
+def test_a_customer_that_arrives_while_it_is_read_is_no_reason(client, db, odoo, venta, monkeypatch) -> None:
+    _sin_llegar(db)
+    db.commit()
+    db.expire_all()
+    monkeypatch.setattr(on_choice, "customer_notice", lambda *_: None)
+    assert _ver(client, venta)["motivos"] == []
 
 
 def test_what_broke_after_the_button_is_refused_before_sending(client, db, odoo, venta, worker) -> None:

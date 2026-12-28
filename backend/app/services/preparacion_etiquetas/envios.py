@@ -15,10 +15,11 @@ import unicodedata
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
-from typing import Awaitable, Callable, Optional
+from typing import Awaitable, Callable, Collection, Optional
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import or_
+from sqlalchemy import func, or_
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Session
 
 from app.core.constants import BUSINESS_TIMEZONE
@@ -29,6 +30,7 @@ from app.models.etiqueta_envio import EtiquetaEnvio
 from app.models.ml_orders_ops import MlOrderItemOps, MlOrdersOps, MlShipmentOps
 from app.models.preparacion_etiquetas_config import CONFIG_ID, PreparacionEtiquetasConfig
 from app.models.tb_item import TBItem
+from app.services.etiquetas import zonas_apagadas
 from app.services.preparacion_etiquetas import copias
 from app.services.preparacion_etiquetas.clasificacion import Cortes, MedidasProducto, bulto
 from app.services.preparacion_etiquetas.impresiones import reclamados_de
@@ -43,6 +45,10 @@ TURBO_SHIPPING_METHOD_ID = "515282"
 LOGISTICAS = ("self_service", "cross_docking")
 PENDIENTE = "ready_to_print"
 IMPRESO = "printed"
+# What a printed Colecta label becomes at ML while the parcel waits or is picked up: ML has it printed too.
+IMPRESOS_ML = (IMPRESO, "ready_for_pickup", "in_hub")
+# ML has not enabled the label yet (`pending` / `buffered`): it cannot be printed.
+RETENIDO = "pending"
 # Address type, from ML's `receiver_address.delivery_preference`.
 COMERCIAL = "comercial"
 PARTICULAR = "particular"
@@ -104,6 +110,18 @@ def dia_de_despacho(envio: MlShipmentOps) -> Optional[date]:
     return momento.astimezone(ZONA_NEGOCIO).date()
 
 
+def dia_que_habilita(envio: MlShipmentOps) -> Optional[date]:
+    """The day ML says it enables a held label, `shipping_option.buffering.date`. ML writes the plain day at 00:00Z (the
+    same day as its dispatch, 71 of 71 on 28/12): taken as written, never moved to Argentina's zone. Only to show it:
+    labels already enabled carry it too, so `status` decides."""
+    opcion = (envio.raw_shipment or {}).get("shipping_option") or {}
+    valor = (opcion.get("buffering") or {}).get("date")
+    try:
+        return date.fromisoformat(valor[:10]) if isinstance(valor, str) else None
+    except ValueError:
+        return None
+
+
 def domicilio_de(envio: MlShipmentOps) -> str:
     return _DOMICILIO_ML.get((envio.receiver_address or {}).get("delivery_preference"), SIN_DATO)
 
@@ -122,6 +140,14 @@ def _cp(envio: MlShipmentOps) -> Optional[str]:
     return str(cp).strip() if cp else None
 
 
+def fuera_de_zona(db: Session, logistica_id: Optional[int], envios: list) -> dict[str, str]:
+    """The Flex/Turbo shipments of a zone the chosen mensajería does not do, with the zone's name."""
+    if logistica_id is None:
+        return {}
+    cps = {str(e.shipment_id): _cp(e) for e in envios if tipo_envio(e) in CON_ZONA}
+    return zonas_apagadas.fuera_de_zona(db, logistica_id, cps)
+
+
 def zonas_de(db: Session, envios: list) -> dict[int, Optional[str]]:
     """Zone of each Flex/Turbo shipment; None for Colecta, which does not use cordones."""
     con_zona = [e for e in envios if tipo_envio(e) in CON_ZONA]
@@ -136,17 +162,79 @@ def zonas_de(db: Session, envios: list) -> dict[int, Optional[str]]:
     return zonas
 
 
-def envios_imprimibles(db: Session, incluir_impresos: bool, shipment_ids: Optional[list[int]] = None) -> list:
-    substatus = (PENDIENTE, IMPRESO) if incluir_impresos else (PENDIENTE,)
-    q = db.query(MlShipmentOps).filter(
-        MlShipmentOps.status == "ready_to_ship",
-        MlShipmentOps.substatus.in_(substatus),
+# What `tipo_envio` and `dia_de_despacho` read of a shipment, without bringing ML's whole answer.
+_SOLO_EL_DIA = (
+    MlShipmentOps.shipment_id,
+    MlShipmentOps.logistic_type,
+    func.jsonb_build_object("shipping_option", MlShipmentOps.raw_shipment["shipping_option"], type_=JSONB).label(
+        "raw_shipment"
+    ),
+)
+
+
+def _envios(
+    db: Session,
+    status: str,
+    substatus: Optional[tuple],
+    shipment_ids: Optional[list[int]] = None,
+    columnas: tuple = (MlShipmentOps,),
+) -> list:
+    q = db.query(*columnas).filter(
+        MlShipmentOps.status == status,
         MlShipmentOps.logistic_type.in_(LOGISTICAS),
         MlShipmentOps.date_created >= datetime.now(timezone.utc) - timedelta(days=VENTANA_DIAS),
     )
+    if substatus is not None:
+        q = q.filter(MlShipmentOps.substatus.in_(substatus))
     if shipment_ids is not None:
         q = q.filter(MlShipmentOps.shipment_id.in_(shipment_ids))
     return q.order_by(MlShipmentOps.date_created, MlShipmentOps.shipment_id).all()
+
+
+def envios_imprimibles(db: Session, incluir_impresos: bool, shipment_ids: Optional[list[int]] = None) -> list:
+    return _envios(db, "ready_to_ship", (PENDIENTE, IMPRESO) if incluir_impresos else (PENDIENTE,), shipment_ids)
+
+
+def envios_retenidos(db: Session, shipment_ids: Optional[list[int]] = None) -> list:
+    """The shipments whose label ML has not enabled yet."""
+    return _envios(db, RETENIDO, None, shipment_ids)
+
+
+def es_de_la_vista(envio: MlShipmentOps, fecha: Optional[date]) -> bool:
+    """Whether the shipment belongs to the list on screen, which is also what a print may take: with `fecha` ("Ver
+    etiquetas de mañana"), exactly the ones to dispatch that day; without it, today's, the late ones and the ones ML
+    gave no dispatch day. The two never mix."""
+    dia = dia_de_despacho(envio)
+    if fecha is not None:
+        return dia == fecha
+    return dia is None or dia <= datetime.now(ZONA_NEGOCIO).date()
+
+
+def proximo_dia(db: Session, tipo: Optional[str]) -> dict:
+    """The next dispatch day after today that has labels of this shipping type (a Sunday or a holiday has none), and how
+    many can be printed, are printed already or ML still holds back. Tomorrow, in zero, when there is none. A day
+    already printed whole is still the next one."""
+    hoy = datetime.now(ZONA_NEGOCIO).date()
+    pendientes = _envios(db, "ready_to_ship", (PENDIENTE,), columnas=_SOLO_EL_DIA)
+    impresos = _envios(db, "ready_to_ship", IMPRESOS_ML, columnas=_SOLO_EL_DIA)
+    retenidos = _envios(db, RETENIDO, None, columnas=_SOLO_EL_DIA)
+
+    def dias(envios: list) -> dict[str, date]:
+        con_dia = {str(e.shipment_id): dia_de_despacho(e) for e in envios if not tipo or tipo_envio(e) == tipo}
+        return {sid: dia for sid, dia in con_dia.items() if dia is not None and dia > hoy}
+
+    por_imprimir, ya_impresos, sin_habilitar = dias(pendientes), dias(impresos), dias(retenidos)
+    todos = [*por_imprimir.values(), *ya_impresos.values(), *sin_habilitar.values()]
+    fecha = min(todos, default=hoy + timedelta(days=1))
+    del_dia = [sid for sid, dia in por_imprimir.items() if dia == fecha]
+    # Printed from this tab, before ML's sync says so.
+    reclamados = set(reclamados_de(db, del_dia))
+    return {
+        "fecha": fecha,
+        "para_imprimir": len(del_dia) - len(reclamados),
+        "impresas": sum(dia == fecha for dia in ya_impresos.values()) + len(reclamados),
+        "sin_habilitar": sum(dia == fecha for dia in sin_habilitar.values()),
+    }
 
 
 def envios_por_id(db: Session, shipment_ids: set[str]) -> list:
@@ -202,11 +290,19 @@ def listar(
     precio_min: Optional[Decimal] = None,
     precio_max: Optional[Decimal] = None,
     buscar: Optional[list[int]] = None,
+    fecha_despacho: Optional[date] = None,
+    logistica_id: Optional[int] = None,
 ) -> list[dict]:
     """Printable shipments with their products, units, parcel size, address type, zone, ML sale price and dispatch
     day, oldest first. The price range leaves out the shipments priced outside it; a shipment without a price stays
     (S4). Only what ML expects dispatched today or earlier (late) is listed: a label for a later colecta or Flex day
     is not today's work; one without a dispatch day stays, marked "sin fecha de despacho".
+
+    `fecha_despacho` ("Ver etiquetas de mañana"): only the ones to dispatch that day instead, plus the ones whose label
+    ML has not enabled yet, marked `sin_habilitar`; its printed ones include what was printed on ML's own site.
+
+    `logistica_id`, the chosen mensajería: the ones still to print of a zone it does not do are marked `fuera_de_zona`
+    (the zone's name), never left out in silence.
 
     `buscar`: exactly these shipments, whatever the other filters but the shipping type, printed ones included. The ones
     whose label's copy is kept, in any state and of any day; the rest, with the dispatch day limit of the list."""
@@ -215,16 +311,21 @@ def listar(
         tamano = domicilio = zona = precio_min = precio_max = None
         incluir_impresos = True
         guardados = copias.con_copia(db, map(str, buscar))
-    hoy = datetime.now(ZONA_NEGOCIO).date()
     despacho = {}
     envios_del_dia = []
     encontrados = envios_imprimibles(db, incluir_impresos, buscar)
+    retenidos: set[int] = set()
+    if fecha_despacho is not None:
+        if incluir_impresos:
+            encontrados += _envios(db, "ready_to_ship", tuple(s for s in IMPRESOS_ML if s != IMPRESO), buscar)
+        sin_habilitar = envios_retenidos(db, buscar)
+        retenidos = {e.shipment_id for e in sin_habilitar}
+        encontrados += sin_habilitar
     vistos = {str(e.shipment_id) for e in encontrados}
     encontrados += envios_por_id(db, guardados - vistos)
     for e in encontrados:
-        dia = dia_de_despacho(e)
-        if dia is None or dia <= hoy or str(e.shipment_id) in guardados:
-            despacho[e.shipment_id] = dia
+        if es_de_la_vista(e, fecha_despacho) or str(e.shipment_id) in guardados:
+            despacho[e.shipment_id] = dia_de_despacho(e)
             envios_del_dia.append(e)
     envios = envios_del_dia
     # What this tab printed (or is printing) is not pending anymore, even before ML's sync moves it to `printed`.
@@ -268,8 +369,9 @@ def listar(
 
     cortes = cortes_de(cargar_config(db))
     ya_salidos = reclamados | guardados
-    impreso = {e.shipment_id: e.substatus == IMPRESO or str(e.shipment_id) in ya_salidos for e in envios}
+    impreso = {e.shipment_id: e.substatus in IMPRESOS_ML or str(e.shipment_id) in ya_salidos for e in envios}
     originales = fechas_originales(db, [e for e in envios if impreso[e.shipment_id]])
+    afuera = fuera_de_zona(db, logistica_id, [e for e in envios if not impreso[e.shipment_id]])
     resultado = []
     for e in envios:
         productos = list(productos_por_envio[e.shipment_id].values())
@@ -290,7 +392,12 @@ def listar(
                 "domicilio": domicilio_de(e),
                 "zona": zonas[e.shipment_id],
                 "impreso": impreso[e.shipment_id],
-                "fuera": None if e.status == "ready_to_ship" else FUERA.get(e.status, "despachado"),
+                "fuera": None
+                if e.status == "ready_to_ship" or e.shipment_id in retenidos
+                else FUERA.get(e.status, "despachado"),
+                "sin_habilitar": e.shipment_id in retenidos,
+                "habilita_el": dia_que_habilita(e) if e.shipment_id in retenidos else None,
+                "fuera_de_zona": afuera.get(str(e.shipment_id)),
                 # Printed: the date of its first print, which a reprint keeps (no date modal on a reprint).
                 "fecha_envio_original": originales.get(e.shipment_id),
                 "fecha": e.date_created,
@@ -421,8 +528,20 @@ def impresa_en_ml(envio_ml: dict) -> bool:
 SIN_CONFIRMAR = "No se pudo confirmar con ML si ya está impresa; reintentá"
 
 
+def de_otra_lista(envio: MlShipmentOps) -> str:
+    dia = dia_de_despacho(envio)
+    cuando = f"se despacha el {dia:%d/%m}" if dia else "ML no mandó su día de despacho"
+    return f"No es de esta lista: {cuando}. Actualizá la lista"
+
+
 def validar_pedido(
-    db: Session, shipment_ids: list[str], en_ml: Optional[dict[str, dict]] = None, exigir_ml: bool = False
+    db: Session,
+    shipment_ids: list[str],
+    en_ml: Optional[dict[str, dict]] = None,
+    exigir_ml: bool = False,
+    fecha_despacho: Optional[date] = None,
+    logistica_id: Optional[int] = None,
+    asignar_igual: Collection[str] = (),
 ) -> Pedido:
     """The asked shipments that can be printed now (pending or already printed at ML), and why the rest not.
 
@@ -430,12 +549,18 @@ def validar_pedido(
     our stored copy, which can be stale (16/12: labels printed from ML still `ready_to_print` here). A shipment ML no
     longer has ready to ship (cancelled, pack split) is not printable; one ML printed is `impresos_ml`. With
     `exigir_ml` (every print but an explicit reprint) a shipment ML did not answer (error, 429, out of time) is not
-    printed (`SIN_CONFIRMAR`): our copy alone could print it twice. Without it, our copy decides."""
+    printed (`SIN_CONFIRMAR`): our copy alone could print it twice. Without it, our copy decides.
+
+    `fecha_despacho` is the day of the list it was printed from (None = today's list): one of another day is refused
+    (`es_de_la_vista`), so a batch never mixes them. `logistica_id` is the chosen mensajería: a shipment of a zone it
+    does not do is refused, unless the person accepted it (`asignar_igual`). A reprint is of a label already out, of any day and whoever took it."""
     en_ml = en_ml or {}
     pedidos = list(dict.fromkeys(str(s) for s in shipment_ids))
     # ASCII digits only: str.isdigit() also takes "²", which int() refuses.
     numericos = [int(s) for s in pedidos if s.isascii() and s.isdigit()]
-    imprimibles = {str(e.shipment_id): e for e in envios_imprimibles(db, True, numericos)}
+    # A reprint also takes the ones past `printed` (a Colecta printed on ML's site): ML says whether it gives the label.
+    substatus = (PENDIENTE, IMPRESO) if exigir_ml else (PENDIENTE, *IMPRESOS_ML)
+    imprimibles = {str(e.shipment_id): e for e in _envios(db, "ready_to_ship", substatus, numericos)}
     imprimibles = {
         sid: e for sid, e in imprimibles.items() if en_ml.get(sid, {}).get("status", "ready_to_ship") == "ready_to_ship"
     }
@@ -443,18 +568,24 @@ def validar_pedido(
     sin_confirmar = (
         {sid for sid, e in imprimibles.items() if sid not in en_ml and e.substatus == PENDIENTE} if exigir_ml else set()
     )
-    validos = [sid for sid in pedidos if sid in imprimibles and sid not in sin_confirmar]
-    errores = [
-        {
-            "shipment_id": sid,
-            "error": SIN_CONFIRMAR if sid in sin_confirmar else "El envío no está listo para imprimir",
+    motivos = {sid: SIN_CONFIRMAR for sid in sin_confirmar}
+    if exigir_ml:
+        motivos |= {sid: de_otra_lista(e) for sid, e in imprimibles.items() if not es_de_la_vista(e, fecha_despacho)}
+        afuera = fuera_de_zona(db, logistica_id, list(imprimibles.values()))
+        motivos |= {
+            sid: f"La mensajería elegida no hace {zona}" for sid, zona in afuera.items() if sid not in asignar_igual
         }
+    validos = [sid for sid in pedidos if sid in imprimibles and sid not in motivos]
+    errores = [
+        {"shipment_id": sid, "error": motivos.get(sid, "El envío no está listo para imprimir")}
         for sid in pedidos
         if sid not in validos
     ]
     tipos = {sid: tipo_envio(imprimibles[sid]) for sid in validos}
     familia = {sid: COLECTA if tipo == COLECTA else FLEX for sid, tipo in tipos.items()}
-    impresos_ml = {sid for sid in validos if imprimibles[sid].substatus == IMPRESO or impresa_en_ml(en_ml.get(sid, {}))}
+    impresos_ml = {
+        sid for sid in validos if imprimibles[sid].substatus in IMPRESOS_ML or impresa_en_ml(en_ml.get(sid, {}))
+    }
     return Pedido(pedidos, validos, familia, tipos, impresos_ml, errores)
 
 

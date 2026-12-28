@@ -20,6 +20,7 @@ from app.models.etiqueta_colecta import EtiquetaColecta
 from app.models.etiqueta_envio import EtiquetaEnvio
 from app.models.etiqueta_envio_logistica_historial import EtiquetaEnvioLogisticaHistorial
 from app.models.logistica import Logistica
+from app.models.logistica_cp_apagado import LogisticaCpApagado
 from app.models.ml_publicaciones_preset import MlPublicacionesPreset
 from app.models.ml_orders_ops import MlOpsSyncCursor, MlOrderItemOps, MlOrdersOps, MlShipmentOps
 from app.models.preparacion_etiquetas_config import PreparacionEtiquetasConfig, PreparacionEtiquetasConfigHistorial
@@ -43,6 +44,8 @@ TABLES = [
     CodigoPostalCordon.__table__,
     # `etiquetas_envio` loads its logística, transporte and operador with the row.
     Logistica.__table__,
+    # The zones each mensajería does not do.
+    LogisticaCpApagado.__table__,
     Transporte.__table__,
     Operador.__table__,
     Usuario.__table__,

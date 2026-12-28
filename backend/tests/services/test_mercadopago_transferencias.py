@@ -64,8 +64,10 @@ class MercadoPago:
         self.pagos = [_pago(5001, 1500.50)]
         self.archivo = ARCHIVO.encode()
         self.respuesta_post = 202
+        self.cuerpo_post = b'{"id": 1, "status": "pending"}'
         self.falla: int | None = None
         self.falla_bajar: int | None = None
+        self.tarea: dict | int = {"id": 1, "status": "pending", "user_id": 123, "file_name": None}  # int = HTTP error
 
     def listo(self, desde: str, hasta: str, creado: datetime, nombre: str = "release-1.csv", **otros) -> None:
         self.informes.append(
@@ -92,7 +94,7 @@ class MercadoPago:
             self.creados.append(json.loads(request.content))
             if self.respuesta_post == 0:
                 raise httpx.ReadTimeout("lost", request=request)
-            return httpx.Response(self.respuesta_post, json={"id": 1, "status": "pending"})
+            return httpx.Response(self.respuesta_post, content=self.cuerpo_post)
         if ruta == "/v1/payments/search":
             assert request.url.params["operation_type"] == "account_fund"
             desplazamiento = int(request.url.params["offset"])
@@ -100,6 +102,10 @@ class MercadoPago:
             return httpx.Response(200, json={"results": pagina, "paging": {"total": len(self.pagos)}})
         if ruta == "/v1/account/release_report/list":
             return httpx.Response(200, json=self.informes)
+        if ruta == "/v1/account/release_report/task/1":
+            if isinstance(self.tarea, int):
+                return httpx.Response(self.tarea, text="texto interno con datos")
+            return httpx.Response(200, json=self.tarea)
         return httpx.Response(self.falla_bajar or 200, content=self.archivo)
 
 
@@ -563,12 +569,408 @@ def test_a_huge_or_broken_file_is_an_error_with_a_reason(mp, monkeypatch):
         archivo.leer(b"PK not a workbook")
 
 
-def test_a_report_never_finished_fails_after_two_hours(client, auth_headers, ver, correr, db, monkeypatch):
+def test_a_report_never_finished_fails_after_a_day(client, auth_headers, ver, correr, db, monkeypatch):
     _pedir(client, auth_headers)
     correr()
-    monkeypatch.setattr(informes, "ahora", lambda: AHORA + timedelta(hours=2, minutes=1))
+    monkeypatch.setattr(informes, "ahora", lambda: AHORA + timedelta(hours=24, minutes=1))
     correr()
     assert db.query(MpInforme).one().estado == FALLO
+
+
+def _tarea(mp, **cambios) -> None:
+    mp.tarea = {**mp.tarea, **cambios}
+
+
+def test_the_task_of_the_post_is_kept_and_followed(client, auth_headers, ver, mp, correr, db):
+    _pedir(client, auth_headers)
+    correr()
+    informe = db.query(MpInforme).one()
+    assert (informe.mp_task_id, informe.mp_task_status) == (1, "pending")
+    _tarea(mp, status="processing")
+    correr()
+    assert (informe.estado, informe.mp_task_status) == (GENERANDO, "processing")
+    # Finished and not in the list: its own task gives the file.
+    _tarea(mp, status="processed", file_name="release-1.csv", currency_id="ARS")
+    correr()
+    assert (informe.estado, informe.mp_task_status) == (LISTO, "processed") and len(mp.creados) == 1
+    assert _get(client, auth_headers, sentido="enviadas")["totales"]
+
+
+@pytest.mark.parametrize("estado", ["failed", "deleted"])
+def test_a_task_mercado_pago_gave_up_fails_at_once_with_its_reason(client, auth_headers, ver, mp, correr, db, estado):
+    _pedir(client, auth_headers)
+    correr()
+    _tarea(mp, status=estado)
+    correr()
+    informe = db.query(MpInforme).one()
+    assert informe.estado == FALLO and informe.mp_task_status == estado and f"«{estado}»" in informe.error
+
+
+def test_a_report_never_finished_says_how_mercado_pago_left_it(client, auth_headers, ver, mp, correr, db, monkeypatch):
+    _pedir(client, auth_headers)
+    correr()
+    monkeypatch.setattr(informes, "ahora", lambda: AHORA + timedelta(hours=24, minutes=1))
+    correr()
+    assert "24 horas" in db.query(MpInforme).one().error and "«pending»" in db.query(MpInforme).one().error
+
+
+@pytest.mark.parametrize("tarea", [404, 500, {"id": 1, "user_id": 999, "status": "failed"}, {"id": 1, "user_id": 123}])
+def test_a_task_that_cannot_be_read_leaves_the_list_as_before(client, auth_headers, ver, mp, correr, db, tarea):
+    _pedir(client, auth_headers)
+    correr()
+    mp.tarea = tarea
+    correr()
+    assert db.query(MpInforme).one().estado == GENERANDO
+    mp.listo("2026-11-01T03:00:00Z", "2026-11-04T02:59:59Z", AHORA)
+    correr()
+    assert db.query(MpInforme).one().estado == LISTO
+
+
+@pytest.mark.parametrize("cuerpo", [b"", b"[]", b'{"id": "x"}', b'{"id": true, "status": 5}'])
+def test_an_accepted_report_without_a_readable_task_is_still_looked_for(
+    client, auth_headers, ver, mp, correr, db, cuerpo
+):
+    mp.cuerpo_post = cuerpo
+    _pedir(client, auth_headers)
+    correr()
+    assert db.query(MpInforme).one().mp_task_id is None
+    mp.listo("2026-11-01T03:00:00Z", "2026-11-04T02:59:59Z", AHORA)
+    correr()
+    assert db.query(MpInforme).one().estado == LISTO and len(mp.creados) == 1
+
+
+def test_an_unread_file_only_the_task_knows_is_read_again(client, auth_headers, ver, mp, correr, db, monkeypatch):
+    _pedir(client, auth_headers)
+    correr()
+    _tarea(mp, status="processed", file_name="release-1.csv")
+    bueno, mp.archivo = mp.archivo, b"PK broken"
+    correr()
+    assert db.query(MpInforme).one().estado == FALLO
+    mp.archivo = bueno
+    _media_hora_despues(monkeypatch)
+    _pedir(client, auth_headers)
+    tarea, mp.tarea = mp.tarea, 500  # a passing failure never forgets the file
+    correr()
+    informe = db.query(MpInforme).one()
+    assert (informe.estado, informe.archivo) == (GENERANDO, "release-1.csv")
+    mp.tarea = tarea
+    correr()
+    assert db.query(MpInforme).one().estado == LISTO and len(mp.creados) == 1
+
+
+def test_a_file_that_is_not_there_is_forgotten_and_another_report_can_be_asked(
+    client, auth_headers, ver, mp, correr, db, monkeypatch
+):
+    _pedir(client, auth_headers)
+    correr()
+    _tarea(mp, status="processed", file_name="release-1.csv")  # the list never has it
+    mp.falla_bajar = 404
+    correr()
+    informe = db.query(MpInforme).one()
+    assert (informe.estado, informe.archivo) == (FALLO, None) and "hay que pedir otro" in informe.error
+    _media_hora_despues(monkeypatch)
+    _pedir(client, auth_headers)
+    correr()
+    assert len(mp.creados) == 2
+
+
+@pytest.mark.parametrize(("codigo", "estado"), [(404, FALLO), (429, GENERANDO), (500, GENERANDO)])
+def test_a_file_the_list_has_or_a_passing_failure_is_kept(client, auth_headers, ver, mp, correr, db, codigo, estado):
+    _pedir(client, auth_headers)
+    correr()
+    if codigo == 404:
+        mp.listo("2026-11-01T03:00:00Z", "2026-11-04T02:59:59Z", AHORA)
+    _tarea(mp, status="processed", file_name="release-1.csv")
+    mp.falla_bajar = codigo
+    correr()
+    informe = db.query(MpInforme).one()
+    assert (informe.estado, informe.archivo) == (estado, "release-1.csv")
+
+
+def test_reports_that_fail_at_once_are_asked_again_more_and_more_apart(
+    client, auth_headers, ver, mp, correr, db, monkeypatch
+):
+    _tarea(mp, status="failed")
+    pedidos = []
+    for minuto in range(0, 24 * 60, 10):  # somebody insists all day
+        monkeypatch.setattr(informes, "ahora", lambda m=minuto: AHORA + timedelta(minutes=m))
+        antes = len(mp.creados)
+        assert _pedir(client, auth_headers).status_code == 202
+        correr()
+        correr()
+        if len(mp.creados) > antes:
+            pedidos.append(minuto)
+            (tramo,) = _get(client, auth_headers, sentido="enviadas")["enviadas"]["tramos"]
+            espera = datetime.fromisoformat(tramo["reintentar_desde"]) - informes.ahora()
+            assert espera == timedelta(minutes=[30, 120, 480, 1440][len(pedidos) - 1])
+    assert pedidos == [0, 30, 150, 630]  # 4 in a day: never the 5 of one person
+
+
+def _fallidos(db, usuario_id: int, veces: int = 3, desde: int = 1, hasta: int = 3) -> None:
+    """That many failures in a row, the last one just now: the next request waits hours."""
+    for n in range(veces):
+        momento = (AHORA - timedelta(minutes=veces - 1 - n)).astimezone(UTC)
+        db.add(
+            MpInforme(
+                desde=date(2026, 11, desde),
+                hasta=date(2026, 11, hasta),
+                corte_at=datetime(2026, 11, hasta + 1, 2, 59, 59, tzinfo=UTC),
+                estado=FALLO,
+                error="Mercado Pago no hizo el informe",
+                pedido_por_id=usuario_id,
+                pedido_at=momento,
+                generado_at=momento,
+                terminado_at=momento,
+            )
+        )
+    db.commit()
+
+
+WEB = ("2026-11-01T03:00:00Z", "2026-11-04T02:59:59Z", AHORA + timedelta(minutes=5), "web.csv")
+
+
+def test_a_report_made_on_the_website_is_used_without_waiting_nor_spending(
+    client, auth_headers, ver, mp, correr, db, active_user, monkeypatch
+):
+    _fallidos(db, active_user.id)
+    monkeypatch.setattr(settings, "MP_REPORTS_PER_USER_PER_DAY", 3)  # nothing left today
+    monkeypatch.setattr(informes, "ahora", lambda: AHORA + timedelta(minutes=10))
+    mp.listo(*WEB)
+    assert _pedir(client, auth_headers).json()["tramos"][0]["estado"] == "en preparación"
+    correr()
+    assert _get(client, auth_headers, sentido="enviadas")["enviadas"]["completas"] is True
+    assert mp.creados == []
+    monkeypatch.setattr(settings, "MP_REPORTS_PER_USER_PER_DAY", 4)  # and it did not count as one more
+    assert _pedir(client, auth_headers, "2026-11-10", "2026-11-10").status_code == 202
+
+
+def test_a_website_report_of_some_of_the_days_serves_those(client, auth_headers, ver, mp, correr, db, active_user):
+    _fallidos(db, active_user.id)
+    mp.listo("2026-11-02T03:00:00Z", *WEB[1:])
+    tramos = _pedir(client, auth_headers).json()["tramos"]
+    assert [(t["desde"], t["estado"]) for t in tramos] == [("2026-11-01", FALLO), ("2026-11-02", "en preparación")]
+    correr()
+    assert mp.creados == [] and db.query(MpInforme).filter_by(estado=LISTO).one().desde == date(2026, 11, 2)
+
+
+@pytest.mark.parametrize("caso", ["none", "older", "unfinished", "list down"])
+def test_without_a_newer_finished_report_the_wait_goes_on(client, auth_headers, ver, mp, correr, db, active_user, caso):
+    _fallidos(db, active_user.id)
+    if caso == "older":  # the worker already looked at it before asking for another
+        mp.listo(*WEB[:2], AHORA - timedelta(days=1))
+    if caso == "unfinished":
+        mp.listo(*WEB[:3], None, status="pending")
+    if caso == "list down":
+        mp.falla = 500
+    respuesta = _pedir(client, auth_headers)
+    assert respuesta.status_code == 202 and respuesta.json()["tramos"][0]["estado"] == FALLO
+    correr()
+    assert db.query(MpInforme).count() == 3 and mp.creados == []
+
+
+def test_a_website_report_that_cannot_be_read_neither_asks_now_nor_blocks_the_next_request(
+    client, auth_headers, ver, mp, correr, db, active_user, monkeypatch
+):
+    _fallidos(db, active_user.id)
+    mp.listo(*WEB)
+    mp.archivo = b"PK broken"
+    for _ in range(3):
+        _pedir(client, auth_headers)
+        correr()
+    assert db.query(MpInforme).count() == 4 and mp.creados == []
+    (tramo,) = _get(client, auth_headers, sentido="enviadas")["enviadas"]["tramos"]
+    assert "no se pudo leer" in tramo["motivo"] and "sin pedir otro" not in tramo["motivo"]
+    assert tramo["reintentar_desde"] == "2026-12-28T20:00:00-03:00"  # reading it does not make the wait longer
+    monkeypatch.setattr(informes, "ahora", lambda: AHORA + timedelta(hours=8, minutes=1))
+    _pedir(client, auth_headers)
+    correr()
+    assert len(mp.creados) == 1
+
+
+def test_days_held_without_the_destination_also_say_when_and_use_the_website_report(
+    client, auth_headers, ver, mp, correr, db, active_user
+):
+    _leido(db, active_user.id, 1, 3, ["DATE"], 0)
+    _leido(db, active_user.id, 5, 5, ["DATE", "PAYOUT_BANK_ACCOUNT_NUMBER"], 1)
+    _fallidos(db, active_user.id)
+    (tramo,) = _get(client, auth_headers, sentido="enviadas")["enviadas"]["tramos"]
+    assert tramo["estado"] == LISTO and tramo["motivo"] and tramo["reintentar_desde"] == "2026-12-28T20:00:00-03:00"
+    mp.listo(*WEB)
+    assert _pedir(client, auth_headers).json()["completando"] is True
+    correr()
+    (tramo,) = _get(client, auth_headers, sentido="enviadas")["enviadas"]["tramos"]
+    assert tramo["reintentar_desde"] is None and mp.creados == []
+
+
+def test_a_report_that_takes_hours_is_waited_for_and_never_asked_twice(
+    client, auth_headers, ver, mp, correr, db, monkeypatch
+):
+    _pedir(client, auth_headers)
+    correr()
+    for horas in (2, 3, 10, 23):
+        monkeypatch.setattr(informes, "ahora", lambda h=horas: AHORA + timedelta(hours=h, minutes=5))
+        (tramo,) = _pedir(client, auth_headers).json()["tramos"]
+        assert tramo["estado"] == "en preparación" and tramo["pedido_at"] == "2026-12-28T12:00:00-03:00"
+        correr()
+    mp.listo(*WEB[:2], AHORA + timedelta(hours=23))
+    correr()
+    assert db.query(MpInforme).one().estado == LISTO and len(mp.creados) == 1
+
+
+def _tarde(db, usuario_id: int, dias: int = 0, **cambios) -> None:
+    """As production has them: given up at 2 hours, without the task's id."""
+    _fallidos(db, usuario_id, 1)
+    informe = db.query(MpInforme).one()
+    informe.pedido_at = informe.generado_at = (AHORA - timedelta(days=dias, hours=5)).astimezone(UTC)
+    informe.terminado_at = (AHORA - timedelta(days=dias, hours=3)).astimezone(UTC)
+    for campo, valor in cambios.items():
+        setattr(informe, campo, valor)
+    db.commit()
+
+
+def test_a_report_given_up_that_appears_late_is_taken_by_itself(client, auth_headers, ver, mp, correr, db, active_user):
+    _tarde(db, active_user.id)
+    correr()
+    assert db.query(MpInforme).one().estado == FALLO
+    mp.listo(*WEB[:2], AHORA - timedelta(hours=1))
+    correr()
+    correr()  # nobody asked for anything
+    assert db.query(MpInforme).one().estado == LISTO and mp.creados == []
+    assert _get(client, auth_headers, sentido="enviadas")["enviadas"]["completas"] is True
+
+
+@pytest.mark.parametrize("contenido", [b"PK broken", None])
+def test_a_late_report_that_cannot_be_read_blocks_nothing(
+    client, auth_headers, ver, mp, correr, db, active_user, contenido
+):
+    _tarde(db, active_user.id)
+    mp.listo(*WEB[:2], AHORA - timedelta(hours=1))
+    bueno, mp.archivo = mp.archivo, contenido or mp.archivo
+    mp.falla_bajar = None if contenido else 500  # a passing failure is tried again
+    correr()
+    correr()
+    assert sum(ruta.endswith("release-1.csv") for _, ruta in mp.pedidos) == (1 if contenido else 2)
+    mp.falla_bajar, mp.archivo = None, bueno
+    correr()
+    if contenido:
+        _pedir(client, auth_headers)
+    correr()
+    assert _get(client, auth_headers, sentido="enviadas")["enviadas"]["completas"] is True
+
+
+def test_a_late_report_only_its_task_knows_is_taken_too(client, ver, mp, correr, db, active_user):
+    _tarde(db, active_user.id, mp_task_id=1)
+    _tarea(mp, status="processed", file_name="release-1.csv")
+    correr()
+    correr()
+    assert db.query(MpInforme).one().estado == LISTO
+
+
+@pytest.mark.parametrize(
+    "cambios", [{"dias": 8}, {"mp_task_id": 1, "mp_task_status": "failed"}, {"archivo": "x.csv"}, {"generado_at": None}]
+)
+def test_what_will_not_appear_is_not_looked_for(ver, mp, correr, db, active_user, cambios):
+    _tarde(db, active_user.id, **cambios)
+    correr()
+    assert mp.pedidos == []
+
+
+def test_the_late_ones_are_looked_for_now_and_then_and_a_failure_changes_nothing(
+    ver, mp, correr, db, active_user, monkeypatch
+):
+    _tarde(db, active_user.id)
+    antes = db.query(MpInforme).one().terminado_at
+    for minuto in range(20):
+        monkeypatch.setattr(informes, "ahora", lambda m=minuto: AHORA + timedelta(minutes=m))
+        correr()
+    assert len(mp.pedidos) == 2
+    mp.falla = 500
+    monkeypatch.setattr(informes, "ahora", lambda: AHORA + timedelta(minutes=20))
+    correr()
+    informe = db.query(MpInforme).one()
+    assert (informe.estado, informe.terminado_at) == (FALLO, antes)
+
+
+def test_a_late_report_whose_days_were_asked_again_serves_the_new_request(
+    client, auth_headers, ver, mp, correr, db, active_user
+):
+    _tarde(db, active_user.id)
+    _pedir(client, auth_headers)
+    correr()
+    assert len(mp.creados) == 1
+    mp.listo(*WEB[:2], AHORA - timedelta(hours=1))
+    correr()
+    correr()
+    assert sum(ruta.endswith("release-1.csv") for _, ruta in mp.pedidos) == 1  # not read again for the old request
+    assert [i.estado for i in db.query(MpInforme).order_by(MpInforme.id)] == [FALLO, LISTO]
+    assert _get(client, auth_headers, sentido="enviadas")["enviadas"]["completas"] is True
+
+
+def test_a_website_report_that_cannot_be_saved_does_not_end_ours(
+    client, auth_headers, ver, mp, correr, db, monkeypatch
+):
+    _pedir(client, auth_headers)
+    correr()
+    mp.listo("2026-10-31T03:00:00Z", "2026-11-05T02:59:59Z", AHORA + timedelta(minutes=5), "web.csv")
+    guardar = informes._guardar
+
+    def rompe(*args):
+        raise ValueError("internal text")
+
+    monkeypatch.setattr(informes, "_guardar", rompe)
+    correr()
+    monkeypatch.setattr(informes, "_guardar", guardar)
+    nuestro = db.query(MpInforme).order_by(MpInforme.id).first()
+    assert nuestro.estado == GENERANDO
+    assert "internal text" not in (db.query(MpInforme).order_by(MpInforme.id.desc()).first().error or "")
+    mp.listo(*WEB[:2], AHORA + timedelta(hours=3))
+    correr()
+    assert _get(client, auth_headers, sentido="enviadas")["enviadas"]["completas"] is True
+
+
+def test_a_wider_website_report_is_used_while_ours_is_being_made(client, auth_headers, ver, mp, correr, db):
+    _pedir(client, auth_headers)
+    correr()
+    mp.listo("2026-10-31T03:00:00Z", "2026-11-05T02:59:59Z", AHORA + timedelta(minutes=5), "web.csv")
+    correr()
+    assert db.query(MpInforme).one().estado == LISTO
+
+
+@pytest.mark.parametrize("contenido", [b"PK broken", VIEJAS.encode()])
+def test_a_website_report_of_no_use_is_read_once_and_ours_goes_on(client, auth_headers, ver, mp, correr, db, contenido):
+    _pedir(client, auth_headers)
+    correr()
+    bueno, mp.archivo = mp.archivo, contenido
+    mp.listo("2026-10-31T03:00:00Z", "2026-11-05T02:59:59Z", AHORA + timedelta(minutes=5), "web.csv")
+    for _ in range(3):
+        correr()
+    assert sum(ruta.endswith("web.csv") for _, ruta in mp.pedidos) == 1
+    assert _get(client, auth_headers, sentido="enviadas")["enviadas"]["tramos"][0]["estado"] == "en preparación"
+    mp.archivo = bueno
+    mp.listo(*WEB[:2], AHORA + timedelta(hours=3))
+    correr()
+    assert _get(client, auth_headers, sentido="enviadas")["enviadas"]["completas"] is True
+
+
+def test_after_a_good_report_the_wait_starts_over(client, auth_headers, ver, db, active_user):
+    for n, estado in enumerate([FALLO, FALLO, LISTO, FALLO]):
+        momento = (AHORA - timedelta(hours=10 - n)).astimezone(UTC)
+        db.add(
+            MpInforme(
+                desde=date(2026, 11, 1),
+                hasta=date(2026, 11, 3),
+                corte_at=datetime(2026, 11, 2, tzinfo=UTC),  # the good one no longer covers the days
+                estado=estado,
+                pedido_por_id=active_user.id,
+                pedido_at=momento,
+                terminado_at=momento if n < 3 else AHORA.astimezone(UTC),
+            )
+        )
+    db.commit()
+    tramos = _get(client, auth_headers, sentido="enviadas")["enviadas"]["tramos"]
+    assert {datetime.fromisoformat(t["reintentar_desde"]) for t in tramos if t["reintentar_desde"]} == {
+        AHORA + timedelta(minutes=30)
+    }
 
 
 def test_an_existing_report_that_covers_the_days_is_used_without_a_post(client, auth_headers, ver, mp, correr, db):

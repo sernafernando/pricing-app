@@ -45,11 +45,13 @@ ACTIVIDAD_STAFF = "which staff member did what and when (staff activity audit, n
 VENTA_EN_PRUEBAS = "sale entry still in tests (Odoo in homologation, admins only); it carries customers' documents"
 CHAT_INTERNO = "what the staff write to each other on a sale still in tests, and its files"
 ARCHIVO_ZPL = "label file (ZPL) for the printer, not data"
+IMAGEN_NOTEBOOK = "image file (photo, drawn image or zip), not data; what is ready is read through producto_imagenes"
 EXCLUDED_ROUTES: dict[str, str] = {
     "/api/ventas-fuera-pedidos": VENTA_EN_PRUEBAS,
     "/api/ventas-fuera-pedidos/{pedido_id}": VENTA_EN_PRUEBAS,
     "/api/ventas-fuera-pedidos/{pedido_id}/documentos": VENTA_EN_PRUEBAS,
     "/api/ventas-fuera-pedidos/{pedido_id}/envios": VENTA_EN_PRUEBAS,
+    "/api/ventas-fuera-pedidos/{pedido_id}/envios/precio": VENTA_EN_PRUEBAS,
     "/api/ventas-fuera-pedidos/{pedido_id}/documentos/{documento_id}/pdf": VENTA_EN_PRUEBAS,
     "/api/document-messages/{document_kind}/{document_id}": CHAT_INTERNO,
     "/api/document-messages/{document_kind}/{document_id}/people": CHAT_INTERNO,
@@ -57,8 +59,12 @@ EXCLUDED_ROUTES: dict[str, str] = {
     "/api/ventas-fuera-pedidos/opciones": VENTA_EN_PRUEBAS,
     "/api/ventas-fuera-pedidos/clientes": VENTA_EN_PRUEBAS,
     "/api/ventas-fuera-pedidos/clientes/{cust_id}": VENTA_EN_PRUEBAS,
+    "/api/ventas-fuera-pedidos/odoo": VENTA_EN_PRUEBAS,
     "/api/ventas-fuera-pedidos/productos": VENTA_EN_PRUEBAS,
     "/api/ventas-fuera-pedidos/productos/elegidos": VENTA_EN_PRUEBAS,
+    "/api/producto-imagenes/{item_id}/foto": IMAGEN_NOTEBOOK,
+    "/api/producto-imagenes/{item_id}/zip": IMAGEN_NOTEBOOK,
+    "/api/producto-imagenes/{item_id}/{variante_id}": IMAGEN_NOTEBOOK,
     "/api/ventas-ml/exportar-operaciones": "file export (xlsx); the same rows are read through ventas_ml_detalladas",
     "/api/ml-ventas-ops/sales/export": "file export (xlsx); the same rows are read through the curated ventas_ml tool",
     "/api/nubimetrics/mercado": (
@@ -744,6 +750,18 @@ CATALOG: tuple[ToolSpec, ...] = (
         "The enabled GBP vendedores, the active company WhatsApp numbers and the Anura internos (Anura's accounts and "
         "those seen in the last 90 days, plus the assigned ones, each with its label), each with the legajo that "
         "holds it. Needs rrhh.ver.",
+    ),
+    ToolSpec(
+        "mercadopago_pendientes",
+        "/api/mercadopago/pendientes",
+        "Mercado Pago: acreditaciones pendientes",
+        "What the company's Mercado Pago account still has to receive, by release date (Argentina), in ARS and net of "
+        "Mercado Pago's charges: `hoy` (already credited and still pending, apart) and `proximos`, each with sales and "
+        "bonuses. From a copy read every 15 minutes (today) or 2 hours (the rest): `leido_at` says when, always tell "
+        "it. A day 'incompleto' has no amounts and then `total_pendiente` is null: say so with its `motivo`, never add "
+        "up the others as the total. `aparte` counts payments left out and why. The available balance is not known to "
+        "us (`saldo_disponible`): never estimate it. Always tell the user the `avisos`. Needs "
+        "mercadopago.ver_transferencias.",
     ),
 )
 

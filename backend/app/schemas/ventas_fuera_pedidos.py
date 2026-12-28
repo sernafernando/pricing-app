@@ -10,6 +10,8 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.schemas.clientes_alta import VendedorOut
+from app.schemas.sale_shipments import ChargeOut
+from app.schemas.shipping_prices import Price
 
 Id = Annotated[int, Field(gt=0, lt=2**31)]
 # What was typed: a unit price with or without IVA, a markup, or the line's whole amount left by the order's price.
@@ -39,7 +41,7 @@ class ClienteOut(BaseModel):
     documento: Optional[str] = None
     condicion_iva: Optional[str] = None
     localidad: Optional[str] = None
-    # Why it cannot be chosen: inactive, or without Pricing's own record (`odoo_clientes`), the one that goes to Odoo.
+    # Why it cannot be chosen: it is inactive, or our own company.
     motivo: Optional[str] = None
 
 
@@ -59,6 +61,30 @@ class ProductoOut(BaseModel):
     markup_sugerido: Optional[Decimal] = None
     # Why it cannot be sold here; None when it can.
     motivo: Optional[str] = None
+    # An invented one, to try the sale with (`services/trial_products`).
+    trial: bool = False
+
+
+class ElegidosIn(BaseModel):
+    """The customer and the products chosen in a sale."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    cust_id: Optional[Id] = None
+    item_ids: list[Id] = Field(default_factory=list, max_length=200)
+
+
+class AvisoPaseOut(BaseModel):
+    texto: str
+    # It is not a matter of seconds: nobody has to wait looking at it.
+    demorado: bool
+
+
+class PaseOut(BaseModel):
+    """Only the ones that are not in Odoo yet; products by their id."""
+
+    cliente: Optional[AvisoPaseOut] = None
+    productos: dict[int, AvisoPaseOut] = {}
 
 
 def _valor_valido(modo: Optional[str], valor: Optional[Decimal]) -> None:
@@ -71,6 +97,23 @@ def _valor_valido(modo: Optional[str], valor: Optional[Decimal]) -> None:
             raise ValueError("El markup tiene que ser mayor a -100 %.")
     elif not 0 < valor < 10**12 or valor != round(valor, 2):
         raise ValueError("El precio tiene que ser mayor a cero y con hasta dos decimales.")
+
+
+class ShippingLineIn(BaseModel):
+    """The price of the shipping, as the screen has it."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    # With VAT. None: the one of the table.
+    price: Optional[Price] = None
+    waived: bool = False
+
+
+class ShippingLineOut(ChargeOut):
+    # Of the table for its zone and size, to go back to it.
+    table_price: Optional[Decimal] = None
+    # Its zone or size changed, and there is no price for the new ones.
+    outdated: bool = False
 
 
 class LineaIn(BaseModel):
@@ -86,6 +129,8 @@ class LineaIn(BaseModel):
     valor: Optional[Valor] = None
     # The price of the whole order does not change it.
     fijo: bool = False
+    # Only of the shipping's line, which is always a saved one. None: as it was saved.
+    shipping: Optional[ShippingLineIn] = None
 
     @model_validator(mode="after")
     def _un_precio(self) -> LineaIn:
@@ -156,6 +201,7 @@ class LineaCalculadaOut(BaseModel):
     markup: Optional[Decimal] = None
     bajo_costo: bool = False
     motivo_markup: Optional[str] = None
+    shipping: Optional[ShippingLineOut] = None
 
 
 class CalculoOut(BaseModel):
@@ -182,6 +228,8 @@ class LineaOut(BaseModel):
     precio_neto: Decimal
     precio_con_iva: Decimal
     iva: Decimal
+    # What it is, when it charges a shipment.
+    shipping: Optional[ChargeOut] = None
     subtotal: Decimal
     subtotal_con_iva: Decimal
 

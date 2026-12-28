@@ -64,7 +64,7 @@ from app.services.ventas_fuera_gbp.vigencia import ORIGEN_PRICING, cuenta_en_met
 from app.services.ventas_fuera_pdf.carga import CONDICION_CHEQUE, LARGO_VENDEDOR_IMPRESO, RECARGO_CHEQUE
 from app.services import costo_d as costo_d_factores
 from app.services.ventas_fuera_pdf import envios_vinculados
-from app.services.ventas_fuera_pdf.ventas import ENVIOS, combo_desglosado, es_descuento, es_envio
+from app.services.ventas_fuera_pdf.ventas import ENVIOS, combo_desglosado, es_descuento, es_envio, es_linea_de_envio
 
 CANALES = ("ml", "fuera", "todo")
 COSTOS = ("costo_d", "costo")
@@ -195,7 +195,7 @@ def _documents() -> Any:
                 "precio_costo"
             ),
             descuento.label("es_descuento"),
-            or_(es_envio(LN.c.item_id), real.c.costo.isnot(None)).label("es_envio"),
+            es_linea_de_envio(LN.c.item_id, LN.c.articulo).label("es_envio"),
             # Sin producto = no stored product, as the operations list counts it: a line resolved by
             # `tb_item.item_code` (no productos_erp row) has one and is filed under it.
             func.coalesce(LN.c.item_id, sin_producto).label("product"),
@@ -275,7 +275,7 @@ def _group_date(fecha: Any, sqlite: bool) -> Any:
 def _cost(d: Any, costo: str) -> Any:
     """A line's cost on the basis `costo`: Costo D (`precio_costo` x the factor valid at the document's `fecha`,
     `app.services.costo_d`) or `precio_costo` (S1). A
-    shipping line (`ventas.ENVIOS`) costs the carrier's charge as is, on both bases."""
+    shipping line (`ventas.es_linea_de_envio`) costs what we pay for it as is, on both bases."""
     if costo != "costo_d":
         return d.c.precio_costo
     return case((d.c.es_envio, d.c.precio_costo), else_=d.c.precio_costo * costo_d_factores.factor_sql(d.c.fecha))

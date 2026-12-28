@@ -15,6 +15,8 @@ class CodigoPostalCordon(Base):
     id = Column(Integer, primary_key=True, index=True)
     codigo_postal = Column(String(10), unique=True, nullable=False, index=True)
     localidad = Column(String(255), nullable=True)
+    # The barrio written by hand; NULL = the one `localidad` says (`services/logisticas_zonas.barrio_de`).
+    barrio = Column(String(100), nullable=True)
     cordon = Column(String(50), nullable=True)  # CABA, Cordón 1, Cordón 2, Cordón 3, o NULL (Sin Asignar)
 
     created_at = Column(DateTime(timezone=True), server_default=func.now())
