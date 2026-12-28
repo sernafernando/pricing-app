@@ -95,7 +95,7 @@ def _linked_members(f: PublicationFilter, offered: Any) -> Any:
 
 
 def _sin_mla_members(f: PublicationFilter) -> Any:
-    """With Sin MLA on (`con_mla=false`) the rows are the products to publish (`filters.without_mla`),
+    """With Sin MLA on (`con_mla=false`) the rows are the products to publish (`filters.to_publish`),
     shaped as `members`: there is no link to ask, so its stock is the product's (`filters.PRODUCT_STOCK`), and no
     publication of its own holds an offer."""
     return product_select(
@@ -111,7 +111,7 @@ def _sin_mla_members(f: PublicationFilter) -> Any:
 
 
 def _sin_mla_counts(db: Session, f: PublicationFilter) -> dict[str, int]:
-    """Productos' "Sin MLA" card: the products to publish (`filters.without_mla`), under the product filters of `f`;
+    """Productos' "Sin MLA" card: the products to publish (`filters.to_publish`), under the product filters of `f`;
     empty when `f` asks something of the publications (`products.sin_mla_count` answers None then)."""
     if publication_filter_in(f) is not None:
         return {}
