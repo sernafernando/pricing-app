@@ -35,6 +35,7 @@ def engine() -> Iterator[Engine]:
     with w.world("sell_out_vpf_listado") as engine:
         # The list reads the manual fixes and names their user: not part of the sell out world.
         w.execute(engine, "ALTER TABLE usuarios ADD COLUMN nombre VARCHAR(100)")
+        w.execute(engine, "DROP TABLE IF EXISTS ventas_fuera_linea_overrides")  # the helper's small copy
         VentaFueraLineaOverride.__table__.create(engine)
         yield engine
 
