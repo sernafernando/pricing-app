@@ -1,12 +1,14 @@
-import { useEffect, useState } from 'react';
-import { RotateCw } from 'lucide-react';
+import { useCallback, useEffect, useState } from 'react';
+import { QrCode, RotateCw } from 'lucide-react';
 import api from '../services/api';
 import { textoSondeo, textoWaha, textoWebhook } from '../utils/whatsappEstado';
+import VincularCelular from '../components/whatsappVincular/VincularCelular';
+import { useLineasVinculables } from '../components/whatsappVincular/useLineasVinculables';
 import styles from './WhatsappEstado.module.css';
 
 /**
  * "Estado de WhatsApp" (whatsapp.config): each line's health, so the owner can confirm the WAHA webhook after deploying
- * it. Read-only: it only reads `GET /whatsapp/estado`; WhatsApp is never written from here.
+ * it. It reads `GET /whatsapp/estado`; the one thing done from here is linking an unlinked phone ("Vincular celular").
  */
 
 // Buenos Aires is UTC-3 all year (no daylight saving): computed by hand so every browser and ICU build agrees.
@@ -34,6 +36,8 @@ export default function WhatsappEstado() {
   const [error, setError] = useState(false);
   const [cargando, setCargando] = useState(false);
   const [version, setVersion] = useState(0);
+  const { lineas: vinculables, fallo: sinVinculos, releer } = useLineasVinculables();
+  const [vinculando, setVinculando] = useState(null);
 
   useEffect(() => {
     let vigente = true;
@@ -49,6 +53,27 @@ export default function WhatsappEstado() {
     };
   }, [version]);
 
+  const actualizar = useCallback(() => {
+    setVersion((v) => v + 1);
+    releer();
+  }, [releer]);
+  const vincular = (l) => {
+    const v = vinculables.find((x) => x.phone_id === l.phone_id);
+    const ajeno = v?.estado === 'otro_numero' && <span className={styles.sesion}>El celular conectado tiene otro número</span>;
+    if (v?.puede)
+      return (
+        <>
+          {ajeno}
+          <button type="button" className={`btn-tesla outline-subtle-primary sm ${styles.vincular}`} aria-label={`Vincular celular de ${l.linea}`} onClick={() => setVinculando(v)}>
+            <QrCode size={14} aria-hidden="true" /> Vincular celular
+          </button>
+        </>
+      );
+    if (ajeno) return ajeno;
+    if (v && !v.ultimos4) return <span className={styles.sesion}>Falta cargar su número</span>;
+    return null;
+  };
+
   return (
     <div className={styles.pagina}>
       <header className={styles.encabezado}>
@@ -59,7 +84,7 @@ export default function WhatsappEstado() {
             los mensajes llegan al instante y la línea se revisa cada 30 minutos; sin webhook, cada 5.
           </p>
         </div>
-        <button type="button" className="btn-tesla outline-subtle-primary sm" onClick={() => setVersion((v) => v + 1)} disabled={cargando}>
+        <button type="button" className="btn-tesla outline-subtle-primary sm" onClick={actualizar} disabled={cargando}>
           <RotateCw size={14} aria-hidden="true" /> Actualizar
         </button>
       </header>
@@ -101,6 +126,7 @@ export default function WhatsappEstado() {
                   <td data-label="Vendedor">{l.vendedor ?? <span className={styles.apagado}>Línea compartida</span>}</td>
                   <td data-label="WAHA">
                     <span className={tonoWaha(l.waha)}>{textoWaha(l.waha)}</span>
+                    {vincular(l)}
                   </td>
                   <td data-label="Cómo se lee">
                     <span className={tonoSondeo(l.sondeo)}>{textoSondeo(l.sondeo)}</span>
@@ -122,6 +148,8 @@ export default function WhatsappEstado() {
           </table>
         </div>
       )}
+      {sinVinculos && <p className={styles.sesion}>No se pudo leer si hay celulares para vincular. Tocá Actualizar.</p>}
+      {vinculando && <VincularCelular linea={vinculando} onCerrar={() => setVinculando(null)} onCambio={actualizar} />}
     </div>
   );
 }

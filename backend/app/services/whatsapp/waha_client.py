@@ -10,10 +10,13 @@ else: no URL, no body, no chained exception, so neither the key nor a customer's
 from __future__ import annotations
 
 import re
-from typing import Any, Optional
+from dataclasses import dataclass
+from typing import Any, Mapping, Optional
 from urllib.parse import quote
 
 import httpx
+
+from app.services.whatsapp.numero import numero_de
 
 LIDS_PAGE = 500
 CONTACTS_PAGE = 500
@@ -38,8 +41,24 @@ class WahaBloqueado(WahaError):
         super().__init__("request", kind="NotAllowed")
 
 
+@dataclass(frozen=True)
+class SesionWaha:
+    """A session as WAHA reports it: `estado` (WORKING, STOPPED, STARTING, SCAN_QR_CODE, FAILED...), None when the
+    answer carries none, and the phone number connected to it (its digits), None when there is none."""
+
+    estado: Optional[str]
+    numero: Optional[str]
+
+
+def leer_sesion(respuesta: Any) -> SesionWaha:
+    datos = respuesta if isinstance(respuesta, dict) else {}
+    estado = datos.get("status")
+    return SesionWaha(estado if isinstance(estado, str) else None, numero_de(datos.get("me")))
+
+
 _SEGMENTO = r"[^/]+"
-# The only calls Pricing makes to WAHA: the read client's GETs and the inbox send (W1).
+# What the read client and the sender may ask WAHA: the reader's GETs and the inbox send (W1). Linking a phone has
+# its own client and its own allowlist (`waha_vinculador`).
 PERMITIDOS: dict[str, tuple[re.Pattern[str], ...]] = {
     "GET": tuple(
         re.compile(p)
@@ -57,21 +76,27 @@ PERMITIDOS: dict[str, tuple[re.Pattern[str], ...]] = {
 }
 
 
-def permitir(request: httpx.Request) -> None:
+def permitir(request: httpx.Request, permitidos: Mapping[str, tuple[re.Pattern[str], ...]] = PERMITIDOS) -> None:
     """httpx request hook: raise unless the method and the whole (decoded) path are allowlisted."""
     path = request.url.path
-    if ".." in path or not any(p.fullmatch(path) for p in PERMITIDOS.get(request.method, ())):
+    if ".." in path or not any(p.fullmatch(path) for p in permitidos.get(request.method, ())):
         raise WahaBloqueado()
 
 
-def http_waha(base_url: str, api_key: str, transport: Optional[httpx.BaseTransport], timeout: float) -> httpx.Client:
+def http_waha(
+    base_url: str,
+    api_key: str,
+    transport: Optional[httpx.BaseTransport],
+    timeout: float,
+    permitidos: Mapping[str, tuple[re.Pattern[str], ...]] = PERMITIDOS,
+) -> httpx.Client:
     """The one way to build an HTTP client for WAHA: key in the header, every request through `permitir`."""
     return httpx.Client(
         base_url=base_url.rstrip("/"),
         headers={"X-Api-Key": api_key, "Accept": "application/json"},
         transport=transport,
         timeout=timeout,
-        event_hooks={"request": [permitir]},
+        event_hooks={"request": [lambda request: permitir(request, permitidos)]},
     )
 
 
@@ -100,9 +125,11 @@ class WahaClient:
     def session_status(self, session: str) -> Optional[str]:
         """The session's status as WAHA reports it (WORKING, STOPPED, STARTING, SCAN_QR_CODE, FAILED), for the
         "Estado de WhatsApp" panel; None when the answer carries none."""
-        answer = self._get("session", f"/api/sessions/{quote(session, safe='')}", {})
-        status = answer.get("status") if isinstance(answer, dict) else None
-        return status if isinstance(status, str) else None  # anything else is no status the panel can show
+        return self.session_info(session).estado
+
+    def session_info(self, session: str) -> SesionWaha:
+        """The session's status and the number connected to it."""
+        return leer_sesion(self._get("session", f"/api/sessions/{quote(session, safe='')}", {}))
 
     def messages_page(self, session: str, *, since: Optional[int], limit: int, offset: int) -> list[dict[str, Any]]:
         """One page of every chat's messages, oldest first, media not downloaded; `since` = epoch seconds (inclusive)."""

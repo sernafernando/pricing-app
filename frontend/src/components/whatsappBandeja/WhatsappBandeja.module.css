@@ -1,8 +1,9 @@
 /* WhatsApp inbox (artboard design/whatsapp-inbox/01): chat list + conversation, full height under the top bar. */
 
-/* The whole inbox: on a desktop screen the folders rail, then the sections' grid. */
-.bandeja {
+/* The notices of unlinked phones, if any, then the inbox in what is left of the screen. */
+.marco {
   display: flex;
+  flex-direction: column;
   /* Edge to edge: cancels AppLayout's .mainContent padding so the panes fill the viewport under the top bar. */
   margin: -24px;
   height: calc(100dvh - var(--cf-topbar-height, 56px));
@@ -11,8 +12,15 @@
   color: var(--cf-text-primary);
 }
 
+/* The whole inbox: on a desktop screen the folders rail, then the sections' grid. */
+.bandeja {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
 @media (max-width: 768px) {
-  .bandeja {
+  .marco {
     margin: -16px;
   }
 }

@@ -266,6 +266,7 @@ describe('WhatsappBandeja', () => {
   it('drops a "Ver más" page that arrives after the filter changed', async () => {
     let soltar;
     api.get.mockImplementation((url, config) => {
+      if (url === '/whatsapp/vinculacion') return Promise.resolve({ data: [] });
       if (config.params.offset > 0) return new Promise((resolve) => (soltar = () => resolve({ data: { ...LISTA, items: [chat({ chat_id: 9, nombre: 'Tarde' })] } })));
       return Promise.resolve({ data: LISTA });
     });

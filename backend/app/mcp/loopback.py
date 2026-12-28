@@ -52,6 +52,9 @@ WRITE_ROUTES: tuple[tuple[str, re.Pattern[str]], ...] = (
     # Company mail (mail-imap E7): a draft (mail.ver) and a send (mail.escribir), as the user, from their mailboxes.
     ("POST", re.compile(r"^/api/mail/borradores$")),
     ("POST", re.compile(r"^/api/mail/enviar$")),
+    # Asks Mercado Pago for a report of transfers (mercadopago.ver_transferencias). It changes nothing of ours and is
+    # part of a read tool, so it needs no write scope (owner, 28/12).
+    ("POST", re.compile(r"^/api/mercadopago/informes$")),
 )
 
 
