@@ -1,7 +1,7 @@
 """producto_specs.hereda: whether a notebook variant follows its base's specs
 
 Revision ID: 20270202_specs_hereda
-Revises: 20270199_etiqueta_copias
+Revises: 20270200_wa_line_number
 Create Date: 2026-12-28
 
 The rows that exist today get false and change nothing until the owner approves their list (`app.scripts.herencia_specs`);
@@ -15,7 +15,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "20270202_specs_hereda"
-down_revision: Union[str, None] = "20270199_etiqueta_copias"
+down_revision: Union[str, None] = "20270200_wa_line_number"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
