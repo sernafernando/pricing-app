@@ -208,6 +208,21 @@ def test_without_an_answer_of_gbp_nothing_is_guessed(client, db, gbp, broken) ->
     assert _read(client, sale)["done"] == 0
 
 
+def test_a_record_of_gbp_that_changed_its_shape_says_which_field(client, db, gbp, caplog) -> None:
+    _copy(db, (100, "RAT-1", MOUSE))
+    gbp.has(100, "RAT-1", free="maybe")
+    assert _says(client, _sale(client, (MOUSE, 1)), "RAT-1")[1] == "GBP no contestó"
+    assert "is_available" in caplog.text
+
+
+def test_a_slow_gbp_is_not_waited_for_without_an_end(client, db, gbp, monkeypatch) -> None:
+    _copy(db, (100, "RAT-1", MOUSE))
+    gbp.has(100, "RAT-1")
+    monkeypatch.setattr(gbp_serials, "_LONGEST", 0)
+    assert _says(client, _sale(client, (MOUSE, 1)), "RAT-1")[1] == "GBP no contestó"
+    assert gbp.asked == []
+
+
 def test_gbp_is_not_asked_for_what_it_cannot_have(client, db, gbp) -> None:
     trial = _sale(client, (SCREEN, 1))
     assert _says(client, trial, "NOBODY")[1] == "Esa serie no está cargada en ningún producto"
@@ -372,6 +387,22 @@ def test_rma_can_say_it_is_fit_after_the_depot_scanned_it(client, db, gbp, invoi
     r = client.put(f"/api/rma-seguimiento/{item.caso_id}/items/{item.id}", json={"apto_venta_id": rma.fit["Nuevo"].id})
     assert r.status_code == 200, r.text
     assert serial_units.stock(db, [MOUSE]) == {MOUSE: 2}
+
+
+def test_rma_changes_its_mind_and_the_unit_is_not_sold(client, db, gbp, invoiced, rma, usuario) -> None:
+    usuario._permisos_cache |= {"rma.gestionar"}
+    item, _ = rma("RAT-1", "Nuevo")
+    url, other = f"/api/rma-seguimiento/{item.caso_id}/items/{item.id}", _sale(client, (MOUSE, 1))
+    for answer in (rma.fit["Scrap"].id, None):
+        assert client.put(url, json={"apto_venta_id": answer}).status_code == 200
+        assert serial_units.stock(db, [MOUSE]) == {MOUSE: 1}
+        assert _says(client, other, "RAT-1")[1] == f"Esa unidad ya está en la venta N° {invoiced['id']}"
+        assert client.put(url, json={"apto_venta_id": rma.fit["Nuevo"].id}).status_code == 200
+        assert serial_units.stock(db, [MOUSE]) == {MOUSE: 2}
+    # Once it is in another sale, that one keeps it.
+    assert _says(client, other, "RAT-1")[0] == "success"
+    assert client.put(url, json={"apto_venta_id": rma.fit["Scrap"].id}).status_code == 200
+    assert _read(client, other)["done"] == 1
 
 
 def test_an_old_return_or_a_sale_that_did_not_leave_frees_nothing(client, db, gbp, rma) -> None:

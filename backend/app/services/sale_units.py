@@ -552,7 +552,7 @@ def release(db: Session, sale_id: int, user_id: int) -> None:
 
 def give_back(db: Session, entry: ControlDepoItem, user_id: int) -> Optional[str]:
     """The customer returned it: free again once the depot scanned it back and RMA marked it fit for sale, whichever
-    comes last. Returns what to tell whoever did it; None when that serial is in no sale of Pricing that left."""
+    comes last. If RMA changes its mind it goes back to that sale, unless another one has it already. Returns what to tell whoever did it; None when that serial is in no sale of Pricing that left."""
     if entry.estado != "deposito" or not entry.serial_number:
         return None
     unit = db.scalars(
@@ -563,9 +563,10 @@ def give_back(db: Session, entry: ControlDepoItem, user_id: int) -> Optional[str
     ).first()
     if unit is None or entry.item_id not in (None, unit.item_id):
         return None
-    tick = _tick_of(db, unit)
+    scanned = entry.pistoleado_depo_fecha
+    tick = _tick_of(db, unit) or _last_returned(db, unit, scanned)
     # A return from before that sale says nothing of it.
-    if tick is None or entry.pistoleado_depo_fecha is None or entry.pistoleado_depo_fecha < tick.created_at:
+    if tick is None or scanned is None or scanned < tick.created_at:
         return None
     sale = db.get(VentaPedido, tick.sale_id) if tick.sale_id else None
     if sale is not None and not _went_out(db, sale):
@@ -576,7 +577,15 @@ def give_back(db: Session, entry: ControlDepoItem, user_id: int) -> Optional[str
         .where(RmaCasoItem.id == entry.rma_caso_item_id)
     )
     if (fit or "").strip().lower() not in _FIT_FOR_SALE:
+        if tick.returned:
+            tick.returned, tick.removed_at, tick.removed_by_id = False, None, None
+            if sale is not None:
+                what = f"La serie {unit.serial}, de {entry.numero_caso}, no quedó apta: no se puede vender"
+                document_history.record(db, SALES_ORDER, sale.id, what, user_id=user_id)
+            db.flush()
         return f"{unit.serial} todavía no se puede vender: falta que RMA la marque apta para la venta"
+    if tick.returned:
+        return None  # it was free already
     tick.returned, tick.removed_at, tick.removed_by_id = True, datetime.now(UTC), user_id
     if sale is not None:
         what = f"Volvió la serie {unit.serial}, por {entry.numero_caso}: se puede vender de nuevo"
@@ -591,6 +600,17 @@ def _went_out(db: Session, sale: VentaPedido) -> bool:
         VentaDocumento.pedido_id == sale.id, VentaDocumento.clase == FACTURA, VentaDocumento.estado == EMITIDO
     )
     return sale.estado == ANULADO or bool(db.scalar(select(issued.exists())))
+
+
+def _last_returned(db: Session, unit: SerialUnit, scanned: Optional[datetime]) -> Optional[SaleUnit]:
+    """The sale it came back from with that scan of the depot, if nothing has it since."""
+    return db.scalars(
+        select(SaleUnit)
+        .where(SaleUnit.serial_unit_id == unit.id, SaleUnit.returned, SaleUnit.removed_at >= scanned)
+        .order_by(SaleUnit.id.desc())
+        .limit(1)
+        .execution_options(populate_existing=True)
+    ).first()
 
 
 def _tick_of(db: Session, unit: SerialUnit) -> Optional[SaleUnit]:

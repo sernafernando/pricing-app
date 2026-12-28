@@ -11,6 +11,7 @@ Nothing here holds a database session while GBP answers: `look_up` reads, `ask` 
 from __future__ import annotations
 
 import logging
+import time
 from collections.abc import Collection, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
@@ -29,6 +30,7 @@ _GBP_COMPANY = 1
 _NOTHING = "-9"  # GBP's "there is none"; any other code is a failure
 _TIMEOUT = httpx.Timeout(5.0)  # somebody waits with the box in hand
 _AT_ONCE = 4
+_LONGEST = 15  # seconds for all the questions of one scan: after that none is started
 _NEWER = 10_000  # the records of one batch of the sync
 
 
@@ -71,8 +73,18 @@ def look_up(db: Session, serials: Collection[str]) -> Lookup:
 
 def ask(lookup: Lookup) -> dict[str, list[GbpUnit]]:
     """Each serial with its units in GBP, as they are now; an empty list when it has none. Raises `GbpSilent`."""
+    until = time.monotonic() + _LONGEST
+
+    def in_time(_: httpx.Request) -> None:
+        if time.monotonic() >= until:
+            logger.warning("GBP took too long to answer about %s serials", len(lookup.records))
+            raise GbpSilent
+
     known = {is_id for ids in lookup.records.values() for is_id in ids}
-    with httpx.Client(timeout=_TIMEOUT) as client, ThreadPoolExecutor(_AT_ONCE) as pool:
+    with (
+        httpx.Client(timeout=_TIMEOUT, event_hooks={"request": [in_time]}) as client,
+        ThreadPoolExecutor(_AT_ONCE) as pool,
+    ):
         rows = [row for found in pool.map(lambda is_id: _records(client, is_id, is_id), sorted(known)) for row in found]
         if lookup.last and any(not ids for ids in lookup.records.values()):
             rows += _records(client, lookup.last + 1, lookup.last + _NEWER)
@@ -116,6 +128,7 @@ def _rows(client: httpx.Client, **params: str | int) -> list[dict[str, Any]]:
         logger.warning("GBP did not answer about a serial: %s", type(exc).__name__)
         raise GbpSilent from exc
     if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
+        logger.warning("GBP answered about a serial with something that is not a list of records")
         raise GbpSilent
     if len(rows) == 1 and str(rows[0].get("Column1", "")).strip() == _NOTHING:
         return []
@@ -133,6 +146,7 @@ def _number(row: dict[str, Any], name: str) -> int:
     try:
         return int(row[name])
     except (KeyError, TypeError, ValueError) as exc:
+        logger.warning("GBP's record of a serial has no number in %s", name)
         raise GbpSilent from exc
 
 
@@ -140,5 +154,6 @@ def _flag(row: dict[str, Any], name: str) -> bool:
     """The parser gives it as JSON or as the text of the XML."""
     value = str(row.get(name)).strip().lower()
     if value not in {"true", "false", "1", "0"}:
+        logger.warning("GBP's record of a serial says neither yes nor no in %s", name)
         raise GbpSilent
     return value in {"true", "1"}

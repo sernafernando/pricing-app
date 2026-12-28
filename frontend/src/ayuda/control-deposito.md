@@ -18,7 +18,7 @@ Debajo hay tarjetas de estado (Pendiente, RMA, Depósito, No Baja) que funcionan
 
 La tabla muestra Serie, EAN, Producto, Caso, Estado, fecha de escaneo en RMA y en depósito, y acciones. Si tenés permiso adicional, el botón **No baja** abre una ventana de confirmación donde hay que escribir la palabra indicada y un motivo.
 
-Si la serie se vendió en una **Venta por fuera** pistoleada, al pasar a Depósito el aviso dice si ya **se puede vender de nuevo** o si falta que RMA la marque apta para la venta.
+Si la serie se vendió en una **Venta por fuera** pistoleada, al pasar a Depósito el aviso dice si ya **se puede vender de nuevo** o si falta que RMA la marque apta para la venta. Si después RMA corrige esa respuesta y ya no es apta, la unidad deja de poder venderse, salvo que ya esté en otra venta.
 
 ## Los viejos
 
