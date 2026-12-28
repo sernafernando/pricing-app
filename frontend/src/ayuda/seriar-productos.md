@@ -33,6 +33,18 @@ Se lee solo la primera hoja del Excel. Para un producto tiene que haber **una so
 
 Si un producto trae más series que unidades sin serie, no entra ninguna de ese producto hasta que saques las que sobran, aunque estén repartidas en varias columnas.
 
+## Pistolear una venta
+
+En **Ventas** están las que esperan sus unidades antes de facturarse, de la más vieja a la más nueva. Elegí una: dice qué buscar, cuántas faltan y por dónde sale. No se ven los precios.
+
+1. Pistoleá la serie de cada caja, o el EAN si el producto no lleva serie. Las PC se pistolean parte por parte.
+2. Si quedan varias iguales sin serie, escribí cuántas y tocá **Sumar iguales**. Si la caja no tiene EAN, tocá **No tiene EAN**.
+3. Si la lectura no corresponde, dice qué es y no suma nada.
+
+Cuando está todo pistoleado, la venta sale de la lista y se puede facturar. La explicación completa está en **Venta por fuera**.
+
+Una serie que ya está en una venta no se puede sacar de la compra: primero hay que sacarla de esa venta. Al deshacer el control de una compra con sus series, si alguna ya está en una venta dice cuáles son y en qué venta, y no toca nada.
+
 ## Qué dice cada producto
 
 - **Seriar 6**: llegaron 6 y ninguna tiene serie.

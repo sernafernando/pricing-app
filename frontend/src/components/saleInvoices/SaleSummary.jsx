@@ -2,8 +2,8 @@ import { dinero } from '../ventasFueraPdf/formato';
 import { porcentaje } from '../../utils/ventaFueraPedido';
 import styles from './SaleSummary.module.css';
 
-/** A sale that is no longer a draft, as it was saved: nothing in it can be changed. */
-export default function SaleSummary({ sale }) {
+/** A sale that is no longer a draft, as it was saved: nothing in it can be changed. `below`: what goes under each line. */
+export default function SaleSummary({ sale, below = [] }) {
   const { cliente, vendedor, lineas, neto, iva, total } = sale;
   const documento = [cliente.documento_tipo, cliente.documento].filter(Boolean).join(' ');
   return (
@@ -18,7 +18,7 @@ export default function SaleSummary({ sale }) {
       <p>{vendedor?.nombre ?? '—'}</p>
       <h3>Productos</h3>
       <ul>
-        {lineas.map((line) => (
+        {lineas.map((line, index) => (
           <li key={line.id}>
             <span className={styles.product}>
               {line.descripcion}
@@ -27,6 +27,7 @@ export default function SaleSummary({ sale }) {
               </span>
             </span>
             <span className={styles.amount}>{dinero(line.subtotal_con_iva)}</span>
+            {below[index]}
           </li>
         ))}
       </ul>
