@@ -192,6 +192,28 @@ def test_a_shipment_loaded_by_hand(client, db, usuario, mundo):
     assert client.put(f"{ENVIOS}/manual-envio/{sid}", json=corregido).status_code == 200
 
 
+@pytest.mark.parametrize("desde_otra", [True, False])
+def test_after_moving_it_with_assign_anyway_the_window_offers_what_undo_does(client, db, mundo, desde_otra):
+    elite, otra, operador = mundo
+    envio = {**_data(zip_code="1034"), "status": "ready_to_ship", "operador_id": operador.id, "logistica_id": elite.id}
+    sid = client.post(f"{ENVIOS}/manual-envio", json=envio).json()["shipping_id"]
+    if desde_otra:
+        # What the trigger of production leaves when it goes from Otra to Elite: this database does not have it.
+        db.add(Historial(shipping_id=sid, logistica_anterior_id=otra.id, logistica_nueva_id=elite.id))
+        db.flush()
+    assert client.put(f"{ENVIOS}/manual-envio/{sid}", json={**envio, "zip_code": "1814", **IGUAL}).status_code == 200
+
+    ventana = client.get(f"{ENVIOS}/{sid}/logistica/historial").json()
+    assert ventana["cambios"][0]["anterior"]["id"] == ventana["cambios"][0]["nueva"]["id"] == elite.id  # who accepted
+    r = client.post(f"{ENVIOS}/{sid}/logistica/deshacer", json={})
+    if desde_otra:
+        assert (ventana["puede_deshacer"], ventana["deshacer_a"]["nombre"]) == (True, "Otra Demo")
+        assert (r.status_code, _de(db, sid)) == (200, [otra.id])
+    else:
+        assert (ventana["puede_deshacer"], ventana["deshacer_a"]) == (False, None)
+        assert (r.status_code, _de(db, sid)) == (409, [elite.id])
+
+
 def test_through_a_transport_what_counts_is_where_the_transport_is(client, db, mundo):
     elite, _, operador = mundo
     transporte = Transporte(nombre="Transporte Demo", activa=True, cp="1034")

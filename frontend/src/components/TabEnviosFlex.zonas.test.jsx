@@ -167,8 +167,11 @@ describe('Envíos Flex: one label of a zone the logistics does not do', () => {
     fireEvent.change(de(UNO), { target: { value: '3' } });
     fireEvent.change(de(DOS), { target: { value: '3' } });
     expect(await screen.findByRole('alertdialog')).toHaveTextContent(UNO);
+    screen.getByRole('button', { name: 'Asignar igual' }).focus();
     fireEvent.click(screen.getByRole('button', { name: 'Asignar igual' }));
     await waitFor(() => expect(screen.getByRole('alertdialog')).toHaveTextContent(DOS));
+    // No button of the second one has the focus: an Enter does not answer it.
+    expect(screen.getByRole('alertdialog')).toHaveFocus();
     fireEvent.click(screen.getByRole('button', { name: 'Asignar igual' }));
     await waitFor(() => expect(de(DOS)).toHaveValue('3'));
     expect(de(UNO)).toHaveValue('3');

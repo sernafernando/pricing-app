@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import PreguntaFueraDeZona from '../components/enviosFlex/PreguntaFueraDeZona';
 
 /** The server's question: that logistics does not do the zone of the shipment. Null for any other error. */
@@ -17,6 +17,7 @@ function fueraDeZona(err) {
  */
 export function useAsignarIgual({ cancelar = 'Elegir otra' } = {}) {
   const [pendientes, setPendientes] = useState([]);
+  const ultima = useRef(0);
 
   const conPregunta = useCallback(async (enviar, { envio = null, onPregunta } = {}) => {
     try {
@@ -25,8 +26,11 @@ export function useAsignarIgual({ cancelar = 'Elegir otra' } = {}) {
       const info = fueraDeZona(err);
       if (!info) throw err;
       onPregunta?.(info);
+      // A window of its own for each question: the next one never opens with the focus on the button just pressed.
+      ultima.current += 1;
+      const clave = ultima.current;
       const igual = await new Promise((responder) =>
-        setPendientes((prev) => [...prev, { ...info, envio, responder }]),
+        setPendientes((prev) => [...prev, { ...info, envio, clave, responder }]),
       );
       return igual ? enviar({ asignar_igual: true }) : null;
     }
@@ -39,6 +43,7 @@ export function useAsignarIgual({ cancelar = 'Elegir otra' } = {}) {
   };
   const pregunta = abierta && (
     <PreguntaFueraDeZona
+      key={abierta.clave}
       logistica={abierta.logistica}
       zona={abierta.zona}
       envio={abierta.envio}
