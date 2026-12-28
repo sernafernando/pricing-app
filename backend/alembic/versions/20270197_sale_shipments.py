@@ -1,6 +1,6 @@
 """sale_shipments: the shipment of a venta por fuera
 
-Revision ID: 20270196_sale_shipments
+Revision ID: 20270197_sale_shipments
 Revises: 20270195_document_message_copies
 Create Date: 2026-12-28
 
@@ -14,7 +14,7 @@ from typing import Sequence, Union
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "20270196_sale_shipments"
+revision: str = "20270197_sale_shipments"
 down_revision: Union[str, None] = "20270195_document_message_copies"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None

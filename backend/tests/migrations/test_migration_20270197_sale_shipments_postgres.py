@@ -1,4 +1,4 @@
-"""Migration `20270196_sale_shipments` on a real Postgres: the columns are the models', the shipments that are there stay
+"""Migration `20270197_sale_shipments` on a real Postgres: the columns are the models', the shipments that are there stay
 as they are, a sale with a shipment is not deleted, and a clean downgrade."""
 
 from __future__ import annotations
@@ -20,7 +20,7 @@ from tests.conftest import POSTGRES_TEST_URL, _postgres_reachable
 
 pytestmark = pytest.mark.postgres
 
-_FILE = Path(__file__).parents[2] / "alembic" / "versions" / "20270196_sale_shipments.py"
+_FILE = Path(__file__).parents[2] / "alembic" / "versions" / "20270197_sale_shipments.py"
 _COLUMN = "sale_order_id"
 
 
