@@ -2458,6 +2458,11 @@
     min-width: 0;
   }
 
+  /* What is at the end of the page can be scrolled out of the bar. */
+  .container:has(.selectionBar) {
+    padding-bottom: calc(45dvh + var(--spacing-md));
+  }
+
   .selectionBar {
     inset: auto var(--spacing-sm) var(--spacing-sm);
     transform: none;

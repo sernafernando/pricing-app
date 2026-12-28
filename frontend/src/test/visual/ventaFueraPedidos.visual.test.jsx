@@ -10,7 +10,8 @@ import { MemoryRouter } from 'react-router-dom';
 import { setTheme } from './visualHelpers';
 import VentaFueraPedidos from '../../pages/VentaFueraPedidos';
 import api from '../../services/api';
-import { responder, responderPost } from '../ventaFueraPedidosFixtures';
+import { INVOICES } from '../saleInvoicesFixtures';
+import { APAGADO, PASANDO, PEDIDO, responder, responderPost } from '../ventaFueraPedidosFixtures';
 
 vi.mock('../../contexts/PermisosContext', () => ({ usePermisos: () => ({ tienePermiso: () => true }) }));
 vi.mock('../../store/authStore', () => ({ useAuthStore: (elegir) => elegir({ user: { id: 1 } }) }));
@@ -49,7 +50,7 @@ describe.each([
     );
     await userEvent.click(screen.getByRole('button', { name: 'Nueva venta' }));
     await userEvent.fill(screen.getByRole('searchbox', { name: 'Cliente' }), 'comercio');
-    await expect.element(screen.getByText('Falta pasarlo a Odoo')).toBeVisible();
+    await expect.element(screen.getByText('Está inactivo')).toBeVisible();
     await revisar('buscando');
 
     await userEvent.fill(screen.getByRole('searchbox', { name: 'Cliente' }), '');
@@ -85,5 +86,32 @@ describe.each([
       expect(boton.getBoundingClientRect().right).toBeLessThanOrEqual(tarjeta.right);
     }
     await revisar('error');
+  });
+
+  it.each([
+    ['pasando', PASANDO],
+    ['apagado', APAGADO],
+  ])('fits with what is not in Odoo: %s', async (nombre, aviso) => {
+    const odoo = { cliente: aviso, productos: { 7001: aviso, 7002: aviso } };
+    const motivos = [
+      { texto: `Cliente: ${aviso.texto}`, cust_id: 501, item_id: null },
+      { texto: `Mouse inalámbrico demo: ${aviso.texto}`, cust_id: null, item_id: 7002 },
+    ];
+    api.get.mockImplementation(
+      responder({ '/odoo': odoo, '/41/documentos': { ...INVOICES.ready, puede_facturar: false, motivos } }),
+    );
+    api.post.mockImplementation(responderPost(PEDIDO, odoo));
+    await page.viewport(width, height);
+    setTheme(theme);
+    document.body.style.background = 'var(--cf-bg-app)';
+    const screen = await render(
+      <MemoryRouter>
+        <VentaFueraPedidos />
+      </MemoryRouter>,
+    );
+    await userEvent.click(screen.getByRole('button', { name: /Abrir la venta 41/ }));
+    await vi.waitFor(() => expect(screen.getByText(aviso.texto, { exact: true }).elements()).toHaveLength(3));
+    await expect.element(screen.getByText(/^Sin IVA \$ 100,50/)).toBeVisible();
+    await revisar(nombre);
   });
 });

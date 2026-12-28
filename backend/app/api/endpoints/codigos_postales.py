@@ -10,6 +10,7 @@ La localidad se popula automáticamente desde mlcity_name de shipping.
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Query
 from sqlalchemy.orm import Session
 from sqlalchemy import func, distinct, case, literal
+from sqlalchemy.dialects.postgresql import insert
 from typing import List, Optional
 from pydantic import BaseModel, ConfigDict, Field
 from io import BytesIO
@@ -20,6 +21,7 @@ from app.api.endpoints._permisos_preparacion import PERMISO_CODIGOS_POSTALES
 from app.models.usuario import Usuario
 from app.models.mercadolibre_order_shipping import MercadoLibreOrderShipping
 from app.models.codigo_postal_cordon import CodigoPostalCordon
+from app.services.logisticas_zonas import barrio_de, cps_de_flex, cps_del_barrio
 
 router = APIRouter()
 
@@ -35,6 +37,8 @@ class CodigoPostalResponse(BaseModel):
 
     codigo_postal: str
     localidad: Optional[str] = None
+    barrio: Optional[str] = None  # None = "Sin barrio"
+    barrio_a_mano: bool = False  # written by hand, not ML's
     cordon: Optional[str] = None  # None = "Sin Asignar"
     cantidad_envios: int = 0
 
@@ -48,6 +52,27 @@ class ActualizarCordonRequest(BaseModel):
         None,
         description="Cordón a asignar. None para desasignar.",
     )
+
+
+class BarrioEntero(BaseModel):
+    """Un barrio de un cordón, con el nombre que se ve en pantalla."""
+
+    cordon: Optional[str] = None
+    barrio: str = Field(..., min_length=1, max_length=255)
+
+
+class ActualizarBarrioRequest(BaseModel):
+    """El barrio de uno o varios CPs, escrito a mano."""
+
+    codigos_postales: List[str] = Field(..., min_length=1, max_length=5000)
+    barrio: Optional[str] = Field(None, max_length=100, description="None o vacío: vuelve al nombre que da ML.")
+    barrio_entero: Optional[BarrioEntero] = Field(
+        None, description="Suma los CPs de ese barrio que la lista no muestra: los que nunca tuvieron un envío."
+    )
+
+
+class ActualizarBarrioResponse(BaseModel):
+    actualizados: int
 
 
 class ImportResultResponse(BaseModel):
@@ -90,22 +115,7 @@ def listar_codigos_postales(
     frecuente de ML y el cordón asignado (si existe).
     """
 
-    # Subquery: CPs distintos de self_service con localidad más frecuente y cantidad
-    # Usamos una ventana para obtener la localidad más frecuente por CP
-    shipping_cps = (
-        db.query(
-            MercadoLibreOrderShipping.mlzip_code.label("cp"),
-            func.mode().within_group(MercadoLibreOrderShipping.mlcity_name).label("localidad_frecuente"),
-            func.count().label("cantidad_envios"),
-        )
-        .filter(
-            MercadoLibreOrderShipping.ml_logistic_type == "self_service",
-            MercadoLibreOrderShipping.mlzip_code.isnot(None),
-            MercadoLibreOrderShipping.mlzip_code != "",
-        )
-        .group_by(MercadoLibreOrderShipping.mlzip_code)
-        .subquery()
-    )
+    shipping_cps = cps_de_flex(db)
 
     # Join con la tabla de cordones
     query = db.query(
@@ -114,6 +124,7 @@ def listar_codigos_postales(
             CodigoPostalCordon.localidad,
             shipping_cps.c.localidad_frecuente,
         ).label("localidad"),
+        CodigoPostalCordon.barrio.label("barrio_a_mano"),
         CodigoPostalCordon.cordon,
         shipping_cps.c.cantidad_envios,
     ).outerjoin(
@@ -133,7 +144,10 @@ def listar_codigos_postales(
     if search:
         search_term = f"%{search}%"
         query = query.filter(
-            (shipping_cps.c.cp.ilike(search_term)) | (shipping_cps.c.localidad_frecuente.ilike(search_term))
+            shipping_cps.c.cp.ilike(search_term)
+            | shipping_cps.c.localidad_frecuente.ilike(search_term)
+            | CodigoPostalCordon.localidad.ilike(search_term)
+            | CodigoPostalCordon.barrio.ilike(search_term)
         )
 
     # Ordenar: sin asignar primero, luego por CP
@@ -151,6 +165,8 @@ def listar_codigos_postales(
         CodigoPostalResponse(
             codigo_postal=row.codigo_postal,
             localidad=row.localidad,
+            barrio=barrio_de(row.barrio_a_mano, row.localidad),
+            barrio_a_mano=row.barrio_a_mano is not None,
             cordon=row.cordon,
             cantidad_envios=row.cantidad_envios,
         )
@@ -217,9 +233,45 @@ def actualizar_cordon(
     return CodigoPostalResponse(
         codigo_postal=registro.codigo_postal,
         localidad=registro.localidad,
+        barrio=barrio_de(registro.barrio, registro.localidad),
+        barrio_a_mano=registro.barrio is not None,
         cordon=registro.cordon,
         cantidad_envios=cantidad,
     )
+
+
+@router.put(
+    "/codigos-postales/barrio",
+    dependencies=[Depends(require_permiso(PERMISO_CODIGOS_POSTALES))],
+    response_model=ActualizarBarrioResponse,
+    summary="Corregir a mano el barrio de uno o varios CPs",
+)
+def actualizar_barrio(payload: ActualizarBarrioRequest, db: Session = Depends(get_db)) -> ActualizarBarrioResponse:
+    """
+    Escribe el barrio de estos CPs (renombrar un barrio = todos los suyos; darle
+    el nombre de otro los junta). No cambia el cordón ni qué logística los hace.
+    """
+    barrio = " ".join((payload.barrio or "").split()) or None
+    cps = sorted({cp.strip() for cp in payload.codigos_postales})
+    if any(not cp or len(cp) > 10 for cp in cps):
+        raise HTTPException(400, "Hay un código postal vacío o demasiado largo")
+
+    if payload.barrio_entero:
+        entero = payload.barrio_entero
+        cps = sorted({*cps, *cps_del_barrio(db, entero.cordon, entero.barrio)})
+
+    # Una sola sentencia: si otra persona da de alta el mismo CP a la vez, no falla.
+    db.execute(
+        insert(CodigoPostalCordon)
+        .values([{"codigo_postal": cp, "barrio": barrio} for cp in cps])
+        .on_conflict_do_update(
+            index_elements=[CodigoPostalCordon.codigo_postal], set_={"barrio": barrio, "updated_at": func.now()}
+        )
+    )
+    db.expire_all()
+    # Un CP nuevo en la tabla toma la localidad de ML, igual que al asignarle el cordón.
+    _popular_localidades_desde_shipping(db)
+    return ActualizarBarrioResponse(actualizados=len(cps))
 
 
 @router.post(

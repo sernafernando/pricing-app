@@ -209,6 +209,78 @@
   vertical-align: middle;
 }
 
+/* ── Groups (cordón, barrio) ────────────────────────────────── */
+
+.table .filaCordon {
+  background: var(--cf-bg-hover);
+}
+
+.table .celdaGrupo {
+  padding: var(--space-2) var(--space-4);
+  font-size: var(--font-sm);
+  text-align: left;
+  text-transform: none;
+  letter-spacing: normal;
+  color: var(--cf-text-primary);
+}
+
+.table .filaBarrio .celdaGrupo {
+  padding-left: var(--space-8);
+}
+
+.table .celdaCp {
+  padding-left: var(--space-12);
+}
+
+.abrirGrupo {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 0;
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: none;
+  cursor: pointer;
+}
+
+.abrirGrupo:focus-visible,
+.lapiz:focus-visible {
+  outline: 2px solid var(--cf-accent-blue);
+  outline-offset: 2px;
+}
+
+.nombreGrupo {
+  font-weight: var(--font-semibold);
+}
+
+.detalleGrupo {
+  font-size: var(--font-xs);
+  font-weight: normal;
+  color: var(--cf-text-secondary);
+}
+
+.conLapiz {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.lapiz {
+  display: inline-flex;
+  padding: var(--space-1);
+  color: var(--cf-text-tertiary);
+  background: none;
+  border: none;
+  border-radius: var(--radius-base);
+  cursor: pointer;
+}
+
+.lapiz:hover {
+  color: var(--cf-accent-blue);
+  background: var(--cf-bg-hover);
+}
+
 /* ── Cells ──────────────────────────────────────────────────── */
 
 .cpCell {

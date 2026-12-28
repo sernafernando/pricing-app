@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 from app.api.deps import require_permiso
 from app.core.database import get_db
 from app.models.usuario import Usuario
-from app.services.mercadopago import informes, transferencias
+from app.services.mercadopago import informes, pending_releases, transferencias
 from app.services.mercadopago.cliente import MpError
 
 router = APIRouter(prefix="/mercadopago", tags=["mercadopago"])
@@ -49,6 +49,7 @@ class Tramo(BaseModel):
     estado: str
     motivo: str | None
     reintentar_desde: datetime | None
+    pedido_at: datetime | None  # being made: when it was asked for
 
 
 class Recibidas(BaseModel):
@@ -86,6 +87,58 @@ class InformeRequest(BaseModel):
 class InformeResponse(BaseModel):
     completando: bool  # days we already held were asked for again, to get their account and reference
     tramos: list[Tramo]
+
+
+class Parte(BaseModel):
+    cantidad: int
+    importe: Decimal
+
+
+class Suma(Parte):
+    ventas: Parte
+    bonificaciones: Parte
+    otros: Parte
+
+
+class Aparte(BaseModel):
+    motivo: str
+    cantidad: int
+
+
+class DiaLiberacion(BaseModel):
+    fecha: date
+    estado: str  # completo | incompleto: an incomplete day has no amounts
+    motivo: str | None
+    leido_at: datetime | None  # when it was read whole
+    acreditado: Suma | None  # today only
+    pendiente: Suma | None
+    aparte: list[Aparte]
+
+
+class SaldoDisponible(BaseModel):
+    estado: str
+    importe: Decimal | None
+    motivo: str
+
+
+class PendientesResponse(BaseModel):
+    consultado_at: datetime
+    moneda: str
+    saldo_disponible: SaldoDisponible
+    hoy: DiaLiberacion
+    proximos: list[DiaLiberacion]
+    total_pendiente: Suma | None  # today's pending plus the next days; None while any day is incomplete
+    dias_incompletos: list[date]
+    leido_desde: datetime | None
+    avisos: list[str]
+
+
+@router.get("/pendientes", response_model=PendientesResponse)
+def ver_pendientes(
+    _usuario: Usuario = Depends(require_permiso(PERMISO)), db: Session = Depends(get_db)
+) -> PendientesResponse:
+    """What Mercado Pago still has to release, by day, from the copy the worker keeps."""
+    return pending_releases.summary(db)
 
 
 @router.get("/transferencias", response_model=TransferenciasResponse)

@@ -31,6 +31,7 @@ from app.api.endpoints import (
 from app.models.codigo_postal_cordon import CodigoPostalCordon
 from app.models.etiqueta_envio import EtiquetaEnvio
 from app.models.logistica import Logistica
+from app.models.logistica_cp_apagado import LogisticaCpApagado
 from app.models.mercadolibre_order_shipping import MercadoLibreOrderShipping
 from app.models.operador import Operador
 from app.models.operador_actividad import OperadorActividad
@@ -45,6 +46,7 @@ _BACKEND_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(
 _MIGRATION = os.path.join(_BACKEND_ROOT, "alembic", "versions", "20261203_etiquetas_logistica_historial.py")
 _TABLES = [
     Logistica.__table__,
+    LogisticaCpApagado.__table__,
     Transporte.__table__,
     Operador.__table__,
     OperadorActividad.__table__,
@@ -158,6 +160,7 @@ class TestOrigenPorEndpoint:
             "salteadas": 0,
             "logistica_id": 2,
             "logistica_nombre": "Dos",
+            "fuera_de_zona": [],
         }
         assert _historial(engine) == [
             ("S1", 1, 2, _USUARIO_ID, None, "masivo"),

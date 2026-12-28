@@ -6,6 +6,8 @@
   `/productos/elegidos?item_id=`: the same for those of a draft that is opened again.
 - `POST /ventas-fuera-pedidos/calcular`: what the prices typed are worth, or the order's price or markup spread over
   its lines. It saves nothing.
+- `POST /ventas-fuera-pedidos/odoo`: what was chosen goes to Odoo by itself (`services/odoo/on_choice`), and `GET` how it
+  is. Neither calls Odoo.
 - `GET /ventas-fuera-pedidos`: the loaded sales, searched, filtered and by pages (`services/sales_list`).
 - `GET /ventas-fuera-pedidos/{id}`: one of them. Its chat and history: `routers/document_messages`.
 - `POST /ventas-fuera-pedidos` and `PUT /ventas-fuera-pedidos/{id}`: save a draft, or correct it whole. 403: another
@@ -16,7 +18,7 @@
 - `POST /ventas-fuera-pedidos/{id}/abrir`: back to draft, to correct one whose invoice was refused or credited.
 - `POST /ventas-fuera-pedidos/{id}/anular`: there is no sale any more; its shipment is cancelled if it did not leave.
 - `GET /ventas-fuera-pedidos/{id}/envios`, `POST` and `PUT .../envios/{shipping_id}`, with `pedidos.crear_envio_flex`:
-  its shipments (`services/sale_shipments`).
+  its shipments (`services/sale_shipments`), and what they are charged. `GET .../envios/precio`: what an address would be.
 - `GET /ventas-fuera-pedidos/{id}/documentos/{doc}/pdf`: as it was printed, with the mark of a test.
 
 - `POST /ventas-fuera-pedidos/{id}/documentos/{doc}/preguntar` and `.../cerrar`, with `usuarios.gestionar_odoo`: the
@@ -33,7 +35,7 @@ from contextlib import contextmanager
 from datetime import date
 from typing import Optional
 
-from fastapi import APIRouter, BackgroundTasks, Depends, Query, Response, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Response, status
 from sqlalchemy.orm import Session
 
 from app.api.deps import require_permiso
@@ -42,13 +44,16 @@ from app.core.database import get_db
 from app.core.exceptions import ErrorCode, api_error
 from app.core.sse import sse_publish_bg
 from app.models.usuario import Usuario
-from app.schemas.sale_shipments import NewShipmentIn, ShipmentIn, ShipmentsOut
+from app.schemas.sale_shipments import ChargeQuoteOut, NewShipmentIn, ShipmentIn, ShipmentsOut
+from app.schemas.shipping_prices import Size
 from app.schemas.ventas_fuera_facturas import AcreditarIn, AnularIn, CerrarIn, DocumentosOut, FacturarIn
 from app.schemas.ventas_fuera_pedidos import (
     CalculoIn,
     CalculoOut,
     ClienteOut,
     Id,
+    ElegidosIn,
+    PaseOut,
     OpcionesOut,
     PedidoCambioIn,
     PedidoNuevoIn,
@@ -60,6 +65,7 @@ from app.schemas.ventas_fuera_pedidos import (
 from app.services import clientes_alta, document_history, sale_shipments, sales_list
 from app.services import ventas_fuera_facturas as facturas
 from app.services import ventas_fuera_pedidos as servicio
+from app.services.etiquetas.zonas_apagadas import FueraDeZona
 from app.services.odoo.credenciales import PERMISO_GESTIONAR
 from app.services.ventas_pedidos import PedidoNoEncontrado
 
@@ -81,6 +87,8 @@ def _errores() -> Iterator[None]:
         raise api_error(422, ErrorCode.VALIDATION_ERROR, str(error)) from error
     except (servicio.VendedorAjeno, servicio.MarkupReservado) as error:
         raise api_error(403, ErrorCode.INSUFFICIENT_PERMISSIONS, str(error)) from error
+    except FueraDeZona as error:
+        raise HTTPException(409, detail=error.detail) from error
     except servicio.CambioAjeno as error:
         raise api_error(409, ErrorCode.CONFLICT, str(error)) from error
     except PedidoNoEncontrado as error:
@@ -117,7 +125,7 @@ def productos(
     q: str = _Busqueda, db: Session = Depends(get_db), usuario: Usuario = Depends(_puede)
 ) -> list[ProductoOut]:
     """Products by code or description, with today's prices of Tienda."""
-    return servicio.buscar_productos(db, q, servicio.ve_markup(db, usuario))
+    return servicio.buscar_productos(db, usuario, q)
 
 
 @router.get("/productos/elegidos", response_model=list[ProductoOut])
@@ -127,7 +135,7 @@ def productos_elegidos(
     usuario: Usuario = Depends(_puede),
 ) -> list[ProductoOut]:
     """The products of a draft that is opened again, with their prices of now."""
-    return servicio.leer_productos(db, item_id, servicio.ve_markup(db, usuario))
+    return servicio.leer_productos(db, usuario, item_id)
 
 
 @router.post("/calcular", response_model=CalculoOut)
@@ -135,6 +143,22 @@ def calcular(datos: CalculoIn, db: Session = Depends(get_db), usuario: Usuario =
     """The lines' prices in every way and the order's totals, as they will be saved and invoiced."""
     with _errores():
         return servicio.calcular(db, usuario, datos)
+
+
+@router.post("/odoo", response_model=PaseOut, status_code=status.HTTP_202_ACCEPTED)
+def pasar_a_odoo(datos: ElegidosIn, db: Session = Depends(get_db), usuario: Usuario = Depends(_puede)) -> PaseOut:
+    """The customer and products just chosen: the ones that are not in Odoo go by themselves, nobody waits for it."""
+    return servicio.pasar_a_odoo(db, usuario, datos.cust_id, datos.item_ids)
+
+
+@router.get("/odoo", response_model=PaseOut, dependencies=[Depends(_puede)])
+def estado_en_odoo(
+    cust_id: Optional[Id] = None,
+    item_id: list[Id] = Query(default=[], max_length=200),
+    db: Session = Depends(get_db),
+) -> PaseOut:
+    """Which of them are not in Odoo yet, and why."""
+    return servicio.estado_en_odoo(db, cust_id, item_id)
 
 
 @router.get("", response_model=PedidosOut)
@@ -258,6 +282,20 @@ def envios(pedido_id: Id, db: Session = Depends(get_db), usuario: Usuario = Depe
     """The sale's shipments, and what the window that loads one needs."""
     with _errores():
         return sale_shipments.view(db, usuario, pedido_id)
+
+
+@router.get("/{pedido_id}/envios/precio", response_model=ChargeQuoteOut, dependencies=[Depends(_puede_cargar_envio)])
+def precio_envio(
+    pedido_id: Id,
+    zip_code: str = Query("", max_length=50),
+    transporte_id: Optional[Id] = None,
+    size: Optional[Size] = None,
+    db: Session = Depends(get_db),
+    usuario: Usuario = Depends(_puede),
+) -> ChargeQuoteOut:
+    """What the customer would be charged for a shipment to that address."""
+    with _errores():
+        return sale_shipments.quote(db, usuario, pedido_id, zip_code, transporte_id, size)
 
 
 @router.post(

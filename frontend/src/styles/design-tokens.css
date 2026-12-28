@@ -356,6 +356,9 @@
   /* ── QR code: white in both themes, a phone reads dark modules on a light background ── */
   --cf-qr-bg: #ffffff;
 
+  /* ── Product photos: they come on white, and stay on white in both themes ── */
+  --cf-photo-bg: #ffffff;
+
   /* ── Flag action button colors ───────────────────────── */
   --cf-flag-action-bg: rgba(234, 88, 12, 0.15);
   --cf-flag-action-border: rgba(234, 88, 12, 0.5);

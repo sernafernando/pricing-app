@@ -27,6 +27,19 @@
   color: var(--cf-text-tertiary);
 }
 
+/* The shipping's line: no quantity, so its price takes that column too. */
+.linea > .campoEnvio {
+  grid-column: 1 / 3;
+}
+
+.estado {
+  margin-top: var(--spacing-xs);
+}
+
+.tachado {
+  text-decoration: line-through;
+}
+
 .botones {
   display: flex;
   gap: var(--spacing-xs);
@@ -112,7 +125,8 @@
     grid-column: 1;
   }
 
-  .linea > .campo {
+  .linea > .campo,
+  .linea > .campoEnvio {
     grid-column: 1 / -1;
   }
 

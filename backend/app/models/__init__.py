@@ -29,6 +29,7 @@ from app.models.ml_publicaciones_preset import MlPublicacionesLayout, MlPublicac
 from app.models.usuario_menu_preferencias import UsuarioMenuPreferencias
 
 from app.models.producto_propio import ProductoPropio
+from app.models.miniatura import MiniaturaFoto, MiniaturaLogo
 from app.models.producto_spec import ProductoSpec, ProductoSpecValor
 from app.models.producto_categoria import ProductoCategoria, ProductoSubcategoria
 from app.models.producto_marca import ProductoMarca
@@ -98,6 +99,7 @@ from app.models.operador import Operador
 from app.models.operador_config_tab import OperadorConfigTab
 from app.models.operador_actividad import OperadorActividad
 from app.models.logistica_costo_cordon import LogisticaCostoCordon
+from app.models.logistica_cp_apagado import LogisticaCpApagado, LogisticaZonaCambio
 from app.models.mercadolibre_user_data import MercadoLibreUserData
 from app.models.tb_sale_order_serial import TbSaleOrderSerial
 from app.models.tb_storage import TbStorage
@@ -244,7 +246,9 @@ from app.models.costo_si import (
 from app.models.ml_costo_si import MlCostoSiDirty, MlOrderItemCostoBackup
 from app.models.web_transferencia import WebTransferenciaCambio, WebTransferenciaEstado
 from app.models.mercadopago import MpInforme, MpTransferencia
+from app.models.mercadopago_releases import MpReleaseDay, MpReleasePayment
 from app.models.nubimetrics import NubimetricsCache, NubimetricsCupo
+from app.models.shipping_price import SaleShippingCharge, ShippingPrice
 from app.models.whatsapp import (
     WhatsappAccesoCliente,
     WhatsappChat,
@@ -388,6 +392,7 @@ from app.models.document_message_copy import DocumentMessageCopy
 from app.models.venta_fuera_envio import VentaFueraEnvio
 
 # Sales Pricing invoices in Odoo, and their documents (odoo-migracion-plan P4)
+from app.models.trial_product import ProductSerial, TrialProduct, TrialProductPart
 from app.models.venta_pedido import VentaDocumento, VentaDocumentoLinea, VentaPedido, VentaPedidoLinea
 
 __all__ = [
@@ -481,6 +486,8 @@ __all__ = [
     "OperadorConfigTab",
     "OperadorActividad",
     "LogisticaCostoCordon",
+    "LogisticaCpApagado",
+    "LogisticaZonaCambio",
     "MercadoLibreUserData",
     "TbSaleOrderSerial",
     "TbStorage",
@@ -670,6 +677,8 @@ __all__ = [
     "ComboComponenteHistorial",
     "ProductoPropio",
     "ProductoSpec",
+    "MiniaturaFoto",
+    "MiniaturaLogo",
     "ProductoSpecValor",
     "ProductoCategoria",
     "ProductoSubcategoria",
@@ -733,7 +742,11 @@ __all__ = [
     "WhatsappEtiqueta",
     "NubimetricsCache",
     "NubimetricsCupo",
+    "SaleShippingCharge",
+    "ShippingPrice",
     "MpInforme",
+    "MpReleaseDay",
+    "MpReleasePayment",
     "MpTransferencia",
     "WhatsappAccesoCliente",
     "AnuraCredencial",
@@ -768,6 +781,9 @@ __all__ = [
     "OdooCredencial",
     "OdooCliente",
     "OdooProducto",
+    "ProductSerial",
+    "TrialProduct",
+    "TrialProductPart",
     "DocumentMessage",
     "DocumentMessageAttachment",
     "VentaDocumento",

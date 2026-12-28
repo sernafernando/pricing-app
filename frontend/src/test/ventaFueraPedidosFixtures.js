@@ -16,7 +16,6 @@ export const COMERCIO_VIEJO = {
   cust_id: 502,
   nombre: 'Comercio Viejo SRL',
   documento: '30000000015',
-  motivo: 'Falta pasarlo a Odoo',
 };
 
 export const CABLE = {
@@ -47,7 +46,27 @@ export const MOUSE = {
   markup_sugerido: null,
   motivo: null,
 };
-export const TECLADO = { ...CABLE, item_id: 7003, descripcion: 'Teclado demo', motivo: 'Falta pasarlo a Odoo' };
+export const MONITOR_PRUEBA = {
+  ...CABLE,
+  item_id: 900000001,
+  codigo: 'PRUEBA-SERIE',
+  descripcion: 'Monitor de prueba',
+  marca: null,
+  precio_sugerido: null,
+  precio_sugerido_con_iva: null,
+  markup_sugerido: null,
+  trial: true,
+};
+export const TECLADO = { ...CABLE, item_id: 7003, descripcion: 'Teclado demo' };
+export const LIBRO = { ...CABLE, item_id: 7004, descripcion: 'Libro demo', iva: '0.00', motivo: 'Su IVA todavía no está habilitado para facturar' };
+export const INACTIVO = { ...COMERCIO, cust_id: 504, nombre: 'Comercio Cerrado SA', motivo: 'Está inactivo' };
+
+export const EN_ODOO = { cliente: null, productos: {} };
+export const PASANDO = { texto: 'Pasando a Odoo…', demorado: false };
+export const APAGADO = {
+  texto: 'Todavía no está en Odoo: el pase a Odoo está apagado. Cuando se encienda, pasa solo.',
+  demorado: true,
+};
 
 export const OPCIONES = {
   vendedores: [
@@ -107,6 +126,37 @@ export const PEDIDO = {
   creado_el: '2026-12-23T15:10:00-03:00',
   actualizado_el: '2026-12-23T18:10:00.123456Z',
 };
+/** The draft with its shipping's line, as `charge` says (`saleShipmentsFixtures`). */
+export function withShipping(charge) {
+  const conIva = charge.waived ? 0 : Number(charge.price);
+  const sum = (n, more) => (Number(n) + more).toFixed(2);
+  const net = conIva / 1.21;
+  return {
+    ...PEDIDO,
+    lineas: [
+      ...PEDIDO.lineas,
+      {
+        id: 903,
+        item_id: 460,
+        codigo: '460',
+        descripcion: 'Gastos de envío',
+        cantidad: 1,
+        modo: 'con_iva',
+        valor: conIva.toFixed(2),
+        fijo: true,
+        precio_neto: net.toFixed(2),
+        precio_con_iva: conIva.toFixed(2),
+        iva: '21.00',
+        subtotal: net.toFixed(2),
+        subtotal_con_iva: conIva.toFixed(2),
+        shipping: charge,
+      },
+    ],
+    neto: sum(PEDIDO.neto, net),
+    iva: [PEDIDO.iva[0], { tasa: '21.00', importe: sum(PEDIDO.iva[1].importe, conIva - net) }],
+    total: sum(PEDIDO.total, conIva),
+  };
+}
 export const PEDIDO_CONFIRMADO = {
   ...PEDIDO,
   id: 40,
@@ -133,10 +183,12 @@ export function responder(cambios = {}) {
   const respuestas = {
     '': LISTA,
     '/opciones': OPCIONES,
-    '/clientes': [COMERCIO, COMERCIO_VIEJO],
+    '/clientes': [COMERCIO, COMERCIO_VIEJO, INACTIVO],
     '/clientes/501': COMERCIO,
     '/clientes/502': COMERCIO_VIEJO,
-    '/productos': [CABLE, MOUSE, TECLADO],
+    '/clientes/504': INACTIVO,
+    '/odoo': EN_ODOO,
+    '/productos': [CABLE, MOUSE, TECLADO, LIBRO],
     '/productos/elegidos': [CABLE, MOUSE],
     '/40': PEDIDO_CONFIRMADO,
     '/41': PEDIDO,
@@ -151,13 +203,20 @@ export function responder(cambios = {}) {
   };
 }
 
-const COSTOS = { 7001: 1065 }; // the mouse has none
-const IVAS = { 7001: 21, 7002: 10.5 };
+const COSTOS = { 7001: 1065, 7003: 1065 }; // the mouse has none
+const TABLE_PRICE = '8500.00'; // of the shipping
+const IVAS = { 7001: 21, 7003: 21, 7002: 10.5 };
 const cent = (n) => (Math.round(n * 100 + 1e-6) / 100).toFixed(2);
 
 /** `POST .../calcular`, near enough for a screen: the exact arithmetic is the server's and has its own tests. */
 export function calcular({ lineas, pedido }) {
   const cuentas = lineas.map((l) => {
+    if (l.shipping) {
+      const { price, waived } = l.shipping;
+      const valor = waived ? '0' : (price ?? TABLE_PRICE);
+      const shipping = { zone: 'Cordón 1', size: 'mediano', price: price ?? TABLE_PRICE, price_by_hand: price !== null, waived };
+      return { ...l, modo: 'con_iva', valor, fijo: true, iva: 1.21, shipping: { ...shipping, table_price: TABLE_PRICE } };
+    }
     const { modo = null, valor = null } = l.linea_id ? PEDIDO.lineas.find((g) => g.id === l.linea_id) : l;
     return { ...l, linea_id: l.linea_id ?? null, modo, valor, iva: 1 + IVAS[l.item_id] / 100, costo: COSTOS[l.item_id] };
   });
@@ -182,7 +241,7 @@ export function calcular({ lineas, pedido }) {
   }
   const salida = cuentas.map((l) => {
     const neto = netoDe(l);
-    const comun = { linea_id: l.linea_id, modo: l.modo, valor: l.valor, fijo: l.fijo };
+    const comun = { linea_id: l.linea_id, modo: l.modo, valor: l.valor, fijo: l.fijo, shipping: l.shipping ?? null };
     const motivo = l.costo ? null : 'Sin costo: no se puede usar el markup';
     if (neto === null) return { ...comun, precio_neto: null, markup: null, bajo_costo: false, motivo_markup: motivo };
     return {
@@ -213,13 +272,15 @@ export function calcular({ lineas, pedido }) {
     iva,
     total: cent(suma([{ importe: neto }, ...iva], (i) => Number(i.importe))),
     markup: costo ? cent((suma(costeadas, (l) => l.neto) / costo - 1) * 100) : null,
-    sin_costo: [...new Set(cuentas.filter((l) => !l.costo).map((l) => NOMBRES[l.item_id]))],
+    sin_costo: [...new Set(cuentas.filter((l) => !l.costo && !l.shipping).map((l) => NOMBRES[l.item_id]))],
   };
 }
 const NOMBRES = { 7001: CABLE.descripcion, 7002: MOUSE.descripcion };
 
-/** `api.post`: the figures by `calcular`, and `guardada` for a sale that is saved. */
+/** `api.post`: the figures by `calcular`, `odoo` for what was chosen, and `guardada` for a sale that is saved. */
 export const responderPost =
-  (guardada = PEDIDO) =>
-  (url, cuerpo) =>
-    Promise.resolve({ data: url.endsWith('/calcular') ? calcular(cuerpo) : guardada });
+  (guardada = PEDIDO, odoo = EN_ODOO) =>
+  (url, cuerpo) => {
+    if (url.endsWith('/odoo')) return odoo instanceof Error ? Promise.reject(odoo) : Promise.resolve({ data: odoo });
+    return Promise.resolve({ data: url.endsWith('/calcular') ? calcular(cuerpo) : guardada });
+  };

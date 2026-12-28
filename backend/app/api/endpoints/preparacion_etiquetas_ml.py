@@ -1,6 +1,7 @@
 """Preparación → Etiquetas ML: print ML shipping labels grouped by parcel size and product.
 
 - GET  /preparacion/etiquetas-ml           printable Flex/Turbo/Colecta shipments with products, units and size
+- GET  /preparacion/etiquetas-ml/proximo-dia  "Ver etiquetas de mañana": the next dispatch day with labels, how many
 - POST /preparacion/etiquetas-ml/imprimir  ZPL of the chosen shipments of ONE shipping type; each shipment is claimed
                                            before the ML download so it never prints twice by accident (only an
                                            explicit reprint does), and every print is logged; when the switch is on,
@@ -44,6 +45,7 @@ from app.models.preparacion_impresion_lote import PreparacionImpresionLote
 from app.models.usuario import Usuario
 from app.services import ml_webhook_service
 from app.services.etiqueta_enrichment_service import enriquecer_etiquetas_sync
+from app.services.etiquetas import zonas_apagadas
 from app.services.etiquetas.logistica_historial_origen import marcar_origen_logistica
 from app.services.ml_orders_ingestion import shipment_refresh
 from app.services.permisos_service import verificar_permiso
@@ -89,6 +91,11 @@ class EnvioEtiqueta(BaseModel):
     fecha: Optional[datetime] = None
     # The Argentine day ML expects it dispatched (today, or earlier when late); None = "sin fecha de despacho".
     fecha_despacho: Optional[date] = None
+    # Only in the list of a later day: ML has not enabled its label yet, and the day it says it will.
+    sin_habilitar: bool = False
+    habilita_el: Optional[date] = None
+    # The name of its zone, when the chosen mensajería does not do it: listed apart and not printed with it.
+    fuera_de_zona: Optional[str] = None
     productos: List[ProductoEnvio]
     unidades: int
     grupo: str
@@ -114,14 +121,55 @@ def listar_etiquetas_ml(
     buscar: Optional[str] = Query(
         None, max_length=2000, description="Números de envío: solo esos, también los ya despachados con copia guardada"
     ),
+    fecha_despacho: Optional[date] = Query(
+        None,
+        description="Solo las que se despachan ese día (ver etiquetas de mañana); sin fecha, las de hoy y atrasadas",
+    ),
+    logistica_id: Optional[int] = Query(
+        None, description="Mensajería elegida: marca los envíos de zonas que no hace (fuera_de_zona)"
+    ),
     db: Session = Depends(get_db),
     current_user: Usuario = Depends(get_current_user),
 ):
     """Printable ML labels, filterable by method, size, address type, (Flex/Turbo) zone and ML sale price; the
-    shipments without a price stay with the price filter on. `buscar` wins over every filter but the method."""
+    shipments without a price stay with the price filter on. `buscar` wins over every filter but the method and the
+    day of the list."""
     _exigir(db, current_user, PERMISO_TAB)
     numeros = None if buscar is None else [int(n) for n in re.findall(r"[0-9]+", buscar) if len(n) <= 18]
-    return servicio.listar(db, tipo, tamano, incluir_impresos, domicilio, zona, precio_min, precio_max, numeros)
+    return servicio.listar(
+        db,
+        tipo,
+        tamano,
+        incluir_impresos,
+        domicilio,
+        zona,
+        precio_min,
+        precio_max,
+        numeros,
+        fecha_despacho,
+        logistica_id,
+    )
+
+
+class ProximoDia(BaseModel):
+    fecha: date
+    para_imprimir: int
+    # Printed from here or on ML's site.
+    impresas: int
+    # ML has not enabled their label yet.
+    sin_habilitar: int
+
+
+@router.get("/preparacion/etiquetas-ml/proximo-dia", response_model=ProximoDia)
+def proximo_dia_etiquetas_ml(
+    tipo: Optional[Literal["flex", "turbo", "colecta"]] = Query(None),
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(get_current_user),
+) -> dict:
+    """The next dispatch day after today with labels of this type, and how many there are, for the button that shows
+    them. Tomorrow, in zero, when there is none."""
+    _exigir(db, current_user, PERMISO_TAB)
+    return servicio.proximo_dia(db, tipo)
 
 
 def _hoy() -> date:
@@ -144,6 +192,13 @@ class ImprimirRequest(BaseModel):
     # "¿Para cuándo?" (etiquetas-fecha-lote S2/S2c): the shipping date the auto-load registers the labels with, exactly
     # as the manual uploads take it (Envíos Flex's fecha_envio, the colecta of that day). Missing = today, as before.
     fecha_envio: Optional[date] = None
+    # The dispatch day of the list it is printed from ("Ver etiquetas de mañana"); missing = today's list. A shipment of
+    # another day is refused, whatever the screen sent: today's batch never takes tomorrow's, nor the other way round.
+    fecha_despacho: Optional[date] = None
+    # The chosen mensajería: a shipment of a zone it does not do is refused, whatever the screen sent.
+    logistica_id: Optional[int] = None
+    # Of those, the ones the person accepted ("Asignar igual").
+    asignar_igual: List[str] = Field(default_factory=list, max_length=500)
     # One shipping type per print (S4): "Todos" can list but never print; every shipment must be of this type.
     tipo: Literal["flex", "turbo", "colecta"]
     modo: Literal["lote", "seleccion", "individual"]
@@ -287,7 +342,15 @@ def imprimir_etiquetas_ml(
     # A reprint uses our copy first, and ML is not asked about what has one (`reimpresion`).
     guardadas = _estado_de_copias(db, body.shipment_ids) if body.reimpresion else reimpresion.Estado()
     en_ml = _leer_en_ml(db, [sid for sid in body.shipment_ids if sid not in guardadas.con_copia | guardadas.cancelados])
-    pedido = servicio.validar_pedido(db, body.shipment_ids, en_ml, exigir_ml=not body.reimpresion)
+    pedido = servicio.validar_pedido(
+        db,
+        body.shipment_ids,
+        en_ml,
+        exigir_ml=not body.reimpresion,
+        fecha_despacho=body.fecha_despacho,
+        logistica_id=body.logistica_id,
+        asignar_igual=body.asignar_igual,
+    )
     # Read before anything is claimed: if this fails, nothing stays reserved.
     etiquetas_copia = reimpresion.sumar_copias(db, pedido, guardadas) if body.reimpresion else {}
     de_copia = list(etiquetas_copia)
@@ -566,6 +629,8 @@ class AsignacionRequest(BaseModel):
     lote_id: uuid.UUID
     preset_id: int
     sobrescribir: bool = False
+    # Of the batch, the ones of a zone the mensajería does not do that the person accepted.
+    asignar_igual: List[str] = Field(default_factory=list, max_length=500)
 
 
 class ConflictosResponse(BaseModel):
@@ -578,6 +643,8 @@ class AsignacionResponse(BaseModel):
     asignadas: List[str]
     conservadas: List[str]
     sin_etiqueta: List[str]
+    # Of a zone this mensajería does not do: not assigned.
+    fuera_de_zona: List[str] = []
 
 
 def _mensajeria_del_preset(db: Session, preset_id: int) -> Logistica:
@@ -650,7 +717,14 @@ def asignar_mensajeria(
     marcar_origen_logistica(db, "impresion", usuario_id=current_user.id)
     asignadas: List[str] = []
     conservadas: List[str] = []
+    # The print already refused them for the mensajería on screen; this one is the preset's, as it is saved now.
+    nuevas = [
+        e.shipping_id for e in etiquetas if e.logistica_id != logistica.id and e.shipping_id not in body.asignar_igual
+    ]
+    afuera = zonas_apagadas.etiquetas_fuera_de_zona(db, logistica.id, nuevas)
     for etiqueta in etiquetas:
+        if etiqueta.shipping_id in afuera:
+            continue
         if etiqueta.logistica_id not in (None, logistica.id) and not body.sobrescribir:
             conservadas.append(etiqueta.shipping_id)
             continue
@@ -663,7 +737,11 @@ def asignar_mensajeria(
     if asignadas:
         sse_publish_bg("etiquetas:changed", {"hint": "reload"})
     return AsignacionResponse(
-        mensajeria=logistica.nombre, asignadas=asignadas, conservadas=conservadas, sin_etiqueta=sin_etiqueta
+        mensajeria=logistica.nombre,
+        asignadas=asignadas,
+        conservadas=conservadas,
+        sin_etiqueta=sin_etiqueta,
+        fuera_de_zona=sorted(afuera),
     )
 
 

@@ -1,5 +1,5 @@
-import { Fragment, useCallback, useEffect, useState } from 'react';
-import { ChevronDown, ChevronRight, Download, History, Printer, RefreshCw, RotateCcw, Truck } from 'lucide-react';
+import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
+import { CalendarDays, ChevronDown, ChevronRight, Download, History, Printer, RefreshCw, RotateCcw, Truck } from 'lucide-react';
 import api from '../services/api';
 import { descargarZpl, guardarImpresora, impresoraGuardada, listarImpresoras, printZpl } from '../services/zebraPrint';
 import { usePermisos } from '../contexts/PermisosContext';
@@ -8,6 +8,7 @@ import ModalTesla from './ModalTesla';
 import PresetMenu from './publicacionesMl/presets/PresetMenu';
 import usePresets from './publicacionesMl/presets/usePresets';
 import ZebraGuiaModal from './zebra/ZebraGuiaModal';
+import AvisoFueraDeZona from './enviosFlex/AvisoFueraDeZona';
 import HistorialImpresiones from './etiquetasMl/HistorialImpresiones';
 import styles from './TabEtiquetasML.module.css';
 import {
@@ -67,6 +68,7 @@ function resumenAsignacion(a) {
   const partes = [`Mensajería ${a.mensajeria}: ${a.asignadas.length} asignadas`];
   if (a.conservadas.length) partes.push(`${a.conservadas.length} conservaron la suya`);
   if (a.sin_etiqueta.length) partes.push(`${a.sin_etiqueta.length} sin cargar en Envíos Flex (no se les asigna)`);
+  if (a.fuera_de_zona?.length) partes.push(`${a.fuera_de_zona.length} de zonas que no hace (no se les asigna)`);
   return partes.join(', ');
 }
 
@@ -123,10 +125,15 @@ const resumenDeCopia = (n) =>
     : `${n} son la copia guardada.`;
 
 /** The list request's params, the same ones a print records as its filters (S3). */
-function paramsLista({ tipo, tamano, domicilio, zona, incluirImpresos, precioMin, precioMax, buscar }) {
-  // Looking for shipments by number leaves out every other filter but the tipo.
-  if (buscar) return tipo ? { buscar, tipo } : { buscar };
-  const params = { incluir_impresos: incluirImpresos };
+function paramsLista({ tipo, tamano, domicilio, zona, incluirImpresos, precioMin, precioMax, buscar, fecha, mensajeria }) {
+  // The day of the list and the mensajería chosen: they hold whatever is looked for.
+  const dia = {
+    ...(fecha ? { fecha_despacho: fecha } : {}),
+    ...(mensajeria ? { logistica_id: Number(mensajeria) } : {}),
+  };
+  // Looking for shipments by number leaves out every other filter but the tipo and the day of the list.
+  if (buscar) return tipo ? { buscar, tipo, ...dia } : { buscar, ...dia };
+  const params = { incluir_impresos: incluirImpresos, ...dia };
   if (tipo) params.tipo = tipo;
   if (tamano) params.tamano = tamano;
   if (domicilio) params.domicilio = domicilio;
@@ -145,6 +152,31 @@ const fechaOriginal = (valor) => {
 
 // Today in Argentina (YYYY-MM-DD), the business day the server lists the dispatches by, whatever the PC's zone.
 const hoyArgentina = () => new Date().toLocaleDateString('en-CA', { timeZone: 'America/Argentina/Buenos_Aires' });
+const mananaArgentina = () => {
+  const d = new Date(`${hoyArgentina()}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + 1);
+  return d.toISOString().slice(0, 10);
+};
+
+// "Ver etiquetas de mañana" (owner, 28/12): the next dispatch day with labels has its own list, never mixed with
+// today's. It is tomorrow, or a later day when tomorrow has none (a Sunday, a holiday): then it is named.
+const URL_PROXIMO_DIA = '/preparacion/etiquetas-ml/proximo-dia';
+const diaLargo = (valor) => {
+  const semana = new Date(`${valor}T00:00:00Z`).toLocaleDateString('es-AR', { weekday: 'long', timeZone: 'UTC' });
+  return `${semana} ${valor.slice(8, 10)}/${valor.slice(5, 7)}`;
+};
+const SIN_LISTA = { envios: [], fecha: null, mensajeria: '' };
+const deQueDia = (valor) => (!valor || valor === mananaArgentina() ? 'de mañana' : `del ${diaLargo(valor)}`);
+/** The next dispatch day and how many labels it has; null when it cannot be read (the button stays, without a number). */
+async function leerProximoDia(tipo) {
+  try {
+    const { data } = await api.get(URL_PROXIMO_DIA, { params: tipo ? { tipo } : {} });
+    return /^\d{4}-\d{2}-\d{2}$/.test(data?.fecha ?? '') ? data : null;
+  } catch {
+    return null;
+  }
+}
+
 const atrasado = (valor) => valor < hoyArgentina();
 
 // The day ML expects the shipment dispatched (only today's and late ones are listed): "Despacho 16/12", late ones
@@ -165,6 +197,11 @@ const diaLocal = (offset = 0) => {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 };
 const FECHA_INICIAL = { opcion: 'hoy', elegida: '' };
+// The day preselected in "¿Para cuándo?": the one of the list on screen, always changeable.
+const fechaInicial = (dia) => {
+  if (!dia || dia === diaLocal()) return FECHA_INICIAL;
+  return dia === diaLocal(1) ? { opcion: 'manana', elegida: '' } : { opcion: 'elegir', elegida: dia };
+};
 
 function resumenCarga(r) {
   const partes = [];
@@ -183,7 +220,13 @@ export default function TabEtiquetasML() {
   // The shipment numbers looked for: never part of a preset. It finds the ones already with the mensajería too.
   const [numero, setNumero] = useState('');
   const [logisticas, setLogisticas] = useState([]);
-  const [envios, setEnvios] = useState([]);
+  // The list, and the dispatch day (null = today's) and the mensajería it was asked for: a print always goes with the
+  // day of its rows, and "does not do that zone" is said of the mensajería that was asked.
+  const [{ envios, fecha: fechaLista, mensajeria: mensajeriaLista }, setLista] = useState(SIN_LISTA);
+  const [fallo, setFallo] = useState(false);
+  const [verProximo, setVerProximo] = useState(false);
+  const [proximo, setProximo] = useState(null);
+  const ultimaCarga = useRef(0);
   const [loading, setLoading] = useState(false);
   const [imprimiendo, setImprimiendo] = useState(false);
   const [seleccion, setSeleccion] = useState(new Set());
@@ -198,6 +241,8 @@ export default function TabEtiquetasML() {
   const [pendientes, setPendientes] = useState([]);
   // "N ya tienen otra mensajería": asked once before printing (S6).
   const [confirmacion, setConfirmacion] = useState(null);
+  // "Asignar igual": the shipments accepted for that mensajería though it does not do their zone.
+  const [aceptadas, setAceptadas] = useState({ mensajeria: '', ids: [] });
   // The print waiting for its "¿Para cuándo?" answer, and that answer.
   const [paraCuando, setParaCuando] = useState(null);
   const [fecha, setFecha] = useState(FECHA_INICIAL);
@@ -253,24 +298,48 @@ export default function TabEtiquetasML() {
   }, []);
 
   const cargar = useCallback(async () => {
+    ultimaCarga.current += 1;
+    const esta = ultimaCarga.current;
+    // A late answer never replaces the list of what was asked after it: today's rows would show as tomorrow's.
+    const vigente = () => esta === ultimaCarga.current;
     setLoading(true);
     try {
-      const params = paramsLista({ tipo, tamano, domicilio, zona, incluirImpresos, precioMin, precioMax, buscar });
+      const pedidoProximo = leerProximoDia(tipo).then((dia) => {
+        if (vigente()) setProximo(dia);
+        return dia;
+      });
+      let fecha = null;
+      if (verProximo) {
+        const dia = await pedidoProximo;
+        if (!dia) throw new Error('proximo-dia');
+        fecha = dia.fecha;
+      }
+      const params = paramsLista({ tipo, tamano, domicilio, zona, incluirImpresos, precioMin, precioMax, buscar, fecha, mensajeria });
       const { data } = await api.get('/preparacion/etiquetas-ml', { params });
-      setEnvios(data);
+      if (!vigente()) return;
+      setLista({ envios: data, fecha, mensajeria });
+      setFallo(false);
       setSeleccion(new Set());
     } catch (err) {
+      if (!vigente()) return;
+      setFallo(true);
       // An error of something else replaces the print's notice: its retry button goes with it.
       setReintento(null);
       setMensaje({ tipo: 'error', texto: detalle(err, 'No se pudo cargar la lista') });
     } finally {
-      setLoading(false);
+      if (vigente()) setLoading(false);
     }
-  }, [tipo, tamano, domicilio, zona, incluirImpresos, precioMin, precioMax, buscar]);
+  }, [tipo, tamano, domicilio, zona, incluirImpresos, precioMin, precioMax, buscar, verProximo, mensajeria]);
 
   useEffect(() => {
     cargar();
   }, [cargar]);
+
+  const cambiarDia = () => {
+    setLista(SIN_LISTA);
+    setSeleccion(new Set());
+    setVerProximo((prev) => !prev);
+  };
 
   // After the labels are out (sent to the Zebra or downloaded): the summary and, with a preset, its mensajería.
   const terminar = async (trabajo, resultado) => {
@@ -290,6 +359,7 @@ export default function TabEtiquetasML() {
           lote_id: trabajo.loteId,
           preset_id: trabajo.presetId,
           sobrescribir: trabajo.sobrescribir,
+          ...(trabajo.asignarIgual ? { asignar_igual: trabajo.asignarIgual } : {}),
         });
         lineas.push(resumenAsignacion(data));
       } catch (err) {
@@ -351,6 +421,7 @@ export default function TabEtiquetasML() {
         impresos: data.impresos,
         sobrescribir,
         presetId: presetConMensajeria,
+        asignarIgual: pedido.asignar_igual,
         lineas,
         tipo: data.errores.length || data.carga_omitida ? 'aviso' : 'ok',
       };
@@ -363,21 +434,42 @@ export default function TabEtiquetasML() {
     }
   };
 
-  // Every print asks "¿Para cuándo?" first, with Hoy preselected (S2). It goes out for one tipo (S4) and records its
+  // Every print asks "¿Para cuándo?" first, with the day of the list preselected (S2). It goes out for one tipo (S4) and records its
   // mode, whether it is a reprint, and the filters and preset on screen (S3).
-  const pedidoDe = (modo, reprint) => {
-    const filtrosImpresion = paramsLista({ tipo, tamano, domicilio, zona, incluirImpresos, precioMin, precioMax, buscar });
+  const pedidoDe = (modo, reprint, ids = []) => {
+    const iguales = ids.filter((id) => idsIguales.includes(id));
+    const filtrosImpresion = paramsLista({
+      tipo,
+      tamano,
+      domicilio,
+      zona,
+      incluirImpresos,
+      precioMin,
+      precioMax,
+      buscar,
+      fecha: fechaLista,
+      mensajeria,
+    });
     if (presetActivo) {
       filtrosImpresion.preset_id = presetActivo.id;
       filtrosImpresion.preset = presetActivo.nombre;
     }
-    return { tipo, modo, reimpresion: reprint, filtros: filtrosImpresion };
+    return {
+      tipo,
+      modo,
+      reimpresion: reprint,
+      filtros: filtrosImpresion,
+      ...(fechaLista ? { fecha_despacho: fechaLista } : {}),
+      // The server refuses the ones of a zone it does not do, whatever this screen sends.
+      ...(mensajeria ? { logistica_id: Number(mensajeria) } : {}),
+      ...(iguales.length ? { asignar_igual: iguales } : {}),
+    };
   };
 
   const imprimir = (ids, nombre, modo, reprint = false) => {
     if (ids.length === 0 || !tipo) return;
-    setFecha(FECHA_INICIAL);
-    setParaCuando({ ids, nombre, pedido: pedidoDe(modo, reprint) });
+    setFecha(fechaInicial(fechaLista));
+    setParaCuando({ ids, nombre, pedido: pedidoDe(modo, reprint, ids) });
   };
 
   // A reprint keeps the date of its first print: its confirm says which, and no "¿Para cuándo?" is asked. A label that
@@ -461,9 +553,19 @@ export default function TabEtiquetasML() {
       return next;
     });
 
-  const grupos = agrupar(envios, { zona: agruparZona, domicilio: agruparDomicilio });
+  // What ML has not enabled yet is listed apart, without anything to tick or print.
+  const retenidas = envios.filter((e) => e.sin_habilitar);
+  // Neither what the chosen mensajería does not reach: the notice says how many and which.
+  const idsIguales = aceptadas.mensajeria === mensajeria ? aceptadas.ids : [];
+  const aparte = (e) => Boolean(e.fuera_de_zona) && !idsIguales.includes(e.shipment_id);
+  // Until the list of the mensajería just chosen arrives, there is nothing to accept for it.
+  const fueraDeZona = mensajeriaLista === mensajeria ? envios.filter((e) => aparte(e) && !e.sin_habilitar) : [];
+  const disponibles = envios.filter((e) => !e.sin_habilitar && !aparte(e));
+  const asignarIgual = () =>
+    setAceptadas({ mensajeria, ids: [...idsIguales, ...fueraDeZona.map((e) => e.shipment_id)] });
+  const grupos = agrupar(disponibles, { zona: agruparZona, domicilio: agruparDomicilio });
   // A printed one is ticked only to download its copy: it is never printed with the selection.
-  const elegidas = envios.filter((e) => seleccion.has(e.shipment_id));
+  const elegidas = disponibles.filter((e) => seleccion.has(e.shipment_id));
   const aImprimir = elegidas.filter((e) => !e.impreso).map((e) => e.shipment_id);
   const aDescargar = elegidas.filter((e) => e.impreso).map((e) => e.shipment_id);
   const hayEleccion = aImprimir.length > 0;
@@ -524,6 +626,11 @@ export default function TabEtiquetasML() {
                   <span className={styles.tipo}>{e.tipo}</span>
                   <span className={styles.tipo}>{domicilioLabel(e.domicilio ?? 'sin_dato')}</span>
                   {e.zona && <span className={styles.tipo}>{zonaLabel(e.zona)}</span>}
+                  {e.fuera_de_zona && (
+                    <span className={styles.fueraDeZona}>
+                      {nombreLogistica(mensajeria)} no hace {e.fuera_de_zona}
+                    </span>
+                  )}
                   {e.impreso && <span className={styles.impreso}>Impreso</span>}
                   {e.fuera ? (
                     <span className={styles.impreso}>{FUERA[e.fuera]}</span>
@@ -583,8 +690,37 @@ export default function TabEtiquetasML() {
       );
     });
 
+  // The day of the rows on screen; while they load, the one that is being asked for.
+  const diaDeLaVista = fechaLista ?? proximo?.fecha;
+
   return (
     <div className={styles.container}>
+      <div className={`${styles.dia} ${verProximo ? styles.diaProximo : ''}`}>
+        {verProximo && (
+          <p className={styles.diaTexto} role="status">
+            <strong>Estás viendo las etiquetas {deQueDia(diaDeLaVista)}</strong>
+            {proximo && proximo.fecha === diaDeLaVista && (
+              <span>
+                {diaLargo(proximo.fecha)}: {proximo.para_imprimir} para imprimir
+                {proximo.impresas > 0 && ` · ${proximo.impresas} ya impresas`}
+                {proximo.sin_habilitar > 0 && ` · ${proximo.sin_habilitar} que ML todavía no habilita`}
+              </span>
+            )}
+          </p>
+        )}
+        <button
+          type="button"
+          className={verProximo ? styles.boton : styles.botonPrimario}
+          onClick={cambiarDia}
+          title={verProximo ? undefined : 'Para adelantar: se imprimen aparte de las de hoy'}
+        >
+          <CalendarDays size={14} aria-hidden="true" />
+          {verProximo
+            ? 'Ver las de hoy'
+            : `Ver etiquetas ${deQueDia(proximo?.fecha)}${proximo ? ` (${proximo.para_imprimir})` : ''}`}
+        </button>
+      </div>
+
       <div className={styles.controles}>
         <PresetMenu
           presets={presets}
@@ -734,6 +870,18 @@ export default function TabEtiquetasML() {
       </div>
 
       {sinTipo && envios.length > 0 && <p className={styles.avisoTipo}>{MOTIVO_TIPO}.</p>}
+
+      <AvisoFueraDeZona
+        logistica={nombreLogistica(mensajeria)}
+        envios={fueraDeZona.map((e) => ({
+          shipping_id: e.shipment_id,
+          zona: e.fuera_de_zona,
+          detalle: e.productos.map((x) => `${x.cantidad} × ${x.codigo}`).join(', '),
+        }))}
+        onAsignarIgual={asignarIgual}
+      >
+        Quedan aparte: elegiles otra mensajería, o asignalos igual para imprimirlos con esta.
+      </AvisoFueraDeZona>
 
       <div className={styles.impresora}>
         {zebra.estado === 'buscando' && <span>Buscando impresora Zebra…</span>}
@@ -956,11 +1104,11 @@ export default function TabEtiquetasML() {
 
       {guiaAbierta && <ZebraGuiaModal onClose={() => setGuiaAbierta(false)} />}
 
-      {!loading && grupos.length === 0 && (
+      {!loading && !fallo && grupos.length === 0 && (
         <p className={styles.vacio}>
           {buscar
-            ? 'No encontramos ese envío: no hay que despacharlo hoy ni tiene una copia guardada.'
-            : 'No hay etiquetas para imprimir.'}
+            ? `No encontramos ese envío: no hay que despacharlo ${verProximo ? 'ese día' : 'hoy'} ni tiene una copia guardada.`
+            : `No hay etiquetas ${verProximo ? `${deQueDia(diaDeLaVista)} ` : ''}para imprimir.`}
         </p>
       )}
 
@@ -1003,6 +1151,30 @@ export default function TabEtiquetasML() {
           )}
         </section>
       ))}
+
+      {retenidas.length > 0 && (
+        <section className={styles.tamano} aria-label="ML todavía no la habilita">
+          <header className={styles.tamanoHeader}>
+            <h3>
+              ML todavía no la habilita <span className={styles.conteo}>· {retenidas.length} envíos</span>
+            </h3>
+          </header>
+          <ul className={`${styles.envios} ${styles.retenidas}`}>
+            {retenidas.map((e) => (
+              <li key={e.shipment_id}>
+                <span>{e.shipment_id}</span>
+                <span className={styles.tipo}>{e.tipo}</span>
+                <span className={styles.despacho}>
+                  {fechaOriginal(e.habilita_el)
+                    ? `Se habilita el ${fechaOriginal(e.habilita_el).slice(0, 5)}`
+                    : 'ML no dice cuándo la habilita'}
+                </span>
+                <span className={styles.detalle}>{e.productos.map((x) => `${x.cantidad} × ${x.codigo}`).join(', ')}</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
     </div>
   );
 }

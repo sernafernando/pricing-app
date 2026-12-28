@@ -59,7 +59,8 @@ from app.services.ventas_fuera_pdf.ventas import (
     ENVIOS,
     combo_desglosado,
     es_descuento,
-    es_envio,
+    es_linea_de_envio,
+    linea_de_envio,
 )
 
 OP = VentaFueraOperacion.__table__
@@ -176,11 +177,11 @@ def _agregados(costo: str) -> Any:
     descuento = es_descuento(LN.c.item_id)
     real = envios_vinculados.en_lineas()
     counted = and_(ars, or_(LN.c.precio_costo != 0, descuento, real.c.costo.is_not(None)))
-    # A shipping line's cost is the carrier's charge: no Costo D factor on it (`ventas.ENVIOS`).
+    # A shipping line's cost is what we pay for it: no Costo D factor on it.
     cost = case(
         (descuento, 0),
         (real.c.costo.is_not(None), real.c.costo),
-        (es_envio(LN.c.item_id), LN.c.precio_costo),
+        (es_linea_de_envio(LN.c.item_id, LN.c.articulo), LN.c.precio_costo),
         else_=LN.c.precio_costo * _factor(costo, OP.c.fecha),
     )
     sin_producto = LN.c.item_id.is_(None)
@@ -493,7 +494,7 @@ def linea_dict(
     reales = detalle.envios_de(ln)
     precio_costo = sum((e["costo"] for e in reales), CERO) if reales else Decimal(ln.precio_costo)
     counted = (descuento and ln.moneda == "ARS") or _contado(ln) or bool(reales)
-    envio = ln.item_id in ENVIOS or bool(reales)
+    envio = linea_de_envio(ln.item_id, ln.articulo)  # the only ones that take `reales`
     factor = detalle.factores.factor(fecha) if costo == "costo_d" and not envio else Decimal("1")
     costo_linea = CERO if descuento else precio_costo * factor
     tg = Decimal(ln.precio) - costo_linea if counted and ver_ganancia else None
@@ -513,6 +514,7 @@ def linea_dict(
         if descuento
         else _num(ln.precio_costo_pdf if ln.precio_costo_pdf is not None else ln.precio_costo),
         "costo": None if descuento else _num(costo_linea),
+        "sin_costo_d": envio,
         "total_gauss": _num(tg),
         "markup": _markup(tg, costo_linea) if tg is not None else None,
         **(_con_so(sell.montos.get(ln.id), tg, costo_linea) if sell is not None else dict(SIN_SELL_OUT)),
@@ -554,6 +556,7 @@ def _linea_envio(envio: dict, ver_ganancia: bool) -> dict:
         "precio_costo": _num(envio["costo"]),
         "precio_costo_pdf": None,
         "costo": _num(envio["costo"]),
+        "sin_costo_d": True,
         "total_gauss": _num(-envio["costo"]) if ver_ganancia else None,
         "markup": None,
         **SIN_SELL_OUT,

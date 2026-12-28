@@ -71,6 +71,7 @@ def _postgres(db) -> bool:
 def _pendientes(db, ahora: datetime):
     return db.query(OdooCliente).filter(
         OdooCliente.odoo_estado == ODOO_PENDIENTE,
+        OdooCliente.origen == "alta",  # one of GBP goes whole, by `odoo.on_choice`
         OdooCliente.odoo_proximo_intento_el <= ahora,
         OdooCliente.odoo_intentos < MAX_INTENTOS,
     )

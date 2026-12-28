@@ -270,6 +270,7 @@ def borrar_etiquetas(
     _check_permiso(db, current_user, "envios_flex.eliminar")
 
     # Buscar etiquetas a borrar
+    sale_shipments.hold_sales(db, payload.shipping_ids)
     etiquetas = db.query(EtiquetaEnvio).filter(EtiquetaEnvio.shipping_id.in_(payload.shipping_ids)).all()
 
     if not etiquetas:
