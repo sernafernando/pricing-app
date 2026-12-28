@@ -2,7 +2,7 @@
 
 Área: Preparación
 
-**Resumen ejecutivo:** cada etiqueta que se imprime desde **Etiquetas ML** deja una copia guardada. Si se pierde un paquete ya despachado, la etiqueta se puede descargar o reimprimir aunque MercadoLibre ya no la dé.
+**Resumen ejecutivo:** cada etiqueta de MercadoLibre que se imprime desde **Etiquetas ML** o **Envíos Flex** deja una copia guardada. Si se pierde un paquete ya despachado, la etiqueta se puede descargar o reimprimir aunque MercadoLibre ya no la dé.
 
 ## Cómo se usa
 

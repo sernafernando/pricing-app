@@ -1,4 +1,4 @@
-"""The copy of each label printed from Preparación → Etiquetas ML: the exact ZPL ML gave for one shipment.
+"""The copy of each label printed from Preparación → Etiquetas ML or from Envíos Flex: the exact ZPL ML gave for one shipment.
 
 One row per shipment: printing it again renews it (`guardada_at`). It is kept `preparacion_etiquetas_config.dias_copia`
 days, and `preparacion.copias_etiquetas` (worker, every night) deletes the old ones. The label carries the buyer's name

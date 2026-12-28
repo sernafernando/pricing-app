@@ -17,6 +17,7 @@ from pathlib import Path as FilePath
 from typing import Dict, List, Optional, Tuple
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import Response
 from sqlalchemy import and_, func
 from sqlalchemy.orm import Session
@@ -38,6 +39,7 @@ from app.services.etiqueta_enrichment_service import (
     re_enriquecer_por_http,
 )
 from app.services.ml_webhook_service import fetch_shipment_label_zpl
+from app.services.preparacion_etiquetas import copias
 from app.services.geocoding_service import geocode_address
 from app.services.ventas_fuera_pdf.ventas import ENVIOS
 
@@ -164,6 +166,8 @@ async def obtener_etiqueta_zpl(
 
     Solo se puede imprimir si el envío está en ready_to_ship / ready_to_print o printed.
     Requiere permiso envios_flex.ver.
+
+    Deja la copia de la etiqueta, igual que imprimir desde Preparación → Etiquetas ML (`preparacion_etiquetas.copias`).
     """
     _check_permiso(db, current_user, "envios_flex.ver")
 
@@ -180,6 +184,7 @@ async def obtener_etiqueta_zpl(
         error_es = _ML_LABEL_ERRORS.get(code, resultado.get("error", "Error desconocido"))
         return {"ok": False, "error": error_es, "code": code}
 
+    await run_in_threadpool(copias.guardar_impresas, db.get_bind(), [resultado["zpl"]], [shipping_id])
     return resultado
 
 

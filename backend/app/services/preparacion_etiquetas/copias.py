@@ -1,16 +1,19 @@
 """The copies of the printed ML labels (`preparacion_etiqueta_copias`): split a print into its shipments, keep, read and
-delete. None of these functions commit: the caller owns the transaction. A label is never logged."""
+delete. Only `guardar_impresas` has a transaction of its own; for the rest the caller owns it. A label is never logged."""
 
+import logging
 import re
 from datetime import datetime, timedelta
 from typing import Iterable
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import Engine, delete, func, select, text
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from app.models.preparacion_etiqueta_copia import PreparacionEtiquetaCopia as Copia
 from app.services.preparacion_etiquetas.zpl import ids_en_zpl
+
+logger = logging.getLogger(__name__)
 
 # A `^XA...^XZ` block with the line break after it.
 _BLOQUE = re.compile(r".*?\^XZ\s*", re.DOTALL)
@@ -50,6 +53,26 @@ def guardar(db: Session, etiquetas: dict[str, str]) -> None:
             index_elements=[Copia.shipment_id], set_={"zpl": stmt.excluded.zpl, "guardada_at": func.now()}
         )
     )
+
+
+def guardar_impresas(engine: Engine, zpls: list[str], impresos: list[str]) -> None:
+    """Keep the copy of each printed label, in its own short transaction. Nothing here may stop the print: a failure is
+    logged by its type only, because a database error's text carries the label (the buyer's name and address)."""
+    try:
+        etiquetas: dict[str, str] = {}
+        sin_numero = 0
+        for texto in zpls:
+            separadas, sueltas = separar(texto)
+            etiquetas.update({sid: zpl for sid, zpl in separadas.items() if sid in impresos})
+            sin_numero += sueltas
+        if sin_numero:
+            logger.warning("Etiquetas ML: %s etiquetas sin número de envío legible, sin copia", sin_numero)
+        with Session(bind=engine) as corta:
+            corta.execute(text("SET LOCAL lock_timeout = '3s'"))
+            guardar(corta, etiquetas)
+            corta.commit()
+    except Exception as exc:
+        logger.error("Etiquetas ML: no se pudo guardar la copia de %s: %s", impresos, type(exc).__name__)
 
 
 def leer(db: Session, shipment_ids: Iterable[str]) -> dict[str, str]:

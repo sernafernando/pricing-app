@@ -25,7 +25,6 @@ from zoneinfo import ZoneInfo
 import anyio
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field, model_validator
-from sqlalchemy import Engine, text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
@@ -232,26 +231,6 @@ def _leer_en_ml(db: Session, shipment_ids: List[str]) -> dict[str, dict]:
     return {**confiables, **{str(sid): envio for sid, envio in en_ml.items()}}
 
 
-def _guardar_copias(engine: Engine, zpls: List[str], impresos: List[str]) -> None:
-    """Keep the copy of each printed label, in its own short transaction. Nothing here may stop the print: a failure is
-    logged by its type only, because a database error's text carries the label (the buyer's name and address)."""
-    try:
-        etiquetas: dict[str, str] = {}
-        sin_numero = 0
-        for texto in zpls:
-            separadas, sueltas = copias.separar(texto)
-            etiquetas.update({sid: zpl for sid, zpl in separadas.items() if sid in impresos})
-            sin_numero += sueltas
-        if sin_numero:
-            logger.warning("Etiquetas ML: %s etiquetas sin número de envío legible, sin copia", sin_numero)
-        with Session(bind=engine) as corta:
-            corta.execute(text("SET LOCAL lock_timeout = '3s'"))
-            copias.guardar(corta, etiquetas)
-            corta.commit()
-    except Exception as exc:
-        logger.error("Etiquetas ML: no se pudo guardar la copia de %s: %s", impresos, type(exc).__name__)
-
-
 def _registrar_lote(db: Session, usuario_id: int, impresos: List[str]) -> uuid.UUID:
     """Record the print batch (and delete the expired ones, so the table never grows); committed right away, before
     the auto-load, which may roll back."""
@@ -365,7 +344,7 @@ def imprimir_etiquetas_ml(
     db.commit()
     impresion.quitar(perdidos, servicio.PERDIDA)
     if impresion.impresos:
-        _guardar_copias(engine, impresion.partes, impresion.impresos)
+        copias.guardar_impresas(engine, impresion.partes, impresion.impresos)
     # ML marks printed every downloaded label, ours too: "desde ML" only for one no print of ours ever claimed.
     de_pricing = log_impresiones.reclamados_de(db, ya_impresos)
     desde_ml = {sid for sid in pedido.impresos_ml if sid not in de_pricing}

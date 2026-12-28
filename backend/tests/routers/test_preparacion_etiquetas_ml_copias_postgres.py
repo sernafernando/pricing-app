@@ -6,6 +6,7 @@ invented data."""
 import logging
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
+from unittest.mock import patch
 
 import pytest
 from sqlalchemy import text
@@ -17,6 +18,7 @@ from app.services.preparacion_etiquetas import copias
 from app.workers.handlers import preparacion_copias
 from tests.routers.test_preparacion_etiquetas_ml_impresiones_postgres import (
     _ML,
+    FETCH,
     NO_CONTESTA,
     _en_ml,
     _impresiones,
@@ -125,6 +127,51 @@ def test_una_etiqueta_sin_numero_no_entra_en_la_copia_de_otro_envio(hacer_client
         _imprimir(hacer_cliente(), pedido(["103", "104"], tipo="colecta"), _QrIlegible())
     assert _guardadas(pgdb) == {"104": _etiqueta("104")}
     assert "2 etiquetas sin número de envío" in caplog.text and "Persona Demo" not in caplog.text
+
+
+# ── Envíos Flex: the printer button of one shipment ─────────────────────────
+
+
+def _de_envios_flex(c, ml, shipping_id="101"):
+    with patch(FETCH, ml):
+        return c.get(f"/api/etiquetas-envio/{shipping_id}/etiqueta")
+
+
+@pytest.fixture()
+def en_flex(hacer_cliente, escenario, pgdb):
+    """101 is loaded in Envíos Flex, without a copy of its label yet."""
+    _imprimir(hacer_cliente(), pedido(["101"]))
+    pgdb.query(PreparacionEtiquetaCopia).delete()
+    pgdb.commit()
+    return hacer_cliente({"envios_flex.ver"})
+
+
+def test_la_etiqueta_impresa_desde_envios_flex_tambien_deja_copia(en_flex, hacer_cliente, pgdb):
+    r = _de_envios_flex(en_flex, _MLReal())
+    assert r.json() == {"ok": True, "zpl": _etiqueta("101")}
+    assert _guardadas(pgdb) == {"101": _etiqueta("101")}
+    # Once dispatched it is found, downloaded and printed again from the labels tab, as any other copy.
+    _estado(pgdb, 101, "shipped")
+    c = hacer_cliente()
+    assert set(_por_id(c.get(URL, params={"buscar": "101"}))) == {"101"}
+    body = _imprimir(c, pedido(["101"], reimpresion=True))[0].json()
+    assert (body["zpl"], body["copias"]) == (_etiqueta("101"), ["101"])
+
+
+def test_envios_flex_entrega_la_etiqueta_aunque_no_se_pueda_guardar(en_flex, pgdb, caplog):
+    pgdb.execute(text("ALTER TABLE preparacion_etiqueta_copias ADD CONSTRAINT no CHECK (shipment_id <> '101')"))
+    pgdb.commit()
+    with caplog.at_level(logging.DEBUG):
+        r = _de_envios_flex(en_flex, _MLReal())
+    assert r.json() == {"ok": True, "zpl": _etiqueta("101")}
+    assert "no se pudo guardar la copia" in caplog.text and "Demo 123" not in caplog.text
+
+
+def test_si_ml_no_la_da_envios_flex_no_toca_la_copia(en_flex, pgdb):
+    _de_envios_flex(en_flex, _MLReal())
+    r = _de_envios_flex(en_flex, _MLNoLaDa())
+    assert (r.json()["ok"], r.json()["code"]) == (False, "NOT_PRINTABLE_STATUS")
+    assert _guardadas(pgdb) == {"101": _etiqueta("101")}
 
 
 # ── Descargar ───────────────────────────────────────────────────────────────
