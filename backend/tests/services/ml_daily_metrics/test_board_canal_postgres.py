@@ -1007,8 +1007,8 @@ class TestEnvioVinculado:
 
     def test_never_twice_when_the_document_charges_it(self, client, db):
         self._vender(db, Ln("0", "50", articulo="Envio a domicilio"))
-        # The line's own cost only, with its Costo D as any line: 1704 + 53.25
-        assert _get(client, canal="fuera")["kpis"]["total_gauss"]["value"] == 242.75
+        # The line's own cost only, as typed: 1704 + 50, no Costo D on a shipping (owner 28/12)
+        assert _get(client, canal="fuera")["kpis"]["total_gauss"]["value"] == 246.0
 
     @pytest.mark.parametrize("simbolico", ["0", "1"])
     @pytest.mark.parametrize("solo", [False, True])

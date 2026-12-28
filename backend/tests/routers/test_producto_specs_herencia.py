@@ -8,7 +8,10 @@ Same harness as `test_producto_specs`: permissions in the SQLite test database, 
 
 from __future__ import annotations
 
+import csv
+import io
 import json
+from contextlib import contextmanager
 from datetime import datetime, timezone
 
 import pytest
@@ -483,7 +486,9 @@ class TestExistingRows:
         assert cambios[(f"{COD}-1T", "ram_gb")] == (24, 16, "base")
         assert cambios[(f"{COD}-1T", "disco_gb")] == (256, 1024, "codigo")
         assert not any(codigo == COD for codigo, _ in cambios)  # a base never changes
-        assert lista.sin_entender == [f"{COD}-OB"]
+        assert lista.variantes == [90, 101, 102]
+        assert lista.sin_entender == [(COD, f"{COD}-OB", 'NB OTRA I7-1165G7 24GB D4 256GB SSD 15.6" FHD W11P')]
+        assert not any(codigo == f"{COD}-OB" for codigo, _ in cambios)
         with viejas.connect() as conn:
             assert conn.execute(text("SELECT * FROM producto_specs ORDER BY item_id")).all() == antes
             assert conn.execute(text("SELECT count(*) FROM producto_spec_valores")).scalar_one() == valores
@@ -498,6 +503,39 @@ class TestExistingRows:
             session.commit()
             assert herencia_specs.listar(session).cambios == []
         assert specs(client, reader, 90)["ram_gb"] == (16, "base")
+
+    def test_a_code_nobody_understands_keeps_what_it_has(self, client, viejas, reader):
+        with viejas.begin() as conn:
+            notebook(conn, 104, None, "NB SIN CODIGO 8GB 256GB W11H")
+            combo(conn, 104, 100)
+        preload_all(viejas)
+        with viejas.begin() as conn:
+            conn.execute(text("UPDATE producto_specs SET hereda = false WHERE item_id = 104"))
+        preload_all(viejas)
+        antes = {i: specs(client, reader, i) for i in (103, 104)}
+        assert (antes[103]["ram_gb"], antes[103]["disco_gb"]) == ((24, "erp_name"), (256, "erp_name"))
+        with Session(viejas) as session:
+            lista = herencia_specs.listar(session)
+            assert [codigo for _, codigo, _ in lista.sin_entender] == ["104", f"{COD}-OB"]
+            herencia_specs.aplicar(session, lista.huella)
+            session.commit()
+        assert {i: specs(client, reader, i) for i in (103, 104)} == antes
+        assert read(client, reader, 103)["variante_de"]["hereda"] is False
+        assert read(client, reader, 101)["variante_de"]["hereda"] is True
+
+    def test_the_file_names_apart_what_is_not_understood(self, viejas, monkeypatch, capsys):
+        @contextmanager
+        def base():
+            with Session(viejas) as session:
+                yield session
+
+        monkeypatch.setattr(herencia_specs, "get_background_db", base)
+        monkeypatch.setattr("sys.argv", ["herencia_specs"])
+        herencia_specs.main()
+        salida = capsys.readouterr()
+        fila = next(f for f in csv.DictReader(io.StringIO(salida.out)) if f["codigo"] == f"{COD}-OB")
+        assert (fila["base"], fila["campo"], fila["cuando"]) == (COD, "", "sin entender: no sigue a la base")
+        assert f"sin entender: {COD}-OB" in salida.err
 
     def test_a_base_left_out_keeps_its_variants_as_they_are(self, client, viejas, reader):
         with Session(viejas) as session:
@@ -574,7 +612,7 @@ class TestExistingRows:
             herencia_specs.aplicar(session, lista.huella, respaldo=archivo)
             session.commit()
         respaldo = json.loads(archivo.read_text())
-        assert {"90", "101", "102", "103", "110"} == set(respaldo)
+        assert {"90", "101", "102", "110"} == set(respaldo)  # 103 has a code nobody understands: not touched
         assert respaldo["90"]["ram_gb"] == 24
 
 

@@ -3,12 +3,15 @@
 It only saves drafts (`ventas_pedidos` in `borrador`): it does not confirm, invoice nor touch GBP. The rules of what
 comes after are in `services/ventas_pedidos`.
 
-- A customer needs Pricing's own record (`odoo_clientes`), and a product its Odoo product and a rate ARCA has: those are
-  what the invoice is made with. The rest is found too, marked, so nobody thinks it does not exist.
+- What is not in Odoo yet can be chosen and saved: choosing it leaves it waiting to go by itself (`odoo/on_choice`), and
+  only the invoice needs it there. A sale points at the customer's record, so saving makes it too. What cannot be sold (a
+  product without a rate ARCA has, an inactive customer) is found too, marked, so nobody thinks it does not exist.
 - Gremio and Sugerido are Tienda's, by its own SQL.
 - What a price typed is worth is in `ventas_fuera_precios`: the screen asks `calcular` and saving computes it again.
 - The cost never comes out of here, and a markup, which tells it, only for who has `ventas_fuera.ver_markup`. For the
   rest the price of an order is never spread by cost either: a line without a price starts from its Gremio.
+- The trial products (`services/trial_products`) are offered and accepted only with their permission, with their own
+  price as Gremio, and never in the same sale as real ones; the shipping item goes with both.
 - A user with a seller of their own and without `clientes.asignar_vendedor` sees and enters only their sales.
 """
 
@@ -27,8 +30,8 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.api.endpoints.productos_listing import construir_orden_precios_derivados
+from app.core.config import settings
 from app.models.odoo_cliente import OdooCliente
-from app.models.odoo_producto import OdooProducto
 from app.models.producto import ProductoERP, ProductoPricing
 from app.models.tb_customer import TBCustomer
 from app.models.usuario import Usuario
@@ -44,6 +47,7 @@ from app.models.venta_pedido import (
     VentaPedidoLinea,
 )
 from app.schemas.ventas_fuera_pedidos import (
+    AvisoPaseOut,
     CalculoIn,
     CalculoOut,
     ClienteOut,
@@ -52,17 +56,19 @@ from app.schemas.ventas_fuera_pedidos import (
     LineaCalculadaOut,
     LineaIn,
     LineaOut,
+    PaseOut,
     PedidoIn,
     PedidoNuevoIn,
     PedidoOut,
     ProductoOut,
 )
-from app.services import cliente_contacto, clientes_alta, costo_d, document_history
+from app.services import cliente_contacto, clientes_alta, costo_d, document_history, trial_products
 from app.services import ventas_fuera_precios as precios
 from app.services.clientes_busqueda import condicion_busqueda
 from app.services.clientes_condicion_iva import candidatos
 from app.services.costo_si import lote
 from app.services.costo_si.overrides import hoy
+from app.services.odoo import on_choice
 from app.services.ml_daily_metrics.visibilidad import PERMISO_MARKUP
 from app.services.permisos_service import PermisosService
 from app.services.pricing_calculator import (
@@ -72,11 +78,13 @@ from app.services.pricing_calculator import (
 )
 from app.services.document_history import SALES_ORDER, Change
 from app.services.ventas_fuera_motivos import motivo_producto
+from app.services.ventas_fuera_pdf.ventas import ENVIOS
 from app.services.ventas_pedidos import PedidoNoEncontrado, en_vigor, espera_respuesta, tomar
 
 COMP_ID = 1
 LIMITE = 20
 _COSTO = Decimal("0.000001")  # `unit_cost`
+_PRUEBA_SIN_PERMISO = "Es un producto de prueba y no tenés permiso para usarlo"
 
 
 class DatosInvalidos(ValueError):
@@ -107,17 +115,15 @@ def ve_markup(db: Session, usuario: Usuario) -> bool:
 
 
 def buscar_clientes(db: Session, texto: str) -> list[ClienteOut]:
-    """As in Clientes, active ones, those that can be chosen first."""
-    propio = OdooCliente.pricing_cust_id
+    """As in Clientes, active ones."""
     ids = db.scalars(
         select(TBCustomer.cust_id)
-        .outerjoin(OdooCliente, propio == TBCustomer.cust_id)
         .where(
             TBCustomer.comp_id == COMP_ID,
             or_(TBCustomer.cust_inactive.is_(None), TBCustomer.cust_inactive.is_(False)),
             condicion_busqueda(texto),
         )
-        .order_by(propio.is_(None), TBCustomer.cust_name, TBCustomer.cust_id)
+        .order_by(TBCustomer.cust_name, TBCustomer.cust_id)
         .limit(LIMITE)
     ).all()
     clientes = _clientes(db, ids)
@@ -153,47 +159,77 @@ def _clientes(db: Session, cust_ids: Iterable[int]) -> dict[int, ClienteOut]:
             documento=dato.documento or None,
             condicion_iva=dato.condicion_fiscal,
             localidad=getattr(espejo.get(cust_id), "cust_city", None),
-            motivo=_motivo_cliente(cust_id in propios, espejo.get(cust_id)),
+            motivo=_motivo_cliente(dato.documento, espejo.get(cust_id)),
         )
         for cust_id, dato in datos.items()
     }
 
 
-def _motivo_cliente(en_odoo: bool, fila: Any) -> Optional[str]:
+def _motivo_cliente(documento: Optional[str], fila: Any) -> Optional[str]:
     if fila is not None and fila.cust_inactive:
         return "Está inactivo"
-    return None if en_odoo else "Falta pasarlo a Odoo"
+    # Its contact in Odoo is the company itself: the loads leave it out too.
+    propia = _digitos(settings.AFIP_CUIT)
+    return "Es nuestra propia empresa" if propia and _digitos(documento) == propia else None
+
+
+def _digitos(texto: Optional[str]) -> str:
+    return "".join(c for c in texto or "" if c in "0123456789")
+
+
+# --- What is not in Odoo yet -------------------------------------------------------------------------------------
+
+
+def pasar_a_odoo(db: Session, usuario: Usuario, cust_id: Optional[int], item_ids: Sequence[int]) -> PaseOut:
+    """Leave what was chosen waiting to go to Odoo by itself, and say how it is. What cannot be sold is left alone."""
+    if cust_id is not None and (cliente := leer_cliente(db, cust_id)) and not cliente.motivo:
+        on_choice.ask_customer(db, cust_id)
+    on_choice.ask_products(db, [i for i, producto in _productos(db, usuario, item_ids).items() if not producto.motivo])
+    db.commit()
+    return estado_en_odoo(db, cust_id, item_ids)
+
+
+def estado_en_odoo(db: Session, cust_id: Optional[int], item_ids: Sequence[int]) -> PaseOut:
+    """What to say of the ones that are not in Odoo; nothing of the ones that are."""
+    cliente = None if cust_id is None else on_choice.customer_notice(db, cust_id)
+    productos = on_choice.product_notices(db, item_ids)
+    return PaseOut(
+        cliente=cliente and AvisoPaseOut(texto=cliente.text, demorado=cliente.delayed),
+        productos={i: AvisoPaseOut(texto=a.text, demorado=a.delayed) for i, a in productos.items()},
+    )
 
 
 # --- Products ----------------------------------------------------------------------------------------------------
 
 
-def buscar_productos(db: Session, texto: str, con_markup: bool = False) -> list[ProductoOut]:
-    """By code or description, every word of it; an exact code first, then those that can be chosen."""
+def buscar_productos(db: Session, usuario: Usuario, texto: str) -> list[ProductoOut]:
+    """By code or description, every word of it; an exact code first. The trial ones, also by EAN, after the real ones."""
     palabras = [
         or_(ProductoERP.codigo.icontains(p, autoescape=True), ProductoERP.descripcion.icontains(p, autoescape=True))
         for p in texto.split()
     ]
     consulta = (
         select(ProductoERP.item_id)
-        .outerjoin(OdooProducto, OdooProducto.pricing_item_id == ProductoERP.item_id)
         .where(ProductoERP.activo.is_(True), ProductoERP.oculto_por_categoria.is_(False), *palabras)
         .order_by(
             (func.lower(ProductoERP.codigo) == texto.strip().lower()).desc().nulls_last(),
-            OdooProducto.odoo_product_id.is_(None),
             ProductoERP.descripcion,
             ProductoERP.item_id,
         )
         .limit(LIMITE)
     )
-    return leer_productos(db, db.scalars(consulta).all(), con_markup)
+    ids = list(db.scalars(consulta))
+    if trial_products.may_use(db, usuario):
+        de_prueba = [p.item_id for p in trial_products.search(db, texto, LIMITE)]
+        ids = ids[: LIMITE - len(de_prueba)] + de_prueba  # a full page of real ones does not hide them
+    return leer_productos(db, usuario, ids)
 
 
-def leer_productos(db: Session, ids: Sequence[int], con_markup: bool = False) -> list[ProductoOut]:
+def leer_productos(db: Session, usuario: Usuario, ids: Sequence[int]) -> list[ProductoOut]:
     """These products with their prices of now, in the same order; the ones that do not exist are left out."""
     de_tienda = _precios(db, ids)
-    costos = _costos(db, ids) if con_markup else {}
-    productos = _productos(db, ids)
+    costos = _costos(db, ids) if ve_markup(db, usuario) else {}
+    productos = _productos(db, usuario, ids)
     for item_id, producto in productos.items():
         costo = costos.get(item_id, _SIN_COSTO).unitario
         for nombre, neto in zip(("gremio", "sugerido"), de_tienda.get(item_id, (None, None))):
@@ -204,7 +240,7 @@ def leer_productos(db: Session, ids: Sequence[int], con_markup: bool = False) ->
     return [productos[i] for i in ids if i in productos]
 
 
-def _productos(db: Session, item_ids: Iterable[int]) -> dict[int, ProductoOut]:
+def _productos(db: Session, usuario: Usuario, item_ids: Iterable[int]) -> dict[int, ProductoOut]:
     """The products by id, without their prices."""
     filas = db.execute(
         select(
@@ -214,10 +250,7 @@ def _productos(db: Session, item_ids: Iterable[int]) -> dict[int, ProductoOut]:
             ProductoERP.marca,
             ProductoERP.iva,
             ProductoERP.activo,
-            OdooProducto.odoo_product_id,
-        )
-        .outerjoin(OdooProducto, OdooProducto.pricing_item_id == ProductoERP.item_id)
-        .where(ProductoERP.item_id.in_(set(item_ids)))
+        ).where(ProductoERP.item_id.in_(set(item_ids)))
     )
     productos = {}
     for fila in filas:
@@ -228,16 +261,30 @@ def _productos(db: Session, item_ids: Iterable[int]) -> dict[int, ProductoOut]:
             descripcion=fila.descripcion,
             marca=fila.marca,
             iva=iva,
-            motivo=motivo_producto(fila.activo, fila.odoo_product_id, iva),
+            motivo=motivo_producto(fila.activo, iva),
         )
+    if de_prueba := trial_products.read(db, item_ids):
+        sin_permiso = None if trial_products.may_use(db, usuario) else _PRUEBA_SIN_PERMISO
+        for item_id, p in de_prueba.items():
+            productos[item_id] = ProductoOut(
+                item_id=item_id,
+                codigo=p.code,
+                descripcion=p.name,
+                iva=_centavos(p.vat),
+                motivo=sin_permiso or motivo_producto(p.active, p.vat),
+                trial=True,
+            )
     return productos
 
 
 def _precios(db: Session, item_ids: Iterable[int]) -> dict[int, tuple[Optional[Decimal], Optional[Decimal]]]:
-    """Tienda's Gremio and Sugerido without IVA, by its own SQL (`construir_orden_precios_derivados`)."""
-    ids = sorted({int(i) for i in item_ids})
+    """Tienda's Gremio and Sugerido without IVA, by its own SQL (`construir_orden_precios_derivados`). A trial
+    product has only its own price, as Gremio."""
+    pedidos = {int(i) for i in item_ids}
+    de_prueba = {i: (_centavos(p.price), None) for i, p in trial_products.read(db, pedidos).items()}
+    ids = sorted(pedidos - de_prueba.keys())
     if not ids:
-        return {}
+        return de_prueba
     tipo_cambio = obtener_tipo_cambio_actual(db, "USD")
     conjunto = lote.sql_actual_conjunto(
         f"SELECT item_id FROM productos_erp WHERE item_id IN ({', '.join(map(str, ids))})",
@@ -260,7 +307,7 @@ def _precios(db: Session, item_ids: Iterable[int]) -> dict[int, tuple[Optional[D
     )
     for destino, condicion in joins:
         consulta = consulta.outerjoin(destino, condicion)
-    return {
+    return de_prueba | {
         item_id: tuple(None if p is None else _centavos(p) for p in (gremio, sugerido))
         for item_id, gremio, sugerido in db.execute(consulta)
     }
@@ -281,9 +328,10 @@ _SIN_COSTO = _Costo(None, None)
 
 
 def _costos(db: Session, item_ids: Iterable[int]) -> dict[int, _Costo]:
-    """Today's Costo D, the one of the por fuera markups (`ventas_fuera_pdf/listado`)."""
+    """Today's Costo D, the one of the por fuera markups (`ventas_fuera_pdf/listado`). A trial product has only its own."""
     del_dia = costo_d.factor(db, hoy())
-    return {
+    de_prueba = {i: _Costo(p.cost, None) for i, p in trial_products.read(db, item_ids).items()}
+    return de_prueba | {
         item_id: _Costo((costo.costo_ars * del_dia).quantize(_COSTO), costo.tipo_cambio)
         for item_id, costo in lote.actuales(db, item_ids).items()
         if costo.costo_ars and costo.costo_ars > 0
@@ -360,7 +408,9 @@ def _partir_de_gremio(db: Session, renglones: Sequence[_Renglon]) -> None:
 def _renglones(db: Session, usuario: Usuario, pedidas: Sequence[LineaIn], con_markup: bool) -> list[_Renglon]:
     """The description and the rate are the product's, never what the screen sent. A saved line keeps the price it was
     given and the cost of that moment."""
-    productos = _productos(db, [linea.item_id for linea in pedidas])
+    if trial_products.is_mixed(linea.item_id for linea in pedidas if linea.item_id not in ENVIOS):
+        raise DatosInvalidos("Los productos de prueba y los de verdad no van en la misma venta. Quitá unos u otros.")
+    productos = _productos(db, usuario, [linea.item_id for linea in pedidas])
     costos = _costos(db, [linea.item_id for linea in pedidas])
     guardadas = _guardadas(db, usuario, [linea.linea_id for linea in pedidas if linea.linea_id is not None])
     renglones = []
@@ -542,6 +592,9 @@ def _llenar(db: Session, usuario: Usuario, pedido: VentaPedido, datos: PedidoIn)
     if cliente.motivo:
         raise DatosInvalidos(f"No se puede elegir ese cliente: {cliente.motivo}.")
     lineas = _lineas(db, usuario, pedido, datos)
+    if not on_choice.ask_customer(db, datos.pricing_cust_id):
+        raise DatosInvalidos("Ese cliente se está terminando de crear en GBP. Probá de nuevo en unos minutos.")
+    on_choice.ask_products(db, [linea.item_id for linea in lineas])
     pedido.pricing_cust_id = datos.pricing_cust_id
     pedido.sm_id = sm_id
     if pedido.id is not None:
@@ -643,7 +696,7 @@ def salida(db: Session, usuario: Usuario, pedidos: Sequence[VentaPedido]) -> lis
         db.execute(select(ProductoERP.item_id, ProductoERP.codigo).where(ProductoERP.item_id.in_(item_ids)))
         .tuples()
         .all()
-    )
+    ) | {i: p.code for i, p in trial_products.read(db, item_ids).items()}
     usuarios = dict(
         db.execute(select(Usuario.id, Usuario.nombre).where(Usuario.id.in_({p.creado_por_usuario_id for p in pedidos})))
         .tuples()

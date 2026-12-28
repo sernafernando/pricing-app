@@ -34,9 +34,9 @@ product unit: a -1 discount never subtracts one.
 from __future__ import annotations
 
 
-from typing import Any
+from typing import Any, Optional
 
-from sqlalchemy import DateTime, Table, and_, case, exists, literal, not_
+from sqlalchemy import DateTime, Table, and_, case, exists, literal, not_, or_
 from sqlalchemy.orm import aliased
 from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.sql.expression import ColumnElement, select
@@ -71,6 +71,24 @@ ENVIOS: tuple[int, ...] = (460, 2953)
 def es_envio(item_id: Any) -> Any:
     """SQL: a line of product `item_id` is a Tienda Nube shipping charge (`ENVIOS`); never NULL."""
     return and_(item_id.isnot(None), item_id.in_(ENVIOS))
+
+
+def es_envio_a_mano(item_id: Any, articulo: Any) -> Any:
+    """SQL: a shipping line typed by hand: no product, and named envío."""
+    return and_(item_id.is_(None), or_(*(articulo.ilike(f"%{palabra}%") for palabra in ("envio", "envío", "ENVÍO"))))
+
+
+def es_linea_de_envio(item_id: Any, articulo: Any) -> Any:
+    """SQL: a line that charges a shipping, of the catalogue or typed by hand. Its cost is what we pay for it, never
+    merchandise: no Costo D on it (owner 28/12, on 2,800 typed by hand that counted 2,982)."""
+    return or_(es_envio(item_id), es_envio_a_mano(item_id, articulo))
+
+
+def linea_de_envio(item_id: Optional[int], articulo: str) -> bool:
+    """`es_linea_de_envio` of a line already read."""
+    if item_id is not None:
+        return item_id in ENVIOS
+    return any(palabra in articulo.lower() for palabra in ("envio", "envío"))
 
 
 def es_descuento(item_id: Any) -> Any:

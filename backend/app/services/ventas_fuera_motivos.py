@@ -16,13 +16,13 @@ from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.models.odoo_cliente import OdooCliente
-from app.models.odoo_producto import OdooProducto
 from app.models.producto import ProductoERP
-from app.models.venta_pedido import HOMOLOGACION, VentaPedido
+from app.models.venta_pedido import HOMOLOGACION, PRODUCCION, VentaPedido
 from app.schemas.ventas_fuera_facturas import MotivoOut
+from app.services import trial_products
 from app.services.clientes_condicion_iva import condicion_iva_efectiva
 from app.services.gbp.clientes import TIPO_DOCUMENTO_GBP
-from app.services.odoo import clientes, clientes_reglas
+from app.services.odoo import clientes, clientes_reglas, on_choice
 from app.services.odoo.clientes_carga import read_customers
 
 # Those of ARCA that Odoo's invoices were tried with (`odoo/facturas.CODIGOS_IVA`).
@@ -50,12 +50,16 @@ def motivos(db: Session, pedido: VentaPedido, cliente: Optional[clientes_reglas.
     encontrados = [MotivoOut(texto=texto)] if (texto := sin_habilitar()) else []
     if texto := _motivo_cliente(db, pedido.pricing_cust_id, cliente):
         encontrados.append(MotivoOut(texto=texto, cust_id=pedido.pricing_cust_id))
-    productos = _motivos_productos(db, {linea.item_id for linea in pedido.lineas})
+    item_ids = {linea.item_id for linea in pedido.lineas}
+    sin_pasar = on_choice.product_notices(db, item_ids)
+    productos = _motivos_productos(db, item_ids)
     vistos: set[int] = set()
     for linea in pedido.lineas:
         motivo = productos.get(linea.item_id, "Ya no está en Pricing")
         if motivo is None and linea.iva not in TASAS_IVA:
             motivo = IVA_SIN_HABILITAR
+        if motivo is None and linea.item_id in sin_pasar:
+            motivo = sin_pasar[linea.item_id].text
         if motivo and linea.item_id not in vistos:
             vistos.add(linea.item_id)
             encontrados.append(MotivoOut(texto=f"{linea.descripcion}: {motivo}", item_id=linea.item_id))
@@ -85,12 +89,17 @@ def leer_cliente(db: Session, cust_id: int) -> Optional[clientes_reglas.Customer
 def _motivo_cliente(db: Session, cust_id: int, cliente: Optional[clientes_reglas.Customer]) -> Optional[str]:
     propio = db.get(OdooCliente, cust_id)
     if propio is None or cliente is None:
-        return "Al cliente le falta pasar a Odoo"
+        return f"Cliente: {on_choice.OFF if not on_choice.is_on(db) else on_choice.NOT_ASKED}"
     if not cliente.active:
         return "El cliente está inactivo"
     if bloqueo := clientes_reglas.block(cliente):
         return _BLOQUEOS[bloqueo]
     if propio.odoo_partner_id is None:
+        aviso = on_choice.customer_notice(db, cust_id)
+        if aviso is None:
+            return None  # it arrived meanwhile
+        if aviso.delayed:
+            return f"Cliente: {aviso.text}"
         return "El cliente se está pasando a Odoo, probá en unos minutos"
     return None
 
@@ -98,23 +107,24 @@ def _motivo_cliente(db: Session, cust_id: int, cliente: Optional[clientes_reglas
 # --- Its products ------------------------------------------------------------------------------------------------
 
 
-def motivo_producto(activo: bool, odoo_product_id: Optional[int], iva: Optional[Decimal]) -> Optional[str]:
-    """Why a product cannot be sold here, or None. `iva` rounded to cents."""
+def motivo_producto(activo: bool, iva: Optional[Decimal]) -> Optional[str]:
+    """Why a product cannot be sold here, or None: one that is not in Odoo yet can. `iva` rounded to cents."""
     if not activo:
         return "Está dado de baja"
-    if odoo_product_id is None:
-        return "Falta pasarlo a Odoo"
     return None if iva in TASAS_IVA else IVA_SIN_HABILITAR
 
 
 def _motivos_productos(db: Session, item_ids: Iterable[int]) -> dict[int, Optional[str]]:
     """By product; one that does not exist is not there."""
+    real = settings.ODOO_ARCA_AMBIENTE == PRODUCCION
+    de_prueba = {
+        p.item_id: trial_products.NOT_INVOICED if real else motivo_producto(p.active, p.vat)
+        for p in trial_products.read(db, item_ids).values()
+    }
     filas = db.execute(
-        select(ProductoERP.item_id, ProductoERP.activo, OdooProducto.odoo_product_id, ProductoERP.iva)
-        .outerjoin(OdooProducto, OdooProducto.pricing_item_id == ProductoERP.item_id)
-        .where(ProductoERP.item_id.in_(item_ids))
+        select(ProductoERP.item_id, ProductoERP.activo, ProductoERP.iva).where(ProductoERP.item_id.in_(item_ids))
     )
-    return {
-        item_id: motivo_producto(activo, producto_id, None if iva is None else round(Decimal(str(iva)), 2))
-        for item_id, activo, producto_id, iva in filas
+    return de_prueba | {
+        item_id: motivo_producto(activo, None if iva is None else round(Decimal(str(iva)), 2))
+        for item_id, activo, iva in filas
     }

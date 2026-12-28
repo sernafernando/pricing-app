@@ -7,9 +7,13 @@ import VentaFueraPedidos from './VentaFueraPedidos';
 import api from '../services/api';
 import { INVOICES } from '../test/saleInvoicesFixtures';
 import {
+  APAGADO,
   CABLE,
+  EN_ODOO,
+  MONITOR_PRUEBA,
   MOUSE,
   OPCIONES,
+  PASANDO,
   PEDIDO,
   PEDIDO_CONFIRMADO,
   responder,
@@ -30,7 +34,7 @@ vi.mock('../components/clientes/ClienteAltaModal', () => ({
   default: ({ onCreated, onElegido }) => (
     <div role="dialog" aria-label="Nuevo cliente">
       <button onClick={() => onCreated({ cust_id: 501 })}>crear</button>
-      <button onClick={() => onElegido({ cust_id: 502 })}>usar existente</button>
+      <button onClick={() => onElegido({ cust_id: 504 })}>usar existente</button>
     </div>
   ),
 }));
@@ -77,6 +81,22 @@ async function abrirBorrador(user) {
 }
 
 describe('Venta por fuera', () => {
+  it('marks a trial product where it is chosen and in its line, and no other', async () => {
+    const user = userEvent.setup();
+    api.get.mockImplementation(responder({ '/productos': [CABLE, MONITOR_PRUEBA] }));
+    render(<VentaFueraPedidos />);
+    await empezar(user);
+    await user.type(screen.getByRole('searchbox', { name: 'Producto' }), 'prueba');
+    const results = within(await screen.findByRole('list', { name: 'Resultados: Producto' }));
+    expect(results.getByRole('button', { name: /Cable de red/ })).not.toHaveTextContent('de prueba');
+    expect(results.getByRole('button', { name: /Monitor de prueba/ })).toHaveTextContent('Producto de prueba');
+    await user.click(results.getByRole('button', { name: /Monitor de prueba/ }));
+    const line = campo('Cantidad', 'Monitor de prueba').closest('li');
+    expect(within(line).getByText('Producto de prueba')).toBeVisible();
+    await buscar(user, 'Producto', 'cable', /Cable de red/);
+    expect(screen.getAllByText('Producto de prueba')).toHaveLength(1);
+  });
+
   it('enters a sale: customer, seller, a price of Tienda and a typed one', async () => {
     const user = userEvent.setup();
     render(<VentaFueraPedidos />);
@@ -284,9 +304,91 @@ describe('Venta por fuera', () => {
     render(<VentaFueraPedidos />);
     await empezar(user);
     await user.type(screen.getByRole('searchbox', { name: 'Cliente' }), 'comercio');
-    expect(await screen.findByRole('button', { name: /Comercio Viejo.*Falta pasarlo a Odoo/ })).toBeDisabled();
+    expect(await screen.findByRole('button', { name: /Comercio Cerrado.*Está inactivo/ })).toBeDisabled();
     await user.type(screen.getByRole('searchbox', { name: 'Producto' }), 'demo');
-    expect(await screen.findByRole('button', { name: /Teclado demo.*Falta pasarlo a Odoo/ })).toBeDisabled();
+    expect(await screen.findByRole('button', { name: /Libro demo.*Su IVA todavía no está habilitado/ })).toBeDisabled();
+  });
+
+  describe('what is not in Odoo yet', () => {
+    const pedidos = () => api.post.mock.calls.filter(([url]) => url === `${URL}/odoo`).map(([, cuerpo]) => cuerpo);
+    const elegirAmbos = async (user) => {
+      await empezar(user);
+      await buscar(user, 'Cliente', 'comercio', /Comercio Viejo/);
+      await buscar(user, 'Producto', 'demo', /Teclado demo/);
+    };
+    const faltan = (aviso) => ({ cliente: aviso, productos: { 7003: aviso } });
+
+    it('is chosen, passes by itself, and then says nothing', async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      try {
+        const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+        api.post.mockImplementation(responderPost(PEDIDO, faltan(PASANDO)));
+        api.get.mockImplementation(responder({ '/odoo': faltan(PASANDO) }));
+        render(<VentaFueraPedidos />);
+        await elegirAmbos(user);
+        await waitFor(() => expect(screen.getAllByText('Pasando a Odoo…')).toHaveLength(2));
+        expect(pedidos()).toEqual([
+          { cust_id: 502, item_ids: [] },
+          { cust_id: null, item_ids: [7003] },
+        ]);
+        api.get.mockImplementation(responder());
+        await act(() => vi.advanceTimersByTimeAsync(3_000));
+        expect(screen.queryByText('Pasando a Odoo…')).toBeNull();
+        const leidas = api.get.mock.calls.length;
+        await act(() => vi.advanceTimersByTimeAsync(120_000));
+        expect(api.get.mock.calls).toHaveLength(leidas); // nothing left to ask
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it.each([
+      ['the pass is off', faltan(APAGADO)],
+      ['the request fails', new Error('red')],
+    ])('the sale is saved all the same when %s', async (_caso, odoo) => {
+      const user = userEvent.setup();
+      api.post.mockImplementation(responderPost({ ...PEDIDO, id: 42 }, odoo));
+      api.get.mockImplementation(responder({ '/odoo': odoo }));
+      render(<VentaFueraPedidos />);
+      await elegirAmbos(user);
+      if (!(odoo instanceof Error)) expect(await screen.findAllByText(APAGADO.texto)).toHaveLength(2);
+      await user.selectOptions(screen.getByRole('combobox', { name: 'Vendedor' }), 'Ana Demo');
+      await user.type(campo('Precio con IVA', 'Teclado demo'), '1000');
+      await user.click(guardar());
+      expect(await screen.findByText('Se guardó el borrador N° 42.')).toBeVisible();
+      expect(guardados()[0][1]).toMatchObject({ pricing_cust_id: 502, lineas: [{ item_id: 7003 }] });
+    });
+
+    it("another customer does not show the first one's notice", async () => {
+      const user = userEvent.setup();
+      api.get.mockImplementation(responder({ '/odoo': { ...EN_ODOO, cliente: PASANDO } }));
+      render(<VentaFueraPedidos />);
+      await empezar(user);
+      await buscar(user, 'Cliente', 'comercio', /Comercio Viejo/);
+      expect(await screen.findByText('Pasando a Odoo…')).toBeVisible();
+      api.get.mockImplementation(responder({ '/odoo': new Error('red') }));
+      await user.click(screen.getByRole('button', { name: 'Cambiar cliente' }));
+      await buscar(user, 'Cliente', 'comercio', /Comercio Demo SA/);
+      expect(screen.queryByText('Pasando a Odoo…')).toBeNull();
+    });
+
+    it('why it cannot be invoiced is read again when it arrives', async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      try {
+        const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+        api.get.mockImplementation(responder({ '/odoo': { cliente: PASANDO, productos: { 7001: APAGADO } } }));
+        render(<VentaFueraPedidos />);
+        await abrirBorrador(user);
+        await screen.findByText('Pasando a Odoo…');
+        expect(pedidos()).toEqual([]); // opening a saved sale chooses nothing
+        const antes = leidas(`${URL}/41/documentos`);
+        api.get.mockImplementation(responder({ '/odoo': { cliente: null, productos: { 7001: APAGADO } } }));
+        await act(() => vi.advanceTimersByTimeAsync(3_000));
+        await waitFor(() => expect(leidas(`${URL}/41/documentos`)).toBeGreaterThan(antes));
+      } finally {
+        vi.useRealTimers();
+      }
+    });
   });
 
   it('says what is missing and saves nothing', async () => {
@@ -514,13 +616,13 @@ describe('Venta por fuera', () => {
     expect(screen.getByRole('combobox', { name: 'Vendedor' })).toBeDisabled();
   });
 
-  it('the customer just created is chosen; one without its record is not', async () => {
+  it('the customer just created is chosen; an inactive one is not', async () => {
     const user = userEvent.setup();
     render(<VentaFueraPedidos />);
     await empezar(user);
     await user.click(screen.getByRole('button', { name: 'Crear cliente' }));
     await user.click(screen.getByRole('button', { name: 'usar existente' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent('No se puede elegir Comercio Viejo SRL: Falta pasarlo a Odoo.');
+    expect(await screen.findByRole('alert')).toHaveTextContent('No se puede elegir Comercio Cerrado SA: Está inactivo.');
     await user.click(screen.getByRole('button', { name: 'Crear cliente' }));
     await user.click(screen.getByRole('button', { name: 'crear' }));
     expect(await screen.findByRole('button', { name: 'Cambiar cliente' })).toBeVisible();
