@@ -5,14 +5,14 @@ Incluye:
 - POST /etiquetas-envio/re-enriquecer (re-enrichment batch)
 - POST /etiquetas-envio/geocodificar (geocodificación masiva)
 - POST /etiquetas-envio/{shipping_id}/geocodificar (geocodificación individual)
-- GET /etiquetas-envio/{shipping_id}/etiqueta (ZPL desde ML)
+- GET /etiquetas-envio/{shipping_id}/etiqueta (ZPL: nuestra copia, o ML si no hay)
 - GET /etiquetas-envio/{shipping_id}/etiqueta-manual (ZPL local para manuales)
 """
 
 import json
 import logging
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime, timezone
 from pathlib import Path as FilePath
 from typing import Dict, List, Optional, Tuple
 
@@ -20,13 +20,15 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import Response
 from sqlalchemy import and_, func
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
-from app.core.database import get_db, get_async_db, get_background_db
+from app.core.database import get_db, get_async_db, get_background_db, release_connection
 from app.core.sse import sse_publish_bg
 from app.api.deps import get_current_user
 from app.models.usuario import Usuario
 from app.models.etiqueta_envio import EtiquetaEnvio
+from app.models.ml_orders_ops import MlShipmentOps
 from app.models.logistica import Logistica
 from app.models.transporte import Transporte
 from app.models.mercadolibre_order_shipping import MercadoLibreOrderShipping
@@ -39,7 +41,9 @@ from app.services.etiqueta_enrichment_service import (
     re_enriquecer_por_http,
 )
 from app.services.ml_webhook_service import fetch_shipment_label_zpl
+from app.services.ml_orders_ingestion import shipment_refresh
 from app.services.preparacion_etiquetas import copias
+from app.services.preparacion_etiquetas.envios import SIN_COPIA, SIN_ESTADO, TRANSITORIOS
 from app.services.geocoding_service import geocode_address
 from app.services.ventas_fuera_pdf.ventas import ENVIOS
 
@@ -142,16 +146,57 @@ async def re_enriquecer_etiquetas(
 
 # Errores de ML traducidos al español
 _ML_LABEL_ERRORS: dict = {
-    "NOT_PRINTABLE_STATUS": "El envío no está listo para imprimir (ya fue despachado, entregado o cancelado)",
     "invalid_shipment_ff_public": "Los envíos Fulfillment no permiten imprimir etiquetas desde acá",
     "invalid_shipment_mode": "Este envío no es de tipo ME2 (MercadoEnvíos 2)",
     "invalid_shipment_caller": "Usuario no autorizado para este envío",
 }
+# Failures of the call itself (`ml_webhook_service`), already told in Spanish. Any other code is ML refusing the label.
+_FALLAS_DE_LA_LLAMADA = TRANSITORIOS | {
+    "EMPTY_ID",
+    "UNEXPECTED_JSON",
+    "ZIP_NO_ZPL",
+    "BAD_ZIP",
+    "AUTH_ERROR",
+    "ML_CLIENT_ERROR",
+    "UNKNOWN_RESPONSE",
+    "UNEXPECTED_ERROR",
+}
+# Longest a reprint waits for ML to say how the shipment is, when our own row does not settle it.
+_ESTADO_ML_SEGUNDOS = 10.0
+
+
+async def _estado_en_ml(db: Session, shipping_id: str) -> Optional[str]:
+    """How the shipment is at ML, or None if nobody can say: only then a reprint cannot tell a cancelled one.
+
+    The same trust as a print from Preparación → Etiquetas ML: a row already out of `ready_to_ship` is final; one still
+    ready is trusted when it was read after ML's last notice and the drain is healthy. The rest is asked live."""
+    if not (shipping_id.isascii() and shipping_id.isdigit()):
+        return None
+    fila = db.query(MlShipmentOps).filter(MlShipmentOps.shipment_id == int(shipping_id)).first()
+    if fila is not None:
+        leida = fila.notified_at is None or (
+            fila.last_synced_at is not None and fila.last_synced_at >= fila.notified_at
+        )
+        if fila.status != "ready_to_ship" or (leida and shipment_refresh.drain_al_dia(db, datetime.now(timezone.utc))):
+            return fila.status
+    release_connection(db)
+    lectura = await shipment_refresh.fetch_shipments([int(shipping_id)], _ESTADO_ML_SEGUNDOS, (1.0,))
+    return lectura.payloads.get(int(shipping_id), {}).get("status")
+
+
+def _copia_guardada(db: Session, shipping_id: str) -> Optional[str]:
+    """The kept label. A failure to read it is no copy: the label is then asked to ML, as before there were copies."""
+    try:
+        return copias.leer(db, [shipping_id]).get(shipping_id)
+    except SQLAlchemyError as exc:
+        db.rollback()
+        logger.error("Etiquetas ML: no se pudo leer la copia de %s: %s", shipping_id, type(exc).__name__)
+        return None
 
 
 @router.get(
     "/etiquetas-envio/{shipping_id}/etiqueta",
-    summary="Obtiene la etiqueta ZPL de un envío desde ML",
+    summary="Obtiene la etiqueta ZPL de un envío: la copia guardada, o la de ML si no hay",
 )
 async def obtener_etiqueta_zpl(
     shipping_id: str,
@@ -159,15 +204,16 @@ async def obtener_etiqueta_zpl(
     db: Session = Depends(get_async_db),
 ) -> dict:
     """
-    Obtiene la etiqueta ZPL de un envío desde MercadoLibre vía ml-webhook proxy.
+    La etiqueta ZPL de ML de un envío. Sale de nuestra copia si hay una (owner, 28/12: el reimprimir «trae la data de ml
+    no del historial nuestro»); si no hay, se le pide a MercadoLibre vía ml-webhook proxy.
 
-    Devuelve {ok: true, zpl: "^XA..."} si la etiqueta está disponible,
+    Devuelve {ok: true, zpl: "^XA..."}, con copia: true si es la copia guardada,
     o {ok: false, error: "...", code: "..."} con error descriptivo en español.
 
-    Solo se puede imprimir si el envío está en ready_to_ship / ready_to_print o printed.
+    Un envío cancelado nunca se imprime. Si no se puede saber cómo está, la copia no se usa y decide ML.
     Requiere permiso envios_flex.ver.
 
-    Deja la copia de la etiqueta, igual que imprimir desde Preparación → Etiquetas ML (`preparacion_etiquetas.copias`).
+    Deja (o renueva) la copia, igual que imprimir desde Preparación → Etiquetas ML (`preparacion_etiquetas.copias`).
     """
     _check_permiso(db, current_user, "envios_flex.ver")
 
@@ -176,15 +222,28 @@ async def obtener_etiqueta_zpl(
     if not etiqueta:
         raise HTTPException(status_code=404, detail="Etiqueta no encontrada")
 
+    estado = await _estado_en_ml(db, shipping_id)
+    if estado == "cancelled":
+        return {"ok": False, "error": "El envío está cancelado: no se imprime su etiqueta", "code": "CANCELLED"}
+    copia = _copia_guardada(db, shipping_id)
+    engine = db.get_bind()
+    release_connection(db)
+    if copia and estado:
+        await run_in_threadpool(copias.guardar_impresas, engine, [copia], [shipping_id])
+        return {"ok": True, "zpl": copia, "copia": True}
+
     resultado = await fetch_shipment_label_zpl(shipping_id)
 
     if not resultado["ok"]:
-        # Traducir error de ML al español
         code = resultado.get("code", "")
-        error_es = _ML_LABEL_ERRORS.get(code, resultado.get("error", "Error desconocido"))
+        if code in _FALLAS_DE_LA_LLAMADA:
+            error_es = resultado.get("error", "Error desconocido")
+        else:
+            # With a copy here, nobody could say how the shipment is: it may be cancelled.
+            error_es = _ML_LABEL_ERRORS.get(code, SIN_ESTADO if copia else SIN_COPIA)
         return {"ok": False, "error": error_es, "code": code}
 
-    await run_in_threadpool(copias.guardar_impresas, db.get_bind(), [resultado["zpl"]], [shipping_id])
+    await run_in_threadpool(copias.guardar_impresas, engine, [resultado["zpl"]], [shipping_id])
     return resultado
 
 

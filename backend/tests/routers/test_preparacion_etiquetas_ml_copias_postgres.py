@@ -215,11 +215,81 @@ def test_envios_flex_entrega_la_etiqueta_aunque_no_se_pueda_guardar(en_flex, pgd
     assert "no se pudo guardar la copia" in caplog.text and "Demo 123" not in caplog.text
 
 
-def test_si_ml_no_la_da_envios_flex_no_toca_la_copia(en_flex, pgdb):
+@pytest.fixture()
+def con_copia(en_flex, pgdb):
+    """The same, with the copy its first print from Envíos Flex left."""
     _de_envios_flex(en_flex, _MLReal())
-    r = _de_envios_flex(en_flex, _MLNoLaDa())
-    assert (r.json()["ok"], r.json()["code"]) == (False, "NOT_PRINTABLE_STATUS")
-    assert _guardadas(pgdb) == {"101": _etiqueta("101")}
+    return en_flex
+
+
+def _sin_leer(pgdb):
+    """ML notified a change of 101 that we have not read yet: our row alone does not say how it is."""
+    fila = pgdb.query(MlShipmentOps).filter_by(shipment_id=101).one()
+    fila.notified_at = fila.last_synced_at + timedelta(seconds=1)
+    pgdb.commit()
+
+
+@pytest.mark.parametrize("estado", ["ready_to_ship", "shipped"])
+def test_envios_flex_reimprime_de_la_copia_sin_pedirle_la_etiqueta_a_ml(con_copia, pgdb, estado):
+    vieja = datetime.now(timezone.utc) - timedelta(days=5)
+    pgdb.query(PreparacionEtiquetaCopia).update({"guardada_at": vieja})
+    _estado(pgdb, 101, estado)
+    ml = _ML()
+    assert _de_envios_flex(con_copia, ml).json() == {"ok": True, "zpl": _etiqueta("101"), "copia": True}
+    assert ml.llamadas == []
+    assert pgdb.query(PreparacionEtiquetaCopia).one().guardada_at > vieja + timedelta(days=4)
+
+
+@pytest.mark.parametrize("lo_sabe", ["pricing", "solo ml"])
+def test_envios_flex_nunca_imprime_un_cancelado(con_copia, pgdb, lo_sabe):
+    if lo_sabe == "pricing":
+        _estado(pgdb, 101, "cancelled")
+    else:
+        _sin_leer(pgdb)
+    ml = _ML()
+    with _en_ml(**{"101": {"status": "cancelled"}}):
+        r = _de_envios_flex(con_copia, ml)
+    assert r.json() == {"ok": False, "error": "El envío está cancelado: no se imprime su etiqueta", "code": "CANCELLED"}
+    assert ml.llamadas == []
+
+
+def test_envios_flex_sin_saber_si_esta_cancelado_le_pide_la_etiqueta_a_ml(con_copia, pgdb):
+    _sin_leer(pgdb)
+    with _en_ml(**{"101": NO_CONTESTA}):
+        assert _de_envios_flex(con_copia, _ML()).json() == {"ok": True, "zpl": _zpl("101")}
+        r = _de_envios_flex(con_copia, _MLNoLaDa()).json()
+    assert r["ok"] is False and "no se pudo confirmar si el envío está cancelado" in r["error"]
+
+
+def test_envios_flex_sin_copia_y_ml_no_la_da_lo_dice_claro(en_flex, pgdb):
+    _estado(pgdb, 101, "shipped")
+    r = _de_envios_flex(en_flex, _MLNoLaDa()).json()
+    assert (r["ok"], r["code"]) == (False, "NOT_PRINTABLE_STATUS")
+    assert r["error"] == "MercadoLibre ya no da esta etiqueta y no hay copia guardada"
+
+    async def causa_nueva(ids):
+        return {"ok": False, "error": "Some new reason", "code": "some_new_cause"}
+
+    assert _de_envios_flex(en_flex, causa_nueva).json()["error"] == r["error"]
+
+    async def saturado(ids):
+        return {"ok": False, "error": "ML está saturado (demasiados pedidos)", "code": "ML_RATE_LIMITED"}
+
+    # Not now is not never: that one keeps its own reason.
+    assert _de_envios_flex(en_flex, saturado).json()["error"] == "ML está saturado (demasiados pedidos)"
+
+
+def test_envios_flex_imprime_igual_si_no_puede_leer_las_copias(con_copia, pgdb, caplog):
+    pgdb.execute(text("DROP TABLE preparacion_etiqueta_copias"))
+    pgdb.commit()
+    with caplog.at_level(logging.DEBUG):
+        assert _de_envios_flex(con_copia, _MLReal()).json() == {"ok": True, "zpl": _etiqueta("101")}
+    assert "no se pudo leer la copia" in caplog.text and "Demo 123" not in caplog.text
+
+
+def test_envios_flex_pide_el_permiso_de_siempre(con_copia, hacer_cliente):
+    r = _de_envios_flex(hacer_cliente(SOLO_PESTANA), _ML())
+    assert r.status_code == 403 and "Demo 123" not in r.text
 
 
 # ── Descargar ───────────────────────────────────────────────────────────────

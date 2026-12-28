@@ -890,15 +890,11 @@ export default function TabEnviosFlex({ operador = null, fecha = '', envio = '' 
 
       const resultado = await printZpl(data.zpl, shippingId);
 
-      if (resultado.method === 'zebra') {
-        // Impreso directamente en la Zebra
-        setScanFeedback({ type: 'success', text: `Etiqueta ${shippingId} enviada a la impresora` });
-        setTimeout(() => setScanFeedback(null), 4000);
-      } else {
-        // Descargado como .zpl
-        setScanFeedback({ type: 'duplicate', text: `Etiqueta ${shippingId} descargada (Zebra no disponible)` });
-        setTimeout(() => setScanFeedback(null), 4000);
-      }
+      // A toast, not the scanner's notice: that one is only on screen for whoever can upload labels.
+      const enZebra = resultado.method === 'zebra';
+      const destino = enZebra ? 'enviada a la impresora' : 'descargada (Zebra no disponible)';
+      const origen = data.copia ? ' Es la copia guardada.' : '';
+      showErrorToast(`Etiqueta ${shippingId} ${destino}.${origen}`, enZebra ? 'success' : 'warning');
     } catch (err) {
       mostrarError(err);
     } finally {
