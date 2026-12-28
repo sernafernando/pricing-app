@@ -11,10 +11,15 @@ class LineaVinculableOut(BaseModel):
     phone_id: int
     linea: str
     compartida: bool
+    propia: bool
     aviso: bool
     ultimos4: Optional[str] = None
     estado: Literal["conectada", "iniciando", "desvinculada", "otro_numero", "falta_numero", "passkey", "sin_dato"]
     puede: bool
+
+
+class VincularIn(BaseModel):
+    numero: Optional[str] = Field(None, max_length=40, description="The line's number, only for a line without it")
 
 
 class PasoOut(BaseModel):

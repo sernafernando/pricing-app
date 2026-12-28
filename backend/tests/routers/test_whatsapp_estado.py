@@ -20,7 +20,8 @@ from app.services.whatsapp import estado, webhook
 from app.services.whatsapp.waha_client import WahaClient, WahaError
 
 URL = "/api/whatsapp/estado"
-ME = {"id": "5491100000860@c.us"}  # the phone WAHA says is connected
+NUMERO = "5491100000860"
+ME = {"id": f"{NUMERO}@c.us"}  # the phone WAHA says is connected
 AHORA = datetime(2026, 12, 9, 18, 0, tzinfo=UTC)
 MIN = timedelta(minutes=1)
 
@@ -148,7 +149,7 @@ def test_a_webhook_event_of_a_familiar_chat_changes_nothing_the_panel_shows(
     webhook is alive and on a quiet one (where a stamp would flip `webhook_reciente` and `sondeo`)."""
     general = db.query(WhatsappPhone).filter_by(session=sesion_linea).one()
     # stored as 1: SQLite keeps the server default as the text 'true', which the webhook's `IS 1` misses
-    db.execute(update(WhatsappPhone).where(WhatsappPhone.id == general.id).values(active=True))
+    db.execute(update(WhatsappPhone).where(WhatsappPhone.id == general.id).values(active=True, numero=NUMERO))
     familiar = WhatsappChat(phone_id=general.id, chat_key="5491100000009", jid="5491100000009@c.us", is_group=False)
     familiar.peer_phone = "5491100000009"
     db.add(familiar)
@@ -176,7 +177,7 @@ def test_a_webhook_event_of_a_familiar_chat_changes_nothing_the_panel_shows(
 def test_any_other_chats_webhook_event_still_marks_the_webhook_alive(client, auth_headers, db, lineas, config):
     """#2563 unchanged for every other chat: an ack of a customer's message on the quiet line stamps it."""
     linea = db.query(WhatsappPhone).filter_by(session="Vendedor_Prueba").one()
-    db.execute(update(WhatsappPhone).where(WhatsappPhone.id == linea.id).values(active=True))
+    db.execute(update(WhatsappPhone).where(WhatsappPhone.id == linea.id).values(active=True, numero=NUMERO))
     chat = WhatsappChat(phone_id=linea.id, chat_key="5491100000002", jid="5491100000002@c.us", is_group=False)
     chat.peer_phone = "5491100000002"
     db.add(chat)

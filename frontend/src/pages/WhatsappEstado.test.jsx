@@ -143,11 +143,11 @@ describe('WhatsappEstado', () => {
     ]);
   });
 
-  it('links an unlinked phone from its row, and says why another one cannot be', async () => {
+  it('links an unlinked phone from its row, with its number loaded or not', async () => {
     const v = (e) => ({ compartida: true, aviso: true, ultimos4: '0860', puede: false, ...e });
     const vinculables = [
       v({ phone_id: 1, linea: 'General', estado: 'desvinculada', puede: true }),
-      v({ phone_id: 2, linea: 'Vendedor', estado: 'desvinculada', ultimos4: null }),
+      v({ phone_id: 2, linea: 'Vendedor', estado: 'desvinculada', ultimos4: null, puede: true }),
     ];
     api.get.mockImplementation((url) => Promise.resolve({ data: url === '/whatsapp/vinculacion' ? vinculables : { lineas: LINEAS } }));
     api.post.mockResolvedValue({ data: { paso: 'vinculada', linea: 'General', ultimos4: '0860' } });
@@ -155,7 +155,21 @@ describe('WhatsappEstado', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Vincular celular de General' }));
     expect(await screen.findByText('Celular vinculado')).toBeInTheDocument();
     expect(api.post).toHaveBeenCalledWith('/whatsapp/lineas/1/vinculacion');
-    expect(within(fila('Vendedor')).getByText('Falta cargar su número')).toBeInTheDocument();
-    expect(screen.getAllByRole('button', { name: /^Vincular celular de/ })).toHaveLength(1);
+    expect(within(fila('Vendedor')).getByRole('button', { name: 'Vincular celular de Vendedor' })).toBeInTheDocument();
+    expect(screen.queryByText(/Falta cargar/)).toBeNull();
+  });
+
+  it('says, on its row, what is wrong with the phone connected', async () => {
+    const v = (e) => ({ compartida: true, aviso: true, ultimos4: null, ...e });
+    const vinculables = [
+      v({ phone_id: 1, linea: 'General', estado: 'falta_numero', puede: true }),
+      v({ phone_id: 2, linea: 'Vendedor', estado: 'otro_numero', ultimos4: '0861', puede: false }),
+    ];
+    api.get.mockImplementation((url) => Promise.resolve({ data: url === '/whatsapp/vinculacion' ? vinculables : { lineas: LINEAS } }));
+    render(<WhatsappEstado />);
+    await userEvent.click(await screen.findByRole('button', { name: 'Vincular celular de General' }));
+    expect(screen.getByLabelText('Número del celular de General')).toBeInTheDocument();
+    expect(within(fila('General')).getByText(/falta escribir el número de la línea/)).toBeInTheDocument();
+    expect(within(fila('Vendedor')).getByText(/tiene otro número\. Desvinculalo en ese celular/)).toBeInTheDocument();
   });
 });

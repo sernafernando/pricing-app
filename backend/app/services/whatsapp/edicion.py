@@ -33,7 +33,7 @@ _NO_LISTA = {
     "sin_respuesta": "No se pudo consultar la línea de WhatsApp; probá de nuevo",
     "desconectada": "La línea está desconectada",
     "otro_numero": "El celular conectado a esta línea tiene otro número",
-    "falta_numero": "Falta cargar el número de esta línea: pedíselo a quien configura WhatsApp",
+    "falta_numero": "Falta el número de esta línea: escribilo en Vincular celular, en el aviso de la Bandeja o en Estado de WhatsApp",
     "sin_conectado": "WhatsApp todavía no confirmó qué celular está conectado; probá de nuevo",
 }
 _VENCIDO = f"Pasaron más de {PLAZO_EDICION.seconds // 60} minutos: WhatsApp ya no deja editarlo"
