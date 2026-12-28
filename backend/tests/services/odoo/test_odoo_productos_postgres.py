@@ -850,3 +850,16 @@ def test_a_trial_product_goes_with_its_own_data_and_no_gbp_number(sesion, odoo) 
     with sesion() as db:
         assert (db.get(OdooProducto, UNIT).gbp_item_id, db.get(OdooProducto, 1).gbp_item_id) == (None, 1)
     assert servicio.ejecutar(aplicar=True).sin_cambios == 4
+
+
+def test_turning_their_switch_off_leaves_the_trial_products_that_are_in_odoo(sesion, odoo) -> None:
+    _item(sesion, 1)
+    add_trial_products(sesion)
+    switch_trial_products(sesion, trial_products.ODOO_ON)
+    servicio.ejecutar(aplicar=True)
+    before = (_filas(sesion), {i: dict(p) for i, p in odoo.productos.items()})
+    switch_trial_products(sesion, "apagada")
+    odoo.escrituras.clear()
+    summary = servicio.ejecutar(aplicar=True)
+    assert (summary.sin_cambios, summary.perdidos, odoo.escrituras) == (1, 0, [])
+    assert (_filas(sesion), odoo.productos) == before
