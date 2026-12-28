@@ -377,3 +377,36 @@ class TestWinner:
         assert n.ganador(candidatos).mla == "MLA0"
         assert n.ganador(candidatos[:3]).mla == "MLA1"
         assert n.ganador([]) is None
+
+
+@pytest.mark.parametrize(
+    ("pulgadas", "resolucion", "real"),
+    [
+        ("15", "1366x768", "15.6"),
+        ("15.0", "1920x1080", "15.6"),
+        ("15", "2560x1440", "15.6"),
+        ("15", "3840x2160", "15.6"),
+        ("15", "1920x1200", "15"),
+        ("15", None, "15"),
+        ("14", "1920x1080", "14"),
+        ("15.3", "1920x1080", "15.3"),
+    ],
+)
+def test_a_16_9_screen_of_15_is_the_15_6_one(pulgadas, resolucion, real):
+    assert n.pulgadas_reales(Decimal(pulgadas), resolucion) == Decimal(real)
+
+
+@pytest.mark.parametrize(
+    ("titulo", "es"),
+    [
+        ("NB HP 255 16GB FDOS (1)", True),
+        ("NB HP 255 FREEDOS", True),
+        ("NB HP 255 FREE DOS", True),
+        ("NB HP 255 W11H", False),
+        ("NB HP 255 FDOS W11H", False),
+        ("NB HP 255", False),
+        (None, False),
+    ],
+)
+def test_the_title_says_freedos(titulo, es):
+    assert n.titulo_freedos(titulo) is es

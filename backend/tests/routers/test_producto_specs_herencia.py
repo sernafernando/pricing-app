@@ -1,0 +1,409 @@
+"""A notebook variant follows its base (abm-variantes-e-imagenes, owner's rules 4-9): what comes after the "-" of its
+code is what differs, everything else, Windows included, is the base's, live.
+
+Same harness as `test_producto_specs`: permissions in the SQLite test database, the spec tables in Postgres.
+"""
+
+# ruff: noqa: F811 -- the fixtures are imported by name
+
+from __future__ import annotations
+
+from datetime import datetime, timezone
+
+import pytest
+from sqlalchemy import text
+from sqlalchemy.orm import Session
+
+from app.scripts import herencia_specs
+from app.services.producto_specs import store
+from app.services.producto_specs.campos import CATEGORICO, NOTEBOOK, campos_de
+from app.workers.context import WorkerContext
+from app.workers.handlers.producto_specs_nuevos import nuevos
+from tests.routers.test_producto_specs import (  # noqa: F401
+    BASE,
+    a,
+    editor,
+    fields,
+    mlpub_pg,
+    pg,
+    preload_all,
+    product,
+    publication,
+    read,
+    reader,
+)
+from tests.services.ml_publications.view import seed
+
+pytestmark = pytest.mark.postgres
+
+COD = "199272074984"
+NOMBRE = 'NB LENOVO E14 R5-230 16GB D5 512GB SSD 14" WUXGA FDOS'
+CTX = WorkerContext(deadline=datetime(2100, 1, 1, tzinfo=timezone.utc), worker_name="w")
+EXCEPTO_CODIGO = {"ram_gb", "disco_gb", "so_nombre", "so_edicion"}
+
+
+def notebook(conn, item_id: int, codigo: str, nombre: str = NOMBRE) -> None:
+    product(conn, item_id, nombre)
+    conn.execute(text("UPDATE productos_erp SET codigo = :c WHERE item_id = :i"), {"c": codigo, "i": item_id})
+
+
+@pytest.fixture()
+def familia(pg):
+    """Base 100 (16 GB, 512 GB, FreeDOS) and variants 1T, 32WP, WH and OB. Their own titles say other things."""
+    with pg.begin() as conn:
+        notebook(conn, 100, COD)
+        for item_id, sufijo in ((90, "1T"), (101, "32WP"), (102, "WH"), (103, "OB")):
+            notebook(conn, item_id, f"{COD}-{sufijo}", 'NB OTRA I7-1165G7 24GB D4 256GB SSD 15.6" FHD W11P')
+    preload_all(pg)
+    return pg
+
+
+def put(client, headers, item_id, valores=None, no_aplica=None):
+    return client.put(
+        f"{BASE}/{item_id}", headers=headers, json={"valores": valores or {}, "no_aplica": no_aplica or {}}
+    )
+
+
+def specs(client, headers, item_id):
+    return fields(read(client, headers, item_id))
+
+
+class TestRule:
+    def test_what_the_code_names_differs_and_everything_else_is_the_base(self, client, familia, reader):
+        base = specs(client, reader, 100)
+        uno_t, w32p, wh = (specs(client, reader, i) for i in (90, 101, 102))
+
+        assert (uno_t["disco_gb"], uno_t["ram_gb"]) == ((1024, "codigo"), (16, "base"))
+        assert uno_t["so_nombre"] == ("FreeDOS", "base")  # its title says W11P: the rule has no exceptions
+        assert (w32p["ram_gb"], w32p["disco_gb"]) == ((32, "codigo"), (512, "base"))
+        assert (w32p["so_nombre"], w32p["so_edicion"]) == (("Windows", "codigo"), ("Pro", "codigo"))
+        assert (wh["so_nombre"], wh["so_edicion"]) == (("Windows", "codigo"), ("Home", "codigo"))
+        for variante in (uno_t, w32p, wh):
+            for campo in ("cpu_marca", "cpu_linea", "cpu_modelo", "ram_tipo", "pantalla_pulgadas"):
+                assert variante[campo] == (base[campo][0], "base")
+
+    def test_a_variant_carries_the_bases_value_next_to_its_own(self, client, familia, reader):
+        campos = {c["campo"]: c for c in read(client, reader, 101)["campos"]}
+        assert (campos["ram_gb"]["valor"], campos["ram_gb"]["valor_base"]) == (32, 16)
+        assert {c["valor_base"] for c in read(client, reader, 100)["campos"]} == {None}
+
+    def test_an_unknown_suffix_leaves_ram_disk_and_system_to_a_person(self, client, familia, editor):
+        body = read(client, editor, 103)
+        ob = fields(body)
+        assert {ob[c] for c in EXCEPTO_CODIGO} == {(None, None)}  # not the title's either
+        assert ob["cpu_modelo"] == (specs(client, editor, 100)["cpu_modelo"][0], "base")
+        assert body["variante_de"] == {
+            "item_id": 100,
+            "codigo": COD,
+            "sufijo": "OB",
+            "entendido": False,
+            "contradice": False,
+            "hereda": True,
+            "editables": ["ram_gb", "disco_gb", "so_nombre", "so_edicion"],
+        }
+
+        assert put(client, editor, 103, {"ram_gb": 24}).status_code == 200
+        preload_all(familia)
+        assert put(client, editor, 100, {"ram_gb": 8}).status_code == 200
+        assert specs(client, editor, 103)["ram_gb"] == (24, "manual")
+
+    def test_a_variant_of_a_windows_base_without_w_has_the_bases_windows(self, client, familia, editor):
+        assert put(client, editor, 100, {"so_nombre": "Windows", "so_edicion": "Home"}).status_code == 200
+        uno_t = specs(client, editor, 90)
+        assert (uno_t["so_nombre"], uno_t["so_edicion"]) == (("Windows", "base"), ("Home", "base"))
+        assert specs(client, editor, 101)["so_edicion"] == ("Pro", "codigo")
+
+    def test_an_empty_base_value_never_erases_the_variants(self, client, pg, reader):
+        with pg.begin() as conn:
+            notebook(conn, 100, COD, "NB SIN DATOS")
+            notebook(conn, 101, f"{COD}-1T")
+        preload_all(pg)
+        variante = specs(client, reader, 101)
+        assert variante["cpu_modelo"][0] is not None and variante["cpu_modelo"][1] == "erp_name"
+        assert variante["ram_gb"] == (16, "erp_name")
+
+    def test_an_own_value_that_contradicts_the_base_does_not_fill_the_gap(self, client, familia, editor):
+        # The base says FreeDOS without an edition: the variant's own "Pro" belongs to another system.
+        assert specs(client, editor, 100)["so_edicion"] == (None, None)
+        assert specs(client, editor, 90)["so_edicion"] == (None, None)
+
+    def test_no_aplica_in_the_base_reaches_the_variant_as_complete_and_goes_away_with_it(self, client, familia, editor):
+        assert put(client, editor, 100, no_aplica={"gpu_vram_gb": True}).status_code == 200
+        antes = read(client, editor, 90)
+        assert fields(antes)["gpu_vram_gb"] == (None, "base")
+        listado = client.get(f"{BASE}?q={COD}-1T", headers=editor).json()["items"][0]
+        assert listado["completos"] == antes["completos"]
+
+        assert put(client, editor, 100, no_aplica={"gpu_vram_gb": False}).status_code == 200
+        despues = read(client, editor, 90)
+        assert fields(despues)["gpu_vram_gb"] == (None, None)
+        assert despues["completos"] == antes["completos"] - 1
+
+    def test_the_base_is_the_shortest_code_and_a_combo_is_the_fallback(self, client, pg, reader):
+        with pg.begin() as conn:
+            notebook(conn, 1, COD)
+            notebook(conn, 2, f"{COD}-16")
+            notebook(conn, 3, f"{COD}-16WH")
+            notebook(conn, 4, "OTRO-CODIGO")
+            seed.add_combo(conn, 4, 1, 1)
+        preload_all(pg)
+        assert read(client, reader, 3)["variante_de"]["item_id"] == 1
+        combo = read(client, reader, 4)["variante_de"]
+        assert (combo["item_id"], combo["sufijo"], combo["entendido"]) == (1, None, False)
+        assert read(client, reader, 1)["variante_de"] is None
+
+
+VALORES = {
+    "ram_gb": 8,
+    "pantalla_pulgadas": 13.3,
+    "pantalla_hz": 144,
+    "disco_gb": 256,
+    "gpu_vram_gb": 6,
+}
+
+
+class TestLive:
+    """Owner 7: any correction in the base, of any spec, reaches all its variants in that same save."""
+
+    @pytest.mark.parametrize("campo", [c.nombre for c in campos_de(NOTEBOOK)])
+    def test_a_correction_of_each_field_reaches_every_variant_that_does_not_name_it(
+        self, client, familia, editor, campo
+    ):
+        info = next(c for c in campos_de(NOTEBOOK) if c.nombre == campo)
+        valor = VALORES.get(campo)
+        if info.tipo == CATEGORICO:
+            valor = "Corregido"
+            client.post(f"{BASE}/valores/{campo}", headers=editor, json={"valor": valor})
+        antes = {i: specs(client, editor, i)[campo] for i in (90, 101, 102, 103)}
+
+        assert put(client, editor, 100, {campo: valor}).status_code == 200
+
+        nombra = {90: {"disco_gb"}, 101: {"ram_gb", "so_nombre", "so_edicion"}, 102: {"so_nombre", "so_edicion"}}
+        for item_id, previo in antes.items():
+            nuevo = specs(client, editor, item_id)[campo]
+            if campo in nombra.get(item_id, EXCEPTO_CODIGO):
+                assert nuevo == previo  # the code says it (or a person must): the base does not
+            else:
+                assert nuevo == (valor, "base")
+
+    def test_correcting_the_base_does_not_re_read_the_base(self, client, familia, editor):
+        with familia.begin() as conn:
+            publication(conn, "MLA1", 100, [a("RAM_MEMORY_TYPE", "DDR4")])
+        assert put(client, editor, 100, {"cpu_modelo": None}).status_code == 200
+        assert specs(client, editor, 100)["ram_tipo"] == ("DDR5", "erp_name")
+
+    def test_a_base_that_changes_in_the_preload_changes_its_variants(self, client, familia, reader):
+        with familia.begin() as conn:
+            publication(conn, "MLA1", 100, [a("RAM_MEMORY_TYPE", "DDR4")])
+        with Session(familia) as session:
+            store.precargar(session, [100])
+            session.commit()
+        assert specs(client, reader, 90)["ram_tipo"] == ("DDR4", "base")
+
+    def test_a_failed_save_changes_nothing(self, client, familia, editor, monkeypatch):
+        def falla(*args, **kwargs):
+            raise RuntimeError("corte")
+
+        monkeypatch.setattr(store, "precargar", falla)
+        assert put(client, editor, 100, {"ram_gb": 8}).status_code == 500
+        monkeypatch.undo()
+        assert specs(client, editor, 100)["ram_gb"] == (16, "erp_name")
+        assert specs(client, editor, 90)["ram_gb"] == (16, "base")
+
+    def test_the_preload_is_still_idempotent(self, familia):
+        counts = preload_all(familia)
+        assert (counts["creados"], counts["actualizados"], counts["sin_cambios"]) == (0, 0, 5)
+
+    def test_preloading_one_variant_leaves_its_base_and_siblings_alone(self, familia):
+        with Session(familia) as session:
+            assert store.precargar(session, [90])["productos"] == 1
+
+
+class TestFreeDosTitle:
+    """Owner 12: «FDOS de GBP se mantienen como Free DOS». ML's data never overrides the GBP title, nor does the base."""
+
+    WINDOWS = [a("OS_NAME", "Windows"), a("OS_EDITION", "Home"), a("RAM_MEMORY_TYPE", "DDR4")]
+
+    def test_ml_never_overrides_it_in_the_preload(self, client, pg, editor):
+        with pg.begin() as conn:
+            notebook(conn, 100, COD)
+            notebook(conn, 200, "OTRA", "NB SIN SISTEMA EN EL TITULO")
+            publication(conn, "MLA1", 100, self.WINDOWS)
+            publication(conn, "MLA2", 200, self.WINDOWS)
+        preload_all(pg)
+        base = specs(client, editor, 100)
+        assert (base["so_nombre"], base["so_edicion"]) == (("FreeDOS", "erp_name"), (None, None))
+        assert base["ram_tipo"] == ("DDR4", "ml")  # only the system
+        assert specs(client, editor, 200)["so_nombre"] == ("Windows", "ml")
+
+        assert put(client, editor, 100, {"so_nombre": "Windows"}).status_code == 200
+        preload_all(pg)
+        assert specs(client, editor, 100)["so_nombre"] == ("Windows", "manual")  # by hand still wins
+
+    def test_a_variant_stays_freedos_under_a_windows_base(self, client, pg, editor):
+        with pg.begin() as conn:
+            notebook(conn, 100, COD, "NB HP 255 W11H")
+            notebook(conn, 101, f"{COD}-24", "NB HP 255 24GB FREEDOS")
+        preload_all(pg)
+        v = specs(client, editor, 101)
+        assert (v["so_nombre"], v["so_edicion"]) == (("FreeDOS", "erp_name"), (None, None))
+        assert read(client, editor, 100)["variantes"][0]["fijos"] == ["ram_gb", "so_nombre", "so_edicion"]
+        assert put(client, editor, 101, {"so_nombre": "Windows"}).status_code == 200
+        preload_all(pg)
+        assert specs(client, editor, 101)["so_nombre"] == ("Windows", "manual")
+
+    def test_a_code_nobody_understands_is_still_freedos_when_its_title_says_so(self, client, pg, editor):
+        with pg.begin() as conn:
+            notebook(conn, 100, COD)
+            notebook(conn, 101, f"{COD}-OB")
+        preload_all(pg)
+        assert specs(client, editor, 101)["so_nombre"] == ("FreeDOS", "base")
+        assert read(client, editor, 100)["variantes"][0]["faltan"] == ["ram_gb", "disco_gb"]
+
+    def test_a_w_code_with_an_fdos_title_is_marked_never_guessed(self, client, pg, editor):
+        with pg.begin() as conn:
+            notebook(conn, 100, COD)
+            notebook(conn, 101, f"{COD}-32WH")  # its title says FDOS
+        preload_all(pg)
+        body = read(client, editor, 101)
+        v = fields(body)
+        assert (v["ram_gb"], v["so_nombre"], v["so_edicion"]) == ((32, "codigo"), (None, None), (None, None))
+        assert (body["variante_de"]["contradice"], body["variante_de"]["editables"]) == (
+            True,
+            ["so_nombre", "so_edicion"],
+        )
+        en_la_base = read(client, editor, 100)["variantes"][0]
+        assert (en_la_base["contradice"], en_la_base["faltan"]) == (True, ["so_nombre"])
+
+        assert put(client, editor, 101, {"so_nombre": "Windows", "so_edicion": "Home"}).status_code == 200
+        assert specs(client, editor, 101)["so_nombre"] == ("Windows", "manual")
+        assert read(client, editor, 100)["variantes"][0]["faltan"] == []
+
+
+class TestScreen:
+    """Owner 14: 15 and 15.6 are the same notebook screen, or the aspect ratio would not fit."""
+
+    def test_a_15_with_a_16_9_resolution_is_15_6_in_the_base_and_its_variants(self, client, pg, editor):
+        with pg.begin() as conn:
+            notebook(conn, 100, COD, 'NB HP 255 15"')
+            notebook(conn, 101, f"{COD}-1T")
+        preload_all(pg)
+        assert specs(client, editor, 100)["pantalla_pulgadas"] == (15, "erp_name")  # no resolution: as it is
+
+        assert put(client, editor, 100, {"pantalla_resolucion": "1920x1080"}).status_code == 422  # not in the list yet
+        client.post(f"{BASE}/valores/pantalla_resolucion", headers=editor, json={"valor": "1920x1080"})
+        assert put(client, editor, 100, {"pantalla_resolucion": "1920x1080"}).status_code == 200
+
+        assert specs(client, editor, 100)["pantalla_pulgadas"] == (15.6, "erp_name")
+        assert specs(client, editor, 101)["pantalla_pulgadas"] == (15.6, "base")
+        assert preload_all(pg)["actualizados"] == 0
+
+
+class TestVariantIsReadOnly:
+    @pytest.mark.parametrize(
+        "body", [{"valores": {"cpu_modelo": None}}, {"valores": {"disco_gb": 512}}, {"no_aplica": {"ram_gb": True}}]
+    )
+    def test_a_variant_is_corrected_in_its_base(self, client, familia, editor, body):
+        response = client.put(f"{BASE}/90", headers=editor, json=body)
+        assert response.status_code == 422
+        assert COD in response.text
+
+    def test_the_base_lists_its_variants_and_what_each_code_names(self, client, familia, reader):
+        body = read(client, reader, 100)
+        assert body["variante_de"] is None
+        assert [(v["codigo"], v["entendido"], v["hereda"], v["nombra"]) for v in body["variantes"]] == [
+            (f"{COD}-1T", True, True, ["disco_gb"]),
+            (f"{COD}-32WP", True, True, ["ram_gb", "so_nombre", "so_edicion"]),
+            (f"{COD}-OB", False, True, []),
+            (f"{COD}-WH", True, True, ["so_nombre", "so_edicion"]),
+        ]
+        uno_t = body["variantes"][0]
+        assert (uno_t["ram_gb"], uno_t["disco_gb"], uno_t["so_nombre"]) == (16, 1024, "FreeDOS")
+        assert uno_t["faltan"] == []
+        assert body["variantes"][2]["faltan"] == ["ram_gb", "disco_gb", "so_nombre"]
+
+    def test_the_base_warns_when_its_title_says_another_cpu_or_system(self, client, familia, editor):
+        assert read(client, editor, 100)["avisos"] == []
+        client.post(f"{BASE}/valores/cpu_modelo", headers=editor, json={"valor": "1165G7"})
+        body = put(client, editor, 100, {"cpu_modelo": "1165G7", "so_nombre": "Windows"}).json()
+        assert body["avisos"] == [
+            "El título no nombra el procesador 1165G7",
+            "El título dice FreeDOS y acá figura Windows",
+        ]
+
+
+class TestExistingRows:
+    """The rows that already existed keep today's behaviour until the owner sees the list and says yes."""
+
+    @pytest.fixture()
+    def viejas(self, familia):
+        with familia.begin() as conn:
+            conn.execute(text("UPDATE producto_specs SET hereda = false"))
+        preload_all(familia)
+        return familia
+
+    def test_they_do_not_inherit_and_stay_editable(self, client, viejas, editor):
+        assert specs(client, editor, 90)["cpu_modelo"] == ("1165G7", "erp_name")
+        assert put(client, editor, 100, {"ram_gb": 8}).status_code == 200
+        assert specs(client, editor, 90)["ram_gb"] == (24, "erp_name")
+        assert put(client, editor, 90, {"ram_gb": 64}).status_code == 200
+        preload_all(viejas)
+        assert specs(client, editor, 90)["ram_gb"] == (64, "manual")
+        assert read(client, editor, 90)["variante_de"]["hereda"] is False
+
+    def test_the_list_says_what_would_change_and_writes_nothing(self, viejas):
+        with viejas.connect() as conn:
+            antes = conn.execute(text("SELECT * FROM producto_specs ORDER BY item_id")).all()
+            valores = conn.execute(text("SELECT count(*) FROM producto_spec_valores")).scalar_one()
+        with Session(viejas) as session:
+            lista = herencia_specs.listar(session)
+        cambios = {(c.codigo, c.campo): (c.hoy, c.nuevo, c.origen) for c in lista.cambios}
+        assert cambios[(f"{COD}-1T", "ram_gb")] == (24, 16, "base")
+        assert cambios[(f"{COD}-1T", "disco_gb")] == (256, 1024, "codigo")
+        assert not any(codigo == COD for codigo, _ in cambios)  # a base never changes
+        assert lista.sin_entender == [f"{COD}-OB"]
+        with viejas.connect() as conn:
+            assert conn.execute(text("SELECT * FROM producto_specs ORDER BY item_id")).all() == antes
+            assert conn.execute(text("SELECT count(*) FROM producto_spec_valores")).scalar_one() == valores
+
+    def test_applying_needs_the_code_of_the_list_that_was_approved(self, client, viejas, reader):
+        with Session(viejas) as session:
+            lista = herencia_specs.listar(session)
+            with pytest.raises(herencia_specs.ListaDistinta):
+                herencia_specs.aplicar(session, "otra")
+            session.rollback()
+            herencia_specs.aplicar(session, lista.huella)
+            session.commit()
+            assert herencia_specs.listar(session).cambios == []
+        assert specs(client, reader, 90)["ram_gb"] == (16, "base")
+
+    def test_a_base_left_out_keeps_its_variants_as_they_are(self, client, viejas, reader):
+        with Session(viejas) as session:
+            lista = herencia_specs.listar(session, sin_bases=[COD])
+            assert (lista.cambios, lista.variantes) == ([], [])
+            herencia_specs.aplicar(session, lista.huella, sin_bases=[COD])
+            session.commit()
+        assert specs(client, reader, 90)["ram_gb"] == (24, "erp_name")
+
+
+class TestNewItems:
+    def test_a_new_variant_gets_its_specs_without_waiting_for_the_night(self, client, familia, reader):
+        with familia.begin() as conn:
+            notebook(conn, 104, f"{COD}-641T", "NB NUEVA")
+            product(conn, 200, "PC ARMADA", cat_id=47)  # a PC waits for its combo, as before
+
+        result = nuevos.run(CTX)
+
+        assert (result.success, result.detail["creados"]) == (True, 1)
+        nueva = specs(client, reader, 104)
+        assert (nueva["ram_gb"], nueva["cpu_modelo"][1]) == ((64, "codigo"), "base")
+        assert nuevos.run(CTX).detail["creados"] == 0
+
+    def test_a_base_that_arrives_after_its_variant_still_reaches_it(self, client, pg, reader):
+        with pg.begin() as conn:
+            notebook(conn, 101, f"{COD}-1T", "NB NUEVA")
+        nuevos.run(CTX)
+        with pg.begin() as conn:
+            notebook(conn, 100, COD)
+        nuevos.run(CTX)
+        assert specs(client, reader, 101)["ram_gb"] == (16, "base")

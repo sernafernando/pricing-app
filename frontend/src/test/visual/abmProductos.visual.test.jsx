@@ -19,7 +19,7 @@ import {
   productoSpecsAPI,
   productoTnVinculosAPI,
 } from '../../services/api';
-import { CAMPOS_SPECS, CATEGORIAS, LISTA, MAESTRO, MARCAS, SPECS_4874, TOTALES, VINCULOS } from './abmProductosFixtures';
+import { CAMPOS_SPECS, CATEGORIAS, LISTA, MAESTRO, MARCAS, SPECS_4874, SPECS_BASE, SPECS_VARIANTE, TOTALES, VINCULOS } from './abmProductosFixtures';
 
 // The page asks one permission (nubimetrics.ver, the ficha's Mercado tab): without it, the ficha as before.
 vi.mock('../../contexts/PermisosContext', () => ({
@@ -101,5 +101,41 @@ describe.each([
     await expect.element(screen.getByLabelText('Pantalla Tamaño')).toHaveValue('15.6');
     sinScrollHorizontal();
     if (SHOTS_DIR) await page.screenshot({ path: `${SHOTS_DIR}/real-specs-${width}-${theme}.png`, fullPage: true });
+  });
+
+  const abrir = async (specs, tab) => {
+    await page.viewport(width, height);
+    setTheme(theme);
+    document.body.style.background = 'var(--cf-bg-app)';
+    productoSpecsAPI.leer.mockResolvedValue({ data: specs });
+    const screen = await render(<AbmProductos />);
+    await userEvent.click(screen.getByRole('tab', { name: /Notebooks/ }));
+    await userEvent.click(screen.getByText('NB ASUS E1504FA 15.6" R5-40 8GB D5 512GB  FDOS (9921)').first());
+    await userEvent.click(screen.getByRole('tab', { name: tab }));
+    return screen;
+  };
+  const shot = (name) => (SHOTS_DIR ? page.screenshot({ path: `${SHOTS_DIR}/real-${name}-${width}-${theme}.png`, fullPage: true }) : null);
+
+  it('shows the variants of a base, with the ones to load by hand', async () => {
+    const screen = await abrir(SPECS_BASE, 'Variantes 5');
+    await expect.element(screen.getByText('No se entiende «OB»')).toBeVisible();
+    sinScrollHorizontal();
+    await shot('variantes');
+  });
+
+  it('shows what saving a base corrects in its variants', async () => {
+    const screen = await abrir(SPECS_BASE, 'Specs técnicas 9 / 17');
+    await userEvent.fill(screen.getByLabelText('Procesador Modelo'), '7535HS');
+    await userEvent.fill(screen.getByLabelText('Memoria Capacidad'), '16');
+    await expect.element(screen.getByRole('region', { name: 'Cambios en las variantes' })).toBeVisible();
+    sinScrollHorizontal();
+    await shot('base');
+  });
+
+  it('shows a variant with the data of its base', async () => {
+    const screen = await abrir(SPECS_VARIANTE, 'Specs técnicas 9 / 17');
+    await expect.element(screen.getByRole('button', { name: 'Abrir la base' })).toBeVisible();
+    sinScrollHorizontal();
+    await shot('variante');
   });
 });

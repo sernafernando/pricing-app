@@ -573,6 +573,139 @@ describe('Ficha: specs of notebooks and PCs', () => {
   });
 });
 
+describe('Ficha: a notebook base and its variants (abm-variantes)', () => {
+  const COD = '199271947425';
+  const variante = (over = {}) => ({
+    item_id: 101,
+    codigo: `${COD}-32WH`,
+    descripcion: 'NB LENOVO V15 32GB W11H',
+    sufijo: '32WH',
+    entendido: true,
+    contradice: false,
+    hereda: true,
+    nombra: ['ram_gb', 'so_nombre', 'so_edicion'],
+    fijos: ['ram_gb', 'so_nombre', 'so_edicion'],
+    faltan: [],
+    ram_gb: 32,
+    disco_gb: 1024,
+    so_nombre: 'Windows',
+    so_edicion: 'Home',
+    ...over,
+  });
+  const CAMPOS = [
+    { campo: 'cpu_modelo', grupo: 'Procesador', etiqueta: 'Modelo', valor: '13620H', origen: 'ml' },
+    { campo: 'ram_gb', grupo: 'Memoria', etiqueta: 'Capacidad', valor: 16, origen: 'ml' },
+    { campo: 'disco_gb', grupo: 'Almacenamiento', etiqueta: 'Capacidad', valor: 1024, origen: 'ml' },
+    { campo: 'so_nombre', grupo: 'Sistema operativo', etiqueta: 'Sistema', valor: 'FreeDOS', origen: 'erp_name' },
+  ];
+  const base = (over = {}) => specs({ item_id: 100, codigo: COD, campos: CAMPOS, avisos: [], variante_de: null, variantes: [variante()], ...over });
+  const deLaVariante = (over = {}, campos = CAMPOS) =>
+    specs({
+      item_id: 101,
+      codigo: `${COD}-32WH`,
+      campos: campos.map((c) =>
+        c.campo === 'ram_gb' ? { ...c, valor: 32, valor_base: 16, origen: 'codigo' } : { ...c, valor_base: c.valor, origen: 'base' },
+      ),
+      avisos: [],
+      variantes: [],
+      variante_de: { item_id: 100, codigo: COD, sufijo: '32WH', entendido: true, contradice: false, hereda: true, editables: [], ...over },
+    });
+  const abrir = async (data, tab, props = {}) => {
+    productoMaestroAPI.leer.mockResolvedValue({ data: maestro({ item_id: data.item_id, tipo_specs: 'notebook' }) });
+    productoSpecsAPI.leer.mockResolvedValue({ data });
+    const user = userEvent.setup();
+    render(<FichaProducto itemId={data.item_id} {...props} />);
+    await user.click(await screen.findByRole('tab', { name: tab }));
+    return user;
+  };
+
+  it('lists the variants with what each code changes, and marks the one a person has to load', async () => {
+    const onAbrir = vi.fn();
+    const rara = variante({
+      item_id: 102, codigo: `${COD}-OB`, sufijo: 'OB', entendido: false, nombra: [], fijos: [], faltan: ['ram_gb', 'disco_gb', 'so_nombre'],
+      ram_gb: null, disco_gb: null, so_nombre: null, so_edicion: null,
+    });
+    const user = await abrir(base({ variantes: [variante(), rara] }), 'Variantes 2', { onAbrir });
+
+    const fila = screen.getByRole('row', { name: new RegExp(`${COD}-32WH`) });
+    expect(within(fila).getAllByRole('cell').map((c) => c.textContent)).toEqual(['32 GB', '1 TB', 'Windows Home', 'Igual a la base']);
+    expect(within(screen.getByRole('row', { name: new RegExp(`${COD}-OB`) })).getByText('No se entiende «OB»')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: `Cargar a mano ${COD}-OB` }));
+    expect(onAbrir).toHaveBeenCalledWith(102);
+  });
+
+  it('says a variant does not follow its base yet, and one whose code and title contradict each other', async () => {
+    const contradice = variante({ item_id: 103, codigo: `${COD}-WH`, sufijo: 'WH', contradice: true, faltan: ['so_nombre'], so_nombre: null, so_edicion: null });
+    await abrir(base({ variantes: [variante({ hereda: false }), contradice] }), 'Variantes 2');
+
+    expect(screen.getByText('Todavía no sigue a la base')).toBeInTheDocument();
+    expect(screen.getByText('El título dice FreeDOS')).toBeInTheDocument();
+  });
+
+  it('a product without variants has no such tab', async () => {
+    await abrir(base({ variantes: [] }), /Specs técnicas/);
+    expect(screen.queryByRole('tab', { name: /Variantes/ })).not.toBeInTheDocument();
+  });
+
+  it('before saving, a base says which variants change and which keep what their code says', async () => {
+    const otra = variante({ item_id: 104, codigo: `${COD}-1T`, sufijo: '1T', nombra: ['disco_gb'], fijos: ['disco_gb'] });
+    const vieja = variante({ item_id: 105, codigo: `${COD}-64`, sufijo: '64', hereda: false });
+    const user = await abrir(base({ variantes: [variante(), otra, vieja] }), /Specs técnicas/);
+    expect(screen.queryByRole('region', { name: 'Cambios en las variantes' })).not.toBeInTheDocument();
+
+    await user.clear(screen.getByLabelText('Procesador Modelo'));
+    await user.type(screen.getByLabelText('Procesador Modelo'), '210H');
+    await user.clear(screen.getByLabelText('Memoria Capacidad'));
+    await user.type(screen.getByLabelText('Memoria Capacidad'), '8');
+
+    const aviso = screen.getByRole('region', { name: 'Cambios en las variantes' });
+    expect(within(aviso).getByText('13620H → 210H')).toBeInTheDocument();
+    expect(within(aviso).getByText('Las 2 variantes')).toBeInTheDocument();
+    expect(within(aviso).getByText('16 GB → 8 GB')).toBeInTheDocument();
+    expect(within(aviso).getByText('1 variante: -1T')).toBeInTheDocument();
+    expect(within(aviso).getByText('No cambian: -32WH')).toBeInTheDocument();
+  });
+
+  it('a variant shows the base data read-only, with the base value under what its code changes', async () => {
+    const onAbrir = vi.fn();
+    const user = await abrir(deLaVariante(), /Specs técnicas/, { onAbrir });
+
+    const ram = screen.getByLabelText('Memoria Capacidad');
+    expect(ram).toHaveAttribute('readonly');
+    expect(within(ram.closest('[data-spec]')).getByText('Código')).toBeInTheDocument();
+    expect(within(ram.closest('[data-spec]')).getByText('Base: 16 GB')).toBeInTheDocument();
+    expect(screen.getByLabelText('Procesador Modelo')).toHaveAttribute('readonly');
+    expect(screen.queryByRole('checkbox', { name: 'No aplica' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Precargar de nuevo' })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Abrir la base' }));
+    expect(onAbrir).toHaveBeenCalledWith(100);
+  });
+
+  it('a variant whose code is not understood takes RAM, disk and system by hand', async () => {
+    productoSpecsAPI.guardar.mockResolvedValue({ data: deLaVariante() });
+    const user = await abrir(
+      deLaVariante({ sufijo: 'OB', entendido: false, editables: ['ram_gb', 'disco_gb', 'so_nombre', 'so_edicion'] }),
+      /Specs técnicas/,
+    );
+    expect(screen.getByText(/No se entiende «OB»/)).toBeInTheDocument();
+    await user.clear(screen.getByLabelText('Memoria Capacidad'));
+    await user.type(screen.getByLabelText('Memoria Capacidad'), '24');
+    await user.click(screen.getByRole('button', { name: /^Guardar 1/ }));
+    expect(productoSpecsAPI.guardar).toHaveBeenCalledWith(101, { valores: { ram_gb: '24' }, no_aplica: {} });
+  });
+
+  it('a variant that does not follow its base yet is edited as any product', async () => {
+    await abrir(deLaVariante({ hereda: false, editables: ['cpu_modelo'] }, CAMPOS), /Specs técnicas/);
+    expect(screen.getByLabelText('Procesador Modelo')).not.toHaveAttribute('readonly');
+    expect(screen.getByRole('button', { name: 'Precargar de nuevo' })).toBeInTheDocument();
+  });
+
+  it('warns when the title of the base contradicts its specs', async () => {
+    await abrir(base({ avisos: ['El título dice otro procesador'] }), /Specs técnicas/);
+    expect(screen.getByText('El título dice otro procesador')).toBeInTheDocument();
+  });
+});
+
 describe('Ficha: costo SI next to the list cost (sell-in-costo-si T3 PR 10)', () => {
   const lectura = (over) => ({ ...maestro().lectura, ...over });
   const valorDe = async (etiqueta) => (await screen.findByText(etiqueta, { selector: 'dt' })).nextElementSibling;

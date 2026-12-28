@@ -18,7 +18,7 @@ from datetime import datetime
 from decimal import Decimal, InvalidOperation
 from typing import Iterable, Optional
 
-from app.services.producto_specs.campos import POR_NOMBRE, campos_de, en_rango
+from app.services.producto_specs.campos import FREEDOS, POR_NOMBRE, campos_de, en_rango
 
 # ---------------------------------------------------------------------------------------------------------------
 # Shared parsers
@@ -113,6 +113,18 @@ def resolucion(value: Optional[str]) -> Optional[str]:
         if pattern.search(text):
             return canonical
     return None
+
+
+def pulgadas_reales(pulgadas: Optional[Decimal], resolucion_px: Optional[str]) -> Optional[Decimal]:
+    """A 16:9 notebook screen named "15" is the 15.6 one (owner: «15 y 15.6 en notebooks es lo mismo, no da el aspect
+    ratio sino»). With another ratio, or without a resolution, the size stays as it is."""
+    if pulgadas is None or Decimal(pulgadas) != 15 or not resolucion_px:
+        return pulgadas
+    match = _RES_NUMBERS.fullmatch(resolucion_px)
+    # 1366x768 is the 16:9 panel too, a pixel off the exact ratio.
+    if match and abs(int(match.group(1)) / int(match.group(2)) - 16 / 9) < 0.01:
+        return Decimal("15.6")
+    return pulgadas
 
 
 # --- panel, RAM type, disk type, OS ----------------------------------------------------------------------------
@@ -515,6 +527,12 @@ def _os_from_name(text: str) -> dict:
     if "MACBOOK" in text:
         return {"so_nombre": "macOS"}
     return {}
+
+
+def titulo_freedos(nombre: Optional[str]) -> bool:
+    """The product's GBP title says FDOS / FreeDOS, and no Windows."""
+    text = _upper(nombre) or ""
+    return bool(re.search(r"\bFDOS\b|FREE\s*DOS", text)) and _os_from_name(text).get("so_nombre") == FREEDOS
 
 
 def nombre_erp_specs(nombre: Optional[str], tipo: str) -> dict:
