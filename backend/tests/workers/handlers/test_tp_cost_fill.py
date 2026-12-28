@@ -13,6 +13,7 @@ import select
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Any, Callable, Iterator, List, Optional, Sequence
+from zoneinfo import ZoneInfo
 
 import pytest
 from sqlalchemy import Engine, Row, create_engine, event, inspect, text
@@ -20,6 +21,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from app.models.item_cost_list import ItemCostList
 from app.models.item_cost_list_history import ItemCostListHistory
+from app.models.ml_costo_si import MlOrderItemCostoBackup
 from app.models.ml_order_item_costo import MlOrderItemCosto
 from app.models.ml_orders_ops import MlOrdersOps
 from app.models.ml_tienda_oficial import MlTiendaOficial
@@ -44,6 +46,7 @@ _TABLES = [
     # The GBP list fallback's TP-store lookup (`tp_cost_resolver.mlas_en_tienda_tp`).
     MlTiendaOficial.__table__,
     MercadoLibreItemPublicado.__table__,
+    MlOrderItemCostoBackup.__table__,
 ]
 _ids = itertools.count(1)
 _COMBO_AJENO = 99_000
@@ -697,3 +700,212 @@ class TestBomNotSynced:
         assert _queued(pg_tp_engine) == [500]
         assert tuple(_queue_row(pg_tp_engine, 500)) == (0, None)
         assert result.success and result.detail["failed"] == 0
+
+
+_ZONA = ZoneInfo("America/Argentina/Buenos_Aires")
+_PRIMERA = datetime(2026, 11, 30, 13, 55, 18)  # GBP local time, as the ERP stores it
+_VIEJA = date(2026, 11, 1)
+
+
+@pytest.mark.postgres
+class TestFirstPriceCorrected:
+    """A first price is taken only once it is 24 hours old, as corrected in that
+    time, and a cost taken from a price replaced in those hours is rewritten."""
+
+    @pytest.fixture(autouse=True)
+    def _reloj(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        self._monkeypatch = monkeypatch
+        self._son(_PRIMERA + timedelta(days=30))
+
+    def _son(self, ahora: datetime) -> None:
+        self._monkeypatch.setattr(resolver, "ahora_local", lambda: ahora, raising=False)
+
+    @staticmethod
+    def _precio(session: Session, item_id: int, price: float, cuando: datetime) -> None:
+        session.add(
+            ItemCostListHistory(
+                iclh_id=next(_ids), comp_id=1, coslis_id=8, item_id=item_id, iclh_price=price, curr_id=1, iclh_cd=cuando
+            )
+        )
+
+    @staticmethod
+    def _actual(session: Session, item_id: int, price: float, cuando: datetime) -> None:
+        session.add(
+            ItemCostList(comp_id=1, coslis_id=8, item_id=item_id, coslis_price=price, curr_id=1, coslis_cd=cuando)
+        )
+
+    @staticmethod
+    def _congelado(precio: float, fuente: str = resolver.FUENTE_TP_PRIMER_PRECIO) -> dict:
+        return dict(
+            costo_tp_origen=precio,
+            costo_tp_moneda="ARS",
+            costo_tp_unitario_ars=precio,
+            costo_tp_fuente=fuente,
+            costo_tp_at=datetime(2026, 11, 30, 16, 55, 40, tzinfo=timezone.utc),
+        )
+
+    def _espera(self, engine: Engine, item_id: int) -> datetime:
+        with engine.connect() as conn:
+            return conn.execute(
+                text("SELECT enqueued_at FROM tp_cost_fill_queue WHERE item_id = :i"), {"i": item_id}
+            ).scalar_one()
+
+    def test_a_first_price_just_loaded_waits_a_day_in_the_queue(self, pg_tp_engine: Engine) -> None:
+        cargado = datetime.now(_ZONA).replace(microsecond=0, tzinfo=None) - timedelta(minutes=1)
+        self._son(cargado + timedelta(minutes=1))
+        with _session(pg_tp_engine) as s:
+            _venta(s, 1, 500, when=_VIEJA)
+            _venta(s, 2, 501, when=_VIEJA)
+            self._precio(s, 500, 5890, cargado)
+            self._precio(s, 501, 80, _PRIMERA)
+            s.commit()
+
+        result = handler.run(_ctx())
+
+        assert _tp(pg_tp_engine, 1) == (None, None)
+        assert _tp(pg_tp_engine, 2)[0] == Decimal("80.0000")
+        assert _queued(pg_tp_engine) == [500]
+        assert tuple(_queue_row(pg_tp_engine, 500)) == (0, None)
+        espera = self._espera(pg_tp_engine, 500)
+        assert espera == (cargado + timedelta(days=1)).replace(tzinfo=_ZONA)
+        assert result.success and result.detail["failed"] == 0
+        # Not claimed again while it waits, then filled by an ordinary run.
+        assert handler.run(_ctx()).detail["items"] == 0
+        self._son(cargado + timedelta(days=1, minutes=1))
+        with pg_tp_engine.begin() as conn:
+            conn.execute(text("UPDATE tp_cost_fill_queue SET enqueued_at = now() - interval '1 minute'"))
+        handler.run(_ctx())
+        assert _tp(pg_tp_engine, 1) == (Decimal("5890.0000"), resolver.FUENTE_TP_PRIMER_PRECIO)
+        assert _queued(pg_tp_engine) == []
+
+    def test_it_waits_even_with_no_sale_to_fill_and_then_corrects_an_old_cost(self, pg_tp_engine: Engine) -> None:
+        cargado = datetime.now(_ZONA).replace(microsecond=0, tzinfo=None) - timedelta(minutes=5)
+        self._son(cargado + timedelta(minutes=5))
+        with _session(pg_tp_engine) as s:
+            _venta(s, 1, 500, when=_VIEJA, **self._congelado(5890))
+            self._precio(s, 500, 5890, cargado)
+            self._precio(s, 500, 58.9, cargado + timedelta(minutes=4))
+            self._precio(s, 501, 80, cargado)
+            s.commit()
+
+        handler.run(_ctx())
+
+        assert _tp(pg_tp_engine, 1)[0] == Decimal("5890.0000")
+        assert _queued(pg_tp_engine) == [500, 501]
+        assert self._espera(pg_tp_engine, 501) == (cargado + timedelta(days=1)).replace(tzinfo=_ZONA)
+        self._son(cargado + timedelta(days=1, minutes=1))
+        with pg_tp_engine.begin() as conn:
+            conn.execute(text("UPDATE tp_cost_fill_queue SET enqueued_at = now() - interval '1 minute'"))
+        handler.run(_ctx())
+        assert _tp(pg_tp_engine, 1)[0] == Decimal("58.9000")
+        assert _queued(pg_tp_engine) == []
+
+    def test_a_combo_waits_for_the_first_price_of_its_component(self, pg_tp_engine: Engine) -> None:
+        cargado = datetime.now(_ZONA).replace(microsecond=0, tzinfo=None) - timedelta(minutes=1)
+        self._son(cargado + timedelta(minutes=1))
+        with _session(pg_tp_engine) as s:
+            _venta(s, 1, 900, when=_VIEJA)
+            s.add(ComboComponente(combo_item_id=900, componente_item_id=901, cantidad=2))
+            self._precio(s, 901, 589, cargado)
+            s.commit()
+
+        handler.run(_ctx())
+
+        assert _tp(pg_tp_engine, 1) == (None, None)
+        assert _queued(pg_tp_engine) == [901]
+        assert self._espera(pg_tp_engine, 901) == (cargado + timedelta(days=1)).replace(tzinfo=_ZONA)
+
+    def test_the_first_price_is_the_one_left_after_its_first_day(self, pg_tp_engine: Engine) -> None:
+        self._son(_PRIMERA + timedelta(hours=25))
+        with _session(pg_tp_engine) as s:
+            _venta(s, 1, 500, when=_VIEJA)
+            _venta(s, 2, 501, when=_VIEJA)
+            self._precio(s, 500, 5890, _PRIMERA)
+            self._precio(s, 500, 58.9, _PRIMERA + timedelta(minutes=4))
+            self._precio(s, 500, 61, _PRIMERA + timedelta(hours=24, minutes=30))  # an ordinary change
+            # GBP corrected this one without leaving a history row (read when it settles).
+            self._precio(s, 501, 589, _PRIMERA)
+            self._actual(s, 501, 58.9, _PRIMERA + timedelta(minutes=4))
+            s.commit()
+
+        handler.run(_ctx())
+
+        assert _tp(pg_tp_engine, 1) == (Decimal("58.9000"), resolver.FUENTE_TP_PRIMER_PRECIO)
+        assert _tp(pg_tp_engine, 2) == (Decimal("58.9000"), resolver.FUENTE_TP_PRIMER_PRECIO)
+
+    @pytest.mark.parametrize("pasaron", [timedelta(hours=30), timedelta(days=42)])
+    def test_a_change_that_keeps_the_date_of_the_current_price_is_not_a_correction(
+        self, pg_tp_engine: Engine, pasaron: timedelta
+    ) -> None:
+        """GBP keeps the date the current row was CREATED when its price changes,
+        and that list is synced before the change's own history row."""
+        self._son(_PRIMERA + pasaron)
+        with _session(pg_tp_engine) as s:
+            _venta(s, 1, 500, when=_VIEJA, **self._congelado(58.9))
+            self._precio(s, 500, 58.9, _PRIMERA)
+            self._actual(s, 500, 64, _PRIMERA + timedelta(minutes=4))
+            if pasaron > timedelta(days=2):
+                _venta(s, 2, 500, when=_VIEJA)
+            s.commit()
+
+        handler.run(_ctx())
+
+        assert _tp(pg_tp_engine, 1)[0] == Decimal("58.9000")
+        if pasaron > timedelta(days=2):
+            assert _tp(pg_tp_engine, 2)[0] == Decimal("58.9000")
+        with _session(pg_tp_engine) as s:
+            self._precio(s, 500, 64, _PRIMERA + pasaron)
+            s.commit()
+        handler.run(_ctx())
+        assert _tp(pg_tp_engine, 1)[0] == Decimal("58.9000")
+
+    def test_a_correction_rewrites_the_costs_taken_from_the_wrong_price(self, pg_tp_engine: Engine) -> None:
+        with _session(pg_tp_engine) as s:
+            _venta(s, 1, 500, when=_VIEJA, **self._congelado(5890))
+            _venta(s, 2, 900, when=_VIEJA, **self._congelado(11785, resolver.FUENTE_TP_PRIMER_PRECIO_COMBO))
+            s.add(ComboComponente(combo_item_id=900, componente_item_id=500, cantidad=2))
+            s.add(ComboComponente(combo_item_id=900, componente_item_id=502, cantidad=1))
+            self._precio(s, 502, 5, datetime(2026, 9, 1))
+            self._precio(s, 500, 5890, _PRIMERA)
+            self._precio(s, 500, 58.9, _PRIMERA + timedelta(minutes=4))
+            s.commit()
+
+        result = handler.run(_ctx())
+
+        assert _tp(pg_tp_engine, 1) == (Decimal("58.9000"), resolver.FUENTE_TP_PRIMER_PRECIO)
+        assert _tp(pg_tp_engine, 2) == (Decimal("122.8000"), resolver.FUENTE_TP_PRIMER_PRECIO_COMBO)
+        assert result.detail["written"] == 2
+        with pg_tp_engine.connect() as conn:
+            respaldo = conn.execute(
+                text(
+                    "SELECT order_id, (fila->>'costo_tp_unitario_ars')::numeric FROM ml_order_item_costos_backups"
+                    " ORDER BY order_id"
+                )
+            ).all()
+        assert [tuple(r) for r in respaldo] == [(1, Decimal("5890")), (2, Decimal("11785"))]
+
+    def test_a_later_change_never_rewrites_an_old_sale(self, pg_tp_engine: Engine) -> None:
+        """Neither the day after, nor when that change overwrites the current
+        price that was the only trace of an earlier correction, nor a cost the
+        replaced price does not explain or one that is not a first price."""
+        with _session(pg_tp_engine) as s:
+            _venta(s, 1, 500, when=_VIEJA, **self._congelado(80))
+            _venta(s, 2, 501, when=_VIEJA, **self._congelado(58.9))
+            _venta(s, 3, 502, when=_VIEJA, **self._congelado(77))
+            _venta(s, 4, 502, when=_VIEJA, **self._congelado(5890, "lista8_ingesta"))
+            self._precio(s, 500, 80, _PRIMERA)
+            self._precio(s, 500, 95, _PRIMERA + timedelta(hours=25))
+            self._actual(s, 500, 95, _PRIMERA + timedelta(hours=25))
+            self._precio(s, 501, 589, _PRIMERA)
+            self._precio(s, 501, 64, _PRIMERA + timedelta(days=9))
+            self._actual(s, 501, 64, _PRIMERA + timedelta(days=9))
+            self._precio(s, 502, 5890, _PRIMERA)
+            self._precio(s, 502, 58.9, _PRIMERA + timedelta(minutes=4))
+            s.commit()
+
+        result = handler.run(_ctx())
+
+        costos = [_tp(pg_tp_engine, n)[0] for n in (1, 2, 3, 4)]
+        assert costos == [Decimal("80"), Decimal("58.9"), Decimal("77"), Decimal("5890")]
+        assert result.detail["written"] == 0
+        assert _queued(pg_tp_engine) == []

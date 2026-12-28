@@ -65,6 +65,10 @@ EXCLUDED_ROUTES: dict[str, str] = {
         "live call to Nubimetrics that spends the company's request budget; reached only through the curated, "
         "capped mercado_* tools (app/mcp/mercado.py, owner L5)"
     ),
+    "/api/mercadopago/transferencias": (
+        "names and bank accounts of third parties; read only through the curated mercadopago_transferencias tool, "
+        "which also asks for the missing report"
+    ),
     "/api/nubimetrics/estado": "admin settings of the Nubimetrics integration (nubimetrics.config)",
     "/api/nubimetrics/categorias": (
         "live call to Nubimetrics that spends the company's request budget; reached only through curated, capped "
@@ -842,9 +846,9 @@ def build_tool(openapi: dict[str, Any], spec: ToolSpec) -> BuiltTool:
 
 def all_specs() -> tuple[ToolSpec, ...]:
     """The endpoint tools plus the composite ones (imported here: they build on this module)."""
-    from app.mcp import mercado, promos_bulk
+    from app.mcp import mercado, mercadopago, promos_bulk
 
-    return CATALOG + promos_bulk.SPECS + mercado.SPECS
+    return CATALOG + promos_bulk.SPECS + mercado.SPECS + mercadopago.SPECS
 
 
 def build_catalog(openapi: dict[str, Any]) -> dict[str, BuiltTool]:

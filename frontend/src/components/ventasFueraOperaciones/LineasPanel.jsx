@@ -38,6 +38,11 @@ function Articulo({ linea, children }) {
       </div>
       {linea.sin_producto && causa && <span className={styles.causa}>{causa}</span>}
       {!linea.sin_producto && origen && <span className={styles.suave}>{origen}</span>}
+      {(linea.envios_reales || []).map((envio) => (
+        <span key={envio.shipping_id} className={styles.suave}>
+          {`Costo real del envío ${envio.shipping_id} del ${fecha(envio.fecha_envio)}. ${VIAS_ENVIO[envio.via]}`}
+        </span>
+      ))}
       {children}
     </div>
   );

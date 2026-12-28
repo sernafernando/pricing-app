@@ -393,6 +393,12 @@ UI_FILTERS: dict[str, ToolFilters] = {
             "modelo": "our product to find in the answer, not a filter of the search",
         },
     ),
+    "mercadopago_transferencias": ToolFilters(
+        "(no screen in Pricing: only this tool)",
+        other=dict.fromkeys(
+            ("desde", "hasta", "sentido", "importe", "operacion"), "no screen to match: its own search"
+        ),
+    ),
 }
 
 
