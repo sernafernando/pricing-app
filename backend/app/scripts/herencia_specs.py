@@ -58,7 +58,7 @@ class Lista:
     sobrantes: list[tuple] = field(default_factory=list)  # (base, code, description): listed apart, not touched
     cambios: list[Cambio] = field(default_factory=list)
     precarga: list[Cambio] = field(default_factory=list)  # what the pre-load changes by itself: not applied here
-    sin_entender: list[tuple] = field(default_factory=list)  # the same, for a code that is not understood
+    sin_entender: list[tuple] = field(default_factory=list)  # (base, code, description): the code is not understood
 
     @property
     def huella(self) -> str:
