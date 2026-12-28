@@ -13,6 +13,7 @@ const MENU_CLAVES = {
   '/pedidos-preparacion': ['pedidos', 'armado', 'depósito', 'picking'],
   '/produccion': ['combos', 'armado'],
   '/prearmado': ['combos', 'prearmar'],
+  '/seriar-productos': ['serie', 'número de serie', 'depósito', 'pistolear'],
   '/turbo-routing': ['envíos', 'motos', 'ruteo'],
   '/clientes': ['ficha', 'cuenta', 'contactos'],
   '/whatsapp': ['chats', 'mensajes', 'bandeja', 'conversaciones'],

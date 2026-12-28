@@ -49,6 +49,7 @@ const VinculacionesTN = lazy(() => import('./pages/VinculacionesTN'));
 const Calculos = lazy(() => import('./pages/Calculos'));
 const TestStatsDinamicos = lazy(() => import('./pages/TestStatsDinamicos'));
 const Notificaciones = lazy(() => import('./pages/Notificaciones'));
+const SeriarProductos = lazy(() => import('./pages/SeriarProductos'));
 const PedidosPreparacion = lazy(() => import('./pages/PedidosPreparacion'));
 const Produccion = lazy(() => import('./pages/Produccion'));
 const Prearmado = lazy(() => import('./pages/Prearmado'));
@@ -204,6 +205,7 @@ const protectedRoutes = [
   // `ademas`: permissions required on top of the route's (all of them): every call this page makes asks
   // notificaciones.ver (owner 21/12), so without it the page would open on 403s.
   { path: '/notificaciones', component: Notificaciones, permiso: 'reportes.ver_notificaciones', ademas: ['notificaciones.ver'] },
+  { path: '/seriar-productos', component: SeriarProductos, permiso: 'deposito.load_serials' },
   { path: '/pedidos-preparacion', component: PedidosPreparacion, permiso: 'ordenes.ver_preparacion' },
   { path: '/produccion', component: Produccion, permiso: 'produccion.ver_combos' },
   { path: '/prearmado', component: Prearmado, permiso: 'produccion.prearmar_combos' },
