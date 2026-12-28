@@ -1,5 +1,5 @@
 /**
- * CRM → Venta por fuera, empty, searching and with a sale open: it fits a computer and a phone in both themes, with no
+ * CRM → Venta por fuera, a new sale while searching, and one open: it fits a computer and a phone in both themes, with no
  * horizontal page scroll. Real Chromium geometry, invented data. Screenshots only with `VITE_VENTA_FUERA_SHOTS_DIR`
  * (a DEV aid, never a committed baseline).
  */
@@ -47,24 +47,25 @@ describe.each([
         <VentaFueraPedidos />
       </MemoryRouter>,
     );
+    await userEvent.click(screen.getByRole('button', { name: 'Nueva venta' }));
     await userEvent.fill(screen.getByRole('searchbox', { name: 'Cliente' }), 'comercio');
     await expect.element(screen.getByText('Falta pasarlo a Odoo')).toBeVisible();
     await revisar('buscando');
 
     await userEvent.fill(screen.getByRole('searchbox', { name: 'Cliente' }), '');
+    await userEvent.click(screen.getByRole('button', { name: 'Volver a la lista' }));
     await userEvent.click(screen.getByRole('button', { name: /Abrir la venta 41/ }));
     await expect.element(screen.getByRole('heading', { name: 'Borrador N° 41' })).toBeVisible();
     await expect.element(screen.getByText(/^Sin IVA \$ 100,50/)).toBeVisible();
-    // The chat is beside the sale on a computer and right below it on a phone, always before the loaded sales.
+    // The chat is beside the sale on a computer and right below it on a phone.
     const chat = screen.getByRole('region', { name: 'Mensajes e historial' });
     await expect.element(chat.getByText('¿Le confirmamos el precio?')).toBeInTheDocument();
     const caja = (nombre) => screen.getByRole('region', { name: nombre }).element().getBoundingClientRect();
-    const [datos, mensajes, cargadas] = ['Datos de la venta', 'Mensajes e historial', 'Ventas cargadas'].map(caja);
+    const [datos, mensajes] = ['Datos de la venta', 'Mensajes e historial'].map(caja);
     const factura = caja('Factura');
     expect(mensajes.top).toBeGreaterThanOrEqual(factura.bottom);
     if (width > 1024) expect(mensajes.left).toBeGreaterThanOrEqual(datos.right);
     else expect(mensajes.top).toBeGreaterThanOrEqual(datos.bottom);
-    expect(cargadas.top).toBeGreaterThanOrEqual(mensajes.bottom);
     await revisar('abierta');
     await userEvent.click(screen.getByRole('button', { name: /Fijar el precio de Mouse/ }));
     await userEvent.fill(screen.getByRole('textbox', { name: 'Total del pedido con IVA' }), '6.000');

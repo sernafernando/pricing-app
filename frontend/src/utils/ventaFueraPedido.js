@@ -98,8 +98,3 @@ export function cantidadNueva(linea, cantidad) {
 export const porcentaje = (tasa) =>
   tasa === null || tasa === undefined ? '—' : `${String(Number(tasa)).replace('.', ',')} %`;
 
-export const ESTADOS = {
-  borrador: { texto: 'Borrador', tono: 'neutral' },
-  confirmado: { texto: 'Confirmada', tono: 'info' },
-  anulado: { texto: 'Anulada', tono: 'danger' },
-};

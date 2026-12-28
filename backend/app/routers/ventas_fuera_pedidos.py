@@ -6,7 +6,7 @@
   `/productos/elegidos?item_id=`: the same for those of a draft that is opened again.
 - `POST /ventas-fuera-pedidos/calcular`: what the prices typed are worth, or the order's price or markup spread over
   its lines. It saves nothing.
-- `GET /ventas-fuera-pedidos`: the loaded sales with their lines and totals.
+- `GET /ventas-fuera-pedidos`: the loaded sales, searched, filtered and by pages (`services/sales_list`).
 - `GET /ventas-fuera-pedidos/{id}`: one of them. Its chat and history: `routers/document_messages`.
 - `POST /ventas-fuera-pedidos` and `PUT /ventas-fuera-pedidos/{id}`: save a draft, or correct it whole. 403: another
   seller's; 409: somebody else changed it, or it is not a draft any more; 422: what is wrong, for the operator.
@@ -30,6 +30,8 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from contextlib import contextmanager
+from datetime import date
+from typing import Optional
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Query, Response, status
 from sqlalchemy.orm import Session
@@ -53,8 +55,9 @@ from app.schemas.ventas_fuera_pedidos import (
     PedidoOut,
     PedidosOut,
     ProductoOut,
+    SaleState,
 )
-from app.services import clientes_alta, document_history, sale_shipments
+from app.services import clientes_alta, document_history, sale_shipments, sales_list
 from app.services import ventas_fuera_facturas as facturas
 from app.services import ventas_fuera_pedidos as servicio
 from app.services.odoo.credenciales import PERMISO_GESTIONAR
@@ -135,9 +138,21 @@ def calcular(datos: CalculoIn, db: Session = Depends(get_db), usuario: Usuario =
 
 
 @router.get("", response_model=PedidosOut)
-def listar(db: Session = Depends(get_db), usuario: Usuario = Depends(_puede)) -> PedidosOut:
+def listar(
+    q: str = Query("", max_length=100, description="Customer, CUIT or DNI, number of the sale or of its invoice"),
+    state: Optional[SaleState] = None,
+    no_shipment: bool = Query(False, description="Only the ones without a shipment in circulation"),
+    seller_id: Optional[int] = Query(None, ge=1, lt=2**31),
+    date_from: Optional[date] = None,
+    date_to: Optional[date] = Query(None, le=date(2100, 1, 1)),
+    limit: int = Query(50, ge=1, le=200),
+    offset: int = Query(0, ge=0, lt=2**31),
+    db: Session = Depends(get_db),
+    usuario: Usuario = Depends(_puede),
+) -> PedidosOut:
     """The loaded sales, newest first; a user with a seller of their own sees only theirs."""
-    return servicio.listar(db, usuario)
+    filters = sales_list.Filters(q, state, no_shipment, seller_id, date_from, date_to, limit, offset)
+    return sales_list.read(db, usuario, filters)
 
 
 @router.get("/{pedido_id}", response_model=PedidoOut)

@@ -1,26 +1,25 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Plus, UserPlus } from 'lucide-react';
+import { ArrowLeft, Plus, UserPlus } from 'lucide-react';
 import ClienteAltaModal from '../components/clientes/ClienteAltaModal';
 import DocumentMessages from '../components/documentMessages/DocumentMessages';
 import SegmentedControl from '../components/kit/SegmentedControl';
-import StatusPill from '../components/kit/StatusPill';
-import InvoiceBadge from '../components/saleInvoices/InvoiceBadge';
 import { CancelSaleDialog } from '../components/saleInvoices/InvoiceDialogs';
 import SaleInvoices from '../components/saleInvoices/SaleInvoices';
 import SaleSummary from '../components/saleInvoices/SaleSummary';
+import SalesList from '../components/salesList/SalesList';
 import SaleShipments from '../components/shipments/SaleShipments';
 import BuscadorOpciones from '../components/ventaFueraPedido/BuscadorOpciones';
 import LineaVenta from '../components/ventaFueraPedido/LineaVenta';
 import TotalesVenta from '../components/ventaFueraPedido/TotalesVenta';
-import { dinero, fechaHora, mensajeError } from '../components/ventasFueraPdf/formato';
+import { mensajeError } from '../components/ventasFueraPdf/formato';
 import { usePermisos } from '../contexts/PermisosContext';
 import useCalculoVenta from '../hooks/useCalculoVenta';
+import useSalesList from '../hooks/useSalesList';
 import useVentaDelAviso from '../hooks/useVentaDelAviso';
 import useVistaPrecio from '../hooks/useVistaPrecio';
 import api from '../services/api';
 import { newRequestKey } from '../utils/requestKey';
 import {
-  ESTADOS,
   MARKUP,
   VISTAS,
   comoTexto,
@@ -143,63 +142,15 @@ function NoSePudoLeer({ error, onReintentar }) {
   );
 }
 
-function Cargadas({ cargadas, abierta, ocupado, onAbrir, onReintentar }) {
-  if (cargadas.error) return <NoSePudoLeer error={cargadas.error} onReintentar={onReintentar} />;
-  if (!cargadas.pedidos) return <p className={styles.nota}>Cargando…</p>;
-  if (cargadas.pedidos.length === 0) return <p className={styles.nota}>Todavía no hay ventas cargadas.</p>;
-  return (
-    <>
-      <ul className={styles.cargadas}>
-        {cargadas.pedidos.map((p) => {
-          const estado = ESTADOS[p.estado] ?? { texto: p.estado, tono: 'neutral' };
-          return (
-            <li key={p.id}>
-              <button
-                type="button"
-                className={styles.cargada}
-                aria-current={p.id === abierta ? 'true' : undefined}
-                aria-label={`Abrir la venta ${p.id} de ${p.cliente.nombre}`}
-                disabled={ocupado}
-                onClick={() => onAbrir(p)}
-              >
-                <span className={styles.filaCargada}>
-                  <strong>
-                    N° {p.id} · {p.cliente.nombre}
-                  </strong>
-                  <span className={styles.importe}>{dinero(p.total)}</span>
-                </span>
-                <span className={styles.filaCargada}>
-                  <span className={styles.nota}>
-                    {[p.creado_por, fechaHora(p.creado_el)].filter(Boolean).join(' · ')}
-                  </span>
-                  <span className={styles.estado}>
-                    <StatusPill tone={estado.tono} variant="soft">
-                      {estado.texto}
-                    </StatusPill>
-                  </span>
-                </span>
-                <InvoiceBadge invoice={p.factura} />
-              </button>
-            </li>
-          );
-        })}
-      </ul>
-      {cargadas.total > cargadas.pedidos.length && (
-        <p className={styles.nota}>
-          Se ven las últimas {cargadas.pedidos.length} de {cargadas.total}.
-        </p>
-      )}
-    </>
-  );
-}
-
 /** CRM → Venta por fuera (odoo-migracion-plan P5): a sale is entered, kept as a draft and invoiced. While it is in
  * tests, only in ARCA's homologation. */
 export default function VentaFueraPedidos() {
   const { tienePermiso } = usePermisos();
   const [vendedores, setVendedores] = useState(SIN_VENDEDORES);
   const [errorVendedores, setErrorVendedores] = useState(null);
-  const [cargadas, setCargadas] = useState({ pedidos: null, total: 0, error: null });
+  // The screen is the list of the loaded sales, or one of them.
+  const [enLista, setEnLista] = useState(true);
+  const lista = useSalesList(enLista);
   const [venta, setVenta] = useState(VACIA);
   const [sinGuardar, setSinGuardar] = useState(false);
   const [intento, setIntento] = useState(false);
@@ -224,16 +175,6 @@ export default function VentaFueraPedidos() {
   const propio = vendedores.vendedor?.sm_id ?? null;
   const vendedor = venta.vendedor ?? propio;
 
-  const cargarLista = useCallback(
-    () =>
-      api.get(BASE_URL).then(
-        ({ data }) => setCargadas({ ...data, error: null }),
-        (err) =>
-          setCargadas({ pedidos: null, total: 0, error: mensajeError(err, 'No se pudieron leer las ventas cargadas.') }),
-      ),
-    [],
-  );
-
   const cargarVendedores = useCallback(
     () =>
       api.get(`${BASE_URL}/opciones`).then(
@@ -247,9 +188,8 @@ export default function VentaFueraPedidos() {
   );
 
   useEffect(() => {
-    cargarLista();
     cargarVendedores();
-  }, [cargarLista, cargarVendedores]);
+  }, [cargarVendedores]);
 
   const cambiar = (cambio) => {
     setVenta((v) => ({ ...v, ...cambio }));
@@ -308,7 +248,19 @@ export default function VentaFueraPedidos() {
     setIntento(false);
     setPendiente(null);
     setMensaje(null);
+    setEnLista(false);
   };
+
+  const volver = () => {
+    mostrar(VACIA);
+    setEnLista(true);
+  };
+
+  const arriba = useRef(null);
+  useEffect(() => {
+    // One opened from the end of the list is read from its start.
+    if (!enLista) arriba.current?.scrollIntoView?.({ block: 'start' });
+  }, [enLista]);
 
   const abrir = async (pedido) => {
     setPendiente(null);
@@ -353,7 +305,6 @@ export default function VentaFueraPedidos() {
 
   /** Its invoice moved: the sale is read again, unless that would take away what is being typed or saved. */
   const releer = async (id) => {
-    cargarLista();
     lectura.current += 1;
     const esta = lectura.current;
     const { actualizadoEl } = enPantalla.current;
@@ -381,7 +332,6 @@ export default function VentaFueraPedidos() {
       setAnulando({ error: mensajeError(err, 'No sabemos si se anuló. Probá de nuevo.') });
     } finally {
       setOcupado(false);
-      cargarLista();
     }
   };
 
@@ -441,29 +391,39 @@ export default function VentaFueraPedidos() {
       setSinGuardar(false);
       setIntento(false);
       setMensaje({ tipo: 'ok', texto: `Se guardó el borrador N° ${data.id}.` });
-      cargarLista();
     } catch (err) {
       setMensaje({ tipo: 'error', texto: mensajeError(err, 'No se pudo guardar. Probá de nuevo.') });
-      if (err?.response?.status === 409) {
-        cargarLista();
-        calculo.reintentar();
-      }
+      if (err?.response?.status === 409) calculo.reintentar();
     } finally {
       setOcupado(false);
     }
   };
 
   return (
-    <div className={styles.container}>
+    <div className={styles.container} ref={arriba}>
       <header className={styles.header}>
         <div className={styles.titulo}>
+          {!enLista && (
+            <button
+              type="button"
+              className="btn-tesla ghost sm"
+              disabled={ocupado}
+              onClick={() => siSePuedePerder(volver)}
+            >
+              <ArrowLeft size={14} aria-hidden="true" /> Volver a la lista
+            </button>
+          )}
           <h1>Venta por fuera</h1>
-          <p>Cargá una venta con su cliente, sus productos y sus precios.</p>
+          <p>
+            {enLista
+              ? 'Las ventas cargadas en Pricing, del borrador a la entrega. Tocá una para abrirla.'
+              : 'Cargá una venta con su cliente, sus productos y sus precios.'}
+          </p>
         </div>
         {/* While something is being saved or read, its answer belongs to the sale on screen: no other one is opened. */}
         <button
           type="button"
-          className="btn-tesla secondary"
+          className={`btn-tesla ${enLista ? 'primary' : 'secondary'}`}
           disabled={ocupado}
           onClick={() => siSePuedePerder(() => mostrar(VACIA))}
         >
@@ -471,167 +431,170 @@ export default function VentaFueraPedidos() {
         </button>
       </header>
 
-      <p className={styles.pruebas}>
-        <strong>PRUEBA · ARCA homologación.</strong> Las facturas que se hacen acá no tienen validez fiscal y no se descuenta
-        stock. Las ventas de verdad se siguen cargando como hasta ahora.
-      </p>
-
-      {pendiente && (
-        <div role="alertdialog" aria-label="Cambios sin guardar" className={styles.pendiente}>
-          <span>Hay cambios sin guardar en esta venta.</span>
-          <button type="button" className="btn-tesla outline-subtle-danger sm" disabled={ocupado} onClick={pendiente}>
-            Descartar los cambios
-          </button>
-          <button type="button" className="btn-tesla ghost sm" onClick={() => setPendiente(null)}>
-            Seguir con esta venta
-          </button>
-        </div>
-      )}
-
-      <div className={styles.columnas}>
-        <section className={styles.tarjeta} aria-label="Datos de la venta">
-          <h2>{venta.id ? `${venta.leida ? 'Venta' : 'Borrador'} N° ${venta.id}` : 'Venta nueva'}</h2>
-
-          {/* What is typed while it is being saved would look saved. */}
-          {venta.leida ? (
-            <SaleSummary sale={venta.leida} />
-          ) : (
-            <fieldset disabled={ocupado} className={styles.campos}>
-              <h3>Cliente</h3>
-              <Cliente
-                cliente={venta.cliente}
-                puedeCrear={tienePermiso('clientes.crear')}
-                onElegir={(cliente) => cambiar({ cliente })}
-                onCrear={() => setCreando(true)}
-              />
-
-              <h3 id="venta-vendedor">Vendedor</h3>
-              <select
-                className={styles.vendedor}
-                aria-labelledby="venta-vendedor"
-                value={vendedor ?? ''}
-                disabled={!vendedores.vendedor_editable}
-                onChange={(e) => cambiar({ vendedor: e.target.value ? Number(e.target.value) : null })}
-              >
-                <option value="">Elegí el vendedor</option>
-                {opcionesDeVendedor(vendedores, venta).map((v) => (
-                  <option key={v.sm_id} value={v.sm_id}>
-                    {v.nombre || `Vendedor ${v.sm_id}`}
-                  </option>
-                ))}
-              </select>
-              {errorVendedores && <NoSePudoLeer error={errorVendedores} onReintentar={cargarVendedores} />}
-
-              <div className={styles.tituloProductos}>
-                <h3>Productos</h3>
-                <SegmentedControl
-                  label="Cargar los precios"
-                  options={VISTAS.filter((v) => v.value !== MARKUP || verMarkup)}
-                  value={vista}
-                  onChange={elegirVista}
-                />
-              </div>
-              <BuscadorOpciones
-                etiqueta="Producto"
-                placeholder="Código o descripción"
-                buscar={buscarProductos}
-                opcion={opcionProducto}
-                onElegir={(producto) => cambiar({ lineas: [...venta.lineas, nuevaLinea(producto)] })}
-                vacio="No hay productos con ese código o descripción."
-              />
-              {venta.lineas.length === 0 ? (
-                <p className={styles.nota}>Buscá un producto para agregarlo a la venta.</p>
-              ) : (
-                <ul className={styles.lineas}>
-                  {venta.lineas.map((linea) => (
-                    <LineaVenta
-                      key={linea.clave}
-                      linea={linea}
-                      vista={vista}
-                      verMarkup={verMarkup}
-                      calculada={calculo.lineaDe(linea)}
-                      mostrarProblema={intento}
-                      onCambiar={(cambio) => cambiarLinea(linea.clave, cambio)}
-                      onQuitar={() => cambiar({ lineas: venta.lineas.filter((l) => l.clave !== linea.clave) })}
-                    />
-                  ))}
-                </ul>
-              )}
-
-              {venta.lineas.length > 0 && (
-                <TotalesVenta
-                  calculo={calculo.data}
-                  alDia={calculo.alDia}
-                  incompletas={venta.lineas.filter((l) => !cuerpoDeLinea(l) || !tienePrecio(l)).length}
-                  verMarkup={verMarkup}
-                  vista={vista}
-                  puedeDeshacer={antes !== null && venta.lineas.some((l) => l.delPedido === vez.current)}
-                  onAplicar={aplicarAlPedido}
-                  onDeshacer={deshacer}
-                />
-              )}
-              {calculo.error && <NoSePudoLeer error={calculo.error} onReintentar={calculo.reintentar} />}
-            </fieldset>
-          )}
-
+      {enLista ? (
+        <>
           {mensaje && (
-            <p role={mensaje.tipo === 'error' ? 'alert' : 'status'} className={styles[mensaje.tipo]}>
+            <p role="alert" className={`${styles.error} ${styles.avisoLista}`}>
               {mensaje.texto}
             </p>
           )}
-          {!venta.leida && (
-            <div className={styles.acciones}>
-              {venta.id && (
-                <button
-                  type="button"
-                  className="btn-tesla outline-subtle-danger"
-                  disabled={ocupado}
-                  onClick={() => setAnulando({ error: null })}
-                >
-                  Anular la venta
-                </button>
-              )}
-              <button type="button" className="btn-tesla primary" disabled={ocupado} onClick={guardar}>
-                {ocupado ? 'Un momento…' : 'Guardar borrador'}
+          <SalesList list={lista} busy={ocupado} onOpen={abrirPorNumero} />
+        </>
+      ) : (
+        <>
+          <p className={styles.pruebas}>
+            <strong>PRUEBA · ARCA homologación.</strong> Las facturas que se hacen acá no tienen validez fiscal y no se descuenta
+            stock. Las ventas de verdad se siguen cargando como hasta ahora.
+          </p>
+
+          {pendiente && (
+            <div role="alertdialog" aria-label="Cambios sin guardar" className={styles.pendiente}>
+              <span>Hay cambios sin guardar en esta venta.</span>
+              <button type="button" className="btn-tesla outline-subtle-danger sm" disabled={ocupado} onClick={pendiente}>
+                Descartar los cambios
+              </button>
+              <button type="button" className="btn-tesla ghost sm" onClick={() => setPendiente(null)}>
+                Seguir con esta venta
               </button>
             </div>
           )}
-        </section>
 
-        <div className={styles.lateral}>
-          {venta.id && (
-            <SaleInvoices
-              key={venta.id}
-              saleId={venta.id}
-              version={venta.actualizadoEl}
-              editable={!venta.leida}
-              unsaved={sinGuardar}
-              onChange={() => releer(venta.id)}
-              onCancel={() => setAnulando({ error: null })}
-            />
-          )}
-          {venta.id && (
-            <SaleShipments
-              key={`envio-${venta.id}`}
-              saleId={venta.id}
-              version={venta.actualizadoEl}
-              cancelled={venta.leida?.estado === 'anulado'}
-              unsaved={sinGuardar}
-            />
-          )}
-          {venta.id && <DocumentMessages kind="sales_order" documentId={venta.id} version={venta.actualizadoEl} />}
-          <section className={styles.tarjeta} aria-label="Ventas cargadas">
-            <h2>Ventas cargadas</h2>
-            <Cargadas
-              cargadas={cargadas}
-              abierta={venta.id}
-              ocupado={ocupado}
-              onAbrir={(p) => siSePuedePerder(() => (p.editable ? abrir(p) : abrirPorNumero(p.id)))}
-              onReintentar={cargarLista}
-            />
-          </section>
-        </div>
-      </div>
+          <div className={styles.columnas}>
+            <section className={styles.tarjeta} aria-label="Datos de la venta">
+              <h2>{venta.id ? `${venta.leida ? 'Venta' : 'Borrador'} N° ${venta.id}` : 'Venta nueva'}</h2>
+
+              {/* What is typed while it is being saved would look saved. */}
+              {venta.leida ? (
+                <SaleSummary sale={venta.leida} />
+              ) : (
+                <fieldset disabled={ocupado} className={styles.campos}>
+                  <h3>Cliente</h3>
+                  <Cliente
+                    cliente={venta.cliente}
+                    puedeCrear={tienePermiso('clientes.crear')}
+                    onElegir={(cliente) => cambiar({ cliente })}
+                    onCrear={() => setCreando(true)}
+                  />
+
+                  <h3 id="venta-vendedor">Vendedor</h3>
+                  <select
+                    className={styles.vendedor}
+                    aria-labelledby="venta-vendedor"
+                    value={vendedor ?? ''}
+                    disabled={!vendedores.vendedor_editable}
+                    onChange={(e) => cambiar({ vendedor: e.target.value ? Number(e.target.value) : null })}
+                  >
+                    <option value="">Elegí el vendedor</option>
+                    {opcionesDeVendedor(vendedores, venta).map((v) => (
+                      <option key={v.sm_id} value={v.sm_id}>
+                        {v.nombre || `Vendedor ${v.sm_id}`}
+                      </option>
+                    ))}
+                  </select>
+                  {errorVendedores && <NoSePudoLeer error={errorVendedores} onReintentar={cargarVendedores} />}
+
+                  <div className={styles.tituloProductos}>
+                    <h3>Productos</h3>
+                    <SegmentedControl
+                      label="Cargar los precios"
+                      options={VISTAS.filter((v) => v.value !== MARKUP || verMarkup)}
+                      value={vista}
+                      onChange={elegirVista}
+                    />
+                  </div>
+                  <BuscadorOpciones
+                    etiqueta="Producto"
+                    placeholder="Código o descripción"
+                    buscar={buscarProductos}
+                    opcion={opcionProducto}
+                    onElegir={(producto) => cambiar({ lineas: [...venta.lineas, nuevaLinea(producto)] })}
+                    vacio="No hay productos con ese código o descripción."
+                  />
+                  {venta.lineas.length === 0 ? (
+                    <p className={styles.nota}>Buscá un producto para agregarlo a la venta.</p>
+                  ) : (
+                    <ul className={styles.lineas}>
+                      {venta.lineas.map((linea) => (
+                        <LineaVenta
+                          key={linea.clave}
+                          linea={linea}
+                          vista={vista}
+                          verMarkup={verMarkup}
+                          calculada={calculo.lineaDe(linea)}
+                          mostrarProblema={intento}
+                          onCambiar={(cambio) => cambiarLinea(linea.clave, cambio)}
+                          onQuitar={() => cambiar({ lineas: venta.lineas.filter((l) => l.clave !== linea.clave) })}
+                        />
+                      ))}
+                    </ul>
+                  )}
+
+                  {venta.lineas.length > 0 && (
+                    <TotalesVenta
+                      calculo={calculo.data}
+                      alDia={calculo.alDia}
+                      incompletas={venta.lineas.filter((l) => !cuerpoDeLinea(l) || !tienePrecio(l)).length}
+                      verMarkup={verMarkup}
+                      vista={vista}
+                      puedeDeshacer={antes !== null && venta.lineas.some((l) => l.delPedido === vez.current)}
+                      onAplicar={aplicarAlPedido}
+                      onDeshacer={deshacer}
+                    />
+                  )}
+                  {calculo.error && <NoSePudoLeer error={calculo.error} onReintentar={calculo.reintentar} />}
+                </fieldset>
+              )}
+
+              {mensaje && (
+                <p role={mensaje.tipo === 'error' ? 'alert' : 'status'} className={styles[mensaje.tipo]}>
+                  {mensaje.texto}
+                </p>
+              )}
+              {!venta.leida && (
+                <div className={styles.acciones}>
+                  {venta.id && (
+                    <button
+                      type="button"
+                      className="btn-tesla outline-subtle-danger"
+                      disabled={ocupado}
+                      onClick={() => setAnulando({ error: null })}
+                    >
+                      Anular la venta
+                    </button>
+                  )}
+                  <button type="button" className="btn-tesla primary" disabled={ocupado} onClick={guardar}>
+                    {ocupado ? 'Un momento…' : 'Guardar borrador'}
+                  </button>
+                </div>
+              )}
+            </section>
+
+            <div className={styles.lateral}>
+              {venta.id && (
+                <SaleInvoices
+                  key={venta.id}
+                  saleId={venta.id}
+                  version={venta.actualizadoEl}
+                  editable={!venta.leida}
+                  unsaved={sinGuardar}
+                  onChange={() => releer(venta.id)}
+                  onCancel={() => setAnulando({ error: null })}
+                />
+              )}
+              {venta.id && (
+                <SaleShipments
+                  key={`envio-${venta.id}`}
+                  saleId={venta.id}
+                  version={venta.actualizadoEl}
+                  cancelled={venta.leida?.estado === 'anulado'}
+                  unsaved={sinGuardar}
+                />
+              )}
+              {venta.id && <DocumentMessages kind="sales_order" documentId={venta.id} version={venta.actualizadoEl} />}
+            </div>
+          </div>
+        </>
+      )}
 
       {anulando && (
         <CancelSaleDialog

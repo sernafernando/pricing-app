@@ -116,7 +116,17 @@ export const PEDIDO_CONFIRMADO = {
   factura: LIST_INVOICE,
 };
 
-export const LISTA = { total: 2, pedidos: [PEDIDO, PEDIDO_CONFIRMADO] };
+/** A row of the list: a sale with its state and the summary of its shipment. */
+export const row = (sale, state, shipment = null) => ({ ...sale, state, shipment });
+
+/** A page of the list with those rows, counted as the API does; `changes` replaces any of its fields. */
+export function salesPage(rows, changes = {}) {
+  const counts = {};
+  for (const { state } of rows) counts[state] = (counts[state] ?? 0) + 1;
+  return { total: rows.length, counts, sellers: OPCIONES.vendedores, with_shipments: true, pedidos: rows, ...changes };
+}
+
+export const LISTA = salesPage([row(PEDIDO, 'draft'), row(PEDIDO_CONFIRMADO, 'invoiced')]);
 
 /** `api.get` over the data above; `cambios` replaces an answer by its path. */
 export function responder(cambios = {}) {
@@ -129,6 +139,7 @@ export function responder(cambios = {}) {
     '/productos': [CABLE, MOUSE, TECLADO],
     '/productos/elegidos': [CABLE, MOUSE],
     '/40': PEDIDO_CONFIRMADO,
+    '/41': PEDIDO,
     '/40/documentos': INVOICES.issued,
     ...cambios,
   };

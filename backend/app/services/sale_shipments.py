@@ -37,9 +37,7 @@ from app.models.venta_pedido import (
     ANULADO,
     EMITIDO,
     FACTURA,
-    NOTA_CREDITO,
     VentaDocumento,
-    VentaDocumentoLinea,
     VentaPedido,
 )
 from app.schemas.sale_shipments import (
@@ -362,25 +360,11 @@ def take_for_scan(db: Session, shipment: EtiquetaEnvio) -> bool:
 
 def is_invoiced() -> ColumnElement[bool]:
     """SQL: the shipment's sale has an invoice that was issued and not wholly credited (`ventas_pedidos.acreditadas`)."""
-    invoice, note = aliased(VentaDocumento), aliased(VentaDocumento)
-    of_invoice, of_note = aliased(VentaDocumentoLinea), aliased(VentaDocumentoLinea)
-    invoiced = (
-        select(func.sum(of_invoice.cantidad))
-        .where(of_invoice.documento_id == invoice.id)
-        .correlate(invoice)
-        .scalar_subquery()
-    )
-    credited = (
-        select(func.coalesce(func.sum(of_note.cantidad), 0))
-        .join(note, of_note.documento_id == note.id)
-        .where(note.origen_id == invoice.id, note.clase == NOTA_CREDITO, note.estado == EMITIDO)
-        .correlate(invoice)
-        .scalar_subquery()
-    )
+    invoice = aliased(VentaDocumento)
     return (
         exists()
         .where(invoice.pedido_id == EtiquetaEnvio.sale_order_id, invoice.clase == FACTURA, invoice.estado == EMITIDO)
-        .where(credited < invoiced)
+        .where(~ventas_pedidos.is_credited(invoice))
         .correlate(EtiquetaEnvio)
     )
 
