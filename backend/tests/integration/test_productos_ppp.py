@@ -269,6 +269,8 @@ class TestNoDataGoldenNoRegression:
             "sell_in_out",
             # The costo SI column (sell-in-costo-si T3 PR 2): None without a cost.
             "costo_si",
+            # The mark "Publicaciones borradas" (`sin_mla`): the lists fill it.
+            "all_deleted",
         }
 
         assert pre_existing_keys == expected_pre_existing_keys

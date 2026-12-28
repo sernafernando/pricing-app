@@ -102,7 +102,7 @@ class ProductoResponse(BaseModel):
     stock: int
     # D3d: units still pending on open purchase orders ("va a ingresar"); None when nothing is pending
     oc_pendiente: Optional[float] = None
-    all_deleted: bool = False  # it had publications, all deleted (`sin_mla`): "Publicaciones borradas"
+    all_deleted: bool = False  # it had publications, all deleted (`sin_mla`), on the lists: "Publicaciones borradas"
     precio_lista_ml: Optional[float]
     # Set when the Clásica price was set by the automatic deletion from a kept markup (badge A/B); None = normal
     clasica_origin: Optional[ClasicaOrigin] = None
@@ -240,7 +240,7 @@ class ProductoTiendaResponse(BaseModel):
     stock: int
     # D3d: units still pending on open purchase orders ("va a ingresar"); None when nothing is pending
     oc_pendiente: Optional[float] = None
-    all_deleted: bool = False  # it had publications, all deleted (`sin_mla`): "Publicaciones borradas"
+    all_deleted: bool = False  # it had publications, all deleted (`sin_mla`), on the lists: "Publicaciones borradas"
     precio_lista_ml: Optional[float]
     # Set when the Clásica price was set by the automatic deletion from a kept markup (badge A/B); None = normal
     clasica_origin: Optional[ClasicaOrigin] = None
