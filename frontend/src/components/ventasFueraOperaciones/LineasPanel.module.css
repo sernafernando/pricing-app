@@ -37,6 +37,12 @@
   color: var(--cf-text-tertiary);
 }
 
+.venta {
+  align-self: flex-start;
+  font-size: var(--font-xs);
+  color: var(--cf-accent-blue);
+}
+
 .cerrar {
   composes: btn-tesla ghost sm from '../../styles/buttons-tesla.css';
 }

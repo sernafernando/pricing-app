@@ -42,6 +42,7 @@ from app.api.deps import require_algun_permiso, require_permiso
 from app.core.database import get_db
 from app.core.exceptions import ErrorCode, api_error
 from app.models.usuario import Usuario
+from app.services import sale_operations
 from app.services.ventas_fuera_gbp import control as control_svc
 from app.services.ventas_fuera_pdf.carga import (
     CargaHistorial,
@@ -623,11 +624,12 @@ class SellOutListado(BaseModel):
 
 
 class EnvioVinculado(BaseModel):
-    """The shipment behind a "Gastos de envío" row; `via`: tied by its order number, or by customer and confirmed."""
+    """The shipment behind a "Gastos de envío" row; `via`: tied by its order number, by customer and
+    confirmed, or loaded from the sale in Pricing (`sale_operations`, several of them in one row)."""
 
     shipping_id: str
     fecha_envio: date
-    via: Literal["pedido", "cliente"]
+    via: Literal["pedido", "cliente", "venta"]
 
 
 class LineaListadoResponse(SellOutListado):
@@ -716,6 +718,10 @@ class OperacionListadoResponse(SellOutListado):
     revisar_lineas: int
     sell_out_pendientes: int = 0
     envio_por_confirmar: Optional[EnvioPorConfirmar] = None
+    # The sale of Pricing that it is a document of, for who may open it, and the document it may be a double of
+    # (`sale_operations.annotate`).
+    sale_id: Optional[int] = None
+    possible_double: Optional[str] = None
     lineas: list[LineaListadoResponse]
 
 
@@ -822,6 +828,7 @@ def listado_operaciones(
         alcance=_alcance(db, usuario),
     )
     resultado = listado_svc.listar(db, filtros, _ver_ganancia(db, usuario))
+    sale_operations.annotate(db, usuario, resultado.operaciones, filtros.alcance)
     body = ListadoResponse(**resultado.__dict__).model_dump(mode="json")
     return JSONResponse(vis.ocultar(body, _ocultas(db, usuario)))
 

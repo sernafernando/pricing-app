@@ -141,6 +141,22 @@ class TestNuevosClientes:
         assert _contadores(_dia(client, auth_headers)) == (1, 1)
         assert _contadores(_dia(client, auth_headers, date(2026, 12, 7))) == (0, 0)
 
+    def test_a_first_purchase_invoiced_from_pricing_counts_for_the_seller_of_the_sale(
+        self, client, db, auth_headers, vendedor, admin_user, cargar
+    ):
+        """It has no GBP header: the operation itself says whose it is."""
+        _clase(db, admin_user.id, date(2026, 11, 20), "prospecto_nuevo")
+        document = _documento(db, COMPRA, sm_id=None)
+        document.origen, document.sm_id = "pricing", VENDEDOR_GBP
+        db.commit()
+        assert _contadores(_dia(client, auth_headers)) == (1, 1)
+
+    def test_the_seller_of_a_gbp_document_is_the_one_on_its_header(self, client, db, auth_headers, vendedor, cargar):
+        document = _documento(db, COMPRA, sm_id=VENDEDOR_GBP + 1)
+        document.sm_id = VENDEDOR_GBP
+        db.commit()
+        assert _contadores(_dia(client, auth_headers)) == (0, 0)
+
     def test_a_first_purchase_without_prospecto_is_a_new_customer_only(
         self, client, db, auth_headers, vendedor, cargar
     ):
