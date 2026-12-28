@@ -60,10 +60,10 @@ from app.services.ml_orders_ingestion.tp_cost_resolver import (
     ZONA,
     BackfillTpResult,
     DatosLote,
-    con_primer_precio_corregido,
     corregir_primer_precio,
     leer_datos,
     pendiente_tp,
+    primeros_precios,
     resolver_y_escribir,
 )
 
@@ -228,8 +228,12 @@ def _esperar(db: Session, item_ids: Iterable[int], hasta: datetime) -> None:
         db.execute(_WAIT_SQL, {"item_id": item_id, "hasta": hasta})
 
 
-def _cerrar(db: Session, item_id: int, hasta: Optional[datetime]) -> None:
-    """A processed item leaves the queue, or waits in it for its first price to settle."""
+def _cerrar(db: Session, item_id: int, asienta_at: Optional[datetime], hasta: Optional[datetime]) -> None:
+    """A processed item leaves the queue, or waits in it for a first price to
+    settle: its own (`asienta_at`), whether or not a sale needs it by now, or
+    one its sales need (`hasta`)."""
+    if asienta_at is not None:
+        hasta = max(asienta_at.replace(tzinfo=ZONA), hasta or asienta_at.replace(tzinfo=ZONA))
     if hasta is None:
         db.execute(_DONE_SQL, {"item_id": item_id})
     else:
@@ -266,7 +270,7 @@ def fill_batch(db: Session, limit: int, excluded: Iterable[int] = ()) -> FillBat
        failure (an exception, or a row the resolver could not handle) rolls
        back that item's writes only and charges it an attempt with the error.
        A claimed item leaves the queue only when its own rows succeeded and
-       none is waiting for a first price to settle.
+       neither it nor they wait for a first price to settle.
     2. Then the combos containing a claimed item that are NOT claimed
        themselves, each in its own savepoint: a broken combo never charges,
        undoes or parks a component. It is logged and reported in
@@ -303,7 +307,7 @@ def fill_batch(db: Session, limit: int, excluded: Iterable[int] = ()) -> FillBat
         for combo_id in contenedores - reclamados:
             derivados.setdefault(combo_id, set()).add(componente_id)
 
-    corregidos = con_primer_precio_corregido(db, items)
+    corregidos, asentandose = primeros_precios(db, items)
     corregidos |= {combo_id for item_id in corregidos for combo_id in combos.get(item_id, ())}
 
     # By `producto_item_id` (indexed): rows with no TP cost yet, or with the
@@ -350,7 +354,7 @@ def fill_batch(db: Session, limit: int, excluded: Iterable[int] = ()) -> FillBat
                 filas_por_producto.get(item_id, []),
                 datos,
                 batch.result,
-                after=partial(_cerrar, db, item_id),
+                after=partial(_cerrar, db, item_id, asentandose.get(item_id)),
             )
         except Exception as exc:  # noqa: BLE001 -- one item must never stop the batch
             logger.warning("tp_cost.fill: item_id=%s failed: %s", item_id, exc, exc_info=True)

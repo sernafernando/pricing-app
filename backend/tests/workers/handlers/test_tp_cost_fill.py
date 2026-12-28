@@ -778,6 +778,28 @@ class TestFirstPriceCorrected:
         assert _tp(pg_tp_engine, 1) == (Decimal("5890.0000"), resolver.FUENTE_TP_PRIMER_PRECIO)
         assert _queued(pg_tp_engine) == []
 
+    def test_it_waits_even_with_no_sale_to_fill_and_then_corrects_an_old_cost(self, pg_tp_engine: Engine) -> None:
+        cargado = datetime.now(_ZONA).replace(microsecond=0, tzinfo=None) - timedelta(minutes=5)
+        self._son(cargado + timedelta(minutes=5))
+        with _session(pg_tp_engine) as s:
+            _venta(s, 1, 500, when=_VIEJA, **self._congelado(5890))
+            self._precio(s, 500, 5890, cargado)
+            self._precio(s, 500, 58.9, cargado + timedelta(minutes=4))
+            self._precio(s, 501, 80, cargado)
+            s.commit()
+
+        handler.run(_ctx())
+
+        assert _tp(pg_tp_engine, 1)[0] == Decimal("5890.0000")
+        assert _queued(pg_tp_engine) == [500, 501]
+        assert self._espera(pg_tp_engine, 501) == (cargado + timedelta(days=1)).replace(tzinfo=_ZONA)
+        self._son(cargado + timedelta(days=1, minutes=1))
+        with pg_tp_engine.begin() as conn:
+            conn.execute(text("UPDATE tp_cost_fill_queue SET enqueued_at = now() - interval '1 minute'"))
+        handler.run(_ctx())
+        assert _tp(pg_tp_engine, 1)[0] == Decimal("58.9000")
+        assert _queued(pg_tp_engine) == []
+
     def test_a_combo_waits_for_the_first_price_of_its_component(self, pg_tp_engine: Engine) -> None:
         cargado = datetime.now(_ZONA).replace(microsecond=0, tzinfo=None) - timedelta(minutes=1)
         self._son(cargado + timedelta(minutes=1))

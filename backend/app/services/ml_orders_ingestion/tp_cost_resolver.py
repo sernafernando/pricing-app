@@ -217,22 +217,29 @@ def _primeras_por_compania(rows: Sequence[ItemCostListHistory]) -> List[List[Ite
     return [de_una for de_una in primeras if de_una]
 
 
-def _asienta_at(rows: Sequence[ItemCostListHistory]) -> Optional[datetime]:
-    """When the item's first price settles, or None if it already did."""
-    limites = [de_una[0].iclh_cd + ASENTAR for de_una in _primeras_por_compania(rows)]
-    return max(limites) if limites and max(limites) > ahora_local() else None
+def _limite(rows: Sequence[ItemCostListHistory]) -> Optional[datetime]:
+    """When the item's first price settles, or settled. None: it has no price."""
+    return max((de_una[0].iclh_cd + ASENTAR for de_una in _primeras_por_compania(rows)), default=None)
 
 
-def con_primer_precio_corregido(db: Session, item_ids: Sequence[int]) -> Set[int]:
-    """The items whose first price was replaced by another before settling."""
-    return {
+def _asentandose(rows: Sequence[ItemCostListHistory]) -> bool:
+    limite = _limite(rows)
+    return limite is not None and limite > ahora_local()
+
+
+def primeros_precios(db: Session, item_ids: Sequence[int]) -> Tuple[Set[int], Dict[int, datetime]]:
+    """`(items whose first price was replaced by another before settling,
+    {item whose first price is still settling: when it will be settled})`."""
+    historia = _historia_lista8(db, item_ids)
+    corregidos = {
         item_id
-        for item_id, rows in _historia_lista8(db, item_ids).items()
+        for item_id, rows in historia.items()
         if any(
             len({(Decimal(str(r.iclh_price)), r.curr_id) for r in de_una}) > 1
             for de_una in _primeras_por_compania(rows)
         )
     }
+    return corregidos, {item_id: _limite(rows) for item_id, rows in historia.items() if _asentandose(rows)}
 
 
 def _validar(picks: Sequence[ItemCostListHistory]) -> Tuple[Optional[Tuple[Decimal, str]], Optional[str]]:
@@ -255,7 +262,7 @@ def _precio_exacto(
     a REJECTED price (companies disagree, unknown currency)."""
     if not any(tiene_precio(row) for row in rows):
         return None, SKIP_FUERA_CATALOGO
-    if _asienta_at(rows) is not None:
+    if _asentandose(rows):
         return None, SKIP_PRECIO_RECIENTE
     companias = {row.comp_id for row in rows}
     picks = [pick_history_row([r for r in rows if r.comp_id == comp], as_of) for comp in companias]
@@ -583,8 +590,9 @@ def resolver_y_escribir(
 
 
 def _anotar_espera(result: BackfillTpResult, erp_id: int, datos: DatosLote) -> None:
+    """No clock here: a limit passed since the row was skipped only means a retry right away."""
     componentes = [componente_id for componente_id, _ in datos.combos.get(erp_id, [])]
-    esperas = [_asienta_at(datos.historia.get(item_id, [])) for item_id in (erp_id, *componentes)]
+    esperas = [_limite(datos.historia.get(item_id, [])) for item_id in (erp_id, *componentes)]
     result.asienta_at = max((e for e in (result.asienta_at, *esperas) if e is not None), default=None)
 
 
