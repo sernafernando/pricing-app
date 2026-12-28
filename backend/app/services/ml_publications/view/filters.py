@@ -155,8 +155,9 @@ class PublicationFilter:
     # item-level link or a live variation's link).
     producto: Optional[int] = None
     sin_producto: bool = False
-    # Productos' "Sin MLA" (`con_mla=false`): the Producto view lists the ERP products with no publication left
-    # (`product_select`); the publication views list nothing, since no publication can match.
+    # Productos' "Sin MLA" (`con_mla=false`): the Producto view lists the ERP products never published, or with stock
+    # and all their publications deleted (`product_select`); the publication views list nothing, since no publication
+    # can match.
     sin_mla: bool = False
     listing: tuple[str, ...] = ()
     listing_exclude: tuple[str, ...] = ()  # `tipo_excluir`: the publications of NONE of these listing types
@@ -1495,8 +1496,8 @@ def _listed_products() -> Select:
 
 
 def without_live_publication() -> ColumnElement:
-    """No publication of the product is left: it never had one, or every one was deleted. The one rule of the audit and
-    of "Sin MLA"."""
+    """No publication of the product is left: it never had one, or every one was deleted. The audit and "Sin MLA"
+    share it; each adds its own conditions (`_without_mla`), "Sin MLA" that one with all of them deleted has stock."""
     return T.p.item_id.not_in(_listed_products())
 
 
@@ -1553,7 +1554,8 @@ def sin_mla_banlisted() -> ColumnElement:
 def product_conditions(f: PublicationFilter, *, audited: bool = False) -> list[ColumnElement]:
     """The WHERE of the "Sin MLA" products over `productos_erp` (`T.p`: never published, or with stock and all their
     publications deleted), when `audited` with every one the audit
-    values too: the ones of both ban lists, PRODUCCIÓN's and the PCs' parts
+    values too: the ones with all their publications deleted whatever their stock, the ones of both ban lists,
+    PRODUCCIÓN's and the PCs' parts
     that are not for sale; `FilterError` for a publication filter."""
     refused = publication_filter_in(f)
     if refused is not None:

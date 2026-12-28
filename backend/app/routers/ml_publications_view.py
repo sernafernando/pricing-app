@@ -804,7 +804,7 @@ class ProductsResponse(BaseModel):
     orden: str
     dir: str
     can_see_margin: bool
-    # Productos' "Sin MLA" card: the products the product filters keep that have no publication left; absent
+    # Productos' "Sin MLA" card: the products the product filters keep that `con_mla=false` lists; absent
     # when a publication filter is on (it has nothing to ask of a product with no publication)
     sin_mla_count: Optional[int] = None
 
@@ -1227,7 +1227,9 @@ def filter_query(
     ),
     equipo_id: Optional[int] = Query(None, description="color layer (Productos' teams); omitted = the global one"),
     con_mla: Optional[bool] = Query(
-        None, description="false: the products with no publication left (Sin MLA, Producto view)"
+        None,
+        description="false: the products never published, or with stock and all their publications deleted (Sin MLA,"
+        " Producto view)",
     ),
     estado_mla: Optional[str] = Query(
         None,
