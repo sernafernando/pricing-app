@@ -382,8 +382,14 @@ def test_the_script_only_fails_for_pricing(
     assert serials_check.main([]) == 0
     assert capsys.readouterr().out.splitlines() == [
         "Pricing, renglones con más series que unidades: 0",
-        "GBP: no se pudo leer (DataError)",
+        "GBP: no se pudo leer (DivisionByZero)",
     ]
+
+    # Nor when the connection is lost right before.
+    steps = iter([serials_check._read_only, _slow])
+    monkeypatch.setattr(serials_check, "_read_only", lambda db: next(steps)(db))
+    assert serials_check.main([]) == 0
+    assert "GBP: no se pudo leer" in capsys.readouterr().out
 
 
 def _migrate(eng: Engine, step: str) -> None:

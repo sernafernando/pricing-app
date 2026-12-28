@@ -39,12 +39,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 f"  compra {line.pedido_id or 'borrada'}, producto {line.item_id}: llegaron {row.arrived}, "
                 f"series {row.serials}"
             )
-        db.rollback()
-        _read_only(db)
         try:
+            db.rollback()
+            _read_only(db)
             _print_gbp(serial_units.gbp_differences(db), args.detalle)
         except DBAPIError as exc:
-            print(f"GBP: no se pudo leer ({type(exc).__name__})")
+            print(f"GBP: no se pudo leer ({type(exc.orig).__name__})")
     return 1 if over else 0
 
 
