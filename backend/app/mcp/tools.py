@@ -45,6 +45,7 @@ ACTIVIDAD_STAFF = "which staff member did what and when (staff activity audit, n
 VENTA_EN_PRUEBAS = "sale entry still in tests (Odoo in homologation, admins only); it carries customers' documents"
 CHAT_INTERNO = "what the staff write to each other on a sale still in tests, and its files"
 ARCHIVO_ZPL = "label file (ZPL) for the printer, not data"
+IMAGEN_NOTEBOOK = "image file (photo, drawn image or zip), not data; what is ready is read through producto_imagenes"
 EXCLUDED_ROUTES: dict[str, str] = {
     "/api/ventas-fuera-pedidos": VENTA_EN_PRUEBAS,
     "/api/ventas-fuera-pedidos/{pedido_id}": VENTA_EN_PRUEBAS,
@@ -60,6 +61,9 @@ EXCLUDED_ROUTES: dict[str, str] = {
     "/api/ventas-fuera-pedidos/odoo": VENTA_EN_PRUEBAS,
     "/api/ventas-fuera-pedidos/productos": VENTA_EN_PRUEBAS,
     "/api/ventas-fuera-pedidos/productos/elegidos": VENTA_EN_PRUEBAS,
+    "/api/producto-imagenes/{item_id}/foto": IMAGEN_NOTEBOOK,
+    "/api/producto-imagenes/{item_id}/zip": IMAGEN_NOTEBOOK,
+    "/api/producto-imagenes/{item_id}/{variante_id}": IMAGEN_NOTEBOOK,
     "/api/ventas-ml/exportar-operaciones": "file export (xlsx); the same rows are read through ventas_ml_detalladas",
     "/api/ml-ventas-ops/sales/export": "file export (xlsx); the same rows are read through the curated ventas_ml tool",
     "/api/nubimetrics/mercado": (
@@ -236,6 +240,7 @@ EXCLUDED_ROUTES: dict[str, str] = {
     "/api/whatsapp/chats/{chat_id}": WHATSAPP_PERSONAL,
     "/api/whatsapp/chats/{chat_id}/derivar/vista-previa": WHATSAPP_PERSONAL,
     "/api/whatsapp/chats/{chat_id}/mensajes": WHATSAPP_PERSONAL,
+    "/api/whatsapp/chats/{chat_id}/contactos": WHATSAPP_PERSONAL,
     "/api/whatsapp/mensajes/{mensaje_id}/media": WHATSAPP_PERSONAL,
     "/api/whatsapp/accesos": WHATSAPP_PERSONAL,
     "/api/whatsapp/numeros": WHATSAPP_PERSONAL,

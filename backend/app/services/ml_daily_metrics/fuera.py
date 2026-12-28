@@ -60,7 +60,7 @@ from app.models.producto import ProductoERP
 from app.models.venta_fuera_pdf import VentaFueraOperacion, VentaFueraOperacionLinea, VentaFueraPdfCarga
 from app.services.ml_daily_metrics.sales import BUSINESS_TZ, NO_PRODUCT, Range, _in_ranges
 from app.services.ventas_fuera_gbp.vendedores import con_vendedor
-from app.services.ventas_fuera_gbp.vigencia import cuenta_en_metricas
+from app.services.ventas_fuera_gbp.vigencia import ORIGEN_PRICING, cuenta_en_metricas
 from app.services.ventas_fuera_pdf.carga import CONDICION_CHEQUE, LARGO_VENDEDOR_IMPRESO, RECARGO_CHEQUE
 from app.services import costo_d as costo_d_factores
 from app.services.ventas_fuera_pdf import envios_vinculados
@@ -210,15 +210,17 @@ def _documents() -> Any:
                 func.sum(case((known, 0), else_=LN.c.precio)).over(**by_document),
             ).label("gross_vat"),
             cuenta_en_metricas(OP.c.origen, OP.c.fecha).label("cuenta"),
+            # The row of a sale of Pricing whose shipping nothing charges (`sale_operations.is_own_row`).
+            and_(OP.c.origen == ORIGEN_PRICING, es_envio(LN.c.item_id), LN.c.cantidad == 0, LN.c.precio == 0).label(
+                "envio_vinculado"
+            ),
         )
         .select_from(desde)
         # A combo whose document brings its breakdown is no sale (`combo_desglosado`, owner L19).
         .where(~combo_desglosado(LN))
         .subquery("fuera_todas")
     )
-    lineas = select(*(c for c in todas.c if c.name != "cuenta"), false().label("envio_vinculado")).where(
-        todas.c.cuenta.is_(True)
-    )
+    lineas = select(*(c for c in todas.c if c.name != "cuenta")).where(todas.c.cuenta.is_(True))
     return union_all(lineas, _envios_vinculados()).subquery("fuera_docs")
 
 

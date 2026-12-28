@@ -1,7 +1,7 @@
 """A WAHA (GOWS) message, as returned by `GET /chats/all/messages`, mapped to the row we store.
 
 Only what stage 1 needs is kept: no `_data` blob (it carries `messageSecret`/`mediaKey` and thumbnails), no
-contact names, no media bytes.
+contact names but the ones of a contact card, no media bytes.
 """
 
 from __future__ import annotations
@@ -10,6 +10,8 @@ import re
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, Iterable, Mapping, Optional
+
+from app.services.whatsapp.tarjetas import de_mensaje
 
 _NOT_A_KIND = "messageContextInfo"
 
@@ -32,6 +34,7 @@ class MappedMessage:
     media_mimetype: Optional[str]
     media_size: Optional[int]
     reply_to_body: Optional[str] = None  # the quoted text WhatsApp sends along (shown when we lack the quoted one)
+    contactos: Optional[list[dict[str, Any]]] = None  # a contact card: its names and phones (`tarjetas`)
 
 
 def chat_jid(raw: Mapping[str, Any]) -> Optional[str]:
@@ -92,4 +95,5 @@ def map_message(raw: Mapping[str, Any], lid_to_phone: Mapping[str, str]) -> Opti
         media_mimetype=media.get("mimetype") if has_media else None,
         media_size=int(size) if size is not None else None,
         reply_to_body=(raw.get("replyTo") or {}).get("body") or None,
+        contactos=de_mensaje(raw, kind, content),
     )

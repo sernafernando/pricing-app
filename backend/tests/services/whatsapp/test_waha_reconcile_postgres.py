@@ -366,6 +366,34 @@ def test_a_phone_changed_in_the_middle_of_a_pass_stores_nothing_more(sessions) -
     assert len(_rows(sessions)) == 2 and _names(sessions) == {k: None for k in _names(sessions)}
 
 
+def _tarjeta(ack: Optional[int] = None) -> dict[str, Any]:
+    raw = p.message("TARJETA", kind="contactMessage", text_len=0, ack=ack)
+    raw["vCards"] = ["BEGIN:VCARD\nFN:Diego Demo\nTEL;waid=5491100000355:x\nEND:VCARD"]
+    return raw
+
+
+def test_a_contact_card_is_stored_and_other_messages_keep_a_real_null(sessions) -> None:
+    reconcile_phone(sessions, FakeWaha([_tarjeta(), p.message("TEXTO")]), _phone(sessions).id, now=NOW)
+    with sessions() as db:
+        filas = dict(db.query(WhatsappMessage.kind, WhatsappMessage.contactos).all())
+        assert filas["contactMessage"] == [{"nombre": "Diego Demo", "telefonos": ["5491100000355"]}]
+        assert db.query(WhatsappMessage).filter(WhatsappMessage.contactos.is_(None)).count() == 1
+
+
+def test_a_card_stored_without_its_contact_gets_it_when_read_again_and_never_loses_it(sessions) -> None:
+    phone = _phone(sessions).id
+    sin_datos = {**_tarjeta(), "vCards": None}
+    reconcile_phone(sessions, FakeWaha([sin_datos]), phone, now=NOW)
+    with sessions() as db:
+        assert db.query(WhatsappMessage).one().contactos is None
+    reconcile_phone(sessions, FakeWaha([_tarjeta()]), phone, now=NOW)
+    vacia = _tarjeta(ack=3)
+    vacia["vCards"] = None
+    reconcile_phone(sessions, FakeWaha([vacia]), phone, now=NOW)
+    with sessions() as db:
+        assert db.query(WhatsappMessage).one().contactos[0]["nombre"] == "Diego Demo"
+
+
 def test_two_lines_never_get_the_same_number_at_once(sessions) -> None:
     """The second one waits for the first, whoever writes it, and then says whose number it is."""
     with sessions() as a, sessions() as b, ThreadPoolExecutor(1) as hilo:

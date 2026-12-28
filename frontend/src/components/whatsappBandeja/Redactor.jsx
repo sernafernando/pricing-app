@@ -1,27 +1,18 @@
 import { useRef, useState } from 'react';
-import { FileText, Paperclip, Send, X } from 'lucide-react';
+import { FileText, Send, X } from 'lucide-react';
 import api from '../../services/api';
+import CompartirContacto from './CompartirContacto';
+import MenuAdjuntar from './MenuAdjuntar';
 import PreguntaAjeno from './PreguntaAjeno';
-import { envioIncierto, motivo, nombreMedia } from './formato';
+import { INCIERTO, envioIncierto, esTarjeta, motivo, nombreMedia, nuevoId } from './formato';
 import styles from './WhatsappBandeja.module.css';
 
-const INCIERTO = 'Puede que se haya enviado. Revisá el chat antes de reintentar.';
 // The backend's limit when the chat does not say it (`adjunto_max_mb`, WHATSAPP_ADJUNTO_MAX_MB).
 const MAX_MB = 14;
 const grande = (mb) => `El archivo supera ${mb} MB y WhatsApp no lo envía desde acá.`;
 
 const peso = (bytes) => (bytes >= 1024 * 1024 ? `${(bytes / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`);
 const conArchivos = (dt) => dt?.types && [...dt.types].includes('Files');
-
-// One id per attempt: a retry of the same text reuses it, so the backend (W1) never sends it twice.
-function nuevoId() {
-  if (globalThis.crypto?.randomUUID) return globalThis.crypto.randomUUID();
-  const b = globalThis.crypto.getRandomValues(new Uint8Array(16));
-  b[6] = (b[6] & 0x0f) | 0x40;
-  b[8] = (b[8] & 0x3f) | 0x80;
-  const h = [...b].map((x) => x.toString(16).padStart(2, '0')).join('');
-  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
-}
 
 /**
  * The reply box of a chat (W2): sends the text, and the quoted message if any, from the chat's own line through
@@ -35,6 +26,8 @@ function nuevoId() {
  * A file (owner 22/12: "no se pueden adjuntar ni archivos ni documentos"): the clip, pasting or dropping it on the box
  * attaches one file; the text becomes its caption and it goes to `POST /whatsapp/chats/{id}/adjuntos` as multipart,
  * with the upload progress. Above `maxMb` (the backend's limit) it is refused before uploading.
+ * The clip's menu also shares contacts of the line's phone (owner 28/12, `CompartirContacto`); what was being written
+ * stays, and a quote goes with them.
  * `enPausa`: a sent message is being edited in its place (`EditarMensaje`); hidden, it keeps what was being written.
  */
 export default function Redactor({ chatId, cita, esTelefono, vendedorAjeno, onQuitarCita, onEnviado, onIncierto, maxMb = MAX_MB, enPausa = false }) {
@@ -47,6 +40,7 @@ export default function Redactor({ chatId, cita, esTelefono, vendedorAjeno, onQu
   const [archivo, setArchivo] = useState(null);
   const [progreso, setProgreso] = useState(null);
   const [arrastrando, setArrastrando] = useState(false);
+  const [compartiendo, setCompartiendo] = useState(false);
   const selector = useRef(null);
   const intento = useRef(null);
   const enCurso = useRef(false); // set synchronously: a second Enter before the re-render sends nothing
@@ -192,7 +186,7 @@ export default function Redactor({ chatId, cita, esTelefono, vendedorAjeno, onQu
           <div className={styles.cita}>
             <span className={styles.citaQuien}>{cita.de_mi ? 'Vos' : 'Cliente'}</span>
             <span className={styles.citaTexto}>
-              {cita.texto ?? (cita.tiene_media ? nombreMedia(cita.tipo, cita.media_tipo) : 'Mensaje')}
+              {cita.texto ?? (cita.tiene_media || esTarjeta(cita) ? nombreMedia(cita.tipo, cita.media_tipo) : 'Mensaje')}
             </span>
           </div>
           <button
@@ -240,16 +234,7 @@ export default function Redactor({ chatId, cita, esTelefono, vendedorAjeno, onQu
             e.target.value = '';
           }}
         />
-        <button
-          type="button"
-          className={styles.adjuntar}
-          aria-label="Adjuntar foto o documento"
-          title="Adjuntar foto o documento"
-          disabled={enviando}
-          onClick={() => selector.current?.click()}
-        >
-          <Paperclip size={18} aria-hidden="true" />
-        </button>
+        <MenuAdjuntar disabled={enviando} onArchivo={() => selector.current?.click()} onContacto={() => setCompartiendo(true)} />
         <textarea
           className={styles.caja}
           rows={2}
@@ -291,6 +276,24 @@ export default function Redactor({ chatId, cita, esTelefono, vendedorAjeno, onQu
         </p>
       )}
       <PreguntaAjeno vendedor={pregunta} onCancelar={() => setPregunta(null)} onEscribir={escribirIgual} />
+      {compartiendo && (
+        <CompartirContacto
+          chatId={chatId}
+          citaId={cita?.id ?? null}
+          vendedorAjeno={confirmado ? null : vendedorAjeno}
+          confirmado={confirmado}
+          onConfirmado={() => setConfirmado(true)}
+          onIncierto={onIncierto}
+          onCerrar={() => setCompartiendo(false)}
+          onEnviado={(mensaje) => {
+            setCompartiendo(false);
+            setEstado('enviado');
+            setAviso(mensaje ? null : 'Enviado. Aparece en el chat en unos minutos.');
+            onQuitarCita(cita?.id ?? null);
+            onEnviado(mensaje);
+          }}
+        />
+      )}
     </footer>
   );
 }

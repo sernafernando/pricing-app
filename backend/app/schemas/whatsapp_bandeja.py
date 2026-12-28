@@ -129,6 +129,25 @@ class EnviadoPorOut(BaseModel):
     nombre: str
 
 
+class TarjetaOut(BaseModel):
+    """A contact of a contact card. A phone is WhatsApp's full digits, or as the card had it when not on WhatsApp."""
+
+    nombre: Optional[str] = None
+    telefonos: List[str]
+
+
+class ContactoOut(BaseModel):
+    """A contact of a line's phone: the name saved there, else the one of its WhatsApp profile."""
+
+    nombre: str
+    telefono: str
+
+
+class ContactosOut(BaseModel):
+    linea: str
+    items: List[ContactoOut]
+
+
 class MensajeOut(BaseModel):
     """A stored message. `ack` (WAHA, ours only): 0 pending, 1 sent, 2 delivered, 3 read, 4 played.
     `texto` is None for media without caption or a deleted message. Media is described only (type, size): the file
@@ -154,6 +173,7 @@ class MensajeOut(BaseModel):
     editado_at: Optional[datetime] = None  # the last edit: which of two copies of the message is the newer
     # A text of ours: WhatsApp lets it be edited until then. None = never.
     editable_hasta: Optional[datetime] = None
+    contactos: Optional[List[TarjetaOut]] = None  # a contact card (one or several), sent or received
 
 
 class ProductoMencionadoOut(BaseModel):
@@ -343,6 +363,15 @@ class EnvioIn(TextoIn):
     client_id: str = Field(..., min_length=8, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")
     # The quoted message: a MensajeOut.id of this same chat (422 otherwise).
     cita_id: Optional[int] = Field(None, ge=1)
+
+
+class ContactosIn(BaseModel):
+    """Contacts of the line's phone to send as cards, by phone (`ContactoOut.telefono`). `client_id`: as in a send."""
+
+    telefonos: List[Annotated[str, Field(pattern=r"^\d{6,20}$")]] = Field(..., min_length=1, max_length=20)
+    client_id: str = Field(..., min_length=8, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")
+    cita_id: Optional[int] = Field(None, ge=1)
+    confirmar_cliente_ajeno: bool = False
 
 
 class DerivarIn(BaseModel):

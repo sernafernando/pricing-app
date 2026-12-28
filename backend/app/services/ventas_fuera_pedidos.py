@@ -47,7 +47,7 @@ from app.models.venta_pedido import (
     VentaPedidoLinea,
 )
 from app.schemas.ventas_fuera_pedidos import (
-    AvisoOdooOut,
+    AvisoPaseOut,
     CalculoIn,
     CalculoOut,
     ClienteOut,
@@ -56,7 +56,7 @@ from app.schemas.ventas_fuera_pedidos import (
     LineaCalculadaOut,
     LineaIn,
     LineaOut,
-    OdooOut,
+    PaseOut,
     PedidoIn,
     PedidoNuevoIn,
     PedidoOut,
@@ -180,7 +180,7 @@ def _digitos(texto: Optional[str]) -> str:
 # --- What is not in Odoo yet -------------------------------------------------------------------------------------
 
 
-def pasar_a_odoo(db: Session, usuario: Usuario, cust_id: Optional[int], item_ids: Sequence[int]) -> OdooOut:
+def pasar_a_odoo(db: Session, usuario: Usuario, cust_id: Optional[int], item_ids: Sequence[int]) -> PaseOut:
     """Leave what was chosen waiting to go to Odoo by itself, and say how it is. What cannot be sold is left alone."""
     if cust_id is not None and (cliente := leer_cliente(db, cust_id)) and not cliente.motivo:
         on_choice.ask_customer(db, cust_id)
@@ -189,13 +189,13 @@ def pasar_a_odoo(db: Session, usuario: Usuario, cust_id: Optional[int], item_ids
     return estado_en_odoo(db, cust_id, item_ids)
 
 
-def estado_en_odoo(db: Session, cust_id: Optional[int], item_ids: Sequence[int]) -> OdooOut:
+def estado_en_odoo(db: Session, cust_id: Optional[int], item_ids: Sequence[int]) -> PaseOut:
     """What to say of the ones that are not in Odoo; nothing of the ones that are."""
     cliente = None if cust_id is None else on_choice.customer_notice(db, cust_id)
     productos = on_choice.product_notices(db, item_ids)
-    return OdooOut(
-        cliente=cliente and AvisoOdooOut(texto=cliente.text, demorado=cliente.delayed),
-        productos={i: AvisoOdooOut(texto=a.text, demorado=a.delayed) for i, a in productos.items()},
+    return PaseOut(
+        cliente=cliente and AvisoPaseOut(texto=cliente.text, demorado=cliente.delayed),
+        productos={i: AvisoPaseOut(texto=a.text, demorado=a.delayed) for i, a in productos.items()},
     )
 
 

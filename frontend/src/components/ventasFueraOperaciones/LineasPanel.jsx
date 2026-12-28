@@ -1,4 +1,5 @@
 import { Check, Package, Pencil, Undo2, X } from 'lucide-react';
+import { Link } from 'react-router-dom';
 import { StatusPill, TableShell } from '../kit';
 import { formatPct } from '../kit/kpiFormat';
 import { comprobante, dinero, entero, fecha } from '../ventasFueraPdf/formato';
@@ -55,7 +56,7 @@ function GastosDeEnvio({ linea }) {
     <div className={styles.articulo}>
       <span className={styles.nombre}>{linea.articulo}</span>
       <span className={styles.suave}>{`Envío ${shippingId} del ${fecha(fechaEnvio)}`}</span>
-      <span className={styles.suave}>{`${VIAS_ENVIO[via]}. No está cobrado en el comprobante`}</span>
+      <span className={styles.suave}>{`${VIAS_ENVIO[via]}. ${via === 'venta' ? 'Lo pagamos nosotros' : 'No está cobrado en el comprobante'}`}</span>
     </div>
   );
 }
@@ -206,6 +207,11 @@ export default function LineasPanel({
             {operacion.condicion_venta}
             {operacion.cheque && Number(operacion.recargo_financiero) ? ` · Recargo financiero ${dinero(operacion.recargo_financiero)}` : ''}
           </p>
+          {operacion.sale_id && (
+            <Link className={styles.venta} to={`/ventas-fuera-pedidos?venta=${operacion.sale_id}`}>
+              {`Ver el pedido N° ${operacion.sale_id}`}
+            </Link>
+          )}
         </div>
         <button type="button" className={styles.cerrar} onClick={onClose} aria-label="Cerrar líneas">
           <X size={16} aria-hidden="true" />
@@ -215,6 +221,15 @@ export default function LineasPanel({
         <p className={styles.error} role="alert">
           {error}
         </p>
+      )}
+      {operacion.possible_double && (
+        <section className={styles.envio} aria-label="Posible doble">
+          <p className={styles.envioTexto}>
+            <strong>{`¿Es la misma venta que ${operacion.possible_double}?`}</strong>
+            <span>Tienen el mismo cliente, la misma fecha y el mismo importe, y hoy cuentan las dos.</span>
+            <span className={styles.suave}>Si es la misma, hay que hacer la nota de crédito de una. Nada se quita solo.</span>
+          </p>
+        </section>
       )}
       {operacion.envio_por_confirmar && (
         <EnvioPorConfirmar

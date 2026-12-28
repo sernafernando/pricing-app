@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { Sparkles, Loader2 } from 'lucide-react';
 import api from '../services/api';
+import BulkSkipped from './BulkSkipped';
 import ModalTesla, { ModalFooterButtons } from './ModalTesla';
 import styles from './CalcularWebModal.module.css'; // Reutilizar el mismo CSS
 import { ingresoParams } from './exportFilterParams';
@@ -14,6 +15,8 @@ export default function CalcularPVPModal({ onClose, onSuccess, filtrosActivos, s
   // Pending in-app confirmation message; null while no confirmation is asked.
   const [confirmacion, setConfirmacion] = useState(null);
   const [aplicarFiltros, setAplicarFiltros] = useState(true);
+  // The run's answer when it left products without a price: they are named instead of closing.
+  const [resultado, setResultado] = useState(null);
 
   // Auto-focus en primer input al abrir modal
   useEffect(() => {
@@ -29,8 +32,9 @@ export default function CalcularPVPModal({ onClose, onSuccess, filtrosActivos, s
   // Cerrar modal con Escape y capturar Tab para navegación interna
   useEffect(() => {
     const handleKeyDown = (e) => {
-      // The confirmation dialog owns the keyboard while it is open.
-      if (confirmacion) return;
+      // The confirmation dialog, or the result, owns the keyboard while it is open. Escape closes it before this
+      // listener gets the same key, already taken.
+      if (confirmacion || resultado || e.defaultPrevented) return;
 
       if (e.key === 'Escape' && !calculando) {
         onClose();
@@ -64,7 +68,7 @@ export default function CalcularPVPModal({ onClose, onSuccess, filtrosActivos, s
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [onClose, calculando, confirmacion]);
+  }, [onClose, calculando, confirmacion, resultado]);
 
   const hayFiltros =
     !!filtrosActivos?.search ||
@@ -195,15 +199,20 @@ export default function CalcularPVPModal({ onClose, onSuccess, filtrosActivos, s
 
       const response = await api.post('/productos/calcular-pvp-masivo', body);
 
-      showToast(`Precios PVP calculados: ${response.data.procesados} productos`);
+      showToast(`Precios PVP calculados: ${response.data.calculated ?? response.data.procesados} productos`);
       onSuccess();
-      onClose();
+      if (response.data.skipped?.length > 0) setResultado(response.data);
+      else onClose();
     } catch {
       showToast('Error al calcular precios PVP masivos', 'error');
     } finally {
       setCalculando(false);
     }
   };
+
+  if (resultado) {
+    return <BulkSkipped calculated={resultado.calculated} skipped={resultado.skipped} onClose={onClose} />;
+  }
 
   return (
     <div className={styles.overlay}>

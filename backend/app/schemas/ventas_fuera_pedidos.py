@@ -63,7 +63,7 @@ class ProductoOut(BaseModel):
     trial: bool = False
 
 
-class OdooIn(BaseModel):
+class ElegidosIn(BaseModel):
     """The customer and the products chosen in a sale."""
 
     model_config = ConfigDict(extra="forbid")
@@ -72,17 +72,17 @@ class OdooIn(BaseModel):
     item_ids: list[Id] = Field(default_factory=list, max_length=200)
 
 
-class AvisoOdooOut(BaseModel):
+class AvisoPaseOut(BaseModel):
     texto: str
     # It is not a matter of seconds: nobody has to wait looking at it.
     demorado: bool
 
 
-class OdooOut(BaseModel):
+class PaseOut(BaseModel):
     """Only the ones that are not in Odoo yet; products by their id."""
 
-    cliente: Optional[AvisoOdooOut] = None
-    productos: dict[int, AvisoOdooOut] = {}
+    cliente: Optional[AvisoPaseOut] = None
+    productos: dict[int, AvisoPaseOut] = {}
 
 
 def _valor_valido(modo: Optional[str], valor: Optional[Decimal]) -> None:

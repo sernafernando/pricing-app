@@ -51,8 +51,8 @@ from app.schemas.ventas_fuera_pedidos import (
     CalculoOut,
     ClienteOut,
     Id,
-    OdooIn,
-    OdooOut,
+    ElegidosIn,
+    PaseOut,
     OpcionesOut,
     PedidoCambioIn,
     PedidoNuevoIn,
@@ -141,18 +141,18 @@ def calcular(datos: CalculoIn, db: Session = Depends(get_db), usuario: Usuario =
         return servicio.calcular(db, usuario, datos)
 
 
-@router.post("/odoo", response_model=OdooOut, status_code=status.HTTP_202_ACCEPTED)
-def pasar_a_odoo(datos: OdooIn, db: Session = Depends(get_db), usuario: Usuario = Depends(_puede)) -> OdooOut:
+@router.post("/odoo", response_model=PaseOut, status_code=status.HTTP_202_ACCEPTED)
+def pasar_a_odoo(datos: ElegidosIn, db: Session = Depends(get_db), usuario: Usuario = Depends(_puede)) -> PaseOut:
     """The customer and products just chosen: the ones that are not in Odoo go by themselves, nobody waits for it."""
     return servicio.pasar_a_odoo(db, usuario, datos.cust_id, datos.item_ids)
 
 
-@router.get("/odoo", response_model=OdooOut, dependencies=[Depends(_puede)])
+@router.get("/odoo", response_model=PaseOut, dependencies=[Depends(_puede)])
 def estado_en_odoo(
     cust_id: Optional[Id] = None,
     item_id: list[Id] = Query(default=[], max_length=200),
     db: Session = Depends(get_db),
-) -> OdooOut:
+) -> PaseOut:
     """Which of them are not in Odoo yet, and why."""
     return servicio.estado_en_odoo(db, cust_id, item_id)
 

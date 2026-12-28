@@ -42,6 +42,9 @@ export default function ModalTesla({
 
     const handleEsc = (e) => {
       if (e.key === 'Escape') {
+        // Taken: this closes only the modal. By the time the listeners on `window` (a side panel behind it) get the
+        // same key the modal is already unmounted, so they cannot see that it was open.
+        e.preventDefault();
         onClose();
       }
     };

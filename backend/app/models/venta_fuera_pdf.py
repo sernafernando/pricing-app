@@ -151,7 +151,8 @@ class VentaFueraOperacion(Base):
 
     `origen` 'pdf': created by a detailed report upload (`carga_id`). `origen` 'gbp': loaded live from the GBP mirror
     (`ct_transaction`, `app.services.ventas_fuera_gbp.operaciones`, live-GBP study §10 slice 3), with no upload; a PDF
-    upload never replaces nor duplicates one (`app.services.ventas_fuera_gbp.vigencia`)."""
+    upload never replaces nor duplicates one (`app.services.ventas_fuera_gbp.vigencia`). `origen` 'pricing': issued from
+    a sale loaded in Pricing (`app.services.sale_operations`)."""
 
     __tablename__ = "ventas_fuera_operaciones"
 

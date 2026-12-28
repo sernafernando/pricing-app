@@ -2186,7 +2186,65 @@ button.etiquetaOn:hover {
   font-size: 12px;
 }
 
-/* Forward dialog. */
+/* The clip's menu: over the reply box. */
+.menuAdjuntar {
+  position: relative;
+  flex: none;
+}
+
+.menuAdjuntarLista {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  left: 0;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  width: 212px;
+  padding: 4px 0;
+  border: 1px solid var(--cf-border-default);
+  border-radius: 12px;
+  background: var(--cf-bg-card);
+  box-shadow: var(--cf-shadow-modal);
+}
+
+.menuAdjuntarLista button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  border: 0;
+  background: transparent;
+  color: var(--cf-text-primary);
+  font: inherit;
+  font-size: 14px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.menuAdjuntarLista button:is(:hover, :focus-visible) {
+  background: var(--cf-bg-hover);
+  outline: none;
+}
+
+/* A contact card, next to the media cards (`.media`). */
+.contactoIcono {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  color: var(--cf-accent-blue);
+  background: var(--cf-bg-card);
+}
+
+.contactoDatos {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* Forward and share-a-contact dialogs. */
 .reenviar {
   display: flex;
   flex-direction: column;
