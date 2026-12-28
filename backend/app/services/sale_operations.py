@@ -420,7 +420,7 @@ def _beat_a_symbolic_cost(line: dict) -> bool:
     """A person typed $ 0 or $ 1 on it and it has the real cost."""
     fix = line["override"]
     typed = fix and fix["costo_unitario"]
-    return typed is not None and _is_symbolic(typed) and not _is_symbolic(line["precio_costo"])
+    return typed is not None and _is_symbolic(typed * line["cantidad"]) and not _is_symbolic(line["precio_costo"])
 
 
 def _sales_of(db: Session, operation_ids: Sequence[int]) -> dict[int, tuple[int, Optional[int]]]:

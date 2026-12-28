@@ -593,6 +593,27 @@ def test_recosting_the_shipping_lines_of_tienda_nube_leaves_it(db, carrier, char
     assert _shipping(db) == {1: [(charge or 0, 3500)]}
 
 
+def test_the_limit_is_on_what_the_whole_line_costs(client, db, carrier, usuario, shipping_product) -> None:
+    sale = _sale(db)
+    _issued(db, sale, 1, charge=4000).lineas[1].cantidad = 2
+    _shipment(db, sale, carrier)
+    _sync(db)
+    overrides.guardar(db, _charge_line(db).id, {"costo_unitario": 0.6}, False, usuario.id)
+    line = _list(client)["operaciones"][0]["lineas"][1]
+    assert (line["costo"], line["envios_reales"]) == (1.2, [])
+
+
+def test_a_fix_on_the_row_of_its_own_does_not_take_the_shipping_away(client, db, carrier, usuario) -> None:
+    """It has no units, so no cost can be typed on it (the screen offers no fix there): the real one stays, once."""
+    sale = _sale(db)
+    _issued(db, sale, 1)
+    _shipment(db, sale, carrier)
+    _sync(db)
+    overrides.guardar(db, _charge_line(db).id, {"costo_unitario": 2800}, False, usuario.id)
+    _sync(db)
+    assert _list(client)["operaciones"][0]["costo"] == 5500.0
+
+
 def test_recosting_leaves_the_real_cost_beside_a_symbolic_one(db, carrier, usuario, shipping_product) -> None:
     sale = _sale(db)
     invoice = _issued(db, sale, 1, charge=4000)
