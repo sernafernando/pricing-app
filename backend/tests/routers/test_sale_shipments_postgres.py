@@ -817,30 +817,33 @@ def test_the_others_are_scanned_as_before(client, db, depot) -> None:
         assert (again.status_code, again.json()["error"]["code"]) == (409, "YA_PISTOLEADA")
 
 
-def test_one_on_its_way_stays_in_the_lists(client, db, depot) -> None:
-    """Somebody has to go and get it. Its other package goes on, until Preparación takes it out."""
-    assert depot.scan(depot.number, bulto=1, total_bultos=3).status_code == 200
-    assert _cancel(client, depot.sale).status_code == 200
-    assert depot.number in _seen_by_the_depot(client)["list"]
-    assert depot.scan(depot.number, bulto=2, total_bultos=3).status_code == 200
-    _row(db, depot.number).flag_envio = "envio_cancelado"
-    db.flush()
-    assert depot.scan(depot.number, bulto=3, total_bultos=3).status_code == 410
-    assert _row(db, depot.number).pistoleado_at is None
-
-
-@pytest.mark.parametrize("left", ["scanned", "shipped"])
-def test_one_that_left_before_the_annulment_reads_as_before(client, db, depot, left) -> None:
-    if left == "scanned":
-        assert depot.scan(depot.number).status_code == 200
+@pytest.mark.parametrize("left", ["one_package", "shipped"])
+def test_what_was_not_scanned_before_the_annulment_is_refused(client, db, depot, left) -> None:
+    """It stays in the lists: somebody has to go and get what left. But there is nothing more of it to scan."""
+    if left == "one_package":
+        assert depot.scan(depot.number, bulto=1, total_bultos=2).status_code == 200
     else:
         _row(db, depot.number).manual_status = "shipped"
         db.flush()
+    scanned = _row(db, depot.number).pistoleado_bultos
+    assert _cancel(client, depot.sale).status_code == 200
+    seen = _seen_by_the_depot(client)
+    assert depot.number in seen["list"] & seen["page"] & seen["export"]
+    assert seen["counts"] == [4, 4, 4, 4, 3]  # the last one, of what there is to scan
+    for package in (1, 2):
+        r = depot.scan(depot.number, bulto=package, total_bultos=2)
+        assert (r.status_code, r.json()["error"]["code"]) == (410, "VENTA_ANULADA")
+    row = _row(db, depot.number)
+    assert (row.pistoleado_at, row.pistoleado_bultos) == (None, scanned)
+
+
+def test_one_scanned_before_the_annulment_reads_as_before(client, depot) -> None:
+    assert depot.scan(depot.number).status_code == 200
     assert _cancel(client, depot.sale).status_code == 200
     seen = _seen_by_the_depot(client)
     assert depot.number in seen["list"] & seen["page"] & seen["export"]
     assert seen["counts"] == [4] * 5
-    assert depot.scan(depot.number).status_code == (409 if left == "scanned" else 200)
+    assert depot.scan(depot.number).status_code == 409
 
 
 def test_a_scan_that_waited_for_the_annulment_is_refused(engine, committed) -> None:

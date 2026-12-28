@@ -333,17 +333,18 @@ def is_for_the_depot() -> ColumnElement[bool]:
         func.coalesce(EtiquetaEnvio.pistoleado_bultos, "") != "",
         func.coalesce(func.nullif(EtiquetaEnvio.manual_status, ""), READY) != READY,
     )
+    return or_(can_be_scanned(), and_(EtiquetaEnvio.flag_envio.is_(None), on_its_way))
+
+
+def can_be_scanned() -> ColumnElement[bool]:
+    """SQL: every shipment but the ones of an annulled sale, also the packages that one on its way still lacks. One that
+    was scanned whole reads as scanned."""
     annulled = (
         exists()
         .where(VentaPedido.id == EtiquetaEnvio.sale_order_id, VentaPedido.estado == ANULADO)
         .correlate(EtiquetaEnvio)
     )
-    return or_(
-        EtiquetaEnvio.sale_order_id.is_(None),
-        EtiquetaEnvio.pistoleado_at.is_not(None),
-        and_(EtiquetaEnvio.flag_envio.is_(None), on_its_way),
-        ~annulled,
-    )
+    return or_(EtiquetaEnvio.sale_order_id.is_(None), EtiquetaEnvio.pistoleado_at.is_not(None), ~annulled)
 
 
 def take_for_scan(db: Session, shipment: EtiquetaEnvio) -> bool:
@@ -352,7 +353,7 @@ def take_for_scan(db: Session, shipment: EtiquetaEnvio) -> bool:
     if shipment.sale_order_id is None:
         return True
     db.refresh(shipment, with_for_update={"of": EtiquetaEnvio})
-    return bool(db.scalar(select(is_for_the_depot()).where(EtiquetaEnvio.id == shipment.id)))
+    return bool(db.scalar(select(can_be_scanned()).where(EtiquetaEnvio.id == shipment.id)))
 
 
 # --- What is done to it in Envíos --------------------------------------------------------------------------------
