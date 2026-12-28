@@ -21,7 +21,7 @@ pytestmark = pytest.mark.postgres
 
 _VERSIONS = Path(__file__).parents[2] / "alembic" / "versions"
 _FILE = _VERSIONS / "20270201_mercadopago_transferencias.py"
-_TASK = _VERSIONS / "20270208_mp_report_task.py"
+_TASK = _VERSIONS / "20270210_mp_report_task.py"
 _TABLAS = ("mp_informes", "mp_transferencias")
 _PADRES = [
     "CREATE TABLE usuarios (id int PRIMARY KEY)",

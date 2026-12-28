@@ -1,6 +1,6 @@
 """Mercado Pago reports: the task Mercado Pago opened for each one, and its last state
 
-Revision ID: 20270208_mp_report_task
+Revision ID: 20270210_mp_report_task
 Revises: 20270206_wa_contact_cards
 Create Date: 2026-12-28
 
@@ -13,7 +13,7 @@ from typing import Sequence, Union
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "20270208_mp_report_task"
+revision: str = "20270210_mp_report_task"
 down_revision: Union[str, None] = "20270206_wa_contact_cards"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
