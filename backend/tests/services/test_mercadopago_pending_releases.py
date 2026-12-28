@@ -46,7 +46,7 @@ class Search:
         self.calls: list[dict] = []
         self.fail: dict[str, int] = {}  # day -> HTTP code
         self.on_page = lambda params, rows: rows
-        self.extra_total = 0
+        self.fail_furthest = False
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         assert (request.method, request.url.path) == ("GET", "/v1/payments/search")
@@ -55,13 +55,15 @@ class Search:
         assert p["range"] == "money_release_date" and p["collector.id"] == "123"
         if p["begin_date"][:10] in self.fail and p["limit"] != "1":
             return httpx.Response(self.fail[p["begin_date"][:10]], text="texto interno")
+        if self.fail_furthest and p["limit"] == "1":
+            return httpx.Response(400, text="texto interno")
         first, last = (datetime.fromisoformat(p[k]) for k in ("begin_date", "end_date"))
         rows = [r for r in self.payments if first <= datetime.fromisoformat(r["money_release_date"]) <= last]
         rows.sort(key=lambda r: r[p["sort"]], reverse=p["criteria"] == "desc")
         page = rows[int(p["offset"]) : int(p["offset"]) + int(p["limit"])]
         if p["limit"] != "1":
             page = self.on_page(p, page)
-        return httpx.Response(200, json={"results": page, "paging": {"total": len(rows) + self.extra_total}})
+        return httpx.Response(200, json={"results": page, "paging": {"total": len(rows)}})
 
     @property
     def days_read(self) -> list[str]:
@@ -251,11 +253,43 @@ def test_an_old_reading_of_today_is_not_told_as_todays(see, run, monkeypatch):
     assert answer["hoy"]["estado"] == "incompleto" and answer["total_pendiente"] is None
 
 
-@pytest.mark.parametrize("code", [429, 500])
-def test_mercado_pago_down_or_asking_to_wait_stops_the_pass(run, mp, code):
-    mp.fail = {TODAY: code}
+def test_asked_to_wait_it_stops_the_pass(run, mp):
+    mp.fail = {TODAY: 429}
     assert run() == {"read": 0, "failed": 1}
     assert mp.days_read == [TODAY]
+
+
+def test_mercado_pago_down_stops_the_pass_at_the_second_failure(run, mp):
+    mp.fail = {TODAY: 500, TOMORROW: 500, LAST: 500}
+    assert run() == {"read": 0, "failed": 2}
+
+
+def test_a_day_that_always_fails_does_not_stop_the_others(see, run, mp):
+    mp.fail = {TOMORROW: 500, "2026-12-30": 500}
+    run()
+    run()  # the ones that failed go last
+    assert see()["dias_incompletos"] == [TOMORROW, "2026-12-30"]
+    assert mp.days_read[3] == LAST
+
+
+def test_if_the_furthest_day_is_not_known_the_rest_is_read_but_there_ends_up_no_total(see, run, mp, monkeypatch):
+    run()
+    mp.fail_furthest = True
+    _later(monkeypatch, hours=2)
+    assert run() == {"read": 3, "failed": 1}
+    _later(monkeypatch, hours=6, minutes=1)
+    run()
+    answer = see()
+    # New sales could go beyond the last day we know: that one gets old, and with it the total.
+    assert answer["hoy"]["pendiente"] and answer["dias_incompletos"] == [LAST] and answer["total_pendiente"] is None
+
+
+def test_a_later_payment_already_credited_is_told_apart(see, run, mp):
+    mp.payments.append(_payment(40, TOMORROW, 5, money_release_status="released"))
+    run()
+    tomorrow = see()["proximos"][0]
+    assert _amount(tomorrow["pendiente"])[0] == 1
+    assert tomorrow["aparte"] == [{"motivo": "ya acreditado antes de su fecha", "cantidad": 1}]
 
 
 def test_stopping_leaves_the_rest_for_the_next_pass(see, run):

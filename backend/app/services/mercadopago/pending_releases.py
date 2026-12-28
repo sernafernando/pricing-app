@@ -18,7 +18,7 @@ from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.models.mercadopago_releases import MpReleaseDay, MpReleasePayment
 from app.services.mercadopago import informes
-from app.services.mercadopago.cliente import PAGINA, PAGOS, MpCliente, MpError, MpSinRespuesta
+from app.services.mercadopago.cliente import PAGINA, PAGOS, MpCliente, MpError, MpEspera, MpSinRespuesta
 
 logger = logging.getLogger(__name__)
 
@@ -166,18 +166,25 @@ def _store(session: SessionFactory, day: date, payments: list[dict[str, Any]], r
         db.query(MpReleaseDay).filter(MpReleaseDay.day == day).update({"read_at": read_at, "last_error": None})
 
 
+def _failed(session: SessionFactory, day: date, reason: str) -> None:
+    with session() as db:
+        db.query(MpReleaseDay).filter(MpReleaseDay.day == day).update({"last_error": reason[:300]})
+
+
 def refresh(
     session: SessionFactory,
     stop: Callable[[], bool] = lambda: False,
     create_client: Callable[[], ReleasesClient] = ReleasesClient,
 ) -> dict[str, int]:
-    """Reads the days whose copy is old, today first. No database session is open while Mercado Pago is called."""
+    """Reads the days whose copy is old: today, the others, and last the ones that failed before. No database session is open while Mercado Pago is called."""
     now = informes.ahora()
     today = now.date()
     with session() as db:
         for model in (MpReleasePayment, MpReleaseDay):
             db.query(model).filter(model.day < today).delete(synchronize_session=False)
-        known = {row.day: _due(row, today, now) for row in db.query(MpReleaseDay)}
+        rows = db.query(MpReleaseDay).all()
+        known = {row.day: _due(row, today, now) for row in rows}
+        failing = {row.day for row in rows if row.last_error}
     # The furthest day is asked again with the others: new sales push it forward.
     look_further = len(known) < 2 or any(due for day, due in known.items() if day != today)
     result = {"read": 0, "failed": 0}
@@ -188,13 +195,20 @@ def refresh(
             try:
                 last = client.furthest_day(today)
             except MpError as exc:
-                logger.warning("mercadopago.releases: the last day was not read: %s", exc)
-                return {"read": 0, "failed": 1}
+                logger.warning("mercadopago.releases: the furthest day was not read: %s", exc)
+                result["failed"] = 1
+                if not known or isinstance(exc, MpSinRespuesta):
+                    return result
+                # There may be payments beyond the last day we know: it is left to get old, so there is no total.
+                last = max(known)
+                known[last] = False
+                _failed(session, last, str(exc))
             new = [d for n in range((last - today).days + 1) if (d := today + timedelta(days=n)) not in known]
             with session() as db:
                 db.add_all([MpReleaseDay(day=day) for day in new])
             known.update(dict.fromkeys(new, True))
-        for day in sorted(day for day, due in known.items() if due):
+        unanswered = 0
+        for day in sorted((day for day, due in known.items() if due), key=lambda d: (d != today, d in failing, d)):
             if stop():
                 break
             started = informes.ahora().astimezone(UTC)
@@ -203,9 +217,9 @@ def refresh(
             except MpError as exc:
                 result["failed"] += 1
                 logger.warning("mercadopago.releases: %s not read: %s", day, exc)
-                with session() as db:
-                    db.query(MpReleaseDay).filter(MpReleaseDay.day == day).update({"last_error": str(exc)[:300]})
-                if isinstance(exc, MpSinRespuesta):  # down, or asking us to wait: the next pass goes on
+                _failed(session, day, str(exc))
+                unanswered += isinstance(exc, MpSinRespuesta)
+                if isinstance(exc, MpEspera) or unanswered == 2:  # asking us to wait, or down: the next pass goes on
                     break
                 continue
             _store(session, day, payments, started)
@@ -255,6 +269,8 @@ def _day(row: MpReleaseDay, payments: list[MpReleasePayment], today: date, now: 
         if payment.status in _NOT_OURS:
             continue
         reason = _apart(payment)
+        if not reason and payment.release_status == "released" and row.day != today:
+            reason = "ya acreditado antes de su fecha"
         if reason:
             apart[reason] = apart.get(reason, 0) + 1
         else:
