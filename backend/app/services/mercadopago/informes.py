@@ -89,6 +89,7 @@ class Dia:
     completable: bool = False  # held without the columns, and the account's reports have them now
     releer: MpInforme | None = None  # its report is made and could not be read: that one is read, no other is asked
     fallido: MpInforme | None = None  # its last request failed, and until `reintento` no other is asked
+    motivo: str | None = None  # why, by the last thing tried
     reintento: datetime | None = None
 
 
@@ -114,6 +115,12 @@ def dias(db: Session, desde: date, hasta: date) -> list[Dia]:
     return [_dia(desde + timedelta(days=n), informes, momento, las_trae) for n in range((hasta - desde).days + 1)]
 
 
+def _ajeno_sin_leer(informe: MpInforme) -> bool:
+    """A report we did not ask for (`_usar_hechos`) and could not read: it says nothing about ours, and never stops
+    asking for one."""
+    return informe.estado == FALLO and bool(informe.archivo) and not informe.generado_at
+
+
 def _reintento(propios: list[MpInforme]) -> datetime | None:
     """If the newest report failed, from when another can be asked. Reading again one already made spends nothing."""
     if not propios or propios[0].estado != FALLO:
@@ -129,23 +136,26 @@ def _dia(fecha: date, informes: list[MpInforme], momento: datetime, las_trae: bo
         return Dia(fecha, ABIERTO)
     propios = [i for i in informes if i.desde <= fecha <= i.hasta]
     en_curso = next((i for i in propios if i.estado in EN_CURSO), None)
-    reintento = _reintento(propios)
-    espera = (propios[0], reintento) if reintento and momento < reintento else (None, None)
+    pedidos = [i for i in propios if not _ajeno_sin_leer(i)]
+    reintento = _reintento(pedidos)
+    espera = {}
+    if reintento and momento < reintento:
+        espera = {"fallido": pedidos[0], "motivo": propios[0].error, "reintento": reintento}
     sin_leer = next(
-        (i for i in propios if i.estado == FALLO and i.archivo and con_zona(i.corte_at) >= fin(fecha)), None
+        (i for i in pedidos if i.estado == FALLO and i.archivo and con_zona(i.corte_at) >= fin(fecha)), None
     )
     for informe in propios:
         corte = con_zona(informe.corte_at)
         if informe.estado == LISTO and (corte >= fin(fecha) or (fecha == hoy and momento - corte < VIGENCIA_HOY)):
             completable = las_trae and not _con_columnas(informe) and not en_curso
-            if completable and espera[0]:
-                return Dia(fecha, LISTO, informe, False, None, *espera)
+            if completable and espera:
+                return Dia(fecha, LISTO, informe, **espera)
             mejor = sin_leer if completable and sin_leer and sin_leer.id > informe.id else None
             return Dia(fecha, LISTO, informe, completable, mejor)
     if en_curso:
         return Dia(fecha, PENDIENTE, en_curso)
-    if espera[0]:
-        return Dia(fecha, FALLO, propios[0], False, None, *espera)
+    if espera:
+        return Dia(fecha, FALLO, pedidos[0], **espera)
     return Dia(fecha, FALTA, releer=sin_leer)
 
 
@@ -154,11 +164,10 @@ def tramos(cobertura: list[Dia]) -> list[dict[str, Any]]:
     grupos: list[dict[str, Any]] = []
     for dia in cobertura:
         estado = "en preparación" if dia.estado == PENDIENTE else dia.estado
-        motivo = dia.fallido.error if dia.fallido else None
         ultimo = grupos[-1] if grupos else None
         if ultimo and (ultimo["estado"], ultimo["motivo"], ultimo["reintentar_desde"]) == (
             estado,
-            motivo,
+            dia.motivo,
             dia.reintento,
         ):
             ultimo["hasta"] = dia.fecha
@@ -168,7 +177,7 @@ def tramos(cobertura: list[Dia]) -> list[dict[str, Any]]:
                     "desde": dia.fecha,
                     "hasta": dia.fecha,
                     "estado": estado,
-                    "motivo": motivo,
+                    "motivo": dia.motivo,
                     "reintentar_desde": dia.reintento,
                 }
             )
@@ -224,15 +233,17 @@ def _ya_hechos(db: Session, desde: date, hasta: date) -> list[dict[str, Any]]:
 def _usar_hechos(db: Session, cobertura: list[Dia], hechos: list[dict[str, Any]], usuario_id: int) -> bool:
     """The days that wait are read from a report made after their failure (on the website, or ours that came late): it
     asks Mercado Pago for nothing, so it neither waits nor counts. True: days already held will be completed."""
+    sin_leer = db.query(MpInforme.archivo).filter(MpInforme.estado == FALLO, MpInforme.archivo.isnot(None))
+    ya_leidos = {nombre for (nombre,) in sin_leer}
     por_archivo: dict[str, list[Dia]] = {}
     for dia in cobertura:
         if not dia.fallido:
             continue
-        # An older one was already looked at before asking for the one that failed; an unread one is read again apart.
+        # An older one was already looked at before asking for the one that failed; one that could not be read is not tried again.
         nuevos = [
             i
             for i in hechos
-            if i["file_name"] != dia.fallido.archivo
+            if i["file_name"] not in ya_leidos
             and (creado := _momento(i.get("date_created")))
             and creado > con_zona(dia.fallido.pedido_at)
         ]
@@ -502,6 +513,8 @@ def _avanzar(sesion: Sesion, cliente: MpCliente, lista: list[dict[str, Any]], pe
         except MpError as exc:
             if isinstance(exc, MpNoEsta) and not any(i.get("file_name") == informe["file_name"] for i in lista):
                 _olvidar(sesion, pedido)
+            if not pedido.generado_at:
+                raise MpError(f"Hay un informe hecho en Mercado Pago, pero no se pudo leer. {exc}") from exc
             raise MpError(
                 f"Mercado Pago ya hizo el informe, pero no se pudo leer. Se vuelve a leer ese, sin pedir otro. {exc}"
             ) from exc

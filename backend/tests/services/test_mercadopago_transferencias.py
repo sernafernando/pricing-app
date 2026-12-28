@@ -768,8 +768,8 @@ def test_without_a_newer_finished_report_the_wait_goes_on(client, auth_headers, 
     assert db.query(MpInforme).count() == 3 and mp.creados == []
 
 
-def test_a_website_report_that_cannot_be_read_does_not_ask_for_another(
-    client, auth_headers, ver, mp, correr, db, active_user
+def test_a_website_report_that_cannot_be_read_neither_asks_now_nor_blocks_the_next_request(
+    client, auth_headers, ver, mp, correr, db, active_user, monkeypatch
 ):
     _fallidos(db, active_user.id)
     mp.listo(*WEB)
@@ -778,6 +778,13 @@ def test_a_website_report_that_cannot_be_read_does_not_ask_for_another(
         _pedir(client, auth_headers)
         correr()
     assert db.query(MpInforme).count() == 4 and mp.creados == []
+    (tramo,) = _get(client, auth_headers, sentido="enviadas")["enviadas"]["tramos"]
+    assert "no se pudo leer" in tramo["motivo"] and "sin pedir otro" not in tramo["motivo"]
+    assert tramo["reintentar_desde"] == "2026-12-28T20:00:00-03:00"  # reading it does not make the wait longer
+    monkeypatch.setattr(informes, "ahora", lambda: AHORA + timedelta(hours=8, minutes=1))
+    _pedir(client, auth_headers)
+    correr()
+    assert len(mp.creados) == 1
 
 
 def test_days_held_without_the_destination_also_say_when_and_use_the_website_report(
