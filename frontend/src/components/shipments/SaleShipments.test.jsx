@@ -6,7 +6,7 @@ import { MemoryRouter } from 'react-router-dom';
 import SaleShipments from './SaleShipments';
 import api from '../../services/api';
 import { printZpl } from '../../services/zebraPrint';
-import { SHIPMENT, SHIPMENTS } from '../../test/saleShipmentsFixtures';
+import { CHARGE, SHIPMENT, SHIPMENTS, TYPED, WAIVED, withCharges } from '../../test/saleShipmentsFixtures';
 
 let permissions;
 let live;
@@ -243,5 +243,126 @@ describe('the sale moves', () => {
   it('annulled without a shipment there is no box', async () => {
     await show(SHIPMENTS.noPermission, { cancelled: true });
     expect(box()).toBeNull();
+  });
+});
+
+describe('what the customer is charged', () => {
+  const PRICE = 'Se le cobra al cliente, con IVA';
+  let quote;
+  beforeEach(() => {
+    quote = { zone: 'Cordón 1', size: 'mediano', price: '8500.00' };
+  });
+  const showCharging = async (data, props) => {
+    const view = await show(data, props);
+    const answer = api.get.getMockImplementation();
+    api.get.mockImplementation((url, options) =>
+      url === `${URL}/precio` ? Promise.resolve({ data: { ...quote } }) : answer(url, options),
+    );
+    return view;
+  };
+  const charged = () => screen.getAllByText('Se le cobra al cliente').map((term) => term.nextSibling.textContent);
+
+  it('the window says it before saving, and Pricing puts it', async () => {
+    const user = userEvent.setup();
+    await showCharging(withCharges());
+    await user.click(button('Cargar envío'));
+    expect(await dialog().findByDisplayValue('8500')).toBe(dialog().getByLabelText(PRICE));
+    expect(dialog().getByLabelText('Tamaño')).toHaveValue('mediano');
+    expect(dialog().getByText('Cordón 1, mediano. Lo podés cambiar.')).toBeVisible();
+    api.post.mockResolvedValue({ data: withCharges(CHARGE) });
+    await user.click(dialog().getByRole('button', { name: 'Crear envío' }));
+    await screen.findByRole('status');
+    expect(api.post.mock.calls[0][1].charge).toEqual({ size: null, price: null, waived: false });
+    expect(charged()).toEqual(['$ 8.500,00 · Cordón 1, mediano']);
+  });
+
+  it('asks for what it does not know, and sends what is written', async () => {
+    const user = userEvent.setup();
+    quote = { zone: null, size: null, price: null };
+    await showCharging(withCharges());
+    await user.click(button('Cargar envío'));
+    expect(await dialog().findByText('Ese código postal no tiene zona: escribí el precio')).toBeVisible();
+    expect(dialog().getByText('Un producto no tiene medidas: elegilo')).toBeVisible();
+    await user.selectOptions(dialog().getByLabelText('Tamaño'), 'Grande');
+    await user.type(dialog().getByLabelText(PRICE), 'x');
+    expect(dialog().getByRole('button', { name: 'Crear envío' })).toBeDisabled();
+    await user.clear(dialog().getByLabelText(PRICE));
+    await user.type(dialog().getByLabelText(PRICE), '7.000,50');
+    api.post.mockResolvedValue({ data: withCharges(TYPED) });
+    await user.click(dialog().getByRole('button', { name: 'Crear envío' }));
+    await screen.findByRole('status');
+    expect(api.post.mock.calls[0][1].charge).toEqual({ size: 'grande', price: '7000.50', waived: false });
+  });
+
+  it('is given for free in the window', async () => {
+    const user = userEvent.setup();
+    await showCharging(withCharges());
+    await user.click(button('Cargar envío'));
+    await user.click(dialog().getByLabelText(/Bonificar el envío/));
+    api.post.mockResolvedValue({ data: withCharges(WAIVED) });
+    await user.click(dialog().getByRole('button', { name: 'Crear envío' }));
+    await screen.findByRole('status');
+    expect(api.post.mock.calls[0][1].charge).toEqual({ size: null, price: null, waived: true });
+    expect(charged()).toEqual(['Bonificado (eran $ 8.500,00)']);
+  });
+
+  it('a second one is charged only on purpose', async () => {
+    const user = userEvent.setup();
+    await showCharging(withCharges(CHARGE, null));
+    expect(charged()).toEqual(['$ 8.500,00 · Cordón 1, mediano', 'No se le cobra']);
+    await user.click(button('Cargar otro envío'));
+    expect(dialog().getByLabelText(/Cobrarle también/)).not.toBeChecked();
+    expect(dialog().queryByLabelText(PRICE)).toBeNull();
+    api.post.mockResolvedValue({ data: withCharges(CHARGE, null, null) });
+    await user.click(dialog().getByRole('button', { name: 'Crear envío' }));
+    await screen.findByRole('status');
+    expect(api.post.mock.calls[0][1].charge).toBeUndefined();
+
+    await user.click(screen.getAllByRole('button', { name: 'Cobrar este envío' })[0]);
+    expect(dialog().getByLabelText(/Cobrarle también/)).toBeChecked();
+    api.put.mockResolvedValue({ data: withCharges(CHARGE, CHARGE, null) });
+    await user.click(dialog().getByRole('button', { name: 'Guardar' }));
+    await waitFor(() => expect(api.put).toHaveBeenCalled());
+    expect(api.put.mock.calls[0][1].charge).toEqual({ size: null, price: null, waived: false });
+  });
+
+  it('correcting keeps what a person decided', async () => {
+    const user = userEvent.setup();
+    await showCharging(withCharges({ ...TYPED, size: 'grande', size_by_hand: true }));
+    await user.click(button('Corregir'));
+    expect(dialog().getByLabelText(PRICE)).toHaveValue('7000');
+    expect(await dialog().findByText(/Borralo para usar el de la tabla: \$\s8.500,00/)).toBeVisible();
+    api.put.mockResolvedValue({ data: withCharges(TYPED) });
+    await user.click(dialog().getByRole('button', { name: 'Guardar' }));
+    await waitFor(() => expect(api.put).toHaveBeenCalled());
+    expect(api.put.mock.calls[0][1].charge).toEqual({ size: 'grande', price: '7000.00', waived: false });
+  });
+
+  it('a table that changed does not move the price of a loaded one', async () => {
+    const user = userEvent.setup();
+    quote.price = '9999.00';
+    await showCharging(withCharges(CHARGE));
+    await user.click(button('Corregir'));
+    expect(await dialog().findByDisplayValue('8500')).toBeVisible();
+  });
+
+  it('the sale is read again when it changes, and only then', async () => {
+    const onChange = vi.fn();
+    const { change } = await showCharging(withCharges(CHARGE), { onChange });
+    change({ version: 'v2' });
+    await waitFor(() => expect(reads()).toBe(2));
+    expect(onChange).not.toHaveBeenCalled();
+    answers(withCharges(null)); // cancelled in Envíos, or corrected by another person
+    change({ version: 'v3' });
+    await waitFor(() => expect(onChange).toHaveBeenCalledTimes(1));
+  });
+
+  it('an invoiced sale is not charged any more, and unsaved changes come first', async () => {
+    const { change } = await showCharging({ ...withCharges(null), can_charge: false });
+    expect(charged()).toEqual(['No se le cobra']);
+    expect(button('Cobrar este envío')).toBeNull();
+    api.get.mockResolvedValue({ data: withCharges(CHARGE) });
+    change({ unsaved: true, version: 'v2' });
+    await waitFor(() => expect(button('Corregir')).toBeDisabled());
   });
 });

@@ -6,6 +6,7 @@ import userEvent from '@testing-library/user-event';
 import VentaFueraPedidos from './VentaFueraPedidos';
 import api from '../services/api';
 import { INVOICES } from '../test/saleInvoicesFixtures';
+import { CHARGE, TYPED, WAIVED } from '../test/saleShipmentsFixtures';
 import {
   CABLE,
   MOUSE,
@@ -14,6 +15,7 @@ import {
   PEDIDO_CONFIRMADO,
   responder,
   responderPost,
+  withShipping,
 } from '../test/ventaFueraPedidosFixtures';
 
 let permisos;
@@ -653,5 +655,88 @@ describe('annulling a sale', () => {
     await user.click(anular());
     expect(await screen.findByRole('alert')).toHaveTextContent('primero hacé la nota de crédito');
     expect(screen.getByLabelText('Motivo')).toHaveValue('Se arrepintió');
+  });
+});
+
+describe('the shipping of the sale', () => {
+  const linea = () => within(screen.getByText('Gastos de envío').closest('li'));
+  const precio = () => linea().getByRole('textbox', { name: 'Precio con IVA del envío' });
+  const enviado = () => api.put.mock.calls[0][1].lineas.at(-1);
+  async function abrir(charge, cambios = {}) {
+    const user = userEvent.setup();
+    const venta = { ...withShipping(charge), ...cambios };
+    api.get.mockImplementation(responder({ '/41': venta }));
+    api.put.mockResolvedValue({ data: { ...venta, actualizado_el: 'despues' } });
+    render(<VentaFueraPedidos />);
+    await abrirBorrador(user);
+    return { user, venta };
+  }
+
+  it('is a line of its own: no quantity, no way to take it out, and nobody asks for its product', async () => {
+    await abrir(CHARGE);
+    expect(linea().getByText('Cordón 1 · Mediano · IVA 21 %')).toBeVisible();
+    expect(linea().getByText('Precio de la tabla')).toBeVisible();
+    expect(precio()).toHaveValue('8500');
+    expect(linea().queryByRole('textbox', { name: /Cantidad/ })).toBeNull();
+    expect(linea().queryByRole('button', { name: /Quitar/ })).toBeNull();
+    const [, { params }] = api.get.mock.calls.find(([url]) => url.endsWith('/productos/elegidos'));
+    expect(params.item_id).toEqual([7001, 7002]);
+  });
+
+  it('one click gives it for free, and another charges it again', async () => {
+    const { user } = await abrir(CHARGE);
+    await user.click(linea().getByRole('button', { name: 'Bonificar' }));
+    expect(precio()).toBeDisabled();
+    expect(linea().getByText(/Se bonifica al guardar. No se le cobra al cliente./)).toBeVisible();
+    await waitFor(() => expect(total()).toHaveTextContent('$ 1.469,82'));
+    await user.click(linea().getByRole('button', { name: 'Volver a cobrar' }));
+    await waitFor(() => expect(total()).toHaveTextContent('$ 9.969,8'));
+    await user.click(linea().getByRole('button', { name: 'Bonificar' }));
+    await user.click(guardar());
+    await waitFor(() => expect(api.put).toHaveBeenCalled());
+    expect(enviado()).toEqual({ item_id: 460, cantidad: 1, linea_id: 903, shipping: { price: null, waived: true } });
+  });
+
+  it('says who gave it for free and when', async () => {
+    await abrir(WAIVED);
+    expect(linea().getByText(/Bonificado por Ana Demo, .*28\/12/)).toBeVisible();
+  });
+
+  it('a typed price stays and the one of the table is one click away', async () => {
+    const { user } = await abrir(TYPED);
+    expect(precio()).toHaveValue('7000');
+    await user.clear(precio());
+    await user.type(precio(), 'x');
+    expect(linea().getByText('Precio: por ejemplo 1.234,50')).toBeVisible();
+    await user.clear(precio());
+    await user.type(precio(), '6.500');
+    await user.click(await linea().findByRole('button', { name: /Usar el de la tabla \$ 8.500,00/ }));
+    expect(precio()).toHaveValue('8500');
+    await user.click(guardar());
+    await waitFor(() => expect(api.put).toHaveBeenCalled());
+    expect(enviado().shipping).toEqual({ price: null, waived: false });
+  });
+
+  it('stays at the end when a product is added, as it is saved', async () => {
+    const { user } = await abrir(CHARGE);
+    await buscar(user, 'Producto', 'demo', /Cable de red/);
+    const lineas = screen.getByText('Gastos de envío').closest('ul').children;
+    expect(lineas).toHaveLength(4);
+    expect(lineas[3]).toHaveTextContent('Gastos de envío');
+  });
+
+  it('is not a sale on its own', async () => {
+    const { user } = await abrir(CHARGE);
+    for (const quitar of screen.getAllByRole('button', { name: /^Quitar / })) await user.click(quitar);
+    await user.click(guardar());
+    expect(screen.getByRole('alert')).toHaveTextContent('Falta elegir un producto.');
+  });
+
+  it('what was given for free says so when the sale is closed', async () => {
+    const user = userEvent.setup();
+    api.get.mockImplementation(responder({ '/40': { ...withShipping(WAIVED), id: 40, estado: 'confirmado', editable: false } }));
+    render(<VentaFueraPedidos />);
+    await user.click(await screen.findByRole('button', { name: /Abrir la venta 40/ }));
+    expect(await screen.findByText(/460 · 1 × .* · Bonificado/)).toBeVisible();
   });
 });
