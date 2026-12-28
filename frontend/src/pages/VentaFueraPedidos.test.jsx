@@ -6,14 +6,20 @@ import userEvent from '@testing-library/user-event';
 import VentaFueraPedidos from './VentaFueraPedidos';
 import api from '../services/api';
 import { INVOICES } from '../test/saleInvoicesFixtures';
+import { CHARGE, TYPED, WAIVED } from '../test/saleShipmentsFixtures';
 import {
+  APAGADO,
   CABLE,
+  EN_ODOO,
+  MONITOR_PRUEBA,
   MOUSE,
   OPCIONES,
+  PASANDO,
   PEDIDO,
   PEDIDO_CONFIRMADO,
   responder,
   responderPost,
+  withShipping,
 } from '../test/ventaFueraPedidosFixtures';
 
 let permisos;
@@ -30,7 +36,7 @@ vi.mock('../components/clientes/ClienteAltaModal', () => ({
   default: ({ onCreated, onElegido }) => (
     <div role="dialog" aria-label="Nuevo cliente">
       <button onClick={() => onCreated({ cust_id: 501 })}>crear</button>
-      <button onClick={() => onElegido({ cust_id: 502 })}>usar existente</button>
+      <button onClick={() => onElegido({ cust_id: 504 })}>usar existente</button>
     </div>
   ),
 }));
@@ -77,6 +83,22 @@ async function abrirBorrador(user) {
 }
 
 describe('Venta por fuera', () => {
+  it('marks a trial product where it is chosen and in its line, and no other', async () => {
+    const user = userEvent.setup();
+    api.get.mockImplementation(responder({ '/productos': [CABLE, MONITOR_PRUEBA] }));
+    render(<VentaFueraPedidos />);
+    await empezar(user);
+    await user.type(screen.getByRole('searchbox', { name: 'Producto' }), 'prueba');
+    const results = within(await screen.findByRole('list', { name: 'Resultados: Producto' }));
+    expect(results.getByRole('button', { name: /Cable de red/ })).not.toHaveTextContent('de prueba');
+    expect(results.getByRole('button', { name: /Monitor de prueba/ })).toHaveTextContent('Producto de prueba');
+    await user.click(results.getByRole('button', { name: /Monitor de prueba/ }));
+    const line = campo('Cantidad', 'Monitor de prueba').closest('li');
+    expect(within(line).getByText('Producto de prueba')).toBeVisible();
+    await buscar(user, 'Producto', 'cable', /Cable de red/);
+    expect(screen.getAllByText('Producto de prueba')).toHaveLength(1);
+  });
+
   it('enters a sale: customer, seller, a price of Tienda and a typed one', async () => {
     const user = userEvent.setup();
     render(<VentaFueraPedidos />);
@@ -284,9 +306,91 @@ describe('Venta por fuera', () => {
     render(<VentaFueraPedidos />);
     await empezar(user);
     await user.type(screen.getByRole('searchbox', { name: 'Cliente' }), 'comercio');
-    expect(await screen.findByRole('button', { name: /Comercio Viejo.*Falta pasarlo a Odoo/ })).toBeDisabled();
+    expect(await screen.findByRole('button', { name: /Comercio Cerrado.*Está inactivo/ })).toBeDisabled();
     await user.type(screen.getByRole('searchbox', { name: 'Producto' }), 'demo');
-    expect(await screen.findByRole('button', { name: /Teclado demo.*Falta pasarlo a Odoo/ })).toBeDisabled();
+    expect(await screen.findByRole('button', { name: /Libro demo.*Su IVA todavía no está habilitado/ })).toBeDisabled();
+  });
+
+  describe('what is not in Odoo yet', () => {
+    const pedidos = () => api.post.mock.calls.filter(([url]) => url === `${URL}/odoo`).map(([, cuerpo]) => cuerpo);
+    const elegirAmbos = async (user) => {
+      await empezar(user);
+      await buscar(user, 'Cliente', 'comercio', /Comercio Viejo/);
+      await buscar(user, 'Producto', 'demo', /Teclado demo/);
+    };
+    const faltan = (aviso) => ({ cliente: aviso, productos: { 7003: aviso } });
+
+    it('is chosen, passes by itself, and then says nothing', async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      try {
+        const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+        api.post.mockImplementation(responderPost(PEDIDO, faltan(PASANDO)));
+        api.get.mockImplementation(responder({ '/odoo': faltan(PASANDO) }));
+        render(<VentaFueraPedidos />);
+        await elegirAmbos(user);
+        await waitFor(() => expect(screen.getAllByText('Pasando a Odoo…')).toHaveLength(2));
+        expect(pedidos()).toEqual([
+          { cust_id: 502, item_ids: [] },
+          { cust_id: null, item_ids: [7003] },
+        ]);
+        api.get.mockImplementation(responder());
+        await act(() => vi.advanceTimersByTimeAsync(3_000));
+        expect(screen.queryByText('Pasando a Odoo…')).toBeNull();
+        const leidas = api.get.mock.calls.length;
+        await act(() => vi.advanceTimersByTimeAsync(120_000));
+        expect(api.get.mock.calls).toHaveLength(leidas); // nothing left to ask
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it.each([
+      ['the pass is off', faltan(APAGADO)],
+      ['the request fails', new Error('red')],
+    ])('the sale is saved all the same when %s', async (_caso, odoo) => {
+      const user = userEvent.setup();
+      api.post.mockImplementation(responderPost({ ...PEDIDO, id: 42 }, odoo));
+      api.get.mockImplementation(responder({ '/odoo': odoo }));
+      render(<VentaFueraPedidos />);
+      await elegirAmbos(user);
+      if (!(odoo instanceof Error)) expect(await screen.findAllByText(APAGADO.texto)).toHaveLength(2);
+      await user.selectOptions(screen.getByRole('combobox', { name: 'Vendedor' }), 'Ana Demo');
+      await user.type(campo('Precio con IVA', 'Teclado demo'), '1000');
+      await user.click(guardar());
+      expect(await screen.findByText('Se guardó el borrador N° 42.')).toBeVisible();
+      expect(guardados()[0][1]).toMatchObject({ pricing_cust_id: 502, lineas: [{ item_id: 7003 }] });
+    });
+
+    it("another customer does not show the first one's notice", async () => {
+      const user = userEvent.setup();
+      api.get.mockImplementation(responder({ '/odoo': { ...EN_ODOO, cliente: PASANDO } }));
+      render(<VentaFueraPedidos />);
+      await empezar(user);
+      await buscar(user, 'Cliente', 'comercio', /Comercio Viejo/);
+      expect(await screen.findByText('Pasando a Odoo…')).toBeVisible();
+      api.get.mockImplementation(responder({ '/odoo': new Error('red') }));
+      await user.click(screen.getByRole('button', { name: 'Cambiar cliente' }));
+      await buscar(user, 'Cliente', 'comercio', /Comercio Demo SA/);
+      expect(screen.queryByText('Pasando a Odoo…')).toBeNull();
+    });
+
+    it('why it cannot be invoiced is read again when it arrives', async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      try {
+        const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+        api.get.mockImplementation(responder({ '/odoo': { cliente: PASANDO, productos: { 7001: APAGADO } } }));
+        render(<VentaFueraPedidos />);
+        await abrirBorrador(user);
+        await screen.findByText('Pasando a Odoo…');
+        expect(pedidos()).toEqual([]); // opening a saved sale chooses nothing
+        const antes = leidas(`${URL}/41/documentos`);
+        api.get.mockImplementation(responder({ '/odoo': { cliente: null, productos: { 7001: APAGADO } } }));
+        await act(() => vi.advanceTimersByTimeAsync(3_000));
+        await waitFor(() => expect(leidas(`${URL}/41/documentos`)).toBeGreaterThan(antes));
+      } finally {
+        vi.useRealTimers();
+      }
+    });
   });
 
   it('says what is missing and saves nothing', async () => {
@@ -514,13 +618,13 @@ describe('Venta por fuera', () => {
     expect(screen.getByRole('combobox', { name: 'Vendedor' })).toBeDisabled();
   });
 
-  it('the customer just created is chosen; one without its record is not', async () => {
+  it('the customer just created is chosen; an inactive one is not', async () => {
     const user = userEvent.setup();
     render(<VentaFueraPedidos />);
     await empezar(user);
     await user.click(screen.getByRole('button', { name: 'Crear cliente' }));
     await user.click(screen.getByRole('button', { name: 'usar existente' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent('No se puede elegir Comercio Viejo SRL: Falta pasarlo a Odoo.');
+    expect(await screen.findByRole('alert')).toHaveTextContent('No se puede elegir Comercio Cerrado SA: Está inactivo.');
     await user.click(screen.getByRole('button', { name: 'Crear cliente' }));
     await user.click(screen.getByRole('button', { name: 'crear' }));
     expect(await screen.findByRole('button', { name: 'Cambiar cliente' })).toBeVisible();
@@ -653,5 +757,88 @@ describe('annulling a sale', () => {
     await user.click(anular());
     expect(await screen.findByRole('alert')).toHaveTextContent('primero hacé la nota de crédito');
     expect(screen.getByLabelText('Motivo')).toHaveValue('Se arrepintió');
+  });
+});
+
+describe('the shipping of the sale', () => {
+  const linea = () => within(screen.getByText('Gastos de envío').closest('li'));
+  const precio = () => linea().getByRole('textbox', { name: 'Precio con IVA del envío' });
+  const enviado = () => api.put.mock.calls[0][1].lineas.at(-1);
+  async function abrir(charge, cambios = {}) {
+    const user = userEvent.setup();
+    const venta = { ...withShipping(charge), ...cambios };
+    api.get.mockImplementation(responder({ '/41': venta }));
+    api.put.mockResolvedValue({ data: { ...venta, actualizado_el: 'despues' } });
+    render(<VentaFueraPedidos />);
+    await abrirBorrador(user);
+    return { user, venta };
+  }
+
+  it('is a line of its own: no quantity, no way to take it out, and nobody asks for its product', async () => {
+    await abrir(CHARGE);
+    expect(linea().getByText('Cordón 1 · Mediano · IVA 21 %')).toBeVisible();
+    expect(linea().getByText('Precio de la tabla')).toBeVisible();
+    expect(precio()).toHaveValue('8500');
+    expect(linea().queryByRole('textbox', { name: /Cantidad/ })).toBeNull();
+    expect(linea().queryByRole('button', { name: /Quitar/ })).toBeNull();
+    const [, { params }] = api.get.mock.calls.find(([url]) => url.endsWith('/productos/elegidos'));
+    expect(params.item_id).toEqual([7001, 7002]);
+  });
+
+  it('one click gives it for free, and another charges it again', async () => {
+    const { user } = await abrir(CHARGE);
+    await user.click(linea().getByRole('button', { name: 'Bonificar' }));
+    expect(precio()).toBeDisabled();
+    expect(linea().getByText(/Se bonifica al guardar. No se le cobra al cliente./)).toBeVisible();
+    await waitFor(() => expect(total()).toHaveTextContent('$ 1.469,82'));
+    await user.click(linea().getByRole('button', { name: 'Volver a cobrar' }));
+    await waitFor(() => expect(total()).toHaveTextContent('$ 9.969,8'));
+    await user.click(linea().getByRole('button', { name: 'Bonificar' }));
+    await user.click(guardar());
+    await waitFor(() => expect(api.put).toHaveBeenCalled());
+    expect(enviado()).toEqual({ item_id: 460, cantidad: 1, linea_id: 903, shipping: { price: null, waived: true } });
+  });
+
+  it('says who gave it for free and when', async () => {
+    await abrir(WAIVED);
+    expect(linea().getByText(/Bonificado por Ana Demo, .*28\/12/)).toBeVisible();
+  });
+
+  it('a typed price stays and the one of the table is one click away', async () => {
+    const { user } = await abrir(TYPED);
+    expect(precio()).toHaveValue('7000');
+    await user.clear(precio());
+    await user.type(precio(), 'x');
+    expect(linea().getByText('Precio: por ejemplo 1.234,50')).toBeVisible();
+    await user.clear(precio());
+    await user.type(precio(), '6.500');
+    await user.click(await linea().findByRole('button', { name: /Usar el de la tabla \$ 8.500,00/ }));
+    expect(precio()).toHaveValue('8500');
+    await user.click(guardar());
+    await waitFor(() => expect(api.put).toHaveBeenCalled());
+    expect(enviado().shipping).toEqual({ price: null, waived: false });
+  });
+
+  it('stays at the end when a product is added, as it is saved', async () => {
+    const { user } = await abrir(CHARGE);
+    await buscar(user, 'Producto', 'demo', /Cable de red/);
+    const lineas = screen.getByText('Gastos de envío').closest('ul').children;
+    expect(lineas).toHaveLength(4);
+    expect(lineas[3]).toHaveTextContent('Gastos de envío');
+  });
+
+  it('is not a sale on its own', async () => {
+    const { user } = await abrir(CHARGE);
+    for (const quitar of screen.getAllByRole('button', { name: /^Quitar / })) await user.click(quitar);
+    await user.click(guardar());
+    expect(screen.getByRole('alert')).toHaveTextContent('Falta elegir un producto.');
+  });
+
+  it('what was given for free says so when the sale is closed', async () => {
+    const user = userEvent.setup();
+    api.get.mockImplementation(responder({ '/40': { ...withShipping(WAIVED), id: 40, estado: 'confirmado', editable: false } }));
+    render(<VentaFueraPedidos />);
+    await user.click(await screen.findByRole('button', { name: /Abrir la venta 40/ }));
+    expect(await screen.findByText(/460 · 1 × .* · Bonificado/)).toBeVisible();
   });
 });

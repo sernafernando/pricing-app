@@ -1,0 +1,251 @@
+/* The ficha's "Imágenes" tab, as in the approved mock: the photo with its marked screen, and the built images. */
+
+.titulo {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--cf-text-primary);
+}
+
+.cuenta {
+  margin-left: 4px;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--cf-text-tertiary);
+}
+
+.suelto {
+  margin: 16px 24px;
+}
+
+.foto {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  gap: 20px;
+  align-items: start;
+}
+
+/* The photos and the images are on white in both themes. */
+.marco {
+  position: relative;
+  border-radius: var(--radius-xl);
+  overflow: hidden;
+  background: var(--cf-photo-bg);
+  box-shadow: 0 0 0 1px var(--cf-border-default);
+}
+
+.marco img {
+  display: block;
+  width: 100%;
+  user-select: none;
+}
+
+.puntos {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.contorno {
+  fill: color-mix(in srgb, var(--brand-primary) 12%, transparent);
+  stroke: var(--brand-primary);
+  stroke-width: 2;
+  vector-effect: non-scaling-stroke;
+}
+
+.punto {
+  cursor: grab;
+  touch-action: none;
+  outline: none;
+}
+
+.puntoActivo {
+  cursor: grabbing;
+}
+
+.puntoZona {
+  fill: transparent;
+}
+
+.puntoMarca {
+  fill: var(--cf-photo-bg);
+  stroke: var(--brand-primary);
+  stroke-width: 2;
+  vector-effect: non-scaling-stroke;
+}
+
+.punto:focus-visible .puntoMarca {
+  stroke-width: 5;
+}
+
+.sinFoto {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  min-height: 220px;
+  padding: 24px;
+  border-radius: var(--radius-xl);
+  border: 1px dashed var(--cf-border-strong);
+  font-size: 13px;
+  line-height: 20px;
+  text-align: center;
+  color: var(--cf-text-secondary);
+}
+
+.sinFoto p {
+  margin: 0;
+  max-width: 320px;
+}
+
+.lado {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  font-size: 13px;
+  color: var(--cf-text-primary);
+}
+
+.lado p {
+  margin: 0;
+}
+
+.lista {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.dato {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.dato dt {
+  color: var(--cf-text-secondary);
+}
+
+.dato dd {
+  margin: 0;
+  text-align: right;
+}
+
+.logo {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 4px 8px;
+}
+
+.falta {
+  color: var(--tone-danger-fg);
+}
+
+.acciones {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.cabecera {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.grilla {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 16px;
+}
+
+.imagen {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  font-size: 12px;
+}
+
+.cuadro {
+  aspect-ratio: 1;
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+  background: var(--cf-photo-bg);
+  box-shadow: 0 0 0 1px var(--cf-border-default);
+}
+
+.cuadro img {
+  display: block;
+  width: 100%;
+}
+
+.cuadroProblema,
+.cuadroEspera {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 8px;
+  padding: 14px;
+  font-size: 13px;
+  line-height: 18px;
+}
+
+.cuadroProblema {
+  background: var(--tone-danger-bg);
+  box-shadow: inset 0 0 0 1px var(--tone-danger-fg);
+  color: var(--tone-danger-fg);
+}
+
+.cuadroEspera {
+  background: var(--cf-bg-app);
+  color: var(--cf-text-tertiary);
+}
+
+.cargar {
+  appearance: none;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-size: 12px;
+  color: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.cargar:focus-visible {
+  outline: 2px solid currentcolor;
+  outline-offset: 2px;
+}
+
+.codigo {
+  font-size: 12px;
+  overflow-wrap: anywhere;
+  color: var(--cf-text-primary);
+}
+
+.datos {
+  color: var(--cf-text-secondary);
+}
+
+@media (max-width: 640px) {
+  .foto {
+    grid-template-columns: 1fr;
+  }
+
+  .grilla {
+    grid-template-columns: 1fr 1fr;
+    gap: 12px;
+  }
+}

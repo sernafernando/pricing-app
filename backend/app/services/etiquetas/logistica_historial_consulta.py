@@ -30,10 +30,18 @@ def _orden_mas_nuevo_primero():
     return desc(_Historial.cambiado_en), desc(_Historial.id)
 
 
+def es_cambio():
+    """Not the rows that only say who accepted a zone the logistics does not do: they leave the same logistics."""
+    return _Historial.logistica_anterior_id.is_distinct_from(_Historial.logistica_nueva_id)
+
+
 def ultimo_cambio(db: Session, shipping_id: str) -> Optional[EtiquetaEnvioLogisticaHistorial]:
-    """Latest history row of the label, or None when it never changed."""
+    """Latest change of logistics of the label, or None when it never changed."""
     return (
-        db.query(_Historial).filter(_Historial.shipping_id == shipping_id).order_by(*_orden_mas_nuevo_primero()).first()
+        db.query(_Historial)
+        .filter(_Historial.shipping_id == shipping_id, es_cambio())
+        .order_by(*_orden_mas_nuevo_primero())
+        .first()
     )
 
 
@@ -115,12 +123,17 @@ def historial_de_etiqueta(db: Session, etiqueta: EtiquetaEnvio) -> dict:
         if logistica is not None:
             actual = _logistica_ref(logistica.id, logistica.nombre, logistica.color)
 
-    ultimo = filas[0][0] if filas else None
+    # The one the undo takes: not the newest row, which may only say who accepted a zone.
+    ultimo = ultimo_cambio(db, etiqueta.shipping_id)
     puede_deshacer = motivo_no_deshacer(db, etiqueta, ultimo) is None
+    vuelve_a = None
+    if puede_deshacer and ultimo.logistica_anterior_id is not None:
+        logistica = db.query(Logistica).filter(Logistica.id == ultimo.logistica_anterior_id).one()
+        vuelve_a = _logistica_ref(logistica.id, logistica.nombre, logistica.color)
     return {
         "shipping_id": etiqueta.shipping_id,
         "logistica_actual": actual,
         "puede_deshacer": puede_deshacer,
-        "deshacer_a": cambios[0]["anterior"] if puede_deshacer else None,
+        "deshacer_a": vuelve_a,
         "cambios": cambios,
     }

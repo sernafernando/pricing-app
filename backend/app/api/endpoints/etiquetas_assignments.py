@@ -16,7 +16,7 @@ from datetime import datetime, UTC
 from typing import List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
@@ -34,7 +34,7 @@ from app.services.etiquetas.logistica_historial_consulta import (
     motivo_no_deshacer,
     ultimo_cambio,
 )
-from app.services.etiquetas import logistica_deshacer_masivo
+from app.services.etiquetas import logistica_deshacer_masivo, zonas_apagadas
 from app.services.etiquetas.logistica_a_designar import ids_a_designar, sin_logistica
 from app.services.etiquetas.logistica_historial_origen import marcar_origen_logistica
 
@@ -84,6 +84,11 @@ def asignar_logistica(
         logistica = db.query(Logistica).filter(Logistica.id == payload.logistica_id, Logistica.activa.is_(True)).first()
         if not logistica:
             raise HTTPException(404, "Logística no encontrada o inactiva")
+        if etiqueta.logistica_id != logistica.id and not payload.asignar_igual:
+            try:
+                zonas_apagadas.preguntar_etiqueta(db, logistica, shipping_id)
+            except zonas_apagadas.FueraDeZona as error:
+                raise HTTPException(409, detail=error.detail) from error
 
     marcar_origen_logistica(db, "asignar", usuario_id=current_user.id)
     etiqueta.logistica_id = payload.logistica_id
@@ -379,6 +384,16 @@ def asignar_masivo(
         libres = sin_logistica(ids_a_designar(db))
         salteadas = pedidas.filter(~libres, EtiquetaEnvio.logistica_id != payload.logistica_id).count()
         pedidas = pedidas.filter(libres)
+    # A label of a zone this logistics does not do keeps what it had, and the answer says which ones: `asignar_igual`
+    # is for those, asked again.
+    afuera: dict[str, str] = {}
+    if not payload.asignar_igual:
+        cambian = pedidas.filter(
+            or_(EtiquetaEnvio.logistica_id.is_(None), EtiquetaEnvio.logistica_id != payload.logistica_id)
+        ).with_entities(EtiquetaEnvio.shipping_id)
+        afuera = zonas_apagadas.etiquetas_fuera_de_zona(db, payload.logistica_id, [sid for (sid,) in cambian])
+    if afuera:
+        pedidas = pedidas.filter(EtiquetaEnvio.shipping_id.not_in(afuera))
     updated = pedidas.update(
         {EtiquetaEnvio.logistica_id: payload.logistica_id},
         synchronize_session="fetch",
@@ -396,6 +411,7 @@ def asignar_masivo(
         "ok": True,
         "actualizadas": updated,
         "salteadas": salteadas,
+        "fuera_de_zona": [{"shipping_id": sid, "zona": zona} for sid, zona in sorted(afuera.items())],
         "logistica_id": payload.logistica_id,
         "logistica_nombre": logistica.nombre,
     }
@@ -641,6 +657,7 @@ def toggle_flag_envio(
             f"Flag inválido. Valores permitidos: {', '.join(sorted(FLAG_ENVIO_VALIDOS))}",
         )
 
+    sale_shipments.hold_sales(db, [shipping_id])
     etiqueta = db.query(EtiquetaEnvio).filter(EtiquetaEnvio.shipping_id == shipping_id).first()
     if not etiqueta:
         raise HTTPException(404, f"Etiqueta {shipping_id} no encontrada")
@@ -715,6 +732,7 @@ def toggle_flag_envio_masivo(
             EtiquetaEnvio.flag_envio_usuario_id: None,
         }
 
+    sale_shipments.hold_sales(db, payload.shipping_ids)
     # Before the update: the sale's history says only what changed.
     changed = db.scalars(
         select(EtiquetaEnvio.shipping_id).where(

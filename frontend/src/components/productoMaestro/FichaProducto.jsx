@@ -12,6 +12,7 @@ import { EDITS_VACIOS, bodySpecs, completos, contarCambios, patchMaestro } from 
 import FichaGeneral from './FichaGeneral';
 import FichaSpecs from './FichaSpecs';
 import FichaVariantes from './FichaVariantes';
+import FichaImagenes from './FichaImagenes';
 import { plural } from './variantes';
 import MercadoProducto from '../mercado/MercadoProducto';
 import { productoDelMaestro } from '../mercado/mercadoFormato';
@@ -147,13 +148,17 @@ export default function FichaProducto({ itemId, onSaved, verMercado = false, onA
   const tabGeneralId = `${baseId}-general`;
   const tabSpecsId = `${baseId}-specs`;
   const tabVariantesId = `${baseId}-variantes`;
+  const tabImagenesId = `${baseId}-imagenes`;
   const tabMercadoId = `${baseId}-mercado`;
   const panelId = `${baseId}-panel`;
 
   const enSpecs = vista === 'specs' && specs != null;
   const enMercado = vista === 'mercado' && verMercado;
   const enVariantes = vista === 'variantes' && specs?.variantes?.length > 0;
-  const enGeneral = !enSpecs && !enMercado && !enVariantes;
+  // The images are made in the base, for it and its variants.
+  const conImagenes = maestro.tipo_specs === 'notebook' && specs != null && !specs.variante_de;
+  const enImagenes = vista === 'imagenes' && conImagenes;
+  const enGeneral = !enSpecs && !enMercado && !enVariantes && !enImagenes;
   const cambios = contarCambios(maestro, specs, edits);
   const editable = maestro.can_edit || maestro.can_edit_unidades || specs?.can_edit;
   const nombre = edits.general.nombre?.trim() || maestro.campos.nombre?.valor || `Producto ${itemId}`;
@@ -297,6 +302,20 @@ export default function FichaProducto({ itemId, onSaved, verMercado = false, onA
                 Variantes <span className={m.tabCount}>{specs.variantes.length}</span>
               </button>
             )}
+            {conImagenes && (
+              <button
+                id={tabImagenesId}
+                type="button"
+                role="tab"
+                aria-selected={enImagenes}
+                aria-controls={panelId}
+                tabIndex={enImagenes ? 0 : -1}
+                className={enImagenes ? `${m.tab} ${m.tabOn}` : m.tab}
+                onClick={() => setVista('imagenes')}
+              >
+                Imágenes
+              </button>
+            )}
             {verMercado && (
               <button
                 id={tabMercadoId}
@@ -312,7 +331,7 @@ export default function FichaProducto({ itemId, onSaved, verMercado = false, onA
               </button>
             )}
           </div>
-          {!enMercado && !enVariantes && <Leyenda items={enSpecs ? leyendaSpecs(specs) : LEYENDA_GENERAL} />}
+          {(enGeneral || enSpecs) && <Leyenda items={enSpecs ? leyendaSpecs(specs) : LEYENDA_GENERAL} />}
         </div>
         {error && (
           <p className={m.feedback} role="alert">
@@ -337,11 +356,13 @@ export default function FichaProducto({ itemId, onSaved, verMercado = false, onA
         )}
       </div>
 
-      <div role="tabpanel" id={panelId} aria-labelledby={enSpecs ? tabSpecsId : enVariantes ? tabVariantesId : enMercado ? tabMercadoId : tabGeneralId}>
+      <div role="tabpanel" id={panelId} aria-labelledby={enSpecs ? tabSpecsId : enVariantes ? tabVariantesId : enImagenes ? tabImagenesId : enMercado ? tabMercadoId : tabGeneralId}>
         {enMercado ? (
           <MercadoProducto {...productoDelMaestro(maestro)} />
         ) : enVariantes ? (
           <FichaVariantes specs={specs} onAbrir={onAbrir} />
+        ) : enImagenes ? (
+          <FichaImagenes itemId={itemId} specs={specs} onSpecs={() => setVista('specs')} onAbrir={onAbrir} />
         ) : enSpecs ? (
           <FichaSpecs
             specs={specs}

@@ -3,6 +3,7 @@ import { Package, Tag, ShoppingCart, Phone, Pencil, AlertTriangle, Printer, Refr
 import api from '../services/api';
 import { formatDateOnly, toLocalDateString } from '../utils/dateUtils';
 import { useToast } from '../hooks/useToast';
+import { useAsignarIgual } from '../hooks/useAsignarIgual';
 import { usePermisos } from '../contexts/PermisosContext';
 import Toast from './Toast';
 import DocumentGeneratorModal from './DocumentGeneratorModal';
@@ -64,6 +65,7 @@ export default function TabPedidosExport() {
   const [showFlexModal, setShowFlexModal] = useState(false);
   const [flexForm, setFlexForm] = useState(envioFlexVacio);
   const [flexLoading, setFlexLoading] = useState(false);
+  const { conPregunta, pregunta: preguntaFueraDeZona } = useAsignarIgual();
   const [flexPedidoLoading, setFlexPedidoLoading] = useState(false);
   const [flexPedidoError, setFlexPedidoError] = useState(null);
   const [flexCustLoading, setFlexCustLoading] = useState(false);
@@ -602,7 +604,10 @@ export default function TabPedidosExport() {
       if (flexForm.soh_id) payload.soh_id = parseInt(flexForm.soh_id, 10);
       if (flexForm.bra_id) payload.bra_id = parseInt(flexForm.bra_id, 10);
 
-      const { data } = await api.post('/etiquetas-envio/desde-pedido', payload);
+      const creado = await conPregunta((extra) => api.post('/etiquetas-envio/desde-pedido', { ...payload, ...extra }));
+      // Not accepted: the window stays, to choose another logistics.
+      if (!creado) return;
+      const { data } = creado;
 
       setShowFlexModal(false);
       showToast(`Envío flex creado: ${data.shipping_id}${data.cordon ? ` (${data.cordon})` : ''}`);
@@ -624,6 +629,8 @@ export default function TabPedidosExport() {
 
   return (
     <div className={styles.container}>
+      {preguntaFueraDeZona}
+
       {/* Header con estadísticas - diseño compacto */}
       <div className={styles.statsBar}>
         <div className={styles.statItem}>
