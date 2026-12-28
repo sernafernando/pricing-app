@@ -7,8 +7,9 @@ application once the owner approved it (abm-variantes).
 `--sin-base BASE_CODE` (repeatable) leaves a family out; apply with the same ones the list was made with. Applying
 refuses when the list is no longer the approved one. The backup holds every row it touches, as they were.
 
-Two kinds of rows are listed apart, and applying does not touch them: the leftover variants (`SOBRANTES_DE`), which never
-start following their base, and what the next pre-load changes in any notebook or PC by itself.
+Three kinds of rows are listed apart, and applying does not touch them: the leftover variants (`SOBRANTES_DE`), which
+never start following their base; the variants whose code is not understood, which would lose the RAM, disk and system
+they have; and what the next pre-load changes in any notebook or PC by itself.
 """
 
 from __future__ import annotations
@@ -57,12 +58,14 @@ class Lista:
     sobrantes: list[tuple] = field(default_factory=list)  # (base, code, description): listed apart, not touched
     cambios: list[Cambio] = field(default_factory=list)
     precarga: list[Cambio] = field(default_factory=list)  # what the pre-load changes by itself: not applied here
-    sin_entender: list[str] = field(default_factory=list)  # codes that are not understood: a person loads them
+    sin_entender: list[tuple] = field(default_factory=list)  # the same, for a code that is not understood
 
     @property
     def huella(self) -> str:
         datos = json.dumps(
-            [self.variantes, self.sobrantes, [astuple(c) for c in self.cambios]], default=str, ensure_ascii=False
+            [self.variantes, self.sobrantes, self.sin_entender, [astuple(c) for c in self.cambios]],
+            default=str,
+            ensure_ascii=False,
         )
         return hashlib.sha256(datos.encode()).hexdigest()[:12]
 
@@ -104,20 +107,22 @@ def listar(db: Session, *, sin_bases: Iterable[str] = ()) -> Lista:
         propio = (c.producto.codigo or "").partition("-")[0]
         if propio in SOBRANTES_DE and normalize.titulo_freedos(c.producto.descripcion):
             lista.sobrantes.append((base, c.producto.codigo, c.producto.descripcion))
-        elif base not in afuera:
+        elif base in afuera:
+            continue
+        elif c.vinculo.dice is None:
+            lista.sin_entender.append((base, c.producto.codigo or str(c.producto.item_id), c.producto.descripcion))
+        else:
             lista.variantes.append(c.producto.item_id)
     lista.variantes.sort()
     lista.sobrantes.sort(key=str)
+    lista.sin_entender.sort(key=str)
     for c in store.calcular(db, lista.variantes, solo_lectura=True, heredan=lista.variantes):
         if c.vinculo is None or c.actual is None:
             continue
         lista.tocadas.append(c.producto.item_id)
-        if c.vinculo.dice is None and c.producto.item_id in lista.variantes:
-            lista.sin_entender.append(c.producto.codigo or str(c.producto.item_id))
         lista.cambios += _cambios(c, notebooks)
     for cambios in (lista.cambios, lista.precarga):
         cambios.sort(key=lambda c: (c.base or "", c.codigo or "", c.campo))
-    lista.sin_entender.sort()
     return lista
 
 
@@ -155,10 +160,12 @@ def main() -> None:
             salida.writerows((*astuple(c), "al aplicar la lista") for c in lista.cambios)
             salida.writerows((*astuple(c), "sola, en la próxima precarga") for c in lista.precarga)
             salida.writerows((*s, "", "", "", "", "", "sobrante: no sigue a la base") for s in lista.sobrantes)
+            salida.writerows((*s, "", "", "", "", "", "sin entender: no sigue a la base") for s in lista.sin_entender)
+    sin_entender = ", ".join(codigo for _, codigo, _ in lista.sin_entender) or "ninguna"
     print(
         f"{'aplicada' if args.aplicar else 'lista'} {lista.huella}: {len(lista.variantes)} variantes, "
         f"{len(lista.cambios)} cambios, {len(lista.precarga)} de la precarga, "
-        f"{len(lista.sobrantes)} sobrantes, sin entender: {', '.join(lista.sin_entender) or 'ninguna'}",
+        f"{len(lista.sobrantes)} sobrantes, sin entender: {sin_entender}",
         file=sys.stderr,
     )
 
