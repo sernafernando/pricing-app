@@ -10,6 +10,7 @@ from unittest.mock import patch
 
 import pytest
 from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.models.mercadolibre_order_shipping import MercadoLibreOrderShipping
@@ -462,6 +463,26 @@ def test_con_un_aviso_de_ml_sin_leer_se_pregunta_solo_por_ese(hacer_cliente, esc
     assert (bajadas["encontradas"], bajadas["canceladas"]) == (["103"], ["101"])
     assert reimpresa["errores"] == [{"shipment_id": "101", "error": "El envío está cancelado"}]
     assert (reimpresa["zpl"], ml.llamadas, preguntados) == ("", [], [101, 101])
+
+
+def test_un_aviso_de_ml_ya_leido_no_pregunta_nada(hacer_cliente, escenario, pgdb):
+    """Read at the same moment as the notice, or later, the row is fresh."""
+    _drain(pgdb)
+    c = hacer_cliente()
+    _imprimir(c, pedido(["101"]), _MLReal())
+    pgdb.execute(text("UPDATE ml_shipments_ops SET notified_at = last_synced_at WHERE shipment_id = 101"))
+    pgdb.commit()
+    with _sin_preguntarle_a_ml():
+        assert c.post(COPIAS, json={"shipment_ids": ["101"]}).json()["encontradas"] == ["101"]
+
+
+def test_descargar_no_baja_nada_si_no_se_pudo_ver_cuales_tienen_copia(hacer_cliente, escenario, pgdb):
+    """Without that answer nobody checked whether the shipment is cancelled, so its label does not come out."""
+    c = hacer_cliente()
+    _imprimir(c, pedido(["101"]), _MLReal())
+    with patch("app.services.preparacion_etiquetas.copias.con_copia", side_effect=SQLAlchemyError("db")):
+        body = c.post(COPIAS, json={"shipment_ids": ["101"]}).json()
+    assert (body["zpl"], body["encontradas"]) == ("", [])
 
 
 def test_descargar_pide_el_mismo_permiso_que_imprimir(hacer_cliente, despachado):

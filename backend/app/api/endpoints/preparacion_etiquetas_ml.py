@@ -464,7 +464,8 @@ def descargar_copias(
     pedidas = list(dict.fromkeys(body.shipment_ids))
     actual = _estado_de_copias(db, pedidas)
     afuera = actual.cancelados | actual.sin_confirmar
-    guardadas = copias.leer(db, [sid for sid in pedidas if sid not in afuera])
+    # Only what the rule lets out: a copy it could not look up is not downloaded.
+    guardadas = copias.leer(db, [sid for sid in pedidas if sid in actual.sirven])
     return CopiasResponse(
         zpl="".join(guardadas.values()),
         encontradas=list(guardadas),
