@@ -1,7 +1,7 @@
 """serial_units: one row per physical unit of a product that needs a serial
 
 Revision ID: 20270207_serial_units
-Revises: 20270206_wa_contact_cards
+Revises: 20270210_mp_report_task
 Create Date: 2026-12-28
 
 Owner 28/12: the units in stock are always the serials loaded. A new table, empty: nothing reads it until "Seriar
@@ -17,7 +17,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "20270207_serial_units"
-down_revision: Union[str, None] = "20270206_wa_contact_cards"
+down_revision: Union[str, None] = "20270210_mp_report_task"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
