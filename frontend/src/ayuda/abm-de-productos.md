@@ -64,6 +64,20 @@ Una variante es una notebook armada sobre otra: su código es el de la base más
 - **Todavía no sigue a la base** aparece en las variantes que ya existían y en las que alguien cargó a mano antes de que llegara su base: conservan sus datos y se editan como siempre hasta que se les aplique la regla.
 - Una variante nueva aparece sola, ya con los datos de la base, a los pocos minutos de entrar en Pricing.
 
+### Pestaña Imágenes (notebooks base)
+
+Arma la imagen de la base y la de cada variante a partir de una sola foto: el logo del procesador, y la RAM, el disco, la pantalla y, si lo tiene, el Windows. Cada variante lleva sus datos; una variante nueva aparece sola. Verlas y descargarlas lo puede hacer quien ve Productos; subir la foto o un logo y marcar la pantalla requiere el permiso de editar specs.
+
+1. **Subir foto**: una foto de frente de la notebook, con fondo blanco (JPG, PNG o WebP, hasta 10 MB).
+2. Arrastrá los 4 puntos a las esquinas de la pantalla (también se mueven con las flechas del teclado), elegí si en la foto la pantalla está **En negro** o **Con Windows** y tocá **Guardar pantalla**. Se hace una sola vez; si después usás **Cambiar foto**, hay que marcarla de nuevo.
+3. **Descargar zip** baja todas las que están listas, cada una con el código del producto como nombre.
+
+- Con FreeDOS la pantalla sale en negro. Con Windows, si la foto tiene la pantalla en negro, se usa la de otra foto ya cargada que muestre Windows y tenga la misma forma. Si no hay ninguna, la imagen lo dice: alcanza con cargar una foto **Con Windows** en otra base.
+- El **Logo** se carga una vez por línea de procesador (por ejemplo, Ryzen 5) y sirve para todas las notebooks de esa línea. Si falta, **Subir logo**.
+- Una imagen en rojo dice qué le falta y no va en el zip. **Cargar a mano** lleva a las specs donde se completa.
+- Los datos salen de las specs: al corregirlas, las imágenes cambian. Una variante que todavía no sigue a la base se arma igual con la regla: lo que dice su código y, para lo demás, la base.
+- Las imágenes solo se descargan: no se suben a Mercado Libre ni a Tienda Nube. Mercado Libre no acepta textos ni logos agregados en la foto de portada.
+
 ### Pestaña Mercado (con permiso Ver datos de mercado)
 
 - Muestra cuánto vende **todo MercadoLibre** de este producto según Nubimetrics, al lado de nuestro **Stock** y **Precio lista ML**. Las cifras son aproximadas (**Aprox.**) y dicen la ventana que miden.

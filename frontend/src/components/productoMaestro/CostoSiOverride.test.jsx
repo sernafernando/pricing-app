@@ -20,6 +20,7 @@ vi.mock('../../services/api', () => ({
   default: { get: vi.fn(), interceptors: { request: { use: vi.fn() }, response: { use: vi.fn() } } },
   productoMaestroAPI: { leer: vi.fn(), guardar: vi.fn() },
   productoSpecsAPI: { leer: vi.fn(), guardar: vi.fn(), precargar: vi.fn(), valores: vi.fn(), campos: vi.fn() },
+  productoImagenesAPI: { leer: vi.fn(), subirFoto: vi.fn(), subirLogo: vi.fn(), marcarPantalla: vi.fn(), foto: vi.fn(), imagen: vi.fn(), zip: vi.fn() },
   productoTnVinculosAPI: { leer: vi.fn(), candidatos: vi.fn(), vincular: vi.fn() },
   productoMarcasAPI: { listar: vi.fn() },
   productoCategoriasAPI: { listar: vi.fn() },

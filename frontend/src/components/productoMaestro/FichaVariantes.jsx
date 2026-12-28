@@ -11,6 +11,17 @@ const COLUMNAS = [
 
 const problema = (v) => (v.contradice ? 'El código dice Windows y el título, FreeDOS' : v.sufijo ? `No se entiende «${v.sufijo}»` : 'El código no dice qué cambia');
 
+/** A variant's code with what it changes in bold. */
+export function CodigoVariante({ variante: { codigo, sufijo } }) {
+  if (!sufijo || !codigo?.endsWith(`-${sufijo}`)) return codigo;
+  return (
+    <>
+      {codigo.slice(0, -(sufijo.length + 1))}
+      <b>{`-${sufijo}`}</b>
+    </>
+  );
+}
+
 function CargarAMano({ variante, onAbrir }) {
   if (!onAbrir) return null;
   return (
@@ -31,8 +42,7 @@ function Fila({ variante, base, onAbrir }) {
   return (
     <tr>
       <th scope="row" className={`${m.mono} ${s.codigo}`}>
-        {variante.sufijo ? variante.codigo.slice(0, -(variante.sufijo.length + 1)) : variante.codigo}
-        {variante.sufijo && <b>{`-${variante.sufijo}`}</b>}
+        <CodigoVariante variante={variante} />
       </th>
       {faltan.length === COLUMNAS.length ? (
         <td colSpan={COLUMNAS.length}>{aviso}</td>

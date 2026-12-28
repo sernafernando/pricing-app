@@ -9,6 +9,7 @@ import userEvent from '@testing-library/user-event';
 import FichaProducto from './FichaProducto';
 import {
   nubimetricsAPI,
+  productoImagenesAPI,
   productoMaestroAPI,
   productoSpecsAPI,
   productoTnVinculosAPI,
@@ -20,6 +21,7 @@ vi.mock('../../services/api', () => ({
   default: { get: vi.fn(), interceptors: { request: { use: vi.fn() }, response: { use: vi.fn() } } },
   productoMaestroAPI: { leer: vi.fn(), guardar: vi.fn() },
   productoSpecsAPI: { leer: vi.fn(), guardar: vi.fn(), precargar: vi.fn(), valores: vi.fn(), campos: vi.fn() },
+  productoImagenesAPI: { leer: vi.fn(), subirFoto: vi.fn(), subirLogo: vi.fn(), marcarPantalla: vi.fn(), foto: vi.fn(), imagen: vi.fn(), zip: vi.fn() },
   productoTnVinculosAPI: { leer: vi.fn(), candidatos: vi.fn(), vincular: vi.fn() },
   productoMarcasAPI: { listar: vi.fn() },
   productoCategoriasAPI: { listar: vi.fn() },
@@ -640,6 +642,24 @@ describe('Ficha: a notebook base and its variants (abm-variantes)', () => {
 
     expect(screen.getByText('Todavía no sigue a la base')).toBeInTheDocument();
     expect(screen.getByText('El título dice FreeDOS')).toBeInTheDocument();
+  });
+
+  it('the images are made in the base, and what it lacks is loaded in its specs', async () => {
+    productoImagenesAPI.leer.mockResolvedValue({
+      data: {
+        foto: null, linea: null, procesador: null, pantalla: null, logo: false, falta: 'foto', listas: 0, can_edit: true,
+        imagenes: [{ item_id: 100, codigo: COD, sufijo: null, problema: 'Falta procesador', cargar_en: 100, version: null }],
+      },
+    });
+    const user = await abrir(base(), 'Imágenes');
+    expect(productoImagenesAPI.leer).toHaveBeenCalledWith(100);
+    await user.click(await screen.findByRole('button', { name: `Cargar a mano ${COD}` }));
+    expect(screen.getByRole('tab', { name: /Specs técnicas/ })).toHaveAttribute('aria-selected', 'true');
+  });
+
+  it('a variant has no images tab', async () => {
+    await abrir(deLaVariante(), /Specs técnicas/);
+    expect(screen.queryByRole('tab', { name: 'Imágenes' })).not.toBeInTheDocument();
   });
 
   it('a product without variants has no such tab', async () => {
