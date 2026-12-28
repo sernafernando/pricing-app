@@ -14,6 +14,7 @@ const CONFIG = {
   mediano_max_peso_kg: '5.000',
   grande_lado_cm: '60.00',
   auto_cargar: true,
+  dias_copia: 7,
 };
 
 beforeEach(() => {
@@ -28,6 +29,11 @@ describe('TabTamanosBulto', () => {
     const lado = await screen.findByLabelText('Grande si algún lado supera (cm)');
     expect(lado).toHaveValue(60);
     fireEvent.change(lado, { target: { value: '70' } });
+    const dias = screen.getByLabelText('Días que se guarda la copia de cada etiqueta impresa');
+    expect(dias).toHaveValue(7);
+    expect(dias).toHaveAttribute('min', '1');
+    expect(dias).toHaveAttribute('step', '1');
+    fireEvent.change(dias, { target: { value: '10' } });
     fireEvent.click(screen.getByLabelText(/Al imprimir, cargar automáticamente/));
     fireEvent.click(screen.getByRole('button', { name: /Guardar/ }));
     await waitFor(() =>
@@ -38,6 +44,7 @@ describe('TabTamanosBulto', () => {
         mediano_max_peso_kg: 5,
         grande_lado_cm: 70,
         auto_cargar: false,
+        dias_copia: 10,
       }),
     );
     expect(await screen.findByRole('status')).toHaveTextContent('Guardado');

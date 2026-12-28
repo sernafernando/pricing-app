@@ -1,9 +1,9 @@
-"""Settings of the Preparación ML labels tab: parcel size cutoffs and the auto-load switch.
+"""Settings of the Preparación ML labels tab: parcel size cutoffs, the auto-load switch and the days a copy is kept.
 
 One row (id = 1). Every change leaves a row in `preparacion_etiquetas_config_historial`.
 """
 
-from sqlalchemy import Boolean, Column, DateTime, ForeignKey, Integer, Numeric
+from sqlalchemy import Boolean, CheckConstraint, Column, DateTime, ForeignKey, Integer, Numeric
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.sql import func
 
@@ -24,8 +24,12 @@ class PreparacionEtiquetasConfig(Base):
     grande_lado_cm = Column(Numeric(10, 2), nullable=False)
     # On print, register Flex labels in Envíos Flex and Colecta labels in a colecta lote.
     auto_cargar = Column(Boolean, nullable=False, server_default="true")
+    # How many days the copy of a printed label is kept (`preparacion_etiqueta_copias`).
+    dias_copia = Column(Integer, nullable=False, server_default="7", default=7)
     updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
     updated_by_id = Column(Integer, ForeignKey("usuarios.id"), nullable=True)
+
+    __table_args__ = (CheckConstraint("dias_copia >= 1", name="ck_preparacion_etiquetas_config_dias_copia"),)
 
 
 class PreparacionEtiquetasConfigHistorial(Base):

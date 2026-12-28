@@ -14,8 +14,10 @@ from app.models.colecta import Colecta
 from app.models.etiqueta_colecta import EtiquetaColecta
 from app.models.etiqueta_envio import EtiquetaEnvio
 from app.models.etiqueta_pdf import EtiquetaPdf
+from app.models.mercadolibre_order_shipping import MercadoLibreOrderShipping
 from app.models.ml_orders_ops import MlOrderItemOps, MlOrdersOps, MlShipmentOps
 from app.models.preparacion_etiquetas_config import PreparacionEtiquetasConfig, PreparacionEtiquetasConfigHistorial
+from app.models.preparacion_etiqueta_copia import PreparacionEtiquetaCopia
 from app.models.preparacion_impresion import PreparacionImpresion, PreparacionImpresionEnvio
 from app.models.tb_item import TBItem
 from tests.conftest import _restore_pristine_pg_types
@@ -51,7 +53,13 @@ def pedido(ids, tipo="flex", modo="seleccion", **extra):
 # The print log and its per-shipment claims (S2, S3): built from the ORM without foreign keys, like the rest of the
 # world, but with their indexes: the partial unique index is the duplicate-print guard under test.
 # `etiquetas_pdf` too: the "Generar PDF" tests of Envíos Flex (test_etiquetas_pdf_comerciales_postgres) store there.
-IMPRESION_TABLES = [PreparacionImpresion.__table__, PreparacionImpresionEnvio.__table__, EtiquetaPdf.__table__]
+IMPRESION_TABLES = [
+    PreparacionImpresion.__table__,
+    PreparacionImpresionEnvio.__table__,
+    EtiquetaPdf.__table__,
+    PreparacionEtiquetaCopia.__table__,
+    MercadoLibreOrderShipping.__table__,
+]
 
 
 def _crear_tablas_impresion(engine) -> None:

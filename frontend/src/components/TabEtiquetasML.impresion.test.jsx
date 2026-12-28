@@ -161,11 +161,13 @@ describe('S4: "Todos" is for looking, not for printing', () => {
 });
 
 describe('S2: a printed label prints again only through Reimprimir', () => {
-  it('batch, product and selection leave out the printed ones; a printed one cannot be picked', async () => {
+  it('batch, product and selection leave out the printed ones, also when a printed one is picked to download it', async () => {
     render(<TabEtiquetasML />);
     fireEvent.click(await screen.findByRole('button', { name: 'Flex' }));
     await abrirR1();
-    expect(screen.getByLabelText('Seleccionar envío 2')).toBeDisabled();
+    fireEvent.click(screen.getByLabelText('Seleccionar envío 2'));
+    expect(screen.getByRole('button', { name: 'Imprimir seleccionadas (0)' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /Imprimir lote chico/ })).toBeEnabled();
     expect(screen.queryByRole('button', { name: 'Imprimir envío 2' })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /Imprimir producto/ }));
     expect((await imprimirConHoy()).shipment_ids).toEqual(['1', '3']);
