@@ -16,6 +16,7 @@ import { ajustar, columnasGrilla, plegarCarpetas } from '../components/whatsappB
 import { useAncho, useEscritorio, useSecciones } from '../components/whatsappBandeja/useSecciones';
 import { LIVE_CHANNEL, TAB_ID, mergePage, mergeRows } from '../components/whatsappBandeja/live';
 import { useLiveReader } from '../components/whatsappBandeja/useLiveReader';
+import AvisoVincular from '../components/whatsappVincular/AvisoVincular';
 import Conversacion from '../components/whatsappBandeja/Conversacion';
 import { motivo } from '../components/whatsappBandeja/formato';
 import styles from '../components/whatsappBandeja/WhatsappBandeja.module.css';
@@ -237,6 +238,8 @@ export default function WhatsappBandeja() {
   const plegada = secciones.carpetasPlegada;
 
   return (
+    <div className={styles.marco}>
+    <AvisoVincular />
     <div className={styles.bandeja}>
     <div
       ref={paginaRef}
@@ -316,6 +319,7 @@ export default function WhatsappBandeja() {
           }}
         />
       )}
+    </div>
     </div>
   );
 }

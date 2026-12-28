@@ -1,0 +1,101 @@
+/* Linking a line's phone: the notice over the inbox and the QR window. */
+
+.aviso {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 10px 16px;
+  font-size: 14px;
+  color: var(--cf-text-primary);
+  background: color-mix(in srgb, var(--cf-accent-orange) 14%, var(--cf-bg-card));
+  border-bottom: 1px solid var(--cf-border-default);
+}
+
+.avisoTexto {
+  flex: 1 1 220px;
+}
+
+.centro {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  padding: 16px 0;
+  text-align: center;
+}
+
+.titulo {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--cf-text-primary);
+}
+
+.nota {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: var(--cf-text-secondary);
+}
+
+.espera {
+  text-align: center;
+}
+
+.qr {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  margin-top: 14px;
+}
+
+/* White behind it in the dark theme too: a phone reads dark modules on a light background. */
+.qr img {
+  width: 248px;
+  max-width: 100%;
+  padding: 12px;
+  background: #fff;
+  border-radius: 12px;
+  image-rendering: pixelated;
+}
+
+.qr ol {
+  align-self: stretch;
+  padding-left: 20px;
+}
+
+.bien {
+  color: var(--cf-accent-green);
+}
+
+.mal {
+  color: var(--cf-accent-red);
+}
+
+.alerta {
+  color: var(--cf-accent-orange);
+}
+
+.apagado {
+  color: var(--cf-text-tertiary);
+}
+
+.gira {
+  color: var(--cf-text-tertiary);
+  animation: girar 1.2s linear infinite;
+}
+
+@keyframes girar {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .gira {
+    animation: none;
+  }
+}

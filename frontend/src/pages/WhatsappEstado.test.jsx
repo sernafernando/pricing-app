@@ -100,16 +100,16 @@ describe('WhatsappEstado', () => {
 
     await user.click(screen.getByRole('button', { name: 'Actualizar' }));
 
-    expect(api.get).toHaveBeenCalledTimes(2);
+    expect(api.get.mock.calls.filter(([url]) => url === '/whatsapp/estado')).toHaveLength(2);
   });
 
   it('says so when the status cannot be read, and when there are no lines', async () => {
-    api.get.mockRejectedValueOnce(Object.assign(new Error('x'), { response: { status: 503 } }));
+    api.get.mockRejectedValue(Object.assign(new Error('x'), { response: { status: 503 } }));
     const { unmount } = render(<WhatsappEstado />);
     expect(await screen.findByRole('alert')).toHaveTextContent('No se pudo leer el estado de WhatsApp.');
     unmount();
 
-    api.get.mockResolvedValueOnce({ data: { lineas: [] } });
+    api.get.mockResolvedValue({ data: { lineas: [] } });
     render(<WhatsappEstado />);
     expect(await screen.findByText('No hay líneas de WhatsApp cargadas.')).toBeInTheDocument();
   });
@@ -129,5 +129,21 @@ describe('WhatsappEstado', () => {
       'Sin webhook: lee cada 5 min',
       'No se lee',
     ]);
+  });
+
+  it('links an unlinked phone from its row, and says why another one cannot be', async () => {
+    const v = (e) => ({ compartida: true, aviso: true, ultimos4: '0860', puede: false, ...e });
+    const vinculables = [
+      v({ phone_id: 1, linea: 'General', estado: 'desvinculada', puede: true }),
+      v({ phone_id: 2, linea: 'Vendedor', estado: 'desvinculada', ultimos4: null }),
+    ];
+    api.get.mockImplementation((url) => Promise.resolve({ data: url === '/whatsapp/vinculacion' ? vinculables : { lineas: LINEAS } }));
+    api.post.mockResolvedValue({ data: { paso: 'vinculada', linea: 'General', ultimos4: '0860' } });
+    render(<WhatsappEstado />);
+    await userEvent.click(await screen.findByRole('button', { name: 'Vincular celular de General' }));
+    expect(await screen.findByText('Celular vinculado')).toBeInTheDocument();
+    expect(api.post).toHaveBeenCalledWith('/whatsapp/lineas/1/vinculacion');
+    expect(within(fila('Vendedor')).getByText('Falta cargar su número')).toBeInTheDocument();
+    expect(screen.getAllByRole('button', { name: /^Vincular celular de/ })).toHaveLength(1);
   });
 });

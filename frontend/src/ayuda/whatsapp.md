@@ -17,6 +17,20 @@ Cada usuario ve:
 
 Con el permiso **Responder chats de WhatsApp** (whatsapp.responder) se contesta desde Pricing en la línea compartida y en la propia (ver **Responder** más abajo). Las líneas que solo podés leer, porque te prestaron un cliente o porque ves todas las líneas, siguen siendo de solo lectura.
 
+## Vincular el celular de una línea
+
+Si el celular de una línea se desvincula, no entran ni salen mensajes y arriba de la Bandeja aparece un aviso con **Vincular celular**. Lo ven el dueño de la línea y, si la línea es compartida, todos los que usan WhatsApp. No hace falta ningún otro permiso.
+
+1. Tocá **Vincular celular**. Pricing prepara la conexión y muestra un código.
+2. En el celular de la línea abrí WhatsApp, entrá en **Dispositivos vinculados** y tocá **Vincular dispositivo**.
+3. Apuntá la cámara al código. Cuando dice **Celular vinculado**, listo: los mensajes que llegaron mientras tanto aparecen en unos minutos.
+
+- El código se renueva solo. Si nadie lo escanea en unos minutos dice **El código venció**: tocá **Generar otro código**.
+- **Ese celular tiene otro número**: se escaneó con un celular que no es el de la línea. Pricing lo desvincula y no guarda ninguno de sus chats.
+- Vincula una persona a la vez: si otra lo está haciendo, Pricing dice quién.
+- Si el aviso dice que falta cargar el número, o WhatsApp pide una clave de acceso, avisale a quien configura WhatsApp.
+- No compartas el código ni le saques foto: quien lo escanea conecta su WhatsApp a la línea.
+
 ## Cómo se usa
 
 1. Abrir **CRM → WhatsApp**.

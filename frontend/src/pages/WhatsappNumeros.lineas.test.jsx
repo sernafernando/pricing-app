@@ -358,4 +358,17 @@ describe('WhatsappNumeros — Líneas', () => {
     await waitFor(() => expect(api.post).toHaveBeenCalledWith('/whatsapp/lineas', { session: 'beto', label: 'Beto', owner_usuario_id: 7 }));
     expect(await screen.findByRole('status')).toHaveTextContent('Línea Beto creada (inactiva)');
   });
+
+  it("loads the line's own number, the only phone that may be linked to it", async () => {
+    lineas = [linea({ numero: null })];
+    api.patch.mockResolvedValue({ data: {} });
+    const user = await abrirLineas();
+    const campo = await screen.findByLabelText('Número de la línea');
+    const boton = screen.getByRole('button', { name: 'Guardar número' });
+    expect(boton).toBeDisabled();
+    expect(screen.getByText(/sin el número no se puede vincular el celular/)).toBeInTheDocument();
+    await user.type(campo, '11 0000-0860');
+    await user.click(boton);
+    expect(api.patch).toHaveBeenCalledWith('/whatsapp/lineas/4', { numero: '11 0000-0860' });
+  });
 });
