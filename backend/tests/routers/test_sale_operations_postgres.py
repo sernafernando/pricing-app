@@ -35,6 +35,7 @@ from app.models.venta_pedido import (
 )
 from app.services import sale_operations
 from app.services import ventas_documentos_envio as envio
+from app.services.ml_daily_metrics import board
 from app.services.ventas_fuera_pdf.envios import costear_envios
 from app.services.ventas_fuera_pdf.ventas import VENTAS_FUERA_OFFSETS_SQL, VentasPdf
 from app.workers.handlers.odoo_invoices import SYNC_EVERY, OdooInvoicesHandler
@@ -347,6 +348,23 @@ def test_a_shipping_that_nothing_charges_is_a_row_of_its_own(client, db, carrier
     # As it is: no Costo D on the carrier's charge.
     (operation,) = _list(client, costo="costo_d")["operaciones"]
     assert operation["lineas"][1]["costo"] == 3500.0
+
+
+@pytest.mark.parametrize(
+    ("charge", "bought"), [(None, ["Cable demo"]), (1000, ["Cable demo", "Gastos de Envio"])], ids=["ours", "charged"]
+)
+def test_what_we_paid_is_no_purchase_of_the_customer(db, carrier, charge, bought) -> None:
+    sale = _sale(db)
+    _issued(db, sale, 1, charge)
+    _shipment(db, sale, carrier)
+    _sync(db)
+    month = board.BoardFilter(date_from=date(2026, 12, 1), date_to=date(2026, 12, 31), canal="fuera", costo="costo")
+    with board.Board(db, month, scope_pairs=None) as metrics:
+        ((customer,), _, _) = metrics.fuera_por_cliente()
+        (purchase,) = metrics.fuera_compras_cliente(customer.cliente)
+    # Its cost counts all the same.
+    assert customer.total_gauss == Decimal(100 + (charge or 0) - 2000) - TARIFF
+    assert [line.articulo for line in purchase.lineas] == bought
 
 
 def test_the_line_that_charges_it_has_its_cost(client, db, carrier) -> None:
