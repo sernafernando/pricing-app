@@ -6,14 +6,14 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+from collections.abc import Callable
 from dataclasses import asdict, replace
 from datetime import date
 from decimal import Decimal
-from collections.abc import Callable
 from typing import Any, Optional
 
 import pytest
-
+from app.models.trial_product import FIRST_TRIAL_ITEM
 from app.services.odoo import facturas
 from app.services.odoo.facturas import (
     AmbienteInesperado,
@@ -65,7 +65,7 @@ class FakeOdoo:
     def __init__(self) -> None:
         self.partner = {"l10n_latam_identification_type_id": False, "vat": False}
         self.partner["l10n_ar_afip_responsibility_type_id"] = False
-        self.productos = {1: 101, 2: 102}
+        self.productos = {1: 101, 2: 102, FIRST_TRIAL_ITEM: 103}
         self.movimientos: dict[str, dict[str, Any]] = {}
         self.antes: dict[str, Exception] = {}
         self.despues: dict[str, Exception] = {}
@@ -215,6 +215,9 @@ def odoo(monkeypatch: pytest.MonkeyPatch) -> FakeOdoo:
     monkeypatch.setattr(facturas, "identidad_sistema", lambda: Identidad(7, "clave-de-prueba-no-real"))
     monkeypatch.setattr(facturas, "cliente", lambda: fake)
     return fake
+
+
+SOLD = [r.item_id for r in FACTURA.renglones]
 
 
 def _sin_respuesta(metodo: str) -> dict[str, Exception]:
@@ -394,30 +397,30 @@ def test_a_credit_note_is_issued_once(odoo) -> None:
     facturas.emitir(FACTURA)
     odoo.despues = _sin_respuesta("pricing_acreditar")
     with pytest.raises(FacturaIncierta):
-        facturas.acreditar("NC-1", "PED-1", "Devolución")
+        facturas.acreditar("NC-1", "PED-1", "Devolución", SOLD)
 
-    nota = facturas.acreditar("NC-1", "PED-1", "Devolución")
+    nota = facturas.acreditar("NC-1", "PED-1", "Devolución", SOLD)
 
-    assert nota == facturas.acreditar("NC-1", "PED-1", "Devolución")
+    assert nota == facturas.acreditar("NC-1", "PED-1", "Devolución", SOLD)
     assert (nota.clave, nota.numero, odoo.emitidas) == ("NC-1", "00001-00000002", 2)
 
 
 def test_the_clave_of_an_invoice_is_not_used_for_its_credit_note(odoo) -> None:
     facturas.emitir(FACTURA)
     with pytest.raises(ClaveReutilizada):
-        facturas.acreditar("PED-1", "PED-1", "Devolución")
+        facturas.acreditar("PED-1", "PED-1", "Devolución", SOLD)
 
 
 def test_two_credit_calls_at_once_share_one_note(odoo) -> None:
     facturas.emitir(FACTURA)
     odoo.despues = {f"{M}.pricing_acreditar": OdooValidacion(f"{M}.pricing_acreditar", "repeated key")}
-    assert facturas.acreditar("NC-1", "PED-1", "Devolución").numero == "00001-00000002"
+    assert facturas.acreditar("NC-1", "PED-1", "Devolución", SOLD).numero == "00001-00000002"
     assert odoo.emitidas == 2
 
 
 def test_only_an_issued_invoice_is_credited(odoo) -> None:
     with pytest.raises(FacturaNoEmitida, match="issued"):
-        facturas.acreditar("NC-1", "PED-1", "Devolución")
+        facturas.acreditar("NC-1", "PED-1", "Devolución", SOLD)
 
 
 @pytest.mark.parametrize("ambiente", ["production", None])
@@ -426,7 +429,7 @@ def test_nothing_is_done_while_odoo_is_in_another_arca(odoo, ambiente) -> None:
     odoo.ambiente = ambiente
     otra = replace(FACTURA, clave="PED-2")
     odoo.llamadas.clear()
-    for llamada in (lambda: facturas.emitir(otra), lambda: facturas.acreditar("NC-1", "PED-1", "Devolución")):
+    for llamada in (lambda: facturas.emitir(otra), lambda: facturas.acreditar("NC-1", "PED-1", "Devolución", SOLD)):
         with pytest.raises(AmbienteInesperado, match="homologation"):
             llamada()
     assert set(odoo.llamadas) == {f"{M}.pricing_estado"}
@@ -445,6 +448,51 @@ def test_an_invoice_of_the_other_arca_is_never_taken_for_issued(odoo, monkeypatc
     ):
         with pytest.raises(AmbienteInesperado):
             llamada()
+
+
+def test_a_trial_product_is_never_credited_in_the_real_arca(odoo, monkeypatch) -> None:
+    odoo.ambiente = "production"
+    monkeypatch.setattr(facturas.settings, "ODOO_ARCA_AMBIENTE", "production")
+    facturas.emitir(FACTURA)
+    with pytest.raises(FacturaNoEmitida, match="producto de prueba"):
+        facturas.acreditar("NC-1", "PED-1", "Devolución", [*SOLD, FIRST_TRIAL_ITEM])
+    assert (list(odoo.movimientos), odoo.emitidas) == (["PED-1"], 1)
+    assert facturas.acreditar("NC-1", "PED-1", "Devolución", SOLD).ambiente == "production"
+
+
+def test_a_trial_product_is_credited_in_homologation(odoo) -> None:
+    facturas.emitir(_with_a_trial_product("PED-9"))
+    assert facturas.acreditar("NC-9", "PED-9", "Devolución", [FIRST_TRIAL_ITEM]).ambiente == "homologation"
+
+
+def _with_a_trial_product(clave: str) -> Factura:
+    trial = replace(FACTURA.renglones[0], item_id=FIRST_TRIAL_ITEM)
+    return replace(FACTURA, clave=clave, renglones=(trial, FACTURA.renglones[1]))
+
+
+def test_a_trial_product_never_reaches_the_real_arca(odoo, monkeypatch) -> None:
+    odoo.ambiente = "production"
+    monkeypatch.setattr(facturas.settings, "ODOO_ARCA_AMBIENTE", "production")
+    with pytest.raises(FacturaNoEmitida, match="producto de prueba"):
+        facturas.emitir(_with_a_trial_product("PED-9"))
+    assert (odoo.movimientos, odoo.emitidas) == ({}, 0)
+    assert facturas.emitir(FACTURA).ambiente == "production"
+
+
+def test_a_draft_with_a_trial_product_made_before_production_is_not_sent(odoo, monkeypatch) -> None:
+    trial = _with_a_trial_product("PED-9")
+    odoo.arca = "rechaza"
+    with pytest.raises(FacturaNoEmitida):
+        facturas.emitir(trial)
+    odoo.arca, odoo.ambiente = "aprueba", "production"
+    monkeypatch.setattr(facturas.settings, "ODOO_ARCA_AMBIENTE", "production")
+    with pytest.raises(FacturaNoEmitida, match="producto de prueba"):
+        facturas.emitir(trial)
+    assert odoo.emitidas == 0
+
+
+def test_a_trial_product_is_invoiced_in_homologation(odoo) -> None:
+    assert facturas.emitir(_with_a_trial_product("PED-9")).ambiente == "homologation"
 
 
 def test_odoo_changing_of_arca_in_the_middle_sends_nothing(odoo) -> None:

@@ -64,7 +64,7 @@ const opcionCliente = (c) => ({
 const opcionProducto = (p) => ({
   clave: p.item_id,
   titulo: p.descripcion || p.codigo,
-  detalle: [p.codigo, p.marca, `IVA ${porcentaje(p.iva)}`].filter(Boolean).join(' · '),
+  detalle: [p.trial && 'Producto de prueba', p.codigo, p.marca, `IVA ${porcentaje(p.iva)}`].filter(Boolean).join(' · '),
   motivo: p.motivo,
 });
 

@@ -25,11 +25,12 @@ from app.models.preparacion_etiquetas_config import PreparacionEtiquetasConfig
 from app.models.shipping_price import SIZES, ZONES, SaleShippingCharge, ShippingPrice
 from app.models.tb_item import TBItem
 from app.models.transporte import Transporte
+from app.models.trial_product import FIRST_TRIAL_ITEM, TrialProduct
 from app.models.venta_pedido import VentaDocumento, VentaPedido
 from app.routers import ventas_fuera_pedidos as router
 from app.schemas.sale_shipments import NewShipmentIn
 from app.services.odoo import on_choice
-from app.services import sale_shipments
+from app.services import sale_shipments, trial_products
 from tests.routers._pg_app import engine  # noqa: F401 - Postgres instead of the conftest's SQLite
 from tests.routers.test_sale_shipments_postgres import committed  # noqa: F401 - fixture
 from tests.routers.test_ventas_fuera_facturas_postgres import (  # noqa: F401 - fixtures
@@ -272,6 +273,26 @@ def test_the_size_that_a_person_chose_stays(client, db) -> None:
     assert (shipment["charge"]["price"], shipment["charge"]["size_by_hand"]) == ("14000.00", True)
     after = _saved(client, _sale(client, sale), [*_lines(_sale(client, sale)), _linea("10", item_id=MOUSE)])
     assert after["lineas"][-1]["shipping"]["size"] == "grande"
+
+
+def test_a_sale_of_trial_products_is_charged_its_shipment(client, db, usuario) -> None:
+    """They have no measures, so a person says the size. The shipping goes beside them, and saving again keeps it."""
+    item_id = FIRST_TRIAL_ITEM
+    db.add(
+        TrialProduct(
+            item_id=item_id, code="PRUEBA", name="Monitor de prueba", ean="2900000000001", vat=21, cost=1, price=2
+        )
+    )
+    db.flush()
+    usuario._permisos_cache |= {trial_products.PERMISSION}
+    sale = _guardar(client, lineas=[_linea("1000", "con_iva", item_id=item_id)])
+    r = _load(client, sale)
+    assert r.status_code == 422 and "elegí el tamaño" in _mensaje(r)
+    db.rollback()
+    _loaded(client, sale, charge={"size": "chico"})
+    after = _saved(client, _sale(client, sale), _lines(_sale(client, sale)))
+    assert [ln["item_id"] for ln in after["lineas"]] == [item_id, ITEM]
+    assert after["total"] == "5000.00"
 
 
 def test_the_window_knows_the_price_before_saving(client) -> None:

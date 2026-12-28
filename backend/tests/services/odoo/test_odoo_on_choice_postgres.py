@@ -8,16 +8,17 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
-from sqlalchemy import text
-
 from app.models.configuracion import Configuracion
 from app.models.odoo_cliente import ODOO_CREADO, ODOO_PENDIENTE, AltaClienteEnCurso, OdooCliente
 from app.models.odoo_producto import OBSERVADO, PENDIENTE, SINCRONIZADO, OdooProducto
+from app.services import trial_products
 from app.services.odoo import clientes, on_choice, productos
 from app.services.odoo import clientes_carga as load
 from app.services.odoo.rpc import OdooNoResponde
 from app.workers.context import WorkerContext
 from app.workers.handlers import odoo_clientes, odoo_on_choice
+from sqlalchemy import text
+
 from tests.services.odoo import test_odoo_productos_postgres as catalogue
 from tests.services.odoo.test_odoo_clientes_carga_postgres import (  # noqa: F401 - fixtures
     COMPANY,
@@ -326,3 +327,20 @@ def test_a_run_for_the_chosen_ones_touches_no_other_product(sesion, products, mo
     assert (products.escrituras, _product(sesion, 3)[0]) == (["product.product.create"], SINCRONIZADO)
     with sesion() as db:
         assert db.get(OdooProducto, 6) is None
+
+
+def test_a_trial_product_waits_untouched_until_their_own_switch_is_on(sesion, products, monkeypatch) -> None:  # noqa: F811
+    catalogue.add_trial_products(sesion)
+    _choose_product(sesion, 1, catalogue.UNIT)
+    _pass(monkeypatch, sesion)
+    assert [p["pricing_item_id"] for p in products.productos.values()] == [1]
+    assert _product(sesion, catalogue.UNIT) == (PENDIENTE, on_choice.TRIAL_OFF)
+    with sesion() as db:
+        row = db.get(OdooProducto, catalogue.UNIT)
+        assert (row.intentos, row.ultimo_error) == (0, None)
+
+    catalogue.switch_trial_products(sesion, trial_products.ODOO_ON)
+    assert _product(sesion, catalogue.UNIT) == (PENDIENTE, on_choice.PASSING)
+    _pass(monkeypatch, sesion)
+    assert _product(sesion, catalogue.UNIT) == (SINCRONIZADO, None)
+    assert len(products.productos) == 2  # only the one chosen

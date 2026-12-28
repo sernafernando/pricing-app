@@ -46,6 +46,17 @@ export const MOUSE = {
   markup_sugerido: null,
   motivo: null,
 };
+export const MONITOR_PRUEBA = {
+  ...CABLE,
+  item_id: 900000001,
+  codigo: 'PRUEBA-SERIE',
+  descripcion: 'Monitor de prueba',
+  marca: null,
+  precio_sugerido: null,
+  precio_sugerido_con_iva: null,
+  markup_sugerido: null,
+  trial: true,
+};
 export const TECLADO = { ...CABLE, item_id: 7003, descripcion: 'Teclado demo' };
 export const LIBRO = { ...CABLE, item_id: 7004, descripcion: 'Libro demo', iva: '0.00', motivo: 'Su IVA todavía no está habilitado para facturar' };
 export const INACTIVO = { ...COMERCIO, cust_id: 504, nombre: 'Comercio Cerrado SA', motivo: 'Está inactivo' };

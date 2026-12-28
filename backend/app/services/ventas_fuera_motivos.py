@@ -17,8 +17,9 @@ from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.models.odoo_cliente import OdooCliente
 from app.models.producto import ProductoERP
-from app.models.venta_pedido import HOMOLOGACION, VentaPedido
+from app.models.venta_pedido import HOMOLOGACION, PRODUCCION, VentaPedido
 from app.schemas.ventas_fuera_facturas import MotivoOut
+from app.services import trial_products
 from app.services.clientes_condicion_iva import condicion_iva_efectiva
 from app.services.gbp.clientes import TIPO_DOCUMENTO_GBP
 from app.services.odoo import clientes, clientes_reglas, on_choice
@@ -118,10 +119,15 @@ def motivo_producto(activo: bool, iva: Optional[Decimal]) -> Optional[str]:
 
 def _motivos_productos(db: Session, item_ids: Iterable[int]) -> dict[int, Optional[str]]:
     """By product; one that does not exist is not there."""
+    real = settings.ODOO_ARCA_AMBIENTE == PRODUCCION
+    de_prueba = {
+        p.item_id: trial_products.NOT_INVOICED if real else motivo_producto(p.active, p.vat)
+        for p in trial_products.read(db, item_ids).values()
+    }
     filas = db.execute(
         select(ProductoERP.item_id, ProductoERP.activo, ProductoERP.iva).where(ProductoERP.item_id.in_(item_ids))
     )
-    motivos = {
+    motivos = de_prueba | {
         item_id: motivo_producto(activo, None if iva is None else round(Decimal(str(iva)), 2))
         for item_id, activo, iva in filas
     }

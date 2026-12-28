@@ -21,6 +21,8 @@ the sale and purchase VAT, type, serial tracking and active. No cost and no pric
 - Barcode: only a code that is a real GTIN; the code itself always goes as the Internal Reference. Odoo refuses a
   repeated barcode, so of the products sharing one only the single enabled one gets it; with several, none does.
 - Combos: a plain product with no stock of its own. Services: GBP category 67.
+- Trial products (`services/trial_products`): only with their own switch on, whichever run it is. As they are in their own table, with no GBP number, category nor brand. An
+  unlimited one is a service, and one with parts a combo.
 - GBP categories 1 (unclassified) and 72 (PRODUCCIÓN) are not for sale: never created, archived if already in Odoo.
 - Serial tracking exists in Odoo only with the `stock` module, and the brand only with OCA's `product_brand`: each is
   sent once its field is there, and the changed hash then sends every product again by itself. Brands go by name.
@@ -45,6 +47,7 @@ from sqlalchemy.orm import Session
 from app.core.database import get_background_db
 from app.models.configuracion import Configuracion
 from app.models.odoo_producto import OBSERVADO, PENDIENTE, SINCRONIZADO, OdooProducto
+from app.models.trial_product import TrialProduct, TrialProductPart
 from app.services.combos.componentes import CombosNoSincronizados, exigir_combos_disponibles
 from app.services.ml_publicar_padron import DEFAULT_COMP_ID, _parse_gbp_bool
 from app.services.odoo.cumpleanos import identidad_sistema
@@ -56,6 +59,7 @@ from app.services.odoo.rpc import (
     OdooPermiso,
     cliente,
 )
+from app.services.trial_products import goes_to_odoo, is_trial
 from app.utils.text import decode_html_entities
 from app.workers.handlers.odoo_sync import _descripcion_error, backoff
 
@@ -258,7 +262,31 @@ def _producto(fila: Any) -> Producto:
 def leer_productos(db: Session) -> list[Producto]:
     """Every product of the company. Raises `CombosNoSincronizados` when combos cannot be told from plain items."""
     exigir_combos_disponibles(db)
-    return [_producto(fila) for fila in db.execute(_FUENTE_SQL, {"comp_id": DEFAULT_COMP_ID}).mappings()]
+    reales = [_producto(fila) for fila in db.execute(_FUENTE_SQL, {"comp_id": DEFAULT_COMP_ID}).mappings()]
+    return reales + _de_prueba(db) if goes_to_odoo(db) else reales
+
+
+def _de_prueba(db: Session) -> list[Producto]:
+    con_partes = {item_id for (item_id,) in db.query(TrialProductPart.item_id)}
+    return [
+        Producto(
+            item_id=p.item_id,
+            codigo=p.code,
+            nombre=p.name,
+            ean=p.ean if es_gtin(p.ean) else None,
+            marca=None,
+            categoria_id=None,
+            subcategoria_id=None,
+            ivas=(Decimal(p.vat).normalize(),),
+            servicio=p.units is None and p.item_id not in con_partes,
+            combo=p.item_id in con_partes,
+            con_serie=p.needs_serial,
+            activo=p.active,
+            vendible=True,
+            fuera_de_venta=False,
+        )
+        for p in db.query(TrialProduct).order_by(TrialProduct.item_id)
+    ]
 
 
 def leer_categorias(db: Session) -> dict[str, Categoria]:
@@ -587,7 +615,9 @@ def _exigir_cambio_normal(
 def _fila(db: Session, item_id: int) -> OdooProducto:
     fila = db.get(OdooProducto, item_id)
     if fila is None:
-        fila = OdooProducto(pricing_item_id=item_id, gbp_item_id=item_id, estado=PENDIENTE, intentos=0)
+        fila = OdooProducto(
+            pricing_item_id=item_id, gbp_item_id=None if is_trial(item_id) else item_id, estado=PENDIENTE, intentos=0
+        )
         db.add(fila)
     return fila
 
@@ -822,6 +852,8 @@ def pasar_pendientes(seguir: Callable[[], bool] = lambda: True) -> dict[str, int
             for f in filas
             if f.ultimo_intento_el is None or f.ultimo_intento_el + backoff(f.intentos) <= ahora
         }
+        if not goes_to_odoo(db):  # they wait untouched for their switch
+            previos = {i: intentos for i, intentos in previos.items() if not is_trial(i)}
     solo = previos.keys()
     if not solo:
         return {}

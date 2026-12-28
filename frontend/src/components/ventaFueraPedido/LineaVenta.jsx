@@ -11,6 +11,7 @@ import {
   precioEscrito,
   problemaDe,
 } from '../../utils/ventaFueraPedido';
+import StatusPill from '../kit/StatusPill';
 import AvisoOdoo from './AvisoOdoo';
 import styles from './LineaVenta.module.css';
 
@@ -54,6 +55,13 @@ export default function LineaVenta({ linea, avisoOdoo, vista, verMarkup, calcula
         <span className={styles.codigo}>
           {producto.codigo} · IVA {porcentaje(producto.iva)}
         </span>
+        {producto.trial && (
+          <span>
+            <StatusPill tone="warning" variant="soft">
+              Producto de prueba
+            </StatusPill>
+          </span>
+        )}
         <AvisoOdoo aviso={avisoOdoo} />
       </div>
       <div className={styles.botones}>
