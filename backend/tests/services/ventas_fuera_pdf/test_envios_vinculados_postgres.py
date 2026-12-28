@@ -756,10 +756,10 @@ class TestEnvioEscritoAMano:
             _envio(db, 10 + ct, manual_soh_id=70 + ct, manual_bra_id=1)
         _sync(db)
         ids = {f["numero"]: f["lineas"][1]["id"] for f in _listar(db).operaciones}
-        overrides.guardar(db, ids[1], {"costo_unitario": 1}, recordar_mapeo=False, usuario_id=7)
+        overrides.guardar(db, ids[1], {"costo_unitario": 800}, recordar_mapeo=False, usuario_id=7)
         overrides.guardar(db, ids[2], {"costo_unitario": None}, recordar_mapeo=False, usuario_id=7)
         costos = {f["numero"]: f["lineas"][1]["precio_costo"] for f in _listar(db).operaciones}
-        assert costos == {1: 1.0, 2: 5000.0}
+        assert costos == {1: 800.0, 2: 5000.0}
 
     def test_the_answer_of_a_fix_shows_the_same_line(self, db):
         op = _venta(db, 1, pedido=70, lineas=(A_MANO[1],))
@@ -772,7 +772,30 @@ class TestEnvioEscritoAMano:
         ).one()
         assert listado.linea_listado(db, ln, True) == self._fila(db)["lineas"][1]
 
-    @pytest.mark.parametrize("costo", [0.5, 1, 800])
+    @pytest.mark.parametrize("antes_de_atar", [True, False])
+    @pytest.mark.parametrize("costo", [0.5, 1])
+    def test_a_symbolic_cost_typed_by_a_user_takes_the_real_one(self, db, costo, antes_de_atar):
+        op = _venta(db, 1, pedido=70, lineas=(A_MANO[1],))
+        _envio(db, 11, manual_soh_id=70, manual_bra_id=1)
+        linea_id = db.scalars(
+            select(VentaFueraOperacionLinea.id).where(
+                VentaFueraOperacionLinea.operacion_id == op, VentaFueraOperacionLinea.renglon == 2
+            )
+        ).one()
+        if not antes_de_atar:
+            _sync(db)
+        overrides.guardar(db, linea_id, {"costo_unitario": costo}, recordar_mapeo=False, usuario_id=7)
+        if antes_de_atar:
+            assert ev.con_costo_propio(db) == []
+            _sync(db)
+        fila = self._fila(db)
+        assert [ln["precio_costo"] for ln in fila["lineas"]] == [60000.0, 5000.0]  # once: no row of its own
+        assert [e["shipping_id"] for e in fila["lineas"][1]["envios_reales"]] == ["MAN_11"]
+        assert fila["costo"] == _listar(db).totales["costo"] == 68900.0
+        # Replaced when read: what the person typed is still there.
+        assert fila["lineas"][1]["override"]["costo_unitario"] == costo
+
+    @pytest.mark.parametrize("costo", [1.01, 800])
     def test_a_cost_typed_by_a_user_wins_and_removing_it_brings_the_real_one_back(self, db, costo):
         _venta(db, 1, pedido=70, lineas=(A_MANO[1],))
         _envio(db, 11, manual_soh_id=70, manual_bra_id=1)
@@ -850,7 +873,8 @@ class TestEnvioDeCatalogo:
         ahora = _listar(db)
         assert (ahora.operaciones, ahora.totales) == (antes.operaciones, antes.totales)
 
-    def test_a_cost_typed_by_a_user_wins(self, db):
+    @pytest.mark.parametrize("costo, cuenta", [("1", 5000.0), ("800", 800.0)])
+    def test_a_real_cost_typed_by_a_user_wins_and_a_symbolic_one_does_not(self, db, costo, cuenta):
         op = _venta(db, 1, pedido=70, lineas=((*self.GASTOS, "1"),))
         _envio(db, 11, manual_soh_id=70, manual_bra_id=1)
         _sync(db)
@@ -860,18 +884,19 @@ class TestEnvioDeCatalogo:
             text(
                 "INSERT INTO ventas_fuera_linea_overrides (origen, empresa, tipo, letra, punto_venta, numero, renglon, "
                 "item_id, costo_unitario, articulo, cantidad, precio, estado) VALUES "
-                "('gbp', 'DEMO', 'Fc', 'A', 9, 1, 2, 460, 1, 'Gastos de Envio', 1, 1000, 'aplicado')"
-            )
+                "('gbp', 'DEMO', 'Fc', 'A', 9, 1, 2, 460, :c, 'Gastos de Envio', 1, 1000, 'aplicado')"
+            ),
+            {"c": costo},
         )
         db.execute(
             text(
-                "UPDATE ventas_fuera_operacion_lineas SET override_estado = 'aplicado' "
+                "UPDATE ventas_fuera_operacion_lineas SET override_estado = 'aplicado', precio_costo = :c "
                 "WHERE operacion_id = :op AND renglon = 2"
             ),
-            {"op": op},
+            {"op": op, "c": costo},
         )
         db.commit()
-        assert self._costos(db) == {("Fc", 1): [63900.0, 1.0]}
+        assert self._costos(db) == {("Fc", 1): [63900.0, cuenta]}
 
     @pytest.mark.parametrize("dia, costo", [(date(2026, 9, 30), 0.0), (date(2026, 10, 1), 5000.0)])
     def test_only_since_october(self, db, dia, costo):
