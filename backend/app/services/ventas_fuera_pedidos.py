@@ -8,6 +8,7 @@ comes after are in `services/ventas_pedidos`.
   product without a rate ARCA has, an inactive customer) is found too, marked, so nobody thinks it does not exist.
 - Gremio and Sugerido are Tienda's, by its own SQL.
 - What a price typed is worth is in `ventas_fuera_precios`: the screen asks `calcular` and saving computes it again.
+- The shipping (`sale_shipping_charge`) is a line too, but nobody adds it nor takes it out here: only its price is typed.
 - The cost never comes out of here, and a markup, which tells it, only for who has `ventas_fuera.ver_markup`. For the
   rest the price of an order is never spread by cost either: a line without a price starts from its Gremio.
 - The trial products (`services/trial_products`) are offered and accepted only with their permission, with their own
@@ -32,7 +33,9 @@ from sqlalchemy.orm import Session
 from app.api.endpoints.productos_listing import construir_orden_precios_derivados
 from app.core.config import settings
 from app.models.odoo_cliente import OdooCliente
+from app.models.etiqueta_envio import EtiquetaEnvio
 from app.models.producto import ProductoERP, ProductoPricing
+from app.models.shipping_price import SaleShippingCharge
 from app.models.tb_customer import TBCustomer
 from app.models.usuario import Usuario
 from app.models.venta_pedido import (
@@ -61,8 +64,17 @@ from app.schemas.ventas_fuera_pedidos import (
     PedidoNuevoIn,
     PedidoOut,
     ProductoOut,
+    ShippingLineOut,
 )
-from app.services import cliente_contacto, clientes_alta, costo_d, document_history, trial_products
+from app.schemas.sale_shipments import ChargeIn, ChargeOut
+from app.services import (
+    cliente_contacto,
+    clientes_alta,
+    costo_d,
+    document_history,
+    sale_shipping_charge,
+    trial_products,
+)
 from app.services import ventas_fuera_precios as precios
 from app.services.clientes_busqueda import condicion_busqueda
 from app.services.clientes_condicion_iva import candidatos
@@ -338,12 +350,19 @@ def _costos(db: Session, item_ids: Iterable[int]) -> dict[int, _Costo]:
     }
 
 
+@dataclass(frozen=True)
+class _Shipping:
+    charge: SaleShippingCharge
+    quote: sale_shipping_charge.Quote
+
+
 @dataclass
 class _Renglon:
     pedida: LineaIn
     producto: ProductoOut
     costo: _Costo
     linea: precios.Linea
+    shipping: Optional[_Shipping] = None
 
 
 def calcular(db: Session, usuario: Usuario, datos: CalculoIn) -> CalculoOut:
@@ -385,7 +404,9 @@ def calcular(db: Session, usuario: Usuario, datos: CalculoIn) -> CalculoOut:
         )
         if con_markup and con_costo
         else None,
-        sin_costo=list(dict.fromkeys(r.linea.nombre for r in renglones if not r.linea.costo)) if con_markup else [],
+        sin_costo=list(dict.fromkeys(r.linea.nombre for r in renglones if not (r.linea.costo or r.shipping)))
+        if con_markup
+        else [],
     )
 
 
@@ -410,11 +431,14 @@ def _renglones(db: Session, usuario: Usuario, pedidas: Sequence[LineaIn], con_ma
     given and the cost of that moment."""
     if trial_products.is_mixed(linea.item_id for linea in pedidas if linea.item_id not in ENVIOS):
         raise DatosInvalidos("Los productos de prueba y los de verdad no van en la misma venta. Quitá unos u otros.")
-    productos = _productos(db, usuario, [linea.item_id for linea in pedidas])
-    costos = _costos(db, [linea.item_id for linea in pedidas])
+    productos = _productos(db, usuario, [ln.item_id for ln in pedidas if ln.item_id != sale_shipping_charge.ITEM])
+    costos = _costos(db, productos)
     guardadas = _guardadas(db, usuario, [linea.linea_id for linea in pedidas if linea.linea_id is not None])
     renglones = []
     for numero, pedida in enumerate(pedidas, start=1):
+        if pedida.item_id == sale_shipping_charge.ITEM:
+            renglones.append(_shipping(db, pedida, guardadas, pedidas))
+            continue
         producto = productos.get(pedida.item_id)
         if producto is None:
             raise DatosInvalidos(f"El producto de la línea {numero} no existe.")
@@ -447,9 +471,28 @@ def _renglones(db: Session, usuario: Usuario, pedidas: Sequence[LineaIn], con_ma
         renglones.append(_Renglon(pedida, producto, costo, linea))
     precios.calcular([r.linea for r in renglones])
     for r in renglones:
-        if r.linea.neto is not None and r.linea.neto <= 0:
+        waived = r.shipping is not None and r.shipping.quote.waived
+        if r.linea.neto is not None and r.linea.neto <= 0 and not waived:
             raise DatosInvalidos(f"{r.linea.nombre}: con ese precio queda en cero.")
     return renglones
+
+
+def _shipping(
+    db: Session, pedida: LineaIn, guardadas: dict[int, VentaPedidoLinea], pedidas: Sequence[LineaIn]
+) -> _Renglon:
+    """The shipping's line, with the price for the products that the screen has now."""
+    guardada = guardadas.get(pedida.linea_id)
+    shipment = guardada and guardada.shipment_id and db.get(EtiquetaEnvio, guardada.shipment_id)
+    charge = shipment and db.get(SaleShippingCharge, shipment.id)
+    if not charge:
+        raise DatosInvalidos("El envío se cobra desde la caja Envío. Volvé a abrir la venta.")
+    wanted = sale_shipping_charge.as_it_is(charge)
+    if pedida.shipping is not None:
+        wanted = ChargeIn(size=wanted.size, price=pedida.shipping.price, waived=pedida.shipping.waived)
+    products = [(p.item_id, p.cantidad) for p in pedidas if p.item_id != sale_shipping_charge.ITEM]
+    quote = sale_shipping_charge.quote(db, shipment, charge, products, wanted)
+    producto = ProductoOut(item_id=pedida.item_id, codigo=sale_shipping_charge.CODE, iva=sale_shipping_charge.VAT)
+    return _Renglon(pedida, producto, _SIN_COSTO, sale_shipping_charge.price_line(quote), _Shipping(charge, quote))
 
 
 def _guardadas(db: Session, usuario: Usuario, ids: Sequence[int]) -> dict[int, VentaPedidoLinea]:
@@ -478,8 +521,25 @@ def _calculada(r: _Renglon, con_markup: bool) -> LineaCalculadaOut:
         fijo=linea.fijo,
         markup=markup,
         bajo_costo=markup is not None and linea.neto < linea.costo,
-        motivo_markup="Sin costo: no se puede usar el markup" if con_markup and not linea.costo else None,
+        motivo_markup="Sin costo: no se puede usar el markup"
+        if con_markup and not linea.costo and r.shipping is None
+        else None,
+        shipping=r.shipping and _shipping_a_la_vista(r.shipping),
         **_cifras(linea),
+    )
+
+
+def _shipping_a_la_vista(shipping: _Shipping) -> ShippingLineOut:
+    quote = shipping.quote
+    return ShippingLineOut(
+        zone=quote.zone,
+        size=quote.size,
+        size_by_hand=quote.size_by_hand,
+        price=quote.price,
+        price_by_hand=quote.price_by_hand,
+        waived=quote.waived,
+        table_price=quote.table_price,
+        outdated=quote.outdated,
     )
 
 
@@ -507,7 +567,8 @@ def _a_la_vista(
 
 
 def _iva(totales: precios.Totales) -> list[IvaOut]:
-    return [IvaOut(tasa=tasa, importe=importe) for tasa, importe in totales.iva]
+    # A shipping given for free may be the only one of its rate.
+    return [IvaOut(tasa=tasa, importe=importe) for tasa, importe in totales.iva if importe]
 
 
 # --- Drafts ------------------------------------------------------------------------------------------------------
@@ -537,7 +598,7 @@ def crear(db: Session, usuario: Usuario, datos: PedidoNuevoIn) -> PedidoOut:
     pedido = VentaPedido(canal=FUERA, creado_por_usuario_id=usuario.id, request_key=datos.request_key)
     _llenar(db, usuario, pedido, datos)
     pedido.creado_el = pedido.actualizado_el  # equal: nobody changed it since
-    contenido = _contenido(pedido)
+    contenido = _contenido(db, pedido)
     try:
         with db.begin_nested():
             db.add(pedido)
@@ -557,7 +618,7 @@ def _ya_guardada(db: Session, usuario: Usuario, datos: PedidoNuevoIn, contenido:
     if pedido.creado_por_usuario_id != usuario.id:
         raise CambioAjeno("Esa venta ya la guardó otra persona.")
     _exigir_propio(db, usuario, pedido)
-    if _contenido(pedido) == contenido:
+    if _contenido(db, pedido) == contenido:
         return salida(db, usuario, [pedido])[0]
     if pedido.actualizado_el != pedido.creado_el:
         raise CambioAjeno(f"Esta venta ya se guardó como la N° {pedido.id} y después se cambió. Abrila de la lista.")
@@ -575,9 +636,9 @@ def corregir(db: Session, usuario: Usuario, pedido_id: int, datos: PedidoIn, lei
         raise CambioAjeno("Esa venta ya está facturada: no se puede cambiar.")
     if pedido.actualizado_el != leido_el:
         raise CambioAjeno("Alguien cambió esta venta mientras la tenías abierta. Volvé a abrirla.")
-    antes = _contenido(pedido)
+    antes = _contenido(db, pedido)
     _llenar(db, usuario, pedido, datos)
-    if cambios := _cambios(db, antes, _contenido(pedido), pedido.moneda):
+    if cambios := _cambios(db, antes, _contenido(db, pedido), pedido.moneda):
         document_history.record(db, SALES_ORDER, pedido.id, "Corrigió la venta", user_id=usuario.id, changes=cambios)
     db.commit()
     document_history.publish(SALES_ORDER, pedido.id)
@@ -606,14 +667,20 @@ def _llenar(db: Session, usuario: Usuario, pedido: VentaPedido, datos: PedidoIn)
 
 
 _Lineas = dict[int, list[tuple[str, Decimal, Decimal]]]
-_Contenido = tuple[int, int, _Lineas]
+# What it charges for each shipment.
+_Envios = dict[int, str]
+_Contenido = tuple[int, int, _Lineas, _Envios]
 
 
-def _contenido(pedido: VentaPedido) -> _Contenido:
+def _contenido(db: Session, pedido: VentaPedido) -> _Contenido:
     lineas: _Lineas = defaultdict(list)
+    envios: _Envios = {}
     for linea in pedido.lineas:
+        if linea.shipment_id is not None:
+            envios[linea.shipment_id] = sale_shipping_charge.describe(db.get(SaleShippingCharge, linea.shipment_id))
+            continue
         lineas[linea.item_id].append((linea.descripcion, Decimal(linea.cantidad), _centavos(linea.precio_neto)))
-    return pedido.pricing_cust_id, pedido.sm_id, lineas
+    return pedido.pricing_cust_id, pedido.sm_id, lineas, envios
 
 
 def _cambios(db: Session, antes: _Contenido, despues: _Contenido, moneda: str) -> list[Change]:
@@ -646,6 +713,10 @@ def _cambios(db: Session, antes: _Contenido, despues: _Contenido, moneda: str) -
                 if vieja[2] != nueva[2]:
                     netos = [document_history.money(linea[2], moneda) for linea in (vieja, nueva)]
                     cambios.append(Change(label=f"Precio sin IVA de {nueva[0]}", before=netos[0], after=netos[1]))
+    for shipment_id, before in antes[3].items():
+        if before != despues[3].get(shipment_id):
+            after = despues[3].get(shipment_id)
+            cambios.append(Change(label="Se le cobra al cliente por el envío", before=before, after=after))
     return cambios
 
 
@@ -664,12 +735,17 @@ def _lineas(db: Session, usuario: Usuario, pedido: VentaPedido, datos: PedidoIn)
     if any(linea.linea_id is not None and linea.linea_id not in propias for linea in datos.lineas):
         raise DatosInvalidos("Uno de los precios guardados es de otra venta. Volvé a abrirla.")
     renglones = _renglones(db, usuario, datos.lineas, ve_markup(db, usuario))
+    charged = [r.shipping.charge.shipment_id for r in renglones if r.shipping]
+    if sorted(charged) != sorted(ln.shipment_id for ln in pedido.lineas if ln.shipment_id is not None):
+        raise CambioAjeno("Cambió el envío de esta venta. Volvé a abrirla.")
     for r in renglones:
         if r.linea.neto is None:
             raise DatosInvalidos(f"{r.linea.nombre}: falta el precio.")
     if precios.calcular([r.linea for r in renglones]).total != datos.total:
         raise CambioAjeno("Los importes cambiaron mientras cargabas la venta. Revisalos y volvé a guardar.")
-    return [
+    # The shipping goes at the end, also after a product added later.
+    renglones.sort(key=lambda r: r.shipping is not None)
+    lineas = [
         VentaPedidoLinea(
             renglon=numero,
             item_id=r.pedida.item_id,
@@ -685,6 +761,10 @@ def _lineas(db: Session, usuario: Usuario, pedido: VentaPedido, datos: PedidoIn)
         )
         for numero, r in enumerate(renglones, start=1)
     ]
+    for linea, r in zip(lineas, renglones):
+        if r.shipping:
+            sale_shipping_charge.write(linea, r.shipping.charge, r.shipping.quote, usuario.id)
+    return lineas
 
 
 def salida(db: Session, usuario: Usuario, pedidos: Sequence[VentaPedido]) -> list[PedidoOut]:
@@ -702,11 +782,13 @@ def salida(db: Session, usuario: Usuario, pedidos: Sequence[VentaPedido]) -> lis
         .tuples()
         .all()
     )
+    codigos[sale_shipping_charge.ITEM] = sale_shipping_charge.CODE
+    charges = sale_shipping_charge.shown(db, [ln.shipment_id for p in pedidos for ln in p.lineas if ln.shipment_id])
     con_markup = ve_markup(db, usuario)
     facturas = _facturas(db, [p.id for p in pedidos])
     salida = []
     for p in pedidos:
-        lineas, totales = _guardado(p, codigos, con_markup)
+        lineas, totales = _guardado(p, codigos, charges, con_markup)
         salida.append(
             PedidoOut(
                 id=p.id,
@@ -765,7 +847,7 @@ def _facturas(db: Session, pedido_ids: list[int]) -> dict[int, FacturaResumenOut
 
 
 def _guardado(
-    pedido: VentaPedido, codigos: dict[int, Optional[str]], con_markup: bool
+    pedido: VentaPedido, codigos: dict[int, Optional[str]], charges: dict[int, ChargeOut], con_markup: bool
 ) -> tuple[list[LineaOut], precios.Totales]:
     """A saved sale's lines and the figures of its Odoo invoice, from the net prices that were saved."""
     lineas, importes = [], []
@@ -792,6 +874,7 @@ def _guardado(
                 valor=valor,
                 fijo=linea.fijo,
                 iva=_centavos(linea.iva),
+                shipping=charges.get(guardada.shipment_id),
                 **_cifras(linea),
             )
         )

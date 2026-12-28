@@ -24,6 +24,7 @@ export default function SaleSummary({ sale, below = [] }) {
               {line.descripcion}
               <span>
                 {line.codigo} · {line.cantidad} × {dinero(line.precio_con_iva)} con IVA {porcentaje(line.iva)}
+                {line.shipping?.waived && ' · Bonificado'}
               </span>
             </span>
             <span className={styles.amount}>{dinero(line.subtotal_con_iva)}</span>

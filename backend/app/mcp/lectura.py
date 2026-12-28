@@ -245,6 +245,12 @@ LECTURA.update(
         "productos_config_operaciones_operadores": Entrada(
             "/api/config-operaciones/operadores", "Productos y precios", "Listar operadores", ("envios_flex.config",)
         ),
+        "productos_config_operaciones_precios_envio": Entrada(
+            "/api/config-operaciones/precios-envio",
+            "Productos y precios",
+            "Lo que se cobra por un envío, por zona y tamaño",
+            ("envios_flex.config",),
+        ),
         "productos_config_operaciones_tamanos_bulto": Entrada(
             "/api/config-operaciones/tamanos-bulto",
             "Productos y precios",
@@ -508,6 +514,15 @@ LECTURA.update(
         "producto_specs_campos": Entrada(
             "/api/producto-specs/campos", "Productos y precios", "Listar Campos", ("productos.ver",)
         ),
+        "producto_specs_herencia": Entrada(
+            "/api/producto-specs/{item_id}/herencia", "Productos y precios", "Previa Herencia", ("productos.ver",)
+        ),
+        "producto_specs_herencia_historial": Entrada(
+            "/api/producto-specs/{item_id}/herencia/historial",
+            "Productos y precios",
+            "Historial Herencia",
+            ("productos.ver",),
+        ),
         "producto_specs_item": Entrada(
             "/api/producto-specs/{item_id}", "Productos y precios", "Leer", ("productos.ver",)
         ),
@@ -680,6 +695,13 @@ LECTURA.update(
             ("preparacion.etiquetas_ml",),
             requiere=_PREPARACION,
         ),
+        "logistica_preparacion_etiquetas_ml_proximo_dia": Entrada(
+            "/api/preparacion/etiquetas-ml/proximo-dia",
+            "Logística",
+            "Próximo día de despacho con etiquetas ML y cuántas hay",
+            ("preparacion.etiquetas_ml",),
+            requiere=_PREPARACION,
+        ),
         "logistica_colectas_siguiente_numero": Entrada(
             "/api/colectas/siguiente-numero",
             "Logística",
@@ -811,6 +833,16 @@ LECTURA.update(
         ),
         "logistica_codigos_postales_estadisticas": Entrada(
             "/api/codigos-postales/estadisticas", "Logística", "Postal code totals", _CP, requiere=_PREPARACION
+        ),
+        "logistica_zonas": Entrada(
+            "/api/logisticas-zonas", "Logística", "Postal codes each logistics does not do", _CP, requiere=_PREPARACION
+        ),
+        "logistica_zonas_historial": Entrada(
+            "/api/logisticas-zonas/historial",
+            "Logística",
+            "Who turned a logistics' zones on or off",
+            _CP,
+            requiere=_PREPARACION,
         ),
         # backend: body envios_flex.ver. screen: Checkeo colecta tab; no screen reads the totals (A1: same tab).
         "logistica_etiquetas_colecta_estadisticas": Entrada(

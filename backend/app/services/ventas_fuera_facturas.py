@@ -50,6 +50,7 @@ from app.schemas.ventas_fuera_facturas import DocumentoOut, DocumentosOut, Recep
 from app.schemas.ventas_fuera_pedidos import PedidoOut
 from app.services import (
     document_history,
+    sale_shipping_charge,
     sale_units,
     ventas_documentos_envio,
     ventas_fuera_motivos,
@@ -271,6 +272,7 @@ def abrir(db: Session, usuario: Usuario, pedido_id: int) -> PedidoOut:
         ventas_pedidos.abrir_para_editar(db, pedido.id, usuario.id)
     except CambioInvalido as error:
         raise CambioAjeno("Esa venta ya no se puede corregir: está anulada, facturada o facturándose.") from error
+    sale_shipping_charge.drop_the_gone(db, pedido)
     db.commit()
     document_history.publish(SALES_ORDER, pedido.id)
     return ventas_fuera_pedidos.leer(db, usuario, pedido.id)

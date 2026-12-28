@@ -3,7 +3,8 @@ grow the normalized value lists, and re-pre-load one product.
 
 Reading needs `productos.ver` (anyone who can see products); editing, adding list values and re-pre-loading need
 `productos.editar_specs`. The logic lives in `app.services.producto_specs.store`. A notebook variant follows its base:
-saving a base saves its variants, and a variant only takes by hand what its code fails to say.
+saving a base saves its variants, and a variant only takes by hand what its code fails to say. A person makes variants
+follow their base, or stop, after seeing what changes (`app.services.producto_specs.seguir`).
 """
 
 from __future__ import annotations
@@ -20,7 +21,7 @@ from app.api.deps import require_permiso
 from app.core.database import get_db
 from app.models.usuario import Usuario
 from app.services.permisos_service import PermisosService
-from app.services.producto_specs import normalize, store
+from app.services.producto_specs import normalize, seguir, store
 from app.services.producto_specs.campos import CAMPOS, NOMBRES, NOTEBOOK, POR_NOMBRE, campos_de
 from app.services.producto_specs.familias import CAMPOS_DEL_CODIGO
 from app.services.producto_specs.herencia import no_aplica
@@ -137,6 +138,52 @@ class EditarRequest(BaseModel):
         if not self.valores and not self.no_aplica:
             raise ValueError("Nada que cambiar: valores o no_aplica")
         return self
+
+
+class CambioPrevio(BaseModel):
+    campo: str
+    grupo: str
+    etiqueta: str
+    hoy: Any
+    nuevo: Any  # null: the value is lost
+    origen_hoy: Optional[str]
+    origen: Optional[str]  # `codigo`, `base`, or its own source where the base is empty
+
+
+class VariantePrevia(BaseModel):
+    item_id: int
+    codigo: Optional[str]
+    pedida: bool  # false: it follows its base already, and changes because that base does
+    bloqueo: Optional[Literal["sobrante", "sin_entender"]]  # why it cannot follow its base
+    cambios: list[CambioPrevio]
+
+
+class HerenciaPreviaResponse(BaseModel):
+    codigo: str  # what a confirmation sends back: it only applies while this is still what would change
+    variantes: list[VariantePrevia]
+
+
+class HerenciaRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    seguir: list[int] = Field(default_factory=list, max_length=200)
+    dejar: list[int] = Field(default_factory=list, max_length=200)
+    codigo: Optional[str] = Field(None, max_length=20)
+
+    @model_validator(mode="after")
+    def _algo_que_cambiar(self) -> "HerenciaRequest":
+        if not self.seguir and not self.dejar:
+            raise ValueError("Nada que cambiar: seguir o dejar")
+        return self
+
+
+class HerenciaEvento(BaseModel):
+    id: int
+    fecha: datetime
+    usuario: Optional[str]
+    siguen: list[str]  # codes
+    dejan: list[str]
+    deshace: bool
+    se_puede_deshacer: bool
 
 
 class ValorRequest(BaseModel):
@@ -360,5 +407,110 @@ def precargar(
     except store.ProductoNoEncontrado:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "El producto no es una notebook ni una PC") from None
     store.precargar(store_db, [item_id])
+    store_db.commit()
+    return _read(store_db, item_id, True)
+
+
+NO_ES_SPECS = "El producto no es una notebook ni una PC"
+YA_CAMBIO = "Los datos cambiaron mientras los mirabas. Revisá de nuevo qué va a cambiar."
+
+
+@router.get("/{item_id}/herencia", response_model=HerenciaPreviaResponse)
+def previa_herencia(
+    item_id: int = Path(..., ge=1),
+    seguir_ids: list[int] = Query(..., alias="seguir", min_length=1, max_length=200),
+    _user: Usuario = Depends(require_permiso(PERMISO_VER)),
+    store_db: Session = Depends(get_producto_specs_db),
+):
+    """What these variants of the base `item_id` would change by following it, all together. Writes nothing."""
+    try:
+        previa = seguir.previa(store_db, item_id, seguir_ids)
+    except store.ProductoNoEncontrado:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, NO_ES_SPECS) from None
+    except seguir.NoPuedeSeguir as exc:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from None
+    return HerenciaPreviaResponse(
+        codigo=previa.codigo,
+        variantes=[
+            VariantePrevia(
+                item_id=v.item_id,
+                codigo=v.codigo,
+                pedida=v.pedida,
+                bloqueo=v.bloqueo,
+                cambios=[
+                    CambioPrevio(
+                        campo=c.campo,
+                        grupo=POR_NOMBRE[c.campo].grupo,
+                        etiqueta=POR_NOMBRE[c.campo].etiqueta,
+                        hoy=c.hoy,
+                        nuevo=c.nuevo,
+                        origen_hoy=c.origen_hoy,
+                        origen=c.origen,
+                    )
+                    for c in v.cambios
+                ],
+            )
+            for v in previa.variantes
+        ],
+    )
+
+
+@router.post("/{item_id}/herencia", response_model=ProductoSpecsResponse)
+def cambiar_herencia(
+    body: HerenciaRequest,
+    item_id: int = Path(..., ge=1),
+    user: Usuario = Depends(require_permiso(PERMISO_EDITAR)),
+    store_db: Session = Depends(get_producto_specs_db),
+):
+    """Make `seguir` follow the base `item_id` and `dejar` stop, all or none. `codigo`: the preview confirmed."""
+    try:
+        seguir.aplicar(store_db, item_id, seguir=body.seguir, dejar=body.dejar, codigo=body.codigo, usuario_id=user.id)
+    except store.ProductoNoEncontrado:
+        store_db.rollback()
+        raise HTTPException(status.HTTP_404_NOT_FOUND, NO_ES_SPECS) from None
+    except seguir.NoPuedeSeguir as exc:
+        store_db.rollback()
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from None
+    except seguir.YaCambio:
+        store_db.rollback()
+        raise HTTPException(status.HTTP_409_CONFLICT, YA_CAMBIO) from None
+    store_db.commit()
+    return _read(store_db, item_id, True)
+
+
+@router.get("/{item_id}/herencia/historial", response_model=list[HerenciaEvento])
+def historial_herencia(
+    item_id: int = Path(..., ge=1),
+    _user: Usuario = Depends(require_permiso(PERMISO_VER)),
+    store_db: Session = Depends(get_producto_specs_db),
+):
+    """Which variants of the base started or stopped following it, who did it and when; the last ones first."""
+    return [
+        HerenciaEvento(**{campo: getattr(e, campo) for campo in HerenciaEvento.model_fields})
+        for e in seguir.historial(store_db, item_id)
+    ]
+
+
+@router.post("/{item_id}/herencia/historial/{evento_id}/deshacer", response_model=ProductoSpecsResponse)
+def deshacer_herencia(
+    item_id: int = Path(..., ge=1),
+    evento_id: int = Path(..., ge=1),
+    user: Usuario = Depends(require_permiso(PERMISO_EDITAR)),
+    store_db: Session = Depends(get_producto_specs_db),
+):
+    """Put the variants of one confirmation back as they were before it."""
+    try:
+        seguir.deshacer(store_db, item_id, evento_id, user.id)
+    except store.ProductoNoEncontrado:
+        store_db.rollback()
+        raise HTTPException(status.HTTP_404_NOT_FOUND, NO_ES_SPECS) from None
+    except LookupError:
+        store_db.rollback()
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Ese cambio no está en el historial de esta base") from None
+    except seguir.YaCambio:
+        store_db.rollback()
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, "No se puede deshacer: alguna de esas variantes cambió después"
+        ) from None
     store_db.commit()
     return _read(store_db, item_id, True)

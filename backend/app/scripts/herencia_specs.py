@@ -7,7 +7,7 @@ application once the owner approved it (abm-variantes).
 `--sin-base BASE_CODE` (repeatable) leaves a family out; apply with the same ones the list was made with. Applying
 refuses when the list is no longer the approved one. The backup holds every row it touches, as they were.
 
-Three kinds of rows are listed apart, and applying does not touch them: the leftover variants (`SOBRANTES_DE`), which
+Three kinds of rows are listed apart, and applying does not touch them: the leftover variants (`seguir.SOBRANTES_DE`), which
 never start following their base; the variants whose code is not understood, which would lose the RAM, disk and system
 they have; and what the next pre-load changes in any notebook or PC by itself.
 """
@@ -21,34 +21,18 @@ import json
 import sys
 from dataclasses import astuple, dataclass, field
 from pathlib import Path
-from typing import Any, Iterable, Optional
+from typing import Iterable, Optional
 
 from sqlalchemy.orm import Session
 
 from app.core.database import get_background_db
-from app.services.producto_specs import normalize, store
-from app.services.producto_specs.campos import NOTEBOOK, campos_de
-
-
-# Owner, 28/12: «abms freedos sobrantes 197961375732». The variants with these codes whose GBP title says FreeDOS
-# are leftovers: they never start following the base. By their own code: other codes hang from the same base.
-SOBRANTES_DE = ("197961375732",)
+from app.services.producto_specs import store
+from app.services.producto_specs.campos import NOTEBOOK
+from app.services.producto_specs.seguir import Cambio, cambios_de, es_sobrante
 
 
 class ListaDistinta(RuntimeError):
     """The data changed since the list was approved."""
-
-
-@dataclass(frozen=True)
-class Cambio:
-    base: Optional[str]
-    codigo: Optional[str]
-    descripcion: Optional[str]
-    campo: str
-    hoy: Any
-    nuevo: Any
-    origen_hoy: Optional[str]
-    origen: Optional[str]
 
 
 @dataclass
@@ -70,27 +54,6 @@ class Lista:
         return hashlib.sha256(datos.encode()).hexdigest()[:12]
 
 
-def _cambios(c: store.Calculo, notebooks: dict[int, store.Producto]) -> list[Cambio]:
-    origenes = c.actual.get("origenes") or {}
-    out = []
-    for campo in campos_de(c.producto.tipo):
-        hoy, nuevo = (store.numero_json(v.get(campo.nombre)) for v in (c.actual, c.values))
-        if hoy != nuevo:
-            out.append(
-                Cambio(
-                    notebooks[c.vinculo.base].codigo if c.vinculo else None,
-                    c.producto.codigo,
-                    c.producto.descripcion,
-                    campo.nombre,
-                    hoy,
-                    nuevo,
-                    origenes.get(campo.nombre),
-                    c.origenes.get(campo.nombre),
-                )
-            )
-    return out
-
-
 def listar(db: Session, *, sin_bases: Iterable[str] = ()) -> Lista:
     """What following their base would change in the variants that do not yet. Writes and locks nothing."""
     afuera = set(sin_bases)
@@ -100,12 +63,11 @@ def listar(db: Session, *, sin_bases: Iterable[str] = ()) -> Lista:
     lista = Lista()
     for c in store.calcular(db, solo_lectura=True):
         if c.actual is not None:
-            lista.precarga += _cambios(c, notebooks)
+            lista.precarga += cambios_de(c, notebooks)
         if c.vinculo is None or c.actual is None or c.hereda:
             continue
         base = notebooks[raices[c.producto.item_id]].codigo
-        propio = (c.producto.codigo or "").partition("-")[0]
-        if propio in SOBRANTES_DE and normalize.titulo_freedos(c.producto.descripcion):
+        if es_sobrante(c.producto):
             lista.sobrantes.append((base, c.producto.codigo, c.producto.descripcion))
         elif base in afuera:
             continue
@@ -120,7 +82,7 @@ def listar(db: Session, *, sin_bases: Iterable[str] = ()) -> Lista:
         if c.vinculo is None or c.actual is None:
             continue
         lista.tocadas.append(c.producto.item_id)
-        lista.cambios += _cambios(c, notebooks)
+        lista.cambios += cambios_de(c, notebooks)
     for cambios in (lista.cambios, lista.precarga):
         cambios.sort(key=lambda c: (c.base or "", c.codigo or "", c.campo))
     return lista

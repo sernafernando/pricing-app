@@ -1,0 +1,178 @@
+/* Same look as the roles matrix: its cells, sticky header and first column. */
+
+.wrapper {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.explicacion {
+  margin: 0;
+  font-size: var(--font-sm);
+  color: var(--cf-text-secondary);
+}
+
+.controles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.buscador {
+  flex: 1 1 220px;
+}
+
+.vacio {
+  composes: vacio from '../roles/MatrizRoles.module.css';
+}
+
+.error {
+  padding: var(--space-2) var(--space-3);
+  font-size: var(--font-sm);
+  color: var(--tone-danger-fg);
+  background: var(--tone-danger-bg);
+  border: 1px solid var(--tone-danger-border);
+  border-radius: var(--radius-md);
+}
+
+.aviso {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-3);
+  font-size: var(--font-sm);
+  color: var(--tone-info-fg);
+  background: var(--tone-info-bg);
+  border: 1px solid var(--tone-info-border);
+  border-radius: var(--radius-md);
+}
+
+.scroll {
+  composes: scroll from '../roles/MatrizRoles.module.css';
+}
+
+.tabla {
+  composes: tabla from '../roles/MatrizRoles.module.css';
+}
+
+.colZona {
+  composes: colPermiso from '../roles/MatrizRoles.module.css';
+}
+
+.colLogistica {
+  composes: colRol from '../roles/MatrizRoles.module.css';
+}
+
+.fila {
+  composes: fila from '../roles/MatrizRoles.module.css';
+}
+
+tr.filaCordon > * {
+  background: var(--cf-bg-hover);
+}
+
+.zona {
+  composes: permiso from '../roles/MatrizRoles.module.css';
+}
+
+.zonaBarrio {
+  composes: zona;
+}
+
+/* `th` in front: these go over the padding and colour `composes` brings, whatever the order of the two stylesheets. */
+th.zonaBarrio {
+  padding-left: var(--space-6);
+}
+
+.zonaCp {
+  composes: zona;
+}
+
+th.zonaCp {
+  padding-left: var(--space-12);
+  font-family: var(--font-mono);
+  color: var(--cf-text-secondary);
+}
+
+.abrir {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  padding: 0;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  background: none;
+  border: none;
+  cursor: pointer;
+}
+
+.abrir svg {
+  flex-shrink: 0;
+}
+
+.abrir:disabled {
+  cursor: default;
+}
+
+.abrir:focus-visible {
+  outline: 2px solid var(--cf-accent-blue);
+  outline-offset: 2px;
+}
+
+.textos {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 var(--space-2);
+}
+
+/* A barrio with one postal code has nothing to open: its text lines up with the others. */
+.hoja {
+  composes: textos;
+  padding-left: var(--space-6);
+}
+
+.nombre {
+  font-weight: var(--font-semibold);
+}
+
+.detalle {
+  font-size: var(--font-xs);
+  font-weight: normal;
+  color: var(--cf-text-secondary);
+}
+
+.celda {
+  composes: celda from '../roles/MatrizRoles.module.css';
+}
+
+.celdaApagada {
+  composes: celda;
+}
+
+td.celdaApagada {
+  background: var(--tone-danger-bg);
+}
+
+.casilla {
+  composes: casilla from '../roles/MatrizRoles.module.css';
+}
+
+@media (max-width: 640px) {
+  th.zonaBarrio {
+    padding-left: var(--space-3);
+  }
+
+  th.zonaCp {
+    padding-left: var(--space-6);
+  }
+
+  .hoja {
+    padding-left: 0;
+  }
+}

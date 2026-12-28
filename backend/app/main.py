@@ -65,6 +65,7 @@ from app.api.endpoints import (
     equipos,
     codigos_postales,
     logisticas,
+    logisticas_zonas,
     etiquetas_envio,
     config_operaciones,
     preparacion_etiquetas_ml,
@@ -83,6 +84,7 @@ from app.routers import (
     sale_units,
     serial_units,
     ventas_fuera_pedidos,
+    shipping_prices,
     consultas,
     ml_bot,
     administracion_bancos,
@@ -415,6 +417,7 @@ app.include_router(ventas_fuera_pdf.router, prefix="/api")
 app.include_router(ventas_fuera_pedidos.router, prefix="/api")
 app.include_router(serial_units.router, prefix="/api")
 app.include_router(sale_units.router, prefix="/api")
+app.include_router(shipping_prices.router, prefix="/api")
 app.include_router(document_messages.router, prefix="/api")
 app.include_router(extension.router, prefix="/api")
 app.include_router(usuarios.router, prefix="/api", tags=["usuarios"])
@@ -473,6 +476,7 @@ app.include_router(cuentas_corrientes.router, prefix="/api", tags=["cuentas-corr
 app.include_router(equipos.router, prefix="/api", tags=["equipos"])
 app.include_router(codigos_postales.router, prefix="/api", tags=["codigos-postales"])
 app.include_router(logisticas.router, prefix="/api", tags=["logisticas"])
+app.include_router(logisticas_zonas.router, prefix="/api", tags=["logisticas"])
 app.include_router(etiquetas_envio.router, prefix="/api", tags=["etiquetas-envio"])
 app.include_router(config_operaciones.router, prefix="/api", tags=["config-operaciones"])
 app.include_router(preparacion_etiquetas_ml.router, prefix="/api", tags=["preparacion-etiquetas-ml"])

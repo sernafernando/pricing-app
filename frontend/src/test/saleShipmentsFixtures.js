@@ -23,6 +23,26 @@ export const SHIPMENT = {
   cost: '3500.00',
   cost_source: 'real_flex',
 };
+/** What the sale charges for it, by the table and in the other ways. */
+export const CHARGE = {
+  zone: 'Cordón 1',
+  size: 'mediano',
+  size_by_hand: false,
+  price: '8500.00',
+  price_by_hand: false,
+  waived: false,
+  waived_by: null,
+  waived_at: null,
+};
+export const WAIVED = { ...CHARGE, waived: true, waived_by: 'Ana Demo', waived_at: '2026-12-28T19:10:00Z' };
+export const TYPED = { ...CHARGE, price: '7000.00', price_by_hand: true };
+/** A box of a draft, where what is charged can change. */
+export const withCharges = (...charges) =>
+  answer(
+    charges.map((charge, i) => ({ ...SHIPMENT, shipping_id: `MAN_20261228113005_${i + 1}`, charge })),
+    { can_charge: true, markup: charges.length ? '26.13' : null },
+  );
+
 const answer = (shipments, changes = {}) => ({
   enabled: true,
   can_load: true,

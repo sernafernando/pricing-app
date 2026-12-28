@@ -399,7 +399,7 @@ describe('TabEtiquetasML: presets', () => {
     await aplicarPreset('Moto seguro');
     await waitFor(() =>
       expect(api.get).toHaveBeenLastCalledWith('/preparacion/etiquetas-ml', {
-        params: { incluir_impresos: false, tipo: 'flex', precio_max: '150000' },
+        params: { incluir_impresos: false, tipo: 'flex', precio_max: '150000', logistica_id: 1 },
       }),
     );
     expect(screen.getByLabelText('Precio de venta ML máximo')).toHaveValue(150000);

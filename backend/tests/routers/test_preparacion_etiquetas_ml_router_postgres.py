@@ -2,7 +2,7 @@
 
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -608,6 +608,7 @@ def test_asignar_sin_sobrescribir_respeta_la_otra_mensajeria_y_audita(hacer_clie
         "asignadas": ["102"],
         "conservadas": ["101"],
         "sin_etiqueta": ["111"],
+        "fuera_de_zona": [],
     }
     assert _logisticas(pgdb) == {"101": 2, "102": 1, "107": 2}
     assert _historial(pgdb) == [("102", None, 1, USUARIO_ID, "impresion")]
@@ -958,3 +959,258 @@ def test_un_cutoff_ilegible_es_sin_fecha_de_despacho(hacer_cliente, pgdb, config
     _envio(pgdb, 401, "cross_docking", [("CHICO1", 1)], despacho="no es una fecha")
     pgdb.commit()
     assert _por_id(hacer_cliente().get(URL))["401"]["fecha_despacho"] is None
+
+
+# "Ver etiquetas de mañana" (owner, 28/12): the next dispatch day with labels, listed and printed on its own.
+PROXIMO = f"{URL}/proximo-dia"
+FETCH = "app.services.ml_webhook_service.fetch_shipment_labels_zpl"
+
+
+def _conteo(fecha, para_imprimir=0, impresas=0, sin_habilitar=0):
+    return {
+        "fecha": fecha.isoformat(),
+        "para_imprimir": para_imprimir,
+        "impresas": impresas,
+        "sin_habilitar": sin_habilitar,
+    }
+
+
+def _retenido(pgdb, shipment_id, logistic, dia, substatus="buffered", habilita=None):
+    """A shipment ML has not enabled the label of yet, as the real capture of 07/10 has it: `pending` / `buffered`."""
+    _envio(pgdb, shipment_id, logistic, [("CHICO1", 1)], substatus=substatus, despacho=_cutoff(dia))
+    pgdb.flush()
+    fila = pgdb.get(MlShipmentOps, shipment_id)
+    fila.status = "pending"
+    opcion = dict(fila.raw_shipment["shipping_option"])
+    opcion["buffering"] = {"date": f"{habilita.isoformat()}T00:00:00.000Z" if habilita else None}
+    fila.raw_shipment = {"shipping_option": opcion}
+    pgdb.commit()
+
+
+def test_el_proximo_dia_es_manana_con_cuantas_hay(hacer_cliente, con_despacho, pgdb):
+    manana = _hoy_ar() + timedelta(days=1)
+    _retenido(pgdb, 210, "cross_docking", manana, habilita=manana)
+    c = hacer_cliente()
+    assert c.get(PROXIMO).json() == _conteo(manana, 2, 0, 1)
+    colecta = c.get(PROXIMO, params={"tipo": "colecta"}).json()
+    assert colecta == _conteo(manana, 1, 0, 1)
+
+
+def test_si_manana_no_hay_es_el_proximo_dia_con_etiquetas_de_ese_tipo(hacer_cliente, pgdb, config):
+    # Tomorrow only has Flex, like a Saturday: Colecta's next day is the one with colectas.
+    hoy = _hoy_ar()
+    _producto(pgdb, 1, "CHICO1", 400, 1500)
+    _envio(pgdb, 501, "self_service", [("CHICO1", 1)], despacho=_cutoff(hoy + timedelta(days=1)))
+    _envio(pgdb, 502, "cross_docking", [("CHICO1", 1)], despacho=_cutoff(hoy + timedelta(days=5)))
+    _envio(pgdb, 503, "cross_docking", [("CHICO1", 1)], despacho=_cutoff(hoy + timedelta(days=3)))
+    pgdb.commit()
+    c = hacer_cliente()
+    assert c.get(PROXIMO).json()["fecha"] == (hoy + timedelta(days=1)).isoformat()
+    colecta = c.get(PROXIMO, params={"tipo": "colecta"}).json()
+    assert colecta == _conteo(hoy + timedelta(days=3), 1)
+
+
+def test_sin_etiquetas_mas_adelante_el_proximo_dia_es_manana_en_cero(hacer_cliente, escenario):
+    assert hacer_cliente().get(PROXIMO).json() == _conteo(_hoy_ar() + timedelta(days=1))
+
+
+def test_impresas_todas_las_de_manana_sigue_siendo_manana(hacer_cliente, pgdb, config):
+    hoy = _hoy_ar()
+    _producto(pgdb, 1, "CHICO1", 400, 1500)
+    _envio(pgdb, 511, "self_service", [("CHICO1", 1)], substatus="printed", despacho=_cutoff(hoy + timedelta(days=1)))
+    _envio(pgdb, 512, "self_service", [("CHICO1", 1)], despacho=_cutoff(hoy + timedelta(days=2)))
+    pgdb.commit()
+    assert hacer_cliente().get(PROXIMO).json() == _conteo(hoy + timedelta(days=1), 0, 1)
+
+
+def test_proximo_dia_pide_el_permiso_de_la_pestana(hacer_cliente, escenario):
+    assert hacer_cliente({"envios_flex.ver"}).get(PROXIMO).status_code == 403
+
+
+def test_la_vista_de_un_dia_trae_solo_ese_dia_con_las_que_ml_no_habilita_marcadas(hacer_cliente, con_despacho, pgdb):
+    manana = _hoy_ar() + timedelta(days=1)
+    _retenido(pgdb, 210, "cross_docking", manana, habilita=manana)
+    _retenido(pgdb, 211, "cross_docking", _hoy_ar() + timedelta(days=2))
+    c = hacer_cliente()
+    envios = _por_id(c.get(URL, params={"fecha_despacho": manana.isoformat()}))
+    # Neither today's or late ones, nor a later day's, nor the ones without a dispatch day.
+    assert set(envios) == {"202", "206", "210"}
+    assert [envios[i]["sin_habilitar"] for i in ("202", "206", "210")] == [False, False, True]
+    assert envios["210"]["habilita_el"] == manana.isoformat()
+    # The other filters work the same there.
+    colecta = {"fecha_despacho": manana.isoformat(), "tipo": "colecta"}
+    assert set(_por_id(c.get(URL, params=colecta))) == {"202", "210"}
+    assert set(_por_id(c.get(URL, params={**colecta, "tamano": "grande"}))) == set()
+    assert set(_por_id(c.get(URL, params={"fecha_despacho": manana.isoformat(), "buscar": "202 201 203"}))) == {"202"}
+    # Today's list never has them.
+    assert "210" not in _por_id(c.get(URL))
+
+
+def test_un_lote_de_hoy_nunca_lleva_una_de_manana(hacer_cliente, con_despacho, pgdb):
+    c = hacer_cliente()
+    with patch(FETCH, AsyncMock(side_effect=_fetch_ok)) as ml:
+        r = c.post(f"{URL}/imprimir", json=pedido(["201", "202", "204"], tipo="colecta")).json()
+    assert r["impresos"] == ["201", "204"]
+    assert ml.call_args.args[0] == ["201", "204"]
+    dia = _hoy_ar() + timedelta(days=1)
+    assert r["errores"] == [
+        {"shipment_id": "202", "error": f"No es de esta lista: se despacha el {dia:%d/%m}. Actualizá la lista"}
+    ]
+
+
+def test_un_lote_de_manana_nunca_lleva_una_de_hoy_ni_de_otro_dia(hacer_cliente, con_despacho, pgdb):
+    manana = (_hoy_ar() + timedelta(days=1)).isoformat()
+    c = hacer_cliente()
+    dia = {"fecha_despacho": manana}  # the screen sends it among the filters too, for the history
+    cuerpo = pedido(["201", "202", "203"], tipo="colecta", filtros=dia, fecha_envio=manana, **dia)
+    with patch(FETCH, AsyncMock(side_effect=_fetch_ok)):
+        r = c.post(f"{URL}/imprimir", json=cuerpo).json()
+    assert r["impresos"] == ["202"]
+    assert {e["shipment_id"] for e in r["errores"]} == {"201", "203"}
+    # Registered for tomorrow, in the colecta of that day, as any print with that date.
+    assert _en_colecta(pgdb)["202"][0].isoformat() == manana
+    # And the prints' history says which day's list it was.
+    assert c.get(f"{URL}/impresiones").json()[0]["filtros"]["fecha_despacho"] == manana
+
+
+def test_la_vista_de_manana_no_imprime_una_sin_fecha_de_despacho(hacer_cliente, con_despacho):
+    manana = (_hoy_ar() + timedelta(days=1)).isoformat()
+    with patch(FETCH, AsyncMock(side_effect=_fetch_ok)):
+        r = hacer_cliente().post(f"{URL}/imprimir", json=pedido(["206", "207"], fecha_despacho=manana)).json()
+    assert r["impresos"] == ["206"]
+    assert r["errores"][0]["shipment_id"] == "207"
+
+
+def test_la_que_ml_no_habilita_no_se_imprime(hacer_cliente, con_despacho, pgdb):
+    manana = _hoy_ar() + timedelta(days=1)
+    _retenido(pgdb, 210, "cross_docking", manana)
+    with patch(FETCH, AsyncMock(side_effect=_fetch_ok)) as ml:
+        r = (
+            hacer_cliente()
+            .post(f"{URL}/imprimir", json=pedido(["210"], tipo="colecta", fecha_despacho=manana.isoformat()))
+            .json()
+        )
+    assert r["impresos"] == [] and not ml.called
+
+
+def test_reimprimir_por_numero_sirve_en_cualquier_dia(hacer_cliente, con_despacho):
+    # 208 was printed for the day after tomorrow: an explicit reprint is of one label, never of a day's batch.
+    with patch(FETCH, AsyncMock(side_effect=_fetch_ok)):
+        cuerpo = pedido(["208"], tipo="colecta", modo="individual", reimpresion=True)
+        assert hacer_cliente().post(f"{URL}/imprimir", json=cuerpo).json()["impresos"] == ["208"]
+
+
+def test_las_de_manana_impresas_en_la_pagina_de_ml_salen_como_impresas(hacer_cliente, pgdb, config):
+    # Printed on ML's site a Colecta label goes on to `ready_for_pickup` (101 on 28/12): never offered as pending.
+    manana = _hoy_ar() + timedelta(days=1)
+    _producto(pgdb, 1, "CHICO1", 400, 1500)
+    for sid, substatus in ((521, "ready_to_print"), (522, "printed"), (523, "ready_for_pickup"), (524, "in_hub")):
+        _envio(pgdb, sid, "cross_docking", [("CHICO1", 1)], substatus=substatus, despacho=_cutoff(manana))
+    pgdb.commit()
+    c = hacer_cliente()
+    vista = {"fecha_despacho": manana.isoformat()}
+    assert c.get(PROXIMO).json() == _conteo(manana, 1, 3)
+    assert set(_por_id(c.get(URL, params=vista))) == {"521"}
+    envios = _por_id(c.get(URL, params={**vista, "incluir_impresos": True}))
+    assert {sid: e["impreso"] for sid, e in envios.items()} == {"521": False, "522": True, "523": True, "524": True}
+    with patch(FETCH, AsyncMock(side_effect=_fetch_ok)) as ml:
+        cuerpo = pedido(["521", "522", "523"], tipo="colecta", fecha_despacho=manana.isoformat())
+        assert c.post(f"{URL}/imprimir", json=cuerpo).json()["impresos"] == ["521"]
+    assert ml.call_args.args[0] == ["521"]
+    # Printed from here: out of the count at once, before ML's sync.
+    assert c.get(PROXIMO).json() == _conteo(manana, 0, 4)
+
+
+@pytest.mark.parametrize("substatus", ["printed", "ready_for_pickup", "in_hub"])
+def test_la_impresa_en_la_pagina_de_ml_se_reimprime_si_se_pierde_el_papel(hacer_cliente, pgdb, config, substatus):
+    # No lock of ours: ML is asked for the label again, and if it does not give it the screen says why.
+    manana = _hoy_ar() + timedelta(days=1)
+    _producto(pgdb, 1, "CHICO1", 400, 1500)
+    _envio(pgdb, 531, "cross_docking", [("CHICO1", 1)], substatus=substatus, despacho=_cutoff(manana))
+    pgdb.commit()
+    cuerpo = pedido(["531"], tipo="colecta", modo="individual", reimpresion=True, fecha_despacho=manana.isoformat())
+    negada = {"ok": False, "code": "NOT_PRINTABLE_STATUS", "error": "ML no da esta etiqueta"}
+    with patch(FETCH, AsyncMock(return_value=negada)):
+        r = hacer_cliente().post(f"{URL}/imprimir", json=cuerpo).json()
+    assert r["impresos"] == []
+    assert r["errores"] == [{"shipment_id": "531", "error": "ML no da esta etiqueta"}]
+    with patch(FETCH, AsyncMock(side_effect=_fetch_ok)) as ml:
+        assert hacer_cliente().post(f"{URL}/imprimir", json=cuerpo).json()["impresos"] == ["531"]
+    assert ml.call_args.args[0] == ["531"]
+
+
+# ── Zonas que la mensajería elegida no hace (logisticas-zonas, parte 3) ────
+
+
+@pytest.fixture()
+def con_zona_apagada(pgdb, config):
+    """Mensajería 1 does everything but 1814 (Cañuelas). 601 and 602 (Turbo) go there; 603 to Balvanera; 604 has no
+    postal code; 605 is a colecta to 1814; 606 is one of 1814 already printed."""
+    from app.models.logistica_cp_apagado import LogisticaCpApagado
+
+    _producto(pgdb, 1, "CHICO1", 400, 1500)
+    _logistica(pgdb, 1, "Elite Demo")
+    _logistica(pgdb, 2, "Otra Demo")
+    _preset_etiquetas(pgdb, 10, 1)
+    pgdb.add(CodigoPostalCordon(codigo_postal="1814", cordon="Cordón 3", localidad="CAÑUELAS"))
+    pgdb.add(LogisticaCpApagado(logistica_id=1, codigo_postal="1814"))
+    _envio(pgdb, 601, "self_service", [("CHICO1", 1)])
+    _envio(pgdb, 602, "self_service", [("CHICO1", 1)], turbo=True)
+    _envio(pgdb, 603, "self_service", [("CHICO1", 1)])
+    _envio(pgdb, 604, "self_service", [("CHICO1", 1)])
+    _envio(pgdb, 605, "cross_docking", [("CHICO1", 1)])
+    _envio(pgdb, 606, "self_service", [("CHICO1", 1)], substatus="printed")
+    pgdb.flush()
+    for sid, cp in ((601, "1814"), (602, " 1814 "), (603, "1034"), (605, "1814"), (606, "1814")):
+        pgdb.get(MlShipmentOps, sid).receiver_address = {"zip_code": cp}
+    pgdb.commit()
+
+
+def test_la_lista_marca_las_zonas_que_la_mensajeria_no_hace_y_no_esconde_ninguna(hacer_cliente, con_zona_apagada):
+    c = hacer_cliente()
+    params = {"logistica_id": 1, "incluir_impresos": True}
+    zonas = {sid: e["fuera_de_zona"] for sid, e in _por_id(c.get(URL, params=params)).items()}
+    canuelas = "Cañuelas (CP 1814)"
+    assert zonas == {"601": canuelas, "602": canuelas, "603": None, "604": None, "605": None, "606": None}
+    for otros in ({"logistica_id": 2}, {}):
+        assert {e["fuera_de_zona"] for e in c.get(URL, params=otros).json()} == {None}
+
+
+def test_con_esa_mensajeria_no_se_imprimen_aunque_la_pantalla_las_mande(hacer_cliente, con_zona_apagada):
+    c = hacer_cliente()
+    with patch(FETCH, AsyncMock(side_effect=_fetch_ok)) as ml:
+        r = c.post(f"{URL}/imprimir", json=pedido(["601", "603", "604"], logistica_id=1)).json()
+        assert ml.call_args.args[0] == ["603", "604"]
+        assert r["errores"] == [{"shipment_id": "601", "error": "La mensajería elegida no hace Cañuelas (CP 1814)"}]
+        # Without that mensajería it can be printed: none is left behind.
+        assert c.post(f"{URL}/imprimir", json=pedido(["601"])).json()["impresos"] == ["601"]
+        # A colecta has no zones, and a reprint is of a label somebody already has.
+        assert c.post(f"{URL}/imprimir", json=pedido(["605"], tipo="colecta", logistica_id=1)).json()["impresos"]
+        cuerpo = pedido(["606"], modo="individual", reimpresion=True, logistica_id=1)
+        assert c.post(f"{URL}/imprimir", json=cuerpo).json()["impresos"] == ["606"]
+
+
+def test_la_mensajeria_del_preset_no_se_asigna_a_una_zona_que_no_hace(hacer_cliente, con_zona_apagada, pgdb):
+    # Printed by a page that did not say its mensajería (one opened before this).
+    c = hacer_cliente()
+    with patch(FETCH, _fetch_ok):
+        lote = c.post(f"{URL}/imprimir", json=pedido(["601", "603"])).json()["lote_id"]
+    r = c.post(MENSAJERIA_URL, json={"lote_id": lote, "preset_id": 10}).json()
+    assert (r["asignadas"], r["fuera_de_zona"], r["sin_etiqueta"]) == (["603"], ["601"], [])
+    assert _logisticas(pgdb) == {"601": None, "603": 1}
+
+
+def test_asignar_igual_imprime_y_asigna_solo_las_que_se_aceptaron(hacer_cliente, con_zona_apagada, pgdb):
+    c = hacer_cliente()
+    # 606 (same zone, printed already) goes back to pending: in the same print, and nobody accepted it.
+    pgdb.get(MlShipmentOps, 606).substatus = "ready_to_print"
+    pgdb.commit()
+    cuerpo = pedido(["601", "603", "606"], logistica_id=1, asignar_igual=["601"])
+    with patch(FETCH, _fetch_ok):
+        r = c.post(f"{URL}/imprimir", json=cuerpo).json()
+    assert sorted(r["impresos"]) == ["601", "603"]
+    assert [e["shipment_id"] for e in r["errores"]] == ["606"]
+    igual = {"lote_id": r["lote_id"], "preset_id": 10, "asignar_igual": ["601"]}
+    r = c.post(MENSAJERIA_URL, json=igual).json()
+    assert (sorted(r["asignadas"]), r["fuera_de_zona"]) == (["601", "603"], [])
+    assert _logisticas(pgdb) == {"601": 1, "603": 1}

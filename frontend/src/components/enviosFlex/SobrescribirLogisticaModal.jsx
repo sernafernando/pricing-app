@@ -96,6 +96,14 @@ export default function SobrescribirLogisticaModal({ shippingIds, logistica, sob
               ? `1 etiqueta pasó a ${logistica.nombre}.`
               : `${resultado.actualizadas} etiquetas pasaron a ${logistica.nombre}.`}
           </div>
+          {resultado.fuera_de_zona?.length > 0 && (
+            <div className={styles.resumenAviso}>
+              <AlertTriangle size={16} aria-hidden="true" />
+              {resultado.fuera_de_zona.length === 1
+                ? `1 no se asignó: ${logistica.nombre} no hace su zona.`
+                : `${resultado.fuera_de_zona.length} no se asignaron: ${logistica.nombre} no hace esas zonas.`}
+            </div>
+          )}
           {resultado.salteadas > 0 && (
             <div className={styles.resumenAviso}>
               <AlertTriangle size={16} aria-hidden="true" />
