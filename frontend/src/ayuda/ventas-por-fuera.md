@@ -99,7 +99,7 @@ Una venta de **Venta por fuera** aparece acá, y en Métricas, cuando se **emite
 - Es un comprobante más: mismas columnas, mismos filtros y mismos permisos. El costo de cada producto es el del día de la factura.
 - Si tu usuario puede ver esa venta, el detalle tiene **Ver el pedido N°**, que la abre.
 - Una **nota de crédito** resta en su propia fecha. Si después se factura de nuevo, se ven los tres comprobantes (factura, nota de crédito y factura nueva) y en total queda una sola venta.
-- **El envío cuenta una sola vez**, con el costo real de los envíos cargados desde la venta. Si la factura lo cobra, el costo va en esa línea. Si no lo cobra, va en una fila **Gastos de envío**. Mientras no haya un costo real, no suma nada. Se actualiza solo cada 10 minutos, hasta 90 días después de la última factura o envío de la venta. Un costo de envío cargado a mano es el de todo el envío: no se le suma otro.
+- **El envío cuenta una sola vez**, con el costo real de los envíos cargados desde la venta. Si la factura lo cobra, el costo va en esa línea. Si no lo cobra, va en una fila **Gastos de envío**. Mientras no haya un costo real, no suma nada. Se actualiza solo cada 10 minutos, hasta 90 días después de la última factura o envío de la venta. Un costo de envío cargado a mano de **más de 1 peso** es el de todo el envío: no se le suma otro. Uno de 0 o 1 peso no frena el costo real.
 - Con una nota de crédito el costo del envío queda, porque se pagó igual. Si la venta se factura de nuevo, **pasa a la factura nueva**.
 - Si el mismo comprobante llega también desde GBP o desde un PDF, cuenta una sola vez: el de Pricing.
 

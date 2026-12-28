@@ -10,6 +10,8 @@ read it like any other.
 - What it cost us to ship the sale counts once, when it is a real cost (owner, 28/12: «whenever we paid»): on the line
   that charges the shipping, or in a row of its own when nothing charges it or the charge was given back. It is on the
   oldest invoice that stands; with every one credited, on the last: it was paid all the same.
+- A shipping cost that a person typed is the sale's, unless it is symbolic: one of $ 0 or $ 1
+  (`envios_vinculados.COSTO_SIMBOLICO`, the same limit as GBP's sales) never beats the real one.
 - A shipment that already counts in an invoice of GBP (`envios_vinculados`) does not count here.
 
 The operation is tied to its document by its number, which both tables keep unique. The `odoo.invoices` worker calls
@@ -53,7 +55,7 @@ from app.services.ventas_fuera_gbp.vigencia import EMPRESA_GBP, ORIGEN_PRICING, 
 from app.services.ventas_fuera_pdf import envios_vinculados
 from app.services.ventas_fuera_pdf.costo_erp import costos_unitarios, precio_costo
 from app.services.ventas_fuera_pdf.envios import lleva_el_envio
-from app.services.ventas_fuera_pdf.overrides import APLICADO
+from app.services.ventas_fuera_pdf.overrides import APLICADO, override_de, precio_costo_manual
 from app.services.ventas_fuera_pdf.resolucion import ORIGEN_CODIGO
 from app.services.ventas_fuera_pdf.tn_envio import cp_de_etiqueta
 from app.services.ventas_fuera_pdf.ventas import ENVIOS
@@ -226,13 +228,13 @@ def _shipments(db: Session, sale_ids: Iterable[int]) -> dict[int, list[tuple[Eti
 
 
 def restore_shipping(db: Session, operation_id: int) -> None:
-    """The real shipping cost of the operation's sale, once a cost typed by hand is taken away: at once, because `sync`
-    no longer looks at an old sale. The caller commits. A failure is logged and does not stop the caller."""
+    """The real shipping cost of the operation's sale, once a person changed or removed a cost there: at once, because
+    `sync` no longer looks at an old sale. The caller commits. A failure is logged and does not stop the caller."""
     try:
         with db.begin_nested():
             for sale_id, _ in _sales_of(db, [operation_id]).values():
                 _update_shipping(db, DOC.pedido_id == sale_id)
-    except Exception:  # noqa: BLE001 - as `envios.costear_sin_bloquear`: the fix is removed all the same
+    except Exception:  # noqa: BLE001 - as `envios.costear_sin_bloquear`: the fix is saved all the same
         logger.exception("the shipping cost of operation %s was not restored", operation_id)
 
 
@@ -298,18 +300,41 @@ def _share_shipping(db: Session, invoices: list[tuple[VentaFueraOperacion, bool,
     ).all()
     standing = [operation for operation, credited, _ in invoices if not credited]
     bearer = standing[0] if standing else invoices[-1][0]
-    if any(_by_hand(line) for operation, _, _ in invoices for line in operation.lineas):
+    typed = _typed_costs(db, [line for operation, _, _ in invoices for line in operation.lineas])
+    if any(not _is_symbolic(cost) for cost in typed.values()):
         total = ZERO  # that cost is the one of the shipment, on whichever invoice it was typed
-    return sum(_put_shipping(op, total if op is bearer else ZERO, returned) for op, _, returned in invoices)
+    elif total:
+        typed = {}
+    return sum(_put_shipping(op, total if op is bearer else ZERO, returned, typed) for op, _, returned in invoices)
 
 
-def _put_shipping(operation: VentaFueraOperacion, cost: Decimal, charge_given_back: bool) -> bool:
-    """The invoice's shipping cost, in one line. A cost typed by hand is never touched."""
-    ours = [ln for ln in operation.lineas if ln.item_id in ENVIOS and not _by_hand(ln)]
+def _typed_costs(db: Session, lines: Iterable[VentaFueraOperacionLinea]) -> dict[int, Decimal]:
+    """`{line id: the cost that a person typed on it}`, of the shipping lines. The line itself may hold the real one."""
+    typed = {}
+    for line in lines:
+        if line.item_id in ENVIOS and line.override_estado == APLICADO:  # hardly ever: a query for each is fine
+            fix = override_de(db, line)
+            if fix is not None and fix.costo_unitario is not None:
+                typed[line.id] = precio_costo_manual(fix.costo_unitario, line.cantidad)
+    return typed
+
+
+def _is_symbolic(cost: Any) -> bool:
+    return abs(cost) <= envios_vinculados.COSTO_SIMBOLICO
+
+
+def _put_shipping(
+    operation: VentaFueraOperacion, cost: Decimal, charge_given_back: bool, typed: dict[int, Decimal]
+) -> bool:
+    """The invoice's shipping cost, in one line. The lines in `typed` have the cost that a person gave them."""
+    changed = False
+    for ln in operation.lineas:
+        if ln.id in typed and ln.precio_costo != typed[ln.id]:
+            ln.precio_costo, changed = typed[ln.id], True
+    ours = [ln for ln in operation.lineas if ln.item_id in ENVIOS and ln.id not in typed]
     own = next((ln for ln in ours if is_own_row(ln)), None)
     charges = [ln for ln in ours if ln is not own]
     carrier = None if charge_given_back else lleva_el_envio(charges)
-    changed = False
     for ln in charges:
         due = cost if ln is carrier else ZERO
         if ln.precio_costo != due:
@@ -340,10 +365,6 @@ def _put_shipping(operation: VentaFueraOperacion, cost: Decimal, charge_given_ba
     return changed
 
 
-def _by_hand(line: VentaFueraOperacionLinea) -> bool:
-    return line.item_id in ENVIOS and line.override_estado == APLICADO
-
-
 def is_own_row(line: Any) -> bool:
     """The row of a shipping that nothing charges: a line of a document always has units."""
     return line.item_id in ENVIOS and line.cantidad == 0 and line.precio == 0
@@ -366,12 +387,19 @@ def annotate(db: Session, usuario: Usuario, operations: list[dict], scope: Optio
         for operation in operations
         if operation["id"] in sales
         for line in operation["lineas"]
-        if line["item_id"] in ENVIOS and line["cantidad"] == 0 and line["precio"] == 0
+        if line["item_id"] in ENVIOS and (_is_own_row(line) or _beat_a_symbolic_cost(line))
     ]
     shipments = _shipments(db, {sale_id for sale_id, _ in rows}) if rows else {}
     for sale_id, line in rows:
-        if labels := [label for label, _ in shipments.get(sale_id, ())]:
-            line["fuente_costo_envio"] = envios_vinculados.FUENTE
+        labels = [label for label, _ in shipments.get(sale_id, ())]
+        if not labels:
+            continue
+        line["fuente_costo_envio"] = envios_vinculados.FUENTE
+        if not _is_own_row(line):
+            line["envios_reales"] = [
+                {"shipping_id": label.shipping_id, "fecha_envio": label.fecha_envio, "via": "venta"} for label in labels
+            ]
+        else:
             line["envio_vinculado"] = {
                 "shipping_id": ", ".join(label.shipping_id for label in labels),
                 "fecha_envio": labels[0].fecha_envio,
@@ -381,6 +409,18 @@ def annotate(db: Session, usuario: Usuario, operations: list[dict], scope: Optio
         sale_id, sm_id = sales.get(operation["id"], (None, None))
         operation["sale_id"] = sale_id if may_open and own_seller in (None, sm_id) else None
         operation["possible_double"] = doubles.get(operation["id"])
+
+
+def _is_own_row(line: dict) -> bool:
+    """`is_own_row` of a line of the list."""
+    return line["cantidad"] == 0 and line["precio"] == 0
+
+
+def _beat_a_symbolic_cost(line: dict) -> bool:
+    """A person typed $ 0 or $ 1 on it and it has the real cost."""
+    fix = line["override"]
+    typed = fix and fix["costo_unitario"]
+    return typed is not None and _is_symbolic(typed) and not _is_symbolic(line["precio_costo"])
 
 
 def _sales_of(db: Session, operation_ids: Sequence[int]) -> dict[int, tuple[int, Optional[int]]]:

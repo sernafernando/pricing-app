@@ -294,6 +294,15 @@ def _resolucion(db: Session, linea: VentaFueraOperacionLinea) -> Optional[Resolu
     return resolver(db, [(linea.codigo, linea.articulo)])[(linea.codigo, linea.articulo)]
 
 
+def _costear_envio(db: Session, lineas: list[VentaFueraOperacionLinea], motivo: str) -> None:
+    """The shipping cost of the documents of `lineas` after a fix on `lineas[0]`; a sale of Pricing has its own rule."""
+    costear_sin_bloquear(db, lineas, motivo)
+    if lineas[0].operacion.origen == ORIGEN_PRICING and lineas[0].item_id in ENVIOS:
+        from app.services import sale_operations  # it imports this module
+
+        sale_operations.restore_shipping(db, lineas[0].operacion_id)
+
+
 def guardar(
     db: Session,
     linea_id: int,
@@ -331,7 +340,7 @@ def guardar(
     otras = _recordar(db, linea, override.item_id, usuario_id) if recordar_mapeo else []
     # Always the line's document too: a manual cost on a shipping line is its shipment's cost, so the other shipping
     # lines go to 0 (`costear_envios` never writes the manual line itself).
-    costear_sin_bloquear(db, [linea, *otras], "fix")
+    _costear_envio(db, [linea, *otras], "fix")
     db.commit()
     return linea
 
@@ -415,11 +424,7 @@ def quitar(db: Session, linea_id: int, usuario_id: int, motivo: Optional[str] = 
     _automatico(linea, _resolucion(db, linea))
     linea.precio_costo = _costo_erp(db, linea)
     linea.override_estado = None
-    costear_sin_bloquear(db, [linea], "fix removed")
-    if linea.operacion.origen == ORIGEN_PRICING and linea.item_id in ENVIOS:
-        from app.services import sale_operations  # it imports this module
-
-        sale_operations.restore_shipping(db, linea.operacion_id)
+    _costear_envio(db, [linea], "fix removed")
     _auditar_costo(db, linea, antes, _foto_costo(linea, None), usuario_id, motivo)
     db.commit()
     return linea
@@ -436,6 +441,6 @@ def confirmar(db: Session, linea_id: int, usuario_id: int, motivo: Optional[str]
     _tomar_snapshot(override, linea)
     aplicar(db, linea, override, _resolucion(db, linea))
     _auditar_costo(db, linea, antes, _foto_costo(linea, override), usuario_id, motivo)
-    costear_sin_bloquear(db, [linea], "fix confirmed")  # one cost per shipment, as in `guardar`
+    _costear_envio(db, [linea], "fix confirmed")  # one cost per shipment, as in `guardar`
     db.commit()
     return linea

@@ -11,7 +11,7 @@ from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import select, text
+from sqlalchemy import insert, select, text
 from sqlalchemy.orm import Session
 
 from app.models.codigo_postal_cordon import CodigoPostalCordon
@@ -173,6 +173,17 @@ def _sync(db: Session, today: date = DAY) -> dict:
     done = sale_operations.sync(db, today)
     db.expire_all()
     return done
+
+
+def _charge_line(db: Session) -> VentaFueraOperacionLinea:
+    return db.scalars(select(VentaFueraOperacionLinea).where(VentaFueraOperacionLinea.item_id == SHIPPING_ITEM)).one()
+
+
+@pytest.fixture()
+def shipping_product(db: Session) -> None:
+    """GBP's product of the shipping charge: what the line goes back to when its fix sets no other."""
+    db.add(ProductoERP(item_id=SHIPPING_ITEM, codigo="C460", descripcion="Gastos de Envio", costo=0, activo=True))
+    db.flush()
 
 
 def _list(client: TestClient, **params) -> dict:
@@ -474,56 +485,77 @@ def test_the_same_document_in_gbp_does_not_take_the_shipment(db, carrier) -> Non
     assert _shipping(db) == {1: [(0, 3500)]}
 
 
-def test_a_cost_typed_by_hand_stays_and_is_the_only_one(db, carrier) -> None:
+def test_a_cost_typed_by_hand_stays_and_is_the_only_one(db, carrier, usuario, shipping_product) -> None:
     sale = _sale(db)
     _issued(db, sale, 1, charge=4000)
     _shipment(db, sale, carrier)
     _sync(db)
-    line = db.scalars(select(VentaFueraOperacionLinea).where(VentaFueraOperacionLinea.item_id == SHIPPING_ITEM)).one()
-    line.precio_costo, line.override_estado = Decimal(2800), "aplicado"
-    db.add(
-        VentaFueraLineaOverride(
-            origen="pricing",
-            empresa="GRUPO GAUSS SRL",
-            tipo="Fc",
-            letra="A",
-            punto_venta=1,
-            numero=1,
-            renglon=line.renglon,
-            costo_unitario=2800,
-            articulo=line.articulo,
-            cantidad=1,
-            precio=4000,
-        )
-    )
-    db.flush()
+    overrides.guardar(db, _charge_line(db).id, {"costo_unitario": 2800}, False, usuario.id)
     assert _sync(db) == {}
     assert _shipping(db) == {1: [(4000, 2800)]}
 
 
-def test_a_cost_typed_by_hand_is_not_repeated_on_the_next_invoice(db, carrier) -> None:
+def test_a_cost_typed_by_hand_is_not_repeated_on_the_next_invoice(db, carrier, usuario, shipping_product) -> None:
     sale = _sale(db)
     invoice = _issued(db, sale, 1, charge=4000)
     _shipment(db, sale, carrier)
     _sync(db)
-    line = db.scalars(select(VentaFueraOperacionLinea).where(VentaFueraOperacionLinea.item_id == SHIPPING_ITEM)).one()
-    line.precio_costo, line.override_estado = Decimal(2800), "aplicado"
+    overrides.guardar(db, _charge_line(db).id, {"costo_unitario": 2800}, False, usuario.id)
     _credit(db, invoice, 2, charge=4000)
     _issued(db, sale, 3, charge=4000)
     _sync(db)
     assert _shipping(db) == {1: [(4000, 2800)], 2: [(-4000, 0)], 3: [(4000, 0)]}
 
 
-def test_a_cost_typed_by_hand_on_the_row_of_its_own_stays(db, carrier) -> None:
+@pytest.mark.parametrize("cost", [0.5, 1])
+def test_a_symbolic_cost_typed_by_hand_never_beats_the_real_one(
+    client, db, carrier, usuario, shipping_product, cost
+) -> None:
+    """As in GBP's sales (`envios_vinculados.COSTO_SIMBOLICO`), at once and for good."""
     sale = _sale(db)
-    _issued(db, sale, 1)
+    _issued(db, sale, 1, charge=4000)
+    label = _shipment(db, sale, carrier)
+    _sync(db)
+    overrides.guardar(db, _charge_line(db).id, {"costo_unitario": cost}, False, usuario.id)
+    assert _shipping(db) == {1: [(4000, 3500)]}
+    assert _sync(db) == {}
+    (operation,) = _list(client)["operaciones"]
+    line = operation["lineas"][1]
+    # What the person typed is still there, and the line says where its cost comes from.
+    assert (line["costo"], line["override"]["costo_unitario"]) == (3500.0, cost)
+    assert line["envios_reales"] == [{"shipping_id": "MAN_DEMO_1", "fecha_envio": "2026-12-29", "via": "venta"}]
+    # It is a real cost like any other: it follows the shipments.
     _shipment(db, sale, carrier)
     _sync(db)
-    line = db.scalars(select(VentaFueraOperacionLinea).where(VentaFueraOperacionLinea.item_id == SHIPPING_ITEM)).one()
-    line.precio_costo, line.override_estado = Decimal(2800), "aplicado"
-    db.flush()
-    assert _sync(db) == {}
-    assert _shipping(db) == {1: [(0, 2800)]}
+    assert _shipping(db) == {1: [(4000, 7000)]}
+    db.query(EtiquetaEnvio).update({"flag_envio": "cancelado"})
+    _sync(db)
+    db.expire_all()
+    assert _charge_line(db).precio_costo == Decimal(str(cost))
+    assert label.flag_envio == "cancelado"
+
+
+def test_a_symbolic_cost_does_not_stay_beside_the_real_one(db, carrier, usuario, shipping_product) -> None:
+    sale = _sale(db)
+    invoice = _issued(db, sale, 1, charge=4000)
+    _sync(db)
+    overrides.guardar(db, _charge_line(db).id, {"costo_unitario": 1}, False, usuario.id)
+    assert _shipping(db) == {1: [(4000, 1)]}
+    _shipment(db, sale, carrier)
+    _credit(db, invoice, 2, charge=4000)
+    _issued(db, sale, 3, charge=4000)
+    _sync(db)
+    assert _shipping(db) == {1: [(4000, 0)], 2: [(-4000, 0)], 3: [(4000, 3500)]}
+
+
+def test_just_over_the_symbolic_cost_is_a_real_one(db, carrier, usuario, shipping_product) -> None:
+    sale = _sale(db)
+    _issued(db, sale, 1, charge=4000)
+    _shipment(db, sale, carrier)
+    _sync(db)
+    overrides.guardar(db, _charge_line(db).id, {"costo_unitario": 1.01}, False, usuario.id)
+    _sync(db)
+    assert _charge_line(db).precio_costo == Decimal("1.01")
 
 
 def test_an_old_invoice_with_a_shipment_of_today_has_its_cost(db, carrier) -> None:
@@ -561,17 +593,33 @@ def test_recosting_the_shipping_lines_of_tienda_nube_leaves_it(db, carrier, char
     assert _shipping(db) == {1: [(charge or 0, 3500)]}
 
 
-def test_taking_a_typed_cost_away_brings_the_real_one_back(db, carrier, usuario) -> None:
+def test_recosting_leaves_the_real_cost_beside_a_symbolic_one(db, carrier, usuario, shipping_product) -> None:
+    sale = _sale(db)
+    invoice = _issued(db, sale, 1, charge=4000)
+    invoice.lineas.append(
+        VentaDocumentoLinea(
+            renglon=3, item_id=SHIPPING_ITEM, descripcion="Gastos de Envio", cantidad=1, precio_neto=500, iva=21
+        )
+    )
+    _shipment(db, sale, carrier)
+    _sync(db)
+    assert _shipping(db) == {1: [(4000, 3500), (500, 0)]}
+    second = db.scalars(select(VentaFueraOperacionLinea).where(VentaFueraOperacionLinea.precio == 500)).one()
+    overrides.guardar(db, second.id, {"costo_unitario": 1}, False, usuario.id)
+    assert costear_envios(db, aplicar=True, commit=False) == []
+    assert _shipping(db) == {1: [(4000, 3500), (500, 0)]}
+
+
+def test_taking_a_typed_cost_away_brings_the_real_one_back(db, carrier, usuario, shipping_product) -> None:
     """At once: nothing looks at an old sale again."""
-    db.add(ProductoERP(item_id=SHIPPING_ITEM, codigo="C460", descripcion="Gastos de Envio", costo=0, activo=True))
     sale = _sale(db)
     _issued(db, sale, 1, charge=4000)
     _shipment(db, sale, carrier)
     _sync(db)
-    line = db.scalars(select(VentaFueraOperacionLinea).where(VentaFueraOperacionLinea.item_id == SHIPPING_ITEM)).one()
-    overrides.guardar(db, line.id, {"costo_unitario": 2800}, False, usuario.id)
+    line_id = _charge_line(db).id
+    overrides.guardar(db, line_id, {"costo_unitario": 2800}, False, usuario.id)
     assert _shipping(db) == {1: [(4000, 2800)]}
-    overrides.quitar(db, line.id, usuario.id)
+    overrides.quitar(db, line_id, usuario.id)
     db.expire_all()
     assert _shipping(db) == {1: [(4000, 3500)]}
 
@@ -639,6 +687,22 @@ def test_a_cost_typed_while_it_runs_is_not_overwritten(db, carrier, monkeypatch)
                 "WHERE item_id = :item"
             ),
             {"item": SHIPPING_ITEM},
+        )
+        db.execute(
+            insert(VentaFueraLineaOverride).values(
+                origen="pricing",
+                empresa="GRUPO GAUSS SRL",
+                tipo="Fc",
+                letra="A",
+                punto_venta=1,
+                numero=1,
+                renglon=2,
+                costo_unitario=2800,
+                articulo="Gastos de Envio",
+                cantidad=1,
+                precio=4000,
+                estado="aplicado",
+            )
         )
         return original(*args)
 
