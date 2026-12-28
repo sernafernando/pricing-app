@@ -177,6 +177,36 @@ export const OPERACION_CON_ENVIO = {
   ],
 };
 
+/** The same sale with its shipping charged on a line typed by hand at $ 1: that line takes the real cost. */
+export const OPERACION_ENVIO_A_MANO = {
+  ...OPERACION_CON_ENVIO,
+  id: 513,
+  numero: 18053,
+  venta: 126000,
+  total_gauss: 31540,
+  markup: 33.4,
+  lineas: [
+    { ...OPERACION_CON_ENVIO.lineas[0], id: 9013 },
+    linea({
+      id: 9014,
+      renglon: 2,
+      codigo: null,
+      articulo: 'Envio a domicilio',
+      cantidad: 1,
+      precio: 6000,
+      precio_costo: 5000,
+      precio_costo_pdf: 1,
+      costo: 5000,
+      total_gauss: 1000,
+      markup: 20,
+      sin_producto: true,
+      sin_producto_causa: 'sin_codigo_manual',
+      fuente_costo_envio: 'real_manual',
+      envios_reales: [{ shipping_id: 'MAN_20261110120000_3', fecha_envio: '2026-11-11', via: 'pedido' }],
+    }),
+  ],
+};
+
 /** The same sale while its shipment is only probable (same customer, near date): nothing counted until confirmed. */
 export const OPERACION_ENVIO_PROBABLE = {
   ...OPERACION_CON_ENVIO,

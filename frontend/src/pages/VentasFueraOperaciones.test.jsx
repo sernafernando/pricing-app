@@ -13,6 +13,7 @@ import {
   LISTADO,
   LISTADO_SIN_GANANCIA,
   OPERACION_CON_ENVIO,
+  OPERACION_ENVIO_A_MANO,
   OPERACION_ENVIO_PROBABLE,
   RESUMEN_SIN_PRODUCTO,
   PRODUCTOS_ERP,
@@ -411,7 +412,7 @@ describe('Operaciones por Fuera: manual fixes (subir_pdf)', () => {
 });
 
 describe('Operaciones por Fuera: the shipment of a sale that charges none', () => {
-  const conEnvios = { ...LISTADO, operaciones: [...LISTADO.operaciones, OPERACION_CON_ENVIO, OPERACION_ENVIO_PROBABLE] };
+  const conEnvios = { ...LISTADO, operaciones: [...LISTADO.operaciones, OPERACION_CON_ENVIO, OPERACION_ENVIO_PROBABLE, OPERACION_ENVIO_A_MANO] };
   const confirmar = '/ventas-fuera-pdf/envios/13/confirmar';
   const rechazar = '/ventas-fuera-pdf/envios/13/rechazar';
 
@@ -428,6 +429,17 @@ describe('Operaciones por Fuera: the shipment of a sale that charges none', () =
     expect(fila).toHaveTextContent('5.000');
     expect(within(fila).queryByRole('button')).not.toBeInTheDocument();
     expect(within(filaLinea(panel, 1)).getByRole('button', { name: 'Editar costo de la línea 1' })).toBeInTheDocument();
+  });
+
+  it('shows the real cost on the shipping line typed by hand, with its shipment and its fixes', async () => {
+    const user = await renderPage();
+    expect(within(screen.getByRole('row', { name: /00018053/ })).getByText('Envío real')).toBeInTheDocument();
+    const panel = await abrirDocumento(user, 'Fc A 00008-00018053');
+    const fila = within(panel).getByRole('row', { name: /Envio a domicilio/ });
+    expect(fila).toHaveTextContent('Costo real del envío MAN_20261110120000_3 del 11/11/2026. Mismo número de pedido');
+    expect(fila).toHaveTextContent('5.000');
+    expect(within(fila).getByRole('button', { name: 'Editar costo de la línea 2' })).toBeInTheDocument();
+    expect(within(panel).queryByRole('row', { name: /Gastos de envío/ })).not.toBeInTheDocument();
   });
 
   it('marks the document Envío real and still names its only product', async () => {

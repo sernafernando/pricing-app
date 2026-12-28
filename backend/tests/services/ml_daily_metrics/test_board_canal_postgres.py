@@ -41,7 +41,7 @@ from app.services.ml_daily_metrics import board
 from app.services.sell_out.resumen import Remanente
 from tests.services.ml_daily_metrics.seed import Line, seed_order
 from tests.services.ml_daily_metrics.test_board_sell_in_out_postgres import CONSUMPTION_DDL
-from tests.services.sell._schema import PRICING_CONSTANTS_TEMP, VENTAS_FUERA_ENVIOS_TEMP
+from tests.services.sell._schema import PRICING_CONSTANTS_TEMP, VENTAS_FUERA_ENVIOS_TEMP, VENTAS_FUERA_FIXES_TEMP
 
 pytestmark = pytest.mark.postgres
 
@@ -112,6 +112,7 @@ def conn(fuera_engine):
     # The dated Costo D % every fuera line reads (`app.services.costo_d`): empty = the default.
     connection.execute(text(PRICING_CONSTANTS_TEMP))
     connection.execute(text(VENTAS_FUERA_ENVIOS_TEMP))
+    connection.execute(text(VENTAS_FUERA_FIXES_TEMP))
     yield connection
     transaction.rollback()
     connection.close()
@@ -1008,6 +1009,34 @@ class TestEnvioVinculado:
         self._vender(db, Ln("0", "50", articulo="Envio a domicilio"))
         # The line's own cost only, with its Costo D as any line: 1704 + 53.25
         assert _get(client, canal="fuera")["kpis"]["total_gauss"]["value"] == 242.75
+
+    @pytest.mark.parametrize("simbolico", ["0", "1"])
+    @pytest.mark.parametrize("solo", [False, True])
+    @pytest.mark.parametrize("canal", ["fuera", "todo"])
+    def test_a_line_typed_by_hand_takes_it_in_place_of_its_symbolic_cost(self, client, db, canal, solo, simbolico):
+        self._vender(db, Ln("400", simbolico, articulo="Envio a domicilio"))
+        body = _get(client, canal=canal, solo_con_ventas=solo)
+        # The charge counts and the real cost too, no Costo D on it: 2000 + 400 - 1704 - 120
+        assert (body["kpis"]["total_gauss"]["value"], body["kpis"]["units"]["value"]) == (576.0, 3)
+        assert [r["total_gauss"] for r in body["rows"] if r["title"] == "Envio a domicilio"] == [280.0]
+        assert len(body["rows"]) == 2
+
+    @pytest.mark.parametrize("solo", [False, True])
+    @pytest.mark.parametrize("canal", ["fuera", "todo"])
+    def test_a_catalogue_line_without_cost_takes_it_too(self, client, db, canal, solo):
+        self._vender(db, Ln("400", "0", articulo="Gastos de Envio", item_id=460))
+        kpis = _get(client, canal=canal, solo_con_ventas=solo)["kpis"]
+        # As the line typed by hand: 2000 + 400 - 1704 - 120
+        assert kpis["total_gauss"]["value"] == 576.0
+
+    def test_mercado_libre_keeps_its_numbers(self, client, db):
+        self._vender(db, Ln("400", "0", articulo="Gastos de Envio", item_id=460))
+        _ml_sale(db, MONITOR, "MLA9001", self.DIA, gross="200", tg="30", costo="100")
+        con_envio = _get(client, canal="ml")
+        db.execute(text("DELETE FROM ventas_fuera_envios"))
+        sin_envio = _get(client, canal="ml")
+        assert con_envio["kpis"]["total_gauss"]["value"] == 30.0
+        assert (con_envio["kpis"], con_envio["rows"]) == (sin_envio["kpis"], sin_envio["rows"])
 
     @pytest.mark.parametrize("canal", ["fuera", "todo"])
     def test_the_grouped_view_and_its_export_keep_it_with_solo_con_ventas(self, db, canal):
