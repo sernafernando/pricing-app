@@ -16,6 +16,7 @@ The conditions fail closed when their history is incomplete:
   the day is unknown, so no product qualifies through that window.
 - unchanged: the last variation is the product's latest `historial_precios` row whose new price differs from the
   previous one; without such a row it counts from when the price was loaded (`productos_pricing.fecha_modificacion`).
+  A later move of the price the buyer pays in the publication our Clásica comes from counts too, promos included.
 - paused: only non-closed publications count and there must be at least one. A publication is paused since its last
   status event (`ml_item_events`); with no status event its status never changed since the store first saw it
   (`ml_items.first_seen_at`). A Clásica a person saved after the last of them was paused is kept while they stay
@@ -35,6 +36,7 @@ from typing import Iterable, Optional, Sequence
 from sqlalchemy import DateTime, cast, func, select
 from sqlalchemy.orm import Session
 
+from app.services.clasica_publicacion_mas_baja import last_sale_price_moves, lowest_active_publications
 from app.services.envio_real_service import resolver_costos_envio_batch
 from app.services.ml_daily_metrics.board import BUSINESS_TZ
 from app.models.clasica_auto_delete import (
@@ -347,7 +349,11 @@ def items_unchanged(db: Session, rules: dict[int, EffectiveRule], now: datetime)
     """Products whose Clásica price did not vary in their last N2 days (N2 = 0: never). The last variation is the
     latest historial row with a different price. Without one (no historial, or only rows with the same price) it
     counts from when the price was loaded (owner 22/12, "que cuenten desde que se cargó el precio"): the pricing
-    row's last write, `fecha_modificacion`, which is never earlier than the load; with no date at all it is kept."""
+    row's last write, `fecha_modificacion`, which is never earlier than the load; with no date at all it is kept.
+
+    A move of the price the buyer pays in the publication our Clásica comes from (the lowest active one) is a variation
+    too, by a promo or by hand, whatever our historial says (owner 28/12): until #2823 a promo changed our price
+    without a historial row. Being in a promo whose price does not move renews nothing."""
     wanted = {item_id: rule.unchanged_days for item_id, rule in rules.items() if rule.unchanged_days > 0}
     result: set[int] = set()
     for chunk in _chunks(sorted(wanted)):
@@ -367,9 +373,16 @@ def items_unchanged(db: Session, rules: dict[int, EffectiveRule], now: datetime)
                 ProductoPricing.item_id.in_(chunk)
             )
         )
+        old: list[int] = []
         for item_id in chunk:
             last = _aware(varied.get(item_id) or loaded.get(item_id))
             if last is not None and last <= now - timedelta(days=wanted[item_id]):
+                old.append(item_id)
+        winners = lowest_active_publications(db, old)
+        moves = last_sale_price_moves(db, [winner.mla for winner in winners.values()])
+        for item_id in old:
+            moved = moves.get(winners[item_id].mla) if item_id in winners else None
+            if moved is None or moved <= now - timedelta(days=wanted[item_id]):
                 result.add(item_id)
     return result
 

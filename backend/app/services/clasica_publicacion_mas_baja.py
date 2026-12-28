@@ -143,6 +143,33 @@ def _last_changes(db: Session, mlas: list[str]) -> dict[str, datetime]:
     return {mla: observed for mla, observed in rows}
 
 
+def last_sale_price_moves(db: Session, mlas: Sequence[str]) -> dict[str, datetime]:
+    """When the price the buyer pays in each publication last moved, by a promo (joined, changed or ended) or by hand;
+    a publication whose price never moved since the store first saw it is absent. A price that goes missing for a while
+    (a paused publication) and comes back the same did not move, so each price is compared with the last known one."""
+    result: dict[str, datetime] = {}
+    for chunk in _chunks(sorted(set(mlas))):
+        rows = (
+            db.query(MlItemEvent.item_id, MlItemEvent.old_value, MlItemEvent.new_value, MlItemEvent.observed_at)
+            .filter(
+                MlItemEvent.item_id.in_(chunk),
+                MlItemEvent.event_type == PRICE_CHANGED,
+                MlItemEvent.price_kind == _SALE,
+            )
+            .order_by(MlItemEvent.item_id, MlItemEvent.observed_at, MlItemEvent.id)
+        )
+        known: dict[str, float] = {}
+        for mla, old, new, observed_at in rows:
+            if old is not None:
+                known[mla] = float(old)
+            if new is None:
+                continue
+            if mla in known and round(known[mla], 2) != round(float(new), 2):
+                result[mla] = _aware(observed_at)
+            known[mla] = float(new)
+    return result
+
+
 def _origin(db: Session, item_id: int) -> Optional[ProductoPrecioOrigen]:
     return (
         db.query(ProductoPrecioOrigen)
