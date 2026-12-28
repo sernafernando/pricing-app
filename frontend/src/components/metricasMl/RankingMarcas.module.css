@@ -138,7 +138,9 @@
 }
 
 /* A phone, or a panel as narrow: each brand is a block, its name on top and its figures below, each with its name:
-   sales, money and units, and ganancia and markup under the last two. The money gets the widest column. */
+   sales, money and units, and ganancia and markup under the last two. The money gets the widest column.
+   830px is the panel's width (not the window's): with its longest figures and sell out the table needs some 800, so
+   measure it again when a figure or the padding changes. */
 @container (max-width: 830px) {
   .table,
   .table tbody {
