@@ -358,3 +358,8 @@
     flex-basis: calc(100% - 40px);
   }
 }
+
+.fueraDeZona {
+  color: var(--text-primary);
+  font-size: 0.85em;
+}

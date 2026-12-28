@@ -121,22 +121,15 @@ def pistolear_etiqueta(
     if not logistica_pistoleando:
         raise HTTPException(404, "Logística de pistoleado no encontrada")
 
-    # A scan that would assign this logistics: refused before, with the parcel still in hand.
+    # A scan that would assign this logistics asks first, with the parcel still in hand.
     asignaria = etiqueta.logistica_id != payload.logistica_id and (
         logistica_pistoleando.pistoleado_asigna or (etiqueta.logistica_id is None and payload.forzar_asignacion)
     )
-    if asignaria:
-        zona = zonas_apagadas.etiquetas_fuera_de_zona(db, logistica_pistoleando.id, [etiqueta.shipping_id]).get(
-            etiqueta.shipping_id
-        )
-        if zona:
-            raise HTTPException(
-                422,
-                detail={
-                    "code": "FUERA_DE_ZONA",
-                    "message": f"{etiqueta.shipping_id}: {zonas_apagadas.motivo(logistica_pistoleando.nombre, zona)}",
-                },
-            )
+    if asignaria and not payload.asignar_igual:
+        try:
+            zonas_apagadas.preguntar_etiqueta(db, logistica_pistoleando, etiqueta.shipping_id)
+        except zonas_apagadas.FueraDeZona as error:
+            raise HTTPException(422, detail=error.detail) from error
 
     fue_asignada = False
     if etiqueta.logistica_id is not None and etiqueta.logistica_id != payload.logistica_id:

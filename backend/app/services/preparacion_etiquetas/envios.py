@@ -15,7 +15,7 @@ import unicodedata
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
-from typing import Awaitable, Callable, Optional
+from typing import Awaitable, Callable, Collection, Optional
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import or_
@@ -524,6 +524,7 @@ def validar_pedido(
     exigir_ml: bool = False,
     fecha_despacho: Optional[date] = None,
     logistica_id: Optional[int] = None,
+    asignar_igual: Collection[str] = (),
 ) -> Pedido:
     """The asked shipments that can be printed now (pending or already printed at ML), and why the rest not.
 
@@ -535,7 +536,7 @@ def validar_pedido(
 
     `fecha_despacho` is the day of the list it was printed from (None = today's list): one of another day is refused
     (`es_de_la_vista`), so a batch never mixes them. `logistica_id` is the chosen mensajería: a shipment of a zone it
-    does not do is refused. A reprint is of a label already out, of any day and whoever took it."""
+    does not do is refused, unless the person accepted it (`asignar_igual`). A reprint is of a label already out, of any day and whoever took it."""
     en_ml = en_ml or {}
     pedidos = list(dict.fromkeys(str(s) for s in shipment_ids))
     # ASCII digits only: str.isdigit() also takes "²", which int() refuses.
@@ -554,7 +555,9 @@ def validar_pedido(
     if exigir_ml:
         motivos |= {sid: de_otra_lista(e) for sid, e in imprimibles.items() if not es_de_la_vista(e, fecha_despacho)}
         afuera = fuera_de_zona(db, logistica_id, list(imprimibles.values()))
-        motivos |= {sid: f"La mensajería elegida no hace {zona}" for sid, zona in afuera.items()}
+        motivos |= {
+            sid: f"La mensajería elegida no hace {zona}" for sid, zona in afuera.items() if sid not in asignar_igual
+        }
     validos = [sid for sid in pedidos if sid in imprimibles and sid not in motivos]
     errores = [
         {"shipment_id": sid, "error": motivos.get(sid, "El envío no está listo para imprimir")}

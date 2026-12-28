@@ -49,10 +49,3 @@ it('one already scanned reads as before', async () => {
   await scan(409, { code: 'YA_PISTOLEADA', pistoleado_por: 'Otro Demo', pistoleado_caja: 'CAJA 2' });
   expect(await screen.findByText('Ya pistoleada: MAN_20261229_1 por Otro Demo en CAJA 2')).toBeVisible();
 });
-
-it('one of a zone the logistics does not do says which, and what to do', async () => {
-  const message = 'MAN_20261229_1: Elite Demo no hace Cañuelas (CP 1814). Elegí otra logística.';
-  await scan(422, { code: 'FUERA_DE_ZONA', message });
-  expect(await screen.findByText(message)).toBeVisible();
-  expect(screen.queryByText(/Logística no coincide/)).not.toBeInTheDocument();
-});

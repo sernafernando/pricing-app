@@ -32,6 +32,8 @@ class ShipmentIn(BaseModel):
     deposito_mensaje: _optional(1000) = None
     logistica_id: Optional[int] = None
     transporte_id: Optional[int] = None
+    # The carrier does not do that zone, and the person said to assign it all the same.
+    asignar_igual: bool = False
 
     @field_validator("phone", "comment", "deposito_mensaje")
     @classmethod

@@ -76,6 +76,37 @@ describe('Etiquetas ML: zones the mensajería does not do', () => {
     ]);
   });
 
+  it('"Asignar igual" puts them back in the list, marked, and tells the server which ones were accepted', async () => {
+    render(<TabEtiquetasML />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Flex' }));
+    await elegir('7');
+    fireEvent.click(await screen.findByRole('button', { name: 'Asignar igual' }));
+    expect(screen.queryByRole('region', { name: /Zonas que/ })).not.toBeInTheDocument();
+    expect(screen.getByText('· 2 envíos · 2 u.')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /^Ver envíos de R1/ }));
+    expect(screen.getByText('Elite Demo no hace Cañuelas (CP 1814)')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Imprimir lote chico' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Imprimir' }));
+    await waitFor(() => expect(api.post).toHaveBeenCalled());
+    expect(api.post.mock.calls[0][1]).toMatchObject({ shipment_ids: ['1', '2'], logistica_id: 7, asignar_igual: ['2'] });
+  });
+
+  it('what was accepted for one mensajería is asked again for another', async () => {
+    api.get.mockImplementation(async (url, { params } = {}) => {
+      if (url === '/logisticas') {
+        return { data: [{ id: 7, nombre: 'Elite Demo', activa: true }, { id: 8, nombre: 'Otra Demo', activa: true }] };
+      }
+      if (url.endsWith('/proximo-dia')) return { data: null };
+      return { data: [envio('1'), envio('2', { fuera_de_zona: params.logistica_id ? 'Cañuelas (CP 1814)' : null })] };
+    });
+    render(<TabEtiquetasML />);
+    await elegir('7');
+    fireEvent.click(await screen.findByRole('button', { name: 'Asignar igual' }));
+    await elegir('8');
+    expect(await screen.findByRole('region', { name: 'Zonas que Otra Demo no hace' })).toBeInTheDocument();
+  });
+
   it('without a mensajería every one can be printed', async () => {
     render(<TabEtiquetasML />);
     await elegir('7');

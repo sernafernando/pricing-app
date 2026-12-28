@@ -238,6 +238,8 @@ export default function TabEtiquetasML() {
   const [pendientes, setPendientes] = useState([]);
   // "N ya tienen otra mensajería": asked once before printing (S6).
   const [confirmacion, setConfirmacion] = useState(null);
+  // "Asignar igual": the shipments accepted for that mensajería though it does not do their zone.
+  const [aceptadas, setAceptadas] = useState({ mensajeria: '', ids: [] });
   // The print waiting for its "¿Para cuándo?" answer, and that answer.
   const [paraCuando, setParaCuando] = useState(null);
   const [fecha, setFecha] = useState(FECHA_INICIAL);
@@ -352,6 +354,7 @@ export default function TabEtiquetasML() {
           lote_id: trabajo.loteId,
           preset_id: trabajo.presetId,
           sobrescribir: trabajo.sobrescribir,
+          ...(trabajo.asignarIgual ? { asignar_igual: trabajo.asignarIgual } : {}),
         });
         lineas.push(resumenAsignacion(data));
       } catch (err) {
@@ -413,6 +416,7 @@ export default function TabEtiquetasML() {
         impresos: data.impresos,
         sobrescribir,
         presetId: presetConMensajeria,
+        asignarIgual: pedido.asignar_igual,
         lineas,
         tipo: data.errores.length || data.carga_omitida ? 'aviso' : 'ok',
       };
@@ -427,7 +431,8 @@ export default function TabEtiquetasML() {
 
   // Every print asks "¿Para cuándo?" first, with the day of the list preselected (S2). It goes out for one tipo (S4) and records its
   // mode, whether it is a reprint, and the filters and preset on screen (S3).
-  const pedidoDe = (modo, reprint) => {
+  const pedidoDe = (modo, reprint, ids = []) => {
+    const iguales = ids.filter((id) => idsIguales.includes(id));
     const filtrosImpresion = paramsLista({
       tipo,
       tamano,
@@ -452,13 +457,14 @@ export default function TabEtiquetasML() {
       ...(fechaLista ? { fecha_despacho: fechaLista } : {}),
       // The server refuses the ones of a zone it does not do, whatever this screen sends.
       ...(mensajeria ? { logistica_id: Number(mensajeria) } : {}),
+      ...(iguales.length ? { asignar_igual: iguales } : {}),
     };
   };
 
   const imprimir = (ids, nombre, modo, reprint = false) => {
     if (ids.length === 0 || !tipo) return;
     setFecha(fechaInicial(fechaLista));
-    setParaCuando({ ids, nombre, pedido: pedidoDe(modo, reprint) });
+    setParaCuando({ ids, nombre, pedido: pedidoDe(modo, reprint, ids) });
   };
 
   // A reprint keeps the date of its first print: its confirm says which, and no "¿Para cuándo?" is asked. A label that
@@ -545,8 +551,12 @@ export default function TabEtiquetasML() {
   // What ML has not enabled yet is listed apart, without anything to tick or print.
   const retenidas = envios.filter((e) => e.sin_habilitar);
   // Neither what the chosen mensajería does not reach: the notice says how many and which.
-  const fueraDeZona = envios.filter((e) => e.fuera_de_zona && !e.sin_habilitar);
-  const disponibles = envios.filter((e) => !e.sin_habilitar && !e.fuera_de_zona);
+  const idsIguales = aceptadas.mensajeria === mensajeria ? aceptadas.ids : [];
+  const aparte = (e) => Boolean(e.fuera_de_zona) && !idsIguales.includes(e.shipment_id);
+  const fueraDeZona = envios.filter((e) => aparte(e) && !e.sin_habilitar);
+  const disponibles = envios.filter((e) => !e.sin_habilitar && !aparte(e));
+  const asignarIgual = () =>
+    setAceptadas({ mensajeria, ids: [...idsIguales, ...fueraDeZona.map((e) => e.shipment_id)] });
   const grupos = agrupar(disponibles, { zona: agruparZona, domicilio: agruparDomicilio });
   // A printed one is ticked only to download its copy: it is never printed with the selection.
   const elegidas = disponibles.filter((e) => seleccion.has(e.shipment_id));
@@ -610,6 +620,11 @@ export default function TabEtiquetasML() {
                   <span className={styles.tipo}>{e.tipo}</span>
                   <span className={styles.tipo}>{domicilioLabel(e.domicilio ?? 'sin_dato')}</span>
                   {e.zona && <span className={styles.tipo}>{zonaLabel(e.zona)}</span>}
+                  {e.fuera_de_zona && (
+                    <span className={styles.fueraDeZona}>
+                      {nombreLogistica(mensajeria)} no hace {e.fuera_de_zona}
+                    </span>
+                  )}
                   {e.impreso && <span className={styles.impreso}>Impreso</span>}
                   {e.fuera ? (
                     <span className={styles.impreso}>{FUERA[e.fuera]}</span>
@@ -854,8 +869,9 @@ export default function TabEtiquetasML() {
           zona: e.fuera_de_zona,
           detalle: e.productos.map((x) => `${x.cantidad} × ${x.codigo}`).join(', '),
         }))}
+        onAsignarIgual={asignarIgual}
       >
-        No se imprimen con esta mensajería: para imprimirlos, elegí otra.
+        Quedan aparte: elegiles otra mensajería, o asignalos igual para imprimirlos con esta.
       </AvisoFueraDeZona>
 
       <div className={styles.impresora}>

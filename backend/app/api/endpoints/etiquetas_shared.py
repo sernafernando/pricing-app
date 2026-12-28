@@ -735,6 +735,7 @@ class AsignarLogisticaRequest(BaseModel):
         None,
         description="ID de logística. None para desasignar.",
     )
+    asignar_igual: bool = Field(False, description="Asignarla aunque la logística no haga la zona del envío.")
 
 
 class DeshacerLogisticaRequest(BaseModel):
@@ -850,6 +851,7 @@ class CrearEnvioManualRequest(BaseModel):
         None, max_length=1000, description="Mensaje interno para depósito (NO se imprime en la etiqueta)"
     )
     operador_id: int = Field(description="Operador autenticado con PIN")
+    asignar_igual: bool = Field(False, description="Asignarla aunque la logística no haga la zona del envío.")
 
     @field_validator("deposito_mensaje")
     @classmethod
@@ -894,6 +896,7 @@ class CrearDesdePedidoRequest(BaseModel):
         description="Estado del envío (default: ready_to_ship)",
         pattern="^(ready_to_ship|shipped|delivered)$",
     )
+    asignar_igual: bool = Field(False, description="Asignarla aunque la logística no haga la zona del envío.")
 
     @field_validator("deposito_mensaje")
     @classmethod
@@ -910,6 +913,7 @@ class AsignarMasivoRequest(BaseModel):
         False,
         description="Cambiar solo las etiquetas sin logística (o en 'A designar'); las demás se saltean.",
     )
+    asignar_igual: bool = Field(False, description="Asignarla aunque la logística no haga la zona del envío.")
 
 
 class AsignarTransporteMasivoRequest(BaseModel):
@@ -984,6 +988,7 @@ class PistolearRequest(BaseModel):
     forzar_asignacion: bool = Field(
         False, description="Si True, asigna la logística aunque no tenga pistoleado_asigna (doble escaneo)"
     )
+    asignar_igual: bool = Field(False, description="Asignarla aunque la logística no haga la zona del envío.")
 
 
 class PistolearResponse(BaseModel):

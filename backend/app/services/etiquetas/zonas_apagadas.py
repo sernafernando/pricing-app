@@ -1,6 +1,9 @@
 """Shipments of zones a logistics does not do (matrix "Zonas por logística", `logisticas_zonas`), wherever a logistics
 is chosen for a Flex shipment.
 
+It is a question, never a lock (owner, 28/12: a filter): the caller raises `FueraDeZona`, the screen asks, and with
+`asignar_igual` it is assigned.
+
 A label that already has the logistics keeps it when its zone is turned off: only a NEW choice is checked. A shipment
 whose postal code nobody knows is always done. The postal code is the one its cordón and cost come from: the
 transport's, when it goes through one, else the shipment's own.
@@ -12,10 +15,20 @@ from typing import Optional
 from sqlalchemy.orm import Session
 
 from app.models.etiqueta_envio import EtiquetaEnvio
+from app.models.etiqueta_envio_logistica_historial import EtiquetaEnvioLogisticaHistorial
+from app.models.logistica import Logistica
 from app.models.mercadolibre_order_shipping import MercadoLibreOrderShipping
 from app.models.ml_orders_ops import MlShipmentOps
 from app.models.transporte import Transporte
 from app.services.logisticas_zonas import cps_apagados, zonas_de_cps
+
+
+class FueraDeZona(Exception):
+    """This logistics does not do the zone of the shipment, and nobody said to assign it all the same."""
+
+    def __init__(self, logistica: str, zona: str) -> None:
+        super().__init__(f"{logistica} no hace {zona}.")
+        self.detail = {"code": "FUERA_DE_ZONA", "message": str(self), "logistica": logistica, "zona": zona}
 
 
 def _zonas(db: Session, apagados: frozenset[str], cps: Mapping[str, Optional[str]]) -> dict[str, str]:
@@ -50,8 +63,33 @@ def cp_de_destino(db: Session, transporte_id: Optional[int], zip_code: Optional[
     return zip_code
 
 
-def motivo(logistica: str, zona: str) -> str:
-    return f"{logistica} no hace {zona}. Elegí otra logística, o prendele esa zona en Códigos Postales."
+def preguntar_etiqueta(db: Session, logistica: Logistica, shipping_id: str) -> None:
+    """Raises `FueraDeZona` when this logistics does not do the zone of a loaded label."""
+    zona = etiquetas_fuera_de_zona(db, logistica.id, [shipping_id]).get(shipping_id)
+    if zona:
+        raise FueraDeZona(logistica.nombre, zona)
+
+
+def preguntar_destino(db: Session, logistica_id: Optional[int], cp: Optional[str]) -> None:
+    """The same for a shipment that goes to `cp` (`cp_de_destino`)."""
+    zona = fuera_de_zona(db, logistica_id, {"": cp}).get("")
+    if zona:
+        raise FueraDeZona(db.query(Logistica.nombre).filter(Logistica.id == logistica_id).scalar(), zona)
+
+
+def anotar_aceptada(db: Session, etiqueta: EtiquetaEnvio, usuario_id: int) -> None:
+    """A shipment created with a logistics that does not do its zone: who accepted it goes to the logistics history,
+    whose trigger only sees the changes of a shipment that exists."""
+    cp = cp_de_destino(db, etiqueta.transporte_id, etiqueta.manual_zip_code)
+    if fuera_de_zona(db, etiqueta.logistica_id, {"": cp}):
+        db.add(
+            EtiquetaEnvioLogisticaHistorial(
+                shipping_id=etiqueta.shipping_id,
+                logistica_nueva_id=etiqueta.logistica_id,
+                usuario_id=usuario_id,
+                origen="manual",
+            )
+        )
 
 
 def _cps_de_etiquetas(db: Session, shipping_ids: list[str]) -> dict[str, Optional[str]]:

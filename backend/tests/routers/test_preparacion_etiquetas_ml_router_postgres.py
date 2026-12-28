@@ -1195,3 +1195,19 @@ def test_la_mensajeria_del_preset_no_se_asigna_a_una_zona_que_no_hace(hacer_clie
     r = c.post(MENSAJERIA_URL, json={"lote_id": lote, "preset_id": 10}).json()
     assert (r["asignadas"], r["fuera_de_zona"], r["sin_etiqueta"]) == (["603"], ["601"], [])
     assert _logisticas(pgdb) == {"601": None, "603": 1}
+
+
+def test_asignar_igual_imprime_y_asigna_solo_las_que_se_aceptaron(hacer_cliente, con_zona_apagada, pgdb):
+    c = hacer_cliente()
+    # 606 (same zone, printed already) goes back to pending: in the same print, and nobody accepted it.
+    pgdb.get(MlShipmentOps, 606).substatus = "ready_to_print"
+    pgdb.commit()
+    cuerpo = pedido(["601", "603", "606"], logistica_id=1, asignar_igual=["601"])
+    with patch(FETCH, _fetch_ok):
+        r = c.post(f"{URL}/imprimir", json=cuerpo).json()
+    assert sorted(r["impresos"]) == ["601", "603"]
+    assert [e["shipment_id"] for e in r["errores"]] == ["606"]
+    igual = {"lote_id": r["lote_id"], "preset_id": 10, "asignar_igual": ["601"]}
+    r = c.post(MENSAJERIA_URL, json=igual).json()
+    assert (sorted(r["asignadas"]), r["fuera_de_zona"]) == (["601", "603"], [])
+    assert _logisticas(pgdb) == {"601": 1, "603": 1}

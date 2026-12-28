@@ -1,4 +1,5 @@
 .aviso {
+  scroll-margin-top: 80px;
   padding: 10px 12px;
   border: 1px solid var(--warning);
   border-radius: var(--radius-sm);

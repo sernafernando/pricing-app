@@ -197,6 +197,8 @@ class ImprimirRequest(BaseModel):
     fecha_despacho: Optional[date] = None
     # The chosen mensajería: a shipment of a zone it does not do is refused, whatever the screen sent.
     logistica_id: Optional[int] = None
+    # Of those, the ones the person accepted ("Asignar igual").
+    asignar_igual: List[str] = Field(default_factory=list, max_length=500)
     # One shipping type per print (S4): "Todos" can list but never print; every shipment must be of this type.
     tipo: Literal["flex", "turbo", "colecta"]
     modo: Literal["lote", "seleccion", "individual"]
@@ -347,6 +349,7 @@ def imprimir_etiquetas_ml(
         exigir_ml=not body.reimpresion,
         fecha_despacho=body.fecha_despacho,
         logistica_id=body.logistica_id,
+        asignar_igual=body.asignar_igual,
     )
     # Read before anything is claimed: if this fails, nothing stays reserved.
     etiquetas_copia = reimpresion.sumar_copias(db, pedido, guardadas) if body.reimpresion else {}
@@ -626,6 +629,8 @@ class AsignacionRequest(BaseModel):
     lote_id: uuid.UUID
     preset_id: int
     sobrescribir: bool = False
+    # Of the batch, the ones of a zone the mensajería does not do that the person accepted.
+    asignar_igual: List[str] = Field(default_factory=list, max_length=500)
 
 
 class ConflictosResponse(BaseModel):
@@ -713,7 +718,9 @@ def asignar_mensajeria(
     asignadas: List[str] = []
     conservadas: List[str] = []
     # The print already refused them for the mensajería on screen; this one is the preset's, as it is saved now.
-    nuevas = [e.shipping_id for e in etiquetas if e.logistica_id != logistica.id]
+    nuevas = [
+        e.shipping_id for e in etiquetas if e.logistica_id != logistica.id and e.shipping_id not in body.asignar_igual
+    ]
     afuera = zonas_apagadas.etiquetas_fuera_de_zona(db, logistica.id, nuevas)
     for etiqueta in etiquetas:
         if etiqueta.shipping_id in afuera:

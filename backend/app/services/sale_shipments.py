@@ -223,6 +223,8 @@ def load(db: Session, usuario: Usuario, pedido_id: int, data: NewShipmentIn) -> 
         creado_por_usuario_id=usuario.id,
         sale_order_id=pedido.id,
     )
+    if data.asignar_igual:
+        zonas_apagadas.anotar_aceptada(db, shipment, usuario.id)
     document_history.record(db, SALES_ORDER, pedido.id, f"Cargó el envío {shipment.shipping_id}", user_id=usuario.id)
     return shipment
 
@@ -314,16 +316,14 @@ def _check_choices(db: Session, data: ShipmentIn, shipment: Optional[EtiquetaEnv
 
 
 def _check_zone(db: Session, data: ShipmentIn, shipment: Optional[EtiquetaEnvio]) -> None:
-    """The carrier does that zone, or already had this shipment for that place."""
-    if data.logistica_id is None:
+    """The carrier does that zone, already had this shipment for that place, or the person said to assign it anyway."""
+    if data.logistica_id is None or data.asignar_igual:
         return
     zip_code = zonas_apagadas.cp_de_destino(db, data.transporte_id, data.zip_code)
     if shipment is not None and shipment.logistica_id == data.logistica_id:
         if zip_code == zonas_apagadas.cp_de_destino(db, shipment.transporte_id, shipment.manual_zip_code):
             return
-    zone = zonas_apagadas.fuera_de_zona(db, data.logistica_id, {"": zip_code}).get("")
-    if zone:
-        raise DatosInvalidos(zonas_apagadas.motivo(_shown(db, "logistica_id", data.logistica_id), zone))
+    zonas_apagadas.preguntar_destino(db, data.logistica_id, zip_code)
 
 
 def _shown(db: Session, field: str, value: object) -> Optional[str]:

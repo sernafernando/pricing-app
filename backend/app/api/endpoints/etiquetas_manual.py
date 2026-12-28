@@ -48,13 +48,15 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 
 
-def _exigir_zona(db: Session, payload: CrearDesdePedidoRequest | CrearEnvioManualRequest) -> None:
-    """409 si la logística elegida no hace la zona de ese destino."""
-    cp = zonas_apagadas.cp_de_destino(db, payload.transporte_id, payload.zip_code)
-    zona = zonas_apagadas.fuera_de_zona(db, payload.logistica_id, {"": cp}).get("")
-    if zona:
-        nombre = db.query(Logistica.nombre).filter(Logistica.id == payload.logistica_id).scalar()
-        raise HTTPException(409, zonas_apagadas.motivo(nombre, zona))
+def _preguntar_zona(db: Session, payload: CrearDesdePedidoRequest | CrearEnvioManualRequest) -> None:
+    """409 `FUERA_DE_ZONA` si la logística elegida no hace la zona de ese destino y nadie dijo de asignarla igual."""
+    if payload.asignar_igual:
+        return
+    try:
+        cp = zonas_apagadas.cp_de_destino(db, payload.transporte_id, payload.zip_code)
+        zonas_apagadas.preguntar_destino(db, payload.logistica_id, cp)
+    except zonas_apagadas.FueraDeZona as error:
+        raise HTTPException(409, detail=error.detail) from error
 
 
 @router.get(
@@ -184,7 +186,7 @@ def crear_envio_desde_pedido(
         )
         if not transporte:
             raise HTTPException(404, "Transporte no encontrado o inactivo")
-    _exigir_zona(db, payload)
+    _preguntar_zona(db, payload)
 
     try:
         etiqueta = manual_shipment.create(
@@ -208,6 +210,8 @@ def crear_envio_desde_pedido(
             creado_por_usuario_id=current_user.id,
         )
         shipping_id = etiqueta.shipping_id
+        if payload.asignar_igual:
+            zonas_apagadas.anotar_aceptada(db, etiqueta, current_user.id)
         db.commit()
     except Exception as e:
         db.rollback()
@@ -296,7 +300,7 @@ def crear_envio_manual(
         if not transporte:
             raise HTTPException(404, "Transporte no encontrado o inactivo")
 
-    _exigir_zona(db, payload)
+    _preguntar_zona(db, payload)
 
     # Si viene soh_id + bra_id, resolver cust_id desde SaleOrderHeader
     resolved_cust_id = payload.cust_id
@@ -352,6 +356,8 @@ def crear_envio_manual(
         nombre_archivo="envio_manual",
     )
     db.add(etiqueta)
+    if payload.asignar_igual:
+        zonas_apagadas.anotar_aceptada(db, etiqueta, current_user.id)
 
     # Registrar actividad del operador
     actividad = OperadorActividad(
@@ -476,7 +482,7 @@ def editar_envio_manual(
         zonas_apagadas.cp_de_destino(db, etiqueta.transporte_id, etiqueta.manual_zip_code),
     )
     if antes != (payload.logistica_id, zonas_apagadas.cp_de_destino(db, payload.transporte_id, payload.zip_code)):
-        _exigir_zona(db, payload)
+        _preguntar_zona(db, payload)
 
     # Resolver cust_id desde pedido si corresponde
     resolved_cust_id = payload.cust_id

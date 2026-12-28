@@ -1,6 +1,7 @@
 /**
  * Envíos Flex: a mass assignment leaves out the shipments of zones that logistics does not do, says how many and which,
- * and keeps them ticked to choose another one (owner, 28/12). Invented data.
+ * and keeps them ticked to choose another one or to assign them all the same. One by one it asks (owner, 28/12: never
+ * a lock). Invented data.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
@@ -77,6 +78,29 @@ describe('Envíos Flex: zones a logistics does not do', () => {
     expect(aviso).not.toBeInTheDocument();
   });
 
+  it('brings the notice into view: it is over the list, and the bar of the ticked ones is at the bottom', async () => {
+    const scroll = vi.fn();
+    HTMLElement.prototype.scrollIntoView = scroll;
+    await asignarLasDos();
+    const aviso = await screen.findByRole('region', { name: 'Zonas que Elite Demo no hace' });
+    expect(scroll.mock.instances).toEqual([aviso]);
+    delete HTMLElement.prototype.scrollIntoView;
+  });
+
+  it('"Asignar igual" assigns the ones that were left out, and only those', async () => {
+    await asignarLasDos();
+    respuesta = { ok: true, actualizadas: 1, salteadas: 0, fuera_de_zona: [] };
+    fireEvent.click(await screen.findByRole('button', { name: 'Asignar igual' }));
+    await waitFor(() => expect(screen.queryByRole('region', { name: /Zonas que/ })).not.toBeInTheDocument());
+    expect(api.put).toHaveBeenLastCalledWith('/etiquetas-envio/asignar-masivo', {
+      shipping_ids: [UNO],
+      logistica_id: 3,
+      solo_sin_logistica: true,
+      asignar_igual: true,
+    });
+    expect(screen.getByLabelText(`Seleccionar envío ${UNO}`)).not.toBeChecked();
+  });
+
   it('also after overwriting the ones that had another logistics', async () => {
     conflictos = { sobrescribiria: 1 };
     await asignarLasDos();
@@ -89,5 +113,41 @@ describe('Envíos Flex: zones a logistics does not do', () => {
     await asignarLasDos();
     await waitFor(() => expect(screen.getByLabelText(`Seleccionar envío ${UNO}`)).not.toBeChecked());
     expect(screen.queryByRole('region', { name: /Zonas que/ })).not.toBeInTheDocument();
+  });
+});
+
+describe('Envíos Flex: one label of a zone the logistics does not do', () => {
+  const URL_UNO = `/etiquetas-envio/${UNO}/logistica`;
+  const fila = () => screen.getByLabelText(`Seleccionar envío ${UNO}`).closest('tr');
+  const selector = () => within(fila()).getAllByRole('combobox').find((s) => within(s).queryByRole('option', { name: 'Elite Demo' }));
+
+  async function elegirElite() {
+    api.put.mockRejectedValueOnce({ response: { status: 409, data: { error: { code: 'FUERA_DE_ZONA', message: 'Elite Demo no hace Cañuelas (CP 1814).', logistica: 'Elite Demo', zona: 'Cañuelas (CP 1814)' } } } });
+    render(<TabEnviosFlex />);
+    await screen.findByLabelText(`Seleccionar envío ${UNO}`);
+    await waitFor(() => expect(selector()).toBeDefined());
+    fireEvent.change(selector(), { target: { value: '3' } });
+    const pregunta = await screen.findByRole('alertdialog', { name: 'Elite Demo no hace Cañuelas (CP 1814)' });
+    expect(pregunta).toHaveTextContent(UNO);
+    return pregunta;
+  }
+
+  it('asks, and "Asignar igual" assigns it', async () => {
+    const pregunta = await elegirElite();
+    fireEvent.click(within(pregunta).getByRole('button', { name: 'Asignar igual' }));
+    await waitFor(() => expect(selector()).toHaveValue('3'));
+    expect(api.put.mock.calls).toEqual([
+      [URL_UNO, { logistica_id: 3 }],
+      [URL_UNO, { logistica_id: 3, asignar_igual: true }],
+    ]);
+    expect(pregunta).not.toBeInTheDocument();
+  });
+
+  it('"Elegir otra" leaves it as it was', async () => {
+    const pregunta = await elegirElite();
+    fireEvent.click(within(pregunta).getByRole('button', { name: 'Elegir otra' }));
+    await waitFor(() => expect(pregunta).not.toBeInTheDocument());
+    expect(selector()).toHaveValue('');
+    expect(api.put).toHaveBeenCalledTimes(1);
   });
 });

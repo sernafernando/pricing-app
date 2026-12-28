@@ -84,10 +84,11 @@ def asignar_logistica(
         logistica = db.query(Logistica).filter(Logistica.id == payload.logistica_id, Logistica.activa.is_(True)).first()
         if not logistica:
             raise HTTPException(404, "Logística no encontrada o inactiva")
-        if etiqueta.logistica_id != logistica.id:
-            zona = zonas_apagadas.etiquetas_fuera_de_zona(db, logistica.id, [shipping_id]).get(shipping_id)
-            if zona:
-                raise HTTPException(409, zonas_apagadas.motivo(logistica.nombre, zona))
+        if etiqueta.logistica_id != logistica.id and not payload.asignar_igual:
+            try:
+                zonas_apagadas.preguntar_etiqueta(db, logistica, shipping_id)
+            except zonas_apagadas.FueraDeZona as error:
+                raise HTTPException(409, detail=error.detail) from error
 
     marcar_origen_logistica(db, "asignar", usuario_id=current_user.id)
     etiqueta.logistica_id = payload.logistica_id
@@ -383,11 +384,14 @@ def asignar_masivo(
         libres = sin_logistica(ids_a_designar(db))
         salteadas = pedidas.filter(~libres, EtiquetaEnvio.logistica_id != payload.logistica_id).count()
         pedidas = pedidas.filter(libres)
-    # A label of a zone this logistics does not do keeps what it had, and the answer says which ones.
-    cambian = pedidas.filter(
-        or_(EtiquetaEnvio.logistica_id.is_(None), EtiquetaEnvio.logistica_id != payload.logistica_id)
-    ).with_entities(EtiquetaEnvio.shipping_id)
-    afuera = zonas_apagadas.etiquetas_fuera_de_zona(db, payload.logistica_id, [sid for (sid,) in cambian])
+    # A label of a zone this logistics does not do keeps what it had, and the answer says which ones: `asignar_igual`
+    # is for those, asked again.
+    afuera: dict[str, str] = {}
+    if not payload.asignar_igual:
+        cambian = pedidas.filter(
+            or_(EtiquetaEnvio.logistica_id.is_(None), EtiquetaEnvio.logistica_id != payload.logistica_id)
+        ).with_entities(EtiquetaEnvio.shipping_id)
+        afuera = zonas_apagadas.etiquetas_fuera_de_zona(db, payload.logistica_id, [sid for (sid,) in cambian])
     if afuera:
         pedidas = pedidas.filter(EtiquetaEnvio.shipping_id.not_in(afuera))
     updated = pedidas.update(

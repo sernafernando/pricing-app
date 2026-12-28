@@ -1,6 +1,7 @@
 # ruff: noqa: F811 - the fixtures of the shipments' tests are imported by name
-"""A logistics never gets a NEW shipment of a zone it does not do, wherever it is chosen for Flex (owner, 28/12: ELITE
-does not reach Cañuelas these days). What it already had stays with it. Invented data."""
+"""A logistics does not get a NEW shipment of a zone it does not do without somebody saying so (owner, 28/12: ELITE does
+not reach Cañuelas these days). It is a question, never a lock: with `asignar_igual` it is assigned, and the history says
+who did it. What it already had stays with it. Invented data."""
 
 from __future__ import annotations
 
@@ -11,6 +12,7 @@ from sqlalchemy import select
 
 from app.models.codigo_postal_cordon import CodigoPostalCordon
 from app.models.etiqueta_envio import EtiquetaEnvio
+from app.models.etiqueta_envio_logistica_historial import EtiquetaEnvioLogisticaHistorial as Historial
 from app.models.logistica import Logistica
 from app.models.logistica_cp_apagado import LogisticaCpApagado
 from app.models.mercadolibre_order_shipping import MercadoLibreOrderShipping
@@ -31,7 +33,8 @@ from tests.routers.test_ventas_fuera_pedidos_postgres import (  # noqa: F401 - f
 pytestmark = pytest.mark.postgres
 
 ENVIOS = "/api/etiquetas-envio"
-MOTIVO = "Elite Demo no hace Cañuelas (CP 1814). Elegí otra logística, o prendele esa zona en Códigos Postales."
+PREGUNTA = "Elite Demo no hace Cañuelas (CP 1814)."
+IGUAL = {"asignar_igual": True}
 
 
 @pytest.fixture()
@@ -67,6 +70,18 @@ def mundo(db, usuario):
     return elite, otra, operador
 
 
+def _pregunta(r) -> tuple:
+    error = r.json()["error"]
+    assert (error["logistica"], error["zona"]) == ("Elite Demo", "Cañuelas (CP 1814)")
+    return r.status_code, error["code"], error["message"]
+
+
+def _quien(db, sid: str) -> list:
+    """Who gave it which logistics."""
+    filas = db.scalars(select(Historial).where(Historial.shipping_id == sid).order_by(Historial.id))
+    return [(f.logistica_nueva_id, f.usuario_id) for f in filas]
+
+
 def _de(db, *ids: str) -> list:
     filas = db.execute(select(EtiquetaEnvio.shipping_id, EtiquetaEnvio.logistica_id)).all()
     return [dict(map(tuple, filas))[i] for i in ids]
@@ -75,12 +90,15 @@ def _de(db, *ids: str) -> list:
 def test_one_label(client, db, mundo):
     elite, otra, _ = mundo
     r = client.put(f"{ENVIOS}/71/logistica", json={"logistica_id": elite.id})
-    assert (r.status_code, r.json()["error"]["message"]) == (409, MOTIVO)
+    assert _pregunta(r) == (409, "FUERA_DE_ZONA", PREGUNTA)
+    assert _de(db, "71") == [None]
     assert client.put(f"{ENVIOS}/71/logistica", json={"logistica_id": otra.id}).status_code == 200
     assert client.put(f"{ENVIOS}/72/logistica", json={"logistica_id": elite.id}).status_code == 200
     # Nobody knows its postal code: it is never held back.
     assert client.put(f"{ENVIOS}/74/logistica", json={"logistica_id": elite.id}).status_code == 200
     assert _de(db, "71", "72", "74") == [otra.id, elite.id, elite.id]
+    assert client.put(f"{ENVIOS}/71/logistica", json={"logistica_id": elite.id, **IGUAL}).status_code == 200
+    assert _de(db, "71") == [elite.id]
 
 
 def test_many_labels_assigns_the_rest_and_says_which_ones_not(client, db, mundo):
@@ -95,6 +113,10 @@ def test_many_labels_assigns_the_rest_and_says_which_ones_not(client, db, mundo)
         {"shipping_id": "73", "zona": "Cañuelas (CP 1814)"},
     ]
     assert _de(db, "71", "72", "73", "74") == [None, elite.id, None, elite.id]
+    # "Asignar igual", for the ones that stayed apart.
+    r = client.put(f"{ENVIOS}/asignar-masivo", json={"shipping_ids": ["71", "73"], "logistica_id": elite.id, **IGUAL})
+    assert (r.json()["actualizadas"], r.json()["fuera_de_zona"]) == (2, [])
+    assert _de(db, "71", "73") == [elite.id, elite.id]
 
 
 def test_the_ones_it_already_had_stay_and_are_not_told(client, db, mundo):
@@ -108,35 +130,54 @@ def test_the_ones_it_already_had_stay_and_are_not_told(client, db, mundo):
 
 
 @pytest.mark.parametrize("asigna", [True, False])
-def test_a_scan_that_would_assign_it_is_refused(client, db, mundo, asigna):
+def test_a_scan_that_would_assign_it_asks_first(client, db, mundo, asigna):
     elite, _, operador = mundo
     elite.pistoleado_asigna = asigna
     db.flush()
 
-    def escanear(sid):
+    def escanear(sid, **mas):
         cuerpo = {"shipping_id": sid, "caja": "CAJA 1", "logistica_id": elite.id, "operador_id": operador.id}
-        return client.post(f"{ENVIOS}/pistolear", json={**cuerpo, "forzar_asignacion": not asigna})
+        return client.post(f"{ENVIOS}/pistolear", json={**cuerpo, "forzar_asignacion": not asigna, **mas})
 
     r = escanear("71")
-    assert (r.status_code, r.json()["error"]["code"]) == (422, "FUERA_DE_ZONA")
-    assert r.json()["error"]["message"] == f"71: {MOTIVO}"
+    assert _pregunta(r) == (422, "FUERA_DE_ZONA", PREGUNTA)
     assert escanear("72").status_code == 200
     assert _de(db, "71", "72") == [None, elite.id]
+    assert escanear("71", **IGUAL).status_code == 200
+    assert _de(db, "71") == [elite.id]
 
 
-def test_a_shipment_loaded_by_hand(client, db, mundo):
+def test_a_scan_accepted_never_takes_it_from_another_logistics(client, db, mundo):
+    # "Asignar igual" answers about the zone only: the label of another logistics is still told as such.
+    elite, otra, operador = mundo
+    db.scalars(select(EtiquetaEnvio).where(EtiquetaEnvio.shipping_id == "71")).one().logistica_id = otra.id
+    db.flush()
+    cuerpo = {"shipping_id": "71", "caja": "CAJA 1", "logistica_id": elite.id, "operador_id": operador.id, **IGUAL}
+    r = client.post(f"{ENVIOS}/pistolear", json=cuerpo)
+    assert (r.status_code, r.json()["error"]["code"]) == (422, "LOGISTICA_NO_COINCIDE")
+    assert _de(db, "71") == [otra.id]
+
+
+def test_a_shipment_loaded_by_hand(client, db, usuario, mundo):
     elite, otra, operador = mundo
     envio = {**_data(zip_code="1814"), "status": "ready_to_ship", "operador_id": operador.id}
     for camino in ("manual-envio", "desde-pedido"):
         r = client.post(f"{ENVIOS}/{camino}", json={**envio, "logistica_id": elite.id})
-        assert (r.status_code, r.json()["error"]["message"]) == (409, MOTIVO), camino
+        assert _pregunta(r) == (409, "FUERA_DE_ZONA", PREGUNTA), camino
+        r = client.post(f"{ENVIOS}/{camino}", json={**envio, "logistica_id": elite.id, **IGUAL})
+        assert r.status_code in (200, 201), r.text
+        creado = r.json()["shipping_id"]
+        assert (_de(db, creado), _quien(db, creado)) == ([elite.id], [(elite.id, usuario.id)])
 
     r = client.post(f"{ENVIOS}/manual-envio", json={**envio, "zip_code": "1034", "logistica_id": elite.id})
     assert r.status_code in (200, 201), r.text
     sid = r.json()["shipping_id"]
+    assert _quien(db, sid) == []
     # Moved to a zone it does not do.
-    r = client.put(f"{ENVIOS}/manual-envio/{sid}", json={**envio, "logistica_id": elite.id})
-    assert (r.status_code, r.json()["error"]["message"]) == (409, MOTIVO)
+    movido = {**envio, "logistica_id": elite.id}
+    assert _pregunta(client.put(f"{ENVIOS}/manual-envio/{sid}", json=movido)) == (409, "FUERA_DE_ZONA", PREGUNTA)
+    assert client.put(f"{ENVIOS}/manual-envio/{sid}", json={**movido, **IGUAL}).status_code == 200
+    assert client.put(f"{ENVIOS}/manual-envio/{sid}", json={**movido, "zip_code": "1034"}).status_code == 200
     # Its zone is turned off afterwards: correcting anything else does not take it away.
     db.add(LogisticaCpApagado(logistica_id=elite.id, codigo_postal="1034"))
     db.flush()
@@ -154,14 +195,19 @@ def test_through_a_transport_what_counts_is_where_the_transport_is(client, db, m
     assert r.status_code in (200, 201), r.text
 
 
-def test_a_shipment_of_a_sale(client, db, mundo):
+def test_a_shipment_of_a_sale(client, db, usuario, mundo):
     elite, otra, _ = mundo
     venta = _guardar(client)
     r = _load(client, venta, zip_code="1814", logistica_id=elite.id)
-    assert (r.status_code, r.json()["error"]["message"]) == (422, MOTIVO)
+    assert _pregunta(r) == (409, "FUERA_DE_ZONA", PREGUNTA)
     sid = _loaded(client, venta, zip_code="1814", logistica_id=otra.id)["shipping_id"]
-    r = client.put(f"{URL}/{venta['id']}/envios/{sid}", json=_data(zip_code="1814", logistica_id=elite.id))
-    assert (r.status_code, r.json()["error"]["message"]) == (422, MOTIVO)
+    cambio = _data(zip_code="1814", logistica_id=elite.id)
+    r = client.put(f"{URL}/{venta['id']}/envios/{sid}", json=cambio)
+    assert _pregunta(r) == (409, "FUERA_DE_ZONA", PREGUNTA)
+    assert client.put(f"{URL}/{venta['id']}/envios/{sid}", json={**cambio, **IGUAL}).status_code == 200
+    assert _de(db, sid) == [elite.id]
+    otro = _loaded(client, venta, zip_code="1814", logistica_id=elite.id, seen=1, **IGUAL)["shipping_id"]
+    assert (_de(db, otro), _quien(db, otro)) == ([elite.id], [(elite.id, usuario.id)])
 
 
 def test_with_nothing_turned_off_it_does_everything(client, db, mundo):
