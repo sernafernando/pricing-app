@@ -170,7 +170,7 @@ def _agregados(costo: str) -> Any:
     whose document brings its breakdown is no sale (`combo_desglosado`): it counts as a line and as a line to review,
     never in units, sale, cost or Total Gauss. A discount line (`es_descuento`) has no cost and no unit; its precio
     counts. The shipments tied to a document that charges none (`envios_vinculados.filas`) add their cost, or replace the
-    symbolic one of its shipping line typed by hand (`envios_vinculados.en_lineas`)."""
+    symbolic one of its shipping line (`envios_vinculados.en_lineas`)."""
     venta_linea = ~combo_desglosado(LN)
     ars = and_(LN.c.moneda == "ARS", venta_linea)
     descuento = es_descuento(LN.c.item_id)
@@ -575,8 +575,8 @@ def linea_listado(db: Session, ln: VentaFueraOperacionLinea, ver_ganancia: bool,
     """One line as the list shows it (the answer of the fix endpoints)."""
     fecha = db.execute(select(OP.c.fecha).where(OP.c.id == ln.operacion_id)).scalar_one()
     sell = _sell_out(db, [ln.id], fecha, fecha) if ver_ganancia else None
-    # Only a line typed by hand (no product) may take a shipment's cost.
-    detalle = _detalle(db, [ln], [ln.operacion_id] if ln.item_id is None else [])
+    # Only a shipping line, a catalogue item or one typed by hand (no product), may take a shipment's cost.
+    detalle = _detalle(db, [ln], [ln.operacion_id] if ln.item_id is None or ln.item_id in ENVIOS else [])
     return linea_dict(ln, fecha, detalle, costo, ver_ganancia, sell)
 
 

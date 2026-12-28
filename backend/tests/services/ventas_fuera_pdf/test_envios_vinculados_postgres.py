@@ -105,7 +105,8 @@ def db(engine: Engine) -> Iterator[Session]:
         conn.execute(
             text(
                 "TRUNCATE ventas_fuera_envios, etiquetas_envio, tb_commercial_transactions, rma_caso_items, "
-                "ventas_fuera_operacion_lineas, ventas_fuera_operaciones, ventas_fuera_gbp_respaldos, auditoria CASCADE"
+                "ventas_fuera_operacion_lineas, ventas_fuera_operaciones, ventas_fuera_gbp_respaldos, "
+                "ventas_fuera_linea_overrides, auditoria CASCADE"
             )
         )
 
@@ -258,7 +259,7 @@ class TestAtar:
         partes = [_guardados(db)[ct, 11][1] for ct in (1, 2, 3)]
         assert partes == [Decimal("400.00"), Decimal("400.00"), Decimal("200.01")]
 
-    @pytest.mark.parametrize("linea", [(460, "Gastos de Envio"), (None, "Envio a mano", "900")])
+    @pytest.mark.parametrize("linea", [(460, "Gastos de Envio", "900"), (None, "Envio a mano", "900")])
     def test_an_invoice_that_charges_the_shipping_leaves_no_part_to_the_others_of_its_order(self, db, linea):
         _venta(db, 1, pedido=70, lineas=(linea,))
         for ct in (2, 3):
@@ -276,7 +277,7 @@ class TestAtar:
         _envio(db, 11, manual_soh_id=70, manual_bra_id=1)
         _sync(db)
         assert _cuentan(db) == {(1, 11): TARIFA}
-        _venta(db, 2, pedido=70, lineas=((460, "Gastos de Envio"),))
+        _venta(db, 2, pedido=70, lineas=((460, "Gastos de Envio", "900"),))
         _sync(db)
         assert db.execute(select(ev.filas())).all() == []
 
@@ -360,7 +361,7 @@ class TestProbable:
     def test_a_label_with_another_order_number_or_a_sale_that_charges_shipping_asks_nothing(self, db):
         _venta(db, 1, pedido=70)
         _envio(db, 11, manual_cust_id=900, manual_soh_id=71, manual_bra_id=1)
-        _venta(db, 2, cliente=901, lineas=((460, "Gastos de Envio"),))
+        _venta(db, 2, cliente=901, lineas=((460, "Gastos de Envio", "900"),))
         _envio(db, 12, manual_cust_id=901)
         _sync(db)
         assert _guardados(db) == {}
@@ -615,8 +616,8 @@ class TestListado:
     @pytest.mark.parametrize(
         "linea, costo",
         [
-            ((460, "Gastos de Envio", 0), 63900.0),
-            ((2953, "Envio tienda nube", 0), 63900.0),
+            ((460, "Gastos de Envio", 900), 64800.0),
+            ((2953, "Envio tienda nube", 900), 64800.0),
             ((None, "ENVÍO a Lanús", 900), 64858.5),
         ],
     )
@@ -704,8 +705,8 @@ class TestEnvioEscritoAMano:
         _sync(db)
         assert self._fila(db) == antes
 
-    def test_a_catalogue_shipping_item_on_the_same_document_keeps_its_rule(self, db):
-        _venta(db, 1, pedido=70, lineas=(A_MANO[1], (460, "Gastos de Envio")))
+    def test_a_catalogue_shipping_item_with_its_cost_on_the_same_document_keeps_it(self, db):
+        _venta(db, 1, pedido=70, lineas=(A_MANO[1], (460, "Gastos de Envio", "900")))
         _envio(db, 11, manual_soh_id=70, manual_bra_id=1)
         antes = self._fila(db)
         _sync(db)
@@ -786,6 +787,99 @@ class TestEnvioEscritoAMano:
         otra_vez = self._fila(db)
         assert [otra_vez[k] for k in ("costo", "total_gauss")] == [con_real[k] for k in ("costo", "total_gauss")]
         assert otra_vez["lineas"][1]["envios_reales"] == con_real["lineas"][1]["envios_reales"]
+
+
+class TestEnvioDeCatalogo:
+    """The same owner rule on the shipping items of the catalogue (460, 2953): one without a carrier cost takes the
+    real cost of the shipment of its order number."""
+
+    GASTOS, TIENDA = (460, "Gastos de Envio"), (2953, "Envio tienda nube")
+
+    def _costos(self, db) -> dict[tuple[str, int], list[float]]:
+        return {(f["tipo"], f["numero"]): [ln["costo"] for ln in f["lineas"]] for f in _listar(db).operaciones}
+
+    @pytest.mark.parametrize("costo", ["costo_d", "costo"])
+    @pytest.mark.parametrize("linea", [GASTOS, TIENDA])
+    def test_the_shipment_of_its_order_number_costs_the_line(self, db, linea, costo):
+        _venta(db, 1, pedido=70, lineas=(linea,))
+        _envio(db, 11, manual_soh_id=70, manual_bra_id=1)
+        _sync(db)
+        (fila,) = _listar(db, costo=costo).operaciones
+        _, envio = fila["lineas"]  # no row of its own
+        base = 63900.0 if costo == "costo_d" else 60000.0
+        assert (envio["precio"], envio["costo"], envio["total_gauss"]) == (1000.0, 5000.0, -4000.0)
+        assert envio["fuente_costo_envio"] == "real_manual"
+        assert [e["shipping_id"] for e in envio["envios_reales"]] == ["MAN_11"]
+        for figuras in (fila, _listar(db, costo=costo).totales):
+            assert (figuras["costo"], figuras["total_gauss"]) == (base + 5000, 96000 - base)
+        ln = db.get(VentaFueraOperacionLinea, envio["id"])
+        assert listado.linea_listado(db, ln, True, costo) == envio
+
+    def test_one_line_takes_it_the_one_that_carries_the_shipment(self, db):
+        _venta(db, 1, pedido=70, lineas=((None, "Envio a mano"), self.GASTOS, self.TIENDA))
+        _envio(db, 11, manual_soh_id=70, manual_bra_id=1)
+        _sync(db)
+        assert self._costos(db) == {("Fc", 1): [63900.0, 0.0, 0.0, 5000.0]}
+
+    def test_two_invoices_of_one_order_that_charge_it_count_it_once(self, db):
+        for ct in (1, 2):
+            _venta(db, ct, pedido=70, lineas=(self.GASTOS,))
+        _envio(db, 11, manual_soh_id=70, manual_bra_id=1)
+        _sync(db)
+        assert self._costos(db) == {("Fc", 1): [63900.0, 2500.0], ("Fc", 2): [63900.0, 2500.0]}
+
+    def test_a_credit_note_keeps_the_cost_and_a_new_invoice_takes_it(self, db):
+        _venta(db, 1, pedido=70, lineas=(self.GASTOS,))
+        _envio(db, 11, manual_soh_id=70, manual_bra_id=1)
+        _venta(db, 2, pedido=70, tipo="Nc", precio="-100000", lineas=(self.GASTOS,))
+        _sync(db)
+        nota = [-63900.0, 0.0]
+        assert self._costos(db) == {("Fc", 1): [63900.0, 5000.0], ("Nc", 2): nota}
+        _venta(db, 3, pedido=70, lineas=(self.GASTOS,))
+        _sync(db)
+        assert self._costos(db) == {("Fc", 1): [63900.0, 0.0], ("Nc", 2): nota, ("Fc", 3): [63900.0, 5000.0]}
+
+    def test_a_tienda_nube_sale_with_its_carrier_cost_keeps_its_numbers(self, db):
+        _venta(db, 1, pedido=70, lineas=((*self.TIENDA, "3200"),))
+        _venta(db, 2, pedido=71, lineas=((*self.TIENDA, "3200"),))
+        _venta(db, 3, pedido=71, tipo="Nc", precio="-100000", lineas=((*self.TIENDA, "-3200"),))
+        antes = _listar(db)
+        for pedido in (70, 71):
+            _envio(db, pedido, manual_soh_id=pedido, manual_bra_id=1)
+        _sync(db)
+        ahora = _listar(db)
+        assert (ahora.operaciones, ahora.totales) == (antes.operaciones, antes.totales)
+
+    def test_a_cost_typed_by_a_user_wins(self, db):
+        op = _venta(db, 1, pedido=70, lineas=((*self.GASTOS, "1"),))
+        _envio(db, 11, manual_soh_id=70, manual_bra_id=1)
+        _sync(db)
+        assert self._costos(db) == {("Fc", 1): [63900.0, 5000.0]}
+        # As `overrides.guardar` leaves it on a line whose product is known.
+        db.execute(
+            text(
+                "INSERT INTO ventas_fuera_linea_overrides (origen, empresa, tipo, letra, punto_venta, numero, renglon, "
+                "item_id, costo_unitario, articulo, cantidad, precio, estado) VALUES "
+                "('gbp', 'DEMO', 'Fc', 'A', 9, 1, 2, 460, 1, 'Gastos de Envio', 1, 1000, 'aplicado')"
+            )
+        )
+        db.execute(
+            text(
+                "UPDATE ventas_fuera_operacion_lineas SET override_estado = 'aplicado' "
+                "WHERE operacion_id = :op AND renglon = 2"
+            ),
+            {"op": op},
+        )
+        db.commit()
+        assert self._costos(db) == {("Fc", 1): [63900.0, 1.0]}
+
+    @pytest.mark.parametrize("dia, costo", [(date(2026, 9, 30), 0.0), (date(2026, 10, 1), 5000.0)])
+    def test_only_since_october(self, db, dia, costo):
+        _venta(db, 1, pedido=70, fecha=dia, lineas=(self.GASTOS,))
+        _envio(db, 11, manual_soh_id=70, manual_bra_id=1, fecha=dia)
+        _sync(db, todo=True)
+        ln = db.scalars(select(VentaFueraOperacionLinea).where(VentaFueraOperacionLinea.item_id == 460)).one()
+        assert listado.linea_listado(db, ln, True)["costo"] == costo
 
 
 class TestEndpoints:
@@ -933,7 +1027,8 @@ class TestScript:
 
     def test_the_report_with_the_lines_typed_by_hand(self, db, engine, monkeypatch, capsys):
         _marcar_gbp(db)
-        for ct, linea in enumerate((*A_MANO, (None, "Envio moto", "900")), start=1):
+        lineas = (*A_MANO, (None, "Envio moto", "900"), (460, "Gastos de Envio"))
+        for ct, linea in enumerate(lineas, start=1):
             _venta(db, ct, pedido=70 + ct, fecha=VIEJA, lineas=(linea,))
             _envio(db, 10 + ct, manual_soh_id=70 + ct, manual_bra_id=1, fecha=VIEJA)
         monkeypatch.setattr(script, "SessionLocal", sessionmaker(bind=engine))
@@ -941,9 +1036,9 @@ class TestScript:
         db.rollback()
         script.main([])
         salida = capsys.readouterr().out
-        assert "reciben costo de envio real: 2 ventas, $ 10,000.00" in salida
+        assert "reciben costo de envio real: 3 ventas, $ 15,000.00" in salida
         assert (
-            "con la linea de envio escrita a mano (nuevas y ya atadas): 2 ventas, $ 10,000.00 en lugar de $ 1.00"
+            "en su linea de envio, a mano o de catalogo (nuevas y ya atadas): 3 ventas, $ 15,000.00 en lugar de $ 1.00"
             in salida
         )
         assert "con un costo propio en la linea escrita a mano (quedan afuera): 1" in salida
@@ -951,5 +1046,5 @@ class TestScript:
         script.main(["--aplicar"])
         despues = _listar(db).totales
         assert f"{antes['total_gauss']:,.2f} -> {despues['total_gauss']:,.2f}" in salida
-        # 134,115.50 / 192,758.50 after: the 5,000 of each sale, the $ 1 gone and the charge of the line at $ 0 counted
+        # After: the 5,000 of each sale, the $ 1 gone and the charge of the two lines at $ 0 counted
         assert f"{despues['total_gauss'] / despues['costo'] * 100:.2f}%" in salida

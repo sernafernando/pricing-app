@@ -672,7 +672,7 @@ class LineaListadoResponse(SellOutListado):
             "manual",
         ]
     ] = None
-    # The shipments whose real cost a shipping line typed by hand takes in place of its $ 0 or $ 1.
+    # The shipments whose real cost a shipping line takes in place of its $ 0 or $ 1.
     envios_reales: list[EnvioVinculado] = []
     # The row of a shipment the document does not charge (`envios_vinculados`): no stored line, nothing to correct.
     envio_vinculado: Optional[EnvioVinculado] = None

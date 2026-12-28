@@ -34,15 +34,15 @@ def _pct(total_gauss: Decimal, costo: Decimal) -> str:
 
 
 def _simbolicos(db: Session, plan: ev.Plan) -> dict[date, tuple[Decimal, Decimal]]:
-    """By month, what else changes on the shipping lines typed by hand that start (or stop) taking the real cost: the
+    """By month, what else changes on the shipping lines that start (or stop) taking the real cost: the
     symbolic cost they lose, and the charge of the ones at $ 0, which Total Gauss left out for having no cost."""
     factores = costo_d.Factores(db)
     por_mes: dict[date, tuple[Decimal, Decimal]] = defaultdict(lambda: (Decimal("0"), Decimal("0")))
     for ct, factura in plan.facturas.items():
         signo = (plan.despues[ct] > 0) - (plan.antes[ct] > 0)
-        if factura.a_mano is None or factura.cobra_envio or not signo:
+        if factura.en_linea is None or factura.cobra_envio or not signo:
             continue
-        simbolico, precio = factura.a_mano
+        simbolico, precio = factura.en_linea
         mes = factura.fecha.replace(day=1)
         costo, cargo = por_mes[mes]
         por_mes[mes] = (
@@ -72,16 +72,16 @@ def resumen(db: Session, plan: ev.Plan, hoy: date) -> str:
         if factura is not None and not factura.cobra_envio:
             # What is taken from one invoice too, or a shipment that moves to another would count twice.
             por_mes[factura.fecha.replace(day=1)] += cambio.suma
-    a_mano = [ct for ct, f in plan.facturas.items() if f.a_mano and not f.cobra_envio and plan.despues[ct] > 0]
-    real = sum((plan.despues[ct] for ct in a_mano), Decimal("0"))
-    simbolico = sum((plan.facturas[ct].a_mano[0] for ct in a_mano), Decimal("0"))
+    en_linea = [ct for ct, f in plan.facturas.items() if f.en_linea and not f.cobra_envio and plan.despues[ct] > 0]
+    real = sum((plan.despues[ct] for ct in en_linea), Decimal("0"))
+    simbolico = sum((plan.facturas[ct].en_linea[0] for ct in en_linea), Decimal("0"))
     propios = ev.con_costo_propio(db)
     simbolicos = _simbolicos(db, plan)
     lineas = [
         f"facturas por fuera desde {vigencia.VIVO_DESDE}: {len(plan.facturas)}",
         f"reciben costo de envio real: {sum(len(v) for v in ventas.values())} ventas, "
         f"$ {sum(por_mes.values(), Decimal('0')):,.2f}",
-        f"con la linea de envio escrita a mano (nuevas y ya atadas): {len(a_mano)} ventas, "
+        f"en su linea de envio, a mano o de catalogo (nuevas y ya atadas): {len(en_linea)} ventas, "
         f"$ {real:,.2f} en lugar de $ {simbolico:,.2f}",
         f"con un costo propio en la linea escrita a mano (quedan afuera): {len(propios)}",
         *(

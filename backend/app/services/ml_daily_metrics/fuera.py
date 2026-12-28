@@ -156,8 +156,8 @@ def _documents() -> Any:
     `vendedor_guardado` the stored name, which the user's seller scope (`FueraScope.alcance`) reads.
 
     Plus one row per shipment tied to a document that charges none (`envio_vinculado`, `envios_vinculados.filas`): the
-    shipping item with its real cost, no sale and no unit, as the operations list shows it. A shipping line typed by
-    hand at $ 0 or $ 1 takes that real cost itself (`envios_vinculados.en_lineas`)."""
+    shipping item with its real cost, no sale and no unit, as the operations list shows it. A shipping line
+    without a cost takes that real cost itself (`envios_vinculados.en_lineas`)."""
     real = envios_vinculados.en_lineas()
     p = ProductoERP.__table__.alias("fuera_producto")
     by_document = {"partition_by": LN.c.operacion_id}

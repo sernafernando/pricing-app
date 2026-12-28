@@ -24,9 +24,12 @@ ones unless `todo`: the past is filled by `app/scripts/vincular_envios_ventas_fu
 charges shipping with a cost of its own (`cobra_envio`) has none, checked when it is read, so its shipping is never
 counted twice.
 
-A shipping line typed by hand at $ 0 or $ 1 does not stop it (owner 28/12, "sí, como en todos los casos de envío"): the
+A shipping line without a cost does not stop it (owner 28/12, "sí, como en todos los casos de envío"): one typed by hand
+at $ 0 or $ 1, or a shipping item (`ventas.ENVIOS`) whose carrier cost nobody knows (0, `envios.costear_envios`). The
 real cost goes on that line, in place of the symbolic one (`filas().linea_id`, `en_lineas`), so its charge counts too,
-as on any line with a cost. It is replaced when read: the stored line stays as GBP sent it.
+as on any line with a cost. It is replaced when read: the stored line stays as it was. So two invoices of one order that
+charge the same shipment split it, and a credit note takes nothing of it back. A shipping item with a carrier cost
+stored (a Tienda Nube sale's) is not touched.
 """
 
 from __future__ import annotations
@@ -87,6 +90,11 @@ def _a_mano() -> Any:
     return and_(LN.c.item_id.is_(None), nombre)
 
 
+def _de_envio() -> Any:
+    """SQL: a line that charges the shipping: an item of the catalogue or one typed by hand."""
+    return or_(es_envio(LN.c.item_id), _a_mano())
+
+
 def _simbolico() -> Any:
     """SQL (inside a query over `OP`): the line's cost is not a cost: $ 0 or $ 1, and not a user's fix, which is never
     replaced whatever it says."""
@@ -96,18 +104,17 @@ def _simbolico() -> Any:
 
 
 def cobra_envio(operacion_id: Any) -> Any:
-    """SQL: the document already has its shipping's cost: a shipping item (`ventas.ENVIOS`), or a line typed by hand
-    with a cost of its own."""
-    con_costo = or_(es_envio(LN.c.item_id), and_(_a_mano(), ~_simbolico()))
-    return select(LN.c.id).where(LN.c.operacion_id == operacion_id, con_costo).exists()
+    """SQL: the document already has its shipping's cost: a shipping line with a cost of its own."""
+    return select(LN.c.id).where(LN.c.operacion_id == operacion_id, _de_envio(), ~_simbolico()).exists()
 
 
 def _linea_simbolica(operacion_id: Any, columna: Any) -> Any:
-    """SQL: `columna` of the document's first shipping line typed by hand with a symbolic cost; NULL without one."""
+    """SQL: `columna` of the document's shipping line that takes the real cost: of those with a symbolic one, the
+    catalogue's first (2953 before 460, as `envios.lleva_el_envio`), then by renglon; NULL without one."""
     return (
         select(columna)
-        .where(LN.c.operacion_id == operacion_id, _a_mano(), _simbolico())
-        .order_by(LN.c.renglon, LN.c.id)
+        .where(LN.c.operacion_id == operacion_id, _de_envio(), _simbolico())
+        .order_by(LN.c.item_id.desc().nulls_last(), LN.c.renglon, LN.c.id)
         .limit(1)
         .correlate(OP)
         .scalar_subquery()
@@ -115,8 +122,8 @@ def _linea_simbolica(operacion_id: Any, columna: Any) -> Any:
 
 
 def filas() -> Any:
-    """SQL: the shipments that count: `envio_id`, `operacion_id`, `etiqueta_id`, `costo`, and `linea_id`, the line typed
-    by hand that takes the cost (NULL: a row of its own); one row per shipment."""
+    """SQL: the shipments that count: `envio_id`, `operacion_id`, `etiqueta_id`, `costo`, and `linea_id`, the
+    shipping line that takes the cost (NULL: a row of its own); one row per shipment."""
     return (
         select(
             EV.c.id.label("envio_id"),
@@ -132,7 +139,7 @@ def filas() -> Any:
 
 
 def en_lineas() -> Any:
-    """SQL: `linea_id`, `costo`: the real cost each line typed by hand takes in place of its own."""
+    """SQL: `linea_id`, `costo`: the real cost each shipping line without one takes."""
     f = filas()
     return (
         select(f.c.linea_id, func.sum(f.c.costo).label("costo"))
@@ -159,8 +166,8 @@ class Factura:
     cliente: Optional[int]
     importe: Optional[Decimal]
     cobra_envio: bool
-    # Its shipping line typed by hand with a symbolic cost: that cost and what it charges.
-    a_mano: Optional[tuple[Decimal, Decimal]] = None
+    # Its shipping line with a symbolic cost: that cost and what it charges.
+    en_linea: Optional[tuple[Decimal, Decimal]] = None
 
 
 @dataclass(frozen=True)
