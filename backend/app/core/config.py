@@ -431,7 +431,7 @@ class Settings(BaseSettings):
     MCP_REFRESH_TOKEN_DAYS: int = 30
     MCP_RATE_LIMIT: str = "60/minute"  # tool calls per user
     MCP_TOOL_LOG_RETENTION_DAYS: int = 180
-    # Mercado Pago transfers (`app/services/mercadopago`). Proposed values, waiting for the owner's answer.
+    # Mercado Pago transfers (`app/services/mercadopago`). Limits and retention: the owner, 28/12.
     MP_TRANSFERS_MAX_DAYS: int = 92  # days per request
     MP_REPORTS_PER_USER_PER_DAY: int = 5
     MP_REPORTS_PER_DAY: int = 20

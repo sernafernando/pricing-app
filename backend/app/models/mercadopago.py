@@ -45,6 +45,7 @@ class MpInforme(Base):
     columnas = Column(
         JSON, nullable=True
     )  # the columns the file came with, by Mercado Pago's name: a missing one is "no disponible"
+    archivo = Column(String(255), nullable=True)  # the file made for this request: if unread, it is read again
     pedido_por_id = Column(Integer, ForeignKey("usuarios.id", ondelete="SET NULL"), nullable=True)
     pedido_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
     generado_at = Column(DateTime(timezone=True), nullable=True)  # when Mercado Pago was asked to create it

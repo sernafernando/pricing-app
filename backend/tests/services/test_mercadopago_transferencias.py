@@ -405,6 +405,76 @@ def test_a_later_row_or_report_without_the_name_never_hides_it(client, auth_head
     assert recibida["contraparte"] == "EMPRESA INVENTADA SA" and recibida["otros"] == {"BUSINESS_UNIT": "Otro"}
 
 
+def _media_hora_despues(monkeypatch, veces: int = 1) -> None:
+    monkeypatch.setattr(informes, "ahora", lambda: AHORA + timedelta(minutes=31 * veces))
+
+
+def test_a_finished_report_that_cannot_be_read_is_read_again_never_asked_again(
+    client, auth_headers, ver, mp, correr, db, monkeypatch
+):
+    mp.archivo = ARCHIVO.replace("PAYER_NAME", "COLUMNA_NUEVA").encode()
+    _informe_listo(mp, client, auth_headers, correr)
+    monkeypatch.setattr(settings, "MP_REPORTS_PER_USER_PER_DAY", 1)  # reading again spends nothing
+    for vez in (1, 2, 3):
+        (tramo,) = _get(client, auth_headers, sentido="enviadas")["enviadas"]["tramos"]
+        assert tramo["estado"] == FALLO and tramo["reintentar_desde"]
+        assert "sin pedir otro" in tramo["motivo"] and "COLUMNA_NUEVA" in tramo["motivo"]
+        _media_hora_despues(monkeypatch, vez)
+        assert _pedir(client, auth_headers).json()["tramos"][0]["estado"] == "en preparación"
+        correr()
+    assert len(mp.creados) == 1 and db.query(MpInforme).count() == 1
+
+    mp.archivo = ARCHIVO.encode()  # the title is known now
+    _media_hora_despues(monkeypatch, 4)
+    _pedir(client, auth_headers)
+    correr()
+    datos = _get(client, auth_headers)
+    assert datos["enviadas"]["completas"] is True and len(mp.creados) == 1
+    assert {m["mp_id"] for m in datos["movimientos"] if m["sentido"] == "enviada"} == {"9001", "9002"}
+
+
+def test_other_dates_only_ask_for_the_days_the_unread_report_lacks(
+    client, auth_headers, ver, mp, correr, db, monkeypatch
+):
+    mp.archivo = ARCHIVO.replace("PAYER_NAME", "COLUMNA_NUEVA").encode()
+    _informe_listo(mp, client, auth_headers, correr)
+    _media_hora_despues(monkeypatch)
+    _pedir(client, auth_headers, "2026-11-02", "2026-11-05")
+    correr()
+    assert mp.creados[1:] == [{"begin_date": "2026-11-04T03:00:00Z", "end_date": "2026-11-06T02:59:59Z"}]
+    assert db.query(MpInforme).count() == 2
+
+
+def test_an_unread_report_mercado_pago_no_longer_has_can_be_asked_again(
+    client, auth_headers, ver, mp, correr, db, monkeypatch
+):
+    mp.archivo = ARCHIVO.replace("PAYER_NAME", "COLUMNA_NUEVA").encode()
+    _informe_listo(mp, client, auth_headers, correr)
+    mp.informes = []
+    _media_hora_despues(monkeypatch)
+    _pedir(client, auth_headers)
+    correr()
+    (tramo,) = _get(client, auth_headers, sentido="enviadas")["enviadas"]["tramos"]
+    assert tramo["estado"] == FALLO and "ya no tiene" in tramo["motivo"] and len(mp.creados) == 1
+    _media_hora_despues(monkeypatch, 2)
+    _pedir(client, auth_headers)
+    correr()
+    assert len(mp.creados) == 2
+
+
+def test_days_held_whose_better_report_cannot_be_read_do_not_ask_for_another(
+    client, auth_headers, ver, mp, correr, db, active_user, monkeypatch
+):
+    _leido(db, active_user.id, 1, 3, ["DATE"], 1)
+    _leido(db, active_user.id, 20, 20, ["DATE", "PAYOUT_BANK_ACCOUNT_NUMBER"], 2)
+    mp.archivo = ARCHIVO.replace("PAYER_NAME", "COLUMNA_NUEVA").encode()
+    _informe_listo(mp, client, auth_headers, correr)
+    _media_hora_despues(monkeypatch)
+    assert _pedir(client, auth_headers).json()["completando"] is True
+    correr()
+    assert len(mp.creados) == 1 and _get(client, auth_headers)["enviadas"]["completas"] is True
+
+
 def test_a_file_without_titles_never_tells_its_cells():
     with pytest.raises(MpError) as error:
         archivo.leer(ARCHIVO.split("\n")[6].encode())

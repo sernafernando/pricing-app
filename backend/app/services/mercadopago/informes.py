@@ -83,6 +83,7 @@ class Dia:
     estado: str
     informe: MpInforme | None = None
     completable: bool = False  # held without the columns, and the account's reports have them now
+    releer: MpInforme | None = None  # its report is made and could not be read: that one is read, no other is asked
 
 
 def _con_columnas(informe: MpInforme | None) -> bool:
@@ -116,16 +117,20 @@ def _dia(fecha: date, informes: list[MpInforme], momento: datetime, las_trae: bo
     recien_fallo = bool(
         propios and propios[0].estado == FALLO and momento - con_zona(propios[0].terminado_at) < REINTENTO
     )
+    sin_leer = next(
+        (i for i in propios if i.estado == FALLO and i.archivo and con_zona(i.corte_at) >= fin(fecha)), None
+    )
     for informe in propios:
         corte = con_zona(informe.corte_at)
         if informe.estado == LISTO and (corte >= fin(fecha) or (fecha == hoy and momento - corte < VIGENCIA_HOY)):
             completable = las_trae and not _con_columnas(informe) and not en_curso and not recien_fallo
-            return Dia(fecha, LISTO, informe, completable)
+            mejor = sin_leer if completable and sin_leer and sin_leer.id > informe.id else None
+            return Dia(fecha, LISTO, informe, completable, mejor)
     if en_curso:
         return Dia(fecha, PENDIENTE, en_curso)
     if recien_fallo:
         return Dia(fecha, FALLO, propios[0])
-    return Dia(fecha, FALTA)
+    return Dia(fecha, FALTA, releer=sin_leer)
 
 
 def tramos(cobertura: list[Dia]) -> list[dict[str, Any]]:
@@ -185,15 +190,18 @@ def _por_tramo(fechas: list[date]) -> list[list[date]]:
 
 def pedir(db: Session, desde: date, hasta: date, usuario_id: int) -> bool:
     """Queues the days nobody asked for yet, all or none; then, with what is left of the limits, the ones held
-    without columns we can get now. Commits. True: some of those were queued."""
+    without columns we can get now. A report already made that could not be read is read again: it spends nothing.
+    Commits. True: days already held will be completed."""
     validar_rango(desde, hasta)
     if db.get_bind().dialect.name == "postgresql":
         # One request at a time: two users asking the same dates share the report, and the limits hold.
         db.execute(text("SELECT pg_advisory_xact_lock(hashtext(:clave))"), {"clave": _LOCK})
     cobertura = dias(db, desde, hasta)
-    nuevos = _por_tramo([d.fecha for d in cobertura if d.estado == FALTA])
-    completar = _por_tramo([d.fecha for d in cobertura if d.completable])
+    nuevos = _por_tramo([d.fecha for d in cobertura if d.estado == FALTA and not d.releer])
+    completar = _por_tramo([d.fecha for d in cobertura if d.completable and not d.releer])
     momento = ahora()
+    for informe in {d.releer.id: d.releer for d in cobertura if d.releer}.values():
+        informe.estado, informe.generado_at = GENERANDO, momento.astimezone(UTC)
     if nuevos or completar:
         hoy = db.query(func.count(MpInforme.id)).filter(MpInforme.pedido_at >= inicio(momento.date()).astimezone(UTC))
         propios = hoy.filter(MpInforme.pedido_por_id == usuario_id).scalar()
@@ -221,7 +229,7 @@ def pedir(db: Session, desde: date, hasta: date, usuario_id: int) -> bool:
             )
         )
     db.commit()
-    return bool(completar)
+    return bool(completar) or any(d.completable and d.releer for d in cobertura)
 
 
 # ---------------------------------------------------------------- the worker
@@ -235,6 +243,7 @@ class _Pedido:
     corte: datetime
     generado_at: datetime | None
     pedido_at: datetime
+    archivo: str | None
 
     @property
     def vencido(self) -> bool:
@@ -362,9 +371,25 @@ def _avanzar(sesion: Sesion, cliente: MpCliente, lista: list[dict[str, Any]], pe
         except MpSinRespuesta:
             pass  # it may have been created
         return
-    informe = _el_pedido(lista, pedido)
+    if pedido.archivo:
+        informe = next((i for i in lista if i.get("file_name") == pedido.archivo), None)
+        if not informe:
+            with sesion() as db:
+                db.query(MpInforme).filter(MpInforme.id == pedido.id).update({"archivo": None})
+            raise MpError("Mercado Pago ya no tiene el informe que no se pudo leer: hay que pedir otro")
+    else:
+        informe = _el_pedido(lista, pedido)
     if informe and _hecho(informe):
-        columnas, filas = archivo.leer(cliente.bajar(informe["file_name"]))
+        with sesion() as db:
+            db.query(MpInforme).filter(MpInforme.id == pedido.id).update({"archivo": informe["file_name"]})
+        try:
+            columnas, filas = archivo.leer(cliente.bajar(informe["file_name"]))
+        except MpSinRespuesta:
+            raise
+        except MpError as exc:
+            raise MpError(
+                f"Mercado Pago ya hizo el informe, pero no se pudo leer. Se vuelve a leer ese, sin pedir otro. {exc}"
+            ) from exc
         _guardar(sesion, cliente, pedido, informe, columnas, filas)
     elif pedido.vencido:
         _cerrar(sesion, pedido, "Mercado Pago no terminó el informe en 2 horas")
@@ -387,6 +412,7 @@ def procesar(
                 con_zona(i.corte_at),
                 con_zona(i.generado_at) if i.generado_at else None,
                 con_zona(i.pedido_at),
+                i.archivo,
             )
             for i in db.query(MpInforme).filter(MpInforme.estado.in_(EN_CURSO)).order_by(MpInforme.id)
         ]

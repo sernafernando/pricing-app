@@ -32,6 +32,7 @@ def upgrade() -> None:
         sa.Column("estado", sa.String(12), nullable=False),
         sa.Column("error", sa.String(300), nullable=True),
         sa.Column("columnas", sa.JSON(), nullable=True),
+        sa.Column("archivo", sa.String(255), nullable=True),
         sa.Column("pedido_por_id", sa.Integer(), sa.ForeignKey("usuarios.id", ondelete="SET NULL"), nullable=True),
         sa.Column("pedido_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()),
         sa.Column("generado_at", sa.DateTime(timezone=True), nullable=True),
