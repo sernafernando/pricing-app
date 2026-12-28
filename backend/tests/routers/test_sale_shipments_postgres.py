@@ -829,6 +829,20 @@ def test_one_on_its_way_stays_in_the_lists(client, db, depot) -> None:
     assert _row(db, depot.number).pistoleado_at is None
 
 
+@pytest.mark.parametrize("left", ["scanned", "shipped"])
+def test_one_that_left_before_the_annulment_reads_as_before(client, db, depot, left) -> None:
+    if left == "scanned":
+        assert depot.scan(depot.number).status_code == 200
+    else:
+        _row(db, depot.number).manual_status = "shipped"
+        db.flush()
+    assert _cancel(client, depot.sale).status_code == 200
+    seen = _seen_by_the_depot(client)
+    assert depot.number in seen["list"] & seen["page"] & seen["export"]
+    assert seen["counts"] == [4] * 5
+    assert depot.scan(depot.number).status_code == (409 if left == "scanned" else 200)
+
+
 def test_a_scan_that_waited_for_the_annulment_is_refused(engine, committed) -> None:
     """The scan had read the shipment before the sale was annulled."""
     with Session(engine) as s:
