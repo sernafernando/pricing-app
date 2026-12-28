@@ -12,6 +12,7 @@ import zipfile
 
 import pytest
 from PIL import Image, ImageDraw
+from sqlalchemy.orm import Session
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
@@ -313,6 +314,31 @@ class TestFactoryLogos:
         assert client.delete(f"{BASE}/100/logo?linea=Ryzen 7", headers=editor).status_code == 409
         quitar_edicion(db)
         assert client.delete(f"{BASE}/100/logo?linea=Ryzen 5", headers=editor).status_code == 403
+
+    def test_a_replaced_factory_file_changes_the_version(self, client, familia, editor, tmp_path):
+        de_fabrica(tmp_path)
+        subir(client, editor, "foto", archivo())
+        antes = por_codigo(marcar(client, editor).json())[""]["version"]
+        assert por_codigo(leer(client, editor))[""]["version"] == antes
+        de_fabrica(tmp_path, color="lime")
+        assert por_codigo(leer(client, editor))[""]["version"] != antes
+
+    def test_a_factory_file_that_disappears_while_drawing_is_a_known_error(self, familia, tmp_path):
+        de_fabrica(tmp_path)
+        with Session(familia) as db:
+            leida = store.leer(db, 100)
+        (tmp_path / "miniaturas" / "fabrica" / "ryzen-5.png").unlink()
+        with pytest.raises(store.SinArchivo):
+            store.leer_logo(leida.logos, "Ryzen 5")
+
+    def test_a_server_without_the_factory_folder_is_logged(self, client, familia, editor, tmp_path, monkeypatch):
+        avisos = []
+        monkeypatch.setattr(store.logger, "error", lambda mensaje, *args: avisos.append(mensaje))
+        leer(client, editor)
+        assert len(avisos) == 1
+        de_fabrica(tmp_path)
+        leer(client, editor)
+        assert len(avisos) == 1
 
     def test_a_processor_that_contradicts_itself_has_no_logo_and_says_it(self, client, familia, editor, tmp_path):
         de_fabrica(tmp_path)

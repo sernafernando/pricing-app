@@ -21,7 +21,7 @@ from app.core.config import settings
 from app.core.logging import get_logger
 from app.models.miniatura import MiniaturaFoto, MiniaturaLogo
 from app.services.miniaturas import dibujo
-from app.services.miniaturas.procesadores import archivo_de_fabrica, contradiccion
+from app.services.miniaturas.procesadores import FABRICA, archivo_de_fabrica, contradiccion
 from app.services.producto_specs import normalize
 from app.services.producto_specs import store as specs_store
 from app.services.producto_specs.campos import FREEDOS, NOMBRES, NOTEBOOK, ORIGEN_NO_APLICA, clave
@@ -93,7 +93,7 @@ class Familia:
         """Changes when the drawn image would."""
         logo = logo_de(self.logos, imagen.linea) if imagen.linea else None
         fotos = [[f.archivo, f.esquinas, f.pantalla] if f else None for f in (self.foto, self.donante)]
-        datos = [dibujo.REVISION, fotos, logo, imagen.franjas, imagen.windows]
+        datos = [dibujo.REVISION, fotos, logo and _huella(logo), imagen.franjas, imagen.windows]
         return hashlib.sha256(json.dumps(datos).encode()).hexdigest()[:12]
 
 
@@ -111,6 +111,9 @@ def leer(db: Session, item_id: int) -> Familia:
     foto = foto_de(db, item_id)
     donante = _donante(db, foto)
     logos = {logo.clave: logo.archivo for logo in db.query(MiniaturaLogo) if _en_disco(logo.archivo)}
+
+    if not _ruta(FABRICA).is_dir():
+        logger.error("miniaturas: falta copiar los logos de fábrica al servidor, en %s", _ruta(FABRICA))
 
     propios = _valores(row)
     finales = {item_id: propios}
@@ -152,6 +155,13 @@ def foto_de(db: Session, item_id: int) -> Optional[MiniaturaFoto]:
 def logo_de(logos: Mapping[str, str], linea: str) -> Optional[str]:
     """The line's logo: the one loaded by hand, else the factory one. None when there is neither."""
     return logos.get(clave(linea)) or logo_de_fabrica(linea)
+
+
+def leer_logo(logos: Mapping[str, str], linea: str) -> bytes:
+    archivo = logo_de(logos, linea)
+    if archivo is None:
+        raise SinArchivo(f"Falta el logo de {linea}")
+    return leer_archivo(archivo)
 
 
 def logo_de_fabrica(linea: str) -> Optional[str]:
@@ -265,7 +275,7 @@ class Dibujante:
 
     def _fondo(self, windows: bool, linea: str):
         familia = self._familia
-        logo = dibujo.abrir(leer_archivo(logo_de(familia.logos, linea)))
+        logo = dibujo.abrir(leer_logo(familia.logos, linea))
         donante = _foto(familia.donante) if windows and familia.donante is not None else None
         return dibujo.fondo(_foto(familia.foto), logo, windows=donante, negra=not windows)
 
@@ -287,6 +297,14 @@ def _ruta(nombre: str) -> Path:
     if not ruta.is_relative_to(raiz):
         raise SinArchivo("La ruta del archivo no es válida")
     return ruta
+
+
+def _huella(nombre: str) -> list:
+    """The file and its date: a factory logo keeps its name when another one replaces it."""
+    try:
+        return [nombre, _ruta(nombre).stat().st_mtime_ns]
+    except OSError:
+        return [nombre, None]
 
 
 def _en_disco(nombre: str) -> bool:

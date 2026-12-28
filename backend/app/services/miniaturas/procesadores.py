@@ -9,10 +9,13 @@ from __future__ import annotations
 import re
 from typing import Optional
 
+FABRICA = "fabrica"  # the folder with the logos the app comes with
+
 _MARCA_DE = (
     (re.compile(r"Core\b|Celeron|Pentium|Processor N", re.IGNORECASE), "Intel"),
     (re.compile(r"Ryzen|Athlon", re.IGNORECASE), "AMD"),
-    (re.compile(r"[AM]\d+\b", re.IGNORECASE), "Apple"),
+    # AMD has an A9 and an A10 too, and Intel an m3.
+    (re.compile(r"(?:A1[4-9]|M[1-9])\b"), "Apple"),
     (re.compile(r"Snapdragon", re.IGNORECASE), "Qualcomm"),
 )
 
@@ -43,4 +46,4 @@ def contradiccion(marca: Optional[str], linea: Optional[str], modelo: Optional[s
 def archivo_de_fabrica(linea: str) -> str:
     """Where the line's factory logo is, inside the uploads folder of the images."""
     nombre = re.sub(r"[^a-z0-9]+", "-", linea.casefold().replace("+", " plus")).strip("-")
-    return f"fabrica/{nombre}.png"
+    return f"{FABRICA}/{nombre}.png"
