@@ -83,6 +83,22 @@ function TextDialog({ title, label, max, confirmText, sending, error, onConfirm,
   );
 }
 
+/** There is no sale any more. Its shipment goes with it, unless it left. */
+export function CancelSaleDialog({ saleId, ...props }) {
+  return (
+    <TextDialog
+      title={`Anular la venta N° ${saleId}`}
+      label="Motivo"
+      max={MAX_REASON}
+      confirmText="Anular la venta"
+      warning="No se puede deshacer: para vender lo mismo hay que cargar otra venta."
+      {...props}
+    >
+      <p>La venta queda anulada. Si tiene un envío que todavía no se pistoleó ni salió, también se cancela.</p>
+    </TextDialog>
+  );
+}
+
 /** The whole invoice, with its reason. */
 export function CreditDialog({ invoice, environment, ...props }) {
   const test = isTest(environment);
@@ -96,8 +112,8 @@ export function CreditDialog({ invoice, environment, ...props }) {
       {...props}
     >
       <p>
-        Anula la <strong>{nameOf(invoice)}</strong> completa, por <strong className={styles.amount}>{dinero(invoice.total)}</strong>. Para corregir la
-        venta hay que cargar una nueva.
+        Anula la <strong>{nameOf(invoice)}</strong> completa, por <strong className={styles.amount}>{dinero(invoice.total)}</strong>. Después
+        podés corregir los datos y volver a facturar, o anular la venta. El envío queda como está.
       </p>
     </TextDialog>
   );

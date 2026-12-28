@@ -3,7 +3,7 @@ import { useSSEChannel } from '../../hooks/useSSEChannel';
 import api from '../../services/api';
 import { CHANNEL } from '../documentMessages/useDocumentMessages';
 import { mensajeError } from '../ventasFueraPdf/formato';
-import { ISSUED, SENDING, isLive } from './invoiceState';
+import { ISSUED, SENDING } from './invoiceState';
 
 const POLL_MS = 3_000;
 // ARCA is asked again after minutes, up to an hour: there is no point in asking every 3 seconds.
@@ -21,7 +21,7 @@ function pollEvery(data) {
 /**
  * The invoices of a sale, read again while one is on its way. `version`: the sale on the screen (`actualizado_el`).
  * `onChange` is called when a document changed its state, or when the sale on the screen looks like a draft
- * (`editable`) and has an invoice already: the sale has to be read again.
+ * (`editable`) and is not one any more: the sale has to be read again.
  */
 export function useSaleInvoices(saleId, { version, editable, onChange }) {
   const url = `/ventas-fuera-pedidos/${saleId}`;
@@ -42,7 +42,7 @@ export function useSaleInvoices(saleId, { version, editable, onChange }) {
 
   const show = useCallback((data, ofVersion) => {
     const now = signature(data);
-    const changed = known.current === null ? latest.current.editable && data.documentos.some(isLive) : known.current !== now;
+    const changed = known.current === null ? latest.current.editable && data.sale_state !== 'borrador' : known.current !== now;
     known.current = now;
     setState({ data, version: ofVersion, error: null });
     if (changed) latest.current.onChange();

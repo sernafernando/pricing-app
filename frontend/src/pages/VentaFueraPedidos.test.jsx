@@ -608,3 +608,36 @@ describe('Venta por fuera', () => {
     expect(screen.queryByRole('button', { name: 'Guardar borrador' })).toBeNull();
   });
 });
+
+describe('annulling a sale', () => {
+  const ANULADA = { ...PEDIDO, estado: 'anulado', editable: false, actualizado_el: 'despues' };
+  const anular = () => screen.getAllByRole('button', { name: 'Anular la venta' }).at(-1);
+
+  it('asks for the reason once, and shows it annulled', async () => {
+    const user = userEvent.setup();
+    render(<VentaFueraPedidos />);
+    expect(screen.queryByRole('button', { name: 'Anular la venta' })).toBeNull(); // a new one is only left
+    await abrirBorrador(user);
+    await user.click(anular());
+    expect(anular()).toBeDisabled();
+    await user.type(screen.getByLabelText('Motivo'), 'Se arrepintió');
+    api.post.mockResolvedValue({ data: ANULADA });
+    await user.click(anular());
+    expect(await screen.findByText('Se anuló la venta N° 41.')).toBeVisible();
+    expect(api.post).toHaveBeenLastCalledWith(`${URL}/41/anular`, { motivo: 'Se arrepintió' });
+    expect(screen.getByRole('heading', { name: 'Venta N° 41' })).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Anular la venta' })).toBeNull();
+  });
+
+  it('a refusal stays in the window with the reason', async () => {
+    const user = userEvent.setup();
+    render(<VentaFueraPedidos />);
+    await abrirBorrador(user);
+    await user.click(anular());
+    await user.type(screen.getByLabelText('Motivo'), 'Se arrepintió');
+    api.post.mockRejectedValue(error(409, 'Para anularla, primero hacé la nota de crédito.'));
+    await user.click(anular());
+    expect(await screen.findByRole('alert')).toHaveTextContent('primero hacé la nota de crédito');
+    expect(screen.getByLabelText('Motivo')).toHaveValue('Se arrepintió');
+  });
+});

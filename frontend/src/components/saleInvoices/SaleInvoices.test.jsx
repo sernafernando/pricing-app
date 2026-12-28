@@ -430,10 +430,12 @@ describe('an issued one', () => {
     expect(api.post).toHaveBeenLastCalledWith(`${URL}/documentos/71/acreditar`, { motivo: 'Devolvió todo' });
     expect(await screen.findByText('Nota de crédito A 00001-00000002')).toBeVisible();
     expect(screen.queryByRole('textbox')).toBeNull();
-    // Both with their PDF, and nothing else to do.
-    expect(screen.getAllByRole('button').map((b) => b.getAttribute('aria-label'))).toEqual([
+    // Both with their PDF, and what to do with the sale.
+    expect(screen.getAllByRole('button').map((b) => b.getAttribute('aria-label') ?? b.textContent)).toEqual([
       'Ver PDF de Factura A 00001-00000007',
       'Ver PDF de Nota de crédito A 00001-00000002',
+      'Corregir los datos y volver a facturar',
+      'Anular la venta',
     ]);
   });
 
@@ -496,5 +498,35 @@ describe('in the list of sales', () => {
     expect(screen.queryByText(/PRUEBA/)).toBeNull();
     rerender(<InvoiceBadge invoice={null} />);
     expect(within(document.body).queryByText(/Factura/)).toBeNull();
+  });
+});
+
+describe('after its credit note', () => {
+  it('asks how it goes on: opened again to correct its data, or annulled', async () => {
+    const user = userEvent.setup();
+    const onCancel = vi.fn();
+    answers(INVOICES.credited);
+    api.post.mockResolvedValue({ data: {} });
+    const { onChange } = show({ editable: false, onCancel });
+    expect(await screen.findByText('Esta venta quedó sin factura.')).toBeVisible();
+    expect(button(/^Facturar/)).toBeNull();
+    await user.click(button('Anular la venta'));
+    expect(onCancel).toHaveBeenCalledTimes(1);
+    expect(api.post).not.toHaveBeenCalled();
+    await user.click(button('Corregir los datos y volver a facturar'));
+    expect(api.post.mock.calls).toEqual([[`${URL}/abrir`]]);
+    expect(onChange).toHaveBeenCalled();
+  });
+
+  it('opened again it is invoiced as a new one, and annulled it is not', async () => {
+    answers(INVOICES.reopened);
+    const { change, onChange } = show();
+    expect(await screen.findByRole('button', { name: 'Facturar (prueba)' })).toBeEnabled();
+    expect(screen.queryByText('Esta venta quedó sin factura.')).toBeNull();
+    expect(onChange).not.toHaveBeenCalled(); // it is a draft here and there
+    answers(INVOICES.cancelled);
+    change({ version: 'v2', editable: false });
+    await waitFor(() => expect(button(/^Facturar/)).toBeNull());
+    expect(button('Anular la venta')).toBeNull();
   });
 });

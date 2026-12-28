@@ -120,6 +120,8 @@ export default function PedidosPreparacion() {
   const [syncing, setSyncing] = useState(false);
 
   // Tab activa — se resuelve dinámicamente según permisos
+  // `?tab=envios-flex&fecha=2026-12-29&envio=MAN_...`: the link of a shipment in its venta por fuera.
+  const [pedido] = useState(() => Object.fromEntries(new URLSearchParams(window.location.search)));
   const [tabActiva, setTabActiva] = useState('');
 
   // Filtros
@@ -170,9 +172,9 @@ export default function PedidosPreparacion() {
       { key: 'pistoleado', tiene: puedeVerPistoleado },
       { key: 'etiquetas-ml', tiene: puedeVerEtiquetasML },
     ];
-    const primera = tabs.find((t) => t.tiene);
+    const primera = tabs.find((t) => t.tiene && t.key === pedido.tab) ?? tabs.find((t) => t.tiene);
     if (primera) setTabActiva(primera.key);
-  }, [tabActiva, puedeVerPreparacion, puedeVerPendientes, puedeVerCodigosPostales, puedeVerEnviosFlex, puedeVerCheckeoColecta, puedeVerPistoleado, puedeVerEtiquetasML]);
+  }, [tabActiva, pedido.tab, puedeVerPreparacion, puedeVerPendientes, puedeVerCodigosPostales, puedeVerEnviosFlex, puedeVerCheckeoColecta, puedeVerPistoleado, puedeVerEtiquetasML]);
 
   // Abrir modal de pre-armado
   const abrirModalPrearmado = (producto) => {
@@ -791,7 +793,7 @@ export default function PedidosPreparacion() {
           pagePath="/pedidos-preparacion"
           operador={operador}
         >
-          <TabEnviosFlex operador={operador} />
+          <TabEnviosFlex operador={operador} fecha={pedido.fecha} envio={pedido.envio} />
         </OperadorPinLock>
       ) : tabActiva === 'checkeo-colecta' ? (
         <TabCheckeoColecta />

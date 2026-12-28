@@ -32,5 +32,6 @@ export const isTest = (environment) => environment !== 'production';
 /** Where a document was issued, whatever Pricing uses today. Until ARCA answers, today's. */
 export const environmentOf = (document, today) => document.ambiente ?? today;
 
-/** It was issued, or it may have been. */
-export const isLive = ({ estado }) => estado === SENDING || estado === ISSUED;
+/** ARCA approved the credit note of that invoice: it is as if it had not been issued. */
+export const isCredited = (invoice, documents) =>
+  documents.some(({ clase, estado, origen_id: of }) => clase !== INVOICE && estado === ISSUED && of === invoice.id);

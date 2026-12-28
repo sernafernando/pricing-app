@@ -5,8 +5,10 @@ import DocumentMessages from '../components/documentMessages/DocumentMessages';
 import SegmentedControl from '../components/kit/SegmentedControl';
 import StatusPill from '../components/kit/StatusPill';
 import InvoiceBadge from '../components/saleInvoices/InvoiceBadge';
+import { CancelSaleDialog } from '../components/saleInvoices/InvoiceDialogs';
 import SaleInvoices from '../components/saleInvoices/SaleInvoices';
 import SaleSummary from '../components/saleInvoices/SaleSummary';
+import SaleShipments from '../components/shipments/SaleShipments';
 import BuscadorOpciones from '../components/ventaFueraPedido/BuscadorOpciones';
 import LineaVenta from '../components/ventaFueraPedido/LineaVenta';
 import TotalesVenta from '../components/ventaFueraPedido/TotalesVenta';
@@ -204,6 +206,8 @@ export default function VentaFueraPedidos() {
   const [ocupado, setOcupado] = useState(false);
   const [mensaje, setMensaje] = useState(null);
   const [creando, setCreando] = useState(false);
+  // `{ error }` while the window that annuls the sale is open.
+  const [anulando, setAnulando] = useState(null);
   // What waits for the operator to accept losing the changes.
   const [pendiente, setPendiente] = useState(null);
 
@@ -362,6 +366,22 @@ export default function VentaFueraPedidos() {
     } catch (err) {
       if (!vigente()) return;
       setMensaje({ tipo: 'error', texto: mensajeError(err, 'No se pudo volver a leer la venta. Abrila de nuevo.') });
+    }
+  };
+
+  const anular = async (motivo) => {
+    setOcupado(true);
+    setAnulando({ error: null });
+    try {
+      const { data } = await api.post(`${BASE_URL}/${venta.id}/anular`, { motivo });
+      setAnulando(null);
+      await mostrarGuardada(data);
+      setMensaje({ tipo: 'ok', texto: `Se anuló la venta N° ${data.id}.` });
+    } catch (err) {
+      setAnulando({ error: mensajeError(err, 'No sabemos si se anuló. Probá de nuevo.') });
+    } finally {
+      setOcupado(false);
+      cargarLista();
     }
   };
 
@@ -561,6 +581,16 @@ export default function VentaFueraPedidos() {
           )}
           {!venta.leida && (
             <div className={styles.acciones}>
+              {venta.id && (
+                <button
+                  type="button"
+                  className="btn-tesla outline-subtle-danger"
+                  disabled={ocupado}
+                  onClick={() => setAnulando({ error: null })}
+                >
+                  Anular la venta
+                </button>
+              )}
               <button type="button" className="btn-tesla primary" disabled={ocupado} onClick={guardar}>
                 {ocupado ? 'Un momento…' : 'Guardar borrador'}
               </button>
@@ -577,6 +607,16 @@ export default function VentaFueraPedidos() {
               editable={!venta.leida}
               unsaved={sinGuardar}
               onChange={() => releer(venta.id)}
+              onCancel={() => setAnulando({ error: null })}
+            />
+          )}
+          {venta.id && (
+            <SaleShipments
+              key={`envio-${venta.id}`}
+              saleId={venta.id}
+              version={venta.actualizadoEl}
+              cancelled={venta.leida?.estado === 'anulado'}
+              unsaved={sinGuardar}
             />
           )}
           {venta.id && <DocumentMessages kind="sales_order" documentId={venta.id} version={venta.actualizadoEl} />}
@@ -593,6 +633,15 @@ export default function VentaFueraPedidos() {
         </div>
       </div>
 
+      {anulando && (
+        <CancelSaleDialog
+          saleId={venta.id}
+          sending={ocupado}
+          error={anulando.error}
+          onConfirm={anular}
+          onClose={() => setAnulando(null)}
+        />
+      )}
       {creando && (
         <ClienteAltaModal
           isOpen

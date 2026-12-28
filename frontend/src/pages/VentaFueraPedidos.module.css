@@ -176,6 +176,8 @@
 
 .acciones {
   display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-sm);
   justify-content: flex-end;
   margin-top: var(--spacing-md);
 }

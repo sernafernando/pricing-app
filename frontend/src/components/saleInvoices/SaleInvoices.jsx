@@ -7,7 +7,7 @@ import StatusPill from '../kit/StatusPill';
 import { dinero, fecha } from '../ventasFueraPdf/formato';
 import { CloseDialog, CreditDialog, IssueDialog } from './InvoiceDialogs';
 import TestMark from './TestMark';
-import { CLOSED, INVOICE, ISSUED, REFUSED, SENDING, closeLabel, environmentOf, isTest, nameOf, stateOf } from './invoiceState';
+import { CLOSED, INVOICE, ISSUED, REFUSED, SENDING, closeLabel, environmentOf, isCredited, isTest, nameOf, stateOf } from './invoiceState';
 import { useSaleInvoices } from './useSaleInvoices';
 import styles from './SaleInvoices.module.css';
 
@@ -106,9 +106,9 @@ function Document({ document, environment, children }) {
  * The Factura box of a sale (odoo-roadmap P6): what will be invoiced, how it is going, and its documents.
  *
  * `version`: the saved sale on the screen (`actualizado_el`). `editable`: it is a draft. `unsaved`: it has changes that
- * are not saved. `onChange`: the sale has to be read again.
+ * are not saved. `onChange`: the sale has to be read again. `onCancel`: asks to annul it.
  */
-export default function SaleInvoices({ saleId, version, editable, unsaved, onChange }) {
+export default function SaleInvoices({ saleId, version, editable, unsaved, onChange, onCancel }) {
   const { tienePermiso } = usePermisos();
   const invoices = useSaleInvoices(saleId, { version, editable, onChange });
   // `{ issue: version }`, the sale it was opened for, `{ credit: id }`, the invoice, or `{ close: id }`, the document.
@@ -177,7 +177,11 @@ export default function SaleInvoices({ saleId, version, editable, unsaved, onCha
 
   const lastInvoice = data?.documentos.filter(({ clase }) => clase === INVOICE).at(-1);
   const refused = lastInvoice?.estado === REFUSED;
-  const pending = data && (!lastInvoice || lastInvoice.estado === CLOSED || refused);
+  const pending =
+    data &&
+    !data.needs_decision &&
+    data.sale_state !== 'anulado' &&
+    (!lastInvoice || lastInvoice.estado === CLOSED || refused || isCredited(lastInvoice, data.documentos));
   const mayPress = pending && !unsaved && upToDate && data.puede_facturar;
   // What a window asks may have been done by somebody else while it was open: then it closes.
   const issuing = dialog?.issue === version && mayPress;
@@ -250,6 +254,31 @@ export default function SaleInvoices({ saleId, version, editable, unsaved, onCha
             </Document>
           ))}
         </ul>
+      )}
+
+      {data?.needs_decision && (
+        <div className={styles.warning}>
+          <p>
+            <strong>Esta venta quedó sin factura.</strong> ¿Cómo sigue? La nota de crédito no toca el envío.
+          </p>
+          {mayEdit && (
+            <div className={styles.choices}>
+              <button
+                type="button"
+                className="btn-tesla outline-subtle-primary sm"
+                disabled={busy}
+                onClick={() => run(invoices.reopen)}
+              >
+                Corregir los datos y volver a facturar
+              </button>
+              {data.can_cancel && (
+                <button type="button" className="btn-tesla outline-subtle-danger sm" disabled={busy} onClick={onCancel}>
+                  Anular la venta
+                </button>
+              )}
+            </div>
+          )}
+        </div>
       )}
 
       {pending && unsaved && <p className={styles.note}>Guardá los cambios antes de facturar.</p>}
