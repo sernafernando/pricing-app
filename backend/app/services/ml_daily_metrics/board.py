@@ -3709,7 +3709,7 @@ class Board:
             )
             .join(OP, OP.c.id == period.c.operacion_id)
             .outerjoin(P, P.c.item_id == period.c.product)
-            .where(period.c.cliente == cliente)
+            .where(period.c.cliente == cliente, period.c.envio_vinculado.is_(False))
             .group_by(
                 period.c.operacion_id,
                 period.c.momento,

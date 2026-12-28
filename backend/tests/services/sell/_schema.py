@@ -58,6 +58,17 @@ PRICING_CONSTANTS_TEMP = (
     "fecha_hasta DATE, costo_d_porcentaje NUMERIC(5, 2) NOT NULL DEFAULT 6.5) ON COMMIT DROP"
 )
 
+# The shipments tied to a venta por fuera (`ventas_fuera_pdf.envios_vinculados`), read by the operations list and the
+# board: empty and without foreign keys in every world, unless it builds the real table.
+_ENVIOS_COLUMNAS = (
+    "ventas_fuera_envios (id SERIAL PRIMARY KEY, ct_transaction BIGINT NOT NULL, etiqueta_id INTEGER NOT NULL, "
+    "estado VARCHAR(12) NOT NULL, costo NUMERIC(18, 2), usuario_id INTEGER, decidido_at TIMESTAMPTZ, "
+    "created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now(), "
+    "UNIQUE (ct_transaction, etiqueta_id))"
+)
+VENTAS_FUERA_ENVIOS = f"CREATE TABLE IF NOT EXISTS {_ENVIOS_COLUMNAS}"
+VENTAS_FUERA_ENVIOS_TEMP = f"CREATE TEMP TABLE IF NOT EXISTS {_ENVIOS_COLUMNAS} ON COMMIT DROP"
+
 
 _CREDIT_NOTE_STAND_INS = (
     "CREATE TABLE IF NOT EXISTS tb_commercial_transactions (ct_transaction BIGINT PRIMARY KEY, ct_date TIMESTAMP)",
@@ -144,6 +155,7 @@ def throwaway_schema(
         # After `after`: a world that builds the real table there (CreateTable, no checkfirst) keeps it.
         with engine.begin() as conn:
             conn.execute(text(PRICING_CONSTANTS))
+            conn.execute(text(VENTAS_FUERA_ENVIOS))
         yield engine
     finally:
         engine.dispose()

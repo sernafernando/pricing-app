@@ -13,8 +13,8 @@ Es el tablero de rendimiento y rentabilidad por producto y publicación en Merca
 Arriba de los filtros, **Canal** elige qué ventas se ven:
 
 - **ML**: las ventas de Mercado Libre, como siempre. Es el valor por defecto.
-- **Por fuera**: las ventas por fuera de Mercado Libre, cargadas desde los PDF de GBP. Total Gauss = venta − costo (sin comisión ni envío). Ver la ayuda de **Ventas por Fuera**.
-- **Todo**: las dos sumadas. Cada venta usa su regla (ML descuenta comisión y envío, por fuera no) y después se suman. Las tarjetas separan ML de Por fuera, **Ventas por día** apila los dos canales y la tabla suma la columna **Canal** (ML, Por fuera o ML + fuera).
+- **Por fuera**: las ventas por fuera de Mercado Libre, cargadas desde los PDF de GBP. Total Gauss = venta − costo (sin comisión), y resta también el costo real de los envíos que la venta no cobró, en la fila **Gastos de envío**. Ver la ayuda de **Ventas por Fuera**.
+- **Todo**: las dos sumadas. Cada venta usa su regla (ML descuenta comisión y envío; por fuera, solo el costo real de los envíos nuestros) y después se suman. Las tarjetas separan ML de Por fuera, **Ventas por día** apila los dos canales y la tabla suma la columna **Canal** (ML, Por fuera o ML + fuera).
 
 Solo ves los canales que tu permiso deja ver. Con acceso solo a ventas por fuera, el tablero queda en **Por fuera**. **Todo** pide los dos accesos.
 

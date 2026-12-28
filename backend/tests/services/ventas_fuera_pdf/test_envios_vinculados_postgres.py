@@ -1,0 +1,651 @@
+"""The manual shipment of a venta por fuera that charges none, and its real cost (`envios_vinculados`).
+
+Owner 28/12 (handoffs/ventas-fuera-costo-envio-tarea.md): tied by order number alone; a same-customer label with a near
+date only if somebody confirms it; real costs only; a row of its own; never twice; a credit note keeps the cost; one
+shipment of several sales is split by amount.
+
+Real Postgres; every code, name and amount is INVENTED."""
+
+from __future__ import annotations
+
+from contextlib import contextmanager
+from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
+from types import SimpleNamespace
+from typing import Iterator, Optional
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from sqlalchemy import Engine, Enum, text
+from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy.schema import CreateTable
+
+from app.api.deps import get_current_user
+from app.core.database import get_async_db, get_db
+from app.models.codigo_postal_cordon import CodigoPostalCordon
+from app.models.commercial_transaction import CommercialTransaction
+from app.models.configuracion import Configuracion
+from app.models.etiqueta_envio import EtiquetaEnvio
+from app.models.logistica import Logistica
+from app.models.logistica_costo_cordon import LogisticaCostoCordon
+from app.models.rma_caso_item import RmaCasoItem
+from app.models.transporte import Transporte
+from app.models.venta_fuera_envio import VentaFueraEnvio
+from app.routers import ventas_fuera_pdf
+from app.scripts import vincular_envios_ventas_fuera as script
+from app.services.ventas_fuera_pdf import envios_vinculados as ev
+from app.services.ventas_fuera_pdf import listado
+from app.workers.handlers import ventas_fuera_envios as handler
+from tests.conftest import _patch_pg_types_for_sqlite, _restore_pristine_pg_types
+from tests.services.sell._schema import throwaway_schema
+from tests.services.ventas_fuera_pdf._mundo import STUBS, TABLAS
+
+pytestmark = pytest.mark.postgres
+
+ENVIOS = [
+    CommercialTransaction.__table__,
+    EtiquetaEnvio.__table__,
+    Logistica.__table__,
+    Transporte.__table__,
+    LogisticaCostoCordon.__table__,
+    CodigoPostalCordon.__table__,
+    Configuracion.__table__,
+    RmaCasoItem.__table__,
+    VentaFueraEnvio.__table__,
+]
+HOY = date(2026, 12, 20)
+FECHA = date(2026, 12, 18)
+VIEJA = date(2026, 10, 10)
+CP, TARIFA = "1824", Decimal("5000.00")
+MONITOR = 501
+DF_FC, DF_NC = 1, 2
+
+
+def _crear(engine: Engine) -> None:
+    """Without foreign keys, except the one that takes a tie away with its label."""
+    _restore_pristine_pg_types(ENVIOS)
+    try:
+        with engine.begin() as conn:
+            for table in ENVIOS:
+                for column in table.columns:
+                    if isinstance(column.type, Enum):
+                        column.type.create(bind=conn, checkfirst=True)
+                conn.execute(CreateTable(table, include_foreign_key_constraints=[]))
+            conn.execute(
+                text(
+                    "ALTER TABLE ventas_fuera_envios ADD FOREIGN KEY (etiqueta_id) REFERENCES etiquetas_envio (id) "
+                    "ON DELETE CASCADE;"
+                    "INSERT INTO logisticas (id, nombre, activa) VALUES (1, 'MOTO UNO', true);"
+                    f"INSERT INTO cp_cordones (codigo_postal, localidad, cordon) VALUES ('{CP}', 'Lanus', 'Cordón 1');"
+                    "INSERT INTO logistica_costo_cordon (logistica_id, cordon, costo, vigente_desde) "
+                    f"VALUES (1, 'Cordon 1', {TARIFA}, '2026-01-01');"
+                    "CREATE TABLE tb_document_file (comp_id INT, bra_id INT, df_id INT, df_desc TEXT);"
+                    f"INSERT INTO tb_document_file VALUES (1, 1, {DF_FC}, 'Fc A 0009'), (1, 1, {DF_NC}, 'Nc A 0009');"
+                    "INSERT INTO productos_erp (item_id, codigo, descripcion, iva) "
+                    f"VALUES ({MONITOR}, 'DEMO-1', 'Monitor Ejemplo', 21)"
+                )
+            )
+    finally:
+        _patch_pg_types_for_sqlite()
+
+
+@pytest.fixture(scope="module")
+def engine() -> Iterator[Engine]:
+    with throwaway_schema("vf_envios_vinc", TABLAS, STUBS, after=_crear) as engine:
+        yield engine
+
+
+@pytest.fixture()
+def db(engine: Engine) -> Iterator[Session]:
+    with sessionmaker(bind=engine, autoflush=False)() as session:
+        yield session
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                "TRUNCATE ventas_fuera_envios, etiquetas_envio, tb_commercial_transactions, rma_caso_items, "
+                "ventas_fuera_operacion_lineas, ventas_fuera_operaciones, ventas_fuera_gbp_respaldos, auditoria CASCADE"
+            )
+        )
+
+
+def _venta(
+    db: Session,
+    ct: int,
+    *,
+    pedido: Optional[int] = None,
+    cliente: int = 900,
+    fecha: date = FECHA,
+    precio: str = "100000",
+    tipo: str = "Fc",
+    lineas: tuple[tuple[Optional[int], str], ...] = (),
+) -> int:
+    """A GBP document of one monitor (Precio Costo 60% of its price), plus `lineas` (item, name) at $1000 each."""
+    db.execute(
+        text(
+            "INSERT INTO tb_commercial_transactions (ct_transaction, comp_id, bra_id, df_id, cust_id, ct_soh_id, "
+            "ct_soh_bra_id, ct_date, ct_total) VALUES (:ct, 1, 1, :df, :cust, :soh, :bra, :fecha, :total)"
+        ),
+        {
+            "ct": ct,
+            "df": DF_NC if tipo == "Nc" else DF_FC,
+            "cust": cliente,
+            "soh": pedido,
+            "bra": 1 if pedido else None,
+            "fecha": fecha,
+            "total": abs(Decimal(precio)) * Decimal("1.21"),
+        },
+    )
+    op = db.execute(
+        text(
+            "INSERT INTO ventas_fuera_operaciones (origen, ct_transaction, empresa, vendedor, cliente, tipo, letra, "
+            "punto_venta, numero, fecha, importe, saldo, total_lineas, recargo_financiero) VALUES ('gbp', :ct, 'DEMO', "
+            "'Vendedor Uno', 'CLIENTE EJEMPLO', :tipo, 'A', 9, :ct, :fecha, :p, 0, :p, 0) RETURNING id"
+        ),
+        {"ct": ct, "tipo": tipo, "fecha": fecha, "p": Decimal(precio)},
+    ).scalar_one()
+    todas = [(MONITOR, "MONITOR EJEMPLO", Decimal(precio), Decimal(precio) * Decimal("0.6"))]
+    todas += [(item, nombre, Decimal("1000"), Decimal("0")) for item, nombre in lineas]
+    for renglon, (item, articulo, monto, costo) in enumerate(todas, start=1):
+        db.execute(
+            text(
+                "INSERT INTO ventas_fuera_operacion_lineas (operacion_id, renglon, item_id, articulo, cantidad, moneda, "
+                "precio, precio_costo, precio_costo_pp) VALUES (:op, :r, :i, :a, 1, 'ARS', :p, :c, :c)"
+            ),
+            {"op": op, "r": renglon, "i": item, "a": articulo, "p": monto, "c": costo},
+        )
+    db.commit()
+    return op
+
+
+def _envio(db: Session, etiqueta_id: int, *, fecha: date = FECHA, **campos) -> int:
+    valores = {
+        "id": etiqueta_id,
+        "shipping_id": f"MAN_{etiqueta_id}",
+        "fecha_envio": fecha,
+        "es_manual": True,
+        "logistica_id": 1,
+        "manual_zip_code": CP,
+        "tipo_envio": "cliente",
+        **campos,
+    }
+    db.execute(EtiquetaEnvio.__table__.insert().values(**valores))
+    db.commit()
+    return etiqueta_id
+
+
+def _sync(db: Session, todo: bool = False, hoy: date = HOY) -> ev.Plan:
+    plan = ev.sincronizar(db, hoy, todo=todo)
+    db.commit()
+    return plan
+
+
+def _guardados(db: Session) -> dict:
+    return {
+        (ct, etiqueta): (estado, costo)
+        for ct, etiqueta, estado, costo in db.execute(
+            text("SELECT ct_transaction, etiqueta_id, estado, costo FROM ventas_fuera_envios")
+        )
+    }
+
+
+def _listar(db: Session, **filtros) -> listado.Listado:
+    return listado.listar(db, listado.Filtros(desde=date(2026, 10, 1), hasta=date(2026, 12, 31), **filtros), True)
+
+
+class TestAtar:
+    def test_the_same_order_number_ties_alone_at_the_label_cost(self, db):
+        _venta(db, 1, pedido=70)
+        _envio(db, 11, manual_soh_id=70, manual_bra_id=1, manual_cust_id=900)
+        _sync(db)
+        assert _guardados(db) == {(1, 11): ("seguro", TARIFA)}
+
+    @pytest.mark.parametrize(
+        "campos",
+        [
+            {"manual_bra_id": 2},
+            {"manual_cust_id": 901},
+            {"flag_envio": "cancelado"},
+            {"tipo_envio": "retiro_proveedor", "proveedor_id": 1, "proveedor_direccion_id": 1, "pedido_compra_id": 1},
+            {"shipping_id": "RMA_11"},
+            {"shipping_id": "RMACLI_11"},
+        ],
+    )
+    def test_not_a_shipment_of_the_sale(self, db, campos):
+        _venta(db, 1, pedido=70)
+        _envio(db, 11, **{"manual_soh_id": 70, "manual_bra_id": 1, "manual_cust_id": 900, **campos})
+        _sync(db)
+        assert _guardados(db) == {}
+
+    def test_an_rma_shipment_without_its_prefix_is_not_a_sale(self, db):
+        _venta(db, 1, pedido=70)
+        _envio(db, 11, manual_soh_id=70, manual_bra_id=1)
+        db.execute(text("INSERT INTO rma_caso_items (id, caso_id, shipping_cliente_id) VALUES (1, 1, 'MAN_11')"))
+        db.commit()
+        _sync(db)
+        assert _guardados(db) == {}
+
+    def test_a_shipment_without_a_real_cost_adds_nothing(self, db):
+        _venta(db, 1, pedido=70)
+        _envio(db, 11, manual_soh_id=70, manual_bra_id=1, manual_zip_code="9999")
+        _sync(db)
+        assert _guardados(db) == {(1, 11): ("seguro", None)}
+        assert [ln["articulo"] for ln in _listar(db).operaciones[0]["lineas"]] == ["MONITOR EJEMPLO"]
+
+    def test_a_credit_note_keeps_the_cost_on_the_invoice(self, db):
+        _venta(db, 1, pedido=70)
+        _venta(db, 2, pedido=70, tipo="Nc", precio="-100000")
+        _envio(db, 11, manual_soh_id=70, manual_bra_id=1)
+        _sync(db)
+        assert _guardados(db) == {(1, 11): ("seguro", TARIFA)}
+
+    def test_one_shipment_of_three_sales_is_split_by_amount_to_the_cent(self, db):
+        for ct, precio in ((1, "100000"), (2, "100000"), (3, "50000")):
+            _venta(db, ct, pedido=70, precio=precio)
+        _envio(db, 11, manual_soh_id=70, manual_bra_id=1, costo_override=Decimal("1000.01"))
+        _sync(db)
+        partes = [_guardados(db)[ct, 11][1] for ct in (1, 2, 3)]
+        assert partes == [Decimal("400.00"), Decimal("400.00"), Decimal("200.01")]
+
+    def test_two_shipments_of_one_sale_add_up(self, db):
+        op = _venta(db, 1, pedido=70)
+        _envio(db, 11, manual_soh_id=70, manual_bra_id=1)
+        _envio(db, 12, manual_soh_id=70, manual_bra_id=1, costo_override=Decimal("1500"))
+        _sync(db)
+        fila = _listar(db).operaciones[0]
+        assert fila["id"] == op
+        assert [ln["costo"] for ln in fila["lineas"]][1:] == [5000.0, 1500.0]
+
+    def test_a_cancelled_or_deleted_shipment_takes_its_cost_away(self, db):
+        for ct, etiqueta in ((1, 11), (2, 12)):
+            _venta(db, ct, pedido=70 + ct)
+            _envio(db, etiqueta, manual_soh_id=70 + ct, manual_bra_id=1)
+        _sync(db)
+        db.execute(text("UPDATE etiquetas_envio SET flag_envio = 'cancelado' WHERE id = 11"))
+        db.execute(text("DELETE FROM etiquetas_envio WHERE id = 12"))
+        db.commit()
+        _sync(db)
+        assert _guardados(db) == {}
+
+    def test_a_second_run_changes_nothing(self, db):
+        _venta(db, 1, pedido=70)
+        _envio(db, 11, manual_soh_id=70, manual_bra_id=1)
+        _sync(db)
+        assert _sync(db).cambios == []
+
+
+class TestProbable:
+    def test_same_customer_and_near_date_only_asks(self, db):
+        _venta(db, 1, pedido=70)
+        _envio(db, 11, manual_cust_id=900, fecha=FECHA + timedelta(days=2))
+        _sync(db)
+        assert _guardados(db) == {(1, 11): ("probable", TARIFA)}
+        op = _listar(db).operaciones[0]
+        assert op["envio_por_confirmar"] == {
+            "id": op["envio_por_confirmar"]["id"],
+            "shipping_id": "MAN_11",
+            "fecha_envio": FECHA + timedelta(days=2),
+            "costo": 5000.0,
+        }
+        assert len(op["lineas"]) == 1
+
+    @pytest.mark.parametrize("dias, cabe", [(-6, False), (-5, True), (15, True), (16, False)])
+    def test_the_window(self, db, dias, cabe):
+        _venta(db, 1)
+        _envio(db, 11, manual_cust_id=900, fecha=FECHA + timedelta(days=dias))
+        _sync(db)
+        assert bool(_guardados(db)) is cabe
+
+    def test_two_candidates_are_no_candidate(self, db):
+        _venta(db, 1)
+        _venta(db, 2)
+        _envio(db, 11, manual_cust_id=900)
+        _venta(db, 3, cliente=901)
+        _envio(db, 12, manual_cust_id=901)
+        _envio(db, 13, manual_cust_id=901)
+        _sync(db)
+        assert _guardados(db) == {}
+
+    def test_a_label_with_another_order_number_or_a_sale_that_charges_shipping_asks_nothing(self, db):
+        _venta(db, 1, pedido=70)
+        _envio(db, 11, manual_cust_id=900, manual_soh_id=71, manual_bra_id=1)
+        _venta(db, 2, cliente=901, lineas=((460, "Gastos de Envio"),))
+        _envio(db, 12, manual_cust_id=901)
+        _sync(db)
+        assert _guardados(db) == {}
+
+    def _probable(self, db) -> int:
+        _venta(db, 1)
+        _envio(db, 11, manual_cust_id=900)
+        _sync(db)
+        return db.execute(text("SELECT id FROM ventas_fuera_envios")).scalar_one()
+
+    def test_a_yes_counts_and_stays_and_is_audited(self, db):
+        envio = self._probable(db)
+        assert ev.responder(db, envio, es_de_esta_venta=True, usuario_id=7, alcance=None) == "confirmado"
+        _sync(db)
+        assert _guardados(db) == {(1, 11): ("confirmado", TARIFA)}
+        assert _listar(db).operaciones[0]["costo"] == 63900 + 5000
+        nuevos, usuario = db.execute(text("SELECT valores_nuevos, usuario_id FROM auditoria")).one()
+        assert (nuevos["envio"], nuevos["costo_envio"], usuario) == ("confirmado", "5000", 7)
+
+    def test_a_confirmed_shipment_that_is_cancelled_costs_nothing_and_keeps_the_answer(self, db):
+        ev.responder(db, self._probable(db), es_de_esta_venta=True, usuario_id=7, alcance=None)
+        db.execute(text("UPDATE etiquetas_envio SET flag_envio = 'cancelado'"))
+        db.commit()
+        _sync(db)
+        assert _guardados(db) == {(1, 11): ("confirmado", None)}
+
+    def test_a_no_is_remembered_but_the_order_number_wins(self, db):
+        envio = self._probable(db)
+        assert ev.responder(db, envio, es_de_esta_venta=False, usuario_id=7, alcance=None) == "rechazado"
+        assert _sync(db).cambios == []
+        assert _listar(db).operaciones[0]["envio_por_confirmar"] is None
+        db.execute(text("UPDATE tb_commercial_transactions SET ct_soh_id = 70, ct_soh_bra_id = 1"))
+        db.execute(text("UPDATE etiquetas_envio SET manual_soh_id = 70, manual_bra_id = 1"))
+        db.commit()
+        _sync(db)
+        assert _guardados(db) == {(1, 11): ("seguro", TARIFA)}
+
+    def test_an_answer_given_during_a_run_is_not_overwritten(self, db, engine):
+        envio = self._probable(db)
+        db.execute(text("UPDATE etiquetas_envio SET costo_override = 7000"))
+        db.commit()
+        plan = ev.planificar(db, HOY)
+        assert len(plan.cambios) == 1
+        with sessionmaker(bind=engine)() as otra:
+            ev.responder(otra, envio, es_de_esta_venta=False, usuario_id=7, alcance=None)
+        with pytest.MonkeyPatch.context() as mp:
+            mp.setattr(ev, "planificar", lambda *a, **k: plan)
+            _sync(db)
+        assert _guardados(db)[1, 11][0] == "rechazado"
+
+    def test_answered_once_and_only_by_who_sees_the_seller(self, db):
+        envio = self._probable(db)
+        with pytest.raises(ev.EnvioNoEncontrado):
+            ev.responder(db, envio, es_de_esta_venta=True, usuario_id=7, alcance=("Otro Vendedor",))
+        with pytest.raises(ev.EnvioNoEncontrado):
+            ev.responder(db, envio + 1, es_de_esta_venta=True, usuario_id=7, alcance=None)
+        ev.responder(db, envio, es_de_esta_venta=True, usuario_id=7, alcance=("Vendedor Uno",))
+        with pytest.raises(ev.EnvioYaRespondido):
+            ev.responder(db, envio, es_de_esta_venta=False, usuario_id=7, alcance=None)
+
+
+class TestRefacturada:
+    """A credit note and a new invoice of the same order: the shipment moves to the new invoice (28/12)."""
+
+    def _nota(self, db, ct: int, precio: str = "-100000", **campos) -> None:
+        _venta(db, ct, tipo="Nc", precio=precio, **campos)
+
+    def test_it_moves_to_the_new_invoice(self, db):
+        _venta(db, 1, pedido=70)
+        _envio(db, 11, manual_soh_id=70, manual_bra_id=1)
+        _sync(db)
+        self._nota(db, 2)
+        _sync(db)
+        assert _guardados(db) == {(1, 11): ("seguro", TARIFA)}
+        _venta(db, 3, pedido=70, precio="120000")
+        _sync(db)
+        assert _guardados(db) == {(3, 11): ("seguro", TARIFA)}
+        costos = {op["numero"]: op["costo"] for op in _listar(db).operaciones}
+        # 60% of each price with its Costo D; the shipping only on the new one
+        assert costos == {1: 63900.0, 2: -63900.0, 3: 76680.0 + 5000.0}
+
+    def test_the_new_invoice_made_before_the_credit_note(self, db):
+        _venta(db, 1, pedido=70)
+        _venta(db, 2, pedido=70)
+        _envio(db, 11, manual_soh_id=70, manual_bra_id=1)
+        _sync(db)
+        assert {ct: costo for (ct, _), (_, costo) in _guardados(db).items()} == {1: 2500, 2: 2500}
+        self._nota(db, 3)
+        _sync(db)
+        assert _guardados(db) == {(2, 11): ("seguro", TARIFA)}
+
+    def test_invoiced_three_times_it_ends_on_the_last(self, db):
+        _venta(db, 1, pedido=70)
+        self._nota(db, 2)
+        _venta(db, 3, pedido=70)
+        self._nota(db, 4)
+        _venta(db, 5, pedido=70)
+        _envio(db, 11, manual_soh_id=70, manual_bra_id=1)
+        _sync(db)
+        assert _guardados(db) == {(5, 11): ("seguro", TARIFA)}
+        # The last one is cancelled too: the shipping was paid all the same, it stays there.
+        self._nota(db, 6)
+        _sync(db)
+        assert _guardados(db) == {(5, 11): ("seguro", TARIFA)}
+
+    @pytest.mark.parametrize(
+        "nota",
+        [
+            {"precio": "-40000"},  # part of the sale was returned
+            {"cliente": 901},
+            {"pedido": 71},
+        ],
+    )
+    def test_a_credit_note_that_does_not_cancel_it_leaves_the_split(self, db, nota):
+        _venta(db, 1, pedido=70)
+        self._nota(db, 2, **nota)
+        _venta(db, 3, pedido=70)
+        _envio(db, 11, manual_soh_id=70, manual_bra_id=1)
+        _sync(db)
+        assert {ct: costo for (ct, _), (_, costo) in _guardados(db).items()} == {1: 2500, 3: 2500}
+
+    def test_a_confirmed_shipment_moves_too_and_a_late_credit_note_does_not_lose_it(self, db):
+        _venta(db, 1, pedido=70, fecha=VIEJA)
+        _envio(db, 11, manual_cust_id=900, fecha=VIEJA)
+        _sync(db, todo=True)
+        envio = db.execute(text("SELECT id FROM ventas_fuera_envios")).scalar_one()
+        ev.responder(db, envio, es_de_esta_venta=True, usuario_id=7, alcance=None)
+        _venta(db, 2, pedido=70, fecha=VIEJA)
+        self._nota(db, 3)
+        _sync(db)
+        assert _guardados(db) == {(1, 11): ("confirmado", None), (2, 11): ("seguro", TARIFA)}
+
+    def test_a_probable_one_asks_on_the_new_invoice(self, db):
+        _venta(db, 1, pedido=70)
+        _envio(db, 11, manual_cust_id=900)
+        _sync(db)
+        self._nota(db, 2)
+        _venta(db, 3, pedido=70)
+        _sync(db)
+        assert _guardados(db) == {(3, 11): ("probable", TARIFA)}
+
+
+class TestAlcance:
+    def test_the_worker_leaves_the_past_to_the_script(self, db):
+        _venta(db, 1, pedido=70, fecha=VIEJA)
+        _envio(db, 11, manual_soh_id=70, manual_bra_id=1, fecha=VIEJA)
+        assert _sync(db).cambios == []
+        plan = ev.planificar(db, HOY, todo=True)
+        assert [(c.ct, c.suma) for c in plan.cambios] == [(1, TARIFA)]
+        assert _guardados(db) == {}
+        _sync(db, todo=True)
+        assert _guardados(db) == {(1, 11): ("seguro", TARIFA)}
+
+    def test_an_old_sale_shipped_now_and_an_old_tie_that_changes_are_the_workers(self, db):
+        _venta(db, 1, pedido=70, fecha=VIEJA)
+        _envio(db, 11, manual_soh_id=70, manual_bra_id=1, fecha=HOY)
+        _sync(db)
+        assert _guardados(db) == {(1, 11): ("seguro", TARIFA)}
+        db.execute(text("UPDATE etiquetas_envio SET costo_override = 800"))
+        db.commit()
+        _sync(db, hoy=HOY + timedelta(days=60))
+        assert _guardados(db) == {(1, 11): ("seguro", Decimal("800.00"))}
+
+    def test_nothing_before_october(self, db):
+        _venta(db, 1, pedido=70, fecha=date(2026, 9, 30))
+        _envio(db, 11, manual_soh_id=70, manual_bra_id=1, fecha=date(2026, 9, 30))
+        assert _sync(db, todo=True).cambios == []
+
+
+class TestListado:
+    def test_its_own_row_no_units_no_costo_d_and_the_products_unchanged(self, db):
+        _venta(db, 1, pedido=70)
+        antes = _listar(db)
+        _envio(db, 11, manual_soh_id=70, manual_bra_id=1)
+        _sync(db)
+        ahora = _listar(db)
+        producto, envio = ahora.operaciones[0]["lineas"]
+        assert producto == antes.operaciones[0]["lineas"][0]
+        assert (envio["id"] < 0, envio["renglon"], envio["articulo"]) == (True, None, "Gastos de envío")
+        assert (envio["precio"], envio["cantidad"], envio["costo"], envio["total_gauss"]) == (0.0, 0.0, 5000.0, -5000.0)
+        assert (envio["markup"], envio["fuente_costo_envio"]) == (None, "real_manual")
+        assert envio["envio_vinculado"] == {"shipping_id": "MAN_11", "fecha_envio": FECHA, "via": "pedido"}
+        # 100,000 - 63,900 (Costo D) - 5,000
+        for figuras in (ahora.operaciones[0], ahora.totales):
+            assert (figuras["costo"], figuras["total_gauss"], figuras["markup"]) == (68900.0, 31100.0, 45.14)
+        for igual in ("lineas", "unidades", "venta", "documentos"):
+            assert ahora.totales[igual] == antes.totales[igual]
+
+    @pytest.mark.parametrize("linea", [(460, "Gastos de Envio"), (2953, "Envio tienda nube"), (None, "ENVÍO a Lanús")])
+    def test_a_document_that_charges_shipping_is_never_counted_twice(self, db, linea):
+        _venta(db, 1, pedido=70)
+        _envio(db, 11, manual_soh_id=70, manual_bra_id=1)
+        _sync(db)
+        assert _listar(db).totales["costo"] == 68900.0
+        db.execute(
+            text(
+                "INSERT INTO ventas_fuera_operacion_lineas (operacion_id, renglon, item_id, articulo, cantidad, moneda,"
+                " precio, precio_costo, precio_costo_pp) SELECT id, 2, :i, :a, 1, 'ARS', 1000, 0, 0 "
+                "FROM ventas_fuera_operaciones"
+            ),
+            {"i": linea[0], "a": linea[1]},
+        )
+        db.commit()
+        op = _listar(db).operaciones[0]
+        assert (op["costo"], len(op["lineas"])) == (63900.0, 2)
+
+    def test_the_filter_lists_only_the_ones_to_confirm(self, db):
+        _venta(db, 1, pedido=70)
+        _envio(db, 11, manual_soh_id=70, manual_bra_id=1)
+        por_confirmar = _venta(db, 2, cliente=901)
+        _envio(db, 12, manual_cust_id=901)
+        _sync(db)
+        resultado = _listar(db, envio_por_confirmar=True)
+        assert ([op["id"] for op in resultado.operaciones], resultado.total) == ([por_confirmar], 1)
+
+
+SUBIR, VER, EDITAR = "ventas_fuera.subir_pdf", "ventas_fuera.ver_metricas_pdf", "ventas.editar_costo"
+COSTO, GANANCIA = "ventas_fuera.ver_costo", "ventas_fuera.ver_ganancia"
+TODOS = {SUBIR, VER, EDITAR, COSTO, GANANCIA, "ventas_fuera.ver_todos_vendedores"}
+BASE = "/api/ventas-fuera-pdf"
+
+
+class TestEndpoints:
+    def _client(self, engine: Engine, permisos: set[str]) -> TestClient:
+        app = FastAPI()
+        app.include_router(ventas_fuera_pdf.router, prefix="/api")
+        fabrica = sessionmaker(bind=engine, autoflush=False)
+
+        def sesion() -> Iterator[Session]:
+            with fabrica() as session:
+                yield session
+
+        app.dependency_overrides[get_db] = app.dependency_overrides[get_async_db] = sesion
+        app.dependency_overrides[get_current_user] = lambda: SimpleNamespace(
+            id=7, es_superadmin=False, sm_id=None, _permisos_cache=set(permisos)
+        )
+        return TestClient(app)
+
+    def _pregunta(self, client: TestClient, **filtros) -> dict:
+        rango = {"desde": "2026-12-01", "hasta": "2026-12-31", **filtros}
+        respuesta = client.get(f"{BASE}/operaciones/listado", params=rango)
+        assert respuesta.status_code == 200, respuesta.text
+        return respuesta.json()["operaciones"][0]
+
+    @pytest.mark.parametrize(
+        "accion, estado, costo", [("confirmar", "confirmado", 68900.0), ("rechazar", "rechazado", 63900.0)]
+    )
+    def test_the_answer_from_the_list(self, db, engine, accion, estado, costo):
+        _venta(db, 1)
+        _envio(db, 11, manual_cust_id=900)
+        _sync(db)
+        client = self._client(engine, TODOS)
+        op = self._pregunta(client, envio_por_confirmar=True)
+        envio = op["envio_por_confirmar"]
+        assert (envio["shipping_id"], envio["fecha_envio"], envio["costo"]) == ("MAN_11", "2026-12-18", 5000.0)
+        respuesta = client.post(f"{BASE}/envios/{envio['id']}/{accion}")
+        assert (respuesta.status_code, respuesta.json()) == (200, {"id": envio["id"], "estado": estado})
+        op = self._pregunta(client)
+        assert (op["envio_por_confirmar"], op["costo"]) == (None, costo)
+        assert client.post(f"{BASE}/envios/{envio['id']}/{accion}").status_code == 409
+        assert client.post(f"{BASE}/envios/{envio['id'] + 1}/{accion}").status_code == 404
+
+    @pytest.mark.parametrize("falta", [SUBIR, EDITAR, COSTO])
+    def test_it_needs_what_a_manual_cost_needs(self, db, engine, falta):
+        _venta(db, 1)
+        _envio(db, 11, manual_cust_id=900)
+        _sync(db)
+        envio = db.execute(text("SELECT id FROM ventas_fuera_envios")).scalar_one()
+        client = self._client(engine, TODOS - {falta})
+        for accion in ("confirmar", "rechazar"):
+            assert client.post(f"{BASE}/envios/{envio}/{accion}").status_code == 403
+        assert _guardados(db)[1, 11][0] == "probable"
+
+    def test_without_ver_costo_no_shipping_cost_is_sent(self, db, engine):
+        _venta(db, 1, pedido=70)
+        _envio(db, 11, manual_soh_id=70, manual_bra_id=1)
+        _venta(db, 2, cliente=901)
+        _envio(db, 12, manual_cust_id=901)
+        _sync(db)
+        client = self._client(engine, {VER, "ventas_fuera.ver_todos_vendedores"})
+        body = client.get(f"{BASE}/operaciones/listado", params={"desde": "2026-12-01", "hasta": "2026-12-31"})
+        assert body.status_code == 200
+        assert "5000" not in body.text
+
+
+def _marcar_gbp(db: Session) -> None:
+    db.execute(
+        text(
+            "INSERT INTO ventas_fuera_gbp_respaldos (desde, hasta, datos, aplicado_at) "
+            "VALUES ('2026-10-01', '2026-12-31', '{}', now())"
+        )
+    )
+    db.commit()
+
+
+class TestWorker:
+    def _run(self, engine: Engine, monkeypatch):
+        @contextmanager
+        def sesion() -> Iterator[Session]:
+            with sessionmaker(bind=engine)() as session, session.begin():
+                yield session
+
+        monkeypatch.setattr(handler, "get_background_db", sesion)
+        ctx = SimpleNamespace(deadline=datetime.now(UTC) + timedelta(minutes=1))
+        return handler.VentasFueraEnviosHandler(hoy=lambda: HOY).run(ctx)
+
+    def test_ties_once_the_sales_come_from_gbp(self, db, engine, monkeypatch):
+        _venta(db, 1, pedido=70)
+        _envio(db, 11, manual_soh_id=70, manual_bra_id=1)
+        assert self._run(engine, monkeypatch).detail == {"skipped": "sin_aplicar"}
+        assert _guardados(db) == {}
+        db.rollback()
+        _marcar_gbp(db)
+        assert self._run(engine, monkeypatch).detail == {"facturas": 1, "cambios": 1}
+        assert _guardados(db) == {(1, 11): ("seguro", TARIFA)}
+
+
+class TestScript:
+    def test_dry_run_then_apply(self, db, engine, monkeypatch, capsys):
+        _marcar_gbp(db)
+        _venta(db, 1, pedido=70, fecha=VIEJA)
+        _envio(db, 11, manual_soh_id=70, manual_bra_id=1, fecha=VIEJA)
+        _venta(db, 2, pedido=71, fecha=VIEJA, lineas=((None, "Envio a mano"),))
+        _envio(db, 12, manual_soh_id=71, manual_bra_id=1, fecha=VIEJA)
+        monkeypatch.setattr(script, "SessionLocal", sessionmaker(bind=engine))
+        script.main([])
+        salida = capsys.readouterr().out
+        assert "reciben costo de envio real: 1 ventas, $ 5,000.00" in salida
+        assert "ya cobran envio (no cambian): 1" in salida
+        # Two sales of 100,000 at 63,900: 72,200 before, 67,200 after
+        assert "72,200.00 -> 67,200.00   56.49% -> 50.60%" in salida
+        assert "dry run: nothing written" in salida
+        assert _guardados(db) == {}
+        db.rollback()
+        script.main(["--aplicar"])
+        assert "written: 2 ties" in capsys.readouterr().out
+        assert _guardados(db) == {(1, 11): ("seguro", TARIFA), (2, 12): ("seguro", TARIFA)}
+        totales = listado.listar(db, listado.Filtros(desde=VIEJA, hasta=VIEJA), True).totales
+        assert (totales["total_gauss"], totales["markup"]) == (67200.0, 50.6)

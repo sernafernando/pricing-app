@@ -34,10 +34,11 @@ El Precio Costo de cada línea sale del **costo SI** del producto en el día de 
 - Una línea sin producto, o con un producto sin costo, queda sin costo y fuera del markup, como en la pantalla anterior. Para darle costo, corregila (ver abajo).
 - **Descuento pago tienda nube** (los ítems 3551, 3540 y 3551-10 de GBP) y **Descuento cupón tienda nube** no son productos: no tienen costo y lo que hacen es bajar el valor de la factura. Su línea se ve **sin costo**, su precio (negativo) resta en la venta y en el Total Gauss del comprobante, y no resta unidades.
 - **Envío tienda nube** y **Gastos de Envío** cuestan lo que cobra el transporte por ese envío: el costo real (etiqueta Flex o cargo EnvioPack) o un estimado por envíos anteriores al mismo código postal, cordón o localidad. Ese costo va en una sola línea por comprobante (Envío tienda nube si están las dos) y **no lleva el 6,5% del Costo D**, porque no es mercadería. En la lista, la marca de envío del comprobante y, en el detalle, el tooltip del costo de esa línea dicen si es real, estimado, desconocido o cargado a mano. Si todavía no se sabe, la línea queda sin costo y no entra en el Total Gauss. Cuando aparece el costo real de un envío estimado, se actualiza al recalcular los costos de envío; si un día no se encuentra el costo, queda el que ya tenía. Un costo cargado a mano en cualquier línea de envío es el de todo el envío: no se toca, y las otras líneas de envío del comprobante quedan en 0.
+- **Gastos de envío que no se cobraron**: si el comprobante no cobra envío pero la venta se mandó con un envío cargado a mano en Envíos Flex, su costo **real** se cuenta en una fila aparte, **Gastos de envío**, desde el 01/10/2026. Ver **El envío que no se cobró**, más abajo.
 
 ### Qué cambia en Por fuera
 
-- Total Gauss = venta − costo: por fuera no hay comisión de Mercado Libre ni envío.
+- Total Gauss = venta − costo: por fuera no hay comisión de Mercado Libre. Si la venta tuvo un envío nuestro, su costo real también se resta.
 - El markup lo calculamos nosotros (venta / costo − 1). No se usan el Markup % ni el Profit % del PDF.
 - Las notas de crédito restan unidades y plata.
 - Las líneas sin producto (artículos manuales o códigos que no están en el catálogo) suman a la venta, pero no tienen marca, PM ni markup. Se ven con la etiqueta **Sin producto** y con la alerta **Sin producto**.
@@ -64,12 +65,31 @@ El resultado muestra la empresa, los vendedores, el rango, los comprobantes por 
 
 **Operaciones por Fuera** (**Reportes → Operaciones por Fuera**) es la lista de las ventas cargadas desde los PDF, comprobante por comprobante, como la de **Ventas ML**. Pide el mismo permiso que ver las métricas por fuera (ventas_fuera.ver_metricas_pdf).
 
-1. Elegí el período. Podés buscar por cliente, artículo, código o número de comprobante, y filtrar por **Empresa**, **Vendedor**, **Tipo** (Fc, Nc, Nd), **Sin producto** y **Revisar**.
+1. Elegí el período. Podés buscar por cliente, artículo, código o número de comprobante, y filtrar por **Empresa**, **Vendedor**, **Tipo** (Fc, Nc, Nd), **Sin producto**, **Revisar** y **Envío por confirmar**.
 2. Arriba ves los totales de lo filtrado: comprobantes, unidades, venta, costo, Total Gauss, markup, **Sell out**, **Total c/ SO**, **Markup c/ SO**, líneas sin producto y líneas a revisar. Con **Costo D / Costo** elegís qué costo usar, igual que en Métricas.
 3. Cada fila es un comprobante, con sus marcas: **Nc**, **Cheque** (con el recargo financiero), cuántas líneas **sin producto** tiene y cuántas **a revisar**. Los pedidos de Tienda Nube suman dos marcas más:
    - el costo del envío: **Envío real** (etiqueta Flex o cargo EnvioPack), **Envío estimado** (por envíos anteriores al mismo código postal, cordón o localidad), **Envío sin costo** (todavía no se sabe cuánto cobra el transporte), **Envío a recalcular** (el costo guardado ya no es el actual) o **Envío manual** (alguien cargó el costo a mano y es el de todo el envío). Con el mouse encima dice de dónde sale;
    - **Cupón**, con lo que descontó el cupón de Tienda Nube. Ya está restado de la venta y no tiene costo.
 4. Tocá un comprobante para ver sus líneas al costado: artículo, producto, cantidad, precio, costo, Total Gauss, markup, **Sell out**, **Total c/ SO** y **Markup c/ SO**.
+
+### El envío que no se cobró
+
+Cuando el comprobante no cobra envío, Pricing busca el envío de esa venta entre los cargados a mano en Envíos Flex y suma lo que costó:
+
+- **Se ata solo** si el envío tiene cargado el mismo número de pedido y la misma sucursal que la factura, y no dice otro cliente.
+- En el detalle aparece la fila **Gastos de envío**, sin precio ni unidades, con el número de envío y su fecha. Resta en el Total Gauss y baja el markup del comprobante, de los totales y de Métricas. **El markup de los productos no cambia.** No lleva Costo D. En la lista, el comprobante lleva la marca **Envío real**.
+- Solo cuenta el costo **real**. Si el envío todavía no tiene costo, no suma nada hasta que lo tenga.
+- Si un envío lleva varias ventas, se reparte según el importe de cada una. Si una venta tuvo varios envíos, se suman.
+- Si el envío se cancela, su costo se va. Si la venta tiene una nota de crédito, el costo queda, porque el envío se pagó igual. Si después el mismo pedido se factura de nuevo, el envío **pasa a la factura nueva**: no queda en la anulada ni se cuenta en las dos.
+- Si el comprobante ya cobra el envío (un ítem de envío o una línea que dice "envío"), no se agrega nada, para no contarlo dos veces.
+
+**Envío por confirmar**: si el envío no tiene número de pedido pero es del mismo cliente y de una fecha cercana, Pricing no lo cuenta y pregunta.
+
+1. Tocá el filtro **Envío por confirmar** para ver esos comprobantes.
+2. Abrí uno y mirá el envío, su fecha y su costo.
+3. Tocá **Sí, es de esta venta** para que cuente, o **No es de esta venta** para que no lo vuelva a preguntar. Hacen falta los mismos permisos que para corregir un costo.
+
+Las ventas nuevas se actualizan cada 10 minutos.
 
 ### Sell out de las ventas por fuera
 

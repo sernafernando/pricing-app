@@ -1,0 +1,94 @@
+"""Fill the shipping cost of the ventas por fuera since October 2026 (owner 28/12), once, after the deploy.
+
+By default this only REPORTS (dry run): how many sales get a real shipping cost, how much, and each month's Total Gauss
+and markup before and after. `--aplicar` writes `ventas_fuera_envios` in one transaction. From then on the worker keeps
+it up to date (`ventas_fuera.envios`), so a second run finds nothing to do.
+
+    python -m app.scripts.vincular_envios_ventas_fuera
+    python -m app.scripts.vincular_envios_ventas_fuera --aplicar
+
+Undo: back up the table before (`pg_dump -t ventas_fuera_envios`) and restore it, or delete its 'seguro' and 'probable'
+rows; the worker then ties again only the last days.
+"""
+
+from __future__ import annotations
+
+import argparse
+from collections import defaultdict
+from datetime import date, datetime, timedelta
+from decimal import Decimal
+from typing import Optional
+
+from sqlalchemy.orm import Session
+
+from app.core.database import SessionLocal
+from app.services.ventas_fuera_gbp import vigencia
+from app.services.ventas_fuera_pdf import envios_vinculados as ev
+from app.services.ventas_fuera_pdf.listado import Filtros, listar
+from app.workers.scheduling import ARGENTINA_TZ
+
+
+def _pct(total_gauss: Decimal, costo: Decimal) -> str:
+    return f"{total_gauss / costo * 100:.2f}%" if costo else "-"
+
+
+def resumen(db: Session, plan: ev.Plan, hoy: date) -> str:
+    """The impact, read before anything is written."""
+    por_mes: dict[date, Decimal] = defaultdict(Decimal)
+    ventas: dict[date, set[int]] = defaultdict(set)
+    con_cobro, sin_costo, probables, quitados = set(), 0, 0, 0
+    for cambio in plan.cambios:
+        factura = plan.facturas.get(cambio.ct)
+        if cambio.despues is None or factura is None:
+            quitados += 1
+            continue
+        if cambio.despues[0] == ev.PROBABLE:
+            probables += 1
+        elif factura.cobra_envio:
+            con_cobro.add(cambio.ct)
+        elif cambio.despues[1] is None:
+            sin_costo += 1
+        else:
+            mes = factura.fecha.replace(day=1)
+            por_mes[mes] += cambio.suma
+            ventas[mes].add(cambio.ct)
+    lineas = [
+        f"facturas por fuera desde {vigencia.VIVO_DESDE}: {len(plan.facturas)}",
+        f"reciben costo de envio real: {sum(len(v) for v in ventas.values())} ventas, "
+        f"$ {sum(por_mes.values(), Decimal('0')):,.2f}",
+        f"ya cobran envio (no cambian): {len(con_cobro)}",
+        f"envio atado sin costo real todavia: {sin_costo}",
+        f"por confirmar: {probables}",
+        f"vinculos que se quitan: {quitados}",
+        "mes      ventas        costo envio   Total Gauss antes -> despues            markup antes -> despues",
+    ]
+    for mes in sorted(por_mes):
+        fin = min((mes + timedelta(days=31)).replace(day=1) - timedelta(days=1), hoy)
+        totales = listar(db, Filtros(desde=mes, hasta=fin, page_size=1), True).totales
+        tg, costo, suma = Decimal(str(totales["total_gauss"])), Decimal(str(totales["costo"])), por_mes[mes]
+        lineas.append(
+            f"{mes:%Y-%m}  {len(ventas[mes]):>6} {suma:>18,.2f}   {tg:,.2f} -> {tg - suma:,.2f}   "
+            f"{_pct(tg, costo)} -> {_pct(tg - suma, costo + suma)}"
+        )
+    return "\n".join(lineas)
+
+
+def main(argv: Optional[list[str]] = None) -> None:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--aplicar", action="store_true", help="write the ties (default: dry run)")
+    args = parser.parse_args(argv)
+    hoy = datetime.now(ARGENTINA_TZ).date()
+    with SessionLocal() as db:
+        if vigencia.gbp_desde(db) is None:
+            parser.error("ventas por fuera do not come from GBP yet: there is no order to tie")
+        print(resumen(db, ev.planificar(db, hoy, todo=True), hoy))
+        if not args.aplicar:
+            print("dry run: nothing written")
+            return
+        plan = ev.sincronizar(db, hoy, todo=True)
+        db.commit()
+        print(f"written: {len(plan.cambios)} ties")
+
+
+if __name__ == "__main__":
+    main()

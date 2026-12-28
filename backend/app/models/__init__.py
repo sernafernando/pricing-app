@@ -382,10 +382,14 @@ from app.models.tn_order_gbp import TnOrderGbp
 from app.models.document_message import DocumentMessage, DocumentMessageAttachment
 from app.models.document_message_copy import DocumentMessageCopy
 
+# The manual shipment of a venta por fuera that charges none, and its real cost
+from app.models.venta_fuera_envio import VentaFueraEnvio
+
 # Sales Pricing invoices in Odoo, and their documents (odoo-migracion-plan P4)
 from app.models.venta_pedido import VentaDocumento, VentaDocumentoLinea, VentaPedido, VentaPedidoLinea
 
 __all__ = [
+    "VentaFueraEnvio",
     "DocumentMessageCopy",
     "TnOrderGbp",
     "ClasicaAutoDeleteOverride",

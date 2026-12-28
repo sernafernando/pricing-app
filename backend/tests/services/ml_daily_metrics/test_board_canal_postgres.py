@@ -41,7 +41,7 @@ from app.services.ml_daily_metrics import board
 from app.services.sell_out.resumen import Remanente
 from tests.services.ml_daily_metrics.seed import Line, seed_order
 from tests.services.ml_daily_metrics.test_board_sell_in_out_postgres import CONSUMPTION_DDL
-from tests.services.sell._schema import PRICING_CONSTANTS_TEMP
+from tests.services.sell._schema import PRICING_CONSTANTS_TEMP, VENTAS_FUERA_ENVIOS_TEMP
 
 pytestmark = pytest.mark.postgres
 
@@ -111,6 +111,7 @@ def conn(fuera_engine):
     connection.execute(text(CONSUMPTION_DDL))
     # The dated Costo D % every fuera line reads (`app.services.costo_d`): empty = the default.
     connection.execute(text(PRICING_CONSTANTS_TEMP))
+    connection.execute(text(VENTAS_FUERA_ENVIOS_TEMP))
     yield connection
     transaction.rollback()
     connection.close()
@@ -964,3 +965,63 @@ class TestStoredProduct:
         _doc(db, date(2026, 9, 10), "2420", [_monitor("2000", "1600", cantidad="2")])
 
         assert [_money(r) for r in _get(client, canal="fuera")["rows"]] == [(2, 2420.0, 296.0, 17.4)]
+
+
+class TestEnvioVinculado:
+    """The shipment of a sale that charges none (owner 28/12): its real cost counts in Métricas as in the list."""
+
+    DIA = date(2026, 9, 10)
+
+    def _vender(self, db, *lineas: Ln) -> None:
+        _products(db)
+        _doc(db, self.DIA, "2420", [_monitor("2000", "1600", cantidad="2"), *lineas], origen="gbp", numero=71000)
+        db.execute(text("UPDATE ventas_fuera_operaciones SET ct_transaction = 5 WHERE numero = 71000"))
+        db.execute(
+            text(
+                "INSERT INTO ventas_fuera_envios (ct_transaction, etiqueta_id, estado, costo) VALUES "
+                "(5, 1, 'seguro', 100), (5, 2, 'confirmado', 20), (5, 3, 'probable', 900), (5, 4, 'rechazado', 900)"
+            )
+        )
+
+    @pytest.mark.parametrize("canal", ["fuera", "todo"])
+    def test_it_takes_from_total_gauss_with_no_sale_no_unit_and_no_costo_d(self, client, db, canal):
+        self._vender(db)
+        body = _get(client, canal=canal)
+        kpis = body["kpis"]
+        # Costo D 1704 + shipping 120: 2000 - 1824 = 176
+        assert (kpis["gross"]["value"], kpis["units"]["value"]) == (2420.0, 2)
+        assert (kpis["total_gauss"]["value"], kpis["markup"]["value"]) == (176.0, 9.6)
+        monitor = next(r for r in body["rows"] if r["product_item_id"] == MONITOR)
+        assert _money(monitor) == (2, 2420.0, 296.0, 17.4)
+
+    def test_the_other_cost_basis_and_the_number_of_documents(self, client, db):
+        self._vender(db)
+        fuera = _get(client, canal="fuera")["kpis"]["fuera"]
+        # Plain cost: 2000 - 1600 - 120 = 280 over 1720
+        assert (fuera["otro_costo"]["margin"], fuera["otro_costo"]["markup_pct"]) == (280.0, 16.3)
+        assert fuera["comprobantes"] == 1
+
+    def test_never_twice_when_the_document_charges_it(self, client, db):
+        self._vender(db, Ln("0", "50", articulo="Envio a domicilio"))
+        # The line's own cost only, with its Costo D as any line: 1704 + 53.25
+        assert _get(client, canal="fuera")["kpis"]["total_gauss"]["value"] == 242.75
+
+    def test_the_views_by_seller_and_by_customer_agree_and_no_purchase_is_invented(self, db):
+        self._vender(db)
+        # The sale condition's mirror, which the customers view reads: no document there.
+        db.execute(
+            text(
+                "CREATE TEMP TABLE tb_commercial_transactions (ct_pointofsale INT, ct_docnumber TEXT, "
+                "ct_date TIMESTAMP, st_id INT) ON COMMIT DROP"
+            )
+        )
+        filtro = board.BoardFilter(
+            date_from=date(2026, 9, 1), date_to=date(2026, 9, 30), canal="fuera", costo="costo_d"
+        )
+        with board.Board(db, filtro, scope_pairs=None) as tablero:
+            filas, total = tablero.fuera_por_vendedor()
+            clientes, _, _ = tablero.fuera_por_cliente()
+            (compra,) = tablero.fuera_compras_cliente(clientes[0].cliente)
+        assert [(r.total_gauss, r.operaciones, r.unidades) for r in [*filas, total]] == [(176, 1, 2)] * 2
+        assert [(c.total_gauss, c.compras) for c in clientes] == [(176, 1)]
+        assert [linea.articulo for linea in compra.lineas] == ["MONITOR EJEMPLO 24"]

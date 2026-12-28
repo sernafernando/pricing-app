@@ -50,6 +50,8 @@ from sqlalchemy import (
     null,
     or_,
     select,
+    true,
+    union_all,
 )
 
 from app.core.constants import BUSINESS_TIMEZONE
@@ -61,7 +63,8 @@ from app.services.ventas_fuera_gbp.vendedores import con_vendedor
 from app.services.ventas_fuera_gbp.vigencia import cuenta_en_metricas
 from app.services.ventas_fuera_pdf.carga import CONDICION_CHEQUE, LARGO_VENDEDOR_IMPRESO, RECARGO_CHEQUE
 from app.services import costo_d as costo_d_factores
-from app.services.ventas_fuera_pdf.ventas import combo_desglosado, es_descuento, es_envio
+from app.services.ventas_fuera_pdf import envios_vinculados
+from app.services.ventas_fuera_pdf.ventas import ENVIOS, combo_desglosado, es_descuento, es_envio
 
 CANALES = ("ml", "fuera", "todo")
 COSTOS = ("costo_d", "costo")
@@ -150,7 +153,10 @@ def _documents() -> Any:
     a PDF operation of later dates is a control only) with its document, its product and the document's VAT sums. The
     "sin producto" keys are taken over every loaded line (all history: they must not depend on the period, a filter or
     the origin). `vendedor` is the seller the line counts under (`vendedores.con_vendedor`: one per GBP salesman);
-    `vendedor_guardado` the stored name, which the user's seller scope (`FueraScope.alcance`) reads."""
+    `vendedor_guardado` the stored name, which the user's seller scope (`FueraScope.alcance`) reads.
+
+    Plus one row per shipment tied to a document that charges none (`envio_vinculado`, `envios_vinculados.filas`): the
+    shipping item with its real cost, no sale and no unit, as the operations list shows it."""
     p = ProductoERP.__table__.alias("fuera_producto")
     by_document = {"partition_by": LN.c.operacion_id}
     known = p.c.iva.isnot(None)
@@ -203,7 +209,49 @@ def _documents() -> Any:
         .where(~combo_desglosado(LN))
         .subquery("fuera_todas")
     )
-    return select(*(c for c in todas.c if c.name != "cuenta")).where(todas.c.cuenta.is_(True)).subquery("fuera_docs")
+    lineas = select(*(c for c in todas.c if c.name != "cuenta"), false().label("envio_vinculado")).where(
+        todas.c.cuenta.is_(True)
+    )
+    return union_all(lineas, _envios_vinculados()).subquery("fuera_docs")
+
+
+def _envios_vinculados() -> Any:
+    """The tied shipments with `_documents()`'s columns, in its order."""
+    e = envios_vinculados.filas()
+    p = ProductoERP.__table__.alias("fuera_envio_producto")
+    item = literal(ENVIOS[0], Integer)
+    desde, vendedor = con_vendedor(e.join(OP, OP.c.id == e.c.operacion_id).outerjoin(p, p.c.item_id == item), OP)
+    cero = literal(0, Numeric)
+    return (
+        select(
+            -e.c.envio_id,
+            e.c.operacion_id,
+            OP.c.tipo,
+            OP.c.letra,
+            OP.c.recargo_financiero,
+            OP.c.fecha,
+            OP.c.empresa,
+            vendedor,
+            OP.c.vendedor,
+            OP.c.cliente,
+            OP.c.cliente_codigo,
+            cast(null(), String),
+            literal(envios_vinculados.ARTICULO, String),
+            cero,
+            literal("ARS", String),
+            cero,
+            e.c.costo,
+            false(),
+            true(),
+            item,
+            false(),
+            p.c.item_id.is_(None),
+            cero,
+            true(),
+        )
+        .select_from(desde)
+        .where(cuenta_en_metricas(OP.c.origen, OP.c.fecha))
+    )
 
 
 def _group_date(fecha: Any, sqlite: bool) -> Any:
@@ -468,7 +516,7 @@ def fuera_vendedor_lines(scope: FueraScope, *, sqlite: bool, ranges: List[Range]
     the board's rule (ARS lines with a cost only), so the summary's total is the board's. The "Clientes" view (PR2,
     L4-L6, L9) reads the same lines plus the document's type (`Nc` = a return: negative units and amounts), the
     customer's printed name and GBP code, the document's business moment and the line's printed article (a customer's
-    purchases, D1)."""
+    purchases, D1), and `envio_vinculado`, a row that is our shipping cost and nothing the customer bought."""
     d = _documents()
     group_date = _group_date(d.c.fecha, sqlite)
     ars = d.c.moneda == "ARS"
@@ -491,6 +539,7 @@ def fuera_vendedor_lines(scope: FueraScope, *, sqlite: bool, ranges: List[Range]
         d.c.cliente_codigo,
         group_date.label("momento"),
         d.c.articulo,
+        d.c.envio_vinculado,
     ).where(_in_ranges(group_date, ranges))
     return _narrowed(query, d, scope, None)
 

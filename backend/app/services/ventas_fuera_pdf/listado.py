@@ -19,6 +19,11 @@ the screen says so, never 0). The figures WITH it are Métricas' (`board.ConSo`,
 Total Gauss + sell out and `markup_sell` = `so.markup_con_so`, only on a line inside Total Gauss with a sell out. A
 document and the totals add their lines like the board does: the sell out of the lines inside Total Gauss
 (`sell_in_out_ventas.sumar`), and `sell_out_pendientes` counts the pending lines. All of it only with `ver_ganancia`.
+
+A shipment tied to a document that charges none (`envios_vinculados.filas`, owner 28/12) is a row of its own after the
+lines ("Gastos de envío", `envio_vinculado`): price 0, no unit, its real cost as is. It counts in the cost, Total Gauss
+and markup of the document and the totals, never as a line. One only probable counts nothing and asks
+(`envio_por_confirmar`).
 """
 
 from __future__ import annotations
@@ -46,7 +51,7 @@ from app.services.sell_in_out_ventas import MontosVenta, montos_por_venta, sumar
 from app.services.sell_out.resumen import ventas_esperando_base
 from app.services.ventas_fuera_gbp.vendedores import con_vendedor
 from app.services.ventas_fuera_gbp.vigencia import cuenta_en_metricas
-from app.services.ventas_fuera_pdf import envios
+from app.services.ventas_fuera_pdf import envios, envios_vinculados
 from app.services.ventas_fuera_pdf.carga import CONDICION_CHEQUE
 from app.services.ventas_fuera_pdf.resolucion import causa_sin_producto
 from app.services.ventas_fuera_pdf.ventas import (
@@ -74,6 +79,7 @@ class Filtros:
     tipo: Optional[str] = None
     sin_producto: bool = False
     revisar: bool = False
+    envio_por_confirmar: bool = False
     costo: str = "costo_d"
     page: int = 1
     page_size: int = 50
@@ -163,7 +169,7 @@ def _agregados(costo: str) -> Any:
     """Per document: lines, units, sale, cost, Total Gauss, sin producto lines and sale, lines to review. A combo
     whose document brings its breakdown is no sale (`combo_desglosado`): it counts as a line and as a line to review,
     never in units, sale, cost or Total Gauss. A discount line (`es_descuento`) has no cost and no unit; its precio
-    counts."""
+    counts. The shipments tied to a document that charges none (`envios_vinculados.filas`) add their cost."""
     venta_linea = ~combo_desglosado(LN)
     ars = and_(LN.c.moneda == "ARS", venta_linea)
     descuento = es_descuento(LN.c.item_id)
@@ -175,7 +181,7 @@ def _agregados(costo: str) -> Any:
         else_=LN.c.precio_costo * _factor(costo, OP.c.fecha),
     )
     sin_producto = LN.c.item_id.is_(None)
-    return (
+    lineas = (
         select(
             LN.c.operacion_id,
             func.count().label("lineas"),
@@ -189,6 +195,19 @@ def _agregados(costo: str) -> Any:
         )
         .select_from(LN.join(OP, OP.c.id == LN.c.operacion_id))
         .group_by(LN.c.operacion_id)
+        .subquery("vpf_agregados_lineas")
+    )
+    tied = envios_vinculados.filas()
+    envio = (
+        select(tied.c.operacion_id, func.sum(tied.c.costo).label("costo"))
+        .group_by(tied.c.operacion_id)
+        .subquery("vpf_agregados_envio")
+    )
+    costo_envio = func.coalesce(envio.c.costo, 0)
+    con_envio = {"costo": lineas.c.costo + costo_envio, "total_gauss": lineas.c.total_gauss - costo_envio}
+    return (
+        select(*(con_envio[c.name].label(c.name) if c.name in con_envio else c for c in lineas.c))
+        .select_from(lineas.outerjoin(envio, envio.c.operacion_id == lineas.c.operacion_id))
         .subquery("vpf_agregados")
     )
 
@@ -223,6 +242,8 @@ def _condiciones(
         condiciones.append(func.coalesce(agg.c.sin_producto_lineas, 0) > 0)
     if f.revisar:
         condiciones.append(func.coalesce(agg.c.revisar_lineas, 0) > 0)
+    if f.envio_por_confirmar:
+        condiciones.append(envios_vinculados.por_confirmar(OP))
     return condiciones
 
 
@@ -273,6 +294,7 @@ def listar(db: Session, f: Filtros, ver_ganancia: bool) -> Listado:
     )
     lineas_por_op = _lineas(db, [fila["id"] for fila in filas])
     detalle = _detalle(db, [ln for lns in lineas_por_op.values() for ln in lns])
+    envios_op, preguntas = envios_vinculados.de_operaciones(db, [fila["id"] for fila in filas])
     # Sell out: the lines of every filtered document (the totals), the page's among them.
     todas: list = []
     sell = _SellOut()
@@ -315,7 +337,15 @@ def listar(db: Session, f: Filtros, ver_ganancia: bool) -> Listado:
                     else dict(SIN_SELL_OUT)
                 ),
                 "sell_out_pendientes": pendientes_op,
-                "lineas": [linea_dict(ln, fila["fecha"], detalle, f.costo, ver_ganancia, sell) for ln in lineas_op],
+                "envio_por_confirmar": (
+                    {**preguntas[fila["id"]], "costo": _num(preguntas[fila["id"]]["costo"])}
+                    if fila["id"] in preguntas
+                    else None
+                ),
+                "lineas": [
+                    *(linea_dict(ln, fila["fecha"], detalle, f.costo, ver_ganancia, sell) for ln in lineas_op),
+                    *(_linea_envio(envio, ver_ganancia) for envio in envios_op.get(fila["id"], [])),
+                ],
             }
         )
     montos_total, pendientes_total = _agrupado(sell, todas)
@@ -482,6 +512,37 @@ def linea_dict(
             if override
             else None
         ),
+    }
+
+
+def _linea_envio(envio: dict, ver_ganancia: bool) -> dict:
+    """The row of a shipment the document does not charge (module docstring), with `linea_dict`'s keys: a negative id
+    (no stored line), nothing to correct."""
+    return {
+        "id": -envio["id"],
+        "renglon": None,
+        "codigo": None,
+        "articulo": envios_vinculados.ARTICULO,
+        "cantidad": 0.0,
+        "moneda": "ARS",
+        "precio": 0.0,
+        "precio_costo": _num(envio["costo"]),
+        "precio_costo_pdf": None,
+        "costo": _num(envio["costo"]),
+        "total_gauss": _num(-envio["costo"]) if ver_ganancia else None,
+        "markup": None,
+        **SIN_SELL_OUT,
+        "sell_out_pendiente": False,
+        "fuente_costo_envio": envios_vinculados.FUENTE,
+        "envio_vinculado": {k: envio[k] for k in ("shipping_id", "fecha_envio", "via")},
+        "item_id": ENVIOS[0],
+        "item_origen": None,
+        "producto": None,
+        "marca": None,
+        "categoria": None,
+        "sin_producto": False,
+        "sin_producto_causa": None,
+        "override": None,
     }
 
 
