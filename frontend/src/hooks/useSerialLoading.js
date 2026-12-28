@@ -64,6 +64,9 @@ export default function useSerialLoading(purchaseId, operatorId) {
     [say],
   );
 
+  /** In its turn, like a scan: the ones still waiting belong to the product that was chosen when they were read. */
+  const pick = useCallback((line) => enqueue(async () => choose(line), 'No se cambió de producto'), [enqueue, choose]);
+
   const scan = useCallback(
     (raw) => {
       const code = raw.trim();
@@ -115,5 +118,5 @@ export default function useSerialLoading(purchaseId, operatorId) {
   );
 
   const lines = purchase?.lines || [];
-  return { purchase, error, active: lines.find((line) => keyOf(line) === activeKey), choose, messages, scan, takeOut, keyOf };
+  return { purchase, error, active: lines.find((line) => keyOf(line) === activeKey), pick, messages, scan, takeOut, keyOf };
 }

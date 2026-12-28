@@ -99,6 +99,22 @@ describe('Seriar productos', () => {
     expect(api.post.mock.calls.map(([, body]) => body.serial)).toEqual(['SN-1', 'SN-4']);
   });
 
+  it('touching another product does not take the scans that were still waiting', async () => {
+    const field = await open();
+    let answerFirst;
+    api.post
+      .mockImplementationOnce(() => new Promise((resolve) => { answerFirst = resolve; }))
+      .mockResolvedValue({ data: { purchase: purchase([monitor('SN-1', 'SN-2', 'SN-3'), memory()]), rejected: null } });
+    await scan(field, 'SN-3');
+    await scan(field, 'SN-4');
+    await userEvent.click(screen.getByRole('button', { name: 'Memoria demo 8 GB' }));
+    await scan(field, 'M-1');
+    answerFirst({ data: { purchase: purchase([monitor('SN-1', 'SN-2', 'SN-3'), memory()]), rejected: null } });
+    await waitFor(() => expect(api.post).toHaveBeenCalledTimes(3));
+    expect(api.post.mock.calls.map(([, body]) => [body.serial, body.line.item_id])).toEqual([['SN-3', 501], ['SN-4', 501], ['M-1', 502]]);
+    expect(await screen.findByText('Memoria demo 8 GB: seriar 4')).toBeInTheDocument();
+  });
+
   it('a serial GBP has is loaded with a notice that the next scan does not hide', async () => {
     const field = await open();
     const loaded = (notice) => ({ data: { purchase: purchase([monitor('SN-1', 'SN-2', 'SN-3'), memory()]), rejected: null, notice } });

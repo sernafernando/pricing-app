@@ -87,7 +87,7 @@ function Line({ line, isActive, onChoose, onTakeOut }) {
 
 /** One purchase: the scanning place and its products with the serials they have. */
 export default function PurchaseSerials({ purchaseId, operatorId, onBack }) {
-  const { purchase, error, active, choose, messages, scan, takeOut, keyOf } = useSerialLoading(purchaseId, operatorId);
+  const { purchase, error, active, pick, messages, scan, takeOut, keyOf } = useSerialLoading(purchaseId, operatorId);
   const input = useRef(null);
   // The scanner types where the focus is: after a click it goes back to the field.
   const then = (action) => (value) => {
@@ -116,7 +116,7 @@ export default function PurchaseSerials({ purchaseId, operatorId, onBack }) {
       {active && <ScanBox active={active} messages={messages} onScan={scan} inputRef={input} />}
       <ul className={styles.rows}>
         {purchase.lines.map((line) => (
-          <Line key={keyOf(line)} line={line} isActive={line === active} onChoose={then(choose)} onTakeOut={then(takeOut)} />
+          <Line key={keyOf(line)} line={line} isActive={line === active} onChoose={then(pick)} onTakeOut={then(takeOut)} />
         ))}
       </ul>
     </section>
