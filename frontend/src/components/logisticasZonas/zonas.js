@@ -30,7 +30,8 @@ export function agruparZonas(codigos) {
     if (!barrios.has(clave)) barrios.set(clave, []);
     barrios.get(clave).push(cp);
   });
-  return [SIN_CORDON, ...CORDONES]
+  const otros = [...porCordon.keys()].filter((cordon) => cordon !== SIN_CORDON && !CORDONES.includes(cordon)).sort();
+  return [SIN_CORDON, ...CORDONES, ...otros]
     .filter((cordon) => porCordon.has(cordon))
     .map((cordon) => {
       const barrios = [...porCordon.get(cordon)]

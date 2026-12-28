@@ -165,6 +165,7 @@ const diaLargo = (valor) => {
   const semana = new Date(`${valor}T00:00:00Z`).toLocaleDateString('es-AR', { weekday: 'long', timeZone: 'UTC' });
   return `${semana} ${valor.slice(8, 10)}/${valor.slice(5, 7)}`;
 };
+const SIN_LISTA = { envios: [], fecha: null, mensajeria: '' };
 const deQueDia = (valor) => (!valor || valor === mananaArgentina() ? 'de mañana' : `del ${diaLargo(valor)}`);
 /** The next dispatch day and how many labels it has; null when it cannot be read (the button stays, without a number). */
 async function leerProximoDia(tipo) {
@@ -219,8 +220,10 @@ export default function TabEtiquetasML() {
   // The shipment numbers looked for: never part of a preset. It finds the ones already with the mensajería too.
   const [numero, setNumero] = useState('');
   const [logisticas, setLogisticas] = useState([]);
-  // The list and the dispatch day it was asked for (null = today's): a print always goes with the day of its rows.
-  const [{ envios, fecha: fechaLista }, setLista] = useState({ envios: [], fecha: null });
+  // The list, and the dispatch day (null = today's) and the mensajería it was asked for: a print always goes with the
+  // day of its rows, and "does not do that zone" is said of the mensajería that was asked.
+  const [{ envios, fecha: fechaLista, mensajeria: mensajeriaLista }, setLista] = useState(SIN_LISTA);
+  const [fallo, setFallo] = useState(false);
   const [verProximo, setVerProximo] = useState(false);
   const [proximo, setProximo] = useState(null);
   const ultimaCarga = useRef(0);
@@ -314,10 +317,12 @@ export default function TabEtiquetasML() {
       const params = paramsLista({ tipo, tamano, domicilio, zona, incluirImpresos, precioMin, precioMax, buscar, fecha, mensajeria });
       const { data } = await api.get('/preparacion/etiquetas-ml', { params });
       if (!vigente()) return;
-      setLista({ envios: data, fecha });
+      setLista({ envios: data, fecha, mensajeria });
+      setFallo(false);
       setSeleccion(new Set());
     } catch (err) {
       if (!vigente()) return;
+      setFallo(true);
       // An error of something else replaces the print's notice: its retry button goes with it.
       setReintento(null);
       setMensaje({ tipo: 'error', texto: detalle(err, 'No se pudo cargar la lista') });
@@ -331,7 +336,7 @@ export default function TabEtiquetasML() {
   }, [cargar]);
 
   const cambiarDia = () => {
-    setLista({ envios: [], fecha: null });
+    setLista(SIN_LISTA);
     setSeleccion(new Set());
     setVerProximo((prev) => !prev);
   };
@@ -553,7 +558,8 @@ export default function TabEtiquetasML() {
   // Neither what the chosen mensajería does not reach: the notice says how many and which.
   const idsIguales = aceptadas.mensajeria === mensajeria ? aceptadas.ids : [];
   const aparte = (e) => Boolean(e.fuera_de_zona) && !idsIguales.includes(e.shipment_id);
-  const fueraDeZona = envios.filter((e) => aparte(e) && !e.sin_habilitar);
+  // Until the list of the mensajería just chosen arrives, there is nothing to accept for it.
+  const fueraDeZona = mensajeriaLista === mensajeria ? envios.filter((e) => aparte(e) && !e.sin_habilitar) : [];
   const disponibles = envios.filter((e) => !e.sin_habilitar && !aparte(e));
   const asignarIgual = () =>
     setAceptadas({ mensajeria, ids: [...idsIguales, ...fueraDeZona.map((e) => e.shipment_id)] });
@@ -684,13 +690,16 @@ export default function TabEtiquetasML() {
       );
     });
 
+  // The day of the rows on screen; while they load, the one that is being asked for.
+  const diaDeLaVista = fechaLista ?? proximo?.fecha;
+
   return (
     <div className={styles.container}>
       <div className={`${styles.dia} ${verProximo ? styles.diaProximo : ''}`}>
         {verProximo && (
           <p className={styles.diaTexto} role="status">
-            <strong>Estás viendo las etiquetas {deQueDia(proximo?.fecha)}</strong>
-            {proximo && (
+            <strong>Estás viendo las etiquetas {deQueDia(diaDeLaVista)}</strong>
+            {proximo && proximo.fecha === diaDeLaVista && (
               <span>
                 {diaLargo(proximo.fecha)}: {proximo.para_imprimir} para imprimir
                 {proximo.impresas > 0 && ` · ${proximo.impresas} ya impresas`}
@@ -1095,11 +1104,11 @@ export default function TabEtiquetasML() {
 
       {guiaAbierta && <ZebraGuiaModal onClose={() => setGuiaAbierta(false)} />}
 
-      {!loading && grupos.length === 0 && (
+      {!loading && !fallo && grupos.length === 0 && (
         <p className={styles.vacio}>
           {buscar
             ? `No encontramos ese envío: no hay que despacharlo ${verProximo ? 'ese día' : 'hoy'} ni tiene una copia guardada.`
-            : `No hay etiquetas ${verProximo ? `${deQueDia(proximo?.fecha)} ` : ''}para imprimir.`}
+            : `No hay etiquetas ${verProximo ? `${deQueDia(diaDeLaVista)} ` : ''}para imprimir.`}
         </p>
       )}
 

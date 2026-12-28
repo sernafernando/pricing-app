@@ -248,10 +248,14 @@ def correct(
     before = {field: getattr(shipment, column) for field, (column, _) in _FIELDS.items()}
     after = {field: getattr(data, field) for field in _FIELDS}
     changed = [field for field in _FIELDS if (before[field] or None) != (after[field] or None)]
+    zip_code = zonas_apagadas.cp_de_destino(db, shipment.transporte_id, shipment.manual_zip_code)
     if "logistica_id" in changed:
         marcar_origen_logistica(db, "manual", usuario_id=usuario.id)
     for field in changed:
         setattr(shipment, _FIELDS[field][0], after[field])
+    elsewhere = zip_code != zonas_apagadas.cp_de_destino(db, shipment.transporte_id, shipment.manual_zip_code)
+    if data.asignar_igual and elsewhere and "logistica_id" not in changed:
+        zonas_apagadas.anotar_aceptada(db, shipment, usuario.id, anterior_id=shipment.logistica_id)
     # Somebody looked at it with the sale's customer of now on the screen.
     shipment.manual_cust_id = pedido.pricing_cust_id
     moved = any(field in changed for field in _ADDRESS)

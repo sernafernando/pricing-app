@@ -27,6 +27,11 @@ describe('zonas', () => {
     expect(cordones[1].envios).toBe(10);
   });
 
+  it('a cordón written some other way is in sight too, never dropped', () => {
+    const cordones = agruparZonas([cp('1900', 'La Plata', 'Cordón 4'), cp('1082', 'Balvanera', 'CABA')]);
+    expect(resumen(cordones)).toEqual([['CABA', ['Balvanera 1']], ['Cordón 4', ['La Plata 1']]]);
+  });
+
   it('a search finds a CP or a barrio without accents, and the group still knows all of its postal codes', () => {
     const [caba] = buscarEnZonas(agruparZonas(CPS), '1083');
     expect(caba.visibles[0].visibles.map((c) => c.codigo_postal)).toEqual(['1083']);

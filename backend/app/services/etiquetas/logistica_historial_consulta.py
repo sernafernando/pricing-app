@@ -30,10 +30,18 @@ def _orden_mas_nuevo_primero():
     return desc(_Historial.cambiado_en), desc(_Historial.id)
 
 
+def es_cambio():
+    """Not the rows that only say who accepted a zone the logistics does not do: they leave the same logistics."""
+    return _Historial.logistica_anterior_id.is_distinct_from(_Historial.logistica_nueva_id)
+
+
 def ultimo_cambio(db: Session, shipping_id: str) -> Optional[EtiquetaEnvioLogisticaHistorial]:
-    """Latest history row of the label, or None when it never changed."""
+    """Latest change of logistics of the label, or None when it never changed."""
     return (
-        db.query(_Historial).filter(_Historial.shipping_id == shipping_id).order_by(*_orden_mas_nuevo_primero()).first()
+        db.query(_Historial)
+        .filter(_Historial.shipping_id == shipping_id, es_cambio())
+        .order_by(*_orden_mas_nuevo_primero())
+        .first()
     )
 
 

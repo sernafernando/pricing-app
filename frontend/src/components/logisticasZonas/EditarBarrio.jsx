@@ -6,7 +6,7 @@ import styles from './EditarBarrio.module.css';
 
 /**
  * The barrio's name by hand, for one postal code or for every one of a barrio. Mounted only while open.
- * `objetivo`: `{ titulo, nombre, cps, aMano }`; `barrios`: the names already used in that cordón.
+ * `objetivo`: `{ titulo, nombre, cps, aMano, entero }` (`entero`: `{ cordon, barrio }` when it is the whole barrio); `barrios`: the names already used in that cordón.
  */
 export default function EditarBarrio({ objetivo, barrios, onClose, onGuardado }) {
   const [nombre, setNombre] = useState(objetivo.nombre);
@@ -17,7 +17,11 @@ export default function EditarBarrio({ objetivo, barrios, onClose, onGuardado })
     setGuardando(true);
     setError(null);
     try {
-      await api.put('/codigos-postales/barrio', { codigos_postales: objetivo.cps, barrio });
+      await api.put('/codigos-postales/barrio', {
+        codigos_postales: objetivo.cps,
+        barrio,
+        ...(objetivo.entero ? { barrio_entero: objetivo.entero } : {}),
+      });
       onGuardado();
     } catch (err) {
       setError(err.response?.data?.detail || 'No se pudo guardar el barrio');
@@ -74,6 +78,7 @@ export default function EditarBarrio({ objetivo, barrios, onClose, onGuardado })
         <p className={styles.ayuda}>
           Con el nombre de otro barrio del mismo cordón, quedan juntos. No cambia el cordón ni qué logística los hace.
         </p>
+        {objetivo.entero && <p className={styles.ayuda}>También cambia en los códigos postales del barrio que nunca tuvieron un envío.</p>}
         {error && <p role="alert" className={styles.error}>{error}</p>}
       </form>
     </ModalTesla>

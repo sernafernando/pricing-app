@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown, ChevronRight, History, RefreshCw, Undo2 } from 'lucide-react';
 import api from '../../services/api';
 import { usePermisos } from '../../contexts/PermisosContext';
@@ -43,10 +43,18 @@ export default function MatrizZonas() {
   const [verHistorial, setVerHistorial] = useState(false);
   const { isOpen, toggle } = useExpandedSet();
 
+  const cambios = useRef(0);
+
   const cargar = useCallback(async () => {
     setError(null);
     try {
-      const { data } = await api.get('/logisticas-zonas');
+      let data;
+      let desde;
+      // Read again when a tick was saved meanwhile: that reading may be from before it.
+      do {
+        desde = cambios.current;
+        ({ data } = await api.get('/logisticas-zonas'));
+      } while (desde !== cambios.current);
       setMatriz(data);
     } catch {
       setError('No se pudieron cargar las zonas');
@@ -69,6 +77,7 @@ export default function MatrizZonas() {
     setUltimo(null);
     try {
       const { data } = await api.put(`/logisticas-zonas/${logistica.id}`, { codigos_postales: cps, hace });
+      cambios.current += 1;
       setMatriz((prev) => ({
         ...prev,
         logisticas: prev.logisticas.map((l) => (l.id === logistica.id ? { ...l, apagados: data.apagados } : l)),

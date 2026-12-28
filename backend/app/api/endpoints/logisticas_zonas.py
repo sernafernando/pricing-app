@@ -27,6 +27,8 @@ from app.services.logisticas_zonas import barrio_de, cps_de_flex, zonas_de_cps
 
 router = APIRouter(prefix="/logisticas-zonas")
 
+DESCRIPCION_MAX = LogisticaZonaCambio.descripcion.type.length
+
 
 class CpZona(BaseModel):
     codigo_postal: str
@@ -133,8 +135,11 @@ def _describir(db: Session, cps: List[str]) -> str:
         return f"Varios cordones, {len(cps)} CP"
     cordon = cordones.pop() or "Sin cordón"
     barrio = barrios.pop() if len(barrios) == 1 else None
-    lugar = f"{barrio} ({cordon})" if barrio else cordon
-    return f"{lugar}, CP {cps[0]}" if len(cps) == 1 else f"{lugar}, {len(cps)} CP"
+    cuales = f"CP {cps[0]}" if len(cps) == 1 else f"{len(cps)} CP"
+    resto = f" ({cordon}), {cuales}"
+    # ML's city can be longer than the column.
+    lugar = barrio and barrio[: DESCRIPCION_MAX - len(resto)]
+    return f"{lugar}{resto}" if lugar else f"{cordon}, {cuales}"
 
 
 @router.put(

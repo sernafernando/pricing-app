@@ -189,11 +189,29 @@ describe('Ver etiquetas de mañana', () => {
     expect(screen.queryByLabelText('Seleccionar envío 11')).not.toBeInTheDocument();
   });
 
+  it('the day it says is always the one of the list on screen', async () => {
+    const SABADO = '2027-01-02';
+    proximo = { ...proximo, fecha: SABADO };
+    deManana = [envio('31', { fecha_despacho: SABADO })];
+    render(<TabEtiquetasML />);
+    fireEvent.click(await boton(/^Ver etiquetas del/));
+    const titulo = (await screen.findByText(/^Estás viendo las etiquetas del/)).textContent;
+    await boton(/Ver envíos de/);
+    // The next reading fails: Saturday's rows stay, and so does what they are.
+    proximo = null;
+    fireEvent.click(screen.getByRole('button', { name: 'Actualizar' }));
+    expect(await screen.findByText('No se pudo cargar la lista')).toBeInTheDocument();
+    expect(screen.getByText(titulo)).toBeInTheDocument();
+    expect(await boton(/Ver envíos de/)).toBeInTheDocument();
+  });
+
   it('the button stays when the count cannot be read, and the view says it failed', async () => {
     proximo = null;
     render(<TabEtiquetasML />);
     fireEvent.click(await boton('Ver etiquetas de mañana'));
     expect(await screen.findByText('No se pudo cargar la lista')).toBeInTheDocument();
+    // It failed: nobody knows that there are none.
+    expect(screen.queryByText(/^No hay etiquetas/)).not.toBeInTheDocument();
     fireEvent.click(await boton('Ver las de hoy'));
     expect(await boton('Imprimir lote chico')).toBeInTheDocument();
   });

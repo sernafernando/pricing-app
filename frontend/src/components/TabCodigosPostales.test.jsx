@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import TabCodigosPostales from './TabCodigosPostales';
 import api from '../services/api';
@@ -85,7 +85,7 @@ describe('Códigos postales by cordón and barrio', () => {
     await user.clear(campo);
     await user.type(campo, 'Once');
     await user.click(screen.getByRole('button', { name: 'Guardar' }));
-    await waitFor(() => expect(api.put).toHaveBeenCalledWith('/codigos-postales/barrio', { codigos_postales: ['1082', '1083'], barrio: 'Once' }));
+    await waitFor(() => expect(api.put).toHaveBeenCalledWith('/codigos-postales/barrio', { codigos_postales: ['1082', '1083'], barrio: 'Once', barrio_entero: { cordon: 'CABA', barrio: 'Balvanera' } }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   });
 });
@@ -143,5 +143,19 @@ describe('Zonas por logística', () => {
     await user.click(screen.getByRole('button', { name: 'Historial' }));
     expect(await screen.findByText('Cañuelas (Cordón 3), CP 1814')).toBeInTheDocument();
     expect(screen.getByText(/Ana Inventada/)).toBeInTheDocument();
+  });
+
+  it('a refresh that read before a change never brings the old tick back', async () => {
+    const user = userEvent.setup();
+    await abrirMatriz(user);
+    const leer = api.get.getMockImplementation();
+    const vieja = await leer('/logisticas-zonas');
+    let soltar;
+    api.get.mockImplementationOnce(() => new Promise((resolve) => (soltar = () => resolve(vieja))));
+    await user.click(screen.getByRole('button', { name: 'Actualizar' }));
+    await user.click(casilla('ELITE hace CABA'));
+    await waitFor(() => expect(casilla('ELITE hace CABA')).not.toBeChecked());
+    await act(async () => soltar());
+    expect(casilla('ELITE hace CABA')).not.toBeChecked();
   });
 });

@@ -13,10 +13,10 @@ function fueraDeZona(err) {
  *
  * `conPregunta(enviar, { envio, onPregunta })`: `enviar(extra)` sends the request with `extra` in its body. When the
  * server asks, so does the screen; accepted, it is sent again. Resolves to null when the person did not accept, and
- * throws whatever is not that question. Render `pregunta` anywhere: it goes over the windows.
+ * throws whatever is not that question. Two questions at once are asked one after the other. Render `pregunta` anywhere: it goes over the windows.
  */
 export function useAsignarIgual({ cancelar = 'Elegir otra' } = {}) {
-  const [abierta, setAbierta] = useState(null);
+  const [pendientes, setPendientes] = useState([]);
 
   const conPregunta = useCallback(async (enviar, { envio = null, onPregunta } = {}) => {
     try {
@@ -25,19 +25,25 @@ export function useAsignarIgual({ cancelar = 'Elegir otra' } = {}) {
       const info = fueraDeZona(err);
       if (!info) throw err;
       onPregunta?.(info);
-      const igual = await new Promise((responder) => setAbierta({ ...info, envio, responder }));
-      setAbierta(null);
+      const igual = await new Promise((responder) =>
+        setPendientes((prev) => [...prev, { ...info, envio, responder }]),
+      );
       return igual ? enviar({ asignar_igual: true }) : null;
     }
   }, []);
 
+  const [abierta] = pendientes;
+  const responder = (igual) => {
+    setPendientes((prev) => prev.filter((p) => p !== abierta));
+    abierta.responder(igual);
+  };
   const pregunta = abierta && (
     <PreguntaFueraDeZona
       logistica={abierta.logistica}
       zona={abierta.zona}
       envio={abierta.envio}
       cancelar={cancelar}
-      onResponder={abierta.responder}
+      onResponder={responder}
     />
   );
   return { conPregunta, pregunta };

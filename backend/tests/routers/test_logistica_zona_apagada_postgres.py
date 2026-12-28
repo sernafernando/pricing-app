@@ -177,7 +177,14 @@ def test_a_shipment_loaded_by_hand(client, db, usuario, mundo):
     movido = {**envio, "logistica_id": elite.id}
     assert _pregunta(client.put(f"{ENVIOS}/manual-envio/{sid}", json=movido)) == (409, "FUERA_DE_ZONA", PREGUNTA)
     assert client.put(f"{ENVIOS}/manual-envio/{sid}", json={**movido, **IGUAL}).status_code == 200
+    # The logistics is the same, and who accepted it for that place is there. It is no change to undo.
+    assert _quien(db, sid) == [(elite.id, usuario.id)]
+    assert client.post(f"{ENVIOS}/{sid}/logistica/deshacer", json={}).status_code == 409
+    masivo = client.post(f"{ENVIOS}/deshacer-logistica-masivo", json={"shipping_ids": [sid]})
+    assert (masivo.status_code, masivo.json()["revertidas"]) == (200, 0)
+    assert _de(db, sid) == [elite.id]
     assert client.put(f"{ENVIOS}/manual-envio/{sid}", json={**movido, "zip_code": "1034"}).status_code == 200
+    assert len(_quien(db, sid)) == 1
     # Its zone is turned off afterwards: correcting anything else does not take it away.
     db.add(LogisticaCpApagado(logistica_id=elite.id, codigo_postal="1034"))
     db.flush()
@@ -208,6 +215,10 @@ def test_a_shipment_of_a_sale(client, db, usuario, mundo):
     assert _de(db, sid) == [elite.id]
     otro = _loaded(client, venta, zip_code="1814", logistica_id=elite.id, seen=1, **IGUAL)["shipping_id"]
     assert (_de(db, otro), _quien(db, otro)) == ([elite.id], [(elite.id, usuario.id)])
+    # The same logistics, moved to a zone it does not do.
+    cerca = _loaded(client, venta, zip_code="1034", logistica_id=elite.id, seen=2)["shipping_id"]
+    assert client.put(f"{URL}/{venta['id']}/envios/{cerca}", json={**cambio, **IGUAL}).status_code == 200
+    assert _quien(db, cerca) == [(elite.id, usuario.id)]
 
 
 def test_with_nothing_turned_off_it_does_everything(client, db, mundo):

@@ -48,7 +48,7 @@ const IMPRESIONES = [
     modo: 'individual',
     reimpresion: true,
     tipo: 'colecta',
-    filtros: { tipo: 'colecta', incluir_impresos: true },
+    filtros: { tipo: 'colecta', incluir_impresos: true, fecha_despacho: '2026-12-16' },
     fecha_envio: '2026-12-15',
     cantidad: 1,
     pedidos: 1,
@@ -115,6 +115,7 @@ describe('S3: Historial de impresiones', () => {
     expect(reimpresion).toHaveTextContent('Colecta');
     expect(reimpresion).toHaveTextContent('Sí');
     expect(reimpresion).toHaveTextContent('Incluye ya impresos');
+    expect(reimpresion).toHaveTextContent('Despacho 16/12');
   });
 
   it('filters by user among the ones of the dates, and by dates', async () => {

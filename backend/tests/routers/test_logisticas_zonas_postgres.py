@@ -110,3 +110,33 @@ def test_the_barrio_by_hand_wins_and_can_go_back_to_mls(client, auth_headers, db
     assert escribir(["1814"], "").status_code == 200
     assert barrio("1814") == ("Cañuelas", False, "Cordón 3")
     assert escribir([" "], "X").status_code == 400
+
+
+def test_renaming_a_whole_barrio_reaches_its_postal_codes_without_shipments(client, auth_headers, db, elite):
+    # 1815 is Cañuelas too, but the list only shows the postal codes that had a shipment.
+    cuerpo = {
+        "codigos_postales": ["1814"],
+        "barrio": "Cañuelas Centro",
+        "barrio_entero": {"cordon": "Cordón 3", "barrio": "CANUELAS"},
+    }
+    r = client.put("/api/codigos-postales/barrio", json=cuerpo, headers=auth_headers)
+    assert r.json() == {"actualizados": 2}
+    barrios = {
+        c["codigo_postal"]: c["barrio"] for c in client.get(URL, headers=auth_headers).json()["codigos_postales"]
+    }
+    assert barrios == {"1430": None, "1629": "Pilar", "1814": "Cañuelas Centro", "1815": "Cañuelas Centro"}
+
+
+def test_the_history_names_a_barrio_nobody_registered_and_any_name_fits(client, auth_headers, db, elite):
+    db.add(
+        MercadoLibreOrderShipping(
+            mlm_id=995, ml_logistic_type="self_service", mlzip_code="1900", mlcity_name="La Plata"
+        )
+    )
+    db.add(CodigoPostalCordon(codigo_postal="1901", cordon="Cordón 3", localidad="Barrio Inventado " * 14))
+    db.flush()
+    assert _cambiar(client, auth_headers, elite, ["1900"], False).status_code == 200
+    assert _cambiar(client, auth_headers, elite, ["1901"], False).status_code == 200
+    historial = client.get(f"{URL}/historial", headers=auth_headers).json()
+    assert historial[1]["descripcion"] == "La Plata (Sin cordón), CP 1900"
+    assert historial[0]["descripcion"].startswith("Barrio Inventado") and len(historial[0]["descripcion"]) == 200

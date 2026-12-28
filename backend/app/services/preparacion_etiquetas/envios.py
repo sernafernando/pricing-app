@@ -18,7 +18,8 @@ from decimal import Decimal
 from typing import Awaitable, Callable, Collection, Optional
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import or_
+from sqlalchemy import func, or_
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Session
 
 from app.core.constants import BUSINESS_TIMEZONE
@@ -161,8 +162,24 @@ def zonas_de(db: Session, envios: list) -> dict[int, Optional[str]]:
     return zonas
 
 
-def _envios(db: Session, status: str, substatus: Optional[tuple], shipment_ids: Optional[list[int]] = None) -> list:
-    q = db.query(MlShipmentOps).filter(
+# What `tipo_envio` and `dia_de_despacho` read of a shipment, without bringing ML's whole answer.
+_SOLO_EL_DIA = (
+    MlShipmentOps.shipment_id,
+    MlShipmentOps.logistic_type,
+    func.jsonb_build_object("shipping_option", MlShipmentOps.raw_shipment["shipping_option"], type_=JSONB).label(
+        "raw_shipment"
+    ),
+)
+
+
+def _envios(
+    db: Session,
+    status: str,
+    substatus: Optional[tuple],
+    shipment_ids: Optional[list[int]] = None,
+    columnas: tuple = (MlShipmentOps,),
+) -> list:
+    q = db.query(*columnas).filter(
         MlShipmentOps.status == status,
         MlShipmentOps.logistic_type.in_(LOGISTICAS),
         MlShipmentOps.date_created >= datetime.now(timezone.utc) - timedelta(days=VENTANA_DIAS),
@@ -198,9 +215,9 @@ def proximo_dia(db: Session, tipo: Optional[str]) -> dict:
     many can be printed, are printed already or ML still holds back. Tomorrow, in zero, when there is none. A day
     already printed whole is still the next one."""
     hoy = datetime.now(ZONA_NEGOCIO).date()
-    pendientes = envios_imprimibles(db, False)
-    impresos = _envios(db, "ready_to_ship", IMPRESOS_ML)
-    retenidos = envios_retenidos(db)
+    pendientes = _envios(db, "ready_to_ship", (PENDIENTE,), columnas=_SOLO_EL_DIA)
+    impresos = _envios(db, "ready_to_ship", IMPRESOS_ML, columnas=_SOLO_EL_DIA)
+    retenidos = _envios(db, RETENIDO, None, columnas=_SOLO_EL_DIA)
 
     def dias(envios: list) -> dict[str, date]:
         con_dia = {str(e.shipment_id): dia_de_despacho(e) for e in envios if not tipo or tipo_envio(e) == tipo}

@@ -332,6 +332,7 @@ function ListaCodigosPostales() {
                                 cps: barrio.cps.map((cp) => cp.codigo_postal),
                                 aMano: barrio.cps.some((cp) => cp.barrio_a_mano),
                                 cordon: cordon.id,
+                                entero: { cordon: cordon.id === SIN_CORDON ? null : cordon.id, barrio: barrio.nombre },
                               }) : undefined}
                             />
                             {barrioAbierto && barrio.visibles.map((cp) => (

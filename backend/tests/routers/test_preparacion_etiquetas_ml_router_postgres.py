@@ -1061,13 +1061,16 @@ def test_un_lote_de_hoy_nunca_lleva_una_de_manana(hacer_cliente, con_despacho, p
 def test_un_lote_de_manana_nunca_lleva_una_de_hoy_ni_de_otro_dia(hacer_cliente, con_despacho, pgdb):
     manana = (_hoy_ar() + timedelta(days=1)).isoformat()
     c = hacer_cliente()
-    cuerpo = pedido(["201", "202", "203"], tipo="colecta", fecha_despacho=manana, fecha_envio=manana)
+    dia = {"fecha_despacho": manana}  # the screen sends it among the filters too, for the history
+    cuerpo = pedido(["201", "202", "203"], tipo="colecta", filtros=dia, fecha_envio=manana, **dia)
     with patch(FETCH, AsyncMock(side_effect=_fetch_ok)):
         r = c.post(f"{URL}/imprimir", json=cuerpo).json()
     assert r["impresos"] == ["202"]
     assert {e["shipment_id"] for e in r["errores"]} == {"201", "203"}
     # Registered for tomorrow, in the colecta of that day, as any print with that date.
     assert _en_colecta(pgdb)["202"][0].isoformat() == manana
+    # And the prints' history says which day's list it was.
+    assert c.get(f"{URL}/impresiones").json()[0]["filtros"]["fecha_despacho"] == manana
 
 
 def test_la_vista_de_manana_no_imprime_una_sin_fecha_de_despacho(hacer_cliente, con_despacho):

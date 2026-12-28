@@ -77,14 +77,15 @@ def preguntar_destino(db: Session, logistica_id: Optional[int], cp: Optional[str
         raise FueraDeZona(db.query(Logistica.nombre).filter(Logistica.id == logistica_id).scalar(), zona)
 
 
-def anotar_aceptada(db: Session, etiqueta: EtiquetaEnvio, usuario_id: int) -> None:
-    """A shipment created with a logistics that does not do its zone: who accepted it goes to the logistics history,
-    whose trigger only sees the changes of a shipment that exists."""
+def anotar_aceptada(db: Session, etiqueta: EtiquetaEnvio, usuario_id: int, anterior_id: Optional[int] = None) -> None:
+    """A shipment created with a logistics that does not do its zone, or moved there without changing it: who accepted
+    it goes to the logistics history, whose trigger only sees the changes of logistics."""
     cp = cp_de_destino(db, etiqueta.transporte_id, etiqueta.manual_zip_code)
     if fuera_de_zona(db, etiqueta.logistica_id, {"": cp}):
         db.add(
             EtiquetaEnvioLogisticaHistorial(
                 shipping_id=etiqueta.shipping_id,
+                logistica_anterior_id=anterior_id,
                 logistica_nueva_id=etiqueta.logistica_id,
                 usuario_id=usuario_id,
                 origen="manual",

@@ -4,7 +4,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, within, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, within, fireEvent, waitFor, act } from '@testing-library/react';
 import TabEtiquetasML from './TabEtiquetasML';
 import api from '../services/api';
 import { listarImpresoras, printZpl } from '../services/zebraPrint';
@@ -104,6 +104,27 @@ describe('Etiquetas ML: zones the mensajería does not do', () => {
     await elegir('7');
     fireEvent.click(await screen.findByRole('button', { name: 'Asignar igual' }));
     await elegir('8');
+    expect(await screen.findByRole('region', { name: 'Zonas que Otra Demo no hace' })).toBeInTheDocument();
+  });
+
+  it('while the list of the other mensajería loads, nothing of the previous one can be accepted for it', async () => {
+    let soltar;
+    api.get.mockImplementation(async (url, { params } = {}) => {
+      if (url === '/logisticas') {
+        return { data: [{ id: 7, nombre: 'Elite Demo', activa: true }, { id: 8, nombre: 'Otra Demo', activa: true }] };
+      }
+      if (url.endsWith('/proximo-dia')) return { data: null };
+      const data = [envio('1'), envio('2', { fuera_de_zona: params.logistica_id ? 'Cañuelas (CP 1814)' : null })];
+      return params.logistica_id === 8 ? new Promise((resolve) => (soltar = () => resolve({ data }))) : { data };
+    });
+    render(<TabEtiquetasML />);
+    await elegir('7');
+    await screen.findByRole('region', { name: 'Zonas que Elite Demo no hace' });
+    await elegir('8');
+    await waitFor(() => expect(soltar).toBeDefined());
+    expect(screen.queryByRole('button', { name: 'Asignar igual' })).not.toBeInTheDocument();
+    expect(screen.queryByText('· 2 envíos · 2 u.')).not.toBeInTheDocument();
+    await act(async () => soltar());
     expect(await screen.findByRole('region', { name: 'Zonas que Otra Demo no hace' })).toBeInTheDocument();
   });
 

@@ -143,6 +143,29 @@ describe('Envíos Flex: one label of a zone the logistics does not do', () => {
     expect(pregunta).not.toBeInTheDocument();
   });
 
+  it('two at once are asked one after the other, and neither is lost', async () => {
+    api.put.mockImplementation(async (_url, { asignar_igual: igual }) => {
+      if (igual) return { data: { ok: true } };
+      throw { response: { status: 409, data: { error: { code: 'FUERA_DE_ZONA', message: '', logistica: 'Elite Demo', zona: 'Cañuelas (CP 1814)' } } } };
+    });
+    render(<TabEnviosFlex />);
+    const de = (id) =>
+      within(screen.getByLabelText(`Seleccionar envío ${id}`).closest('tr'))
+        .getAllByRole('combobox')
+        .find((s) => within(s).queryByRole('option', { name: 'Elite Demo' }));
+    await screen.findByLabelText(`Seleccionar envío ${UNO}`);
+    await waitFor(() => expect(de(UNO)).toBeDefined());
+    fireEvent.change(de(UNO), { target: { value: '3' } });
+    fireEvent.change(de(DOS), { target: { value: '3' } });
+    expect(await screen.findByRole('alertdialog')).toHaveTextContent(UNO);
+    fireEvent.click(screen.getByRole('button', { name: 'Asignar igual' }));
+    await waitFor(() => expect(screen.getByRole('alertdialog')).toHaveTextContent(DOS));
+    fireEvent.click(screen.getByRole('button', { name: 'Asignar igual' }));
+    await waitFor(() => expect(de(DOS)).toHaveValue('3'));
+    expect(de(UNO)).toHaveValue('3');
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+  });
+
   it('"Elegir otra" leaves it as it was', async () => {
     const pregunta = await elegirElite();
     fireEvent.click(within(pregunta).getByRole('button', { name: 'Elegir otra' }));

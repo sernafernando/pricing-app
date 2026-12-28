@@ -481,7 +481,8 @@ def editar_envio_manual(
         etiqueta.logistica_id,
         zonas_apagadas.cp_de_destino(db, etiqueta.transporte_id, etiqueta.manual_zip_code),
     )
-    if antes != (payload.logistica_id, zonas_apagadas.cp_de_destino(db, payload.transporte_id, payload.zip_code)):
+    destino = (payload.logistica_id, zonas_apagadas.cp_de_destino(db, payload.transporte_id, payload.zip_code))
+    if antes != destino:
         _preguntar_zona(db, payload)
 
     # Resolver cust_id desde pedido si corresponde
@@ -553,6 +554,8 @@ def editar_envio_manual(
     marcar_origen_logistica(db, "manual", usuario_id=current_user.id, operador_id=payload.operador_id)
     etiqueta.logistica_id = payload.logistica_id
     etiqueta.transporte_id = payload.transporte_id
+    if payload.asignar_igual and antes[0] == payload.logistica_id and antes != destino:
+        zonas_apagadas.anotar_aceptada(db, etiqueta, current_user.id, anterior_id=antes[0])
 
     # Registrar actividad
     actividad = OperadorActividad(
