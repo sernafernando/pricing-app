@@ -343,7 +343,7 @@ class TestSinMla:
         monkeypatch.setattr(products_service, "sin_mla_count", slow)
         got = body(client, admin_auth_headers)
         assert "sin_mla_count" not in got
-        assert [row["key"] for row in got["rows"]] == ["78", "77", "0"]
+        assert [row["key"] for row in got["rows"]] == ["78", "77", "79", "0"]
         assert unlinked.pool.checkedout() == 0
 
     def test_with_a_publication_filter_the_count_is_absent(
@@ -379,10 +379,18 @@ class TestSinMla:
         assert status_ids.status_code == 200, status_ids.text
         assert status_ids.json()["item_ids"] == []  # a status action never reaches a publication from here
 
-    def test_con_mla_true_is_the_usual_view(self, client, unlinked, db, rol_admin, admin_auth_headers) -> None:
+    def test_the_usual_view_lists_them_too_and_con_mla_true_leaves_them_out(
+        self, client, unlinked, db, rol_admin, admin_auth_headers
+    ) -> None:
         grant(db, rol_admin, VER)
         usual = body(client, admin_auth_headers)
-        assert body(client, admin_auth_headers, con_mla="true")["rows"] == usual["rows"]
+        assert [(row["key"], row["publications_count"]) for row in usual["rows"] if row["key"] == "79"] == [("79", 0)]
+        published = body(client, admin_auth_headers, con_mla="true")
+        assert published["rows"] == [row for row in usual["rows"] if row["key"] != "79"]
+        assert (published["total"], published["mla_count"]) == (usual["total"] - 1, usual["mla_count"])
+        for con_mla, listed in (({}, True), ({"con_mla": "true"}, False)):
+            csv = client.get(URL + "/export", headers=admin_auth_headers, params=con_mla)
+            assert ("S79" in csv.text) is listed
 
     def test_the_bulk_ids_and_the_export_are_the_same_products(
         self, client, unlinked, db, rol_admin, admin_auth_headers

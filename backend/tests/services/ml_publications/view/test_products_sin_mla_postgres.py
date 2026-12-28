@@ -35,6 +35,7 @@ pytestmark = pytest.mark.postgres
 @pytest.fixture()
 def store(mlpub_pg):  # noqa: F811
     ProductoERP.__table__.create(bind=mlpub_pg)
+    seed.create_board_tables(mlpub_pg)  # the Producto view reads its figures even when nobody sold
     with mlpub_pg.begin() as conn:  # the banlists come with `productos_erp` (`conftest._create_publication_map`)
         seed.add_product(conn, 70, "A70", "Router AX", marca="TP-Link", stock=9)  # linked at item level
         seed.add_product(conn, 71, "B71", "Switch 8p", marca="Mercusys", stock=0)  # linked on a variation only
@@ -113,9 +114,6 @@ class TestTheRows:
         first = products.list_products(db, sin_mla(), "titulo", False, 2, 0)
         second = products.list_products(db, sin_mla(), "titulo", False, 2, 2)
         assert (keys(first), keys(second), second.total) == ([72, 73], [77], 3)
-
-    def test_without_the_filter_the_view_is_unchanged(self, db) -> None:
-        assert parse_filter(con_mla=True) == parse_filter()
 
 
 class TestFilters:
@@ -276,7 +274,7 @@ class TestAllItsPublicationsDeleted:
         with store.begin() as conn:
             seed.create_presence_tables(conn, with_pricing=True)
             conn.execute(text(seed.MARKUP_DDL))
-        got = stats.compute(db, parse_filter(marcas="Zeta"), markups=False, sin_mla=True)
+        got = stats.compute(db, parse_filter(marcas="Zeta"), markups=False, producto_view=True)
         assert (got["sin_mla"], got["sin_mla_con_stock"], got["sin_mla_sin_stock"]) == (3, 3, 0)
 
     def test_a_live_publication_keeps_it_out_whatever_became_of_its_variation(self, db) -> None:
@@ -289,3 +287,101 @@ class TestAllItsPublicationsDeleted:
         audited = set(db.execute(query).scalars())
         # and both ban lists
         assert audited == {*LOST, NOT_TO_PUBLISH, BANNED, OLD_VARIATION, UNKNOWN_VARIATION}
+
+    def test_the_list_without_filters_has_every_active_product(self, db) -> None:
+        """Owner, 2026-12-28: with or without publications and with or without stock. Unlike "Sin MLA", the ones without
+        stock whose publications were deleted are here too: an active product is never missing."""
+        page = products.list_products(db, parse_filter(marcas="Zeta"), "titulo", False, 50, 0)
+        assert keys(page) == [*LOST, PAUSED_LEFT, LIVE_LEFT, NO_STOCK, OLD_VARIATION, UNKNOWN_VARIATION]
+        # the publication of OLD_VARIATION and UNKNOWN_VARIATION is still there: theirs were not all deleted
+        assert page.all_deleted == {str(item) for item in (*LOST, NO_STOCK)}
+
+
+class TestTheListWithoutTheFilter:
+    """The products without publications in the Producto view itself, in its order (owner, 2026-12-28)."""
+
+    ALL = [72, 73, 77, 70, 71]  # Antena, Cable HDMI, Inactive ban, Router AX, Switch 8p
+
+    def test_they_are_in_the_list_and_its_total_but_bring_no_publication(self, db) -> None:
+        page = products.list_products(db, parse_filter(), "titulo", False, 50, 0, cost=True)
+        assert keys(page) == self.ALL
+        assert (page.total, page.mla_count) == (5, 2)
+        antena = page.rows[0]
+        assert (antena.title, antena.sku, antena.marca, antena.stock) == ("Antena", "C72", "Ubiquiti", 4)
+        assert (antena.publications_count, antena.units) == (0, 0)
+        assert {"72", "73", "77"} <= page.without_figures
+        assert page.summaries.keys() == {"70", "71"}
+        assert page.costs.keys() == {str(item) for item in self.ALL}
+
+    def test_pages_go_through_both_kinds_without_repeating_nor_skipping(self, db) -> None:
+        pages = [products.list_products(db, parse_filter(), "titulo", False, 2, offset) for offset in (0, 2, 4)]
+        assert [key for page in pages for key in keys(page)] == self.ALL
+        assert {page.total for page in pages} == {5}
+
+    @pytest.mark.parametrize("descending", [True, False])
+    @pytest.mark.parametrize("orden", [key for key in products.PRODUCT_SORTS if key != "titulo"])
+    def test_by_a_figure_of_the_publications_they_go_last_in_both_directions(self, db, orden, descending) -> None:
+        # nobody sold: the ones with publications have no figure either, and still come first
+        page = products.list_products(db, parse_filter(), orden, descending, 50, 0, sell=True)
+        assert keys(page) == [70, 71, 72, 73, 77]
+
+    @pytest.mark.parametrize("q", ["codigo:c72", "C72", "antena"])
+    def test_the_search_finds_one_with_nothing_else_on(self, db, q) -> None:
+        page = products.list_products(db, parse_filter(q=q), "facturado_30d", True, 50, 0)
+        assert (keys(page), page.total, page.mla_count) == ([72], 1, 0)
+
+    def test_the_filters_about_the_product_apply_to_them(self, db) -> None:
+        def listed(**params) -> list[int]:
+            return keys(products.list_products(db, parse_filter(**params), "titulo", False, 50, 0))
+
+        assert listed(marcas="Kabel") == [73, 77]
+        assert listed(stock="erp_con_stock") == [72, 70]
+        assert listed(stock="erp_sin_stock") == [73]  # 71 is linked by a variation only: that chip never read it
+        assert listed(producto="72") == [72]
+
+    @pytest.mark.parametrize(
+        "params", [{"estado": "active,sin_estado"}, {"tipo": "clasica"}, {"q": "MLA1"}, {"sin_producto": True}]
+    )
+    def test_a_filter_about_the_publications_leaves_them_out(self, db, params) -> None:
+        assert not {72, 73, 77} & set(keys(products.list_products(db, parse_filter(**params), "titulo", False, 50, 0)))
+
+    def test_estado_mla_asks_of_the_publications_so_it_leaves_them_out(self, db, store) -> None:
+        with store.begin() as conn:
+            seed.add_item(conn, "MLA73", status="closed", sub_status=["deleted"])
+            seed.add_link(conn, "MLA73", 73)
+        for state in ("activa", "pausada"):
+            page = products.list_products(db, parse_filter(estado_mla=state), "titulo", False, 50, 0)
+            assert not {72, 73, 77} & set(keys(page))
+
+    def test_con_mla_true_lists_only_the_ones_with_publications(self, db) -> None:
+        assert keys(products.list_products(db, parse_filter(con_mla=True), "titulo", False, 50, 0)) == [70, 71]
+
+    def test_the_export_and_the_find_read_the_same_rows_in_the_same_order(self, db) -> None:
+        ordered = products.ordered_product_keys(db, parse_filter(), "titulo", False, None)
+        assert ordered == self.ALL
+        page = products.products_for_keys(db, parse_filter(), [73, 70, 74])
+        assert (keys(page), page.mla_count) == ([73, 70], 1)  # 74 is banned
+        assert keys(products.products_for_keys(db, parse_filter(), [72])) == [72]
+
+    def test_the_bulk_set_never_takes_them_unasked(self, db) -> None:
+        """A price write over the filter reaches only products with publications."""
+        assert products.product_ids(db, parse_filter()).item_ids == [70, 71]
+        assert products.product_ids(db, parse_filter(q="antena")).item_ids == []
+
+    def test_a_pm_and_a_color_keep_theirs_in_the_list_and_in_the_cards(self, db, store) -> None:
+        with store.begin() as conn:
+            seed.create_presence_tables(conn, with_pricing=True)
+            conn.execute(text(seed.MARKUP_DDL))
+            conn.execute(
+                text("CREATE TABLE marcas_pm (id serial PRIMARY KEY, marca text, categoria text, usuario_id integer)")
+            )
+            conn.execute(text("UPDATE productos_erp SET categoria = 'Redes' WHERE item_id IN (70, 72)"))
+            conn.execute(text("INSERT INTO marcas_pm (marca, categoria, usuario_id) VALUES ('UBIQUITI', 'REDES', 1)"))
+        painted = dict(color_ids=frozenset({70, 72}), colored_ids=frozenset({70, 72, 73}), color_per_product=True)
+        for f, expected in (
+            (parse_filter(pms="1"), [72]),
+            (replace(parse_filter(colores="rojo"), **painted), [72, 70]),
+            (replace(parse_filter(colores="sin_color"), **painted), [77, 71]),
+        ):
+            assert keys(products.list_products(db, f, "titulo", False, 50, 0)) == expected
+            assert stats.compute(db, f, markups=False, producto_view=True)["total"] == len(expected)

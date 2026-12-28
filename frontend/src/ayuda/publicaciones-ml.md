@@ -83,6 +83,14 @@ Cifras: todos los números de la tabla (precio, ventas, markups, ageing, stocks 
 
 Etiquetas de un producto (vista **Producto**): las prearmadas (**2 listas**, o **1 disponible (upgrade)**) y el estado en el catálogo (trofeo si gana, apretón de manos si comparte el primer lugar, alerta si compite) se dibujan con un borde fino y su color en el texto y el ícono, sin relleno. Al pasar el mouse se ve el detalle, como antes.
 
+Productos sin publicaciones: la vista **Producto** lista todos los productos activos, también los que no tienen ninguna publicación viva en Mercado Libre, con o sin stock. Llevan al lado del nombre la etiqueta **Sin publicaciones**, o **Publicaciones borradas** si tuvieron y se borraron todas. El buscador los encuentra por código, EAN o nombre.
+
+- Las tarjetas de arriba (**Total Productos**, **Con Stock**, **Con Precio**, **Stock sin $**, **Altas** y **Markup Negativo**) también los cuentan: cada número es lo que lista su clic. Los indicadores de ventas y las demás vistas siguen contando solo publicaciones.
+- No tienen ventas ni cifras de publicaciones: al ordenar por una de esas columnas (el orden de entrada es por **Facturado 30D**) quedan al final, de mayor a menor o al revés. Para verlos intercalados, ordená por nombre; para ver solo esos, usá la tarjeta **Sin MLA**.
+- Un filtro sobre la publicación (estado, tipo, tienda, promo y similares) los deja afuera. Los filtros del producto (marca, categoría, PM, stock ERP) también se les aplican.
+- Las acciones masivas de precio y las listas de precios que toman todo el filtro no los incluyen. Para cambiarles el precio en masa, marcalos con su casilla o elegí la tarjeta **Sin MLA**. **Exportar CSV** sí los trae.
+- No aparecen los inactivos, los de categorías ocultas, los de la **Banlist** ni los marcados para no publicar en **Sin MLA**.
+
 Tarjeta **Sin MLA** (vista **Producto**): lista los productos que no tienen ninguna publicación viva en Mercado Libre. Entran los que nunca se publicaron y los que tienen stock y todas sus publicaciones borradas; estos últimos llevan la etiqueta **Publicaciones borradas** al lado del nombre. Si queda al menos una publicación, aunque esté pausada, el producto no está en esta lista.
 
 Stock: el grupo **Stock** tiene tres columnas, **ERP** (el stock del producto vinculado en el ERP), **Full** (lo que hay en Full de Mercado Libre) y **Total** (ERP + Full; si falta uno, suma el que hay, y muestra "—" solo si faltan los dos). Las tres se ordenan con un clic en su título. La cantidad publicada en Mercado Libre no es un stock real y no aparece como columna. Los botones de stock son **Full sin stock**, **Sin stock ERP** y **Con stock ERP**; un enlace guardado con el viejo **Sin stock propio** abre igual, sin ese filtro.

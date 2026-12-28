@@ -61,6 +61,21 @@ describe('BulkActions', () => {
     expect(screen.getByText(/3 publicaciones sin producto quedan afuera/i)).toBeInTheDocument();
   });
 
+  it('says in the Producto view that the products without publications are left out, unless they are the list', async () => {
+    resolved({ item_ids: [4101], count: 1, sin_producto: 0 });
+    const user = userEvent.setup();
+    const note = /productos sin publicaciones quedan afuera/i;
+    const { unmount } = renderBulk({ filters: { ...FILTERS, vista: 'producto', mla: '' } });
+    await screen.findByRole('button', { name: /acciones masivas \(1 producto\)/i });
+    await openMenu(user);
+    expect(screen.getByText(note)).toBeInTheDocument();
+    unmount();
+    renderBulk({ filters: { ...FILTERS, vista: 'producto', mla: 'sin_mla' } });
+    await screen.findByRole('button', { name: /acciones masivas \(1 producto\)/i });
+    await openMenu(user);
+    expect(screen.queryByText(note)).not.toBeInTheDocument();
+  });
+
   it('asks for no set while the screen is still settling its filters, and fails closed meanwhile; once, when settled', async () => {
     // pubml-lentitud S3: the first load (layer, preset) and a filter still waiting must not ask a set nobody acts on.
     resolved({ item_ids: [4101, 4102], count: 2, sin_producto: 0 });

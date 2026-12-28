@@ -309,7 +309,8 @@ const PRICE_LIST_EXPORT_PERMISSIONS = [
 ];
 
 const PRICE_LIST_SET =
-  'Se exportan los productos vinculados a las publicaciones de los filtros actuales; las publicaciones sin producto vinculado quedan afuera.';
+  'Se exportan los productos vinculados a las publicaciones de los filtros actuales; las publicaciones sin producto vinculado y los productos sin publicaciones quedan afuera.';
+const PRICE_LIST_SIN_MLA_SET = 'Se exportan los productos de la lista Sin MLA con los filtros actuales.';
 
 // The r / w / o toggles (S9): the `pricePermissions` flag each needs, and its name in the messages.
 const TOGGLE_PERMISSION = {
@@ -1286,7 +1287,7 @@ function PublicacionesMLScreen() {
           filtrosActivos={{}}
           showToast={showToast}
           resolverProductos={resolvePriceListProducts}
-          descripcionConjunto={PRICE_LIST_SET}
+          descripcionConjunto={sinMla ? PRICE_LIST_SIN_MLA_SET : PRICE_LIST_SET}
         />
       )}
       <Toast

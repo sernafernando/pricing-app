@@ -10,7 +10,7 @@ import { PRODUCT_SORTS } from '../../hooks/usePublicacionesMLFilters';
 import PrearmadaBadge from '../PrearmadaBadge';
 import PxqTramosBadge from '../PxqTramosBadge';
 import CatalogStatusBadge from '../CatalogStatusBadge';
-import AllDeletedBadge from './AllDeletedBadge';
+import UnpublishedBadge from './UnpublishedBadge';
 
 /**
  * Producto view of Publicaciones ML, like Métricas ML's: one row per product
@@ -108,7 +108,7 @@ export default function ProductoTable({
               const { node } = row;
               const badges = (
                 <>
-                  <AllDeletedBadge allDeleted={node.allDeleted} />
+                  <UnpublishedBadge node={node} />
                   <PrearmadaBadge outline stats={prearmadasStats[node.productoItemId]} />
                   <PxqTramosBadge tramos={node.pxqTramos} precioDesde={node.pxqPrecioDesde} />
                   <CatalogStatusBadge product={listingById.get(Number(node.productoItemId))} />

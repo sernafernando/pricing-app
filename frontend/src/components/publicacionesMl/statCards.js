@@ -1,6 +1,7 @@
 /**
  * Productos' stat cards (`Productos.jsx` StatCards, `useProductosFilters` `aplicarFiltroStat`) on Publicaciones ML
- * (S12d4). Each figure is a count of linked products over the screen's filters (`GET /view/stats`), and its click
+ * (S12d4). Each figure is a count of products over the screen's filters (`GET /view/stats`; in the Producto view the
+ * ones without publications too, as its list has them), and its click
  * applies the card's filter with these URL keys and values (`usePublicacionesMLFilters`): the card's own filter
  * replaces every other filter a card sets, the rest of the screen's filters (search, brands, ...) stay.
  */

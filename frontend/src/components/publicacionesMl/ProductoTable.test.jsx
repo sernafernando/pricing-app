@@ -130,6 +130,23 @@ describe('the product rows', () => {
     expect(within(rowOf('Nunca publicado')).queryByText('Publicaciones borradas')).not.toBeInTheDocument();
   });
 
+  it('say when a product has no publication, in the list with the others, and give it nothing to open', async () => {
+    publicacionesMlAPI.products.mockResolvedValue({
+      data: productsResponse([
+        ...PRODUCT_ROWS,
+        makeProductRow({ key: '4103', product_item_id: 4103, descripcion: 'Nunca publicado', publications_count: 0, metrics: null }),
+        makeProductRow({ key: '4104', product_item_id: 4104, descripcion: 'Borrado', publications_count: 0, metrics: null, all_deleted: true }),
+      ]),
+    });
+    render(<Harness />);
+    const row = (await screen.findByText('Nunca publicado')).closest('tr');
+    expect(within(row).getByText('Sin publicaciones')).toBeInTheDocument();
+    expect(within(row).queryByRole('button', { name: 'Abrir Nunca publicado' })).not.toBeInTheDocument();
+    expect(within(rowOf('Borrado')).getByText('Publicaciones borradas')).toBeInTheDocument();
+    expect(screen.getAllByText('Sin publicaciones')).toHaveLength(1); // neither the published ones nor "Sin producto"
+    expect(screen.getByRole('button', { name: 'Abrir Router Archer AX55' })).toBeInTheDocument();
+  });
+
   it("carry Productos' catalog-competition badge beside the name, from the product's own listing", async () => {
     const prices = {
       byId: new Map([[4101, { item_id: 4101, has_catalog: true, catalog_status: 'competing', catalog_price_to_win: 870.1 }]]),
