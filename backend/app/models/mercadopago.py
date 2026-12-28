@@ -65,6 +65,7 @@ class MpInforme(Base):
         ),
         Index("ix_mp_informes_desde_hasta", "desde", "hasta"),
         Index("ix_mp_informes_pedido_at", "pedido_at"),
+        Index("ix_mp_informes_pedido_por_id", "pedido_por_id"),
     )
 
 

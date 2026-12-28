@@ -100,6 +100,8 @@ def listar_transferencias(
     _usuario: Usuario = Depends(require_permiso(PERMISO)),
     db: Session = Depends(get_db),
 ) -> TransferenciasResponse:
+    """The received ones are read live from Mercado Pago; the sent ones, from the reports we hold. A day without its
+    report is told in `enviadas.tramos`: it is never a day with no transfers."""
     try:
         return transferencias.consultar(db, desde, hasta, sentido, importe, operacion, limit, offset)
     except informes.RangoInvalido as exc:

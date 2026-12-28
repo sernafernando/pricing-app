@@ -445,6 +445,20 @@ def test_other_dates_only_ask_for_the_days_the_unread_report_lacks(
     assert db.query(MpInforme).count() == 2
 
 
+def test_without_reports_left_today_the_unread_one_is_still_read(
+    client, auth_headers, ver, mp, correr, db, monkeypatch
+):
+    mp.archivo = ARCHIVO.replace("PAYER_NAME", "COLUMNA_NUEVA").encode()
+    _informe_listo(mp, client, auth_headers, correr)
+    mp.archivo = ARCHIVO.encode()
+    monkeypatch.setattr(settings, "MP_REPORTS_PER_USER_PER_DAY", 1)
+    _media_hora_despues(monkeypatch)
+    assert _pedir(client, auth_headers, "2026-11-01", "2026-11-05").status_code == 429
+    db.rollback()  # the request's session ends there: what was not committed is lost
+    correr()
+    assert db.query(MpInforme).one().estado == LISTO and len(mp.creados) == 1
+
+
 def test_an_unread_report_mercado_pago_no_longer_has_can_be_asked_again(
     client, auth_headers, ver, mp, correr, db, monkeypatch
 ):

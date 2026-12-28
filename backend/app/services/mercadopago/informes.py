@@ -212,6 +212,7 @@ def pedir(db: Session, desde: date, hasta: date, usuario_id: int) -> bool:
         necesarios = len(nuevos) or 1
         for usados, limite, quien in cupos:
             if usados + necesarios > limite:
+                db.commit()  # what is only read again does not wait for the limits
                 raise SinCupo(
                     f"Hacen falta {necesarios} informes nuevos y hoy quedan {max(limite - usados, 0)} "
                     f"de {limite} {quien}"

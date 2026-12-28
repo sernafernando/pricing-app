@@ -43,6 +43,7 @@ def upgrade() -> None:
     )
     op.create_index("ix_mp_informes_desde_hasta", "mp_informes", ["desde", "hasta"])
     op.create_index("ix_mp_informes_pedido_at", "mp_informes", ["pedido_at"])
+    op.create_index("ix_mp_informes_pedido_por_id", "mp_informes", ["pedido_por_id"])
     op.create_table(
         "mp_transferencias",
         sa.Column("id", sa.BigInteger(), primary_key=True),
