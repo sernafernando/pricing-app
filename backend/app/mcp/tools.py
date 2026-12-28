@@ -57,6 +57,7 @@ EXCLUDED_ROUTES: dict[str, str] = {
     "/api/ventas-fuera-pedidos/opciones": VENTA_EN_PRUEBAS,
     "/api/ventas-fuera-pedidos/clientes": VENTA_EN_PRUEBAS,
     "/api/ventas-fuera-pedidos/clientes/{cust_id}": VENTA_EN_PRUEBAS,
+    "/api/ventas-fuera-pedidos/odoo": VENTA_EN_PRUEBAS,
     "/api/ventas-fuera-pedidos/productos": VENTA_EN_PRUEBAS,
     "/api/ventas-fuera-pedidos/productos/elegidos": VENTA_EN_PRUEBAS,
     "/api/ventas-ml/exportar-operaciones": "file export (xlsx); the same rows are read through ventas_ml_detalladas",

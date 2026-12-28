@@ -9,8 +9,8 @@ first full load turns it on (`is_on`).
 - The source is `tb_customer`, which holds GBP's data with the corrections made in Pricing over it, the phones and
   emails added in Pricing, and the IVA condition an order would use (`clientes_condicion_iva`). GBP is not called.
 - In order: who bought por fuera, then the rest with an 11-digit document, then everybody else (`Step`).
-- A customer gets its `odoo_clientes` row when Odoo has accepted it, never before: a `pendiente` row would go to the
-  one-by-one queue of the customers created from Pricing.
+- A customer gets its `odoo_clientes` row when Odoo has accepted it, or before, when it is chosen in a sale: that one
+  waits as `pendiente` and goes alone (`add_waiting`, `send_waiting`; `on_choice`), with the load on or off.
 - Safe to stop and repeat: each batch is saved, and the addon looks a customer up by its number before creating it. It
   stops when a call to Odoo fails (`Interrupted`); a customer Odoo refuses only is counted, and tried in the next run.
 - Left out: our own company; and, until a person links it, a customer whose document an Odoo contact without a Pricing
@@ -66,6 +66,10 @@ ON = "activa"
 # More changes than this at once in customers already in Odoo are a broken source, not work to do.
 JUMP_MIN, JUMP_PERCENT = 500, 5
 WITH_ARCHIVED = {"active_test": False}
+# Why one that waits did not go (`send_waiting`).
+HELD = "held"
+REFUSED = "refused"
+NOT_IN_PRICING = "not_in_pricing"
 
 _T = TBCustomer.__table__
 _O = OdooCliente.__table__
@@ -386,42 +390,49 @@ def _plan(
     return plan
 
 
-def _save(sent: Sequence[tuple[Customer, dict[str, Any], int, bool]], started: datetime) -> None:
-    """The customers Odoo accepted: `(customer, values, contact id, whether a load created it)`."""
+def _record(customer: Customer) -> dict[str, Any]:
+    """The customer's own columns of its row."""
+    values = odoo_values(customer, _CODES)
+    document = read_document(customer.document, customer.gbp_document_type)
+    row = {
+        "pricing_cust_id": customer.pricing_cust_id,
+        "gbp_cust_id": customer.pricing_cust_id,
+        "nombre": values["name"],
+        "documento_tipo": document.type,
+        "documento": document.number,
+        "email": values["email"] or None,
+        "telefono": values["phone"] or None,
+        "direccion": values["street"] or None,
+        "localidad": values["city"] or None,
+        "codigo_postal": values["zip"] or None,
+        "condicion_fiscal": customer.condition or None,
+        "origen": "backfill",
+        "active": customer.active,
+        "block_reason": values["pricing_block"] or None,
+    }
+    for name, value in row.items():
+        # Odoo has it whole; ours is a copy, and a text too long for it must not stop the load.
+        if isinstance(value, str) and (size := getattr(_O.c[name].type, "length", None)):
+            row[name] = value[:size]
+    return row
+
+
+def _save(sent: Sequence[tuple[Customer, int, bool]], started: Optional[datetime]) -> None:
+    """The customers Odoo accepted: `(customer, contact id, whether it was created now)`."""
     now = datetime.now(UTC)
-    rows = []
-    for customer, values, contact_id, created in sent:
-        document = read_document(customer.document, customer.gbp_document_type)
-        rows.append(
-            {
-                "pricing_cust_id": customer.pricing_cust_id,
-                "gbp_cust_id": customer.pricing_cust_id,
-                "odoo_partner_id": contact_id,
-                "nombre": values["name"],
-                "documento_tipo": document.type,
-                "documento": document.number,
-                "email": values["email"] or None,
-                "telefono": values["phone"] or None,
-                "direccion": values["street"] or None,
-                "localidad": values["city"] or None,
-                "codigo_postal": values["zip"] or None,
-                "condicion_fiscal": customer.condition or None,
-                "odoo_estado": ODOO_CREADO,
-                "odoo_ultimo_error": None,
-                "origen": "backfill",
-                "active": customer.active,
-                "block_reason": values["pricing_block"] or None,
-                "sent_hash": _hash(customer),
-                "synced_at": now,
-                "load_run": started,
-                "created_by_load": created,
-            }
-        )
-    for row in rows:
-        for name, value in row.items():
-            # Odoo has it whole; ours is a copy, and a text too long for it must not stop the load.
-            if isinstance(value, str) and (size := getattr(_O.c[name].type, "length", None)):
-                row[name] = value[:size]
+    rows = [
+        {
+            **_record(customer),
+            "odoo_partner_id": contact_id,
+            "odoo_estado": ODOO_CREADO,
+            "odoo_ultimo_error": None,
+            "sent_hash": _hash(customer),
+            "synced_at": now,
+            "load_run": started,
+            "created_by_load": created,
+        }
+        for customer, contact_id, created in sent
+    ]
     statement = insert(_O).values(rows)
     new = statement.excluded
     # A customer created here must keep a document, whatever GBP says now.
@@ -441,12 +452,7 @@ def _save(sent: Sequence[tuple[Customer, dict[str, Any], int, bool]], started: d
         db.execute(
             update(_O)
             .where(
-                or_(
-                    *(
-                        and_(_O.c.odoo_partner_id == c, _O.c.pricing_cust_id != cu.pricing_cust_id)
-                        for cu, _, c, _ in sent
-                    )
-                )
+                or_(*(and_(_O.c.odoo_partner_id == c, _O.c.pricing_cust_id != cu.pricing_cust_id) for cu, c, _ in sent))
             )
             .values(
                 odoo_partner_id=None,
@@ -458,7 +464,8 @@ def _save(sent: Sequence[tuple[Customer, dict[str, Any], int, bool]], started: d
         db.execute(statement.on_conflict_do_update(index_elements=[_O.c.pricing_cust_id], set_=changes))
 
 
-def _send(odoo: _Odoo, ids: Sequence[int], fiscal: FiscalIds, started: datetime, summary: Summary) -> None:
+def _send(odoo: _Odoo, ids: Sequence[int], fiscal: FiscalIds, started: Optional[datetime], summary: Summary) -> None:
+    """`started`: the run they are of, None for one that goes alone, which undoing a run leaves."""
     with get_background_db() as db:
         customers = read_customers(db, ids)  # again: the plan may be hours old
         being_created = _being_created(db, customers)
@@ -469,11 +476,11 @@ def _send(odoo: _Odoo, ids: Sequence[int], fiscal: FiscalIds, started: datetime,
     values = [odoo_values(c, fiscal) for c in customers]
     answers = odoo.load(values)
     accepted = []
-    for customer, sent, answer in zip(customers, values, answers, strict=True):
+    for customer, answer in zip(customers, answers, strict=True):
         if "error" in answer:
             summary.refused[customer.pricing_cust_id] = str(answer["error"])
             continue
-        accepted.append((customer, sent, int(answer["id"]), bool(answer["loaded"])))
+        accepted.append((customer, int(answer["id"]), bool(answer["loaded"])))
         summary.created += bool(answer["created"])
         summary.updated += not answer["created"]
     if accepted:
@@ -536,6 +543,37 @@ def run(
             _set_switch(ON)
         logger.info("odoo.clientes_carga: %s", summary.counts())
         return summary
+
+
+# --- One by one, when it is chosen in a sale (`on_choice`) ----------------------------------------------------------
+
+
+def add_waiting(db: Session, cust_id: int) -> bool:
+    """Its row, to be sent; two at once leave one. False, and no row, when it does not exist, is our own company, or its
+    create from Pricing is not confirmed yet. Does not commit."""
+    customers = read_customers(db, [cust_id])
+    own = _digits(settings.AFIP_CUIT)
+    if not customers or (own and _digits(customers[0].document) == own) or _being_created(db, customers):
+        return False
+    db.execute(insert(_O).values(_record(customers[0]) | {"odoo_estado": ODOO_PENDIENTE}).on_conflict_do_nothing())
+    return True
+
+
+def send_waiting(ids: Sequence[int]) -> dict[int, str]:
+    """Send these waiting customers as a run would, and return why each of the ones that did not go. The full load may
+    run at the same time: the addon looks each one up by its number, which is unique there. Raises an `OdooError` or
+    `OdooNoConfigurado` when it is nobody's data."""
+    odoo = _Odoo()
+    fiscal, unlinked = odoo.fiscal_ids(), odoo.unlinked()
+    with get_background_db() as db:
+        customers = read_customers(db, ids)
+    documents = {c.pricing_cust_id: read_document(c.document, c.gbp_document_type).number for c in customers}
+    failed = dict.fromkeys(set(ids) - documents.keys(), NOT_IN_PRICING)
+    failed |= {number: HELD for number, document in documents.items() if document in unlinked}
+    summary = Summary()
+    if rest := [number for number in documents if number not in failed]:
+        _send(odoo, rest, fiscal, None, summary)
+    return failed | dict.fromkeys(summary.refused, REFUSED)
 
 
 # --- Undoing -------------------------------------------------------------------------------------------------------
