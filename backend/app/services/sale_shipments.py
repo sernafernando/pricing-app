@@ -246,7 +246,7 @@ def load(db: Session, usuario: Usuario, pedido_id: int, data: NewShipmentIn) -> 
         creado_por_usuario_id=usuario.id,
         sale_order_id=pedido.id,
     )
-    changes = _charge(db, pedido, shipment, data, usuario)
+    changes = _charge(db, pedido, shipment, data, usuario, new=True)
     document_history.record(
         db, SALES_ORDER, pedido.id, f"Cargó el envío {shipment.shipping_id}", user_id=usuario.id, changes=changes
     )
@@ -298,10 +298,10 @@ def correct(
 
 
 def _charge(
-    db: Session, pedido: VentaPedido, shipment: EtiquetaEnvio, data: ShipmentIn, usuario: Usuario
+    db: Session, pedido: VentaPedido, shipment: EtiquetaEnvio, data: ShipmentIn, usuario: Usuario, *, new: bool = False
 ) -> list[Change]:
     try:
-        return sale_shipping_charge.put(db, pedido, shipment, data.charge, usuario.id)
+        return sale_shipping_charge.put(db, pedido, shipment, data.charge, usuario.id, new=new)
     except sale_shipping_charge.PriceNeeded as error:
         raise DatosInvalidos(str(error)) from error
 

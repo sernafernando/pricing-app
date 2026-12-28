@@ -203,6 +203,7 @@ export default function SaleShipments({ saleId, version, cancelled, unsaved, onC
   } else if (data.shipments.length === 0 && (!data.enabled || cancelled)) return null;
 
   const active = data?.shipments.filter(isActive) ?? [];
+  const anyCharged = Boolean(data?.shipments.some((s) => s.charge));
   const correct = (s, on) =>
     open(s, { shippingId: s.shipping_id, charge: chargeForm(s.charge, data.can_charge && (on || Boolean(s.charge))) });
   const editingCharge = editing && data?.shipments.find((s) => s.shipping_id === editing.shippingId)?.charge;
@@ -294,7 +295,7 @@ export default function SaleShipments({ saleId, version, cancelled, unsaved, onC
                 onClick={() =>
                   open(data.prefill, {
                     seen: active.length,
-                    charge: chargeForm(null, data.can_charge && !data.shipments.some((s) => s.charge)),
+                    charge: chargeForm(null, data.can_charge && !anyCharged),
                   })
                 }
               >
@@ -321,7 +322,8 @@ export default function SaleShipments({ saleId, version, cancelled, unsaved, onC
                 form={editing.form}
                 charge={editing.charge}
                 saved={editingCharge}
-                optional={!editingCharge && data.shipments.some((s) => s.charge)}
+                optional={!editingCharge && (Boolean(editing.shippingId) || anyCharged)}
+                another={anyCharged}
                 onChange={(changes) => setEditing((now) => ({ ...now, charge: { ...now.charge, ...changes } }))}
               />
             )

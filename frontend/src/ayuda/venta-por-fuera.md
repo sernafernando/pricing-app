@@ -70,7 +70,7 @@ Al cargar el envío, la venta suma sola una línea **Gastos de envío**, con el 
 - **Otro precio:** escribilo en la línea. Queda ese aunque cambie la dirección, y al lado aparece **Usar el de la tabla** para volver.
 - **Si cambian la dirección, el transporte o los productos**, el precio de la tabla se calcula de nuevo. Si cambia la tabla, las ventas ya cargadas no se mueven.
 - **Si falta algo** (el código postal no tiene zona, un producto no tiene medidas o no hay un precio cargado), la ventana lo pide. Nunca se cobra $ 0 sin que alguien lo decida.
-- **Un segundo envío** no se cobra solo: marcá **Cobrarle también este envío al cliente** en la ventana, o tocá **Cobrar este envío** en la caja.
+- **Un segundo envío** no se cobra solo: marcá **Cobrarle también este envío al cliente** en la ventana, o tocá **Cobrar este envío** en la caja. Corregir un envío que no se cobra no cambia lo que paga el cliente, tampoco si el primero se canceló.
 - **Si el envío se cancela o se borra**, acá o en Envíos Flex, la línea se va sola mientras la venta no esté facturada.
 - **Con la venta ya facturada**, el envío se carga igual, la factura no cambia y la caja dice **No se le cobra**.
 - **El precio del pedido** no toca el envío: la diferencia la toman los productos.

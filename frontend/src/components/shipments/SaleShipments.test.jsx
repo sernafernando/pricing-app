@@ -353,6 +353,23 @@ describe('what the customer is charged', () => {
     expect(api.put.mock.calls[0][1].charge).toEqual({ size: null, price: null, waived: false });
   });
 
+  it('correcting one that is not charged says so, and charges it only on purpose', async () => {
+    const user = userEvent.setup();
+    const sale = withCharges(null); // a resend: the first one, that was charged, was cancelled
+    await showCharging(sale);
+    await user.click(button('Corregir'));
+    const box = dialog().getByLabelText('Cobrarle este envío al cliente');
+    expect(box).not.toBeChecked();
+    expect(dialog().queryByLabelText(/Se le cobra al cliente/)).toBeNull();
+    api.put.mockResolvedValue({ data: sale });
+    await user.click(dialog().getByRole('button', { name: 'Guardar' }));
+    await screen.findByRole('status');
+    expect(api.put.mock.calls[0][1].charge).toBeUndefined();
+    await user.click(button('Corregir'));
+    await user.click(dialog().getByLabelText('Cobrarle este envío al cliente'));
+    expect(await dialog().findByLabelText(/Se le cobra al cliente/)).toBeEnabled();
+  });
+
   it('correcting keeps what a person decided', async () => {
     const user = userEvent.setup();
     await showCharging(withCharges({ ...TYPED, size: 'grande', size_by_hand: true }));

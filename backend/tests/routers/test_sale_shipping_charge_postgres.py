@@ -480,15 +480,16 @@ def test_back_it_charges_what_it_did_also_when_the_table_cannot_say_it(client, d
     assert _history(db)[-1][1] == [(None, "$ 4.000,00 con IVA")]
 
 
-def test_back_without_a_price_the_history_says_it_is_not_charged(client, db, usuario) -> None:
+@pytest.mark.parametrize("zip_code", ["1800", "5000"])  # with a zone, and without one
+def test_one_that_was_never_charged_is_not_when_it_goes_again(client, db, usuario, zip_code) -> None:
     sale = _small(client)
     first = _loaded(client, sale)
-    second = _loaded(client, sale, seen=1, zip_code="5000")  # nobody charged it, and its zone is not known
+    second = _loaded(client, sale, seen=1, zip_code=zip_code)
     _flag(client, usuario, first, "envio_cancelado")
     _flag(client, usuario, second, "envio_cancelado")
     _flag(client, usuario, second, None)
-    assert _charged(client, sale) == []
-    assert _history(db)[-1][1] == [(None, "Nada: falta el precio")]
+    assert (_sale(client, sale)["total"], _charged(client, sale)) == ("1000.00", [])
+    assert _history(db)[-1][1] == []
 
 
 def test_deleted_in_envios_it_is_not_charged(client, db, usuario) -> None:
@@ -519,6 +520,46 @@ def test_the_line_is_not_taken_out_nor_added_by_hand(client) -> None:
 
 
 # --- More than one ------------------------------------------------------------------------------------------------
+
+
+def _fix_phone(client, sale: dict, shipment: dict, **changes):
+    url = f"{URL}/{sale['id']}/envios/{shipment['shipping_id']}"
+    return client.put(url, json=_data(phone="11 5555-0000", **changes))
+
+
+@pytest.mark.parametrize("zip_code", ["1800", "5000"])  # with a zone, and without one
+def test_correcting_a_resend_that_is_not_charged_does_not_charge_it(client, db, usuario, zip_code) -> None:
+    sale = _small(client)
+    first = _loaded(client, sale)
+    resend = _loaded(client, sale, seen=1, zip_code=zip_code)
+    _flag(client, usuario, first, "envio_cancelado")
+    before = _sale(client, sale)
+    usuario._permisos_cache = {PERMISO, LOAD}
+    r = _fix_phone(client, sale, resend, zip_code=zip_code)
+    assert r.status_code == 200, r.text
+    after = _sale(client, sale)
+    assert (after["total"], after["lineas"], after["actualizado_el"]) == (
+        "1000.00",
+        before["lineas"],
+        before["actualizado_el"],
+    )
+    assert _history(db)[-1][1] == [(None, "11 5555-0000")]
+    # On purpose it is.
+    assert _fix_phone(client, sale, resend, zip_code=zip_code, charge={"price": "100"}).status_code == 200
+    assert _sale(client, sale)["total"] == "1100.00"
+
+
+def test_nor_one_that_was_charged_before_another_took_its_place(client, usuario) -> None:
+    sale = _small(client)
+    first = _loaded(client, sale)
+    _flag(client, usuario, first, "envio_cancelado")
+    usuario._permisos_cache = {PERMISO, LOAD}
+    second = _loaded(client, sale)
+    _flag(client, usuario, first, None)  # the second one is charged: this one is not
+    _flag(client, usuario, second, "envio_cancelado")
+    usuario._permisos_cache = {PERMISO, LOAD}
+    assert _fix_phone(client, sale, first).status_code == 200
+    assert _sale(client, sale)["total"] == "1000.00"
 
 
 def test_a_second_one_is_charged_only_when_somebody_says_so(client, db) -> None:

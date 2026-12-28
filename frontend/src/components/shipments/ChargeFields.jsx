@@ -31,16 +31,16 @@ function useQuote(url, { zip_code: zipCode, transporte_id: transport }, size) {
 
 /**
  * What the customer is charged, in the shipment's window. `charge`: `utils/shippingCharge`. `saved`: what it was charged,
- * whose price stays while its zone and size do. `optional`: another shipment is charged already, so this one is only
- * when it is asked for.
+ * whose price stays while its zone and size do. `optional`: this one is only when it is asked for, because `another` is
+ * charged already or because it was not until now.
  */
-export default function ChargeFields({ url, form, charge, saved, optional, onChange }) {
+export default function ChargeFields({ url, form, charge, saved, optional, another, onChange }) {
   return (
     <>
       {optional && (
         <label className={styles.checkField}>
           <input type="checkbox" checked={charge.on} onChange={(e) => onChange({ on: e.target.checked })} />
-          Cobrarle también este envío al cliente
+          {another ? 'Cobrarle también este envío al cliente' : 'Cobrarle este envío al cliente'}
         </label>
       )}
       {charge.on && <Fields url={url} form={form} charge={charge} saved={saved} onChange={onChange} />}

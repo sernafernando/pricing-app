@@ -6,7 +6,8 @@
 - A person's price stays. The one of the table is offered next to it.
 - Given for free (`waived`) it is worth 0, and keeps the price it had, who did it and when. It stays so until somebody
   charges it again.
-- The first shipment of a sale is charged. Another one, only when somebody says so.
+- The first shipment of a sale is charged when it is loaded. Another one, only when somebody says so: correcting one that
+  is not charged never charges it.
 - Only a draft that is not invoiced changes: afterwards the shipment comes and goes, and the sale stays as it is.
 
 The callers have the sale locked (`ventas_pedidos.tomar`), and commit. Who loads and corrects is `services/sale_shipments`;
@@ -169,16 +170,20 @@ def put(
     wanted: Optional[ChargeIn],
     user_id: Optional[int],
     *,
+    new: bool = False,
     back: bool = False,
 ) -> list[Change]:
     """The shipment was loaded or corrected. `wanted`: what the person asked for, None when they said nothing. What
-    changed, for the history. `back`: with what it charged, whatever the table says now. Raises `PriceNeeded`."""
+    changed, for the history. One that is not charged enters by itself only when it is `new`, or when it goes again
+    (`back`): with what it charged, whatever the table says now. Raises `PriceNeeded`."""
     if not is_open(db, sale):
         return []
     line = _line_of(sale, shipment.id)
-    if line is None and wanted is None and any(ln.item_id == ITEM for ln in sale.lineas):
-        return []
     charge = db.get(SaleShippingCharge, shipment.id)
+    if line is None and wanted is None:
+        enters = new or (back and charge is not None)
+        if not enters or any(ln.item_id == ITEM for ln in sale.lineas):
+            return []
     if wanted is None:
         wanted = as_it_is(charge) if charge else ChargeIn()
     quoted = quote(db, shipment, charge, products_of(sale.lineas), wanted)
@@ -224,12 +229,8 @@ def take_out(db: Session, sale: VentaPedido, shipment_ids: Iterable[int]) -> lis
 
 
 def bring_back(db: Session, sale: VentaPedido, shipment: EtiquetaEnvio) -> list[Change]:
-    """It goes again: with what it charged, if nothing else is charged in the meantime. Without a price nobody is there
-    to say it: the sale's history and its box show that it is not charged."""
-    try:
-        return put(db, sale, shipment, None, None, back=True)
-    except PriceNeeded:
-        return [Change(label="Se le cobra al cliente", before=None, after="Nada: falta el precio")]
+    """It goes again: with what it charged, if it did and nothing else is charged in the meantime."""
+    return put(db, sale, shipment, None, None, back=True)
 
 
 def of_no_shipment(db: Session, sale: VentaPedido) -> list[VentaPedidoLinea]:
