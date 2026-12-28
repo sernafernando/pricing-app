@@ -3,7 +3,8 @@
 - With serial: one row per unit, pointing at it. A unit is in one live sale at most, whatever two people do at once.
 - Without: how many were ticked by their EAN, or counted by hand when the box has none (`by_hand`).
 - By product, not by line of the sale: saving a draft makes its lines again. A part of a PC is ticked as itself.
-- A row taken out stays, with who and when. Annulling the sale takes out all of its rows.
+- A row taken out stays, with who and when. Annulling the sale takes out all of its rows, unless the boxes left.
+- `returned`: it went out in that sale and the customer gave it back. It is taken out too.
 """
 
 from sqlalchemy import Boolean, CheckConstraint, Column, DateTime, ForeignKey, Index, Integer, text
@@ -29,10 +30,13 @@ class SaleUnit(Base):
     removed_at = Column(DateTime(timezone=True), nullable=True)
     removed_by_id = Column(Integer, ForeignKey("usuarios.id", ondelete="RESTRICT"), nullable=True)
 
+    returned = Column(Boolean, nullable=False, default=False, server_default=false())
+
     __table_args__ = (
         CheckConstraint("quantity > 0", name="ck_sale_units_quantity"),
         CheckConstraint("serial_unit_id IS NULL OR (quantity = 1 AND NOT by_hand)", name="ck_sale_units_serial"),
         CheckConstraint("sale_id IS NOT NULL OR serial_unit_id IS NOT NULL", name="ck_sale_units_sale"),
+        CheckConstraint("NOT returned OR removed_at IS NOT NULL", name="ck_sale_units_returned"),
         Index(
             "uq_sale_units_serial_unit_id",
             "serial_unit_id",

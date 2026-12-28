@@ -289,6 +289,14 @@ def cancel_for_sale(db: Session, pedido_id: int, reason: str, user_id: int) -> i
     return len(waiting)
 
 
+def boxes_left(db: Session, pedido_id: int) -> bool:
+    """Some shipment of the sale is on its way, or arrived."""
+    shipments = select(EtiquetaEnvio).where(
+        EtiquetaEnvio.sale_order_id == pedido_id, EtiquetaEnvio.flag_envio.is_(None)
+    )
+    return any(_is_on_its_way(s) for s in db.scalars(shipments))
+
+
 def _take(db: Session, usuario: Usuario, pedido_id: int) -> VentaPedido:
     ventas_fuera_pedidos.exigir_acceso(db, usuario, pedido_id)
     if not settings.SALE_SHIPMENTS_ENABLED:

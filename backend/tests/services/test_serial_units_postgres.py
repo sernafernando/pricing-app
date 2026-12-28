@@ -515,6 +515,38 @@ def test_two_people_never_sell_the_same_unit_nor_take_out_one_being_sold(committ
         assert stock(db, [MONITOR]) == {MONITOR: 0}
 
 
+def test_turning_it_off_while_the_first_unit_is_scanned_leaves_it_free(committed: sessionmaker) -> None:
+    with committed() as db:
+        db.add(Configuracion(clave=serial_loading.SINCE, valor="2026-12-01"))
+        load(db, _arrive(db, _purchase(db), 1), ["A"], _user(db))
+        sale = _sale(db)
+        db.commit()
+
+    def turn_off(db: Session) -> str:
+        serial_loading.turn_off(db)
+        return f"{sale_units.release_not_invoiced(db)} freed"
+
+    assert _while_it_is_scanned(committed, sale, turn_off) == "1 freed"
+    with committed() as db:
+        assert stock(db, [MONITOR]) == {MONITOR: 1}
+
+
+def test_loading_a_unit_that_was_sold_as_gbps_makes_it_pricings(committed: sessionmaker) -> None:
+    with committed() as db:
+        user, line, sale = _user(db), _arrive(db, _purchase(db), 2), _sale(db)
+        for serial in ("A", "B"):
+            unit = serial_units.from_gbp(db, serial, MONITOR, 77, user)
+            assert unit is not None
+        db.add(SaleUnit(sale_id=sale, item_id=MONITOR, serial_unit_id=unit.id))
+        db.flush()
+        assert stock(db, [MONITOR]) == {MONITOR: 0}  # GBP's stock, not ours
+        loaded = load(db, line, ["a", "b"], user)
+        assert ([u.serial for u in loaded.units], loaded.rejected) == (["A", "B"], [])
+        assert stock(db, [MONITOR]) == {MONITOR: 1}
+        assert serial_units.from_gbp(db, "A", MONITOR, 77, user) is None  # Pricing decides on it now
+        assert [u.serials for u in serial_units.of_purchase(db, line.pedido_id)] == [2]
+
+
 def test_the_script_only_fails_for_pricing(
     committed: sessionmaker, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
 ) -> None:
@@ -599,6 +631,7 @@ def test_migration(engine: Engine) -> None:  # noqa: F811 - the fixture above
         _migrate(eng, "upgrade")
         built = _shape(eng)
         built["columns"]["usuario_id"] = ("INTEGER", True)  # 20270208 lets it be empty
+        built["columns"]["gbp_is_id"] = ("BIGINT", True)  # 20270213 adds it
         assert built == _shape(engine)
         with eng.begin() as conn:
             conn.execute(text(insert))

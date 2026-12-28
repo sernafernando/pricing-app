@@ -423,7 +423,9 @@ def test_the_migration_moves_the_sold_trial_serial_and_back(engine: Engine) -> N
     ]
     with throwaway_schema("sale_units", [], setup) as eng:
         _step(eng, "upgrade")
-        assert _shape(eng) == _shape(engine)
+        now = _shape(engine)
+        del now["columns"]["returned"], now["checks"]["ck_sale_units_returned"]  # 20270213 adds them
+        assert _shape(eng) == now
         assert not inspect(eng).has_table("product_serials")
         ticks = "SELECT u.serial, s.sale_id, s.item_id FROM sale_units s JOIN serial_units u ON u.id = s.serial_unit_id ORDER BY 1"
         with eng.begin() as conn:

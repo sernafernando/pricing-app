@@ -37,7 +37,9 @@ function Chips({ part, canChange, onTakeOut, onStartOver }) {
     return (
       <div className={serials.chips}>
         {part.serials.map((tick) => (
-          <Chip key={tick.id} what={tick.serial} onRemove={canChange && (() => onTakeOut(tick))}>{tick.serial}</Chip>
+          <Chip key={tick.id} what={tick.serial} onRemove={canChange && (() => onTakeOut(tick))}>
+            {tick.serial}{tick.returned && ' (devuelta)'}
+          </Chip>
         ))}
         {Array.from({ length: places }, (_, index) => <Empty key={index}>Falta la serie</Empty>)}
         {left > places && <Empty>y {left - places} más</Empty>}

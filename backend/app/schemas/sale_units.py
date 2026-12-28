@@ -11,6 +11,7 @@ from pydantic import BaseModel, Field
 class TickOut(BaseModel):
     id: int
     serial: str
+    returned: bool = Field(False, description="The customer gave it back after the invoice")
 
 
 class PartOut(BaseModel):

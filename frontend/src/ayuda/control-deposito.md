@@ -18,6 +18,8 @@ Debajo hay tarjetas de estado (Pendiente, RMA, Depósito, No Baja) que funcionan
 
 La tabla muestra Serie, EAN, Producto, Caso, Estado, fecha de escaneo en RMA y en depósito, y acciones. Si tenés permiso adicional, el botón **No baja** abre una ventana de confirmación donde hay que escribir la palabra indicada y un motivo.
 
+Si la serie se vendió en una **Venta por fuera** pistoleada, al pasar a Depósito el aviso dice si ya **se puede vender de nuevo** o si falta que RMA la marque apta para la venta.
+
 ## Los viejos
 
 Lo que había quedado pendiente de antes está marcado como **viejo** y no se ve: ni en la tabla ni en los números de las tarjetas. No se borró nada.

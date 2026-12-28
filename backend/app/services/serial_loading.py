@@ -14,7 +14,7 @@ from datetime import date, datetime, time
 from typing import Optional
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import ColumnElement, Subquery, exists, func, or_, select
+from sqlalchemy import ColumnElement, Select, Subquery, exists, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.core.constants import BUSINESS_TIMEZONE
@@ -50,7 +50,17 @@ class SerialsOff(Exception):
 
 def since(db: Session) -> Optional[date]:
     """The day it was turned on; None while it is off."""
-    value = db.scalar(select(Configuracion.valor).where(Configuracion.clave == SINCE))
+    return _day(db, select(Configuracion.valor).where(Configuracion.clave == SINCE))
+
+
+def since_until_saved(db: Session) -> Optional[date]:
+    """`since`, and nobody turns it off until the caller commits: `turn_off` waits, and then sees what was saved. The
+    first lock the caller takes. The ones that load or scan don't wait for each other."""
+    return _day(db, select(Configuracion.valor).where(Configuracion.clave == SINCE).with_for_update(read=True))
+
+
+def _day(db: Session, query: Select) -> Optional[date]:
+    value = db.scalar(query)
     return date.fromisoformat(value) if value else None
 
 

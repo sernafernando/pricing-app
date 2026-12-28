@@ -280,7 +280,7 @@ def test_serials_that_are_in_a_sale_do_not_come_out(http: TestClient, world: Ses
     assert r.status_code == 409
     assert (
         f"No se tocó nada: A, C están en la venta N° {one}; B está en la venta N° {other}. "
-        "Las series que ya están en una venta no se pueden sacar." in r.text
+        "Las series que ya pasaron por una venta no se pueden sacar." in r.text
     )
     assert _state(world, order) == "controlado"
     assert world.query(SerialUnit).filter(SerialUnit.removed_at.is_(None)).count() == 3
