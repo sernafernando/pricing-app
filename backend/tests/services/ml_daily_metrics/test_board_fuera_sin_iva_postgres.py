@@ -101,6 +101,18 @@ class TestRows:
         assert by_brand["MarcaDos"] == 2000.0
         assert [(row["title"], row["gross_sin_iva"]) for row in nodes["rows"]] == [("Cat", 2000.0)]
 
+    @pytest.mark.parametrize("sort", ["operations", "gross_sin_iva", "units", "total_gauss", "markup"])
+    def test_the_brand_ranking_answers_every_figure_whatever_the_order(self, client, db, sort):
+        """Owner 28/12: every figure at once, the control only orders. A brand's sales are its documents."""
+        _seed(db)
+
+        ranking = _get(client, f"{URL}/ranking-marcas", canal="fuera", sort=sort, sort_dir="desc")
+
+        figures = ("operations", "units", "gross", "gross_sin_iva", "total_gauss", "markup_pct")
+        rows = {row["title"]: tuple(row[name] for name in figures) for row in ranking["rows"]}
+        assert rows["MarcaUno"] == (1, 2, 2420.0, 2000.0, 296.0, 17.4)
+        assert rows["MarcaDos"][:4] == (1, 1, 2210.0, 2000.0)
+
 
 class TestKpis:
     def test_the_strip_answers_facturado_and_ticket_without_vat(self, client, db):

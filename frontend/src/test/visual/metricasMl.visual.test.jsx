@@ -88,8 +88,8 @@ const routeGet = (url) => {
 
 // Demo brands for the "Ranking de marcas" panel (metricas-auditoria S8), shaped like the board's brand rows.
 const RANKING_MARCAS = [
-  ['Epson', 1650, 1840, 48210300.5, 6120400.2, 14.6, 6402100.2, 15.3],
   ['TP-Link', 1980, 2310, 18730200, 2410500.3, 14.8, null, null],
+  ['Epson', 1650, 1840, 48210300.5, 6120400.2, 14.6, 6402100.2, 15.3],
   ['Kingston', 1100, 1205, 9870400.4, 1320600, 15.4, null, null],
   ['HP', 840, 902, 21450600.75, 2980100.1, 16.1, 3050200.4, 16.5],
   ['Lenovo', 590, 615, 39120800, 4210300.8, 12.1, null, null],
@@ -104,6 +104,9 @@ const RANKING_MARCAS = [
   markup_pct: markup,
   sell_in_out: tgSo == null ? null : { total_gauss: tgSo, markup_pct: markupSo },
 }));
+
+// The board's own table: the "Ranking de marcas" panel above it is a table too.
+const BOARD_TABLE = '[data-panel="tabla"] table';
 
 const SHOTS_DIR = import.meta.env.VITE_METRICAS_SHOTS_DIR;
 
@@ -257,7 +260,7 @@ describe('Métricas ML board (visual)', () => {
         expect(getComputedStyle(hint).color).toBe(tokenColor('--tone-warning-fg'));
 
         // The sorted header keeps its label and arrow on one line, inside it.
-        const th = document.querySelector('thead th[aria-sort="descending"]');
+        const th = document.querySelector(`${BOARD_TABLE} thead th[aria-sort="descending"]`);
         const button = th.querySelector('button');
         const arrow = th.querySelector('svg');
         expect(arrow).not.toBeNull();
@@ -276,7 +279,7 @@ describe('Métricas ML board (visual)', () => {
         await expect.element(screen.getByText('MLA2060835678')).toBeVisible();
         await shot(`board-${width}-${theme}`, { width, height });
 
-        const table = document.querySelector('table');
+        const table = document.querySelector(BOARD_TABLE);
         const scroller = document.querySelector('[data-table-scroll]');
 
         // The page never scrolls sideways; the table does, inside its card.
@@ -431,7 +434,7 @@ describe('Métricas ML "Agrupado" view (visual)', () => {
 
         // The table: scrolls inside its card, first column pinned, no cell overflow,
         // money and the group's counts on one line.
-        const table = document.querySelector('table');
+        const table = document.querySelector(BOARD_TABLE);
         const scroller = document.querySelector('[data-table-scroll]');
         expect(scroller.scrollWidth).toBeGreaterThan(scroller.clientWidth);
         expect(overflowingCells(table)).toEqual([]);
@@ -536,7 +539,7 @@ describe('Métricas ML "Filas finas" (visual, vistas-tipo-publicacion S5)', () =
       const screen = await renderPage({ width: 1920, height: 1080, theme });
       await screen.getByRole('button', { name: /Ver publicaciones de Impresora Multifunción Epson/ }).click();
       await expect.element(screen.getByText('MLA2060835678')).toBeVisible();
-      const table = document.querySelector('table');
+      const table = document.querySelector(BOARD_TABLE);
       const rowHeights = () => [...table.querySelectorAll('tbody tr')].map((tr) => tr.getBoundingClientRect().height);
       const normal = Math.max(...rowHeights());
 
@@ -601,7 +604,7 @@ describe('Métricas ML "Filas finas" (visual, vistas-tipo-publicacion S5)', () =
       return Promise.resolve(routeGet(url));
     });
     const screen = await renderPage({ width: 1366, height: 768, theme: 'light' });
-    const table = () => document.querySelector('table');
+    const table = () => document.querySelector(BOARD_TABLE);
     expect(table().dataset.density).toBe('dense');
     await screen.getByRole('button', { name: /Ver publicaciones de Impresora Multifunción Epson/ }).click();
     await expect.element(screen.getByText('MLA2060835678')).toBeVisible();
@@ -632,7 +635,7 @@ describe('Métricas ML board c/ SO (visual)', () => {
       const size = { width: 1440, height: 900 };
       const screen = await renderPage({ ...size, theme, sidebar: 'open' });
       await shot(`board-c-so-1440-${theme}-kpis`, size);
-      const headers = [...document.querySelectorAll('thead th')].map((th) => th.textContent.trim());
+      const headers = [...document.querySelectorAll(`${BOARD_TABLE} thead th`)].map((th) => th.textContent.trim());
       expect(headers).toEqual(expect.arrayContaining(['Sell out', 'Total c/ SO', 'Markup c/ SO']));
       expect(document.body.textContent).not.toMatch(/sell in/i);
       expect(screen.getByTestId('kpi-sin-sell-out').first()).toHaveTextContent(/^Sin SO:/);
@@ -640,7 +643,7 @@ describe('Métricas ML board c/ SO (visual)', () => {
       const scroller = document.querySelector('[data-table-scroll]');
       scroller.scrollLeft = scroller.scrollWidth;
       await shot(`board-c-so-1440-${theme}-columns`, size);
-      expect(overflowingCells(document.querySelector('table'))).toEqual([]);
+      expect(overflowingCells(document.querySelector(BOARD_TABLE))).toEqual([]);
       screen.unmount();
     });
   }
@@ -679,7 +682,7 @@ describe('Métricas ML resizable columns (visual, L60)', () => {
       const productBefore = widthOf('tbody td[data-col-id="producto"]');
       drag(screen.getByRole('separator', { name: 'Ajustar ancho de Detalle / SKU / Marca' }).element(), -100);
       await expect.poll(() => widthOf('tbody td[data-col-id="producto"]')).toBe(productBefore - 100);
-      expect(overflowingCells(document.querySelector('table'))).toEqual([]);
+      expect(overflowingCells(document.querySelector(BOARD_TABLE))).toEqual([]);
       await shot(`board-1440-${theme}-resized`, { width: 1440, height: 900 });
       screen.unmount();
     });
@@ -689,10 +692,10 @@ describe('Métricas ML resizable columns (visual, L60)', () => {
   // narrowing any column (the last one too) narrows the table by the same amount instead of handing it to the rest.
   it('2560x1200 light: the table is the sum of its columns, and narrowing the last or the product column shrinks it', async () => {
     const screen = await renderPage({ width: 2560, height: 1200, theme: 'light' });
-    const table = document.querySelector('table');
+    const table = document.querySelector(BOARD_TABLE);
     const scroller = document.querySelector('[data-table-scroll]');
     const tableWidth = () => table.getBoundingClientRect().width;
-    const leafHeads = () => [...document.querySelectorAll('thead tr:last-child th')];
+    const leafHeads = () => [...document.querySelectorAll(`${BOARD_TABLE} thead tr:last-child th`)];
     const columnsSum = () => leafHeads().reduce((sum, th) => sum + th.getBoundingClientRect().width, 0);
     // Cells sit on sub-pixel edges: a width is "the same" within a pixel.
     const expectNear = (actual, expected) => expect(Math.abs(actual - expected), `${actual} vs ${expected}`).toBeLessThanOrEqual(1);
@@ -729,8 +732,8 @@ describe('Métricas ML resizable columns (visual, L60)', () => {
   // with "…" inside its own span (the sort arrow stays whole), and no header text runs past the table's edge.
   it('2560x1200 light: at its minimum the last column cuts its label with "…", keeps its sort arrow and spills nothing', async () => {
     const screen = await renderPage({ width: 2560, height: 1200, theme: 'light' });
-    const table = document.querySelector('table');
-    const lastHead = () => [...document.querySelectorAll('thead tr:last-child th')].at(-1);
+    const table = document.querySelector(BOARD_TABLE);
+    const lastHead = () => [...document.querySelectorAll(`${BOARD_TABLE} thead tr:last-child th`)].at(-1);
     lastHead().querySelector('button').click();
     await expect.poll(() => lastHead().getAttribute('aria-sort')).not.toBeNull();
     drag(lastHead().querySelector('[role="separator"]'), -600);
@@ -769,7 +772,7 @@ describe('Métricas ML resizable columns (visual, L60)', () => {
   for (const [width, height] of [[1440, 900], [2560, 1200]]) {
     it(`${width}x${height} light: at their default widths the group headers are whole, not clipped`, async () => {
       const screen = await renderPage({ width, height, theme: 'light' });
-      const groups = [...document.querySelectorAll('thead tr:first-child th')].filter((th) => th.textContent);
+      const groups = [...document.querySelectorAll(`${BOARD_TABLE} thead tr:first-child th`)].filter((th) => th.textContent);
       expect(groups.length).toBeGreaterThan(3);
       for (const th of groups) {
         expect(getComputedStyle(th).overflowX, th.textContent).toBe('visible');
@@ -790,14 +793,20 @@ describe('Métricas ML panels and Ranking de marcas (visual)', () => {
   });
 
   for (const theme of THEMES) {
-    it(`1440x900 ${theme}: the top bar, the panels and the five brands in one row`, async () => {
+    it(`1440x900 ${theme}: the top bar, the panels and the five brands, every figure of each`, async () => {
       const size = { width: 1440, height: 900 };
       const screen = await renderPage({ ...size, theme, sidebar: 'open' });
       await expect.element(screen.getByText('Kingston')).toBeVisible();
       const ranking = document.querySelector('[data-panel="ranking_marcas"]');
-      const items = [...ranking.querySelectorAll('li')];
-      expect(items).toHaveLength(5);
-      expect(new Set(items.map((li) => Math.round(li.getBoundingClientRect().top))).size).toBe(1);
+      const brands = [...ranking.querySelectorAll('tbody tr')];
+      expect(brands).toHaveLength(5);
+      // One line a brand: its five figures side by side, none cut.
+      for (const brand of brands) {
+        const cells = [...brand.querySelectorAll('[data-figure]')];
+        expect(cells).toHaveLength(5);
+        expect(new Set(cells.map((cell) => Math.round(cell.getBoundingClientRect().top))).size).toBe(1);
+        for (const cell of [...cells, brand.querySelector('th')]) expect(cell.scrollWidth).toBeLessThanOrEqual(cell.clientWidth);
+      }
       await shot(`paneles-ranking-1440-${theme}`, size);
       await screen.getByRole('button', { name: 'Ocultar Filtros' }).click();
       await expect.element(screen.getByRole('button', { name: 'Mostrar Filtros' })).toBeVisible();

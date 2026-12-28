@@ -565,8 +565,8 @@ CATALOG: tuple[ToolSpec, ...] = (
         "/api/ml-metricas/board/ranking-marcas",
         "Métricas ML: ranking de marcas",
         "Métricas ML's top 5 brands under the board's filters, by sort operations (number of sales: packs or lone "
-        "orders, each row's `operations`)|gross|gross_sin_iva (money)|units|total_gauss|total_gauss_sell|markup|"
-        "markup_sell (margin sorts only with the profit view).",
+        "orders)|gross|gross_sin_iva (money)|units|total_gauss|total_gauss_sell|markup|markup_sell (margin sorts only "
+        "with the profit view). Every row carries all its figures, `operations` included, whatever the sort.",
     ),
     ToolSpec(
         "metricas_board_vendedores",
