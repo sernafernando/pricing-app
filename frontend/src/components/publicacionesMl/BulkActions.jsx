@@ -7,6 +7,7 @@ import AplicarMarkupMasivoModal from '../AplicarMarkupMasivoModal';
 import CalcularWebModal from '../CalcularWebModal';
 import CalcularPVPModal from '../CalcularPVPModal';
 import RecalcularCuotasModal from './RecalcularCuotasModal';
+import { SIN_MLA } from '../../hooks/usePublicacionesMLFilters';
 import useBulkProductSet from './useBulkProductSet';
 import BulkHayMejoresExclusion from './BulkHayMejoresExclusion';
 import BulkCriteriosAplicacion from './BulkCriteriosAplicacion';
@@ -34,7 +35,8 @@ const plural = (n, one, many) => (n === 1 ? one : many);
  *
  * Fail closed, with the reason on the button: no set while it is resolving, when the resolver refuses (over its
  * cap) or fails, or when it is empty. Publications without a product and linked products gone from the ERP catalog
- * are left out by the resolver, and the menu says how many.
+ * are left out by the resolver, and the menu says how many. So are the products without publications the Producto view
+ * lists: a price change over the filter never reaches them unless the operator checks them (or lists "Sin MLA").
  */
 // `openRequest` ({ key, at }: a new `at` per request) opens an action's modal as its menu item would -- Ctrl+K and
 // Ctrl+Shift+P, as in Productos. An action the user may not run opens nothing; a set not ready yet says why.
@@ -111,6 +113,9 @@ export default function BulkActions({
     : [
         resolved.sinProducto > 0 &&
           `${resolved.sinProducto} ${plural(resolved.sinProducto, 'publicación sin producto queda afuera', 'publicaciones sin producto quedan afuera')}`,
+        filters.vista === 'producto' &&
+          filters.mla !== SIN_MLA &&
+          'Los productos sin publicaciones quedan afuera: para incluirlos, marcalos en la lista',
         resolved.fueraDeCatalogo > 0 &&
           `${resolved.fueraDeCatalogo} ${plural(resolved.fueraDeCatalogo, 'producto fuera del catálogo queda afuera', 'productos fuera del catálogo quedan afuera')}`,
       ].filter(Boolean);

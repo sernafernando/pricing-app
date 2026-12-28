@@ -3,7 +3,8 @@
 Each card counts the linked products a click on it lists: the screen's filter plus the card's own filter, with the
 very meaning those filters have (`filters._precio`, `erp_stock`, `_oferta`, `_pricing_flag`, `_markup_sign`), so a
 count and the list it opens can never disagree (`test_stats_postgres.py` checks each card against its list).
-Products are the Producto view's rows (`products.product_ids`): the item-level link's product, in the ERP catalog.
+Products are the linked ones (`products.product_ids`), in the ERP catalog; in the Producto view (`sin_mla`), its rows
+(`products.list_products`), so the active products without publications count too.
 
 ONE statement, built to scale: the filtered rows collapse to one row per product first (with its ERP stock and
 sync date, read through the view's catalog alias `T.p`), and only then meet the product's pricing and offers, each
@@ -17,7 +18,7 @@ from dataclasses import replace
 from datetime import timedelta
 from typing import Any
 
-from sqlalchemy import and_, false, func, select, true
+from sqlalchemy import and_, false, func, select, true, union_all
 from sqlalchemy.orm import Session, aliased
 from sqlalchemy.sql.elements import ColumnElement
 
@@ -28,10 +29,12 @@ from app.services.ml_publications.view.filters import (
     T,
     build_base_select,
     current_offer,
+    lists_unpublished,
     product_has_offer,
     product_pricing,
     product_select,
     publication_filter_in,
+    unpublished_select,
 )
 from app.services.ml_publications.view.listing import resolve_pm_pairs
 from app.services.ml_publications.view.products import product_pairs
@@ -86,6 +89,7 @@ def _linked_members(f: PublicationFilter, offered: Any) -> Any:
             # the product's own ERP figures, one value per product
             func.max(pairs.c.stock).label("stock"),
             func.max(pairs.c.fecha_sync).label("fecha_sync"),
+            true().label("published"),
         )
         .outerjoin(offered, offered.c.mla == pairs.c.mla)
         .where(pairs.c.product.isnot(None))
@@ -98,16 +102,28 @@ def _sin_mla_members(f: PublicationFilter) -> Any:
     """With Sin MLA on (`con_mla=false`) the rows are the products to publish (`filters.to_publish`),
     shaped as `members`: there is no link to ask, so its stock is the product's (`filters.PRODUCT_STOCK`), and no
     publication of its own holds an offer."""
-    return product_select(
-        f,
+    return product_select(f, *_own_member()).subquery("members")
+
+
+def _own_member() -> tuple[Any, ...]:
+    """A product without publications (`T.p`) shaped as `members`. `linked` gates the ERP stock of a publication row
+    (`con_stock`); this row IS the product, so its stock always counts: true, never "has a linked publication"."""
+    return (
         T.p.item_id.label("product"),
-        # `linked` gates the ERP stock of a publication row (`con_stock`); a Sin MLA row IS the product, so its stock
-        # always counts (`filters.PRODUCT_STOCK`): true here, never "has a linked publication"
         true().label("linked"),
         false().label("own_offer"),
         T.p.stock.label("stock"),
         T.p.fecha_sync.label("fecha_sync"),
-    ).subquery("members")
+        false().label("published"),
+    )
+
+
+def _product_view_members(f: PublicationFilter, offered: Any) -> Any:
+    """The Producto view's rows: the linked products and the ones without publications it lists with them."""
+    linked = _linked_members(f, offered)
+    if not lists_unpublished(f):
+        return linked
+    return union_all(select(linked), unpublished_select(f, *_own_member())).subquery("listed")
 
 
 def _sin_mla_counts(db: Session, f: PublicationFilter) -> dict[str, int]:
@@ -128,15 +144,22 @@ def _sin_mla_counts(db: Session, f: PublicationFilter) -> dict[str, int]:
 
 
 def compute(db: Session, f: PublicationFilter, *, markups: bool, sin_mla: bool = False) -> dict[str, int]:
-    """The count of every card over `f`; the markup cards only with `markups` (`ml_metricas.ver_ganancia`), the Sin
-    MLA card only with `sin_mla` (the Producto view) and when no publication filter is on."""
+    """The count of every card over `f`; the markup cards only with `markups` (`ml_metricas.ver_ganancia`). `sin_mla`
+    is the Producto view: its cards count its products without publications too (owner, 2026-12-28), and it has the
+    Sin MLA card, when no publication filter is on."""
     f = resolve_pm_pairs(db, f)
     offered = _offered_mlas()
-    members = _sin_mla_members(f) if f.sin_mla else _linked_members(f, offered)
+    if f.sin_mla:
+        members = _sin_mla_members(f)
+    else:
+        members = _product_view_members(f, offered) if sin_mla else _linked_members(f, offered)
     pp = product_pricing("pp_stats")
     query = select().select_from(members).outerjoin(pp, pp.item_id == members.c.product)
     # mejor oferta of the product: one of the publications linked to it has one (`filters.product_has_offer`)
     has_offer = product_has_offer(members.c.product) if f.oferta_per_product else members.c.own_offer.is_(True)
+
+    # an offer is a publication's: the click's filter lists no product without publications
+    has_offer = and_(members.c.published.is_(True), has_offer)
 
     con_stock = and_(members.c.linked.is_(True), members.c.stock > 0)
     con_precio = pp.precio_lista_ml.isnot(None)

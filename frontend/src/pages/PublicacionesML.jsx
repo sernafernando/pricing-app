@@ -309,7 +309,7 @@ const PRICE_LIST_EXPORT_PERMISSIONS = [
 ];
 
 const PRICE_LIST_SET =
-  'Se exportan los productos vinculados a las publicaciones de los filtros actuales; las publicaciones sin producto vinculado quedan afuera.';
+  'Se exportan los productos vinculados a las publicaciones de los filtros actuales; las publicaciones sin producto vinculado y los productos sin publicaciones quedan afuera.';
 
 // The r / w / o toggles (S9): the `pricePermissions` flag each needs, and its name in the messages.
 const TOGGLE_PERMISSION = {
