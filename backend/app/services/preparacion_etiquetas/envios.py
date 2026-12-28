@@ -469,18 +469,24 @@ SIN_ESTADO = "MercadoLibre no dio la etiqueta y no se pudo confirmar si el enví
 SIN_COPIA = "MercadoLibre ya no da esta etiqueta y no hay copia guardada"
 
 
+# Our row is final about these: the parcel left, ML cannot cancel it anymore. Any other row may be behind a cancel.
+DESPACHADO = {"shipped", "delivered", "not_delivered"}
+
+
 def sumar_copias(db: Session, pedido: Pedido, en_ml: dict[str, dict]) -> list[str]:
     """For a reprint: the asked shipments ML does not have ready to ship anymore (already with the mensajería) whose label
     we kept, never a cancelled one. Their type and family go into `pedido`, and `pedido.errores` keeps why for the rest."""
     fuera = {sid for sid in pedido.pedidos if sid not in pedido.validos}
     envios = {str(e.shipment_id): e for e in envios_por_id(db, copias.con_copia(db, fuera))}
     cancelados = {sid for sid, e in envios.items() if "cancelled" in (e.status, en_ml.get(sid, {}).get("status"))}
-    de_copia = [sid for sid in pedido.pedidos if sid in envios and sid not in cancelados]
+    # Neither ML nor a final row says how it is: it may be cancelled.
+    en_duda = {sid for sid, e in envios.items() if sid not in en_ml and e.status not in DESPACHADO} - cancelados
+    de_copia = [sid for sid in pedido.pedidos if sid in envios and sid not in cancelados | en_duda]
     for sid in de_copia:
         pedido.tipos[sid] = tipo_envio(envios[sid])
         pedido.familia[sid] = COLECTA if pedido.tipos[sid] == COLECTA else FLEX
     pedido.errores = [
-        {"shipment_id": sid, "error": CANCELADO if sid in cancelados else SIN_COPIA}
+        {"shipment_id": sid, "error": CANCELADO if sid in cancelados else SIN_ESTADO if sid in en_duda else SIN_COPIA}
         for sid in pedido.pedidos
         if sid in fuera and sid not in de_copia
     ]

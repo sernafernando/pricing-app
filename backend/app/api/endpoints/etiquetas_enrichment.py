@@ -43,7 +43,7 @@ from app.services.etiqueta_enrichment_service import (
 from app.services.ml_webhook_service import fetch_shipment_label_zpl
 from app.services.ml_orders_ingestion import shipment_refresh
 from app.services.preparacion_etiquetas import copias
-from app.services.preparacion_etiquetas.envios import SIN_COPIA, SIN_ESTADO, TRANSITORIOS
+from app.services.preparacion_etiquetas.envios import DESPACHADO, SIN_COPIA, SIN_ESTADO, TRANSITORIOS
 from app.services.geocoding_service import geocode_address
 from app.services.ventas_fuera_pdf.ventas import ENVIOS
 
@@ -161,15 +161,17 @@ _FALLAS_DE_LA_LLAMADA = TRANSITORIOS | {
     "UNKNOWN_RESPONSE",
     "UNEXPECTED_ERROR",
 }
+_ANTES_DE_LISTO = {"pending", "handling"}
+_TODAVIA_NO = "MercadoLibre todavía no da esta etiqueta: el envío no está listo para imprimir"
 # Longest a reprint waits for ML to say how the shipment is, when our own row does not settle it.
 _ESTADO_ML_SEGUNDOS = 10.0
 
 
-async def _estado_en_ml(db: Session, shipping_id: str) -> Optional[str]:
+async def _estado_en_ml(db: Session, shipping_id: str, preguntar: bool) -> Optional[str]:
     """How the shipment is at ML, or None if nobody can say: only then a reprint cannot tell a cancelled one.
 
-    The same trust as a print from Preparación → Etiquetas ML: a row already out of `ready_to_ship` is final; one still
-    ready is trusted when it was read after ML's last notice and the drain is healthy. The rest is asked live."""
+    The same trust as a print from Preparación → Etiquetas ML: a dispatched or cancelled row is final; any other is
+    trusted when it was read after ML's last notice and the drain is healthy. The rest is asked live, if `preguntar`."""
     if not (shipping_id.isascii() and shipping_id.isdigit()):
         return None
     fila = db.query(MlShipmentOps).filter(MlShipmentOps.shipment_id == int(shipping_id)).first()
@@ -177,8 +179,12 @@ async def _estado_en_ml(db: Session, shipping_id: str) -> Optional[str]:
         leida = fila.notified_at is None or (
             fila.last_synced_at is not None and fila.last_synced_at >= fila.notified_at
         )
-        if fila.status != "ready_to_ship" or (leida and shipment_refresh.drain_al_dia(db, datetime.now(timezone.utc))):
+        if fila.status in DESPACHADO | {"cancelled"} or (
+            leida and shipment_refresh.drain_al_dia(db, datetime.now(timezone.utc))
+        ):
             return fila.status
+    if not preguntar:
+        return None
     release_connection(db)
     lectura = await shipment_refresh.fetch_shipments([int(shipping_id)], _ESTADO_ML_SEGUNDOS, (1.0,))
     return lectura.payloads.get(int(shipping_id), {}).get("status")
@@ -222,10 +228,11 @@ async def obtener_etiqueta_zpl(
     if not etiqueta:
         raise HTTPException(status_code=404, detail="Etiqueta no encontrada")
 
-    estado = await _estado_en_ml(db, shipping_id)
+    # Without a copy ML decides by itself, as always: no need to wait for its answer about the shipment.
+    copia = _copia_guardada(db, shipping_id)
+    estado = await _estado_en_ml(db, shipping_id, preguntar=copia is not None)
     if estado == "cancelled":
         return {"ok": False, "error": "El envío está cancelado: no se imprime su etiqueta", "code": "CANCELLED"}
-    copia = _copia_guardada(db, shipping_id)
     engine = db.get_bind()
     release_connection(db)
     if copia and estado:
@@ -239,8 +246,13 @@ async def obtener_etiqueta_zpl(
         if code in _FALLAS_DE_LA_LLAMADA:
             error_es = resultado.get("error", "Error desconocido")
         else:
-            # With a copy here, nobody could say how the shipment is: it may be cancelled.
-            error_es = _ML_LABEL_ERRORS.get(code, SIN_ESTADO if copia else SIN_COPIA)
+            logger.warning("ML no dio la etiqueta de %s: %s (%s)", shipping_id, code, resultado.get("error"))
+            if copia:
+                # Nobody could say how the shipment is: it may be cancelled.
+                motivo = SIN_ESTADO
+            else:
+                motivo = _TODAVIA_NO if estado in _ANTES_DE_LISTO else SIN_COPIA
+            error_es = _ML_LABEL_ERRORS.get(code, motivo)
         return {"ok": False, "error": error_es, "code": code}
 
     await run_in_threadpool(copias.guardar_impresas, engine, [resultado["zpl"]], [shipping_id])
