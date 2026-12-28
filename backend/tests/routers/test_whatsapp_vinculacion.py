@@ -368,7 +368,8 @@ def test_whoever_configures_loads_the_number(client, db, gente, lineas, waha):
     assert fila.valores_nuevos["numero"] == "0860" and PROPIO not in json.dumps(fila.valores_nuevos)
     assert _post(client, gente, "colega", linea).status_code == 200
     assert client.patch(url, json={"numero": "123"}, headers=h).status_code == 422
-    assert client.patch(url, json={"numero": None}, headers=h).json()["numero"] is None
+    assert client.patch(url, json={"numero": None}, headers=h).status_code == 422  # changed, never emptied
+    assert db.query(WhatsappPhone.numero).filter_by(id=linea).scalar() == PROPIO
     assert client.patch(url, json={"numero": "11 0000-0860"}, headers=gente["duenio"][1]).status_code == 403
 
 
@@ -565,3 +566,70 @@ def test_closing_while_a_logout_fails_keeps_the_wrong_phone_to_be_logged_out(
         assert _post(client, gente, "duenio", linea, paso=True).status_code == 504
     assert _post(client, gente, "colega", linea).json()["paso"] == "otro_numero"
     assert waha.acciones == ["restart", "logout"]
+
+
+# --- what the reviews found ---------------------------------------------------------------------------------------------
+
+
+def test_a_step_after_closing_gives_no_qr_and_frees_nobody(client, db, gente, lineas, waha):
+    linea = lineas["general"]
+    _hasta_el_qr(client, gente, waha, linea)
+    client.delete(URL.format(linea), headers=gente["duenio"][1])
+    r = _post(client, gente, "duenio", linea, paso=True)
+    assert (r.status_code, r.json()["codigo"]) == (409, "sin_turno") and QR not in r.text
+    assert _post(client, gente, "colega", linea).json()["paso"] == "qr"
+
+
+def test_a_qr_that_could_not_be_read_leaves_no_mark(client, db, gente, lineas, waha):
+    linea = lineas["general"]
+    waha.estado, waha.falla["qr"] = "SCAN_QR_CODE", 422
+    assert _post(client, gente, "duenio", linea).json()["paso"] == "iniciando"
+    waha.escanean(AJENO)
+    assert _post(client, gente, "duenio", linea, paso=True).json()["codigo"] == "otro_numero_externo"
+    assert waha.acciones == []
+
+
+def test_a_logout_without_an_answer_is_audited_as_unconfirmed(client, db, gente, lineas, waha, caplog):
+    linea = lineas["general"]
+    _hasta_el_qr(client, gente, waha, linea)
+    waha.escanean(AJENO)
+    waha.falla["logout"] = "timeout"
+    assert _post(client, gente, "duenio", linea, paso=True).status_code == 504
+    assert [(v["resultado"], v["ultimos4"]) for v in _vinculos(db)] == [("otro_numero_sin_confirmar", "0907")]
+    assert f"phone {linea}" in caplog.text and AJENO not in caplog.text
+
+
+def test_the_list_never_erases_the_mark_of_an_attempt_begun_while_it_read(client, db, gente, lineas, waha, monkeypatch):
+    linea, original = lineas["general"], Waha.__call__
+
+    def con_intento(self, request):
+        db.query(WhatsappPhone).filter_by(id=linea).update({"vinculando_qr_at": _ahora()})
+        db.commit()
+        return original(self, request)
+
+    with monkeypatch.context() as m:
+        m.setattr(Waha, "__call__", con_intento)
+        client.get(LISTA, headers=gente["colega"][1])
+    assert db.query(WhatsappPhone.vinculando_qr_at).filter_by(id=linea).scalar() is not None
+
+
+def test_a_number_ending_in_the_same_digits_is_audited_and_starts_its_own_pass(client, db, gente, lineas):
+    linea, h = lineas["general"], gente["config"][1]
+    db.query(WhatsappPhone).filter_by(id=linea).update({"pass_offset": 500})
+    db.commit()
+    antes = db.query(Auditoria).count()
+    r = client.patch(f"/api/whatsapp/lineas/{linea}", json={"numero": "351 000-0860"}, headers=h)
+    assert r.status_code == 200, r.text
+    assert db.query(Auditoria).count() == antes + 1
+    assert db.query(WhatsappPhone.pass_offset).filter_by(id=linea).scalar() is None
+
+
+def test_a_line_without_its_number_is_not_activated(client, db, gente, lineas):
+    linea, h = lineas["sin_numero"], gente["config"][1]
+    db.query(WhatsappPhone).filter_by(id=linea).update({"active": False})
+    db.commit()
+    datos = {"activa": True, "confirmar_sin_familiares": True}
+    r = client.patch(f"/api/whatsapp/lineas/{linea}", json=datos, headers=h)
+    assert (r.status_code, r.json()["codigo"]) == (409, "falta_numero")
+    r = client.patch(f"/api/whatsapp/lineas/{linea}", json={**datos, "numero": "11 0000-0860"}, headers=h)
+    assert r.status_code == 200 and r.json()["activa"] is True

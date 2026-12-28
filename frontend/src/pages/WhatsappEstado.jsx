@@ -36,7 +36,7 @@ export default function WhatsappEstado() {
   const [error, setError] = useState(false);
   const [cargando, setCargando] = useState(false);
   const [version, setVersion] = useState(0);
-  const { lineas: vinculables, releer } = useLineasVinculables();
+  const { lineas: vinculables, fallo: sinVinculos, releer } = useLineasVinculables();
   const [vinculando, setVinculando] = useState(null);
 
   useEffect(() => {
@@ -59,13 +59,17 @@ export default function WhatsappEstado() {
   }, [releer]);
   const vincular = (l) => {
     const v = vinculables.find((x) => x.phone_id === l.phone_id);
+    const ajeno = v?.estado === 'otro_numero' && <span className={styles.sesion}>El celular conectado tiene otro número</span>;
     if (v?.puede)
       return (
-        <button type="button" className={`btn-tesla outline-subtle-primary sm ${styles.vincular}`} aria-label={`Vincular celular de ${l.linea}`} onClick={() => setVinculando(v)}>
+        <>
+          {ajeno}
+          <button type="button" className={`btn-tesla outline-subtle-primary sm ${styles.vincular}`} aria-label={`Vincular celular de ${l.linea}`} onClick={() => setVinculando(v)}>
           <QrCode size={14} aria-hidden="true" /> Vincular celular
         </button>
+        </>
       );
-    if (v?.estado === 'otro_numero') return <span className={styles.sesion}>El celular conectado tiene otro número</span>;
+    if (ajeno) return ajeno;
     if (v && !v.ultimos4) return <span className={styles.sesion}>Falta cargar su número</span>;
     return null;
   };
@@ -144,6 +148,7 @@ export default function WhatsappEstado() {
           </table>
         </div>
       )}
+      {sinVinculos && <p className={styles.sesion}>No se pudo leer si hay celulares para vincular. Tocá Actualizar.</p>}
       {vinculando && <VincularCelular linea={vinculando} onCerrar={() => setVinculando(null)} onCambio={actualizar} />}
     </div>
   );

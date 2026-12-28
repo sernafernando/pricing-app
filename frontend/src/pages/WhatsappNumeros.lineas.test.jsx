@@ -359,6 +359,21 @@ describe('WhatsappNumeros — Líneas', () => {
     expect(await screen.findByRole('status')).toHaveTextContent('Línea Beto creada (inactiva)');
   });
 
+  it('a new line is created with its number, and a loaded one cannot be emptied', async () => {
+    lineas = [linea({ numero: '5491100000860' })];
+    api.post.mockResolvedValueOnce({ status: 201, data: linea({ phone_id: 9, label: 'Beto' }) });
+    const user = await abrirLineas();
+    await user.clear(await screen.findByLabelText('Número de la línea'));
+    expect(screen.getByRole('button', { name: 'Guardar número' })).toBeDisabled();
+    await user.click(screen.getByRole('button', { name: 'Nueva línea' }));
+    const modal = await dialogo('Nueva línea');
+    await user.type(within(modal).getByLabelText('Sesión de WAHA'), 'beto');
+    await user.type(within(modal).getByLabelText('Nombre'), 'Beto');
+    await user.type(within(modal).getByLabelText(/^Número/), '11 0000-0907');
+    await user.click(within(modal).getByRole('button', { name: 'Crear' }));
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/whatsapp/lineas', expect.objectContaining({ numero: '11 0000-0907' })));
+  });
+
   it("loads the line's own number, the only phone that may be linked to it", async () => {
     lineas = [linea({ numero: null })];
     api.patch.mockResolvedValue({ data: {} });

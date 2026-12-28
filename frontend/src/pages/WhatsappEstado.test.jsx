@@ -114,6 +114,18 @@ describe('WhatsappEstado', () => {
     expect(await screen.findByText('No hay líneas de WhatsApp cargadas.')).toBeInTheDocument();
   });
 
+  it('says the connected phone is another one also when it can be linked, and when the links cannot be read', async () => {
+    const vinculables = [{ phone_id: LINEAS[0].phone_id, linea: LINEAS[0].linea, ultimos4: '0860', estado: 'otro_numero', puede: true }];
+    api.get.mockImplementation((url) => Promise.resolve({ data: url === '/whatsapp/vinculacion' ? vinculables : { lineas: LINEAS } }));
+    const { unmount } = render(<WhatsappEstado />);
+    expect(await screen.findByText('El celular conectado tiene otro número')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^Vincular celular de/ })).toBeInTheDocument();
+    unmount();
+    api.get.mockImplementation((url) => (url === '/whatsapp/vinculacion' ? Promise.reject(new Error('x')) : Promise.resolve({ data: { lineas: LINEAS } })));
+    render(<WhatsappEstado />);
+    expect(await screen.findByText(/No se pudo leer si hay celulares para vincular/)).toBeInTheDocument();
+  });
+
   it('names every WAHA status and polling mode in Spanish', () => {
     expect(['WORKING', 'STARTING', 'STOPPED', 'SCAN_QR_CODE', 'FAILED', 'OTRO'].map((e) => textoWaha({ estado: e }))).toEqual([
       'Conectada',

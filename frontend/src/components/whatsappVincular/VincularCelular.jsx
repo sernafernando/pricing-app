@@ -35,6 +35,15 @@ export default function VincularCelular({ linea, onCerrar, onCambio }) {
   const reloj = useRef(null);
   const abierto = useRef(false);
   const montado = useRef(true);
+  const tomado = useRef(false); // the line's turn is, or may be, this window's
+  const enCurso = useRef(Promise.resolve());
+
+  // Frees the line and settles a phone scanned in the last seconds: after the request on its way, which may open the turn.
+  const liberar = useCallback(() => {
+    if (!tomado.current) return;
+    tomado.current = false;
+    enCurso.current.then(() => api.delete(url).catch(() => {})).finally(() => onCambio?.());
+  }, [url, onCambio]);
 
   const empezar = useCallback(() => {
     clearTimeout(reloj.current);
@@ -42,6 +51,7 @@ export default function VincularCelular({ linea, onCerrar, onCambio }) {
     const este = intento.current;
     let fallas = 0;
     let sinQr = 0;
+    tomado.current = true;
     setError(null);
     setPaso({ paso: 'iniciando' });
     const pedir = async (ruta) => {
@@ -51,27 +61,36 @@ export default function VincularCelular({ linea, onCerrar, onCambio }) {
         fallas = 0;
         setPaso(data);
         if (!SIGUE.includes(data.paso)) {
+          tomado.current = false;
           onCambio?.();
           return;
         }
         sinQr = data.paso === 'qr' ? 0 : sinQr + 1;
         if (sinQr >= SIN_QR) {
-          setError('WhatsApp tarda demasiado. Probá de nuevo en unos minutos.');
+          // A passkey keeps its own explanation: trying again would not help.
+          if (data.paso !== 'passkey') setError('WhatsApp tarda demasiado. Probá de nuevo en unos minutos.');
+          liberar();
           return;
         }
       } catch (e) {
         if (este !== intento.current || !montado.current) return;
         fallas += 1;
-        // The first request, or a refusal (4xx), is final; WhatsApp not answering a step is tried again.
-        if (ruta === url || (e?.response?.status ?? 500) < 500 || fallas >= FALLAS) {
+        const negado = (e?.response?.status ?? 500) < 500; // refused: the turn is not this window's
+        // The first request, or a refusal, is final; WhatsApp not answering a step is tried again.
+        if (ruta === url || negado || fallas >= FALLAS) {
+          if (negado) tomado.current = false;
+          liberar();
           setError(motivo(e, 'No se pudo vincular el celular. Probá de nuevo.'));
           return;
         }
       }
-      reloj.current = setTimeout(() => pedir(`${url}/paso`), CADA_MS);
+      reloj.current = setTimeout(() => lanzar(`${url}/paso`), CADA_MS);
     };
-    pedir(url);
-  }, [url, onCambio]);
+    const lanzar = (ruta) => {
+      enCurso.current = pedir(ruta);
+    };
+    lanzar(url);
+  }, [url, onCambio, liberar]);
 
   useEffect(() => {
     if (abierto.current) return; // once per window, also when React mounts it twice in development
@@ -83,14 +102,15 @@ export default function VincularCelular({ linea, onCerrar, onCambio }) {
     return () => {
       montado.current = false;
       clearTimeout(reloj.current);
+      // Later, so React mounting it twice in development does not close the attempt it just opened.
+      setTimeout(() => !montado.current && liberar(), 0);
     };
-  }, []);
+  }, [liberar]);
 
   const cerrar = () => {
     clearTimeout(reloj.current);
     intento.current += 1;
-    // Frees the line for somebody else, and settles a phone scanned in the last seconds.
-    if (error || SIGUE.includes(paso.paso)) api.delete(url).catch(() => {}).finally(() => onCambio?.());
+    liberar();
     onCerrar();
   };
 

@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any, List, Optional
 
 from sqlalchemy import func, select
@@ -33,6 +33,7 @@ from app.models.usuario import Usuario
 from app.models.whatsapp import WhatsappChat, WhatsappFamiliar, WhatsappNumeroInterno, WhatsappPhone
 from app.services import whatsapp_internos
 from app.services.cliente_contacto import ContactoError
+from app.services.whatsapp.numero import viva
 from app.services.whatsapp_accesos import Lector, visible
 from app.services.whatsapp_bandeja import SESION_PRUEBA, desde_chats
 
@@ -198,9 +199,10 @@ def _editable(phone: WhatsappPhone) -> dict:
 
 def editar(db: Session, usuario: Usuario, phone_id: int, cambios: dict, confirmar_sin_familiares: bool) -> Linea:
     """Change the label, the owner (None = no owner) or `activa`. Activating a line without familiar numbers is 409
-    `sin_familiares` unless confirmed."""
+    `sin_familiares` unless confirmed. The number can be changed, never emptied; a line without it that was not being
+    read cannot be activated (409 `falta_numero`): it would store nothing."""
     phone = _linea(db, phone_id)
-    antes = _editable(phone)
+    antes, numero_antes = _editable(phone), phone.numero
     if "label" in cambios and cambios["label"] is not None:
         label = cambios["label"].strip()
         if not label:
@@ -209,8 +211,13 @@ def editar(db: Session, usuario: Usuario, phone_id: int, cambios: dict, confirma
         phone.label = label
     if "numero" in cambios:
         nuevo_numero = whatsapp_internos.telefono(cambios["numero"]) if cambios["numero"] else None
+        if nuevo_numero is None and phone.numero is not None:  # empty, it would take whatever phone is connected
+            raise LineaError("El número de la línea no se puede borrar: cambialo por el nuevo", status=422)
         if nuevo_numero != phone.numero:
             phone.numero = nuevo_numero
+            # A pass cut short would go on at the old phone's place in the new one's list. `reconciled_until` stays:
+            # of the new phone, what it received before this line was read until now is not this line's.
+            phone.pass_offset = phone.pass_newest = None
             # The phone connected now was judged by the old number: never one "scanned with another number" to log out.
             phone.vinculando_usuario_id = phone.vinculando_desde = None
             phone.vinculando_qr_at = phone.vinculando_qr_usuario_id = None
@@ -221,6 +228,12 @@ def editar(db: Session, usuario: Usuario, phone_id: int, cambios: dict, confirma
             phone.owner_usuario_id = nuevo
             phone.owner_asignado_por = usuario.id
     if cambios.get("activa") is not None:
+        if cambios["activa"] and not phone.active and phone.numero is None and not viva(phone, datetime.now(UTC)):
+            raise LineaError(
+                "Falta el número de la línea: cargalo antes de activarla, o no se guarda ningún mensaje",
+                status=409,
+                codigo="falta_numero",
+            )
         if cambios["activa"] and not phone.active and not confirmar_sin_familiares:
             if not db.scalar(select(F.id).where(F.phone_id == phone.id).limit(1)):
                 raise LineaError(
@@ -231,7 +244,7 @@ def editar(db: Session, usuario: Usuario, phone_id: int, cambios: dict, confirma
                 )
         phone.active = bool(cambios["activa"])
     despues = _editable(phone)
-    if despues != antes:
+    if despues != antes or phone.numero != numero_antes:  # another number may end in the same 4 digits
         _auditar(db, usuario.id, TipoAccion.WHATSAPP_LINEA_EDITADA, phone.id, antes, despues)
     db.commit()
     return _salida(db, phone)

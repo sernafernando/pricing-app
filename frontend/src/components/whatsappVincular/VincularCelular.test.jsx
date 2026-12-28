@@ -168,7 +168,8 @@ describe('the window', () => {
     pasos = [{ paso: 'passkey' }];
     await vincular();
     await avanzar(200_000);
-    expect(screen.getByText(/WhatsApp tarda demasiado/)).toBeInTheDocument();
+    expect(screen.getByText('WhatsApp pide una clave de acceso')).toBeInTheDocument(); // still says why
+    expect(api.delete).toHaveBeenCalledTimes(1);
     const pedidos = api.post.mock.calls.length;
     await avanzar(60_000);
     expect(api.post).toHaveBeenCalledTimes(pedidos);
@@ -181,6 +182,36 @@ describe('the window', () => {
     unmount();
     await avanzar(30_000);
     expect(api.post).toHaveBeenCalledTimes(1);
+    expect(api.delete).toHaveBeenCalledTimes(1); // the line is free for somebody else
+  });
+
+  it('says WhatsApp takes too long, and frees the line without waiting to be closed', async () => {
+    pasos = [{ paso: 'iniciando' }];
+    await vincular();
+    await avanzar(200_000);
+    expect(screen.getByText(/WhatsApp tarda demasiado/)).toBeInTheDocument();
+    expect(api.delete).toHaveBeenCalledTimes(1);
+  });
+
+  it('closing with the first request on its way frees the line after it, never before', async () => {
+    let responder;
+    api.post.mockImplementation(() => new Promise((r) => (responder = r)));
+    await vincular();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancelar' }));
+    await avanzar(1000);
+    expect(api.delete).not.toHaveBeenCalled();
+    responder({ data: { paso: 'qr', qr: 'UNO' } });
+    await avanzar(0);
+    expect(api.delete).toHaveBeenCalledTimes(1);
+    expect(api.post).toHaveBeenCalledTimes(1);
+  });
+
+  it('never frees a line somebody else is linking', async () => {
+    pasos = [falla(409, { detail: 'Carla está vinculando esta línea ahora. Probá en unos minutos.' })];
+    await vincular();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancelar' }));
+    await avanzar(1000);
+    expect(api.delete).not.toHaveBeenCalled();
   });
 
   it('keeps the QR out of the browser storage', async () => {

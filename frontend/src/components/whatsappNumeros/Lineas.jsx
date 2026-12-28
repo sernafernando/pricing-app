@@ -162,9 +162,9 @@ function Linea({ linea, duenios, guardar, version, ocupado, onPreguntarActivar }
   // The line's own number, the same way: the only phone that may be linked to it.
   const [numeroEditado, setNumeroEditado] = useState(null);
   const numero = numeroEditado ?? (linea.numero ? `+${linea.numero}` : '');
-  const numeroCambio = numeroEditado != null && numero.replace(/\D/g, '') !== (linea.numero ?? '');
+  const numeroCambio = numeroEditado != null && /\d/.test(numero) && numero.replace(/\D/g, '') !== (linea.numero ?? '');
   const guardarNumero = async () => {
-    const valor = numero.trim() || null;
+    const valor = numero.trim();
     const ok = await guardar(
       () => api.patch(`/whatsapp/lineas/${linea.phone_id}`, { numero: valor }),
       valor ? `Número de ${linea.label} guardado` : `${linea.label} quedó sin número`,
