@@ -11,11 +11,14 @@ import { apiErrorMessage } from '../../utils/apiErrorMessage';
 import { EDITS_VACIOS, bodySpecs, completos, contarCambios, patchMaestro } from './fichaEdits';
 import FichaGeneral from './FichaGeneral';
 import FichaSpecs from './FichaSpecs';
+import FichaVariantes from './FichaVariantes';
+import { plural } from './variantes';
 import MercadoProducto from '../mercado/MercadoProducto';
 import { productoDelMaestro } from '../mercado/mercadoFormato';
 import { flechasTabs } from './tabs';
 import m from './maestro.module.css';
 import f from './Ficha.module.css';
+import v from './FichaVariantes.module.css';
 
 function Leyenda({ items }) {
   return (
@@ -42,9 +45,23 @@ const LEYENDA_SPECS = [
   ['Manual', m.oManual, 'a mano'],
 ];
 
+const LEYENDA_VARIANTE = [
+  ['Base', v.oBase, 'igual a la base'],
+  ['Código', m.oOv, 'lo que cambia'],
+];
+
+const ORIGEN_LEYENDA = { ml: 'ML', erp_name: 'ERP', manual: 'Manual' };
+
+/** The legend of the specs: in a variant, its base and its code, plus any other origin it has. */
+function leyendaSpecs(specs) {
+  if (!specs?.variante_de?.hereda) return LEYENDA_SPECS;
+  const otros = new Set(specs.campos.map((c) => ORIGEN_LEYENDA[c.origen]));
+  return [...LEYENDA_VARIANTE, ...LEYENDA_SPECS.filter(([tag]) => otros.has(tag))];
+}
+
 const AVISO_LECTURA = 'No se pudo volver a leer el producto: recargá la página para ver el costo SI nuevo';
 
-function meta(maestro, vinculo) {
+function meta(maestro, vinculo, specs) {
   const { campos, lectura } = maestro;
   const cat = campos.categoria_id?.nombre;
   const sub = campos.subcategoria_id?.nombre;
@@ -53,6 +70,8 @@ function meta(maestro, vinculo) {
   if (campos.marca_id?.nombre) partes.push(campos.marca_id.nombre);
   partes.push(`${lectura.publicaciones_ml ?? 0} MLA`);
   if (vinculo?.tn) partes.push('Tienda Nube');
+  if (specs?.variante_de) partes.push('variante');
+  if (specs?.variantes?.length) partes.push(`base de ${plural(specs.variantes.length)}`);
   return partes.join(' · ');
 }
 
@@ -68,8 +87,10 @@ function meta(maestro, vinculo) {
  * @param {() => void} [props.onSaved] Called after a save, so a list can show the new name or completeness.
  * @param {boolean} [props.verMercado] The user has nubimetrics.ver: adds the "Mercado" tab (Nubimetrics, plan PR4),
  *   the market for the same EAN or model, asked on demand.
+ * @param {(itemId: number) => void} [props.onAbrir] Opens the specs of another product: a variant's base, or a variant.
+ * @param {'general' | 'specs'} [props.vistaInicial] The tab it opens on.
  */
-export default function FichaProducto({ itemId, onSaved, verMercado = false }) {
+export default function FichaProducto({ itemId, onSaved, verMercado = false, onAbrir, vistaInicial = 'general' }) {
   const baseId = useId();
   const [maestro, setMaestro] = useState(null);
   const [specs, setSpecs] = useState(null);
@@ -81,7 +102,7 @@ export default function FichaProducto({ itemId, onSaved, verMercado = false }) {
   const [avisos, setAvisos] = useState([]);
   const [cargaError, setCargaError] = useState(null);
   const [edits, setEdits] = useState(EDITS_VACIOS);
-  const [vista, setVista] = useState('general');
+  const [vista, setVista] = useState(vistaInicial);
   const [enviando, setEnviando] = useState(false);
 
   useEffect(() => {
@@ -125,12 +146,14 @@ export default function FichaProducto({ itemId, onSaved, verMercado = false }) {
 
   const tabGeneralId = `${baseId}-general`;
   const tabSpecsId = `${baseId}-specs`;
+  const tabVariantesId = `${baseId}-variantes`;
   const tabMercadoId = `${baseId}-mercado`;
   const panelId = `${baseId}-panel`;
 
   const enSpecs = vista === 'specs' && specs != null;
   const enMercado = vista === 'mercado' && verMercado;
-  const enGeneral = !enSpecs && !enMercado;
+  const enVariantes = vista === 'variantes' && specs?.variantes?.length > 0;
+  const enGeneral = !enSpecs && !enMercado && !enVariantes;
   const cambios = contarCambios(maestro, specs, edits);
   const editable = maestro.can_edit || maestro.can_edit_unidades || specs?.can_edit;
   const nombre = edits.general.nombre?.trim() || maestro.campos.nombre?.valor || `Producto ${itemId}`;
@@ -217,10 +240,10 @@ export default function FichaProducto({ itemId, onSaved, verMercado = false }) {
         <div className={f.cabeceraFila}>
           <div className={f.titulo}>
             <h2 className={f.nombre}>{nombre}</h2>
-            <p className={`${m.mono} ${f.meta}`}>{meta(maestro, vinculo)}</p>
+            <p className={`${m.mono} ${f.meta}`}>{meta(maestro, vinculo, specs)}</p>
           </div>
           <div className={f.acciones}>
-            {enSpecs && specs.can_edit && (
+            {enSpecs && specs.can_edit && !specs.variante_de?.hereda && (
               <button className={`${m.btn} ${m.btnSecondary}`} type="button" disabled={enviando} onClick={precargar}>
                 <RefreshCw size={16} strokeWidth={1.5} aria-hidden="true" />
                 Precargar de nuevo
@@ -260,6 +283,20 @@ export default function FichaProducto({ itemId, onSaved, verMercado = false }) {
             >
               Specs técnicas {specs && <span className={m.tabCount}>{`${specsListos} / ${specs.total}`}</span>}
             </button>
+            {specs?.variantes?.length > 0 && (
+              <button
+                id={tabVariantesId}
+                type="button"
+                role="tab"
+                aria-selected={enVariantes}
+                aria-controls={panelId}
+                tabIndex={enVariantes ? 0 : -1}
+                className={enVariantes ? `${m.tab} ${m.tabOn}` : m.tab}
+                onClick={() => setVista('variantes')}
+              >
+                Variantes <span className={m.tabCount}>{specs.variantes.length}</span>
+              </button>
+            )}
             {verMercado && (
               <button
                 id={tabMercadoId}
@@ -275,7 +312,7 @@ export default function FichaProducto({ itemId, onSaved, verMercado = false }) {
               </button>
             )}
           </div>
-          {!enMercado && <Leyenda items={enSpecs ? LEYENDA_SPECS : LEYENDA_GENERAL} />}
+          {!enMercado && !enVariantes && <Leyenda items={enSpecs ? leyendaSpecs(specs) : LEYENDA_GENERAL} />}
         </div>
         {error && (
           <p className={m.feedback} role="alert">
@@ -287,6 +324,12 @@ export default function FichaProducto({ itemId, onSaved, verMercado = false }) {
             {aviso}
           </p>
         ))}
+        {(enSpecs || enVariantes) &&
+          specs.avisos?.map((aviso) => (
+            <p key={aviso} className={v.revisar}>
+              {aviso}
+            </p>
+          ))}
         {categoriaSinSub && (
           <p className={m.feedback} role="alert">
             {categoriaSinSub} no tiene subcategorías activas: elegí otra categoría
@@ -294,9 +337,11 @@ export default function FichaProducto({ itemId, onSaved, verMercado = false }) {
         )}
       </div>
 
-      <div role="tabpanel" id={panelId} aria-labelledby={enSpecs ? tabSpecsId : enMercado ? tabMercadoId : tabGeneralId}>
+      <div role="tabpanel" id={panelId} aria-labelledby={enSpecs ? tabSpecsId : enVariantes ? tabVariantesId : enMercado ? tabMercadoId : tabGeneralId}>
         {enMercado ? (
           <MercadoProducto {...productoDelMaestro(maestro)} />
+        ) : enVariantes ? (
+          <FichaVariantes specs={specs} onAbrir={onAbrir} />
         ) : enSpecs ? (
           <FichaSpecs
             specs={specs}
@@ -304,6 +349,7 @@ export default function FichaProducto({ itemId, onSaved, verMercado = false }) {
             edits={edits}
             onValor={(campo, value) => setEdits({ ...edits, specs: { ...edits.specs, [campo]: value } })}
             onNoAplica={(campo, value) => setEdits({ ...edits, noAplica: { ...edits.noAplica, [campo]: value } })}
+            onAbrir={onAbrir}
           />
         ) : (
           <FichaGeneral

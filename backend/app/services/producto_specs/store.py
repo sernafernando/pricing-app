@@ -8,12 +8,18 @@ Pre-load, per field, first source with a readable value wins:
      then most recently updated on ML, then lowest MLA id);
   2. `erp_name`: the ERP product name;
   3. `combo` (PCs): the combo components whose category is a PC part (48-55).
-A field whose origin is `manual` or `no_aplica` is never touched, value or emptiness. Running it twice with the same data writes
-nothing the second time. Categorical values go through the field's normalized list (`producto_spec_valores`): an
-existing value with the same identity (case and spacing folded) is reused as it is spelled there; a new one is added.
+Where a closed or deleted publication contradicts the name, the name wins (owner, 28/12).
+The one exception to that order (owner, 28/12): a GBP title that says FDOS / FreeDOS is FreeDOS, over whatever ML says.
+A 15" screen with a 16:9 resolution is stored as 15.6 (`normalize.pulgadas_reales`).
+A notebook variant then follows its base (`herencia`): pre-loading or editing a base also updates its variants, in the
+same transaction. Rows with `hereda` false (older than the rule) stay out of it.
+A field whose origin is `manual` or `no_aplica` is never touched, value or emptiness. Running it twice with the same
+data writes nothing the second time. Categorical values go through the field's normalized list
+(`producto_spec_valores`): an existing value with the same identity (case and spacing folded) is reused as it is
+spelled there; a new one is added.
 
 Postgres only: rows are locked while a product is pre-loaded or edited, so a manual edit is never lost to a pre-load
-that read the row before it.
+that read the row before it. A family is always locked in `item_id` order, so an edit and a pre-load never deadlock.
 """
 
 from __future__ import annotations
@@ -21,7 +27,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
-from typing import Any, Iterable, Optional
+from typing import Any, Iterable, Optional, Sequence
 
 from sqlalchemy import bindparam, text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -29,11 +35,16 @@ from sqlalchemy.orm import Session
 
 from app.models.producto_spec import MAX_VALOR_LENGTH, ProductoSpec, ProductoSpecValor
 from app.services.producto_specs import normalize
+from app.services.producto_specs.familias import CAMPOS_DEL_CODIGO, CAMPOS_DEL_SISTEMA, Familias, Vinculo
+from app.services.producto_specs.familias import cargar as cargar_familias
+from app.services.producto_specs.herencia import heredar
 from app.services.producto_specs.campos import (
     CATEGORIAS,
     CATEGORICO,
     NOMBRES,
     NOTEBOOK,
+    ORIGEN_BASE,
+    ORIGEN_CODIGO,
     ORIGEN_COMBO,
     ORIGEN_MANUAL,
     ORIGEN_ML,
@@ -119,7 +130,9 @@ def _ml_candidatos(db: Session, prods: list[Producto]) -> dict[int, list[normali
         text(
             """
             SELECT DISTINCT ON (l.producto_item_id, m.item_id)
-                   l.producto_item_id, m.item_id, m.ml_last_updated, m.raw -> 'attributes' AS attributes
+                   l.producto_item_id, m.item_id, m.ml_last_updated, m.raw -> 'attributes' AS attributes,
+                   (COALESCE(m.status, '') = 'closed' OR m.gone_at IS NOT NULL
+                    OR 'deleted' = ANY(COALESCE(m.sub_status, '{}'))) AS cerrada
             FROM ml_item_product_links l
             JOIN ml_items m ON m.item_id = l.item_id
             WHERE l.match_status = 'linked' AND l.producto_item_id IN :ids
@@ -131,7 +144,9 @@ def _ml_candidatos(db: Session, prods: list[Producto]) -> dict[int, list[normali
     out: dict[int, list[normalize.CandidatoMl]] = {}
     for row in rows:
         specs = normalize.ml_specs(row.attributes or [], tipos[row.producto_item_id])
-        out.setdefault(row.producto_item_id, []).append(normalize.CandidatoMl(row.item_id, row.ml_last_updated, specs))
+        out.setdefault(row.producto_item_id, []).append(
+            normalize.CandidatoMl(row.item_id, row.ml_last_updated, specs, row.cerrada)
+        )
     return out
 
 
@@ -166,10 +181,12 @@ def _componentes(db: Session, prods: list[Producto]) -> dict[int, list[normalize
 
 
 class Listas:
-    """The normalized lists, loaded once; `resolver` maps a value to its list spelling, adding it when new."""
+    """The normalized lists, loaded once; `resolver` maps a value to its list spelling, adding it when new (with
+    `solo_lectura` a new value is used but not added)."""
 
-    def __init__(self, db: Session) -> None:
+    def __init__(self, db: Session, *, solo_lectura: bool = False) -> None:
         self._db = db
+        self._solo_lectura = solo_lectura
         self._por_clave: dict[tuple[str, str], str] = {
             (row.campo, row.clave): row.valor
             for row in db.execute(text("SELECT campo, clave, valor FROM producto_spec_valores"))
@@ -185,6 +202,8 @@ class Listas:
         if existing is not None:
             return existing
         display = " ".join(valor.split())
+        if self._solo_lectura:
+            return display
         stored = self._db.execute(
             pg_insert(_VALORES)
             .values(campo=campo, clave=key, valor=display, created_by=usuario_id)
@@ -196,7 +215,8 @@ class Listas:
 
 
 def valores(db: Session, campo: str) -> list[Any]:
-    """The values a field can take: the normalized list for a categorical field, the stored numbers for a numeric one."""
+    """The values a field can take: the normalized list for a categorical field, the stored numbers for a numeric
+    one."""
     definicion = POR_NOMBRE[campo]
     if definicion.tipo == CATEGORICO:
         rows = db.execute(
@@ -246,6 +266,8 @@ def _merge(
     values: dict[str, Any] = {}
     origenes: dict[str, str] = {}
     aplicables = {c.nombre for c in campos_de(prod.tipo)}
+    if normalize.titulo_freedos(prod.descripcion):
+        ml, combo = ({k: v for k, v in s.items() if k not in CAMPOS_DEL_SISTEMA} for s in (ml, combo))
     for campo in NOMBRES:
         if origenes_actuales.get(campo) in ORIGENES_A_MANO:
             values[campo] = actual.get(campo)
@@ -266,6 +288,14 @@ def _merge(
     return values, origenes
 
 
+def _pulgadas(values: dict, completo: dict) -> None:
+    """Put the real screen size in `values`, seen with the rest of the row (`completo`)."""
+    actual = completo.get("pantalla_pulgadas")
+    real = normalize.pulgadas_reales(actual, completo.get("pantalla_resolucion"))
+    if real != actual:
+        values["pantalla_pulgadas"] = real
+
+
 def _row_dict(row) -> dict:
     return dict(row._mapping)
 
@@ -283,68 +313,215 @@ def _same(actual: dict, values: dict, origenes: dict, fuente_mla: Optional[str])
     return True
 
 
-def precargar(db: Session, item_ids: Optional[Iterable[int]] = None, *, now: Optional[datetime] = None) -> dict:
-    """Pre-load the given products (all notebooks and PCs when None). Idempotent; never touches manual or no-aplica fields.
-    Returns the counts {productos, creados, actualizados, sin_cambios}. The caller commits."""
-    now = now or datetime.now(UTC)
-    prods = productos(db, item_ids)
-    counts = {"productos": len(prods), "creados": 0, "actualizados": 0, "sin_cambios": 0}
-    if not prods:
-        return counts
-    ids = [p.item_id for p in prods]
-    actuales = {
+def filas(db: Session, item_ids: Iterable[int], *, bloquear: bool = False) -> dict[int, dict]:
+    ids = sorted(set(item_ids))
+    if not ids:
+        return {}
+    sql = "SELECT * FROM producto_specs WHERE item_id IN :ids ORDER BY item_id" + (" FOR UPDATE" if bloquear else "")
+    return {
         row.item_id: _row_dict(row)
-        for row in db.execute(
-            text("SELECT * FROM producto_specs WHERE item_id IN :ids ORDER BY item_id FOR UPDATE").bindparams(
-                bindparam("ids", expanding=True)
-            ),
-            {"ids": ids},
-        )
+        for row in db.execute(text(sql).bindparams(bindparam("ids", expanding=True)), {"ids": ids})
     }
+
+
+def familias_de(db: Session, prods: Optional[Iterable[Producto]] = None) -> Familias:
+    prods = productos(db) if prods is None else prods
+    return cargar_familias(db, ((p.item_id, p.codigo) for p in prods if p.tipo == NOTEBOOK))
+
+
+@dataclass(frozen=True)
+class Calculo:
+    """What a pre-load leaves in one product's row (`actual`: the row as it is; None when there is none)."""
+
+    producto: Producto
+    vinculo: Optional[Vinculo]
+    actual: Optional[dict]
+    values: dict[str, Any]
+    origenes: dict[str, str]
+    fuente_mla: Optional[str]
+    hereda: bool
+
+
+def _pierde_lo_manual(antes: dict[str, str], despues: dict[str, str]) -> bool:
+    """Following its base for the first time would drop something a person loaded."""
+    if any(o in (ORIGEN_BASE, ORIGEN_CODIGO) for o in antes.values()):
+        return False
+    return any(o in ORIGENES_A_MANO and despues.get(campo) != o for campo, o in antes.items())
+
+
+def calcular(
+    db: Session, item_ids: Optional[Iterable[int]] = None, *, solo_lectura: bool = False, heredan: Sequence[int] = ()
+) -> list[Calculo]:
+    """The specs of the given products and of every variant of theirs, each variant after its base. Locks their rows,
+    unless `solo_lectura`, which writes nothing at all. `heredan`: variants taken as following their base already.
+
+    A notebook edited by hand before its base arrived does not follow it by itself: it waits in the list, as the ones
+    older than the rule."""
+    todos = {p.item_id: p for p in productos(db)}
+    familias = familias_de(db, todos.values())
+    pedidos = set(todos) if item_ids is None else set(item_ids) & set(todos)
+    pedidos |= {v for i in pedidos for v in familias.descendientes(i)}
+    vinculos = {i: v for i in pedidos if (v := familias.vinculo(i)) is not None}
+    con_specs = set(db.execute(text("SELECT item_id FROM producto_specs")).scalars())
+    # A base without specs yet is loaded with its variant.
+    pendientes = [v.base for v in vinculos.values()]
+    while pendientes:
+        base = pendientes.pop()
+        if base in con_specs or base in pedidos:
+            continue
+        pedidos.add(base)
+        if (vinculo := familias.vinculo(base)) is not None:
+            vinculos[base] = vinculo
+            pendientes.append(vinculo.base)
+    # Every row at once, in order.
+    actuales = filas(db, pedidos | {v.base for v in vinculos.values()}, bloquear=not solo_lectura)
+
+    prods = [todos[i] for i in sorted(pedidos, key=lambda i: (familias.profundidad(i), i))]
     candidatos = _ml_candidatos(db, prods)
     componentes = _componentes(db, prods)
-    listas = Listas(db)
-
+    listas = Listas(db, solo_lectura=solo_lectura)
+    hechos: dict[int, Calculo] = {}
     for prod in prods:
         winner = normalize.ganador(candidatos.get(prod.item_id, []))
         ml = winner.specs if winner else {}
         nombre = normalize.nombre_erp_specs(prod.descripcion, prod.tipo)
+        if winner and winner.cerrada:
+            ml = normalize.sin_contradecir(ml, nombre)
         combo = normalize.combo_specs(componentes.get(prod.item_id, [])) if prod.tipo == PC else {}
         actual = actuales.get(prod.item_id)
         values, origenes = _merge(prod, actual, ml, nombre, combo, listas)
+        vinculo = vinculos.get(prod.item_id)
+        aprobada = prod.item_id in heredan
+        hereda = actual is None or actual["hereda"] or aprobada
+        if vinculo is not None and hereda:
+            if vinculo.base in hechos:
+                base = (hechos[vinculo.base].values, hechos[vinculo.base].origenes)
+            else:
+                fila = actuales[vinculo.base]
+                base = (fila, fila.get("origenes") or {})
+            heredado = heredar(vinculo, base, (values, origenes), freedos=normalize.titulo_freedos(prod.descripcion))
+            guardados = (actual or {}).get("origenes") or {}  # `origenes` is computed anew: it never says it follows
+            if aprobada or not _pierde_lo_manual(guardados, heredado[1]):
+                values, origenes = heredado
+            else:
+                hereda = False
+        _pulgadas(values, values)
         fuente_mla = winner.mla if winner and any(o == ORIGEN_ML for o in origenes.values()) else None
+        hechos[prod.item_id] = Calculo(prod, vinculo, actual, values, origenes, fuente_mla, hereda)
+    return list(hechos.values())
 
-        if actual is None:
+
+def precargar(
+    db: Session,
+    item_ids: Optional[Iterable[int]] = None,
+    *,
+    now: Optional[datetime] = None,
+    heredan: Sequence[int] = (),
+) -> dict:
+    """Pre-load the given products (all notebooks and PCs when None) and their variants. Idempotent; never touches
+    manual or no-aplica fields, but in a variant of `heredan` (approved), where the base wins. Returns the counts
+    {productos, creados, actualizados, sin_cambios}. The caller commits."""
+    now = now or datetime.now(UTC)
+    calculos = calcular(db, item_ids, heredan=heredan)
+    counts = {"productos": len(calculos), "creados": 0, "actualizados": 0, "sin_cambios": 0}
+    for c in calculos:
+        item_id, tipo = c.producto.item_id, c.producto.tipo
+        campos = {
+            **c.values,
+            "origenes": c.origenes,
+            "fuente_mla": c.fuente_mla,
+            "precargado_at": now,
+            "hereda": c.hereda,
+        }
+        if c.actual is None:
             inserted = db.execute(
                 pg_insert(_SPECS)
-                .values(
-                    item_id=prod.item_id,
-                    tipo=prod.tipo,
-                    **values,
-                    origenes=origenes,
-                    fuente_mla=fuente_mla,
-                    precargado_at=now,
-                )
+                .values(item_id=item_id, tipo=tipo, **campos)
                 .on_conflict_do_nothing(index_elements=["item_id"])
             )
             # A row created meanwhile (a manual edit) wins: it is pre-loaded on the next run, under its lock.
             counts["creados" if inserted.rowcount else "sin_cambios"] += 1
             continue
-        if actual["tipo"] == prod.tipo and _same(actual, values, origenes, fuente_mla):
+        igual = c.actual["tipo"] == tipo and c.actual["hereda"] == c.hereda
+        if igual and _same(c.actual, c.values, c.origenes, c.fuente_mla):
             counts["sin_cambios"] += 1
             continue
-        db.execute(
-            _SPECS.update()
-            .where(_SPECS.c.item_id == prod.item_id)
-            .values(tipo=prod.tipo, **values, origenes=origenes, fuente_mla=fuente_mla, precargado_at=now)
-        )
+        db.execute(_SPECS.update().where(_SPECS.c.item_id == item_id).values(tipo=tipo, **campos))
         counts["actualizados"] += 1
     return counts
+
+
+def nuevas(db: Session) -> list[int]:
+    """Notebooks that are already in Pricing, with their code, and have no specs row yet."""
+    con_specs = set(db.execute(text("SELECT item_id FROM producto_specs")).scalars())
+    return [p.item_id for p in productos(db) if p.tipo == NOTEBOOK and p.codigo and p.item_id not in con_specs]
+
+
+def activar_herencia(db: Session, item_ids: Sequence[int]) -> None:
+    """These variants follow their base from now on. The caller commits."""
+    if item_ids:
+        precargar(db, item_ids, heredan=item_ids)
 
 
 # ---------------------------------------------------------------------------------------------------------------
 # Read and manual edit
 # ---------------------------------------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Variante:
+    """A variant as its base shows it. `nombra`: the fields its code names; `faltan`: the ones a person has to load."""
+
+    producto: Producto
+    vinculo: Vinculo
+    row: dict
+
+    @property
+    def hereda(self) -> bool:
+        return self.row.get("hereda", True)
+
+    @property
+    def nombra(self) -> list[str]:
+        return list(self.vinculo.dice or ())
+
+    @property
+    def editables(self) -> list[str]:
+        return editables(self.producto, self.vinculo, self.hereda)
+
+    @property
+    def fijos(self) -> list[str]:
+        return self.vinculo.fijos(normalize.titulo_freedos(self.producto.descripcion))
+
+    @property
+    def contradice(self) -> bool:
+        return self.vinculo.contradice(normalize.titulo_freedos(self.producto.descripcion))
+
+    @property
+    def faltan(self) -> list[str]:
+        origenes = self.row.get("origenes") or {}
+        # The edition goes with the system: a FreeDOS has none.
+        pedidos = [c for c in self.editables if c in CAMPOS_DEL_CODIGO and c != "so_edicion"] if self.hereda else []
+        return [c for c in pedidos if self.row.get(c) is None and origenes.get(c) != ORIGEN_NO_APLICA]
+
+
+def editables(prod: Producto, vinculo: Optional[Vinculo], hereda: bool) -> list[str]:
+    """The fields that can be loaded by hand in a notebook: every one, but in a variant that follows its base only the
+    ones neither its code nor its base settles."""
+    if vinculo is None or not hereda:
+        return [c.nombre for c in campos_de(NOTEBOOK)]
+    return vinculo.editables(normalize.titulo_freedos(prod.descripcion))
+
+
+def leer_familia(db: Session, item_id: int) -> tuple[Optional[tuple[Producto, Vinculo]], list[Variante]]:
+    """(the base this notebook is a variant of, its own variants by code). PCs have neither."""
+    notebooks = {p.item_id: p for p in productos(db) if p.tipo == NOTEBOOK}
+    familias = familias_de(db, notebooks.values())
+    vinculo = familias.vinculo(item_id)
+    ids = familias.descendientes(item_id)
+    rows = filas(db, ids)
+    variantes = [Variante(notebooks[i], familias.vinculo(i), rows.get(i, {})) for i in ids]
+    variantes.sort(key=lambda v: (v.producto.codigo or "", v.producto.item_id))
+    return (notebooks[vinculo.base], vinculo) if vinculo else None, variantes
 
 
 def leer(db: Session, item_id: int) -> tuple[Producto, Optional[dict]]:
@@ -386,7 +563,8 @@ def editar(
     usuario_id: int,
     no_aplica: Optional[dict[str, bool]] = None,
 ) -> None:
-    """Set the given fields by hand: each one becomes `manual` (an empty value too), so no pre-load changes it.
+    """Set the given fields by hand: each one becomes `manual` (an empty value too), so no pre-load changes it. Its
+    variants follow in the same transaction; a variant itself only takes by hand what its code fails to say.
 
     `no_aplica` marks fields (True) as not applying to this product: empty, origin `no_aplica`, complete, never
     pre-loaded; or clears that mark (False): the field is empty again, without origin, so the next pre-load fills it.
@@ -399,6 +577,19 @@ def editar(
             raise ValorNoValido(campo, f"no aplica a {prod.tipo}")
         if marcar and campo in cambios:
             raise ValorNoValido(campo, "no puede tener un valor y estar marcado como no aplica")
+    familias = familias_de(db) if prod.tipo == NOTEBOOK else Familias({})
+    variantes = familias.descendientes(item_id)
+    # The whole family is locked first and in order: a pre-load that has some of it cannot wait for the rest.
+    fila = filas(db, [item_id, *variantes], bloquear=True).get(item_id, {})
+    vinculo = familias.vinculo(item_id)
+    if vinculo is not None:
+        permitidos = editables(prod, vinculo, fila.get("hereda", True))
+        for campo in (*cambios, *no_aplica):
+            if campo not in permitidos:
+                base = producto(db, vinculo.base)
+                raise ValorNoValido(
+                    campo, f"en una variante sale de su código o de la base {base.codigo}: corregilo ahí"
+                )
     listas = Listas(db)
     validated = {campo: _validar(campo, value, prod.tipo, listas) for campo, value in cambios.items()}
     if db.execute(text("SELECT 1 FROM producto_specs WHERE item_id = :i"), {"i": item_id}).first() is None:
@@ -406,8 +597,8 @@ def editar(
     db.execute(
         pg_insert(_SPECS).values(item_id=item_id, tipo=prod.tipo).on_conflict_do_nothing(index_elements=["item_id"])
     )
-    row = db.execute(text("SELECT origenes FROM producto_specs WHERE item_id = :i FOR UPDATE"), {"i": item_id}).one()
-    origenes = dict(row.origenes or {})
+    row = filas(db, [item_id], bloquear=True)[item_id]
+    origenes = dict(row["origenes"] or {})
     for campo in validated:
         origenes[campo] = ORIGEN_MANUAL
     for campo, marcar in no_aplica.items():
@@ -417,11 +608,14 @@ def editar(
         elif origenes.get(campo) == ORIGEN_NO_APLICA and campo not in cambios:
             validated[campo] = None
             del origenes[campo]
+    _pulgadas(validated, {**row, **validated})
     db.execute(
         _SPECS.update()
         .where(_SPECS.c.item_id == item_id)
         .values(**validated, origenes=origenes, updated_by=usuario_id, updated_at=datetime.now(UTC))
     )
+    if variantes:
+        precargar(db, variantes)
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -430,9 +624,10 @@ def editar(
 
 
 def completos_sql(tipo: str) -> str:
-    """How many of the type's fields are complete: with a value, or marked as not applying."""
+    """How many of the type's fields are complete: with a value, or marked as not applying (there, or in its base)."""
     return " + ".join(
-        f"(s.{c.nombre} IS NOT NULL OR s.origenes ->> '{c.nombre}' IS NOT DISTINCT FROM '{ORIGEN_NO_APLICA}')::int"
+        f"(s.{c.nombre} IS NOT NULL OR COALESCE(s.origenes ->> '{c.nombre}', '') "
+        f"IN ('{ORIGEN_NO_APLICA}', '{ORIGEN_BASE}'))::int"
         for c in campos_de(tipo)
     )
 

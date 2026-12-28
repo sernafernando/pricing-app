@@ -33,6 +33,7 @@ from app.workers.handlers.order_metrics import drain as _order_metrics_drain
 from app.workers.handlers.order_metrics import reconcile as _order_metrics_reconcile
 from app.workers.handlers.padron_arca import handler as _padron_arca
 from app.workers.handlers.preparacion_copias import handler as _preparacion_copias
+from app.workers.handlers.producto_specs_nuevos import nuevos as _producto_specs_nuevos
 from app.workers.handlers.producto_specs_preload import preload as _producto_specs_preload
 from app.workers.handlers.odoo_clientes import handler as _odoo_clientes
 from app.workers.handlers.odoo_clientes_carga import handler as _odoo_clientes_carga
@@ -128,6 +129,7 @@ class JobHandler(Protocol):
 # ventas-fuera-costo-envio appends `ventas_fuera.envios` (every 10 min; the real shipping cost of sales that charge none).
 # preparacion-copia-etiquetas appends `preparacion.copias_etiquetas` (daily 04:10; deletes the old label copies).
 # mcp-mercadopago appends `mercadopago.informes` (own thread, every minute; the reports of transfers users ask for).
+# abm-variantes appends `producto_specs.nuevos` (every 10 min; the specs of notebooks just created in the ERP).
 REGISTRY: List[JobHandler] = [
     _order_metrics_drain,
     _order_metrics_reconcile,
@@ -170,6 +172,7 @@ REGISTRY: List[JobHandler] = [
     _ventas_fuera_envios,
     _preparacion_copias,
     _mercadopago_informes,
+    _producto_specs_nuevos,
     _odoo_on_choice,
 ]
 

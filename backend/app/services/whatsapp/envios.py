@@ -51,7 +51,7 @@ _NO_SALIO = ("ConnectError", "ConnectTimeout", "PoolTimeout", "NotAllowed")
 _PENDIENTE_VENCIDO = timedelta(minutes=2)
 _RECHAZOS = {
     "otro_numero": "El celular conectado a esta línea tiene otro número: no se envió nada",
-    "falta_numero": "Falta cargar el número de esta línea: pedíselo a quien configura WhatsApp. No se envió nada",
+    "falta_numero": "No se envió nada: falta el número de esta línea. Escribilo en Vincular celular, en el aviso de la Bandeja o en Estado de WhatsApp",
     "sin_conectado": "WhatsApp todavía no confirmó qué celular está conectado: no se envió nada, probá de nuevo",
     "desconectada": "La línea está desconectada; el mensaje no se envió.",
     "sin_respuesta": "No se pudo consultar la línea de WhatsApp; probá de nuevo",
@@ -240,12 +240,7 @@ class LineaNoLista(Exception):
 
 def copia_de_linea(phone: WhatsappPhone) -> WhatsappPhone:
     """What `comprobar_linea` reads of the line, never added to the session."""
-    return WhatsappPhone(
-        session=phone.session,
-        numero=phone.numero,
-        webhook_last_at=phone.webhook_last_at,
-        last_reconciled_at=phone.last_reconciled_at,
-    )
+    return WhatsappPhone(session=phone.session, numero=phone.numero)
 
 
 def comprobar_linea(waha: Sender, linea: WhatsappPhone) -> None:
@@ -259,7 +254,7 @@ def comprobar_linea(waha: Sender, linea: WhatsappPhone) -> None:
         raise LineaNoLista("sin_respuesta", str(error), 504 if error.kind in _TIMEOUTS else 502) from error
     if sesion.estado != "WORKING":
         raise LineaNoLista("desconectada", f"session {sesion.estado}")
-    motivo = rechazo(linea, sesion.numero, datetime.now(UTC))
+    motivo = rechazo(linea, sesion.numero)
     if motivo is not None:
         raise LineaNoLista(motivo, motivo)
 

@@ -1,13 +1,15 @@
 """Link a line's phone from Pricing with WAHA's QR (owner 28/12; plan in handoffs/capturas-whatsapp-qr-editar-contactos).
 
 Who: a shared line (no `sm_id`), whoever reads WhatsApp; a seller's line, its owner or `whatsapp.config`. Never the
-WAHA test session nor an inactive line, and never a line without its number: the scanned one could not be checked.
+WAHA test session nor an inactive line. A line without its number needs it written first, by whoever links it, before
+any QR is shown: the phone scanned is always checked against it, and never changes it.
 
 One user at a time per line (`vinculando_usuario_id` / `vinculando_desde`, claimed with one conditional UPDATE). The
 session is read before every action, which depends only on it: connected or starting, nothing is touched; stopped, it
 is started; failed, restarted. The phone is logged out in ONE case: Pricing showed a QR in the last `VIGENCIA`
 (`vinculando_qr_at`, the last one shown) and the number now connected is not the line's. Past that, a phone connected
-came from somewhere else: nobody is audited for it and it is never logged out from here.
+came from somewhere else: nobody is audited for it and it is never logged out from here. The step, closing the window or
+the list does it, whichever sees the number first: the session may take a while to say it, or drop and come back.
 
 The QR goes only in the answer to who asked for it: never stored, logged, audited, cached nor sent through the live
 events. No database connection is held while WAHA answers."""
@@ -28,11 +30,13 @@ from app.core.database import release_connection
 from app.models.auditoria import Auditoria, TipoAccion, de_entidad
 from app.models.usuario import Usuario
 from app.models.whatsapp import WhatsappPhone
-from app.services.whatsapp.numero import mismo_numero, viva
+from app.services.cliente_contacto import ContactoError
+from app.services.whatsapp.numero import mismo_numero
 from app.services.whatsapp.waha_client import SesionWaha, WahaError
 from app.services.whatsapp.waha_vinculador import WahaVinculador
 from app.services.whatsapp_bandeja import SESION_PRUEBA
-from app.services.whatsapp_lineas import LineaError
+from app.services.whatsapp_internos import telefono
+from app.services.whatsapp_lineas import LineaError, bloquear_lineas, escribir_numero, exigir_numero_unico
 
 logger = logging.getLogger(__name__)
 
@@ -44,7 +48,7 @@ TOTAL_ESTADO = 15.0
 
 CONECTADA, INICIANDO, DESVINCULADA = "conectada", "iniciando", "desvinculada"
 OTRO_NUMERO, PASSKEY, SIN_DATO = "otro_numero", "passkey", "sin_dato"
-FALTA_NUMERO = "falta_numero"  # connected, and nothing is stored nor sent until its number is loaded
+FALTA_NUMERO = "falta_numero"  # connected, and nothing is stored nor sent until its number is written
 _ESTADOS = {
     "STARTING": INICIANDO,
     "SCAN_QR_CODE": DESVINCULADA,
@@ -61,7 +65,8 @@ class LineaVinculable:
     phone_id: int
     linea: str
     compartida: bool
-    aviso: bool  # shared or the user's own: the inbox tells him (whoever configures may link others without a notice)
+    propia: bool  # the user's own phone
+    aviso: bool  # the inbox tells him: whoever reads it, of every line he may link
     ultimos4: Optional[str]
     estado: str
     puede: bool  # linking can start now
@@ -123,7 +128,7 @@ def _estado(phone: WhatsappPhone, sesion: SesionWaha) -> str:
         if sesion.numero is None:  # WAHA does not say which number yet
             return INICIANDO
         if phone.numero is None:
-            return CONECTADA if viva(phone, _ahora()) else FALTA_NUMERO
+            return FALTA_NUMERO
         return CONECTADA if mismo_numero(sesion.numero, phone.numero) else OTRO_NUMERO
     return _ESTADOS.get(sesion.estado or "", SIN_DATO)
 
@@ -169,7 +174,6 @@ def lineas(db: Session, usuario: Usuario, ve: bool, es_config: bool) -> List[Lin
     ]
     if not phones or not settings.WAHA_URL or not settings.WAHA_API_KEY:
         return []
-    marcas = {p.id: p.vinculando_qr_at for p in phones}  # before WAHA answers: a newer one is another attempt's
     release_connection(db)
     sesiones: dict[int, SesionWaha] = {}
     waha, limite = _cliente(TIMEOUT_ESTADO), time.monotonic() + TOTAL_ESTADO
@@ -189,23 +193,25 @@ def lineas(db: Session, usuario: Usuario, ve: bool, es_config: bool) -> List[Lin
     for p in phones:
         sesion = sesiones.get(p.id, SesionWaha(None, None))
         estado = _estado(p, sesion)
-        if estado == CONECTADA and (p.vinculando_desde is None or _utc(p.vinculando_desde) < _ahora() - TURNO):
+        libre = p.vinculando_desde is None or _utc(p.vinculando_desde) < _ahora() - TURNO
+        if estado == CONECTADA and libre:
             # Linked, and its user closed Pricing meanwhile; long after his attempt, by somebody else.
             ultimo = p.vinculando_usuario_id if _vigente(p.vinculando_desde) else None
             _terminar(db, p, ultimo, sesion.numero)
-        if sesion.estado in ("STOPPED", "FAILED") and marcas[p.id] is not None:
-            _borrar_marca(db, p, marcas[p.id])
+        if estado == OTRO_NUMERO and libre and _vigente(p.vinculando_qr_at) and time.monotonic() < limite:
+            estado = _desvincular_al_pasar(db, p, usuario)
         compartida = p.sm_id is None
         salida.append(
             LineaVinculable(
                 phone_id=p.id,
                 linea=p.label,
                 compartida=compartida,
-                aviso=ve and (compartida or p.owner_usuario_id == usuario.id),
+                propia=not compartida and p.owner_usuario_id == usuario.id,
+                aviso=ve,
                 ultimos4=p.numero[-4:] if p.numero else None,
                 estado=estado,
-                puede=p.numero is not None
-                and (estado == DESVINCULADA or (estado == OTRO_NUMERO and _vigente(p.vinculando_qr_at))),
+                puede=estado in (DESVINCULADA, FALTA_NUMERO)
+                or (estado == OTRO_NUMERO and _vigente(p.vinculando_qr_at)),
             )
         )
     return salida
@@ -217,10 +223,6 @@ def _linea(db: Session, usuario: Usuario, phone_id: int, ve: bool, es_config: bo
         raise LineaError("Línea no encontrada", status=404)
     if not phone.active:
         raise LineaError("La línea está inactiva: activala antes de vincular el celular", status=409)
-    if phone.numero is None:
-        raise LineaError(
-            "Falta el número de esta línea: lo carga quien configura WhatsApp", status=409, codigo="falta_numero"
-        )
     if not settings.WAHA_URL or not settings.WAHA_API_KEY:
         raise LineaError("WAHA no está configurado en este servidor", status=503)
     return phone
@@ -263,6 +265,34 @@ def _tomar_turno(db: Session, phone: WhatsappPhone, usuario: Usuario) -> None:
         raise LineaError(f"{quien} está vinculando esta línea ahora. Probá en unos minutos.", status=409)
 
 
+def _escribir_numero(db: Session, phone: WhatsappPhone, usuario: Usuario, numero: str) -> None:
+    """Write the number a line did not have, audited with its last 4 digits. One already written is never changed from
+    here: 409 when it is another."""
+    nuevo = telefono(numero)
+    bloquear_lineas(db)
+    db.refresh(phone)  # whoever configures may have written it meanwhile
+    if phone.numero is None:
+        escribir_numero(db, phone, nuevo)
+        tipo = TipoAccion.WHATSAPP_LINEA_EDITADA
+        db.add(
+            Auditoria(
+                **de_entidad(tipo, phone.id),
+                usuario_id=usuario.id,
+                tipo_accion=tipo,
+                valores_anteriores={"numero": None},
+                valores_nuevos={"numero": nuevo[-4:]},
+            )
+        )
+        db.commit()
+    elif not mismo_numero(phone.numero, nuevo):
+        raise LineaError(
+            f"Esta línea ya tiene su número escrito: termina en {phone.numero[-4:]}. Solo lo cambia quien configura "
+            "WhatsApp.",
+            status=409,
+            codigo="numero_escrito",
+        )
+
+
 def _soltar(db: Session, phone: WhatsappPhone, usuario: Usuario) -> None:
     """Free the turn. The mark of a QR shown stays: a phone may still be scanned with it."""
     db.execute(
@@ -274,27 +304,21 @@ def _soltar(db: Session, phone: WhatsappPhone, usuario: Usuario) -> None:
     db.commit()
 
 
-def _borrar_marca(db: Session, phone: WhatsappPhone, marca: Optional[datetime]) -> None:
-    """The session stopped or failed with nobody connected: whatever connects from now on was not scanned with the QR
-    shown before. Only `marca`, read before asking WAHA: one written meanwhile, by a new QR, stays."""
-    db.execute(
-        update(P)
-        .where(P.id == phone.id, P.vinculando_qr_at.is_not(None), P.vinculando_qr_at == marca)
-        .values(vinculando_qr_at=None, vinculando_qr_usuario_id=None)
-        .execution_options(synchronize_session=False)
-    )
-    db.commit()
-    db.refresh(phone)
-
-
-def _desvincular_ajeno(db: Session, waha: Any, phone: WhatsappPhone, usuario: Usuario, conectado: str) -> None:
+def _desvincular_ajeno(
+    db: Session,
+    waha: Any,
+    phone: WhatsappPhone,
+    usuario: Usuario,
+    conectado: str,
+    marca: Optional[datetime] = None,
+) -> None:
     """Log out the wrong phone scanned with the last QR, audited to who was shown it. The mark is taken first, so one
     request does it; it is put back when WAHA fails (also when the window was closed meanwhile), and the next step or
-    the next user tries again."""
-    marca, autor, numero = phone.vinculando_qr_at, _autor(phone, usuario.id), phone.numero
+    the next user tries again. `marca`: the QR it was judged by, when WAHA was asked after reading it."""
+    marca, autor, numero = marca or phone.vinculando_qr_at, _autor(phone, usuario.id), phone.numero
     tomada = db.execute(
         update(P)
-        .where(P.id == phone.id, P.vinculando_usuario_id == usuario.id, P.vinculando_qr_at.is_not(None))
+        .where(P.id == phone.id, P.vinculando_qr_at == marca)
         .values(vinculando_qr_at=None, vinculando_qr_usuario_id=None)
         .execution_options(synchronize_session=False)
     ).rowcount
@@ -322,6 +346,44 @@ def _desvincular_ajeno(db: Session, waha: Any, phone: WhatsappPhone, usuario: Us
     db.commit()
 
 
+def _exigir_no_repetido(db: Session, phone: WhatsappPhone) -> None:
+    """409 `numero_repetido` when the number written is also another line's (from before that was checked): its phone
+    could be linked to either, and writing one in the window would not solve it."""
+    if phone.numero is None:
+        return
+    try:
+        exigir_numero_unico(db, phone, phone.numero)
+    except LineaError as error:
+        raise LineaError(
+            f"{error}. Pedile a quien configura WhatsApp que corrija el de {phone.label}",
+            status=409,
+            codigo="numero_repetido",
+        ) from error
+
+
+def _desvincular_al_pasar(db: Session, phone: WhatsappPhone, usuario: Usuario) -> str:
+    """The list found the wrong phone, scanned with the last QR in a window already closed (before WAHA said its number,
+    or while the session dropped and came back): nobody else would log it out. Returns the line's state after it.
+    The session is read again: since the list read it, somebody may have linked the right phone."""
+    db.refresh(phone)
+    marca, tomada = phone.vinculando_qr_at, phone.vinculando_desde
+    if not _vigente(marca) or (tomada is not None and _utc(tomada) >= _ahora() - TURNO):
+        return OTRO_NUMERO
+    waha = _cliente(TIMEOUT_ESTADO)
+    try:
+        sesion = waha.session_info(_sesion_libre(db, phone))
+        estado = _estado(phone, sesion)
+        if estado != OTRO_NUMERO:
+            return estado
+        _desvincular_ajeno(db, waha, phone, usuario, sesion.numero, marca)
+    except WahaError as error:
+        _anotar(phone.id, error)
+        return OTRO_NUMERO  # the mark is back: the next reading tries again
+    finally:
+        waha.close()
+    return DESVINCULADA
+
+
 def _paso(phone: WhatsappPhone, paso: str, **extra: Any) -> Paso:
     return Paso(paso=paso, linea=phone.label, ultimos4=(phone.numero or "")[-4:] or None, **extra)
 
@@ -346,7 +408,7 @@ def _avanzar(
     """One step from the session's state, read now. `inicio`: the user asked to link, so a stopped or failed session is
     started; otherwise the QR expired and nothing starts by itself. `autor`: whose attempt a phone found connected
     without a QR belongs to."""
-    numero, marca = phone.numero, phone.vinculando_qr_at  # before WAHA answers: the row is reloaded after each one
+    numero = phone.numero  # before WAHA answers: the row is reloaded after each one
     sesion = waha.session_info(_sesion_libre(db, phone))
     if sesion.estado == "WORKING":
         if sesion.numero is None:  # connected a moment ago: WAHA does not say which number yet
@@ -358,7 +420,7 @@ def _avanzar(
             _soltar(db, phone, usuario)
             raise LineaError(
                 "Esta línea tiene conectado un celular con otro número, que no se vinculó desde acá. "
-                "Avisale a quien configura WhatsApp.",
+                "Desvinculalo en ese celular, en Dispositivos vinculados, y probá de nuevo.",
                 status=409,
                 codigo="otro_numero_externo",
             )
@@ -374,7 +436,6 @@ def _avanzar(
         _marcar_qr(db, phone, usuario, numero)  # before it is handed out: nobody scans a QR without its record
         return _paso(phone, "qr", qr=imagen)
     if sesion.estado in ("STOPPED", "FAILED"):
-        _borrar_marca(db, phone, marca)
         if not inicio:
             _soltar(db, phone, usuario)
             return _paso(phone, "vencido")
@@ -396,18 +457,33 @@ def _con_waha(db: Session, phone: WhatsappPhone, usuario: Usuario, autor: Option
         waha.close()
 
 
-def iniciar(db: Session, usuario: Usuario, phone_id: int, *, ve: bool, es_config: bool) -> Paso:
-    """Take the turn on the line and give the first step."""
+def iniciar(
+    db: Session, usuario: Usuario, phone_id: int, *, ve: bool, es_config: bool, numero: Optional[str] = None
+) -> Paso:
+    """Take the turn on the line and give the first step. `numero`: the line's, needed when it has none."""
     phone = _linea(db, usuario, phone_id, ve, es_config)
+    if phone.numero is None and not (numero or "").strip():
+        raise LineaError(
+            "Escribí el número de esta línea antes de vincular el celular", status=409, codigo="falta_numero"
+        )
+    _exigir_no_repetido(db, phone)
     # A phone found connected by this first step was linked by the attempt before it, if any.
     autor = phone.vinculando_usuario_id if _vigente(phone.vinculando_desde) else None
     _tomar_turno(db, phone, usuario)
+    if (numero or "").strip():
+        try:
+            _escribir_numero(db, phone, usuario, numero)
+        except ContactoError:
+            db.rollback()
+            _soltar(db, phone, usuario)
+            raise
     return _con_waha(db, phone, usuario, autor, inicio=True)
 
 
 def paso(db: Session, usuario: Usuario, phone_id: int, *, ve: bool, es_config: bool) -> Paso:
     """The attempt's next step; 409 `sin_turno` when the line is not (or no longer) this user's to link."""
     phone = _linea(db, usuario, phone_id, ve, es_config)
+    _exigir_no_repetido(db, phone)
     _seguir_turno(db, phone, usuario)
     return _con_waha(db, phone, usuario, usuario.id, inicio=False)
 

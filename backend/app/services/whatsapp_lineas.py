@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import datetime
 from typing import Any, List, Optional
 
 from sqlalchemy import func, select
@@ -33,8 +33,8 @@ from app.models.usuario import Usuario
 from app.models.whatsapp import WhatsappChat, WhatsappFamiliar, WhatsappNumeroInterno, WhatsappPhone
 from app.services import whatsapp_internos
 from app.services.cliente_contacto import ContactoError
-from app.services.whatsapp.numero import viva
 from app.services.whatsapp_accesos import Lector, visible
+from app.services.whatsapp.numero import mismo_numero
 from app.services.whatsapp_bandeja import SESION_PRUEBA, desde_chats
 
 F = WhatsappFamiliar
@@ -151,6 +151,36 @@ def _nombre_libre(db: Session, label: str, propio: Optional[int]) -> None:
         raise LineaError("Ya hay una línea con ese nombre", status=409, codigo="nombre_existente")
 
 
+def bloquear_lineas(db: Session) -> None:
+    """Until the commit, nobody else writes a line's number. Taken before anything of a line is flushed, always in the
+    same order, so two of these never wait for each other."""
+    with db.no_autoflush:
+        db.execute(select(P.id).order_by(P.id).with_for_update()).all()
+
+
+def exigir_numero_unico(db: Session, phone: WhatsappPhone, numero: str) -> None:
+    """409 `numero_existente` when another line (active or not) has this number: that phone could be linked to either."""
+    with db.no_autoflush:
+        lineas = db.execute(select(P.id, P.session, P.label, P.numero)).all()
+    for otra_id, session, label, suyo in lineas:
+        if otra_id != phone.id and session.lower() != SESION_PRUEBA and mismo_numero(suyo, numero):
+            raise LineaError(
+                f"Ese número ya es el de {label}: no puede estar en dos líneas",
+                status=409,
+                codigo="numero_existente",
+            )
+
+
+def escribir_numero(db: Session, phone: WhatsappPhone, numero: str) -> None:
+    """Write the line's number: the only place that does. The caller commits, and audits it."""
+    bloquear_lineas(db)
+    exigir_numero_unico(db, phone, numero)
+    phone.numero = numero
+    # A pass cut short would go on at the old phone's place in the new one's list. `reconciled_until` stays: of the new
+    # phone, what it received before this line was read until now is not this line's.
+    phone.pass_offset = phone.pass_newest = None
+
+
 def crear(
     db: Session,
     usuario: Usuario,
@@ -159,8 +189,8 @@ def crear(
     owner_usuario_id: Optional[int],
     numero: Optional[str] = None,
 ) -> Linea:
-    """A new line, always inactive: nothing is ingested until it is activated. 409 `sesion_existente` or
-    `nombre_existente`."""
+    """A new line, always inactive: nothing is ingested until it is activated. 409 `sesion_existente`,
+    `nombre_existente` or `numero_existente`."""
     session, label = session.strip(), label.strip()
     if not session or not label:
         raise LineaError("Faltan la sesión o el nombre", status=422)
@@ -176,8 +206,9 @@ def crear(
         owner_usuario_id=owner,
         owner_asignado_por=usuario.id if owner is not None else None,
         active=False,
-        numero=whatsapp_internos.telefono(numero) if numero else None,
     )
+    if numero:
+        escribir_numero(db, phone, whatsapp_internos.telefono(numero))
     db.add(phone)
     db.flush()
     _auditar(
@@ -199,8 +230,8 @@ def _editable(phone: WhatsappPhone) -> dict:
 
 def editar(db: Session, usuario: Usuario, phone_id: int, cambios: dict, confirmar_sin_familiares: bool) -> Linea:
     """Change the label, the owner (None = no owner) or `activa`. Activating a line without familiar numbers is 409
-    `sin_familiares` unless confirmed. The number can be changed, never emptied; a line without it that was not being
-    read cannot be activated (409 `falta_numero`): it would store nothing."""
+    `sin_familiares` unless confirmed. The number can be changed, never emptied; a line without it is
+    asked for it when its phone is linked."""
     phone = _linea(db, phone_id)
     antes, numero_antes = _editable(phone), phone.numero
     if "label" in cambios and cambios["label"] is not None:
@@ -211,13 +242,10 @@ def editar(db: Session, usuario: Usuario, phone_id: int, cambios: dict, confirma
         phone.label = label
     if "numero" in cambios:
         nuevo_numero = whatsapp_internos.telefono(cambios["numero"]) if cambios["numero"] else None
-        if nuevo_numero is None and phone.numero is not None:  # empty, it would take whatever phone is connected
+        if nuevo_numero is None and phone.numero is not None:  # without it the line stores nothing
             raise LineaError("El número de la línea no se puede borrar: cambialo por el nuevo", status=422)
         if nuevo_numero != phone.numero:
-            phone.numero = nuevo_numero
-            # A pass cut short would go on at the old phone's place in the new one's list. `reconciled_until` stays:
-            # of the new phone, what it received before this line was read until now is not this line's.
-            phone.pass_offset = phone.pass_newest = None
+            escribir_numero(db, phone, nuevo_numero)
             # The phone connected now was judged by the old number: never one "scanned with another number" to log out.
             phone.vinculando_usuario_id = phone.vinculando_desde = None
             phone.vinculando_qr_at = phone.vinculando_qr_usuario_id = None
@@ -228,12 +256,6 @@ def editar(db: Session, usuario: Usuario, phone_id: int, cambios: dict, confirma
             phone.owner_usuario_id = nuevo
             phone.owner_asignado_por = usuario.id
     if cambios.get("activa") is not None:
-        if cambios["activa"] and not phone.active and phone.numero is None and not viva(phone, datetime.now(UTC)):
-            raise LineaError(
-                "Falta el número de la línea: cargalo antes de activarla, o no se guarda ningún mensaje",
-                status=409,
-                codigo="falta_numero",
-            )
         if cambios["activa"] and not phone.active and not confirmar_sin_familiares:
             if not db.scalar(select(F.id).where(F.phone_id == phone.id).limit(1)):
                 raise LineaError(

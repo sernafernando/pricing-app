@@ -1,0 +1,156 @@
+/* A base notebook's variants, what a save corrects in them and a variant's inherited fields, as in the approved mock. */
+
+.oBase {
+  background: var(--cf-border-subtle);
+  color: var(--cf-text-primary);
+}
+
+.inpHeredado,
+.inpHeredado:hover {
+  background: var(--cf-bg-app);
+  border-color: var(--cf-border-subtle);
+}
+
+.base {
+  font-size: 12px;
+  color: var(--cf-text-tertiary);
+}
+
+.aviso {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 16px;
+  padding: 12px 16px;
+  border-radius: var(--radius-xl);
+  background: var(--tone-info-bg);
+  box-shadow: inset 0 0 0 1px var(--tone-info-border);
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--cf-text-primary);
+}
+
+.aviso p {
+  margin: 0;
+}
+
+.avisoTitulo {
+  font-weight: 600;
+}
+
+.abrir {
+  align-self: flex-start;
+}
+
+.impacto {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.impactoFila {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 2fr) minmax(0, 4fr);
+  gap: 4px 12px;
+}
+
+.impactoFila dd {
+  margin: 0;
+}
+
+.siguen {
+  display: block;
+  color: var(--cf-text-secondary);
+}
+
+.revisar {
+  margin: 0;
+  padding: 8px 12px;
+  border-radius: var(--radius-lg);
+  background: var(--tone-warning-bg);
+  color: var(--tone-warning-fg);
+  font-size: 13px;
+}
+
+.regla {
+  margin: 0;
+  font-size: 13px;
+  color: var(--cf-text-tertiary);
+}
+
+.scroll {
+  overflow-x: auto;
+}
+
+.tabla {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+  color: var(--cf-text-primary);
+}
+
+.tabla th,
+.tabla td {
+  padding: 10px 8px;
+  border-bottom: 1px solid var(--cf-border-subtle);
+  text-align: center;
+  font-weight: 400;
+  white-space: nowrap;
+}
+
+.tabla thead th {
+  padding: 8px;
+  font-size: 12px;
+  color: var(--cf-text-tertiary);
+  border-bottom-color: var(--cf-border-default);
+}
+
+.tabla .codigo {
+  text-align: left;
+}
+
+.filaBase th,
+.filaBase td {
+  background: var(--cf-bg-app);
+}
+
+.filaBase td {
+  font-weight: 500;
+}
+
+.igual {
+  color: var(--cf-text-tertiary);
+}
+
+.cambia,
+.problema {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: var(--radius-sm);
+  font-weight: 500;
+}
+
+.cambia {
+  background: color-mix(in srgb, var(--cf-accent-orange) 16%, var(--cf-bg-card));
+  color: color-mix(in srgb, var(--tone-warning-fg) 70%, var(--tone-danger-fg));
+}
+
+.problema {
+  background: var(--tone-danger-bg);
+  color: var(--tone-danger-fg);
+}
+
+.falta {
+  display: inline-flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 8px;
+}
+
+@media (max-width: 640px) {
+  .impactoFila {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

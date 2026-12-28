@@ -171,7 +171,7 @@ def procesar_evento(
         if phone is None:
             return "sesion_desconocida"
         # Before anything is read or stamped: another phone linked to this line leaves nothing here.
-        motivo = rechazo(phone, numero_de(evento.get("me")), ahora)
+        motivo = rechazo(phone, numero_de(evento.get("me")))
         if motivo is not None:
             return motivo
         changes = Changes()

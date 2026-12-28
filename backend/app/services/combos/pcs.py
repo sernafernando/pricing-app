@@ -2,7 +2,7 @@
 
 Owner: "hay que corregir que siso aplique a pcs como si fueran entidades como hicimos en auditoría, porque al no
 aplicar a combos no están aplicando a las pcs". A PC is a combo of the PC category, the rule Auditoría de stock
-uses (`ml_publications.view.stock_audit.classify_combos`): the ERP category of the combo itself, its first company
+uses (`combos.clases.classify_combos`): the ERP category of the combo itself, its first company
 row (`tb_item`, as `producto_maestro` reads a category). Its sale counts for the PC's own sell-out campaigns and
 cost bonuses, never for its components'. Other combos keep counting for their components (`combos.ventas`).
 """

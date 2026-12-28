@@ -170,6 +170,44 @@ export const SPECS_4874 = {
   can_edit: true,
 };
 
+const COD = '199271947425';
+const conBase = (campos) =>
+  campos.map((c) =>
+    c.campo === 'ram_gb' ? { ...c, valor: 32, valor_base: c.valor, origen: 'codigo' } : { ...c, valor_base: c.valor, origen: 'base' },
+  );
+const variante = (item_id, sufijo, over = {}) => ({
+  item_id, codigo: `${COD}-${sufijo}`, descripcion: null, sufijo, entendido: true, contradice: false, hereda: true, nombra: [], fijos: [],
+  faltan: [], ram_gb: 8, disco_gb: 512, so_nombre: 'FreeDOS', so_edicion: null, ...over,
+});
+const WIN = { so_nombre: 'Windows', so_edicion: 'Home' };
+const SO = ['so_nombre', 'so_edicion'];
+
+/** A base with every kind of variant (invented): read, not understood, contradicted by its title. */
+export const SPECS_BASE = {
+  ...SPECS_4874,
+  codigo: COD,
+  avisos: [],
+  variante_de: null,
+  variantes: [
+    variante(9001, '16', { ram_gb: 16, nombra: ['ram_gb'], fijos: ['ram_gb'] }),
+    variante(9002, '32WH', { ram_gb: 32, ...WIN, nombra: ['ram_gb', ...SO], fijos: ['ram_gb', ...SO] }),
+    variante(9003, '1TWP', { disco_gb: 1024, ...WIN, so_edicion: 'Pro', nombra: ['disco_gb', ...SO], fijos: ['disco_gb', ...SO] }),
+    variante(9004, 'WH', { so_nombre: null, contradice: true, nombra: SO, fijos: SO, faltan: ['so_nombre'] }),
+    variante(9005, 'OB', {
+      entendido: false, ram_gb: null, disco_gb: null, so_nombre: null, fijos: ['ram_gb', 'disco_gb', ...SO], faltan: ['ram_gb', 'disco_gb', 'so_nombre'],
+    }),
+  ],
+};
+
+export const SPECS_VARIANTE = {
+  ...SPECS_4874,
+  codigo: `${COD}-32`,
+  campos: conBase(SPECS_4874.campos),
+  avisos: [],
+  variantes: [],
+  variante_de: { item_id: 4874, codigo: COD, sufijo: '32', entendido: true, contradice: false, hereda: true, editables: [] },
+};
+
 export const MARCAS = [
   { id: 7, nombre: 'ASUS', activa: true, productos: 300 },
   { id: 20, nombre: 'GAUSS', activa: true, productos: 80 },

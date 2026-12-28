@@ -64,11 +64,11 @@ from app.models.producto_banlist import ProductoBanlist
 from app.models.tb_item import TBItem
 from app.models.tienda_nube_producto import TiendaNubeProducto
 from app.services import ingresos_stock
+from app.services.combos.clases import erp_categories_select  # noqa: F401 -- read from here by the views
 from app.services.combos.pcs import PC_PARTS
 from app.services.ml_daily_metrics.groups import NO_GROUP, pm_pairs
 from app.services.ml_publications.events import EVENT_TYPES as real_event_types
 from app.services.ml_publications.links import sku_divergence
-from app.services.producto_specs.campos import SUBCATEGORIAS_EXCLUIDAS
 
 MAX_Q_LENGTH = 100
 MIN_ID, MAX_ID = -(2**63), 2**63 - 1  # what the database can hold (bigint): anything beyond is a mistake, not a miss
@@ -1651,24 +1651,10 @@ def product_colors_only(f: PublicationFilter) -> PublicationFilter:
 # category of its components. Those reads are built here, the view's catalog extraction module, so `stock_audit` only
 # runs them and never names the catalog or the ERP mirror itself.
 
-# The notebook category's subcategories that are accessories, not notebooks (`producto_specs.campos`).
-NOTEBOOK_ACCESSORY_SUBCATEGORIES = SUBCATEGORIAS_EXCLUIDAS
-
 
 def catalog_products_select(ids: list[int]) -> Select:
     """`(item_id, codigo, descripcion, marca, stock, costo, moneda_costo)` of the catalog products `ids`."""
     p = T.p
     return select(p.item_id, p.codigo, p.descripcion, p.marca, p.stock, p.costo, p.moneda_costo).where(
         p.item_id.in_(ids)
-    )
-
-
-def erp_categories_select(ids: list[int]) -> Select:
-    """`(item_id, cat_id, subcat_id)` of `ids` in the ERP item mirror, its first row by company (`comp_id`), as
-    `producto_maestro` reads a product's category."""
-    return (
-        select(TBItem.item_id, TBItem.cat_id, TBItem.subcat_id)
-        .where(TBItem.item_id.in_(ids))
-        .distinct(TBItem.item_id)
-        .order_by(TBItem.item_id, TBItem.comp_id)
     )

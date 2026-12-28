@@ -381,7 +381,7 @@ describe('WhatsappNumeros — Líneas', () => {
     const campo = await screen.findByLabelText('Número de la línea');
     const boton = screen.getByRole('button', { name: 'Guardar número' });
     expect(boton).toBeDisabled();
-    expect(screen.getByText(/sin el número no se puede vincular el celular/)).toBeInTheDocument();
+    expect(screen.getByText(/se pide al vincular el celular/)).toBeInTheDocument();
     await user.type(campo, '11 0000-0860');
     await user.click(boton);
     expect(api.patch).toHaveBeenCalledWith('/whatsapp/lineas/4', { numero: '11 0000-0860' });

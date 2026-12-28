@@ -20,7 +20,13 @@ registrarPagina({
 export default function AbmProductos() {
   const { tienePermiso } = usePermisos();
   const [seleccion, setSeleccion] = useState(null);
+  const [vista, setVista] = useState('general');
   const [recarga, setRecarga] = useState(0);
+
+  const abrir = (id, tab) => {
+    setSeleccion(id);
+    setVista(tab);
+  };
 
   return (
     <div className={styles.page}>
@@ -40,7 +46,7 @@ export default function AbmProductos() {
         <div className={styles.columnas}>
           <MaestroLista
             selectedId={seleccion}
-            onSelect={setSeleccion}
+            onSelect={(id) => abrir(id, 'general')}
             onFirst={(id) => setSeleccion((actual) => actual ?? id)}
             reloadKey={recarga}
           />
@@ -50,6 +56,8 @@ export default function AbmProductos() {
                 key={seleccion}
                 itemId={seleccion}
                 onSaved={() => setRecarga((n) => n + 1)}
+                onAbrir={(id) => abrir(id, 'specs')}
+                vistaInicial={vista}
                 verMercado={tienePermiso('nubimetrics.ver')}
               />
             ) : (

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from concurrent.futures import ThreadPoolExecutor, TimeoutError
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from typing import Any, Optional
@@ -13,6 +14,7 @@ from sqlalchemy.orm import sessionmaker
 
 from app.models.whatsapp import WhatsappChat, WhatsappEnvio, WhatsappMessage, WhatsappPhone
 from app.services.whatsapp.reconcile import OVERLAP, reconcile_phone
+from app.services.whatsapp_lineas import LineaError, escribir_numero
 from app.services.whatsapp.waha_client import SesionWaha, WahaError
 from tests.services.whatsapp import waha_payloads as p
 
@@ -362,3 +364,22 @@ def test_a_phone_changed_in_the_middle_of_a_pass_stores_nothing_more(sessions) -
     with pytest.raises(WahaError):
         _run(sessions, Cambia(HISTORY), page_size=2)
     assert len(_rows(sessions)) == 2 and _names(sessions) == {k: None for k in _names(sessions)}
+
+
+def test_two_lines_never_get_the_same_number_at_once(sessions) -> None:
+    """The second one waits for the first, whoever writes it, and then says whose number it is."""
+    with sessions() as a, sessions() as b, ThreadPoolExecutor(1) as hilo:
+        a.query(WhatsappPhone).one().numero = None
+        a.add(WhatsappPhone(session="Otra", label="Otra", active=True))
+        a.commit()
+        una, otra = a.query(WhatsappPhone).order_by(WhatsappPhone.id).all()
+        la_otra = b.get(WhatsappPhone, otra.id)
+        la_otra.label = "Renombrada"  # as `editar`: a change of its own not flushed yet
+        escribir_numero(a, una, PROPIO)
+        espera = hilo.submit(escribir_numero, b, la_otra, PROPIO)
+        with pytest.raises(TimeoutError):
+            espera.result(timeout=1)
+        a.commit()
+        with pytest.raises(LineaError, match="General"):
+            espera.result(timeout=10)
+        assert la_otra.numero is None

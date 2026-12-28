@@ -22,6 +22,7 @@ from app.workers.handlers.ml_orders_quarantine import quarantine_retry
 from app.workers.handlers.ml_shipments_refresh import refresh_open as ml_shipments_refresh_open
 from app.workers.handlers.order_metrics import divergence, drain, reconcile
 from app.workers.handlers.padron_arca import handler as padron_arca_handler
+from app.workers.handlers.producto_specs_nuevos import nuevos as producto_specs_nuevos
 from app.workers.handlers.producto_specs_preload import preload as producto_specs_preload
 from app.workers.handlers.tienda_nube_orders import orders as tienda_nube_orders
 from app.workers.handlers.tienda_nube_sync import sync as tienda_nube_sync
@@ -106,6 +107,7 @@ class TestExistingRegistryIsUntouched:
             ventas_fuera_envios,
             preparacion_copias.handler,
             mercadopago_informes,
+            producto_specs_nuevos,
             odoo_on_choice.handler,
         ]
         assert [h.name for h in registry.REGISTRY] == [
@@ -150,6 +152,7 @@ class TestExistingRegistryIsUntouched:
             "ventas_fuera.envios",
             "preparacion.copias_etiquetas",
             "mercadopago.informes",
+            "producto_specs.nuevos",
             "odoo.on_choice",
         ]
 

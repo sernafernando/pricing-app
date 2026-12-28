@@ -92,9 +92,12 @@ export function patchMaestro(maestro, edits) {
   return Object.keys(body).length ? body : null;
 }
 
+/** The server says the field does not apply: marked here, or empty because it does not apply in the variant's base. */
+export const noAplicaServer = (campo) => campo.origen === 'no_aplica' || (campo.origen === 'base' && campo.valor == null);
+
 /** A spec field as shown: its value, whether it is marked "No aplica" and whether either was edited. */
 export function specActual(campo, edits) {
-  const na = campo.campo in edits.noAplica ? edits.noAplica[campo.campo] : campo.origen === 'no_aplica';
+  const na = campo.campo in edits.noAplica ? edits.noAplica[campo.campo] : noAplicaServer(campo);
   const editado = campo.campo in edits.specs;
   const valor = editado ? edits.specs[campo.campo] : texto(campo.valor);
   return { na, valor: na ? '' : valor, editado, naEditado: campo.campo in edits.noAplica };
@@ -105,7 +108,7 @@ export function bodySpecs(campos, edits) {
   const valores = {};
   const noAplica = {};
   campos.forEach((c) => {
-    const naServer = c.origen === 'no_aplica';
+    const naServer = noAplicaServer(c);
     if (c.campo in edits.noAplica && edits.noAplica[c.campo] !== naServer) noAplica[c.campo] = edits.noAplica[c.campo];
     const na = c.campo in edits.noAplica ? edits.noAplica[c.campo] : naServer;
     if (!na && c.campo in edits.specs && edits.specs[c.campo].trim() !== texto(c.valor)) {
