@@ -18,7 +18,7 @@
 - `POST /ventas-fuera-pedidos/{id}/abrir`: back to draft, to correct one whose invoice was refused or credited.
 - `POST /ventas-fuera-pedidos/{id}/anular`: there is no sale any more; its shipment is cancelled if it did not leave.
 - `GET /ventas-fuera-pedidos/{id}/envios`, `POST` and `PUT .../envios/{shipping_id}`, with `pedidos.crear_envio_flex`:
-  its shipments (`services/sale_shipments`).
+  its shipments (`services/sale_shipments`), and what they are charged. `GET .../envios/precio`: what an address would be.
 - `GET /ventas-fuera-pedidos/{id}/documentos/{doc}/pdf`: as it was printed, with the mark of a test.
 
 - `POST /ventas-fuera-pedidos/{id}/documentos/{doc}/preguntar` and `.../cerrar`, with `usuarios.gestionar_odoo`: the
@@ -44,7 +44,8 @@ from app.core.database import get_db
 from app.core.exceptions import ErrorCode, api_error
 from app.core.sse import sse_publish_bg
 from app.models.usuario import Usuario
-from app.schemas.sale_shipments import NewShipmentIn, ShipmentIn, ShipmentsOut
+from app.schemas.sale_shipments import ChargeQuoteOut, NewShipmentIn, ShipmentIn, ShipmentsOut
+from app.schemas.shipping_prices import Size
 from app.schemas.ventas_fuera_facturas import AcreditarIn, AnularIn, CerrarIn, DocumentosOut, FacturarIn
 from app.schemas.ventas_fuera_pedidos import (
     CalculoIn,
@@ -278,6 +279,20 @@ def envios(pedido_id: Id, db: Session = Depends(get_db), usuario: Usuario = Depe
     """The sale's shipments, and what the window that loads one needs."""
     with _errores():
         return sale_shipments.view(db, usuario, pedido_id)
+
+
+@router.get("/{pedido_id}/envios/precio", response_model=ChargeQuoteOut, dependencies=[Depends(_puede_cargar_envio)])
+def precio_envio(
+    pedido_id: Id,
+    zip_code: str = Query("", max_length=50),
+    transporte_id: Optional[Id] = None,
+    size: Optional[Size] = None,
+    db: Session = Depends(get_db),
+    usuario: Usuario = Depends(_puede),
+) -> ChargeQuoteOut:
+    """What the customer would be charged for a shipment to that address."""
+    with _errores():
+        return sale_shipments.quote(db, usuario, pedido_id, zip_code, transporte_id, size)
 
 
 @router.post(

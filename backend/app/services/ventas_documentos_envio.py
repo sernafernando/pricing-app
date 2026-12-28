@@ -198,7 +198,9 @@ def _factura(d: VentaDocumento) -> Factura:
         receptor=Receptor(
             d.receptor_cust_id, d.receptor_documento_tipo, d.receptor_documento, d.receptor_condicion_iva
         ),
-        renglones=tuple(Renglon(r.item_id, r.descripcion, r.cantidad, r.precio_neto, r.iva) for r in d.lineas),
+        renglones=tuple(
+            Renglon(r.item_id, r.descripcion, r.cantidad, r.precio_neto, r.iva, r.waived_price) for r in d.lineas
+        ),
         total=precios.sumar([(r.iva, r.precio_neto * r.cantidad) for r in d.lineas]).total,
         moneda=d.moneda,
         cotizacion=d.cotizacion,

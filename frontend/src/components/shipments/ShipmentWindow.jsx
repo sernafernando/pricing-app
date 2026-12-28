@@ -45,6 +45,7 @@ export function ShipmentField({ id, label, wide = false, hint, error, children }
 /**
  * The window of a manual shipment, for whoever loads it. `form` and `onChange(changes)`: what is written
  * (`utils/shipmentForm`). `order` and `customer`: fields of the screen that opens it, after the date and the city.
+ * `incomplete`: something is wrong in them.
  */
 export default function ShipmentWindow({
   title,
@@ -54,6 +55,7 @@ export default function ShipmentWindow({
   transports,
   order = null,
   customer = null,
+  incomplete = false,
   saving,
   saveText = 'Crear envío',
   savingText = 'Creando...',
@@ -173,7 +175,7 @@ export default function ShipmentWindow({
               type="button"
               onClick={onSave}
               className={`btn-tesla outline-subtle-success ${styles.btnGuardar}`}
-              disabled={saving || !isComplete(form)}
+              disabled={saving || incomplete || !isComplete(form)}
             >
               {saving ? (
                 <>

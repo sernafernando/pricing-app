@@ -596,6 +596,7 @@ def _llenar(
                 descripcion=linea.descripcion,
                 cantidad=cantidades[linea_id],
                 precio_neto=linea.precio_neto,
+                waived_price=linea.waived_price,
                 iva=linea.iva,
             )
         )

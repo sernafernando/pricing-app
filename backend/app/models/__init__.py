@@ -247,6 +247,7 @@ from app.models.web_transferencia import WebTransferenciaCambio, WebTransferenci
 from app.models.mercadopago import MpInforme, MpTransferencia
 from app.models.mercadopago_releases import MpReleaseDay, MpReleasePayment
 from app.models.nubimetrics import NubimetricsCache, NubimetricsCupo
+from app.models.shipping_price import SaleShippingCharge, ShippingPrice
 from app.models.whatsapp import (
     WhatsappAccesoCliente,
     WhatsappChat,
@@ -738,6 +739,8 @@ __all__ = [
     "WhatsappEtiqueta",
     "NubimetricsCache",
     "NubimetricsCupo",
+    "SaleShippingCharge",
+    "ShippingPrice",
     "MpInforme",
     "MpReleaseDay",
     "MpReleasePayment",

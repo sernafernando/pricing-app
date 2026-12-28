@@ -10,6 +10,7 @@ it of a sale is `sale_order_id`, never its invoice: another invoice of the same 
 - Its cost has the sources of ventas por fuera (`ventas_fuera_pdf/envios`), and it always counts in the sale's markup,
   once, whether the sale charges a shipping or we pay it (owner, 28/12). Ventas por fuera and Métricas count it only on
   the line that charges it.
+- What the customer is charged for it goes in the sale by itself: `services/sale_shipping_charge`.
 - With `SALE_SHIPMENTS_ENABLED` off nothing is loaded nor corrected; the ones there are still seen and cancelled.
 
 Every step is in the history of the sale's chat, also what is done to it in Envíos.
@@ -42,6 +43,8 @@ from app.models.venta_pedido import (
 )
 from app.schemas.sale_shipments import (
     CarrierOut,
+    ChargeOut,
+    ChargeQuoteOut,
     NewShipmentIn,
     PrefillOut,
     ShipmentIn,
@@ -49,13 +52,13 @@ from app.schemas.sale_shipments import (
     ShipmentsOut,
     TransportOut,
 )
-from app.services import document_history, ventas_fuera_pedidos, ventas_pedidos
+from app.services import document_history, sale_shipping_charge, shipping_prices, ventas_fuera_pedidos, ventas_pedidos
 from app.services import ventas_fuera_precios as precios
 from app.services.document_history import SALES_ORDER, Change
 from app.services.etiquetas import manual_shipment
 from app.services.etiquetas.logistica_historial_origen import marcar_origen_logistica
 from app.services.permisos_service import PermisosService
-from app.services.ventas_fuera_pdf.envios import FUENTE_DESCONOCIDO, lleva_el_envio
+from app.services.ventas_fuera_pdf.envios import FUENTE_DESCONOCIDO
 from app.services.ventas_fuera_pdf.tn_envio import CostoEnvio, costos_de_envios
 from app.services.ventas_fuera_pdf.ventas import ENVIOS
 from app.services.ventas_fuera_pedidos import CambioAjeno, DatosInvalidos
@@ -108,11 +111,15 @@ def view(db: Session, usuario: Usuario, pedido_id: int) -> ShipmentsOut:
         .all()
     )
     active = [s for s in shipments if s.flag_envio is None]
+    charges = sale_shipping_charge.shown(db, [ln.shipment_id for ln in pedido.lineas if ln.shipment_id])
     return ShipmentsOut(
         enabled=settings.SALE_SHIPMENTS_ENABLED,
         can_load=can_load,
+        can_charge=can_load and sale_shipping_charge.is_open(db, pedido),
         shipments=[
-            _shipment(s, can_load and _is_waiting(s), costs and costs[s.id], names.get(s.manual_cust_id))
+            _shipment(
+                s, can_load and _is_waiting(s), costs and costs[s.id], names.get(s.manual_cust_id), charges.get(s.id)
+            )
             for s in shipments
         ],
         prefill=_prefill(db, pedido) if can_load else None,
@@ -124,7 +131,13 @@ def view(db: Session, usuario: Usuario, pedido_id: int) -> ShipmentsOut:
     )
 
 
-def _shipment(s: EtiquetaEnvio, can_correct: bool, cost: Optional[CostoEnvio], previous: Optional[str]) -> ShipmentOut:
+def _shipment(
+    s: EtiquetaEnvio,
+    can_correct: bool,
+    cost: Optional[CostoEnvio],
+    previous: Optional[str],
+    charge: Optional[ChargeOut],
+) -> ShipmentOut:
     return ShipmentOut(
         shipping_id=s.shipping_id,
         fecha_envio=s.fecha_envio,
@@ -148,6 +161,7 @@ def _shipment(s: EtiquetaEnvio, can_correct: bool, cost: Optional[CostoEnvio], p
         previous_customer=previous if s.flag_envio is None else None,
         cost=cost and cost.costo,
         cost_source=(cost.fuente or FUENTE_DESCONOCIDO) if cost else None,
+        charge=charge,
     )
 
 
@@ -181,14 +195,23 @@ def _markup(pedido: VentaPedido, costs: list[Optional[Decimal]]) -> Optional[Dec
     """The sale's markup with its shipments. A line without a cost is out of it, as always. The cost of a line that
     charges the shipping is the shipments' own, so theirs is counted once."""
     lines = [ln for ln in pedido.lineas if ln.unit_cost and ln.item_id not in ENVIOS]
-    carrier = lleva_el_envio(pedido.lineas)
-    sold = [*lines, carrier] if carrier else lines
+    sold = [*lines, *(ln for ln in pedido.lineas if ln.item_id in ENVIOS)]
     if not sold or None in costs:
         return None
     return precios.markup(
         sum((ln.precio_neto * ln.cantidad for ln in sold), Decimal(0)),
         sum((ln.unit_cost * ln.cantidad for ln in lines), Decimal(0)) + sum(costs, Decimal(0)),
     )
+
+
+def quote(
+    db: Session, usuario: Usuario, pedido_id: int, zip_code: str, transporte_id: Optional[int], size: Optional[str]
+) -> ChargeQuoteOut:
+    """What the table says for an address that is being typed. `size`: the one that the person chose."""
+    pedido = ventas_fuera_pedidos.exigir_acceso(db, usuario, pedido_id)
+    zone = shipping_prices.zone_of(db, zip_code, transporte_id)
+    own = shipping_prices.size_of(db, sale_shipping_charge.products_of(pedido.lineas))
+    return ChargeQuoteOut(zone=zone, size=own, price=shipping_prices.price_of(db, zone, size or own))
 
 
 def _is_waiting(s: EtiquetaEnvio) -> bool:
@@ -223,7 +246,10 @@ def load(db: Session, usuario: Usuario, pedido_id: int, data: NewShipmentIn) -> 
         creado_por_usuario_id=usuario.id,
         sale_order_id=pedido.id,
     )
-    document_history.record(db, SALES_ORDER, pedido.id, f"Cargó el envío {shipment.shipping_id}", user_id=usuario.id)
+    changes = _charge(db, pedido, shipment, data, usuario, new=True)
+    document_history.record(
+        db, SALES_ORDER, pedido.id, f"Cargó el envío {shipment.shipping_id}", user_id=usuario.id, changes=changes
+    )
     return shipment
 
 
@@ -255,18 +281,29 @@ def correct(
     moved = any(field in changed for field in _ADDRESS)
     if moved:
         shipment.latitud = shipment.longitud = None
-    if changed:
+    db.flush()
+    charged = _charge(db, pedido, shipment, data, usuario)
+    if changed or charged:
         changes = [
             Change(
                 label=_FIELDS[field][1], before=_shown(db, field, before[field]), after=_shown(db, field, after[field])
             )
             for field in changed
-        ]
+        ] + charged
         document_history.record(
             db, SALES_ORDER, pedido.id, f"Corrigió el envío {shipping_id}", user_id=usuario.id, changes=changes
         )
     db.flush()
     return shipment, moved
+
+
+def _charge(
+    db: Session, pedido: VentaPedido, shipment: EtiquetaEnvio, data: ShipmentIn, usuario: Usuario, *, new: bool = False
+) -> list[Change]:
+    try:
+        return sale_shipping_charge.put(db, pedido, shipment, data.charge, usuario.id, new=new)
+    except sale_shipping_charge.PriceNeeded as error:
+        raise DatosInvalidos(str(error)) from error
 
 
 def cancel_for_sale(db: Session, pedido_id: int, reason: str, user_id: int) -> int:
@@ -370,28 +407,50 @@ def is_invoiced() -> ColumnElement[bool]:
     )
 
 
+def hold_sales(db: Session, shipping_ids: Iterable[str]) -> None:
+    """Before touching them in Envíos: their sales locked first, in the same order as from the sale."""
+    sale_ids = db.scalars(
+        select(EtiquetaEnvio.sale_order_id)
+        .where(EtiquetaEnvio.shipping_id.in_(list(shipping_ids)), EtiquetaEnvio.sale_order_id.is_not(None))
+        .distinct()
+        .order_by(EtiquetaEnvio.sale_order_id)
+    ).all()
+    for sale_id in sale_ids:
+        ventas_pedidos.tomar(db, sale_id)
+
+
 def note_flag(
     db: Session, shipping_ids: Iterable[str], flag: Optional[str], reason: Optional[str], user_id: int
 ) -> set[int]:
-    """Marked, or no longer, in Envíos. The caller commits, and publishes the sales that this returns."""
+    """Marked, or no longer, in Envíos: what the sale charged for it goes, or comes back. The caller took the sales
+    (`hold_sales`), commits, and publishes the ones that this returns."""
     done = f"Marcó como {_FLAGS.get(flag, flag)} el envío" if flag else "Volvió a poner en circuito el envío"
-    return _note(db, shipping_ids, done, user_id, f". {reason}" if flag and reason else "")
+    return _note(db, shipping_ids, done, user_id, f". {reason}" if flag and reason else "", back=not flag)
 
 
 def note_deleted(db: Session, shipping_ids: Iterable[str], user_id: int) -> set[int]:
-    """Before deleting them in Envíos. The caller commits, and publishes the sales that this returns."""
+    """Before deleting them in Envíos. As `note_flag`."""
     return _note(db, shipping_ids, "Borró en Envíos el envío", user_id)
 
 
-def _note(db: Session, shipping_ids: Iterable[str], done: str, user_id: int, tail: str = "") -> set[int]:
-    of_sales = db.execute(
-        select(EtiquetaEnvio.sale_order_id, EtiquetaEnvio.shipping_id).where(
-            EtiquetaEnvio.shipping_id.in_(list(shipping_ids)), EtiquetaEnvio.sale_order_id.is_not(None)
-        )
+def _note(
+    db: Session, shipping_ids: Iterable[str], done: str, user_id: int, tail: str = "", *, back: bool = False
+) -> set[int]:
+    db.flush()
+    shipments = db.scalars(
+        select(EtiquetaEnvio)
+        .where(EtiquetaEnvio.shipping_id.in_(list(shipping_ids)), EtiquetaEnvio.sale_order_id.is_not(None))
+        .order_by(EtiquetaEnvio.id)
     ).all()
-    for sale_id, shipping_id in of_sales:
-        document_history.record(db, SALES_ORDER, sale_id, f"{done} {shipping_id}{tail}", user_id=user_id)
-    return {sale_id for sale_id, _ in of_sales}
+    for s in shipments:
+        sale = db.get_one(VentaPedido, s.sale_order_id)
+        changes = (
+            sale_shipping_charge.bring_back(db, sale, s) if back else sale_shipping_charge.take_out(db, sale, [s.id])
+        )
+        document_history.record(
+            db, SALES_ORDER, sale.id, f"{done} {s.shipping_id}{tail}", user_id=user_id, changes=changes
+        )
+    return {s.sale_order_id for s in shipments}
 
 
 def publish(sale_ids: Iterable[int]) -> None:

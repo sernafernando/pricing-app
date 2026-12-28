@@ -79,6 +79,8 @@ SHIPPING_ITEM = 460
 def _open(db: Session, usuario: Usuario, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(settings, "SALE_SHIPMENTS_ENABLED", True)
     monkeypatch.setattr(db, "close", lambda: None)  # the request's session is the test's
+    # What the customer is charged for it is another file: test_sale_shipping_charge_postgres.
+    monkeypatch.setattr(sale_shipments.sale_shipping_charge, "put", lambda *_, **__: [])
     located: list[str] = []
 
     async def geocode(shipping_id: str, **_) -> None:
@@ -432,7 +434,7 @@ def test_the_cost_always_counts_in_the_markup_and_once(client, db, usuario, carr
         _loaded(client, sale, logistica_id=carrier.id)
     assert _view(client, charged)["markup"] == "15.01"
     assert _view(client, free)["markup"] == "-91.94"
-    # A cost on the shipping line itself, or a second shipping line, does not count it again.
+    # A cost on the shipping line itself, or a second shipping line, does not count it again. What each charges, does.
     pedido = db.get(VentaPedido, charged["id"])
     pedido.lineas[-1].unit_cost = Decimal(3500)
     pedido.lineas.append(
@@ -447,10 +449,10 @@ def test_the_cost_always_counts_in_the_markup_and_once(client, db, usuario, carr
         )
     )
     db.flush()
-    assert _view(client, charged)["markup"] == "15.01"
+    assert _view(client, charged)["markup"] == "15.04"
 
     _loaded(client, charged, logistica_id=carrier.id, seen=1)
-    assert _view(client, charged)["markup"] == "-40.59"  # both are paid
+    assert _view(client, charged)["markup"] == "-40.57"  # both are paid
 
 
 def test_a_sale_without_any_product_cost_has_no_markup(client, db, usuario, carrier) -> None:
