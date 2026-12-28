@@ -129,12 +129,12 @@ class TestEmpty:
 class TestSinMla:
     @pytest.mark.parametrize("current", [{}, {"marcas": "TP-Link"}, {"oferta_por_producto": True}])
     def test_each_sin_mla_card_matches_its_list(self, db, current) -> None:
-        got = stats.compute(db, parse_filter(**current), markups=False, sin_mla=True)
+        got = stats.compute(db, parse_filter(**current), markups=False, producto_view=True)
         for card, extra in SIN_MLA_CARDS.items():
             assert got[card] == listed_products(db, con_mla=False, **current, **extra), card
 
     def test_the_sin_mla_counts_of_the_seed(self, db) -> None:
-        got = stats.compute(db, parse_filter(), markups=False, sin_mla=True)
+        got = stats.compute(db, parse_filter(), markups=False, producto_view=True)
         assert {card: got[card] for card in SIN_MLA_CARDS} == {
             "sin_mla": 2,  # 74 and 75; the linked products are not "sin MLA"
             "sin_mla_con_stock": 1,
@@ -144,10 +144,10 @@ class TestSinMla:
 
     def test_only_asked_and_never_with_a_publication_filter(self, db) -> None:
         assert set(stats.compute(db, parse_filter(), markups=False)) == set(CARDS)
-        assert set(stats.compute(db, parse_filter(estado="active"), markups=False, sin_mla=True)) == set(CARDS)
+        assert set(stats.compute(db, parse_filter(estado="active"), markups=False, producto_view=True)) == set(CARDS)
 
     def test_with_sin_mla_on_the_cards_count_the_sin_mla_products(self, db) -> None:
-        got = stats.compute(db, parse_filter(con_mla=False), markups=True, sin_mla=True)
+        got = stats.compute(db, parse_filter(con_mla=False), markups=True, producto_view=True)
         assert got["total"] == 2 and got["oferta_sin_rebate"] == 0
         assert {card: got[card] for card in SIN_MLA_CARDS} == {
             "sin_mla": 2,
@@ -177,13 +177,13 @@ class TestTheProductoViewCountsWhatIsNotPublished:
     def test_each_card_matches_the_list_its_click_opens(self, db, mlpub_pg, current) -> None:
         seed.create_board_tables(mlpub_pg)  # the list reads its figures even when nobody sold
         current = {**current, "oferta_por_producto": True}  # as the screen asks (`buildStatsParams`)
-        got = stats.compute(db, parse_filter(**current), markups=True, sin_mla=True)
+        got = stats.compute(db, parse_filter(**current), markups=True, producto_view=True)
         for card, extra in {**CARDS, **MARKUP_CARDS}.items():
             page = products.list_products(db, parse_filter(**current, **extra), "titulo", False, 100, 0)
             assert got[card] == len([row for row in page.rows if row.product_item_id != NO_PRODUCT]), card
 
     def test_the_counts_of_the_seed(self, db) -> None:
-        got = stats.compute(db, parse_filter(oferta_por_producto=True), markups=True, sin_mla=True)
+        got = stats.compute(db, parse_filter(oferta_por_producto=True), markups=True, producto_view=True)
         assert {card: got[card] for card in (*CARDS, "markup_negativo_clasica")} == {
             "total": 6,  # the 4 with publications, 74 and 75
             "con_stock": 4,

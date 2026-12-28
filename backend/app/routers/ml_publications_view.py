@@ -3670,7 +3670,7 @@ def get_stats(
             raise FilterError("evento", "requires the events flag (events.enabled) to be on")
         listing.bound(db)
         with timer.stage("stats"):
-            cards = stats.compute(db, f, markups=can_see_margin, sin_mla=tarjetas_sin_mla)
+            cards = stats.compute(db, f, markups=can_see_margin, producto_view=tarjetas_sin_mla)
     except FilterError as exc:
         raise _unprocessable(exc) from exc
     except DBAPIError as exc:

@@ -113,6 +113,17 @@ SUMMED = ("units", "gross", "tg", "mtg", "costo", "prev_units", "prev_gross", "p
 # D1 (sell-in-costo-si): only the sell out of the Board's lines; their sell in is never read (`real_so`)
 SELL_SUMMED = ("sell_out", "m_sell_out", "sell_out_lineas")
 WINDOW_COLUMNS = {"3d": "w3d", "7d": "w7d", "15d": "w15d", "30d": "w30d"}
+# The figures of `_summed`'s row that `_row` and the sorts read: a product without publications has none.
+ROW_FIGURES = (
+    *SUMMED,
+    *WINDOW_COLUMNS.values(),
+    "u24",
+    "last_day",
+    "last_at",
+    "start_day",
+    "markup",
+    "markup_sell_shown",
+)
 
 
 def needs_margin(key: str) -> bool:
@@ -253,12 +264,10 @@ def _sin_mla_rows(db: Session, f: PublicationFilter) -> Any:
     """The "Sin MLA" products (`filters.product_select`) shaped as `_summed`'s rows."""
     f = resolve_pm_pairs(db, f)
     own = _own_columns()
-    figures = (*SUMMED, *WINDOW_COLUMNS.values(), "u24", "last_day", "last_at", "start_day", "markup")
-    figures = (*figures, "markup_sell_shown")
     return product_select(
         f,
         *(column.label(key) for key, column in own.items()),
-        *(null().label(key) for key in figures),
+        *(null().label(key) for key in ROW_FIGURES),
     ).subquery("product_rows")
 
 

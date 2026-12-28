@@ -274,7 +274,7 @@ class TestAllItsPublicationsDeleted:
         with store.begin() as conn:
             seed.create_presence_tables(conn, with_pricing=True)
             conn.execute(text(seed.MARKUP_DDL))
-        got = stats.compute(db, parse_filter(marcas="Zeta"), markups=False, sin_mla=True)
+        got = stats.compute(db, parse_filter(marcas="Zeta"), markups=False, producto_view=True)
         assert (got["sin_mla"], got["sin_mla_con_stock"], got["sin_mla_sin_stock"]) == (3, 3, 0)
 
     def test_a_live_publication_keeps_it_out_whatever_became_of_its_variation(self, db) -> None:
@@ -367,3 +367,21 @@ class TestTheListWithoutTheFilter:
         """A price write over the filter reaches only products with publications."""
         assert products.product_ids(db, parse_filter()).item_ids == [70, 71]
         assert products.product_ids(db, parse_filter(q="antena")).item_ids == []
+
+    def test_a_pm_and_a_color_keep_theirs_in_the_list_and_in_the_cards(self, db, store) -> None:
+        with store.begin() as conn:
+            seed.create_presence_tables(conn, with_pricing=True)
+            conn.execute(text(seed.MARKUP_DDL))
+            conn.execute(
+                text("CREATE TABLE marcas_pm (id serial PRIMARY KEY, marca text, categoria text, usuario_id integer)")
+            )
+            conn.execute(text("UPDATE productos_erp SET categoria = 'Redes' WHERE item_id IN (70, 72)"))
+            conn.execute(text("INSERT INTO marcas_pm (marca, categoria, usuario_id) VALUES ('UBIQUITI', 'REDES', 1)"))
+        painted = dict(color_ids=frozenset({70, 72}), colored_ids=frozenset({70, 72, 73}), color_per_product=True)
+        for f, expected in (
+            (parse_filter(pms="1"), [72]),
+            (replace(parse_filter(colores="rojo"), **painted), [72, 70]),
+            (replace(parse_filter(colores="sin_color"), **painted), [77, 71]),
+        ):
+            assert keys(products.list_products(db, f, "titulo", False, 50, 0)) == expected
+            assert stats.compute(db, f, markups=False, producto_view=True)["total"] == len(expected)

@@ -115,7 +115,7 @@ export default function BulkActions({
           `${resolved.sinProducto} ${plural(resolved.sinProducto, 'publicación sin producto queda afuera', 'publicaciones sin producto quedan afuera')}`,
         filters.vista === 'producto' &&
           filters.mla !== SIN_MLA &&
-          'Los productos sin publicaciones quedan afuera: para incluirlos, marcalos en la lista',
+          'Los productos sin publicaciones quedan afuera, salvo que los marques a mano',
         resolved.fueraDeCatalogo > 0 &&
           `${resolved.fueraDeCatalogo} ${plural(resolved.fueraDeCatalogo, 'producto fuera del catálogo queda afuera', 'productos fuera del catálogo quedan afuera')}`,
       ].filter(Boolean);

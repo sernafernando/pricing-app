@@ -15,4 +15,4 @@
 - **Total Productos**, **Con Stock**, **Con Precio**, **Stock sin $**, **Altas** y **Markup Negativo** suben, porque ahora suman estos productos. Los indicadores de ventas no cambian.
 - Al ordenar por ventas, facturado o markup quedan al final. Al ordenar por nombre se intercalan.
 - Las acciones masivas de precio sobre todo el filtro no los tocan: para incluirlos hay que marcarlos con su casilla.
-- La tarjeta **Sin MLA** sigue igual.
+- La tarjeta **Sin MLA** lista los mismos productos que antes; ahora también llevan su etiqueta.

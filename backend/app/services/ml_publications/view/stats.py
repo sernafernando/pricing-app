@@ -3,7 +3,7 @@
 Each card counts the linked products a click on it lists: the screen's filter plus the card's own filter, with the
 very meaning those filters have (`filters._precio`, `erp_stock`, `_oferta`, `_pricing_flag`, `_markup_sign`), so a
 count and the list it opens can never disagree (`test_stats_postgres.py` checks each card against its list).
-Products are the linked ones (`products.product_ids`), in the ERP catalog; in the Producto view (`sin_mla`), its rows
+Products are the linked ones (`products.product_ids`), in the ERP catalog; in the Producto view (`producto_view`), its rows
 (`products.list_products`), so the active products without publications count too.
 
 ONE statement, built to scale: the filtered rows collapse to one row per product first (with its ERP stock and
@@ -143,16 +143,16 @@ def _sin_mla_counts(db: Session, f: PublicationFilter) -> dict[str, int]:
     return {card: int(getattr(row, card)) for card in cards}
 
 
-def compute(db: Session, f: PublicationFilter, *, markups: bool, sin_mla: bool = False) -> dict[str, int]:
-    """The count of every card over `f`; the markup cards only with `markups` (`ml_metricas.ver_ganancia`). `sin_mla`
-    is the Producto view: its cards count its products without publications too (owner, 2026-12-28), and it has the
+def compute(db: Session, f: PublicationFilter, *, markups: bool, producto_view: bool = False) -> dict[str, int]:
+    """The count of every card over `f`; the markup cards only with `markups` (`ml_metricas.ver_ganancia`).
+    `producto_view`: its cards count its products without publications too (owner, 2026-12-28), and it has the
     Sin MLA card, when no publication filter is on."""
     f = resolve_pm_pairs(db, f)
     offered = _offered_mlas()
     if f.sin_mla:
         members = _sin_mla_members(f)
     else:
-        members = _product_view_members(f, offered) if sin_mla else _linked_members(f, offered)
+        members = _product_view_members(f, offered) if producto_view else _linked_members(f, offered)
     pp = product_pricing("pp_stats")
     query = select().select_from(members).outerjoin(pp, pp.item_id == members.c.product)
     # mejor oferta of the product: one of the publications linked to it has one (`filters.product_has_offer`)
@@ -180,4 +180,4 @@ def compute(db: Session, f: PublicationFilter, *, markups: bool, sin_mla: bool =
     columns = [func.count().filter(where).label(card) for card, where in cards.items()]
     row = db.execute(query.add_columns(*columns)).one()
     counts = {card: int(getattr(row, card)) for card in cards}
-    return {**counts, **_sin_mla_counts(db, f)} if sin_mla else counts
+    return {**counts, **_sin_mla_counts(db, f)} if producto_view else counts
