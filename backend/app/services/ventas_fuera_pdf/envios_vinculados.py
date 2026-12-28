@@ -12,7 +12,8 @@ estimate) counts in a row of its own:
 - a cancelled label (`flag_envio`), a supplier pick-up and an RMA shipment are never a sale's. A cancelled label takes its
   cost away and keeps the tie, so undoing the cancellation brings it back.
 
-One label of several invoices is split by their sale, to the cent; several labels of one invoice add up. A credit note
+One label of several invoices is split by their sale, to the cent, unless one of them charges the shipping: that one
+already carries it all and the others get nothing; several labels of one invoice add up. A credit note
 is never tied, so the invoice keeps its cost, until the order is invoiced again: then the shipment moves to the new
 invoice (`_reemplazos`), a confirmed one too.
 
@@ -311,6 +312,8 @@ def planificar(db: Session, hoy: date, *, todo: bool = False) -> Plan:
     for etiqueta_id, cts in de_etiqueta.items():
         real = reales.get(etiqueta_id)
         if real is not None:
+            # An invoice that charges the shipping already carries all of it: the others of the shipment get no part.
+            cts = [ct for ct in cts if facturas[ct].cobra_envio] or cts
             for ct, parte in zip(cts, repartir(Decimal(real), [facturas[ct].total for ct in cts])):
                 debidos[ct, etiqueta_id] = (estados[ct, etiqueta_id], parte)
 

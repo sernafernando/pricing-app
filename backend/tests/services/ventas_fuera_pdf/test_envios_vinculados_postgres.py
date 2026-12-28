@@ -17,7 +17,7 @@ from typing import Iterator, Optional
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from sqlalchemy import Engine, Enum, text
+from sqlalchemy import Engine, Enum, select, text
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.schema import CreateTable
 
@@ -251,6 +251,28 @@ class TestAtar:
         _sync(db)
         partes = [_guardados(db)[ct, 11][1] for ct in (1, 2, 3)]
         assert partes == [Decimal("400.00"), Decimal("400.00"), Decimal("200.01")]
+
+    @pytest.mark.parametrize("linea", [(460, "Gastos de Envio"), (None, "Envio a mano")])
+    def test_an_invoice_that_charges_the_shipping_leaves_no_part_to_the_others_of_its_order(self, db, linea):
+        _venta(db, 1, pedido=70, lineas=(linea,))
+        for ct in (2, 3):
+            _venta(db, ct, pedido=70)
+        _envio(db, 11, manual_soh_id=70, manual_bra_id=1)
+        _sync(db)
+        assert db.execute(select(ev.filas())).all() == []
+        # Cancelled by its credit note, it charges it no more: the ones in force share it.
+        _venta(db, 4, pedido=70, tipo="Nc", precio="-100000")
+        _sync(db)
+        assert _cuentan(db) == {(2, 11): TARIFA / 2, (3, 11): TARIFA / 2}
+
+    def test_a_part_already_given_is_taken_back_when_another_invoice_charges_it(self, db):
+        _venta(db, 1, pedido=70)
+        _envio(db, 11, manual_soh_id=70, manual_bra_id=1)
+        _sync(db)
+        assert _cuentan(db) == {(1, 11): TARIFA}
+        _venta(db, 2, pedido=70, lineas=((460, "Gastos de Envio"),))
+        _sync(db)
+        assert db.execute(select(ev.filas())).all() == []
 
     def test_two_shipments_of_one_sale_add_up(self, db):
         op = _venta(db, 1, pedido=70)
