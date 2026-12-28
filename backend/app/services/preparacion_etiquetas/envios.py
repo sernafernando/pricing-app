@@ -208,8 +208,8 @@ def listar(
     (S4). Only what ML expects dispatched today or earlier (late) is listed: a label for a later colecta or Flex day
     is not today's work; one without a dispatch day stays, marked "sin fecha de despacho".
 
-    `buscar`: exactly these shipments, whatever the other filters but the shipping type, printed ones included, and also
-    the ones already with the mensajería while their label's copy is kept."""
+    `buscar`: exactly these shipments, whatever the other filters but the shipping type, printed ones included. The ones
+    whose label's copy is kept, in any state and of any day; the rest, with the dispatch day limit of the list."""
     guardados: set[str] = set()
     if buscar is not None:
         tamano = domicilio = zona = precio_min = precio_max = None

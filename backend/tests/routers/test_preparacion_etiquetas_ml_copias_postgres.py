@@ -480,6 +480,26 @@ def test_reimprimir_sin_copia_lo_dice(hacer_cliente, despachado, pgdb):
     ]
 
 
+def test_reimprimir_sin_copia_una_todavia_no_lista_no_dice_que_ml_ya_no_la_da(hacer_cliente, escenario, pgdb):
+    _estado(pgdb, 101, "pending")
+    body = _imprimir(hacer_cliente(), pedido(["101"], reimpresion=True))[0].json()
+    assert body["errores"] == [
+        {
+            "shipment_id": "101",
+            "error": "MercadoLibre todavía no da esta etiqueta: el envío no está listo para imprimir",
+        }
+    ]
+
+
+def test_si_falla_la_lectura_de_la_copia_no_queda_nada_reservado(hacer_cliente, despachado, pgdb):
+    """A claim left open would refuse the next print of this shipment."""
+    antes = _reclamos(pgdb)
+    with patch("app.services.preparacion_etiquetas.copias.leer", side_effect=RuntimeError("db")):
+        assert _imprimir(hacer_cliente(), pedido(["101"], reimpresion=True))[0].status_code == 500
+    pgdb.rollback()
+    assert _reclamos(pgdb) == antes
+
+
 def test_un_envio_cancelado_no_se_reimprime_de_la_copia(hacer_cliente, despachado, pgdb):
     _estado(pgdb, 101, "cancelled")
     body = _imprimir(hacer_cliente(), pedido(["101"], reimpresion=True))[0].json()

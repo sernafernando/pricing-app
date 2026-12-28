@@ -106,11 +106,11 @@ async def confirmar(actual: Estado, segundos: float = ESTADO_ML_SEGUNDOS) -> Non
             actual.cancelados.add(sid)
 
 
-def sumar_copias(db: Session, pedido: Pedido, actual: Estado) -> list[str]:
-    """The shipments of a reprint that come out of our copy, in the order asked. They leave `pedido.validos` (what is
+def sumar_copias(db: Session, pedido: Pedido, actual: Estado) -> dict[str, str]:
+    """The copies a reprint delivers, in the order asked. Their shipments leave `pedido.validos` (what is
     asked to ML), their type and family go into `pedido`, and `pedido.errores` says why the rest is not printed."""
     envios = {str(e.shipment_id): e for e in envios_por_id(db, actual.sirven)}
-    de_copia = [sid for sid in pedido.pedidos if sid in envios]
+    de_copia = copias.leer(db, [sid for sid in pedido.pedidos if sid in envios])
     for sid in de_copia:
         pedido.tipos[sid] = tipo_envio(envios[sid])
         pedido.familia[sid] = COLECTA if pedido.tipos[sid] == COLECTA else FLEX
@@ -123,7 +123,9 @@ def sumar_copias(db: Session, pedido: Pedido, actual: Estado) -> list[str]:
 def _motivo(sid: str, actual: Estado) -> str:
     if sid in actual.cancelados:
         return CANCELADO
-    return SIN_CONFIRMAR if sid in actual.sin_confirmar else SIN_COPIA
+    if sid in actual.sin_confirmar:
+        return SIN_CONFIRMAR
+    return TODAVIA_NO if actual.status.get(sid) in ANTES_DE_LISTO else SIN_COPIA
 
 
 async def reimprimir(db: Session, shipping_id: str) -> dict:
@@ -149,8 +151,4 @@ async def reimprimir(db: Session, shipping_id: str) -> dict:
     if code in _FALLAS_DE_LA_LLAMADA:
         return {"ok": False, "error": resultado.get("error", "Error desconocido"), "code": code}
     logger.warning("ML no dio la etiqueta de %s: %s (%s)", shipping_id, code, resultado.get("error"))
-    if shipping_id in actual.sin_confirmar:
-        motivo = SIN_CONFIRMAR
-    else:
-        motivo = TODAVIA_NO if actual.status.get(shipping_id) in ANTES_DE_LISTO else SIN_COPIA
-    return {"ok": False, "error": _MOTIVOS_ML.get(code, motivo), "code": code}
+    return {"ok": False, "error": _MOTIVOS_ML.get(code) or _motivo(shipping_id, actual), "code": code}

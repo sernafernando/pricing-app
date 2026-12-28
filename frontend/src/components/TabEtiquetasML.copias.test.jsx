@@ -146,7 +146,7 @@ describe('a parcel already with the mensajería', () => {
     render(<TabEtiquetasML />);
     await buscar('49');
     expect(
-      await screen.findByText('No encontramos ese envío: no está listo para imprimir ni tiene una copia guardada.'),
+      await screen.findByText('No encontramos ese envío: no hay que despacharlo hoy ni tiene una copia guardada.'),
     ).toBeInTheDocument();
   });
 });

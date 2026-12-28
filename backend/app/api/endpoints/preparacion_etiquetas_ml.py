@@ -282,7 +282,9 @@ def imprimir_etiquetas_ml(
         anyio.from_thread.run(reimpresion.confirmar, guardadas, LECTURA_ML_SEGUNDOS)
     en_ml = _leer_en_ml(db, [sid for sid in body.shipment_ids if sid not in guardadas.con_copia | guardadas.cancelados])
     pedido = servicio.validar_pedido(db, body.shipment_ids, en_ml, exigir_ml=not body.reimpresion)
-    de_copia = reimpresion.sumar_copias(db, pedido, guardadas) if body.reimpresion else []
+    # Read before anything is claimed: if this fails, nothing stays reserved.
+    etiquetas_copia = reimpresion.sumar_copias(db, pedido, guardadas) if body.reimpresion else {}
+    de_copia = list(etiquetas_copia)
     otro_tipo = [f"{sid} ({pedido.tipos[sid]})" for sid in pedido.validos + de_copia if pedido.tipos[sid] != body.tipo]
     if otro_tipo:
         db.rollback()
@@ -337,13 +339,7 @@ def imprimir_etiquetas_ml(
         log_impresiones.liberar(db, impresion_id)
         db.commit()
         raise
-    if de_copia:
-        etiquetas = copias.leer(db, [sid for sid in reclamados if sid in de_copia])
-        impresion.usar_copias(etiquetas, pedido.familia)
-        # Deleted since it was found (the nightly clean-up): a second try asks ML.
-        impresion.errores += [
-            {"shipment_id": sid, "error": reimpresion.SIN_COPIA} for sid in de_copia if sid not in etiquetas
-        ]
+    impresion.usar_copias({sid: zpl for sid, zpl in etiquetas_copia.items() if sid in reclamados}, pedido.familia)
     # Refused for good, with a copy nobody could say is not of a cancelled shipment: it stays put.
     for e in impresion.errores:
         if e["shipment_id"] in guardadas.sin_confirmar and e["shipment_id"] not in impresion.reintentables:

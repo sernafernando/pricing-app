@@ -953,7 +953,7 @@ export default function TabEtiquetasML() {
       {!loading && grupos.length === 0 && (
         <p className={styles.vacio}>
           {buscar
-            ? 'No encontramos ese envío: no está listo para imprimir ni tiene una copia guardada.'
+            ? 'No encontramos ese envío: no hay que despacharlo hoy ni tiene una copia guardada.'
             : 'No hay etiquetas para imprimir.'}
         </p>
       )}
