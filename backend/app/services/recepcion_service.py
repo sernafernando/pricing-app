@@ -55,6 +55,7 @@ from app.schemas.recepcion import (
     SerialsSummary,
 )
 from app.services import serial_loading, serial_units
+from app.services.combos.componentes import CombosNoSincronizados
 from app.services.oc_recibido import sobrantes_por_pod
 from app.services.sell_in import order_sell_ins
 
@@ -334,7 +335,10 @@ def saldos_with_serials(session: Session, pedido: PedidoCompra) -> SaldosRespons
     if on or loaded:
         saldos.serials = SerialsSummary(on=on, loaded=loaded, products=products)
     if on:
-        need = serial_units.which_need(session, [l.item_id for l in saldos.lineas if l.item_id is not None])
+        try:
+            need = serial_units.which_need(session, [l.item_id for l in saldos.lineas if l.item_id is not None])
+        except CombosNoSincronizados:  # nobody knows which ones need a serial: the units can still be looked at
+            return saldos.model_copy(update={"serials": None})
         counted = {
             (u.line.oc_poh_id, u.line.pod_id): u.serials for u in serial_units.of_purchase(session, int(pedido.id))
         }
@@ -479,11 +483,12 @@ def registrar_ingresos(
     # Step 3 — filter non-zero lines
     lineas_validas: list[IngresoLinea] = [l for l in request.lineas if l.cantidad_recibida > Decimal("0")]
     # With serials the count is saved half way ("Guardar y seguir después"): what is missing can be said afterwards.
+    with_serials = serial_loading.since(session) is not None
     says_missing = (
-        pedido.estado == "recibido"
+        with_serials
+        and pedido.estado == "recibido"
         and not request.keep_open
         and bool((request.faltantes_texto or "").strip())
-        and serial_loading.since(session) is not None
     )
     if not lineas_validas and not says_missing:
         # All zeros: treat as a no-op returning current saldos without state change.
@@ -592,7 +597,7 @@ def registrar_ingresos(
     serials_pending = serial_loading.pending(session, int(pedido.id))
     # Still open, with nothing said to be missing: all arrived and there are serials to load, or it goes on later.
     left_open = (nuevo_estado == "recibido" and serials_pending > 0) or (
-        nuevo_estado == "con_faltantes" and request.keep_open
+        nuevo_estado == "con_faltantes" and request.keep_open and with_serials
     )
     if left_open:
         already_missing = nuevo_estado == "con_faltantes" and estado_anterior == "con_faltantes"
@@ -980,6 +985,11 @@ def deshacer_recibido(
         )
 
     _refuse_with_serials(session, pedido)
+    if serial_loading.since(session) is not None and serial_units.of_purchase(session, int(pedido.id)):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Depósito ya contó unidades de esta compra. Abrila y tocá «Revertir control» antes de deshacerla.",
+        )
 
     if pedido.op_cuenta_corriente_id is not None and pedido.pagado_en is None:
         nuevo_estado = "en_cuenta_corriente"

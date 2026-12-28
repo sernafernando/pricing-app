@@ -10,23 +10,23 @@ import styles from './Serials.module.css';
 
 /** Undoing the count of a purchase whose units have serials: all of them come out together, with a permission of its
  * own. Without serials yet, the usual undo, which the header only offers once it is controlled. */
-export default function UndoControl({ orderId, state, serials, counted, onDone }) {
+export default function UndoControl({ orderId, state, serials, counted, onDone, onFailed }) {
   const { tienePermiso } = usePermisos();
   const { revertirControl, undoControlWithSerials } = useRecepcionDeposito();
   const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState(null);
   const { loaded, products } = serials;
 
   const run = async (undo) => {
     setBusy(true);
-    setError(null);
     try {
       await undo();
       setAsking(false);
       onDone();
     } catch (err) {
-      setError(mensajeError(err, 'No se pudo deshacer el control. Probá de nuevo.'));
+      // Somebody may have loaded or taken out one meanwhile: the purchase is read again, with the reason in sight.
+      setAsking(false);
+      onFailed(mensajeError(err, 'No se pudo deshacer el control. Probá de nuevo.'));
     } finally {
       setBusy(false);
     }
@@ -39,7 +39,6 @@ export default function UndoControl({ orderId, state, serials, counted, onDone }
         <button type="button" className={table.btnSecondary} disabled={busy} onClick={() => run(() => revertirControl(orderId))}>
           <Undo2 size={12} aria-hidden="true" /> Revertir control
         </button>
-        {error && <p role="alert" className={styles.error}>{error}</p>}
       </div>
     );
   }
@@ -54,7 +53,7 @@ export default function UndoControl({ orderId, state, serials, counted, onDone }
   const all = loaded === 1 ? 'la serie' : `las ${loaded} series`;
   return (
     <div className={styles.undo}>
-      <button type="button" className={table.btnSecondary} onClick={() => { setError(null); setAsking(true); }}>
+      <button type="button" className={table.btnSecondary} onClick={() => setAsking(true)}>
         <Undo2 size={12} aria-hidden="true" /> Deshacer el control y sacar las series
       </button>
       <ModalTesla
@@ -74,7 +73,6 @@ export default function UndoControl({ orderId, state, serials, counted, onDone }
         <p><strong>{loaded === 1 ? 'Sale' : 'Salen'} {units(loaded, 'serie', 'series')} de {units(products, 'producto', 'productos')}.</strong></p>
         <p>Esas unidades dejan de estar en stock y la compra vuelve a <strong>Sin controlar</strong>: hay que contarla de nuevo.</p>
         <p>Queda en el historial quién las sacó, cuándo y cuáles eran. Se pueden volver a cargar.</p>
-        {error && <p role="alert" className={styles.error}>{error}</p>}
       </ModalTesla>
     </div>
   );

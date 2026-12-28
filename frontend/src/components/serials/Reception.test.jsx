@@ -115,12 +115,15 @@ describe('The reception of a purchase whose serials are loaded here', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Deshacer el control y sacar las series' }));
     expect(screen.getByText('Salen 5 series de 2 productos.')).toBeInTheDocument();
     expect(api.post).not.toHaveBeenCalled();
+    saldos = balances({ serials: { on: true, loaded: 6, products: 2 } });
     api.post.mockRejectedValueOnce({ response: { data: { detail: 'Las series de esta compra cambiaron' } } });
     await userEvent.click(screen.getByRole('button', { name: 'Sacar las 5 series' }));
+    // Somebody loaded another one meanwhile: it says so and reads the purchase again.
     expect(await screen.findByText('Las series de esta compra cambiaron')).toBeInTheDocument();
-    await userEvent.click(screen.getByRole('button', { name: 'Sacar las 5 series' }));
-    expect(posted()).toEqual([`${BASE}/7/recepcion/undo-control-with-serials`, { serials: 5 }]);
-    await waitFor(() => expect(screen.queryByText('Salen 5 series de 2 productos.')).toBeNull());
+    await userEvent.click(await screen.findByRole('button', { name: 'Deshacer el control y sacar las series' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Sacar las 6 series' }));
+    expect(posted()).toEqual([`${BASE}/7/recepcion/undo-control-with-serials`, { serials: 6 }]);
+    await waitFor(() => expect(screen.queryByText('Salen 6 series de 2 productos.')).toBeNull());
   });
 
   it('without the permission it says who can', async () => {

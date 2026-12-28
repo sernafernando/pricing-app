@@ -6,6 +6,7 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
+from app.models.combo_componente import ComboComponente
 from app.models.compra_evento import CompraEvento
 from app.models.configuracion import Configuracion
 from app.models.pedido_compra import PedidoCompra
@@ -32,6 +33,13 @@ def order(http: TestClient, world: Session) -> int:  # noqa: F811
     for pod_id, (item_id, units) in enumerate(((MONITOR, 2), (NOTEBOOK, 1), (MOUSE, 5)), start=1):
         world.add(PurchaseOrderDetail(comp_id=1, bra_id=1, poh_id=1, pod_id=pod_id, item_id=item_id, pod_qty=units))
     world.commit()
+    return pedido_id
+
+
+def _purchase_with_lines(db: Session, number: int) -> int:
+    pedido_id = _purchase(db, number, "recibido")
+    db.add(PurchaseOrderDetail(comp_id=1, bra_id=1, poh_id=number, pod_id=11, item_id=MOUSE, pod_qty=2))
+    db.commit()
     return pedido_id
 
 
@@ -122,12 +130,25 @@ def test_turned_off_nothing_changes(http: TestClient, world: Session, order: int
     world.commit()
     assert _serials(http, order) == (None, [None, None, None])
     assert _count(http, order, 2, 1, 5) == "controlado"
+    missing = http.post(
+        f"{COMPRAS}/{_purchase_with_lines(world, 2)}/recepcion/ingresos",
+        json={"lineas": [{"pod_id": 11, "cantidad_recibida": 1}], "keep_open": True},
+    )
+    assert missing.status_code == 422  # what is missing has to be said, as always
     assert http.post(f"{COMPRAS}/{order}/recepcion/revertir-control").json()["estado_nuevo"] == "recibido"
     assert http.post(f"{COMPRAS}/{order}/recepcion/revertir-control").status_code == 409
 
 
+def test_without_the_combos_the_purchase_can_still_be_seen(http: TestClient, world: Session, order: int) -> None:  # noqa: F811
+    world.query(ComboComponente).delete()
+    world.commit()
+    assert _serials(http, order) == (None, [None, None, None])
+
+
 def test_a_count_that_waits_for_its_serials_can_be_undone(http: TestClient, world: Session, order: int) -> None:  # noqa: F811
     _count(http, order, 2, 1, 5)
+    refused = _message(http.post(f"{COMPRAS}/{order}/recepcion/deshacer-recibido"))
+    assert (refused[0], "«Revertir control»" in refused[1]) == (409, True)
     r = http.post(f"{COMPRAS}/{order}/recepcion/revertir-control").json()
     assert (r["estado_nuevo"], r["ingresos_eliminados"]) == ("recibido", 3)
     assert http.post(f"{COMPRAS}/{order}/recepcion/revertir-control").status_code == 409  # nothing counted any more

@@ -1134,6 +1134,11 @@ function AccordionBodyConOc({ pedido, onRefreshList, onSerials }) {
             await fetchSaldos();
             onRefreshList();
           }}
+          onFailed={(message) => {
+            setSubmitSuccess(null);
+            setSubmitError(message);
+            fetchSaldos();
+          }}
         />
       )}
     </>
