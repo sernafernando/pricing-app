@@ -16,4 +16,4 @@
 1. Entrá a **CRM → Venta por fuera** y tocá **Nueva venta**.
 2. En **Productos**, escribí **prueba** o pistoleá el EAN de uno, y elegilo.
 3. Tocá **Gremio** para poner su precio, o escribilo.
-4. Seguí como en cualquier venta: **Guardar borrador** y, si tenés permiso, **Facturar (prueba)**.
+4. Tocá **Guardar borrador**. Para **Facturar (prueba)** tienen que estar en Odoo, y ese pase arranca apagado: hasta que se habilite, la caja **Factura** lo avisa.

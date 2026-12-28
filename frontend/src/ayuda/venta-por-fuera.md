@@ -127,6 +127,7 @@ Al abrir una venta guardada aparece su chat, con lo más nuevo arriba. **Es inte
 - **Odoo no contesta, o no lo aceptó:** se vuelve a intentar solo.
 - **Ya hay un contacto con su documento:** alguien tiene que vincularlo en Odoo. Avisale a un administrador.
 - **Al producto le falta un dato:** hay que corregirlo en GBP.
+- **Es un producto de prueba:** todavía no se pasan a Odoo. La venta se guarda, pero para facturarla (prueba) hay que esperar a que se habiliten.
 
 **¿Por qué no puedo elegir un cliente o un producto?** Debajo del nombre está el motivo: el cliente está inactivo o es nuestra propia empresa, o el IVA del producto no se puede facturar.
 

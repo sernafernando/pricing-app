@@ -4,14 +4,13 @@ the contract of `pricing_bridge_invoice`; every customer, product and number is 
 from __future__ import annotations
 
 import base64
+from collections.abc import Callable
 from dataclasses import replace
 from datetime import date
 from decimal import Decimal
-from collections.abc import Callable
 from typing import Any, Optional
 
 import pytest
-
 from app.models.trial_product import FIRST_TRIAL_ITEM
 from app.services.odoo import facturas
 from app.services.odoo.facturas import (
@@ -211,6 +210,9 @@ def odoo(monkeypatch: pytest.MonkeyPatch) -> FakeOdoo:
     return fake
 
 
+SOLD = [r.item_id for r in FACTURA.renglones]
+
+
 def _sin_respuesta(metodo: str) -> dict[str, Exception]:
     return {f"{M}.{metodo}": OdooNoResponde(f"{M}.{metodo}", "connection error (ReadTimeout)")}
 
@@ -388,30 +390,30 @@ def test_a_credit_note_is_issued_once(odoo) -> None:
     facturas.emitir(FACTURA)
     odoo.despues = _sin_respuesta("pricing_acreditar")
     with pytest.raises(FacturaIncierta):
-        facturas.acreditar("NC-1", "PED-1", "Devolución")
+        facturas.acreditar("NC-1", "PED-1", "Devolución", SOLD)
 
-    nota = facturas.acreditar("NC-1", "PED-1", "Devolución")
+    nota = facturas.acreditar("NC-1", "PED-1", "Devolución", SOLD)
 
-    assert nota == facturas.acreditar("NC-1", "PED-1", "Devolución")
+    assert nota == facturas.acreditar("NC-1", "PED-1", "Devolución", SOLD)
     assert (nota.clave, nota.numero, odoo.emitidas) == ("NC-1", "00001-00000002", 2)
 
 
 def test_the_clave_of_an_invoice_is_not_used_for_its_credit_note(odoo) -> None:
     facturas.emitir(FACTURA)
     with pytest.raises(ClaveReutilizada):
-        facturas.acreditar("PED-1", "PED-1", "Devolución")
+        facturas.acreditar("PED-1", "PED-1", "Devolución", SOLD)
 
 
 def test_two_credit_calls_at_once_share_one_note(odoo) -> None:
     facturas.emitir(FACTURA)
     odoo.despues = {f"{M}.pricing_acreditar": OdooValidacion(f"{M}.pricing_acreditar", "repeated key")}
-    assert facturas.acreditar("NC-1", "PED-1", "Devolución").numero == "00001-00000002"
+    assert facturas.acreditar("NC-1", "PED-1", "Devolución", SOLD).numero == "00001-00000002"
     assert odoo.emitidas == 2
 
 
 def test_only_an_issued_invoice_is_credited(odoo) -> None:
     with pytest.raises(FacturaNoEmitida, match="issued"):
-        facturas.acreditar("NC-1", "PED-1", "Devolución")
+        facturas.acreditar("NC-1", "PED-1", "Devolución", SOLD)
 
 
 @pytest.mark.parametrize("ambiente", ["production", None])
@@ -420,7 +422,7 @@ def test_nothing_is_done_while_odoo_is_in_another_arca(odoo, ambiente) -> None:
     odoo.ambiente = ambiente
     otra = replace(FACTURA, clave="PED-2")
     odoo.llamadas.clear()
-    for llamada in (lambda: facturas.emitir(otra), lambda: facturas.acreditar("NC-1", "PED-1", "Devolución")):
+    for llamada in (lambda: facturas.emitir(otra), lambda: facturas.acreditar("NC-1", "PED-1", "Devolución", SOLD)):
         with pytest.raises(AmbienteInesperado, match="homologation"):
             llamada()
     assert set(odoo.llamadas) == {f"{M}.pricing_estado"}
@@ -439,6 +441,21 @@ def test_an_invoice_of_the_other_arca_is_never_taken_for_issued(odoo, monkeypatc
     ):
         with pytest.raises(AmbienteInesperado):
             llamada()
+
+
+def test_a_trial_product_is_never_credited_in_the_real_arca(odoo, monkeypatch) -> None:
+    odoo.ambiente = "production"
+    monkeypatch.setattr(facturas.settings, "ODOO_ARCA_AMBIENTE", "production")
+    facturas.emitir(FACTURA)
+    with pytest.raises(FacturaNoEmitida, match="producto de prueba"):
+        facturas.acreditar("NC-1", "PED-1", "Devolución", [*SOLD, FIRST_TRIAL_ITEM])
+    assert (list(odoo.movimientos), odoo.emitidas) == (["PED-1"], 1)
+    assert facturas.acreditar("NC-1", "PED-1", "Devolución", SOLD).ambiente == "production"
+
+
+def test_a_trial_product_is_credited_in_homologation(odoo) -> None:
+    facturas.emitir(_with_a_trial_product("PED-9"))
+    assert facturas.acreditar("NC-9", "PED-9", "Devolución", [FIRST_TRIAL_ITEM]).ambiente == "homologation"
 
 
 def _with_a_trial_product(clave: str) -> Factura:

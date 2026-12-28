@@ -10,11 +10,16 @@ from collections.abc import Iterable
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session
 
+from app.models.configuracion import Configuracion
 from app.models.trial_product import FIRST_TRIAL_ITEM, TrialProduct
 from app.models.usuario import Usuario
 from app.services.permisos_service import PermisosService
 
 PERMISSION = "ventas_fuera.use_trial_products"
+# They are written in Odoo, by any of its loads, only with this on: a product has no undo there, and the periodic load is
+# on in production. The owner decides it (`scripts/odoo_trial_products`).
+ODOO_SWITCH = "odoo.trial_products"
+ODOO_ON = "activa"
 NOT_INVOICED = "Es un producto de prueba: no se puede facturar de verdad"
 
 
@@ -25,6 +30,10 @@ def is_trial(item_id: int) -> bool:
 def is_mixed(item_ids: Iterable[int]) -> bool:
     """A sale has only trial products or none."""
     return len({is_trial(i) for i in item_ids}) > 1
+
+
+def goes_to_odoo(db: Session) -> bool:
+    return db.scalar(select(Configuracion.valor).where(Configuracion.clave == ODOO_SWITCH)) == ODOO_ON
 
 
 def may_use(db: Session, user: Usuario) -> bool:

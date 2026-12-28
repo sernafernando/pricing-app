@@ -21,7 +21,7 @@ the sale and purchase VAT, type, serial tracking and active. No cost and no pric
 - Barcode: only a code that is a real GTIN; the code itself always goes as the Internal Reference. Odoo refuses a
   repeated barcode, so of the products sharing one only the single enabled one gets it; with several, none does.
 - Combos: a plain product with no stock of its own. Services: GBP category 67.
-- Trial products (`services/trial_products`): as they are in their own table, with no GBP number, category nor brand. An
+- Trial products (`services/trial_products`): only with their own switch on, whichever run it is. As they are in their own table, with no GBP number, category nor brand. An
   unlimited one is a service, and one with parts a combo.
 - GBP categories 1 (unclassified) and 72 (PRODUCCIÓN) are not for sale: never created, archived if already in Odoo.
 - Serial tracking exists in Odoo only with the `stock` module, and the brand only with OCA's `product_brand`: each is
@@ -59,7 +59,7 @@ from app.services.odoo.rpc import (
     OdooPermiso,
     cliente,
 )
-from app.services.trial_products import is_trial
+from app.services.trial_products import goes_to_odoo, is_trial
 from app.utils.text import decode_html_entities
 from app.workers.handlers.odoo_sync import _descripcion_error, backoff
 
@@ -263,7 +263,7 @@ def leer_productos(db: Session) -> list[Producto]:
     """Every product of the company. Raises `CombosNoSincronizados` when combos cannot be told from plain items."""
     exigir_combos_disponibles(db)
     reales = [_producto(fila) for fila in db.execute(_FUENTE_SQL, {"comp_id": DEFAULT_COMP_ID}).mappings()]
-    return reales + _de_prueba(db)
+    return reales + _de_prueba(db) if goes_to_odoo(db) else reales
 
 
 def _de_prueba(db: Session) -> list[Producto]:
@@ -852,6 +852,8 @@ def pasar_pendientes(seguir: Callable[[], bool] = lambda: True) -> dict[str, int
             for f in filas
             if f.ultimo_intento_el is None or f.ultimo_intento_el + backoff(f.intentos) <= ahora
         }
+        if not goes_to_odoo(db):  # they wait untouched for their switch
+            previos = {i: intentos for i, intentos in previos.items() if not is_trial(i)}
     solo = previos.keys()
     if not solo:
         return {}

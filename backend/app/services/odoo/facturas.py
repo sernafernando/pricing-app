@@ -2,7 +2,7 @@
 
 The caller gives each document its own `clave`, and the same `clave` never issues two:
 
-    comprobante = emitir(factura)                          # or acreditar(clave, clave_origen, motivo)
+    comprobante = emitir(factura)                          # or acreditar(clave, clave_origen, motivo, item_ids)
     comprobante = consultar(clave)                         # None while it has not been issued
     contenido = pdf(clave)
     cerrar(clave, nota)                                    # a person found that it was not issued: never sent again
@@ -28,6 +28,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+from collections.abc import Iterable
 from dataclasses import asdict, dataclass
 from datetime import date
 from decimal import Decimal
@@ -53,7 +54,6 @@ from app.services.odoo.rpc import (
     cliente,
 )
 from app.services.trial_products import is_trial
-
 
 MOVIMIENTO = "account.move"
 # Odoo asks ARCA up to three things in this call, and ARCA may be slow.
@@ -382,14 +382,19 @@ def emitir(factura: Factura) -> Comprobante:
     return _enviar(odoo, factura.clave)
 
 
-def acreditar(clave: str, clave_origen: str, motivo: str) -> Comprobante:
+def acreditar(clave: str, clave_origen: str, motivo: str, item_ids: Iterable[int]) -> Comprobante:
     """Issue the credit note for the whole of an issued invoice, at the invoice's own exchange rate, or return it if
-    this `clave` was already issued. Raises as `emitir`."""
+    this `clave` was already issued. `item_ids`: the products of the invoice. Raises as `emitir`."""
     odoo = _Odoo()
     pedido = (MOVIMIENTO, "pricing_acreditar", clave, clave_origen, motivo)
     try:
-        if odoo.estado(clave).get("huella"):  # only an invoice has it
+        estado = odoo.estado(clave)
+        if estado.get("huella"):  # only an invoice has it
             raise ClaveReutilizada(f"{clave} already belongs to an invoice")
+        # As in `emitir`: one that was issued, or may have been, is not hidden.
+        if estado["estado"] not in ("emitida", "incierta") and settings.ODOO_ARCA_AMBIENTE == PRODUCCION:
+            if any(is_trial(i) for i in item_ids):
+                raise FacturaNoEmitida("La factura tiene un producto de prueba: no se puede acreditar de verdad")
         try:
             odoo.llamar(*pedido)
         except OdooValidacion:

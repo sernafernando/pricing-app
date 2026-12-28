@@ -3,19 +3,22 @@ cost, never beside a real one, and how they go to Odoo and to a label. Invented 
 
 from __future__ import annotations
 
-import pytest
-from fastapi.testclient import TestClient
-from sqlalchemy.orm import Session
+from contextlib import nullcontext
 
+import pytest
 from app.core.config import settings
 from app.models.odoo_producto import OdooProducto
 from app.models.producto import ProductoERP
 from app.models.trial_product import FIRST_TRIAL_ITEM, TrialProduct
 from app.models.usuario import Usuario
 from app.models.venta_pedido import PRODUCCION, VentaPedido
+from app.scripts import odoo_trial_products
 from app.services import trial_products, ventas_fuera_motivos
 from app.services.ventas_fuera_pdf.ventas import ENVIOS
 from app.services.ventas_fuera_pedidos import LIMITE
+from fastapi.testclient import TestClient
+from sqlalchemy.orm import Session
+
 from tests.routers._pg_app import engine  # noqa: F401
 from tests.routers.test_ventas_fuera_pedidos_postgres import (  # noqa: F401
     CABLE,
@@ -167,3 +170,11 @@ def test_the_label_of_its_shipment_has_their_codes(client, db) -> None:  # noqa:
 
     saved = _guardar(client, lineas=[_linea("1", item_id=SCREEN, cantidad=2), _linea("1", item_id=MOUSE)])
     assert sale_skus(db, saved["id"]) == (3, "PRUEBA-SERIE - PRUEBA-SINSERIE")
+
+
+def test_the_script_turns_their_pass_to_odoo_on_and_off(db, monkeypatch, capsys) -> None:  # noqa: F811
+    monkeypatch.setattr(odoo_trial_products, "get_background_db", lambda: nullcontext(db))
+    for arguments, on in (([], False), (["--encender"], True), ([], True), (["--apagar"], False)):
+        assert odoo_trial_products.main(arguments) == 0
+        assert ("ENCENDIDO" if on else "APAGADO") in capsys.readouterr().out
+        assert trial_products.goes_to_odoo(db) is on
