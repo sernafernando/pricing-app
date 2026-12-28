@@ -21,7 +21,7 @@ from typing import Iterator, Optional, Sequence
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from sqlalchemy import inspect as sa_inspect, text
+from sqlalchemy import inspect as sa_inspect, select, text
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user
@@ -983,10 +983,12 @@ class TestEnvioVinculado:
             )
         )
 
+    # The page asks for "solo con ventas" unless somebody turns it off: the shipping has no unit and must stay.
+    @pytest.mark.parametrize("solo", [False, True])
     @pytest.mark.parametrize("canal", ["fuera", "todo"])
-    def test_it_takes_from_total_gauss_with_no_sale_no_unit_and_no_costo_d(self, client, db, canal):
+    def test_it_takes_from_total_gauss_with_no_sale_no_unit_and_no_costo_d(self, client, db, canal, solo):
         self._vender(db)
-        body = _get(client, canal=canal)
+        body = _get(client, canal=canal, solo_con_ventas=solo)
         kpis = body["kpis"]
         # Costo D 1704 + shipping 120: 2000 - 1824 = 176
         assert (kpis["gross"]["value"], kpis["units"]["value"]) == (2420.0, 2)
@@ -994,9 +996,10 @@ class TestEnvioVinculado:
         monitor = next(r for r in body["rows"] if r["product_item_id"] == MONITOR)
         assert _money(monitor) == (2, 2420.0, 296.0, 17.4)
 
-    def test_the_other_cost_basis_and_the_number_of_documents(self, client, db):
+    @pytest.mark.parametrize("solo", [False, True])
+    def test_the_other_cost_basis_and_the_number_of_documents(self, client, db, solo):
         self._vender(db)
-        fuera = _get(client, canal="fuera")["kpis"]["fuera"]
+        fuera = _get(client, canal="fuera", solo_con_ventas=solo)["kpis"]["fuera"]
         # Plain cost: 2000 - 1600 - 120 = 280 over 1720
         assert (fuera["otro_costo"]["margin"], fuera["otro_costo"]["markup_pct"]) == (280.0, 16.3)
         assert fuera["comprobantes"] == 1
@@ -1006,7 +1009,27 @@ class TestEnvioVinculado:
         # The line's own cost only, with its Costo D as any line: 1704 + 53.25
         assert _get(client, canal="fuera")["kpis"]["total_gauss"]["value"] == 242.75
 
-    def test_the_views_by_seller_and_by_customer_agree_and_no_purchase_is_invented(self, db):
+    @pytest.mark.parametrize("canal", ["fuera", "todo"])
+    def test_the_grouped_view_and_its_export_keep_it_with_solo_con_ventas(self, db, canal):
+        self._vender(db)
+        filtro = board.BoardFilter(
+            date_from=date(2026, 9, 1),
+            date_to=date(2026, 9, 30),
+            canal=canal,
+            costo="costo_d",
+            group_by="group",
+            dimension="marca",
+            solo_con_ventas=True,
+        )
+        with board.Board(db, filtro, scope_pairs=None) as tablero:
+            nodos = tablero.group_page(None)
+        with board.Board(db, filtro, scope_pairs=None, through_leaves=True) as tablero:
+            hojas = db.execute(select(tablero.leaf_rows())).all()
+        assert sum(round(Decimal(str(n.tg)), 2) for n in nodos) == 176
+        assert sum(round(Decimal(str(h.tg)), 2) for h in hojas) == 176
+
+    @pytest.mark.parametrize("solo", [False, True])
+    def test_the_views_by_seller_and_by_customer_agree_and_no_purchase_is_invented(self, db, solo):
         self._vender(db)
         # The sale condition's mirror, which the customers view reads: no document there.
         db.execute(
@@ -1016,7 +1039,7 @@ class TestEnvioVinculado:
             )
         )
         filtro = board.BoardFilter(
-            date_from=date(2026, 9, 1), date_to=date(2026, 9, 30), canal="fuera", costo="costo_d"
+            date_from=date(2026, 9, 1), date_to=date(2026, 9, 30), canal="fuera", costo="costo_d", solo_con_ventas=solo
         )
         with board.Board(db, filtro, scope_pairs=None) as tablero:
             filas, total = tablero.fuera_por_vendedor()

@@ -17,7 +17,7 @@ already carries it all and the others get nothing; several labels of one invoice
 is never tied, so the invoice keeps its cost, until the order is invoiced again: then the shipment moves to the new
 invoice (`_reemplazos`), a confirmed one too.
 
-`calcular` always reads every invoice (a split and "the only one" need them all). `sincronizar` writes only the recent
+`planificar` always reads every invoice (a split and "the only one" need them all). `sincronizar` writes only the recent
 ones unless `todo`: the past is filled by `app/scripts/vincular_envios_ventas_fuera.py`.
 
 `filas()` is THE one SQL source of the rows that count, read by the operations list and by Métricas. A document that
