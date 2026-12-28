@@ -45,8 +45,13 @@ SOLO_PESTANA = {"preparacion.etiquetas_ml"}
 
 
 def _etiqueta(shipment_id: str) -> str:
-    """A label with what a real one may bring: a settings block of its own first, accents, CRLF, a NUL."""
-    return f"^XA^MCY^XZ\r\n^XA^CI28^FO1,1^FDJosé Ñandú, Demo 123\x00^FS{_zpl(shipment_id)[3:]}"
+    """What ML gives for one shipment, with the structure of two real files (28/12) and invented data: a line break, the
+    label, and a settings block of its own AFTER it. Plus accents and a NUL, to see that every byte stays."""
+    qr = f'{{"id":"{shipment_id}","sender_id":1,"hash_code":null,"security_digit":null}}'
+    return (
+        "\n^XA\n^CI28\n^LH5,15\n^FX demo ^FS\n^FO20,10^GB760,45,45^FS\n^FO1,1^A0N,24,24^FB500,2,0,L^FH^FDJosé Ñandú, "
+        f"Demo 123\x00^FS\n^FO10,10^GFA,8,8,1,00FF^FS\n^FO40,40^BY2,2,0^BQN,2,6^FDLA,{qr}^FS\n^XZ\n^XA^MCY^XZ"
+    )
 
 
 class _MLReal(_ML):
@@ -120,7 +125,7 @@ def test_una_etiqueta_sin_numero_no_entra_en_la_copia_de_otro_envio(hacer_client
         async def __call__(self, ids):
             return {
                 "ok": True,
-                "zpl": "^XA^FDPersona Demo 103^FS^XZ\n" + _etiqueta("104") + "^XA^FDPersona Demo 9^FS^XZ\n",
+                "zpl": "^XA^FDPersona Demo 103^FS^XZ" + _etiqueta("104") + "\n^XA^FDPersona Demo 9^FS^XZ\n",
             }
 
     with caplog.at_level(logging.WARNING):
@@ -137,18 +142,17 @@ A, B = _etiqueta("103"), _etiqueta("104")
     ("zpl", "copias_esperadas"),
     [
         # Another buyer's label whose number nobody can read, whatever it is drawn with.
-        (f"{A}^XA^FO1,1^GFA,8,8,1,{OTRO}^FS^XZ\n{B}", {"103": A, "104": B}),
-        (f"{A}^XA^FO1,1^FV{OTRO}^FS^XZ\n{B}", {"103": A, "104": B}),
-        (f"{A}^XA^fo1,1^fd{OTRO}^fs^XZ\n{B}", {"103": A, "104": B}),
-        (f"{A}^XA^XGR:{OTRO}.GRF,1,1^XZ\n{B}", {"103": A, "104": B}),
-        (f"{A}^XA^FX{OTRO}^XZ\n{B}", {"103": A, "104": B}),
-        (f"{A}~DGR:{OTRO}.GRF,8,1,00^XA^MCY^XZ\n{B}", {"103": A, "104": B}),
+        (f"{A}\n^XA^FO1,1^GFA,8,8,1,{OTRO}^FS^XZ{B}", {"103": A, "104": B}),
+        (f"{A}\n^XA^FO1,1^FV{OTRO}^FS^XZ{B}", {"103": A, "104": B}),
+        (f"{A}\n^XA^fo1,1^fd{OTRO}^fs^XZ{B}", {"103": A, "104": B}),
+        (f"{A}\n^XA^XGR:{OTRO}.GRF,1,1^XZ{B}", {"103": A, "104": B}),
+        (f"{A}\n^XA^FX{OTRO}^XZ{B}", {"103": A, "104": B}),
+        (f"{A}\n~DGR:{OTRO}.GRF,8,1,00^XA^MCY^XZ{B}", {"103": A, "104": B}),
         # Cut before its ^XZ: at the end, and in the middle, where it runs into the next label.
         (f"{A}^XA^FO1,1^FD{OTRO}", {"103": A}),
         (f"{A}^XA^FO1,1^FD{OTRO}{_zpl('104')}", {"103": A}),
         (f"{A}^xa^FO1,1^FD{OTRO}^xz{_zpl('104')}", {"103": A}),
-        # It runs into the settings before the next label: only those are lost.
-        (f"{A}^XA^FO1,1^FD{OTRO}{B}", {"103": A, "104": B.split("^XZ\r\n", 1)[1]}),
+        (f"{A}^XA^FO1,1^FD{OTRO}{B}", {"103": A}),
         # Without its ^XA, and two numbers in one label.
         (f"{A}^FO1,1^FD{OTRO}^FS{_zpl('104')}", {"103": A}),
         (f"{A}{_zpl('104').replace('^XZ', '')}{_zpl('105')[3:]}", {"103": A}),
@@ -160,10 +164,17 @@ def test_ante_la_duda_no_hay_copia(zpl, copias_esperadas):
     assert dudosas == 1
 
 
+def test_cada_copia_es_lo_que_ml_da_para_ese_envio_solo():
+    """In a batch ML sends the labels one after the other, each with its settings block behind."""
+    ids = ("103", "104", "105")
+    lote = "".join(_etiqueta(i) for i in ids)
+    assert copias.separar(lote) == ({i: _etiqueta(i) for i in ids}, 0)
+
+
 def test_la_configuracion_y_los_graficos_propios_siguen_en_la_copia():
-    propia = "~DGR:LOGO.GRF,8,1,00\n" + _zpl("104")
-    cierre = "^XA^MCN^PR4,4^CI28^XZ\n"
-    assert copias.separar(f"{A}{propia}{cierre}") == ({"103": A, "104": propia + cierre}, 0)
+    inicio = "^XA^MCN^PR4,4^CI28^XZ"
+    propia = "\n~DGR:LOGO.GRF,8,1,00\n" + _zpl("104")
+    assert copias.separar(f"{inicio}{A}{propia}") == ({"103": inicio + A, "104": propia}, 0)
 
 
 # ── Envíos Flex: the printer button of one shipment ─────────────────────────

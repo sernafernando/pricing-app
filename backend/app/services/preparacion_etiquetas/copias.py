@@ -11,12 +11,10 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from app.models.preparacion_etiqueta_copia import PreparacionEtiquetaCopia as Copia
-from app.services.preparacion_etiquetas.zpl import ids_en_zpl
+from app.services.preparacion_etiquetas.zpl import ETIQUETA, ids_en_zpl
 
 logger = logging.getLogger(__name__)
 
-# A `^XA...^XZ` block with the line break after it.
-_BLOQUE = re.compile(r".*?\^XZ\s*", re.DOTALL)
 # A block of printer settings and nothing else: only these commands, with short plain arguments. Anything unknown could
 # print something, so it does not count as settings.
 _AJUSTES = re.compile(
@@ -39,24 +37,33 @@ def separar(zpl: str) -> tuple[dict[str, str], int]:
     """The text of each shipment in what ML returned, and how many pieces are left out of every copy.
 
     A copy with another buyer's label is the worst case, so in doubt there is no copy: a piece goes in only if it is a
-    whole label that names one shipment (`_envio_de`), or plain printer settings, which go with the label after them (the
-    last ones, with the last label). When nothing is left out, the copies joined in order are the same text ML gave."""
+    whole label that names one shipment (`_envio_de`), or plain printer settings. ML sends each label with its settings
+    block BEHIND it (seen in real files, 28/12), so settings go with the label before them; the ones at the start, with
+    the first. When nothing is left out, the copies joined in order are the same text ML gave."""
     copias: dict[str, str] = {}
-    previo, ultimo, fin, dudosas = "", None, 0, 0
-    for encontrado in _BLOQUE.finditer(zpl):
+    inicio, fin, dudosas = "", 0, 0
+    # The shipment the next settings are of: None before the first label, "" after a piece left out.
+    actual: str | None = None
+    for encontrado in ETIQUETA.finditer(zpl):
         fin = encontrado.end()
         bloque = encontrado.group()
         if _AJUSTES.fullmatch(bloque):
-            previo += bloque
+            if actual is None:
+                inicio += bloque
+            elif actual:
+                copias[actual] += bloque
         elif envio := _envio_de(bloque):
-            ultimo = envio
-            copias[envio] = copias.get(envio, "") + previo + bloque
-            previo = ""
+            copias[envio] = copias.get(envio, "") + inicio + bloque
+            inicio, actual = "", envio
         else:
             dudosas += 1
-    if ultimo is not None:
-        copias[ultimo] += previo
-    return copias, dudosas + bool(zpl[fin:].strip())
+            inicio, actual = "", ""
+    resto = zpl[fin:]
+    if resto.strip():
+        dudosas += 1
+    elif actual:
+        copias[actual] += resto
+    return copias, dudosas
 
 
 def guardar(db: Session, etiquetas: dict[str, str]) -> None:
