@@ -1,0 +1,29 @@
+.lista {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.cambio {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0 var(--space-4);
+  padding: var(--space-2) 0;
+  font-size: var(--font-sm);
+  color: var(--cf-text-primary);
+  border-bottom: 1px solid var(--cf-border-subtle);
+}
+
+.prendida {
+  color: var(--tone-success-fg);
+}
+
+.apagada,
+.error {
+  color: var(--tone-danger-fg);
+}
+
+.quien {
+  color: var(--cf-text-secondary);
+}

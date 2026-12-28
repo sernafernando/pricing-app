@@ -34,6 +34,26 @@ La lista de **Envíos Flex** se actualiza sola cuando cambian las etiquetas o ll
 - En **Envíos Flex**, tocar el **Costo** lo edita ahí mismo, sin abrir la fila. Si salís sin cambiar el número, no se guarda nada.
 - Las ventanas (**Corregir ^LH**, **Banlist**, **+ Pre-armado**) entran en la pantalla con sus botones siempre a mano.
 
+### Códigos Postales
+
+Arriba se elige entre **Códigos postales** y **Zonas por logística**.
+
+**Códigos postales** los muestra agrupados por cordón y, dentro de cada cordón, por barrio, con cuántos códigos y envíos tiene cada grupo. Tocá un grupo para abrirlo.
+
+- Los que no tienen cordón están en **Sin asignar**, primeros en la lista. Los que no tienen barrio, en **Sin barrio**.
+- El buscador encuentra un código postal o un barrio y lo muestra abierto.
+- El barrio es el que informa MercadoLibre. Con el lápiz se corrige el de un código postal o el nombre de un barrio entero. Con el nombre de otro barrio del mismo cordón, quedan juntos. **Volver al nombre de Mercado Libre** deshace la corrección.
+- Un barrio con códigos en dos cordones aparece en los dos.
+
+**Zonas por logística** dice qué zonas hace cada logística: una fila por cordón, que se abre en sus barrios y códigos postales, y una columna por logística.
+
+- Destildá lo que una logística no hace. Se guarda en el momento y se puede volver a tildar cuando quieras.
+- Tildar o destildar un cordón vale para todos sus barrios. Una raya en la casilla quiere decir que hace solo una parte.
+- Lo que nadie tocó lo hacen todas, también un código postal nuevo.
+- **Deshacer** vuelve atrás el último cambio. **Historial** muestra quién cambió qué y cuándo.
+- Un envío que ya tenía la logística asignada la conserva.
+- Para cambiar la matriz hace falta el permiso de gestionar logísticas o el de configurar Envíos Flex. Sin él, se ve pero no se cambia.
+
 ### Etiquetas ML
 
 Imprime las etiquetas de envío de MercadoLibre sin entrar al panel de ML, agrupadas para preparar más rápido.
