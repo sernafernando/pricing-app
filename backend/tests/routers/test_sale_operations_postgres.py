@@ -29,6 +29,7 @@ from app.models.venta_pedido import (
     ENVIANDO,
     EMITIDO,
     NOTA_CREDITO,
+    NOTA_DEBITO,
     VentaDocumento,
     VentaDocumentoLinea,
     VentaPedido,
@@ -581,6 +582,60 @@ def test_what_fails_does_not_stop_the_rest(db, carrier, monkeypatch) -> None:
         assert _sync(db) == {"operations": 1}
     assert [o.numero for o in db.query(VentaFueraOperacion)] == [2]
     assert _sync(db) == {"operations": 1, "shipping": 1}
+
+
+def test_a_shipping_that_fails_does_not_stop_the_others(db, carrier, monkeypatch) -> None:
+    for number in (1, 2, 3):
+        sale = _sale(db)
+        _issued(db, sale, number)
+        _shipment(db, sale, carrier)
+    original = sale_operations._put_shipping
+
+    def put(operation, *args):
+        changed = original(operation, *args)
+        if operation.numero == 2:
+            raise RuntimeError("demo")
+        return changed
+
+    with monkeypatch.context() as m:
+        m.setattr(sale_operations, "_put_shipping", put)
+        assert _sync(db) == {"operations": 3, "shipping": 2}
+    assert _shipping(db) == {1: [(0, 3500)], 3: [(0, 3500)]}
+    assert _sync(db) == {"shipping": 1}
+
+
+def test_a_cost_typed_while_it_runs_is_not_overwritten(db, carrier, monkeypatch) -> None:
+    sale = _sale(db)
+    _issued(db, sale, 1, charge=4000)
+    _shipment(db, sale, carrier)
+    _sync(db)
+    _shipment(db, sale, carrier)
+    original = sale_operations._shipments
+
+    def shipments(*args):
+        # Somebody saves it once the invoices were read: the session does not know.
+        db.execute(
+            text(
+                "UPDATE ventas_fuera_operacion_lineas SET precio_costo = 2800, override_estado = 'aplicado' "
+                "WHERE item_id = :item"
+            ),
+            {"item": SHIPPING_ITEM},
+        )
+        return original(*args)
+
+    monkeypatch.setattr(sale_operations, "_shipments", shipments)
+    assert _sync(db) == {}
+    assert _shipping(db) == {1: [(4000, 2800)]}
+
+
+def test_a_debit_note_adds_up_and_bears_no_shipping(client, db, carrier) -> None:
+    sale = _sale(db)
+    invoice = _issued(db, sale, 1)
+    _issued(db, sale, 2, clase=NOTA_DEBITO, origen_id=invoice.id)
+    _shipment(db, sale, carrier)
+    _sync(db)
+    assert sorted((o["tipo"], o["importe"]) for o in _list(client)["operaciones"]) == [("Fc", 121.0), ("Nd", 121.0)]
+    assert _shipping(db) == {1: [(0, 3500)]}
 
 
 def _worker(db: Session) -> OdooInvoicesHandler:

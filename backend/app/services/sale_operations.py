@@ -258,15 +258,33 @@ def _update_shipping(db: Session, today: date) -> int:
     shipments = _shipments(db, of_sale)
     changed = 0
     for sale_id, invoices in of_sale.items():
-        standing = [operation for operation, credited, _ in invoices if not credited]
-        bearer = standing[0] if standing else invoices[-1][0]
         total = _cents(sum((cost for _, cost in shipments.get(sale_id, ())), ZERO))
-        if any(_by_hand(line) for operation, _, _ in invoices for line in operation.lineas):
-            total = ZERO  # that cost is the one of the shipment, on whichever invoice it was typed
-        for operation, _, returned in invoices:
-            changed += _put_shipping(operation, total if operation is bearer else ZERO, returned)
-    db.flush()
+        try:
+            with db.begin_nested():
+                sale_changed = _share_shipping(db, invoices, total)
+        except Exception:  # noqa: BLE001 - one of them does not hold the others back
+            logger.exception("the shipping cost of sale %s was not updated", sale_id)
+            continue
+        changed += sale_changed
     return changed
+
+
+def _share_shipping(db: Session, invoices: list[tuple[VentaFueraOperacion, bool, bool]], total: Decimal) -> int:
+    """The shipping cost of one sale, on the invoice that bears it. `invoices`: each with whether it is credited and
+    whether its shipping charge was given back."""
+    # Locked and read again: a cost that somebody types meanwhile is not written over.
+    db.scalars(
+        select(LINE)
+        .where(LINE.operacion_id.in_([operation.id for operation, _, _ in invoices]), LINE.item_id.in_(ENVIOS))
+        .order_by(LINE.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    ).all()
+    standing = [operation for operation, credited, _ in invoices if not credited]
+    bearer = standing[0] if standing else invoices[-1][0]
+    if any(_by_hand(line) for operation, _, _ in invoices for line in operation.lineas):
+        total = ZERO  # that cost is the one of the shipment, on whichever invoice it was typed
+    return sum(_put_shipping(op, total if op is bearer else ZERO, returned) for op, _, returned in invoices)
 
 
 def _put_shipping(operation: VentaFueraOperacion, cost: Decimal, charge_given_back: bool) -> bool:
