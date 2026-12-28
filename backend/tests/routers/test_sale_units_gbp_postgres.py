@@ -72,6 +72,7 @@ class FakeGbp:
         self.records: dict[int, dict] = {}
         self.orders: dict[int, int] = {}
         self.broken: object = None
+        self.no_order: list[dict] = NOTHING
         self.asked: list[dict] = []
 
     def has(self, is_id: int, serial: str, item_id: int = MOUSE, *, free: object = True, stor: int = 1) -> None:
@@ -88,7 +89,7 @@ class FakeGbp:
             return httpx.Response(200, json=self.broken)
         if asked["strScriptLabel"] == "scriptSaleOrderSerials":
             order = self.orders.get(int(asked["isID"]))
-            return httpx.Response(200, json=[{"soh_id": order}] if order else NOTHING)
+            return httpx.Response(200, json=[{"soh_id": order}] if order else self.no_order)
         wanted = range(int(asked["isIDfrom"]), int(asked["isIDto"]) + 1)
         return httpx.Response(200, json=[row for i, row in self.records.items() if i in wanted] or NOTHING)
 
@@ -188,6 +189,7 @@ def test_what_gbp_does_not_let_go_says_why_and_adds_nothing(client, db, gbp) -> 
     [
         httpx.ReadTimeout("slow"),
         {},
+        [],  # "none" is -9; this one nobody knows
         [{"error": "x"}],
         [{"raw": "x"}],
         [{"Column1": "-3"}],
@@ -206,6 +208,15 @@ def test_without_an_answer_of_gbp_nothing_is_guessed(client, db, gbp, broken) ->
         "GBP no contestó",
         "No se pudo saber si RAT-1 está libre. No se sumó nada. Probá de nuevo en un minuto.",
     )
+    assert _read(client, sale)["done"] == 0
+
+
+def test_an_empty_answer_about_its_order_is_not_that_it_has_none(client, db, gbp) -> None:
+    _copy(db, (100, "RAT-1", MOUSE))
+    gbp.has(100, "RAT-1")
+    gbp.no_order = []
+    sale = _sale(client, (MOUSE, 1))
+    assert _says(client, sale, "RAT-1")[:2] == ("warning", "GBP no contestó")
     assert _read(client, sale)["done"] == 0
 
 

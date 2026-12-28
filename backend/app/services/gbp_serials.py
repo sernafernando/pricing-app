@@ -127,7 +127,8 @@ def _rows(client: httpx.Client, **params: str | int) -> list[dict[str, Any]]:
     except (httpx.HTTPError, ValueError) as exc:
         logger.warning("GBP did not answer about a serial: %s", type(exc).__name__)
         raise GbpSilent from exc
-    if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
+    # An empty list is not "there is none": GBP says that with its code.
+    if not isinstance(rows, list) or not rows or not all(isinstance(row, dict) for row in rows):
         logger.warning("GBP answered about a serial with something that is not a list of records")
         raise GbpSilent
     if len(rows) == 1 and str(rows[0].get("Column1", "")).strip() == _NOTHING:
