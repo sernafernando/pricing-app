@@ -410,3 +410,18 @@ def test_a_16_9_screen_of_15_is_the_15_6_one(pulgadas, resolucion, real):
 )
 def test_the_title_says_freedos(titulo, es):
     assert n.titulo_freedos(titulo) is es
+
+
+@pytest.mark.parametrize(
+    ("titulo", "cpu"),
+    [
+        ('NB ASUS VIVOBOOK 14 C3-304 8GB D5 256GB 14" FHD', ("Core 3", "304")),
+        ("NB X CORE 5 210H 16GB", ("Core 5", "210H")),
+        ("NB X CORE ULTRA 5 125H 16GB", ("Core Ultra 5", "125H")),
+        ("NB X I3-100U 8GB", ("Core i3", "100U")),
+        ("NB X C5 512GB", (None, None)),
+    ],
+)
+def test_the_core_3_5_7_of_a_title(titulo, cpu):
+    specs = n.nombre_erp_specs(titulo, NOTEBOOK)
+    assert (specs.get("cpu_linea"), specs.get("cpu_modelo")) == cpu

@@ -7,7 +7,8 @@ application once the owner approved it (abm-variantes).
 `--sin-base BASE_CODE` (repeatable) leaves a family out; apply with the same ones the list was made with. Applying
 refuses when the list is no longer the approved one. The backup holds every row it touches, as they were.
 
-The leftover variants (`SOBRANTES_DE`) are listed apart and stay as they are.
+Two kinds of rows are listed apart, and applying does not touch them: the leftover variants (`SOBRANTES_DE`), which never
+start following their base, and what the next pre-load changes in any notebook or PC by itself.
 """
 
 from __future__ import annotations
@@ -28,9 +29,9 @@ from app.services.producto_specs import normalize, store
 from app.services.producto_specs.campos import NOTEBOOK, campos_de
 
 
-# Owner, 28/12: «abms freedos sobrantes 197961375732». The variants of these bases whose GBP title says FreeDOS are
-# leftovers: they never start following the base.
-SOBRANTES_DE = {"197961375732"}
+# Owner, 28/12: «abms freedos sobrantes 197961375732». The variants with these codes whose GBP title says FreeDOS
+# are leftovers: they never start following the base. By their own code: other codes hang from the same base.
+SOBRANTES_DE = ("197961375732",)
 
 
 class ListaDistinta(RuntimeError):
@@ -55,6 +56,7 @@ class Lista:
     tocadas: list[int] = field(default_factory=list)  # every row applying it reaches
     sobrantes: list[tuple] = field(default_factory=list)  # (base, code, description): listed apart, not touched
     cambios: list[Cambio] = field(default_factory=list)
+    precarga: list[Cambio] = field(default_factory=list)  # what the pre-load changes by itself: not applied here
     sin_entender: list[str] = field(default_factory=list)  # codes that are not understood: a person loads them
 
     @property
@@ -65,6 +67,27 @@ class Lista:
         return hashlib.sha256(datos.encode()).hexdigest()[:12]
 
 
+def _cambios(c: store.Calculo, notebooks: dict[int, store.Producto]) -> list[Cambio]:
+    origenes = c.actual.get("origenes") or {}
+    out = []
+    for campo in campos_de(c.producto.tipo):
+        hoy, nuevo = (store.numero_json(v.get(campo.nombre)) for v in (c.actual, c.values))
+        if hoy != nuevo:
+            out.append(
+                Cambio(
+                    notebooks[c.vinculo.base].codigo if c.vinculo else None,
+                    c.producto.codigo,
+                    c.producto.descripcion,
+                    campo.nombre,
+                    hoy,
+                    nuevo,
+                    origenes.get(campo.nombre),
+                    c.origenes.get(campo.nombre),
+                )
+            )
+    return out
+
+
 def listar(db: Session, *, sin_bases: Iterable[str] = ()) -> Lista:
     """What following their base would change in the variants that do not yet. Writes and locks nothing."""
     afuera = set(sin_bases)
@@ -72,11 +95,14 @@ def listar(db: Session, *, sin_bases: Iterable[str] = ()) -> Lista:
     familias = store.familias_de(db, notebooks.values())
     raices = familias.raices()
     lista = Lista()
-    for c in store.calcular(db, raices, solo_lectura=True):
+    for c in store.calcular(db, solo_lectura=True):
+        if c.actual is not None:
+            lista.precarga += _cambios(c, notebooks)
         if c.vinculo is None or c.actual is None or c.hereda:
             continue
         base = notebooks[raices[c.producto.item_id]].codigo
-        if base in SOBRANTES_DE and normalize.titulo_freedos(c.producto.descripcion):
+        propio = (c.producto.codigo or "").partition("-")[0]
+        if propio in SOBRANTES_DE and normalize.titulo_freedos(c.producto.descripcion):
             lista.sobrantes.append((base, c.producto.codigo, c.producto.descripcion))
         elif base not in afuera:
             lista.variantes.append(c.producto.item_id)
@@ -88,23 +114,9 @@ def listar(db: Session, *, sin_bases: Iterable[str] = ()) -> Lista:
         lista.tocadas.append(c.producto.item_id)
         if c.vinculo.dice is None and c.producto.item_id in lista.variantes:
             lista.sin_entender.append(c.producto.codigo or str(c.producto.item_id))
-        origenes = c.actual.get("origenes") or {}
-        for campo in campos_de(NOTEBOOK):
-            hoy, nuevo = (store.numero_json(v.get(campo.nombre)) for v in (c.actual, c.values))
-            if hoy != nuevo:
-                lista.cambios.append(
-                    Cambio(
-                        notebooks[c.vinculo.base].codigo,
-                        c.producto.codigo,
-                        c.producto.descripcion,
-                        campo.nombre,
-                        hoy,
-                        nuevo,
-                        origenes.get(campo.nombre),
-                        c.origenes.get(campo.nombre),
-                    )
-                )
-    lista.cambios.sort(key=lambda c: (c.base or "", c.codigo or "", c.campo))
+        lista.cambios += _cambios(c, notebooks)
+    for cambios in (lista.cambios, lista.precarga):
+        cambios.sort(key=lambda c: (c.base or "", c.codigo or "", c.campo))
     lista.sin_entender.sort()
     return lista
 
@@ -139,12 +151,14 @@ def main() -> None:
         else:
             lista = listar(db, sin_bases=args.sin_base)
             salida = csv.writer(sys.stdout)
-            salida.writerow(Cambio.__dataclass_fields__)
-            salida.writerows(astuple(c) for c in lista.cambios)
-            salida.writerows((*sobrante, "sobrante: no se toca", "", "", "", "") for sobrante in lista.sobrantes)
+            salida.writerow((*Cambio.__dataclass_fields__, "cuando"))
+            salida.writerows((*astuple(c), "al aplicar la lista") for c in lista.cambios)
+            salida.writerows((*astuple(c), "sola, en la próxima precarga") for c in lista.precarga)
+            salida.writerows((*s, "", "", "", "", "", "sobrante: no sigue a la base") for s in lista.sobrantes)
     print(
         f"{'aplicada' if args.aplicar else 'lista'} {lista.huella}: {len(lista.variantes)} variantes, "
-        f"{len(lista.cambios)} cambios, {len(lista.sobrantes)} sobrantes sin tocar, sin entender: {', '.join(lista.sin_entender) or 'ninguna'}",
+        f"{len(lista.cambios)} cambios, {len(lista.precarga)} de la precarga, "
+        f"{len(lista.sobrantes)} sobrantes, sin entender: {', '.join(lista.sin_entender) or 'ninguna'}",
         file=sys.stderr,
     )
 

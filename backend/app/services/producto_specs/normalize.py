@@ -492,6 +492,8 @@ def _cpu_from_name(text: str) -> dict:
     specs: dict = {}
     if match := re.search(r"\bULTRA\s*([579])[\s-]+(\d{3}[A-Z]{0,2})\b", text):
         specs.update(cpu_marca="Intel", cpu_linea=f"Core Ultra {match.group(1)}", cpu_modelo=match.group(2))
+    elif match := re.search(r"\bC(?:ORE\s*)?([3579])[\s-]+(\d{3}[A-Z]{0,2})\b(?<![GT]B)", text):
+        specs.update(cpu_marca="Intel", cpu_linea=f"Core {match.group(1)}", cpu_modelo=match.group(2))
     elif match := re.search(r"\bI([3579])[\s-]?(\d{3,5}[A-Z]{0,2}\d?)\b", text):
         specs.update(cpu_marca="Intel", cpu_linea=f"Core i{match.group(1)}", cpu_modelo=match.group(2))
     elif match := re.search(r"\bR(?:YZEN)?\s*([3579])\b", text):
@@ -672,6 +674,7 @@ class CandidatoMl:
     mla: str
     actualizado: Optional[datetime]
     specs: dict
+    cerrada: bool = False  # closed or deleted: it never wins over the product's own name
 
 
 def ganador(candidatos: Iterable[CandidatoMl]) -> Optional[CandidatoMl]:

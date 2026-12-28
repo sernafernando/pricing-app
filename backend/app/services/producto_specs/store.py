@@ -8,6 +8,8 @@ Pre-load, per field, first source with a readable value wins:
      then most recently updated on ML, then lowest MLA id);
   2. `erp_name`: the ERP product name;
   3. `combo` (PCs): the combo components whose category is a PC part (48-55).
+A closed or deleted ad comes last, and only when the product has no other: it fills what nobody else gives, never
+contradicts the name, and brings nothing when its processor is another one (owner, 28/12).
 The one exception to that order (owner, 28/12): a GBP title that says FDOS / FreeDOS is FreeDOS, over whatever ML says.
 A 15" screen with a 16:9 resolution is stored as 15.6 (`normalize.pulgadas_reales`).
 A notebook variant then follows its base (`herencia`): pre-loading or editing a base also updates its variants, in the
@@ -35,7 +37,7 @@ from app.models.producto_spec import MAX_VALOR_LENGTH, ProductoSpec, ProductoSpe
 from app.services.producto_specs import normalize
 from app.services.producto_specs.familias import CAMPOS_DEL_CODIGO, CAMPOS_DEL_SISTEMA, Familias, Vinculo
 from app.services.producto_specs.familias import cargar as cargar_familias
-from app.services.producto_specs.herencia import heredar
+from app.services.producto_specs.herencia import componentes_distintos, heredar
 from app.services.producto_specs.campos import (
     CATEGORIAS,
     CATEGORICO,
@@ -50,6 +52,7 @@ from app.services.producto_specs.campos import (
     ORIGENES_A_MANO,
     ORIGEN_NOMBRE_ERP,
     PC,
+    PROCESADOR,
     POR_NOMBRE,
     SUBCATEGORIAS_EXCLUIDAS,
     campos_de,
@@ -128,7 +131,9 @@ def _ml_candidatos(db: Session, prods: list[Producto]) -> dict[int, list[normali
         text(
             """
             SELECT DISTINCT ON (l.producto_item_id, m.item_id)
-                   l.producto_item_id, m.item_id, m.ml_last_updated, m.raw -> 'attributes' AS attributes
+                   l.producto_item_id, m.item_id, m.ml_last_updated, m.raw -> 'attributes' AS attributes,
+                   (COALESCE(m.status, '') = 'closed' OR m.gone_at IS NOT NULL
+                    OR 'deleted' = ANY(COALESCE(m.sub_status, '{}'))) AS cerrada
             FROM ml_item_product_links l
             JOIN ml_items m ON m.item_id = l.item_id
             WHERE l.match_status = 'linked' AND l.producto_item_id IN :ids
@@ -140,7 +145,9 @@ def _ml_candidatos(db: Session, prods: list[Producto]) -> dict[int, list[normali
     out: dict[int, list[normalize.CandidatoMl]] = {}
     for row in rows:
         specs = normalize.ml_specs(row.attributes or [], tipos[row.producto_item_id])
-        out.setdefault(row.producto_item_id, []).append(normalize.CandidatoMl(row.item_id, row.ml_last_updated, specs))
+        out.setdefault(row.producto_item_id, []).append(
+            normalize.CandidatoMl(row.item_id, row.ml_last_updated, specs, row.cerrada)
+        )
     return out
 
 
@@ -281,6 +288,26 @@ def _merge(
     return values, origenes
 
 
+def _rellenar(
+    prod: Producto, values: dict, origenes: dict, cerradas: list[normalize.CandidatoMl], listas: Listas
+) -> Optional[normalize.CandidatoMl]:
+    """Fill what is still empty from the best closed ad of the same notebook or PC; the ad used, if any."""
+    posibles = [c for c in cerradas if PROCESADOR not in componentes_distintos(prod.tipo, values, c.specs)]
+    mejor = normalize.ganador(posibles)
+    if mejor is None:
+        return None
+    otro = componentes_distintos(prod.tipo, values, mejor.specs)
+    usada = False
+    for campo in campos_de(prod.tipo):
+        value = mejor.specs.get(campo.nombre)
+        if value is None or campo.nombre in origenes or campo.grupo in otro:
+            continue
+        if campo.tipo == CATEGORICO:
+            value = listas.resolver(campo.nombre, str(value)[:MAX_VALOR_LENGTH])
+        values[campo.nombre], origenes[campo.nombre], usada = value, ORIGEN_ML, True
+    return mejor if usada else None
+
+
 def _pulgadas(values: dict, completo: dict) -> None:
     """Put the real screen size in `values`, seen with the rest of the row (`completo`)."""
     actual = completo.get("pantalla_pulgadas")
@@ -375,12 +402,15 @@ def calcular(
     listas = Listas(db, solo_lectura=solo_lectura)
     hechos: dict[int, Calculo] = {}
     for prod in prods:
-        winner = normalize.ganador(candidatos.get(prod.item_id, []))
+        publicaciones = candidatos.get(prod.item_id, [])
+        winner = normalize.ganador(c for c in publicaciones if not c.cerrada)
         ml = winner.specs if winner else {}
         nombre = normalize.nombre_erp_specs(prod.descripcion, prod.tipo)
         combo = normalize.combo_specs(componentes.get(prod.item_id, [])) if prod.tipo == PC else {}
         actual = actuales.get(prod.item_id)
         values, origenes = _merge(prod, actual, ml, nombre, combo, listas)
+        if winner is None:
+            winner = _rellenar(prod, values, origenes, publicaciones, listas)
         vinculo = vinculos.get(prod.item_id)
         aprobada = prod.item_id in heredan
         hereda = actual is None or actual["hereda"] or aprobada

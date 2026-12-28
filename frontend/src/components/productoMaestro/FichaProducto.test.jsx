@@ -666,6 +666,14 @@ describe('Ficha: a notebook base and its variants (abm-variantes)', () => {
     expect(within(aviso).getByText('No cambian: -32WH')).toBeInTheDocument();
   });
 
+  it('names a variant by its whole code when it does not start with the base code', async () => {
+    const deCombo = variante({ item_id: 106, codigo: '199251770203-32WH' });
+    const user = await abrir(base({ variantes: [variante(), deCombo] }), /Specs técnicas/);
+    await user.clear(screen.getByLabelText('Memoria Capacidad'));
+    await user.type(screen.getByLabelText('Memoria Capacidad'), '8');
+    expect(screen.getByText('No cambian: -32WH, 199251770203-32WH')).toBeInTheDocument();
+  });
+
   it('a variant shows the base data read-only, with the base value under what its code changes', async () => {
     const onAbrir = vi.fn();
     const user = await abrir(deLaVariante(), /Specs técnicas/, { onAbrir });

@@ -32,7 +32,7 @@ function Fila({ variante, base, onAbrir }) {
     <tr>
       <th scope="row" className={`${m.mono} ${s.codigo}`}>
         {variante.sufijo ? variante.codigo.slice(0, -(variante.sufijo.length + 1)) : variante.codigo}
-        {variante.sufijo && <b>{corto(variante)}</b>}
+        {variante.sufijo && <b>{`-${variante.sufijo}`}</b>}
       </th>
       {faltan.length === COLUMNAS.length ? (
         <td colSpan={COLUMNAS.length}>{aviso}</td>
@@ -123,9 +123,9 @@ export function ImpactoEnVariantes({ specs, info, edits }) {
                   ? 'Ninguna variante'
                   : cambian.length === total
                     ? `${total === 1 ? 'La' : 'Las'} ${plural(total)}`
-                    : `${plural(cambian.length)}: ${cambian.map(corto).join(', ')}`}
+                    : `${plural(cambian.length)}: ${cambian.map((v) => corto(v, specs.codigo)).join(', ')}`}
                 {vacia && cambian.length > 0 && <span className={s.siguen}>Cada una vuelve a su propio dato, si lo tiene</span>}
-                {siguen.length > 0 && <span className={s.siguen}>{`No cambian: ${siguen.map(corto).join(', ')}`}</span>}
+                {siguen.length > 0 && <span className={s.siguen}>{`No cambian: ${siguen.map((v) => corto(v, specs.codigo)).join(', ')}`}</span>}
               </dd>
             </div>
           );

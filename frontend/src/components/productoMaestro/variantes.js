@@ -3,8 +3,8 @@ import { bodySpecs, specActual } from './fichaEdits';
 /** "1 variante" / "12 variantes". */
 export const plural = (n) => `${n} ${n === 1 ? 'variante' : 'variantes'}`;
 
-/** How a variant is named next to its base: the end of its code, or all of it when its base comes from the combo. */
-export const corto = (variante) => (variante.sufijo ? `-${variante.sufijo}` : variante.codigo);
+/** How a variant is named next to its base: the end of its code, or all of it when it does not start with the base's. */
+export const corto = (variante, base) => (variante.sufijo && variante.codigo.startsWith(`${base}-`) ? `-${variante.sufijo}` : variante.codigo);
 
 /** A size in GB as people say it: 1024 is "1 TB". */
 export const gb = (value) => (value >= 1024 && value % 1024 === 0 ? `${value / 1024} TB` : `${value} GB`);

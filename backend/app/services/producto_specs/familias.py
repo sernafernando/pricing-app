@@ -3,7 +3,8 @@
 A notebook whose code is another notebook's code + "-" + something is a variant of it, and that something is what
 differs from the base. With several candidates the shortest code is the base ("X-16WH" belongs to "X", not to "X-16").
 When the code does not say it, the ERP combo does, with Auditoría de stock's rule (`combos.clases`): a
-notebook combo with one notebook component is a variant of that notebook (with two, of the most expensive one).
+notebook combo with one notebook component is a variant of that notebook (with two, of the most expensive one). What
+comes after the "-" of such a code is read too: "199251770203-24WP" is 24 GB and Windows Pro, whatever its base's code.
 
 Only notebooks have variants: a PC is one product even when it is built as a combo of its parts.
 """
@@ -49,7 +50,7 @@ class Vinculo:
     """A variant's tie to its base. `dice`: what its code names; None when the code is not understood."""
 
     base: int
-    sufijo: Optional[str]  # None: the base comes from the combo, the code says nothing
+    sufijo: Optional[str]  # None: the base comes from the combo and the code says nothing that can be read
     dice: Optional[dict[str, Any]] = field(default=None, hash=False)
 
     def contradice(self, freedos: bool) -> bool:
@@ -160,9 +161,16 @@ def _por_combo(db: Session, ids: set[int]) -> dict[int, int]:
     }
 
 
+def _de_combo(base: int, codigo: Optional[str]) -> Vinculo:
+    """The code does not start with the base's, but what comes after its "-" still says what differs, when it reads."""
+    sufijo = (codigo or "").strip().partition("-")[2]
+    dice = leer_sufijo(sufijo)
+    return Vinculo(base, sufijo if dice else None, dice)
+
+
 def cargar(db: Session, notebooks: Iterable[tuple[int, Optional[str]]]) -> Familias:
     """The families among `notebooks`: (item_id, code) of every notebook of the ERP."""
     codigos = dict(notebooks)
-    vinculos = {i: Vinculo(base, None) for i, base in _por_combo(db, set(codigos)).items()}
+    vinculos = {i: _de_combo(base, codigos[i]) for i, base in _por_combo(db, set(codigos)).items()}
     vinculos.update(_por_codigo(codigos))
     return Familias(vinculos)

@@ -48,6 +48,13 @@ def notebook(conn, item_id: int, codigo: str, nombre: str = NOMBRE) -> None:
     conn.execute(text("UPDATE productos_erp SET codigo = :c WHERE item_id = :i"), {"c": codigo, "i": item_id})
 
 
+def combo(conn, combo_id: int, notebook_id: int) -> None:
+    conn.execute(
+        text("INSERT INTO combo_componentes (combo_item_id, componente_item_id, cantidad) VALUES (:c, :n, 1)"),
+        {"c": combo_id, "n": notebook_id},
+    )
+
+
 @pytest.fixture()
 def familia(pg):
     """Base 100 (16 GB, 512 GB, FreeDOS) and variants 1T, 32WP, WH and OB. Their own titles say other things."""
@@ -220,6 +227,29 @@ class TestLive:
             assert store.precargar(session, [90])["productos"] == 1
 
 
+class TestComboTie:
+    """A variant whose base is known by its combo: what comes after the "-" of its code still counts (owner's rule 8)."""
+
+    @pytest.mark.parametrize(
+        ("codigo", "ram", "disco", "so"),
+        [
+            ("199251770203-24WP", (24, "codigo"), (512, "base"), ("Windows", "codigo")),
+            ("199251770203-641TWH", (64, "codigo"), (1024, "codigo"), ("Windows", "codigo")),
+            ("199251770203-XX", (None, None), (None, None), (None, None)),
+            ("7798346202709w", (None, None), (None, None), (None, None)),
+        ],
+    )
+    def test_its_code_is_read(self, client, pg, reader, codigo, ram, disco, so):
+        with pg.begin() as conn:
+            notebook(conn, 100, COD)
+            notebook(conn, 101, codigo, "NB HP 255")
+            combo(conn, 101, 100)
+        preload_all(pg)
+        v = specs(client, reader, 101)
+        assert (v["ram_gb"], v["disco_gb"], v["so_nombre"]) == (ram, disco, so)
+        assert v["cpu_modelo"][1] == "base"
+
+
 class TestFreeDosTitle:
     """Owner 12: «FDOS de GBP se mantienen como Free DOS». ML's data never overrides the GBP title, nor does the base."""
 
@@ -279,6 +309,65 @@ class TestFreeDosTitle:
         assert put(client, editor, 101, {"so_nombre": "Windows", "so_edicion": "Home"}).status_code == 200
         assert specs(client, editor, 101)["so_nombre"] == ("Windows", "manual")
         assert read(client, editor, 100)["variantes"][0]["faltan"] == []
+
+
+class TestClosedAds:
+    """Owner 16: a closed or deleted ad never wins over the GBP title; an active or paused one still does."""
+
+    TITULO = 'NB ASUS VIVOBOOK 14 C3-304 8GB D5 256GB 14" FHD FDOS (3323)'
+    OTRO_MODELO = [
+        a("PROCESSOR_BRAND", "Intel"),
+        a("PROCESSOR_LINE", "Core i3"),
+        a("PROCESSOR_MODEL", "100U"),
+        a("DISPLAY_SIZE", '14.6 "'),
+        a("DISPLAY_TYPE", "LED"),
+    ]
+    MISMO_MODELO = [
+        a("DISPLAY_SIZE", '14.6 "'),
+        a("DISPLAY_TYPE", "IPS"),
+        a("OS_NAME", "Windows"),
+        a("OS_EDITION", "Home"),
+    ]
+
+    @staticmethod
+    def cerrar(conn, mla, valores="status = 'closed'"):
+        conn.execute(text(f"UPDATE ml_items SET {valores} WHERE item_id = :m"), {"m": mla})
+
+    @pytest.mark.parametrize("estado", ["status = 'closed'", "gone_at = now()", "sub_status = ARRAY['deleted']"])
+    def test_a_closed_ad_of_another_model_brings_nothing(self, client, pg, reader, estado):
+        with pg.begin() as conn:
+            notebook(conn, 100, COD, self.TITULO)
+            publication(conn, "MLA1", 100, self.OTRO_MODELO)
+            self.cerrar(conn, "MLA1", estado)
+        preload_all(pg)
+        v = specs(client, reader, 100)
+        assert (v["cpu_linea"], v["cpu_modelo"]) == (("Core 3", "erp_name"), ("304", "erp_name"))
+        assert v["pantalla_pulgadas"] == (14, "erp_name")
+        assert v["pantalla_panel"] == (None, None)
+
+    def test_a_closed_ad_fills_only_what_nobody_else_gives(self, client, pg, reader):
+        with pg.begin() as conn:
+            notebook(conn, 100, COD, self.TITULO)
+            publication(conn, "MLA1", 100, self.MISMO_MODELO)
+            self.cerrar(conn, "MLA1")
+        preload_all(pg)
+        v = specs(client, reader, 100)
+        assert v["pantalla_pulgadas"] == (14, "erp_name")
+        assert v["pantalla_panel"] == ("IPS", "ml")
+        assert (v["so_nombre"], v["so_edicion"]) == (("FreeDOS", "erp_name"), (None, None))
+
+    @pytest.mark.parametrize("estado", ["active", "paused"])
+    def test_a_live_ad_wins_over_the_title_and_over_a_fuller_closed_one(self, client, pg, reader, estado):
+        with pg.begin() as conn:
+            notebook(conn, 100, COD, self.TITULO)
+            publication(conn, "MLA1", 100, self.OTRO_MODELO)
+            publication(conn, "MLA2", 100, [a("DISPLAY_SIZE", '14.2 "')])
+            self.cerrar(conn, "MLA1")
+            self.cerrar(conn, "MLA2", f"status = '{estado}'")
+        preload_all(pg)
+        v = specs(client, reader, 100)
+        assert v["pantalla_pulgadas"] == (14.2, "ml")
+        assert (v["cpu_modelo"], v["pantalla_panel"]) == (("304", "erp_name"), (None, None))
 
 
 class TestScreen:
@@ -386,31 +475,61 @@ class TestExistingRows:
             session.commit()
         assert specs(client, reader, 90)["ram_gb"] == (24, "erp_name")
 
-    def test_the_freedos_leftovers_of_a_base_are_listed_apart_and_not_touched(self, client, pg, reader, monkeypatch):
-        monkeypatch.setattr(herencia_specs, "SOBRANTES_DE", {COD})
+    def test_the_freedos_leftovers_are_chosen_by_their_own_code_and_listed_apart(self, client, pg, reader, monkeypatch):
+        monkeypatch.setattr(herencia_specs, "SOBRANTES_DE", (COD,))
         with pg.begin() as conn:
             notebook(conn, 100, COD, "NB HP 255 16GB W11H")
             notebook(conn, 101, f"{COD}-24", "NB HP 255 I7-1165G7 24GB FREEDOS")
             notebook(conn, 102, f"{COD}-32WH", "NB HP 255 32GB W11H")
+            notebook(conn, 103, f"{COD}-1T", "NB HP 255 1TB")
+            notebook(conn, 104, "OTRO-24", "NB HP 255 24GB FREEDOS")  # same base, by its combo: not a leftover
+            combo(conn, 104, 100)
         preload_all(pg)
         with pg.begin() as conn:
             conn.execute(text("UPDATE producto_specs SET hereda = false"))
+            conn.execute(text("UPDATE producto_specs SET so_nombre = 'FreeDOS', so_edicion = NULL WHERE item_id = 103"))
         with Session(pg) as session:
             lista = herencia_specs.listar(session)
             assert lista.sobrantes == [(COD, f"{COD}-24", "NB HP 255 I7-1165G7 24GB FREEDOS")]
-            assert (lista.variantes, {c.codigo for c in lista.cambios} - {f"{COD}-32WH"}) == ([102], set())
+            assert lista.variantes == [102, 103, 104]
+            cambios = {(c.codigo, c.campo): (c.hoy, c.nuevo) for c in lista.cambios}
+            assert cambios[(f"{COD}-1T", "so_nombre")] == ("FreeDOS", "Windows")
+            assert not any(codigo == f"{COD}-24" for codigo, _ in cambios)
             herencia_specs.aplicar(session, lista.huella)
             session.commit()
         assert read(client, reader, 101)["variante_de"]["hereda"] is False
         assert read(client, reader, 102)["variante_de"]["hereda"] is True
+        assert specs(client, reader, 104)["so_nombre"][0] == "FreeDOS"  # its own title
+
+    def test_the_list_also_says_what_the_preload_brings_by_itself(self, pg):
+        with pg.begin() as conn:
+            notebook(conn, 100, COD, "NB HP 255 16GB FDOS")
+            notebook(conn, 200, "SOLA", "NB HP 255 W11H")
+        preload_all(pg)
+        a_mano = '{"pantalla_pulgadas": "manual", "pantalla_resolucion": "manual"}'
+        with pg.begin() as conn:
+            conn.execute(
+                text(
+                    "UPDATE producto_specs SET pantalla_pulgadas = 15, pantalla_resolucion = '1920x1080', "
+                    "so_nombre = 'Windows', origenes = CAST(:o AS jsonb) WHERE item_id = 100"
+                ),
+                {"o": a_mano},
+            )
+            conn.execute(text("UPDATE producto_specs SET ram_gb = 64 WHERE item_id = 200"))
+        with Session(pg) as session:
+            lista = herencia_specs.listar(session)
+        assert [(c.codigo, c.campo, c.hoy, c.nuevo) for c in lista.precarga] == [
+            (COD, "pantalla_pulgadas", 15, 15.6),
+            (COD, "so_nombre", "Windows", "FreeDOS"),
+            ("SOLA", "ram_gb", 64, None),
+        ]
+        assert lista.cambios == []
 
     def test_the_backup_holds_every_row_it_touches_and_a_refused_code_leaves_no_file(self, viejas, tmp_path):
         # A new combo built on an old variant already follows it, so applying the old one changes it too.
         with viejas.begin() as conn:
             notebook(conn, 110, "OTRO-CODIGO", "NB OTRA")
-            conn.execute(
-                text("INSERT INTO combo_componentes (combo_item_id, componente_item_id, cantidad) VALUES (110, 90, 1)")
-            )
+            combo(conn, 110, 90)
         preload_all(viejas)
         archivo = tmp_path / "rows.json"
         with Session(viejas) as session:

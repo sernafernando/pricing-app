@@ -38,6 +38,18 @@ def no_aplica(valor: Any, origen: str | None) -> bool:
     return origen == ORIGEN_NO_APLICA or (origen == ORIGEN_BASE and valor is None)
 
 
+def componentes_distintos(tipo: str, uno: Mapping[str, Any], otro: Mapping[str, Any]) -> set[str]:
+    """The groups (processor, system, graphics) in which the two describe a different component."""
+    return {
+        c.grupo
+        for c in campos_de(tipo)
+        if c.grupo in _UN_COMPONENTE
+        and uno.get(c.nombre) is not None
+        and otro.get(c.nombre) is not None
+        and clave(str(uno[c.nombre])) != clave(str(otro[c.nombre]))
+    }
+
+
 def heredar(
     vinculo: Vinculo,
     base: tuple[Mapping[str, Any], Mapping[str, str]],
@@ -55,14 +67,7 @@ def heredar(
     editables = vinculo.editables(freedos)
     # Its own title decides the system, unless the base already says the same.
     sistema_propio = freedos and base_valores.get("so_nombre") != FREEDOS
-    otro = {
-        c.grupo
-        for c in campos_de(NOTEBOOK)
-        if c.grupo in _UN_COMPONENTE
-        and base_valores.get(c.nombre) is not None
-        and valores.get(c.nombre) is not None
-        and clave(str(base_valores[c.nombre])) != clave(str(valores[c.nombre]))
-    }
+    otro = componentes_distintos(NOTEBOOK, base_valores, valores)
     for campo in campos_de(NOTEBOOK):
         nombre = campo.nombre
         if nombre in editables and origenes.get(nombre) in ORIGENES_A_MANO:
