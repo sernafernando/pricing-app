@@ -37,6 +37,7 @@ from app.api.endpoints.etiquetas_shared import (
     EstadisticasEnvioResponse,
     EstadisticasPorDiaResponse,
 )
+from app.services import sale_shipments
 from app.services.logistica_costo_service import cordon_normalizado_sql
 
 router = APIRouter()
@@ -167,6 +168,8 @@ def estadisticas_etiquetas(
             | (stats_eff_street.ilike(search_term))
             | (stats_eff_city.ilike(search_term))
         )
+
+    filtered_ids_q = filtered_ids_q.filter(sale_shipments.is_for_the_depot())
 
     # Excluir colecta
     filtered_ids_q = filtered_ids_q.filter(~EtiquetaEnvio.shipping_id.in_(db.query(colecta_ids_stats.c.shipping_id)))
@@ -515,6 +518,7 @@ def estadisticas_por_dia(
         .filter(
             EtiquetaEnvio.fecha_envio >= fecha_desde,
             EtiquetaEnvio.fecha_envio <= fecha_hasta,
+            sale_shipments.is_for_the_depot(),
             # Excluir etiquetas que existen en colecta
             ~EtiquetaEnvio.shipping_id.in_(db.query(EtiquetaColecta.shipping_id)),
         )

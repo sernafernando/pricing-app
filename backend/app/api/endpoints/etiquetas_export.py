@@ -218,6 +218,7 @@ def exportar_etiquetas(
     query = query.filter(
         EtiquetaEnvio.fecha_envio >= fecha_desde,
         EtiquetaEnvio.fecha_envio <= fecha_hasta,
+        sale_shipments.is_for_the_depot(),
     )
 
     if cordon:

@@ -414,7 +414,10 @@ export default function TabPistoleado({ operador = null }) {
       const errBody = err.response?.data?.error || err.response?.data?.detail;
       const info = typeof errBody === 'object' ? errBody : {};
 
-      if (status === 409) {
+      if (info.code === 'VENTA_ANULADA') {
+        addLog('error', info.message, { shippingId: parsed.shippingId });
+        if (ttsEnabled) playSound('invalid_scan');
+      } else if (status === 409) {
         // Ya pistoleada
         addLog('duplicate', `Ya pistoleada: ${parsed.shippingId} por ${info.pistoleado_por || '?'} en ${info.pistoleado_caja || '?'}`, {
           shippingId: parsed.shippingId,
