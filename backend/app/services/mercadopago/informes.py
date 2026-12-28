@@ -20,7 +20,7 @@ from app.core.constants import BUSINESS_TIMEZONE
 from app.models.mercadopago import EN_CURSO, FALLO, GENERANDO, LISTO, PENDIENTE, MpInforme, MpTransferencia
 from app.services.mercadopago import archivo
 from app.services.mercadopago.columnas import DESTINO, EXTRAS, PAGADOR
-from app.services.mercadopago.cliente import MpCliente, MpError, MpEspera, MpSinRespuesta
+from app.services.mercadopago.cliente import MpCliente, MpError, MpEspera, MpSinRespuesta, estado_tarea
 
 logger = logging.getLogger(__name__)
 
@@ -33,6 +33,7 @@ HISTORIA_RECIBIDAS = timedelta(days=365)  # Mercado Pago's own limit for searchi
 ABIERTO, FALTA = "sin cerrar", "falta pedir"
 _LOCK = "mercadopago.informes"
 _LISTOS_MP = {"enabled", "processed"}
+_ABANDONADAS = {"failed", "deleted"}  # tasks Mercado Pago will not finish
 Sesion = Callable[[], AbstractContextManager[Session]]
 
 
@@ -245,6 +246,8 @@ class _Pedido:
     generado_at: datetime | None
     pedido_at: datetime
     archivo: str | None
+    tarea_id: int | None
+    tarea_estado: str | None
 
     @property
     def vencido(self) -> bool:
@@ -286,6 +289,23 @@ def _el_pedido(lista: list[dict[str, Any]], pedido: _Pedido) -> dict[str, Any] |
         if abs(desde - pedido.desde) < timedelta(seconds=2) and abs(hasta - pedido.corte) < timedelta(seconds=2):
             return informe
     return None
+
+
+def _de_la_tarea(sesion: Sesion, cliente: MpCliente, pedido: _Pedido) -> tuple[dict[str, Any] | None, str | None]:
+    """Mercado Pago's own task for this request, and its last known state. Unread, the list still decides."""
+    if not pedido.tarea_id:
+        return None, None
+    try:
+        tarea = cliente.tarea(pedido.tarea_id)
+    except MpError as exc:
+        logger.warning("mercadopago.informes: task of report %s not read: %s", pedido.id, exc)
+        return None, pedido.tarea_estado
+    estado = estado_tarea(tarea)
+    if estado and estado != pedido.tarea_estado:
+        logger.info("mercadopago.informes: task of report %s is %s", pedido.id, estado)
+        with sesion() as db:
+            db.query(MpInforme).filter(MpInforme.id == pedido.id).update({"mp_task_status": estado})
+    return tarea, estado or pedido.tarea_estado
 
 
 def _cerrar(sesion: Sesion, pedido: _Pedido, error: str) -> None:
@@ -364,7 +384,11 @@ def _avanzar(sesion: Sesion, cliente: MpCliente, lista: list[dict[str, Any]], pe
         with sesion() as db:
             db.query(MpInforme).filter(MpInforme.id == pedido.id).update({"estado": GENERANDO, "generado_at": _ya()})
         try:
-            cliente.crear_informe(pedido.desde, pedido.corte)
+            tarea_id, estado = cliente.crear_informe(pedido.desde, pedido.corte)
+            with sesion() as db:
+                db.query(MpInforme).filter(MpInforme.id == pedido.id).update(
+                    {"mp_task_id": tarea_id, "mp_task_status": estado}
+                )
         except MpEspera:  # not created: the next pass asks again
             with sesion() as db:
                 db.query(MpInforme).filter(MpInforme.id == pedido.id).update({"estado": PENDIENTE, "generado_at": None})
@@ -372,14 +396,17 @@ def _avanzar(sesion: Sesion, cliente: MpCliente, lista: list[dict[str, Any]], pe
         except MpSinRespuesta:
             pass  # it may have been created
         return
+    tarea, estado = _de_la_tarea(sesion, cliente, pedido)
     if pedido.archivo:
-        informe = next((i for i in lista if i.get("file_name") == pedido.archivo), None)
+        informe = next((i for i in [*lista, tarea or {}] if i.get("file_name") == pedido.archivo), None)
         if not informe:
             with sesion() as db:
                 db.query(MpInforme).filter(MpInforme.id == pedido.id).update({"archivo": None})
             raise MpError("Mercado Pago ya no tiene el informe que no se pudo leer: hay que pedir otro")
     else:
-        informe = _el_pedido(lista, pedido)
+        informe = tarea if tarea and _hecho(tarea) else _el_pedido(lista, pedido)
+        if estado in _ABANDONADAS and not (informe and _hecho(informe)):
+            raise MpError(f"Mercado Pago no hizo el informe: dejó el pedido en «{estado}»")
     if informe and _hecho(informe):
         with sesion() as db:
             db.query(MpInforme).filter(MpInforme.id == pedido.id).update({"archivo": informe["file_name"]})
@@ -393,7 +420,8 @@ def _avanzar(sesion: Sesion, cliente: MpCliente, lista: list[dict[str, Any]], pe
             ) from exc
         _guardar(sesion, cliente, pedido, informe, columnas, filas)
     elif pedido.vencido:
-        _cerrar(sesion, pedido, "Mercado Pago no terminó el informe en 2 horas")
+        dejo = f": dejó el pedido en «{estado}»" if estado else ""
+        _cerrar(sesion, pedido, f"Mercado Pago no terminó el informe en 2 horas{dejo}")
 
 
 def procesar(
@@ -414,6 +442,8 @@ def procesar(
                 con_zona(i.generado_at) if i.generado_at else None,
                 con_zona(i.pedido_at),
                 i.archivo,
+                i.mp_task_id,
+                i.mp_task_status,
             )
             for i in db.query(MpInforme).filter(MpInforme.estado.in_(EN_CURSO)).order_by(MpInforme.id)
         ]

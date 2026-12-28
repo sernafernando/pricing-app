@@ -19,7 +19,9 @@ from tests.services.sell._schema import throwaway_schema
 
 pytestmark = pytest.mark.postgres
 
-_FILE = Path(__file__).parents[2] / "alembic" / "versions" / "20270201_mercadopago_transferencias.py"
+_VERSIONS = Path(__file__).parents[2] / "alembic" / "versions"
+_FILE = _VERSIONS / "20270201_mercadopago_transferencias.py"
+_TASK = _VERSIONS / "20270208_mp_report_task.py"
 _TABLAS = ("mp_informes", "mp_transferencias")
 _PADRES = [
     "CREATE TABLE usuarios (id int PRIMARY KEY)",
@@ -32,8 +34,8 @@ _PADRES = [
 ]
 
 
-def _step(engine: Engine, step: str) -> None:
-    spec = importlib.util.spec_from_file_location("mig", _FILE)
+def _step(engine: Engine, step: str, file: Path = _FILE) -> None:
+    spec = importlib.util.spec_from_file_location("mig", file)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     with engine.begin() as conn, Operations.context(MigrationContext.configure(conn)):
@@ -43,6 +45,7 @@ def _step(engine: Engine, step: str) -> None:
 def test_upgrade_and_downgrade() -> None:
     with throwaway_schema("mig_mp", [], _PADRES) as engine:
         _step(engine, "upgrade")
+        _step(engine, "upgrade", _TASK)
         metadata = MetaData()
         Table("usuarios", metadata, Column("id", Integer, primary_key=True))
         # Other tests leave the models with SQLite's types.
@@ -66,6 +69,7 @@ def test_upgrade_and_downgrade() -> None:
         with pytest.raises(IntegrityError), engine.begin() as conn:
             conn.execute(alta, {"e": "generando"})  # one of those dates is already on its way
             conn.execute(alta, {"e": "pendiente"})
+        _step(engine, "downgrade", _TASK)
         _step(engine, "downgrade")
         with engine.connect() as conn:
             assert conn.execute(text("SELECT to_regclass('mp_informes')")).scalar() is None

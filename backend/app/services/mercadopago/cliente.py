@@ -25,6 +25,7 @@ MAX_ARCHIVO = 60 * 1024 * 1024
 TIMEOUT = httpx.Timeout(60.0, connect=10.0)
 # With its extension: a name like "config" would be another route of the same path.
 _ARCHIVO = re.compile(r"[\w.\-]{1,200}\.(csv|xlsx)", re.ASCII | re.IGNORECASE)
+_ESTADO = re.compile(r"[a-z_]{1,20}")
 
 TRANSPORTE: httpx.BaseTransport | None = None  # tests
 
@@ -39,6 +40,12 @@ class MpSinRespuesta(MpError):
 
 class MpEspera(MpSinRespuesta):
     """Too many calls (429): it was not done, and it is worth trying again later."""
+
+
+def estado_tarea(tarea: dict[str, Any]) -> str | None:
+    """Its state, only if it is a plain word."""
+    estado = str(tarea.get("status")).lower() if tarea.get("status") else ""
+    return estado if _ESTADO.fullmatch(estado) else None
 
 
 def iso_utc(momento: datetime) -> str:
@@ -147,11 +154,26 @@ class MpCliente:
             self._verificar_cuenta(informe.get("user_id"))
         return datos
 
-    def crear_informe(self, desde: datetime, hasta: datetime) -> None:
-        """Asks for one report of those instants. 203 = accepted but not created."""
+    def crear_informe(self, desde: datetime, hasta: datetime) -> tuple[int | None, str | None]:
+        """Asks for one report of those instants; the id and state of the task Mercado Pago opens for it. It is
+        already asked: an answer that cannot be read is no error. 203 = accepted but not created."""
         respuesta = self._pedir("POST", INFORMES, json={"begin_date": iso_utc(desde), "end_date": iso_utc(hasta)})
         if respuesta.status_code == 203:
             raise MpError("Mercado Pago no pudo crear el informe")
+        try:
+            tarea = respuesta.json()
+        except ValueError:
+            tarea = None
+        if not isinstance(tarea, dict) or type(tarea.get("id")) is not int:
+            return None, None
+        return tarea["id"], estado_tarea(tarea)
+
+    def tarea(self, tarea_id: int) -> dict[str, Any]:
+        datos = self._json(f"{INFORMES}/task/{int(tarea_id)}")
+        if not isinstance(datos, dict):
+            raise MpError("Mercado Pago contestó algo que no se pudo leer")
+        self._verificar_cuenta(datos.get("user_id"))
+        return datos
 
     def bajar(self, archivo: str) -> bytes:
         if not _ARCHIVO.fullmatch(archivo) or ".." in archivo:

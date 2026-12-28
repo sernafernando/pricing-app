@@ -10,7 +10,7 @@ import pytest
 
 from app.core.config import settings
 from app.main import app
-from app.mcp import loopback, tools
+from app.mcp import loopback, mercadopago, tools
 from app.models.mcp_oauth import McpToolCall
 from app.models.mercadopago import MpInforme
 from app.services.mercadopago import cliente
@@ -45,6 +45,7 @@ def test_missing_days_are_asked_for_once_and_said_to_be_in_preparation(
         resultado = call_tool(mcp_client, conn.headers, TOOL, FECHAS)
         assert not resultado.get("isError"), tool_text(resultado)
         assert "en preparación" in tool_text(resultado) and "falta pedir" not in tool_text(resultado)
+        assert "antes de las " in tool_text(resultado) and "cada pocos segundos" in tool_text(resultado)
     informe = db.query(MpInforme).one()
     assert informe.pedido_por_id == mcp_user.id
     assert {c.args_summary["desde"] for c in db.query(McpToolCall)} == {"2026-01-01"}
@@ -73,6 +74,12 @@ def test_days_held_without_the_columns_are_asked_again_and_it_is_said(
     assert "Se pidió de nuevo" in tool_text(call_tool(mcp_client, conn.headers, TOOL, FECHAS))
     assert "Se pidió de nuevo" not in tool_text(call_tool(mcp_client, conn.headers, TOOL, FECHAS))
     assert db.query(MpInforme).count() == 3
+
+
+def test_the_assistant_is_told_when_to_ask_again(monkeypatch):
+    monkeypatch.setattr(mercadopago, "ahora", lambda: datetime(2026, 12, 28, 16, 55))
+    assert "antes de las 17:10" in mercadopago.en_preparacion()
+    assert "Do NOT call again" in mercadopago.SPECS[0].description
 
 
 def test_only_received_never_asks_for_a_report(mcp_client, mcp_user, rol_admin, grant_permiso, db):

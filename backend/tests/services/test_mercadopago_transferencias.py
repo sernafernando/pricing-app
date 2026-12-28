@@ -64,8 +64,10 @@ class MercadoPago:
         self.pagos = [_pago(5001, 1500.50)]
         self.archivo = ARCHIVO.encode()
         self.respuesta_post = 202
+        self.cuerpo_post = b'{"id": 1, "status": "pending"}'
         self.falla: int | None = None
         self.falla_bajar: int | None = None
+        self.tarea: dict | int = {"id": 1, "status": "pending", "user_id": 123, "file_name": None}  # int = HTTP error
 
     def listo(self, desde: str, hasta: str, creado: datetime, nombre: str = "release-1.csv", **otros) -> None:
         self.informes.append(
@@ -92,7 +94,7 @@ class MercadoPago:
             self.creados.append(json.loads(request.content))
             if self.respuesta_post == 0:
                 raise httpx.ReadTimeout("lost", request=request)
-            return httpx.Response(self.respuesta_post, json={"id": 1, "status": "pending"})
+            return httpx.Response(self.respuesta_post, content=self.cuerpo_post)
         if ruta == "/v1/payments/search":
             assert request.url.params["operation_type"] == "account_fund"
             desplazamiento = int(request.url.params["offset"])
@@ -100,6 +102,10 @@ class MercadoPago:
             return httpx.Response(200, json={"results": pagina, "paging": {"total": len(self.pagos)}})
         if ruta == "/v1/account/release_report/list":
             return httpx.Response(200, json=self.informes)
+        if ruta == "/v1/account/release_report/task/1":
+            if isinstance(self.tarea, int):
+                return httpx.Response(self.tarea, text="texto interno con datos")
+            return httpx.Response(200, json=self.tarea)
         return httpx.Response(self.falla_bajar or 200, content=self.archivo)
 
 
@@ -569,6 +575,82 @@ def test_a_report_never_finished_fails_after_two_hours(client, auth_headers, ver
     monkeypatch.setattr(informes, "ahora", lambda: AHORA + timedelta(hours=2, minutes=1))
     correr()
     assert db.query(MpInforme).one().estado == FALLO
+
+
+def _tarea(mp, **cambios) -> None:
+    mp.tarea = {**mp.tarea, **cambios}
+
+
+def test_the_task_of_the_post_is_kept_and_followed(client, auth_headers, ver, mp, correr, db):
+    _pedir(client, auth_headers)
+    correr()
+    informe = db.query(MpInforme).one()
+    assert (informe.mp_task_id, informe.mp_task_status) == (1, "pending")
+    _tarea(mp, status="processing")
+    correr()
+    assert (informe.estado, informe.mp_task_status) == (GENERANDO, "processing")
+    # Finished and not in the list: its own task gives the file.
+    _tarea(mp, status="processed", file_name="release-1.csv", currency_id="ARS")
+    correr()
+    assert (informe.estado, informe.mp_task_status) == (LISTO, "processed") and len(mp.creados) == 1
+    assert _get(client, auth_headers, sentido="enviadas")["totales"]
+
+
+@pytest.mark.parametrize("estado", ["failed", "deleted"])
+def test_a_task_mercado_pago_gave_up_fails_at_once_with_its_reason(client, auth_headers, ver, mp, correr, db, estado):
+    _pedir(client, auth_headers)
+    correr()
+    _tarea(mp, status=estado)
+    correr()
+    informe = db.query(MpInforme).one()
+    assert informe.estado == FALLO and informe.mp_task_status == estado and f"«{estado}»" in informe.error
+
+
+def test_a_report_never_finished_says_how_mercado_pago_left_it(client, auth_headers, ver, mp, correr, db, monkeypatch):
+    _pedir(client, auth_headers)
+    correr()
+    monkeypatch.setattr(informes, "ahora", lambda: AHORA + timedelta(hours=2, minutes=1))
+    correr()
+    assert "2 horas" in db.query(MpInforme).one().error and "«pending»" in db.query(MpInforme).one().error
+
+
+@pytest.mark.parametrize("tarea", [404, 500, {"id": 1, "user_id": 999, "status": "failed"}, {"id": 1, "user_id": 123}])
+def test_a_task_that_cannot_be_read_leaves_the_list_as_before(client, auth_headers, ver, mp, correr, db, tarea):
+    _pedir(client, auth_headers)
+    correr()
+    mp.tarea = tarea
+    correr()
+    assert db.query(MpInforme).one().estado == GENERANDO
+    mp.listo("2026-11-01T03:00:00Z", "2026-11-04T02:59:59Z", AHORA)
+    correr()
+    assert db.query(MpInforme).one().estado == LISTO
+
+
+@pytest.mark.parametrize("cuerpo", [b"", b"[]", b'{"id": "x"}', b'{"id": true, "status": 5}'])
+def test_an_accepted_report_without_a_readable_task_is_still_looked_for(
+    client, auth_headers, ver, mp, correr, db, cuerpo
+):
+    mp.cuerpo_post = cuerpo
+    _pedir(client, auth_headers)
+    correr()
+    assert db.query(MpInforme).one().mp_task_id is None
+    mp.listo("2026-11-01T03:00:00Z", "2026-11-04T02:59:59Z", AHORA)
+    correr()
+    assert db.query(MpInforme).one().estado == LISTO and len(mp.creados) == 1
+
+
+def test_an_unread_file_only_the_task_knows_is_read_again(client, auth_headers, ver, mp, correr, db, monkeypatch):
+    _pedir(client, auth_headers)
+    correr()
+    _tarea(mp, status="processed", file_name="release-1.csv")
+    bueno, mp.archivo = mp.archivo, b"PK broken"
+    correr()
+    assert db.query(MpInforme).one().estado == FALLO
+    mp.archivo = bueno
+    _media_hora_despues(monkeypatch)
+    _pedir(client, auth_headers)
+    correr()
+    assert db.query(MpInforme).one().estado == LISTO and len(mp.creados) == 1
 
 
 def test_an_existing_report_that_covers_the_days_is_used_without_a_post(client, auth_headers, ver, mp, correr, db):
