@@ -1,0 +1,378 @@
+"""Reports of transfers sent: which days we hold, asking for the missing ones, and making them (worker).
+
+A day is served by the newest finished report that covers it, so overlapping reports never count a transfer twice."""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Callable
+from contextlib import AbstractContextManager
+from dataclasses import dataclass
+from datetime import UTC, date, datetime, time, timedelta
+from typing import Any
+from zoneinfo import ZoneInfo
+
+from sqlalchemy import func, text
+from sqlalchemy.orm import Session
+
+from app.core.config import settings
+from app.core.constants import BUSINESS_TIMEZONE
+from app.models.mercadopago import EN_CURSO, FALLO, GENERANDO, LISTO, PENDIENTE, MpInforme, MpTransferencia
+from app.services.mercadopago import archivo
+from app.services.mercadopago.cliente import MpCliente, MpError, MpSinRespuesta
+
+logger = logging.getLogger(__name__)
+
+AR = ZoneInfo(BUSINESS_TIMEZONE)
+MAX_TRAMO = 31  # days per report
+VENCE = timedelta(hours=2)  # a report Mercado Pago has not made by then failed
+REINTENTO = timedelta(minutes=30)  # a failed stretch is not asked again before this
+VIGENCIA_HOY = timedelta(hours=1)  # how long a report of an open day serves it
+HISTORIA_RECIBIDAS = timedelta(days=365)  # Mercado Pago's own limit for searching payments
+ABIERTO, FALTA = "sin cerrar", "falta pedir"
+_LOCK = "mercadopago.informes"
+_LISTOS_MP = {"enabled", "processed"}
+Sesion = Callable[[], AbstractContextManager[Session]]
+
+
+class RangoInvalido(ValueError):
+    pass
+
+
+class SinCupo(Exception):
+    pass
+
+
+def ahora() -> datetime:
+    return datetime.now(AR)
+
+
+def inicio(dia: date) -> datetime:
+    return datetime.combine(dia, time.min, AR)
+
+
+def fin(dia: date) -> datetime:
+    return datetime.combine(dia, time(23, 59, 59), AR)
+
+
+def con_zona(momento: datetime) -> datetime:
+    """What is stored is UTC; SQLite drops the zone."""
+    return momento if momento.tzinfo else momento.replace(tzinfo=UTC)
+
+
+def _ya() -> datetime:
+    return ahora().astimezone(UTC)
+
+
+def validar_rango(desde: date, hasta: date) -> None:
+    if hasta < desde:
+        raise RangoInvalido("La fecha 'hasta' es anterior a 'desde'")
+    if desde > ahora().date():
+        raise RangoInvalido("Las fechas pedidas todavía no llegaron")
+    if (hasta - desde).days + 1 > settings.MP_TRANSFERS_MAX_DAYS:
+        raise RangoInvalido(f"Se pueden pedir hasta {settings.MP_TRANSFERS_MAX_DAYS} días por vez")
+
+
+# ---------------------------------------------------------------- which days we hold
+
+
+@dataclass(frozen=True)
+class Dia:
+    fecha: date
+    estado: str
+    informe: MpInforme | None = None
+
+
+def dias(db: Session, desde: date, hasta: date) -> list[Dia]:
+    momento = ahora()
+    informes = (
+        db.query(MpInforme)
+        .filter(MpInforme.desde <= hasta, MpInforme.hasta >= desde)
+        .order_by(MpInforme.id.desc())
+        .all()
+    )
+    return [_dia(desde + timedelta(days=n), informes, momento) for n in range((hasta - desde).days + 1)]
+
+
+def _dia(fecha: date, informes: list[MpInforme], momento: datetime) -> Dia:
+    hoy = momento.date()
+    if fecha > hoy or (fecha == hoy and not settings.MP_SENT_INCLUDE_TODAY):
+        return Dia(fecha, ABIERTO)
+    propios = [i for i in informes if i.desde <= fecha <= i.hasta]
+    for informe in propios:
+        corte = con_zona(informe.corte_at)
+        if informe.estado == LISTO and (corte >= fin(fecha) or (fecha == hoy and momento - corte < VIGENCIA_HOY)):
+            return Dia(fecha, LISTO, informe)
+    for informe in propios:
+        if informe.estado in EN_CURSO:
+            return Dia(fecha, PENDIENTE, informe)
+    if propios and propios[0].estado == FALLO and momento - con_zona(propios[0].terminado_at) < REINTENTO:
+        return Dia(fecha, FALLO, propios[0])
+    return Dia(fecha, FALTA)
+
+
+def tramos(cobertura: list[Dia]) -> list[dict[str, Any]]:
+    """The days grouped by what the user needs to know: ready, being made, failed (why) or not asked."""
+    grupos: list[dict[str, Any]] = []
+    for dia in cobertura:
+        estado = "en preparación" if dia.estado == PENDIENTE else dia.estado
+        motivo = dia.informe.error if dia.estado == FALLO else None
+        reintento = con_zona(dia.informe.terminado_at) + REINTENTO if dia.estado == FALLO else None
+        ultimo = grupos[-1] if grupos else None
+        if ultimo and (ultimo["estado"], ultimo["motivo"], ultimo["reintentar_desde"]) == (estado, motivo, reintento):
+            ultimo["hasta"] = dia.fecha
+        else:
+            grupos.append(
+                {
+                    "desde": dia.fecha,
+                    "hasta": dia.fecha,
+                    "estado": estado,
+                    "motivo": motivo,
+                    "reintentar_desde": reintento,
+                }
+            )
+    return grupos
+
+
+def enviadas(db: Session, cobertura: list[Dia]) -> list[tuple[MpTransferencia, MpInforme]]:
+    por_informe: dict[int, tuple[MpInforme, set[date]]] = {}
+    for dia in cobertura:
+        if dia.estado == LISTO:
+            por_informe.setdefault(dia.informe.id, (dia.informe, set()))[1].add(dia.fecha)
+    if not por_informe:
+        return []
+    filas = db.query(MpTransferencia).filter(
+        MpTransferencia.sentido == "enviada", MpTransferencia.informe_id.in_(sorted(por_informe))
+    )
+    return [
+        (fila, por_informe[fila.informe_id][0])
+        for fila in filas
+        if con_zona(fila.fecha_at).astimezone(AR).date() in por_informe[fila.informe_id][1]
+    ]
+
+
+# ---------------------------------------------------------------- asking for the missing days
+
+
+def pedir(db: Session, desde: date, hasta: date, usuario_id: int) -> None:
+    """Queues the days nobody asked for yet, all or none. Commits."""
+    validar_rango(desde, hasta)
+    if db.get_bind().dialect.name == "postgresql":
+        # One request at a time: two users asking the same dates share the report, and the limits hold.
+        db.execute(text("SELECT pg_advisory_xact_lock(hashtext(:clave))"), {"clave": _LOCK})
+    faltan = [d.fecha for d in dias(db, desde, hasta) if d.estado == FALTA]
+    nuevos: list[list[date]] = []
+    for fecha in faltan:
+        seguido = nuevos and nuevos[-1][1] + timedelta(days=1) == fecha
+        if seguido and (fecha - nuevos[-1][0]).days < MAX_TRAMO:
+            nuevos[-1][1] = fecha
+        else:
+            nuevos.append([fecha, fecha])
+    momento = ahora()
+    if nuevos:
+        hoy = db.query(func.count(MpInforme.id)).filter(MpInforme.pedido_at >= inicio(momento.date()).astimezone(UTC))
+        propios = hoy.filter(MpInforme.pedido_por_id == usuario_id).scalar()
+        for usados, limite, quien in (
+            (propios, settings.MP_REPORTS_PER_USER_PER_DAY, "por usuario"),
+            (hoy.scalar(), settings.MP_REPORTS_PER_DAY, "en total"),
+        ):
+            if usados + len(nuevos) > limite:
+                raise SinCupo(
+                    f"Hacen falta {len(nuevos)} informes nuevos y hoy quedan {max(limite - usados, 0)} "
+                    f"de {limite} {quien}"
+                )
+    for primero, ultimo in nuevos:
+        db.add(
+            MpInforme(
+                desde=primero,
+                hasta=ultimo,
+                corte_at=min(fin(ultimo), momento).astimezone(UTC),
+                estado=PENDIENTE,
+                pedido_por_id=usuario_id,
+                pedido_at=momento.astimezone(UTC),
+            )
+        )
+    db.commit()
+
+
+# ---------------------------------------------------------------- the worker
+
+
+@dataclass(frozen=True)
+class _Pedido:
+    id: int
+    estado: str
+    desde: datetime
+    corte: datetime
+    generado_at: datetime | None
+
+
+def _momento(valor: Any) -> datetime | None:
+    try:
+        return con_zona(datetime.fromisoformat(str(valor).replace("Z", "+00:00")))
+    except ValueError:
+        return None
+
+
+def _hecho(informe: dict[str, Any]) -> bool:
+    return bool(informe.get("file_name")) and str(informe.get("status")).lower() in _LISTOS_MP
+
+
+def _que_cubre(lista: list[dict[str, Any]], pedido: _Pedido) -> dict[str, Any] | None:
+    """The newest finished report with all those instants."""
+    sirven = []
+    for informe in lista:
+        desde, hasta = _momento(informe.get("begin_date")), _momento(informe.get("end_date"))
+        if _hecho(informe) and desde and hasta and desde <= pedido.desde and hasta >= pedido.corte:
+            sirven.append(informe)
+    return max(sirven, key=lambda i: str(i.get("date_created") or ""), default=None)
+
+
+def _el_pedido(lista: list[dict[str, Any]], pedido: _Pedido) -> dict[str, Any] | None:
+    """The report made for this request: its exact dates, and not one from before asking."""
+    for informe in lista:
+        desde, hasta = _momento(informe.get("begin_date")), _momento(informe.get("end_date"))
+        creado = _momento(informe.get("date_created"))
+        if (
+            not desde
+            or not hasta
+            or (creado and pedido.generado_at and creado < pedido.generado_at - timedelta(minutes=5))
+        ):
+            continue
+        if abs(desde - pedido.desde) < timedelta(seconds=2) and abs(hasta - pedido.corte) < timedelta(seconds=2):
+            return informe
+    return None
+
+
+def _cerrar(sesion: Sesion, pedido: _Pedido, error: str) -> None:
+    with sesion() as db:
+        db.query(MpInforme).filter(MpInforme.id == pedido.id).update(
+            {"estado": FALLO, "error": error[:300], "terminado_at": _ya()}
+        )
+
+
+def _guardar(
+    sesion: Sesion, cliente: MpCliente, pedido: _Pedido, informe: dict[str, Any], columnas: list[str], filas: list
+) -> None:
+    del_pedido = [f for f in filas if pedido.desde <= f.fecha < pedido.corte + timedelta(seconds=1)]
+    comunes = {"informe_id": pedido.id, "moneda": informe.get("currency_id")}
+    nuevas = [
+        MpTransferencia(
+            **comunes,
+            sentido="enviada",
+            mp_id=f.mp_id,
+            fecha_at=f.fecha.astimezone(UTC),
+            importe=f.debito or f.credito,
+            devuelta=not f.debito,
+            referencia=f.referencia,
+            destino=f.destino,
+        )
+        for f in del_pedido
+        if f.descripcion == archivo.ENVIO
+    ]
+    if archivo.PAGADOR in columnas:
+        # Only the names of who sent us a transfer are kept: the file also names people who paid a sale.
+        try:
+            recibidas = {str(p["id"]) for p in cliente.recibidas(pedido.desde, pedido.corte)}
+        except MpSinRespuesta:
+            raise
+        except MpError as exc:
+            logger.warning("mercadopago.informes: names of report %s not read: %s", pedido.id, exc)
+            recibidas = set()
+        nombres = {f.mp_id: f for f in del_pedido if f.pagador and f.mp_id in recibidas}
+        nuevas += [
+            MpTransferencia(
+                **comunes,
+                sentido="recibida",
+                mp_id=f.mp_id,
+                fecha_at=f.fecha.astimezone(UTC),
+                importe=f.credito,
+                contraparte=f.pagador,
+            )
+            for f in nombres.values()
+        ]
+    with sesion() as db:
+        db.add_all(nuevas)
+        db.query(MpInforme).filter(MpInforme.id == pedido.id).update(
+            {"estado": LISTO, "error": None, "columnas": columnas, "terminado_at": _ya()}
+        )
+
+
+def _avanzar(sesion: Sesion, cliente: MpCliente, lista: list[dict[str, Any]], pedido: _Pedido) -> None:
+    if pedido.estado == PENDIENTE:
+        existente = _que_cubre(lista, pedido)
+        if existente:
+            try:
+                columnas, filas = archivo.leer(cliente.bajar(existente["file_name"]))
+            except MpSinRespuesta:
+                raise
+            except MpError:
+                columnas, filas = [], []
+            if archivo.DESTINO in columnas:  # an older one, without the destination, is not worth reusing
+                _guardar(sesion, cliente, pedido, existente, columnas, filas)
+                return
+        # Marked BEFORE asking: if the answer or this process is lost, the report is looked for, never asked twice.
+        with sesion() as db:
+            db.query(MpInforme).filter(MpInforme.id == pedido.id).update({"estado": GENERANDO, "generado_at": _ya()})
+        try:
+            cliente.crear_informe(pedido.desde, pedido.corte)
+        except MpSinRespuesta:
+            pass  # it may have been created
+        return
+    informe = _el_pedido(lista, pedido)
+    if informe and _hecho(informe):
+        columnas, filas = archivo.leer(cliente.bajar(informe["file_name"]))
+        _guardar(sesion, cliente, pedido, informe, columnas, filas)
+    elif ahora() - pedido.generado_at > VENCE:
+        _cerrar(sesion, pedido, "Mercado Pago no terminó el informe en 2 horas")
+
+
+def procesar(
+    sesion: Sesion, parar: Callable[[], bool] = lambda: False, crear_cliente: Callable[[], MpCliente] = MpCliente
+) -> dict[str, int]:
+    """One pass over what is being made. No database session is open while Mercado Pago is called."""
+    with sesion() as db:
+        vencidos = _ya() - timedelta(days=settings.MP_TRANSFERS_RETENTION_DAYS)
+        viejos = db.query(MpInforme.id).filter(MpInforme.pedido_at < vencidos).limit(200)
+        for (informe_id,) in viejos.all():
+            db.delete(db.get(MpInforme, informe_id))
+        pedidos = [
+            _Pedido(
+                i.id,
+                i.estado,
+                inicio(i.desde),
+                con_zona(i.corte_at),
+                con_zona(i.generado_at) if i.generado_at else None,
+            )
+            for i in db.query(MpInforme).filter(MpInforme.estado.in_(EN_CURSO)).order_by(MpInforme.id)
+        ]
+    if not pedidos:
+        return {"pedidos": 0, "fallos": 0}
+    fallos = 0
+    with crear_cliente() as cliente:
+        try:
+            lista = cliente.informes()
+        except MpError as exc:
+            logger.warning("mercadopago.informes: %s", exc)
+            for pedido in pedidos:
+                if pedido.generado_at and ahora() - pedido.generado_at > VENCE:
+                    _cerrar(sesion, pedido, str(exc))
+            return {"pedidos": len(pedidos), "fallos": 1}
+        for pedido in pedidos:
+            if parar():
+                break
+            try:
+                _avanzar(sesion, cliente, lista, pedido)
+            except MpSinRespuesta as exc:
+                logger.warning("mercadopago.informes: report %s waits: %s", pedido.id, exc)
+                if pedido.generado_at and ahora() - pedido.generado_at > VENCE:
+                    _cerrar(sesion, pedido, str(exc))
+            except MpError as exc:
+                fallos += 1
+                logger.warning("mercadopago.informes: report %s failed: %s", pedido.id, exc)
+                _cerrar(sesion, pedido, str(exc))
+            except Exception as exc:  # noqa: BLE001 - its text may carry names or accounts: only the type is logged
+                fallos += 1
+                logger.error("mercadopago.informes: report %s failed: %s", pedido.id, type(exc).__name__)
+                _cerrar(sesion, pedido, "Error interno al leer el informe")
+    return {"pedidos": len(pedidos), "fallos": fallos}

@@ -1,0 +1,395 @@
+"""Mercado Pago transfers (handoffs/mercadopago-transferencias-plan.md): the endpoint, the queue of reports and the
+worker, against a stand-in of Mercado Pago's API. Every name, account and id is invented."""
+
+from __future__ import annotations
+
+import io
+import json
+import logging
+from contextlib import contextmanager
+from datetime import UTC, date, datetime, timedelta
+
+import httpx
+import pytest
+from openpyxl import Workbook
+
+from app.core.config import settings
+from app.models.mercadopago import FALLO, GENERANDO, LISTO, PENDIENTE, MpInforme, MpTransferencia
+from app.mcp.tools import _detail
+from app.services.mercadopago import archivo, cliente, informes
+from app.services.mercadopago.cliente import MpError
+
+URL = "/api/mercadopago/transferencias"
+PEDIR = "/api/mercadopago/informes"
+PERMISO = "mercadopago.ver_transferencias"
+AHORA = datetime(2026, 12, 28, 12, 0, tzinfo=informes.AR)
+NOV = {"desde": "2026-11-01", "hasta": "2026-11-03"}
+VIEJAS = "RELEASE_DATE,SOURCE_ID,DESCRIPTION,NET_CREDIT_AMOUNT,NET_DEBIT_AMOUNT"
+COLUMNAS = f"{VIEJAS},EXTERNAL_REFERENCE,PAYOUT_BANK_ACCOUNT_NUMBER,PAYER_NAME"
+ARCHIVO = "\n".join(
+    [
+        COLUMNAS,
+        ",,initial_available_balance,100.00,0.00,,,",
+        "2026-11-02T10:00:00.000-04:00,9001,reserve_for_payout,0.00,26000000.00,,,",
+        "2026-11-02T10:00:01.000-04:00,9001,payout,0.00,26000000.00,COELSA1,0720000000001234,",
+        "2026-11-02T10:05:00.000-04:00,9002,payout,500.00,0.00,,,",
+        "2026-11-03T23:30:00.000-04:00,9003,payout,0.00,77.00,,,",  # 00:30 of the 4th in Argentina
+        "2026-11-02T11:00:00.000-04:00,5001,payment,1500.50,0.00,,,EMPRESA INVENTADA SA",
+        "2026-11-02T11:30:00.000-04:00,5002,payment,99.00,0.00,,,COMPRADOR INVENTADO",  # a sale
+    ]
+)
+
+
+def _pago(mp_id: int, importe: float, fecha: str = "2026-11-02T11:00:00.000-04:00", **otros) -> dict:
+    return {
+        "id": mp_id,
+        "operation_type": "account_fund",
+        "status": "approved",
+        "date_created": fecha,
+        "transaction_amount": importe,
+        "currency_id": "ARS",
+        "collector_id": 123,
+        "point_of_interaction": {"transaction_data": {"bank_transfer_id": 777, "e2e_id": "E2E1"}},
+        **otros,
+    }
+
+
+class MercadoPago:
+    """The stand-in: records what is asked and makes a report ready when told to."""
+
+    def __init__(self) -> None:
+        self.pedidos: list[tuple[str, str]] = []
+        self.creados: list[dict] = []
+        self.informes: list[dict] = []
+        self.pagos = [_pago(5001, 1500.50)]
+        self.archivo = ARCHIVO.encode()
+        self.respuesta_post = 202
+        self.falla: int | None = None
+
+    def listo(self, desde: str, hasta: str, creado: datetime, nombre: str = "release-1.csv", **otros) -> None:
+        self.informes.append(
+            {
+                "begin_date": desde,
+                "end_date": hasta,
+                "date_created": creado.isoformat(),
+                "file_name": nombre,
+                "status": "enabled",
+                "user_id": 123,
+                "currency_id": "ARS",
+                **otros,
+            }
+        )
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        assert request.url.host == "api.mercadopago.com"
+        ruta = request.url.path
+        self.pedidos.append((request.method, ruta))
+        if self.falla:
+            return httpx.Response(self.falla, text="texto interno con datos")
+        if request.method == "POST":
+            assert ruta == "/v1/account/release_report"
+            self.creados.append(json.loads(request.content))
+            if self.respuesta_post == 0:
+                raise httpx.ReadTimeout("lost", request=request)
+            return httpx.Response(self.respuesta_post, json={"id": 1, "status": "pending"})
+        if ruta == "/v1/payments/search":
+            assert request.url.params["operation_type"] == "account_fund"
+            desplazamiento = int(request.url.params["offset"])
+            pagina = self.pagos[desplazamiento : desplazamiento + 50]
+            return httpx.Response(200, json={"results": pagina, "paging": {"total": len(self.pagos)}})
+        if ruta == "/v1/account/release_report/list":
+            return httpx.Response(200, json=self.informes)
+        return httpx.Response(200, content=self.archivo)
+
+
+@pytest.fixture(autouse=True)
+def mp(monkeypatch) -> MercadoPago:
+    servidor = MercadoPago()
+    monkeypatch.setattr(cliente, "TRANSPORTE", httpx.MockTransport(servidor))
+    monkeypatch.setattr(cliente, "_load_token_from_mlwebhook", lambda: {"access_token": "SECRETO"})
+    monkeypatch.setattr(settings, "ML_USER_ID", "123")
+    monkeypatch.setattr(informes, "ahora", lambda: AHORA)
+    return servidor
+
+
+@pytest.fixture()
+def ver(rol_ventas, grant_permiso) -> None:
+    grant_permiso(rol_ventas, PERMISO)
+
+
+@pytest.fixture()
+def correr(db):
+    @contextmanager
+    def sesion():
+        yield db
+        db.commit()
+
+    return lambda: informes.procesar(sesion)
+
+
+def _get(client, auth_headers, **params) -> dict:
+    respuesta = client.get(URL, params={**NOV, **params}, headers=auth_headers)
+    assert respuesta.status_code == 200, respuesta.text
+    return respuesta.json()
+
+
+def _pedir(client, auth_headers, desde: str = "2026-11-01", hasta: str = "2026-11-03") -> httpx.Response:
+    return client.post(PEDIR, json={"desde": desde, "hasta": hasta}, headers=auth_headers)
+
+
+def _informe_listo(mp, client, auth_headers, correr) -> None:
+    assert _pedir(client, auth_headers).status_code == 202
+    correr()
+    mp.listo("2026-11-01T03:00:00Z", "2026-11-04T02:59:59Z", AHORA)
+    correr()
+
+
+# ---------------------------------------------------------------- who may see and ask
+
+
+def test_without_the_permission_nothing_is_read_nor_asked(client, auth_headers, mp, db):
+    assert client.get(URL, params=NOV, headers=auth_headers).status_code == 403
+    assert _pedir(client, auth_headers).status_code == 403
+    assert mp.pedidos == [] and db.query(MpInforme).count() == 0
+
+
+# ---------------------------------------------------------------- received
+
+
+def test_received_are_read_live_with_reference_and_no_invented_sender(client, auth_headers, ver, mp):
+    datos = _get(client, auth_headers, sentido="recibidas")
+    (fila,) = datos["movimientos"]
+    assert (fila["mp_id"], fila["importe"], fila["moneda"], fila["estado"]) == ("5001", "1500.5", "ARS", "acreditada")
+    assert fila["fecha"].startswith("2026-11-02T12:00:00")  # -04:00 to Argentina's time
+    assert fila["contraparte"] == "no disponible"
+    assert fila["referencias"] == {"bank_transfer_id": "777", "e2e_id": "E2E1"}
+    assert datos["enviadas"] is None
+    assert not [p for p in mp.pedidos if "release_report" in p[1]]
+
+
+def test_received_reads_every_page_and_only_credited_ones_add_up(client, auth_headers, ver, mp):
+    mp.pagos = [_pago(n, 10) for n in range(1, 121)] + [_pago(999, 5000, status="rejected")]
+    datos = _get(client, auth_headers, sentido="recibidas", limit=5)
+    assert datos["total"] == 121 and len(datos["movimientos"]) == 5
+    totales = {t["estado"]: (t["cantidad"], float(t["importe"])) for t in datos["totales"]}
+    assert totales == {"acreditada": (120, 1200.0), "rejected": (1, 5000.0)}
+
+
+def test_a_mixed_type_or_another_account_is_an_error_not_a_transfer(client, auth_headers, ver, mp):
+    for malo in (_pago(1, 1, operation_type="money_transfer"), _pago(1, 1, collector_id=999)):
+        mp.pagos = [malo]
+        respuesta = client.get(URL, params={**NOV, "sentido": "recibidas"}, headers=auth_headers)
+        assert respuesta.status_code == 502
+
+
+def test_if_received_fail_the_sent_ones_still_answer_and_it_is_said(client, auth_headers, ver, mp, correr):
+    _informe_listo(mp, client, auth_headers, correr)
+    mp.falla = 500
+    datos = _get(client, auth_headers)
+    assert datos["recibidas"]["estado"] == "fallo" and "HTTP 500" in datos["recibidas"]["motivo"]
+    assert "texto interno" not in json.dumps(datos)
+    assert {m["sentido"] for m in datos["movimientos"]} == {"enviada"}
+    assert any("recibidas no se pudieron leer" in a for a in datos["avisos"])
+
+
+# ---------------------------------------------------------------- sent: asked, made, read
+
+
+def test_missing_days_are_never_read_as_zero(client, auth_headers, ver):
+    datos = _get(client, auth_headers, sentido="enviadas")
+    assert datos["movimientos"] == [] and datos["enviadas"]["completas"] is False
+    assert [t["estado"] for t in datos["enviadas"]["tramos"]] == ["falta pedir"]
+    assert datos["enviadas"]["datos_hasta"] is None
+    assert any("Faltan días" in a for a in datos["avisos"])
+
+
+def test_a_report_is_asked_once_made_and_only_the_transfers_are_kept(client, auth_headers, ver, mp, correr, db):
+    assert _pedir(client, auth_headers).json()["tramos"][0]["estado"] == "en preparación"
+    assert _pedir(client, auth_headers).status_code == 202  # the same dates again: the same report
+    assert db.query(MpInforme).count() == 1
+    correr()
+    correr()  # not ready yet: it waits, it does not ask again
+    assert mp.creados == [{"begin_date": "2026-11-01T03:00:00Z", "end_date": "2026-11-04T02:59:59Z"}]
+    assert db.query(MpInforme).one().estado == GENERANDO
+
+    mp.listo("2026-11-01T03:00:00.000Z", "2026-11-04T02:59:59.000Z", AHORA)
+    correr()
+    assert db.query(MpInforme).one().estado == LISTO
+    datos = _get(client, auth_headers)
+    assert datos["enviadas"]["completas"] is True and datos["enviadas"]["datos_hasta"] == "2026-11-03"
+    enviadas = {m["mp_id"]: m for m in datos["movimientos"] if m["sentido"] == "enviada"}
+    assert set(enviadas) == {"9001", "9002"}  # 9003 is of the 4th; the hold is not counted
+    assert enviadas["9001"]["importe"] == "26000000.00"
+    assert enviadas["9001"]["cuenta_destino"] == "termina en 1234"
+    assert enviadas["9001"]["referencias"] == {"external_reference": "COELSA1"}
+    assert enviadas["9002"]["estado"] == "devuelta" and enviadas["9002"]["cuenta_destino"] == "sin dato"
+    (recibida,) = [m for m in datos["movimientos"] if m["sentido"] == "recibida"]
+    assert recibida["contraparte"] == "EMPRESA INVENTADA SA"
+    totales = {(t["sentido"], t["estado"]): t["cantidad"] for t in datos["totales"]}
+    assert totales == {("enviada", "enviada"): 1, ("enviada", "devuelta"): 1, ("recibida", "acreditada"): 1}
+    # The buyer of a sale is in the file, never in our database.
+    assert "COMPRADOR INVENTADO" not in {t.contraparte for t in db.query(MpTransferencia)}
+
+
+def test_a_missing_column_is_no_disponible(client, auth_headers, ver, mp, correr):
+    lineas = ARCHIVO.split("\n")
+    mp.archivo = "\n".join([VIEJAS] + [",".join(linea.split(",")[:5]) for linea in lineas[1:]]).encode()
+    _informe_listo(mp, client, auth_headers, correr)
+    datos = _get(client, auth_headers)
+    enviada = next(m for m in datos["movimientos"] if m["mp_id"] == "9001")
+    assert enviada["cuenta_destino"] == "no disponible" and enviada["referencias"] == {}
+    assert next(m for m in datos["movimientos"] if m["sentido"] == "recibida")["contraparte"] == "no disponible"
+
+
+def test_search_by_amount_id_or_reference(client, auth_headers, ver, mp, correr):
+    _informe_listo(mp, client, auth_headers, correr)
+    assert [m["mp_id"] for m in _get(client, auth_headers, importe="26000000")["movimientos"]] == ["9001"]
+    assert [m["mp_id"] for m in _get(client, auth_headers, operacion="COELSA1")["movimientos"]] == ["9001"]
+    assert [m["mp_id"] for m in _get(client, auth_headers, operacion="5001")["movimientos"]] == ["5001"]
+
+
+def test_a_lost_answer_to_the_post_never_asks_twice(client, auth_headers, ver, mp, correr, db):
+    mp.respuesta_post = 0
+    _pedir(client, auth_headers)
+    correr()
+    correr()
+    assert len(mp.creados) == 1 and db.query(MpInforme).one().estado == GENERANDO
+
+
+@pytest.mark.parametrize("codigo", [203, 400, 403])
+def test_a_refused_report_failed_with_its_reason_and_waits_to_be_asked_again(
+    client, auth_headers, ver, mp, correr, db, codigo, monkeypatch
+):
+    mp.respuesta_post = codigo
+    _pedir(client, auth_headers)
+    correr()
+    (tramo,) = _get(client, auth_headers, sentido="enviadas")["enviadas"]["tramos"]
+    assert tramo["estado"] == FALLO and tramo["motivo"] and tramo["reintentar_desde"]
+    _pedir(client, auth_headers)
+    assert db.query(MpInforme).count() == 1
+    monkeypatch.setattr(informes, "ahora", lambda: AHORA + timedelta(minutes=31))
+    _pedir(client, auth_headers)
+    assert db.query(MpInforme).filter_by(estado=PENDIENTE).count() == 1
+
+
+def test_a_report_never_finished_fails_after_two_hours(client, auth_headers, ver, correr, db, monkeypatch):
+    _pedir(client, auth_headers)
+    correr()
+    monkeypatch.setattr(informes, "ahora", lambda: AHORA + timedelta(hours=2, minutes=1))
+    correr()
+    assert db.query(MpInforme).one().estado == FALLO
+
+
+def test_an_existing_report_that_covers_the_days_is_used_without_a_post(client, auth_headers, ver, mp, correr, db):
+    mp.listo("2026-10-31T03:00:00Z", "2026-12-01T02:59:59Z", AHORA - timedelta(days=5))
+    _pedir(client, auth_headers)
+    correr()
+    assert db.query(MpInforme).one().estado == LISTO and mp.creados == []
+
+
+def test_an_existing_report_without_the_destination_is_not_reused(client, auth_headers, ver, mp, correr):
+    mp.archivo = f"{VIEJAS}\n".encode()
+    mp.listo("2026-10-31T03:00:00Z", "2026-12-01T02:59:59Z", AHORA - timedelta(days=5))
+    _pedir(client, auth_headers)
+    correr()
+    assert len(mp.creados) == 1
+
+
+def test_overlapping_reports_never_count_a_transfer_twice(client, auth_headers, ver, mp, correr, db):
+    _informe_listo(mp, client, auth_headers, correr)
+    otro = MpInforme(
+        desde=date(2026, 11, 2),
+        hasta=date(2026, 11, 2),
+        corte_at=informes.fin(date(2026, 11, 2)).astimezone(UTC),
+        estado=LISTO,
+    )
+    otro.transferencias = [
+        MpTransferencia(
+            sentido="enviada", mp_id="9001", fecha_at=datetime(2026, 11, 2, 14, tzinfo=UTC), importe=26000000
+        )
+    ]
+    db.add(otro)
+    db.commit()
+    assert [m["mp_id"] for m in _get(client, auth_headers, operacion="9001")["movimientos"]] == ["9001"]
+
+
+# ---------------------------------------------------------------- limits
+
+
+def test_long_ranges_are_split_and_the_limits_hold(client, auth_headers, ver, db, monkeypatch):
+    assert _pedir(client, auth_headers, "2026-09-01", "2026-12-15").status_code == 422
+    assert _pedir(client, auth_headers, "2026-09-01", "2026-12-01").status_code == 202  # 92 days
+    pedidos = [(i.desde, i.hasta) for i in db.query(MpInforme).order_by(MpInforme.id)]
+    assert pedidos == [
+        (date(2026, 9, 1), date(2026, 10, 1)),
+        (date(2026, 10, 2), date(2026, 11, 1)),
+        (date(2026, 11, 2), date(2026, 12, 1)),
+    ]
+    respuesta = _pedir(client, auth_headers, "2026-06-01", "2026-08-31")  # 3 more: over 5 for this user
+    assert respuesta.status_code == 429 and "quedan 2 de 5" in _detail(respuesta.content)
+    assert db.query(MpInforme).count() == 3
+    monkeypatch.setattr(settings, "MP_REPORTS_PER_DAY", 3)
+    assert _pedir(client, auth_headers, "2026-08-01", "2026-08-02").status_code == 429
+
+
+def test_today_is_not_asked_unless_the_setting_says_so(client, auth_headers, ver, db, monkeypatch):
+    tramos = _pedir(client, auth_headers, "2026-12-27", "2026-12-28").json()["tramos"]
+    assert [(t["hasta"], t["estado"]) for t in tramos] == [
+        ("2026-12-27", "en preparación"),
+        ("2026-12-28", "sin cerrar"),
+    ]
+    monkeypatch.setattr(settings, "MP_SENT_INCLUDE_TODAY", True)
+    _pedir(client, auth_headers, "2026-12-28", "2026-12-28")
+    assert db.query(MpInforme).filter_by(desde=date(2026, 12, 28)).count() == 1
+
+
+def test_old_reports_are_deleted_with_their_transfers(client, auth_headers, ver, mp, correr, db, monkeypatch):
+    _informe_listo(mp, client, auth_headers, correr)
+    monkeypatch.setattr(informes, "ahora", lambda: AHORA + timedelta(days=731))
+    correr()
+    assert db.query(MpInforme).count() == 0 and db.query(MpTransferencia).count() == 0
+
+
+# ---------------------------------------------------------------- the client and the file
+
+
+def test_nothing_can_touch_the_configuration_or_the_schedule():
+    fuentes = "".join(open(m.__file__).read() for m in (cliente, informes, archivo))
+    assert "/config" not in fuentes and "/schedule" not in fuentes
+    assert fuentes.count('"POST"') == 1 and '"PUT"' not in fuentes and '"DELETE"' not in fuentes
+
+
+@pytest.mark.parametrize("nombre", ["../config", "config/../schedule", "a?b", "", "x/y", "..", "archivo\n"])
+def test_a_strange_file_name_is_not_requested(mp, nombre):
+    with cliente.MpCliente() as c, pytest.raises(MpError):
+        c.bajar(nombre)
+    assert mp.pedidos == []
+
+
+@pytest.mark.parametrize("nombre", ["config", "schedule", "list"])
+def test_a_file_name_that_is_another_route_is_not_requested(mp, nombre):
+    with cliente.MpCliente() as c, pytest.raises(MpError):
+        c.bajar(nombre)
+    assert mp.pedidos == []
+
+
+def test_xlsx_and_semicolon_files_read_the_same():
+    filas = [linea.split(",") for linea in ARCHIVO.split("\n")]
+    libro = Workbook()
+    for n, fila in enumerate(filas):
+        libro.active.append([float(v) if n and i in (3, 4) and v else (v or None) for i, v in enumerate(fila)])
+    xlsx = io.BytesIO()
+    libro.save(xlsx)
+    esperado = archivo.leer(ARCHIVO.encode())
+    assert len(esperado[1]) == 6
+    assert archivo.leer(xlsx.getvalue()) == esperado
+    assert archivo.leer(("\ufeff" + ARCHIVO.replace(",", ";")).encode()) == esperado
+
+
+def test_an_unreadable_file_fails_without_saying_what_it_had(client, auth_headers, ver, mp, correr, db, caplog):
+    mp.archivo = f"{COLUMNAS}\n2026-11-02T10:00:00.000-04:00,1,payout,PERSONA INVENTADA,1,,,".encode()
+    with caplog.at_level(logging.DEBUG):
+        _informe_listo(mp, client, auth_headers, correr)
+    informe = db.query(MpInforme).one()
+    assert informe.estado == FALLO and "No se pudo leer" in informe.error
+    assert "PERSONA INVENTADA" not in caplog.text + informe.error and "SECRETO" not in caplog.text

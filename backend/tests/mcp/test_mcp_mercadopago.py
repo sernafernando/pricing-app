@@ -1,0 +1,73 @@
+"""The `mercadopago_transferencias` tool: same permission as the endpoint, asks for the missing report by itself and
+says it is being prepared, and the audit row carries no answer."""
+
+from __future__ import annotations
+
+import httpx
+import pytest
+
+from app.core.config import settings
+from app.main import app
+from app.mcp import loopback, tools
+from app.models.mcp_oauth import McpToolCall
+from app.models.mercadopago import MpInforme
+from app.services.mercadopago import cliente
+from tests.mcp.conftest import call_tool, connect, tool_text
+
+TOOL = "mercadopago_transferencias"
+FECHAS = {"desde": "2026-01-01", "hasta": "2026-01-03"}
+
+
+@pytest.fixture(autouse=True)
+def sin_pagos(monkeypatch):
+    monkeypatch.setattr(settings, "ML_USER_ID", "123")
+    monkeypatch.setattr(cliente, "_load_token_from_mlwebhook", lambda: {"access_token": "x"})
+    transporte = httpx.MockTransport(lambda _r: httpx.Response(200, json={"results": [], "paging": {"total": 0}}))
+    monkeypatch.setattr(cliente, "TRANSPORTE", transporte)
+
+
+def test_without_the_permission_it_is_denied_and_asks_for_nothing(mcp_client, mcp_user, db):
+    conn = connect(mcp_client, mcp_user)
+    resultado = call_tool(mcp_client, conn.headers, TOOL, FECHAS)
+    assert resultado["isError"] is True and "Sin permiso" in tool_text(resultado)
+    assert db.query(MpInforme).count() == 0
+    assert db.query(McpToolCall).one().status == "denied"
+
+
+def test_missing_days_are_asked_for_once_and_said_to_be_in_preparation(
+    mcp_client, mcp_user, rol_admin, grant_permiso, db
+):
+    grant_permiso(rol_admin, "mercadopago.ver_transferencias")
+    conn = connect(mcp_client, mcp_user)
+    for _ in range(2):
+        resultado = call_tool(mcp_client, conn.headers, TOOL, FECHAS)
+        assert not resultado.get("isError"), tool_text(resultado)
+        assert "en preparación" in tool_text(resultado) and "falta pedir" not in tool_text(resultado)
+    informe = db.query(MpInforme).one()
+    assert informe.pedido_por_id == mcp_user.id
+    assert {c.args_summary["desde"] for c in db.query(McpToolCall)} == {"2026-01-01"}
+
+
+def test_only_received_never_asks_for_a_report(mcp_client, mcp_user, rol_admin, grant_permiso, db):
+    grant_permiso(rol_admin, "mercadopago.ver_transferencias")
+    conn = connect(mcp_client, mcp_user)
+    call_tool(mcp_client, conn.headers, TOOL, {**FECHAS, "sentido": "recibidas"})
+    assert db.query(MpInforme).count() == 0
+
+
+def test_over_the_limit_it_answers_what_there_is_and_why(
+    mcp_client, mcp_user, rol_admin, grant_permiso, db, monkeypatch
+):
+    grant_permiso(rol_admin, "mercadopago.ver_transferencias")
+    monkeypatch.setattr(settings, "MP_REPORTS_PER_USER_PER_DAY", 0)
+    conn = connect(mcp_client, mcp_user)
+    resultado = call_tool(mcp_client, conn.headers, TOOL, FECHAS)
+    assert not resultado.get("isError") and "No se pidió el informe" in tool_text(resultado)
+    assert db.query(MpInforme).count() == 0
+
+
+def test_the_tool_pages_like_the_rest_and_only_that_post_is_open():
+    esquema = tools.build_catalog(app.openapi())[TOOL].input_schema
+    assert esquema["properties"]["limit"]["maximum"] == tools.MAX_PAGE
+    assert loopback.write_allowed("POST", "/api/mercadopago/informes")
+    assert not loopback.write_allowed("POST", "/api/mercadopago/informes/config")
