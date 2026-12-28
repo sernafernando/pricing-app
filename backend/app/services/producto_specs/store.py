@@ -268,7 +268,7 @@ def _merge(
     aplicables = {c.nombre for c in campos_de(prod.tipo)}
     if normalize.titulo_freedos(prod.descripcion):
         ml, combo = ({k: v for k, v in s.items() if k not in CAMPOS_DEL_SISTEMA} for s in (ml, combo))
-    if normalize.linea_mal_escrita(ml, nombre):
+    if normalize.linea_mejor(nombre, ml):
         ml = {k: v for k, v in ml.items() if k != "cpu_linea"}
     for campo in NOMBRES:
         if origenes_actuales.get(campo) in ORIGENES_A_MANO:
@@ -322,7 +322,12 @@ def _rellenar(
                 and origenes.get(nombre) == ORIGEN_NOMBRE_ERP
                 and len(value) > len(values[nombre])
             )
-            if nombre in origenes and not completa:
+            corrige = (
+                nombre == "cpu_linea"
+                and origenes.get(nombre) == ORIGEN_NOMBRE_ERP
+                and normalize.linea_mejor(mejor.specs, values)
+            )
+            if nombre in origenes and not (completa or corrige):
                 continue
             if campo.tipo == CATEGORICO:
                 value = listas.resolver(nombre, str(value)[:MAX_VALOR_LENGTH])

@@ -539,11 +539,18 @@ def mismo_modelo(uno: str, otro: str) -> bool:
     )
 
 
-def linea_mal_escrita(ml: dict, nombre: dict) -> bool:
-    """The ad and the name give the same processor model under another line: the name's line is the right one."""
-    modelos = ml.get("cpu_modelo"), nombre.get("cpu_modelo")
-    lineas = ml.get("cpu_linea"), nombre.get("cpu_linea")
-    return all(modelos) and all(lineas) and lineas[0] != lineas[1] and mismo_modelo(*modelos)
+def linea_mejor(una: dict, otra: dict) -> bool:
+    """Both give the same processor and `una` writes its line right where `otra` does not: Intel's three digit models
+    (120U, 225U) are Core or Core Ultra, and names and ads often call them "Core i5"."""
+    modelo, otro_modelo = una.get("cpu_modelo"), otra.get("cpu_modelo")
+    linea, otra_linea = una.get("cpu_linea") or "", otra.get("cpu_linea") or ""
+    return (
+        bool(modelo and otro_modelo)
+        and re.fullmatch(r"\d{3}[A-Z]{0,2}", modelo) is not None
+        and mismo_modelo(modelo, otro_modelo)
+        and re.match(r"Core (?!i)", linea) is not None
+        and otra_linea.startswith("Core i")
+    )
 
 
 def _os_from_name(text: str) -> dict:

@@ -418,6 +418,25 @@ class TestClosedAds:
         v = specs(client, reader, 200)
         assert (v["cpu_linea"][0], v["cpu_modelo"][0], v["pantalla_panel"][0]) == ("Core i3", "1115G4", "IPS")
 
+    @pytest.mark.parametrize("estado", ["active", "closed"])
+    @pytest.mark.parametrize(
+        ("titulo", "linea", "modelo", "queda"),
+        [
+            ("I5-120U", "Core 5", "120U", "Core 5"),  # 199764610294-16WH
+            ("I5-225T", "Core Ultra 5", "225T", "Core Ultra 5"),  # 199764174857
+            ("CORE 5 120U", "Core i5", "120U", "Core 5"),  # 4711636437882
+            ("I5-1235U", "Core 5", "1235U", None),  # four digits: a real Core i, the usual order
+        ],
+    )
+    def test_a_core_i_never_has_a_three_digit_model(self, client, pg, reader, titulo, linea, modelo, queda, estado):
+        with pg.begin() as conn:
+            notebook(conn, 100, COD, f"NB HP {titulo} 16GB")
+            publication(conn, "MLA1", 100, [a("PROCESSOR_LINE", linea), a("PROCESSOR_MODEL", modelo)])
+            self.cerrar(conn, "MLA1", f"status = '{estado}'")
+        preload_all(pg)
+        queda = queda or ("Core 5" if estado == "active" else "Core i5")
+        assert specs(client, reader, 100)["cpu_linea"][0] == queda
+
     @pytest.mark.parametrize(
         ("titulo", "aviso", "queda"), [("15", "15.6", 15.6), ("15.5", "15.6", 15.6), ("14", "14.6", 14)]
     )
