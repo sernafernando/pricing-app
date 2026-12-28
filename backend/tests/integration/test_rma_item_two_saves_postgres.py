@@ -28,7 +28,7 @@ from tests.services.sell._schema import throwaway_schema
 
 pytestmark = pytest.mark.postgres
 
-PARENTS = ("proveedores", "proveedor_direcciones", "pedidos_compra")
+PARENTS = ("proveedores", "proveedor_direcciones", "pedidos_compra", "ventas_pedidos")
 STUBS = [f"CREATE TABLE {t} (id BIGINT PRIMARY KEY)" for t in PARENTS]
 MODELS = (
     Rol,
