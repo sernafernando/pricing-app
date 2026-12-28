@@ -985,6 +985,27 @@ export const productoSpecsAPI = {
   valores: (campo) => api.get(`/producto-specs/valores/${campo}`),
 };
 
+// The images of a base notebook and its variants: the photo, its marked screen, the processor's logo, and each image.
+const conArchivo = (archivo, datos = {}) => {
+  const form = new FormData();
+  form.append('archivo', archivo);
+  Object.entries(datos).forEach(([k, v]) => form.append(k, v));
+  return form;
+};
+export const productoImagenesAPI = {
+  leer: (itemId) => api.get(`/producto-imagenes/${itemId}`),
+  subirFoto: (itemId, archivo) => api.put(`/producto-imagenes/${itemId}/foto`, conArchivo(archivo)),
+  subirLogo: (itemId, linea, archivo) => api.put(`/producto-imagenes/${itemId}/logo`, conArchivo(archivo, { linea })),
+  volverAlLogoDeFabrica: (itemId, linea) => api.delete(`/producto-imagenes/${itemId}/logo`, { params: { linea } }),
+  // `{ esquinas: [[x, y] x 4], pantalla: 'negra' | 'windows', version }`: pixels of the photo with that version.
+  marcarPantalla: (itemId, body) => api.put(`/producto-imagenes/${itemId}/pantalla`, body),
+  // `v` is the version the read gave: the browser keeps each one.
+  foto: (itemId, v, signal) => api.get(`/producto-imagenes/${itemId}/foto`, { params: { v }, responseType: 'blob', signal }),
+  imagen: (itemId, varianteId, v, signal) =>
+    api.get(`/producto-imagenes/${itemId}/${varianteId}`, { params: { v }, responseType: 'blob', signal }),
+  zip: (itemId) => api.get(`/producto-imagenes/${itemId}/zip`, { responseType: 'blob' }),
+};
+
 // The product's Tienda Nube product: the current link, candidates to pick from and the link set by hand.
 export const productoTnVinculosAPI = {
   leer: (itemId) => api.get(`/producto-tn-vinculos/${itemId}`),
