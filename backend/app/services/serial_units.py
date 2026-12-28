@@ -1,0 +1,297 @@
+"""Units with serial: the stock is the count of serials, always (odoo-roadmap I, section 4).
+
+- Loading a serial adds one unit, taking it out removes one. Nobody types a quantity.
+- A purchase line never has more serials than the units Depósito counted on it (`pedido_compra_ingresos`). When a load
+  brings more, none of it goes in: nobody can guess which ones are left over.
+- A number belongs to one unit among all the products. A repeated one is refused, saying who has it.
+- Only the maker's number: Pricing makes none up.
+
+Nothing here writes in GBP or changes the stock any other screen uses. The callers commit.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from typing import NamedTuple, Optional
+from zoneinfo import ZoneInfo
+
+from sqlalchemy import func, select, text
+from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.orm import Session
+
+from app.core.constants import BUSINESS_TIMEZONE
+from app.models.operador import Operador
+from app.models.pedido_compra import PedidoCompra
+from app.models.pedido_compra_ingresos import PedidoCompraIngreso
+from app.models.serial_unit import SerialUnit
+from app.models.tb_item import TBItem
+from app.models.usuario import Usuario
+from app.services.combos.componentes import es_combo, exigir_combos_disponibles
+from app.services.costo_si.lote import CATEGORIA_SERVICIOS
+from app.services.sell_in import order_sell_ins
+
+MAX_LENGTH = 100
+_GBP_COMPANY = 1
+# GBP's way of saying "this product has no stock control".
+_NO_STOCK_CONTROL = 99999999
+
+
+class SerialsRefused(Exception):
+    """The whole load is refused; the message is for the person."""
+
+
+class PurchaseLine(NamedTuple):
+    """The line of a purchase, named as `pedido_compra_ingresos` names it."""
+
+    pedido_id: int
+    oc_comp_id: Optional[int]
+    oc_bra_id: Optional[int]
+    oc_poh_id: Optional[int]
+    pod_id: int
+
+
+@dataclass(frozen=True)
+class LineUnits:
+    line: PurchaseLine
+    item_id: int
+    arrived: int
+    serials: int
+
+    @property
+    def pending(self) -> int:
+        """Arrived, without serial yet: visible, not for sale."""
+        return self.arrived - self.serials
+
+
+@dataclass(frozen=True)
+class Rejected:
+    serial: str
+    reason: str
+
+
+@dataclass
+class Loaded:
+    units: list[SerialUnit] = field(default_factory=list)
+    rejected: list[Rejected] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
+class Difference:
+    """A product whose units in GBP are not as many as its free serials there, in one depot."""
+
+    stor_id: int
+    item_id: int
+    units: int
+    serials: int
+
+
+def needs_serial(db: Session, item_id: int) -> bool:
+    """GBP's mark decides (`item_expser`; empty counts as "needs one", as in Prearmado). Combos and services never do:
+    a combo's parts carry theirs."""
+    exigir_combos_disponibles(db)
+    if es_combo(db, item_id):
+        return False
+    row = db.execute(
+        select(TBItem.item_expser, TBItem.cat_id).where(TBItem.item_id == item_id, TBItem.comp_id == _GBP_COMPANY)
+    ).first()
+    return row is None or (row.item_expser is not False and row.cat_id != CATEGORIA_SERVICIOS)
+
+
+def stock(db: Session, item_ids: Iterable[int]) -> dict[int, int]:
+    """Units in stock per product: its serials. The only place that says it."""
+    ids = set(item_ids)
+    counted = db.execute(
+        select(SerialUnit.item_id, func.count())
+        .where(SerialUnit.item_id.in_(ids), SerialUnit.removed_at.is_(None))
+        .group_by(SerialUnit.item_id)
+    )
+    return {**dict.fromkeys(ids, 0), **{item_id: units for item_id, units in counted}}
+
+
+def of_purchase(db: Session, pedido_id: int) -> list[LineUnits]:
+    """Each line of a purchase that Depósito counted, with its units and its serials (those that need one or not)."""
+    ingreso = PedidoCompraIngreso
+    key = (ingreso.oc_comp_id, ingreso.oc_bra_id, ingreso.oc_poh_id, ingreso.pod_id, ingreso.item_id)
+    arrived = db.execute(
+        select(*key, func.sum(ingreso.cantidad_recibida))
+        .where(ingreso.pedido_id == pedido_id, ingreso.pod_id.is_not(None), ingreso.item_id.is_not(None))
+        .group_by(*key)
+        .order_by(ingreso.oc_poh_id, ingreso.pod_id)
+    ).all()
+    unit = SerialUnit
+    unit_key = (unit.oc_comp_id, unit.oc_bra_id, unit.oc_poh_id, unit.pod_id, unit.item_id)
+    loaded = {
+        tuple(row[:-1]): row[-1]
+        for row in db.execute(
+            select(*unit_key, func.count())
+            .where(unit.pedido_id == pedido_id, unit.removed_at.is_(None))
+            .group_by(*unit_key)
+        )
+    }
+    return [
+        LineUnits(PurchaseLine(pedido_id, *row[:4]), row[4], int(row[5]), loaded.get(tuple(row[:5]), 0))
+        for row in arrived
+    ]
+
+
+def has_serials(db: Session, pedido_id: int) -> bool:
+    return (
+        db.scalar(
+            select(SerialUnit.id).where(SerialUnit.pedido_id == pedido_id, SerialUnit.removed_at.is_(None)).limit(1)
+        )
+        is not None
+    )
+
+
+def load(
+    db: Session, line: PurchaseLine, serials: Sequence[str], user: Usuario, operador_id: Optional[int] = None
+) -> Loaded:
+    """Give each serial to one unit of the line. A repeated or invalid one is left out with its reason and the rest go
+    in; more serials than units without one, and nothing does (`SerialsRefused`)."""
+    _lock_purchase(db, line.pedido_id)
+    units = next((u for u in of_purchase(db, line.pedido_id) if u.line == line), None)
+    if units is None:
+        raise SerialsRefused("Ese producto todavía no se contó en la compra")
+    if not needs_serial(db, units.item_id):
+        raise SerialsRefused("Este producto no lleva serie")
+
+    result = Loaded()
+    clean = _clean(serials, result)
+    known = _who_has(db, clean)
+    free = {key: serial for key, serial in clean.items() if key not in known}
+    left_over = len(free) - units.pending
+    if left_over > 0:
+        raise SerialsRefused(
+            f"{'Sobra' if left_over == 1 else 'Sobran'} {left_over}: llegaron {units.arrived} y ya tienen serie "
+            f"{units.serials}"
+        )
+    inserted: dict[str, SerialUnit] = {}
+    if free:
+        # In the same order for everyone: two loads that share numbers wait for each other instead of deadlocking.
+        rows = db.scalars(
+            insert(SerialUnit)
+            .values(
+                [
+                    {
+                        "item_id": units.item_id,
+                        "serial": free[key],
+                        "usuario_id": user.id,
+                        "operador_id": operador_id,
+                        **line._asdict(),
+                    }
+                    for key in sorted(free)
+                ]
+            )
+            .on_conflict_do_nothing()
+            .returning(SerialUnit)
+        )
+        inserted = {row.serial.upper(): row for row in rows}
+        # Somebody loaded the same number in another purchase meanwhile.
+        known |= _who_has(db, {key: serial for key, serial in free.items() if key not in inserted})
+    result.units = [inserted[key] for key in clean if key in inserted]
+    result.rejected += [
+        Rejected(serial, known.get(key, "Otra persona la estaba cargando, probá de nuevo"))
+        for key, serial in clean.items()
+        if key not in inserted
+    ]
+    return result
+
+
+def take_out(db: Session, unit_id: int, user: Usuario, operador_id: Optional[int] = None) -> SerialUnit:
+    """The serial was a mistake: one unit less in stock, back to "falta seriar". It stays in the history."""
+    unit = db.scalar(
+        select(SerialUnit).where(SerialUnit.id == unit_id).with_for_update().execution_options(populate_existing=True)
+    )
+    if unit is None or unit.removed_at is not None:
+        raise SerialsRefused("Esa serie ya no está cargada")
+    unit.removed_at = datetime.now(UTC)
+    unit.removed_by_id = user.id
+    unit.removed_operador_id = operador_id
+    db.flush()
+    return unit
+
+
+def lines_over(db: Session) -> list[LineUnits]:
+    """Purchase lines with more serials than units arrived. The rule keeps it empty: a row here is an error."""
+    purchases = db.scalars(
+        select(SerialUnit.pedido_id)
+        .where(SerialUnit.removed_at.is_(None), SerialUnit.pedido_id.is_not(None))
+        .distinct()
+        .order_by(SerialUnit.pedido_id)
+    ).all()
+    return [units for pedido_id in purchases for units in of_purchase(db, pedido_id) if units.pending < 0]
+
+
+def gbp_differences(db: Session) -> list[Difference]:
+    """Active products that need a serial whose units in GBP are not its free serials there, by depot. It reads our
+    copy, which can mark as free a serial that already left: a list to look into, never a correction."""
+    rows = db.execute(
+        text(
+            """
+            WITH need AS (
+                SELECT p.item_id FROM productos_erp p JOIN tb_item t ON t.item_id = p.item_id AND t.comp_id = :company
+                WHERE p.activo AND t.item_expser IS NOT FALSE AND t.cat_id IS DISTINCT FROM :services
+                  AND NOT EXISTS (SELECT 1 FROM combo_componentes c WHERE c.combo_item_id = p.item_id AND c.cantidad > 0)
+            ), serials AS (
+                SELECT s.item_id, s.stor_id, count(*) AS free FROM tb_item_serials s JOIN need USING (item_id)
+                WHERE s.comp_id = :company AND s.is_available AND s.stor_id IS NOT NULL GROUP BY 1, 2
+            ), units AS (
+                SELECT d.item_id, d.stor_id, d.stock FROM stock_por_deposito d JOIN need USING (item_id)
+                WHERE d.stock < :no_control
+            )
+            SELECT stor_id, item_id, coalesce(stock, 0), coalesce(free, 0)
+            FROM units FULL JOIN serials USING (item_id, stor_id)
+            WHERE coalesce(stock, 0) <> coalesce(free, 0)
+            ORDER BY stor_id, item_id
+            """
+        ),
+        {"company": _GBP_COMPANY, "services": CATEGORIA_SERVICIOS, "no_control": _NO_STOCK_CONTROL},
+    )
+    return [Difference(*row) for row in rows]
+
+
+def _lock_purchase(db: Session, pedido_id: int) -> None:
+    """The same turn as counting the purchase and undoing that count (`recepcion_service`)."""
+    order_sell_ins.lock(db, pedido_id)
+    db.execute(select(PedidoCompra.id).where(PedidoCompra.id == pedido_id).with_for_update())
+
+
+def _clean(serials: Sequence[str], result: Loaded) -> dict[str, str]:
+    """The serials as they are stored, by the key that tells two apart (capitals don't)."""
+    clean: dict[str, str] = {}
+    for raw in serials:
+        serial = raw.strip()
+        if not serial:
+            result.rejected.append(Rejected(raw, "Está vacía"))
+        elif len(serial) > MAX_LENGTH:
+            result.rejected.append(Rejected(serial, f"Tiene más de {MAX_LENGTH} caracteres"))
+        elif serial.upper() in clean:
+            result.rejected.append(Rejected(serial, "Está repetida en esta carga"))
+        else:
+            clean[serial.upper()] = serial
+    return clean
+
+
+def _who_has(db: Session, serials: dict[str, str]) -> dict[str, str]:
+    """For each number that a unit already has: which product, who loaded it and when."""
+    if not serials:
+        return {}
+    rows = db.execute(
+        select(
+            func.upper(SerialUnit.serial),
+            SerialUnit.item_id,
+            TBItem.item_code,
+            func.coalesce(Operador.nombre, Usuario.nombre),
+            SerialUnit.created_at,
+        )
+        .join(Usuario, Usuario.id == SerialUnit.usuario_id)
+        .outerjoin(Operador, Operador.id == SerialUnit.operador_id)
+        .outerjoin(TBItem, (TBItem.item_id == SerialUnit.item_id) & (TBItem.comp_id == _GBP_COMPANY))
+        .where(func.upper(SerialUnit.serial).in_(list(serials)), SerialUnit.removed_at.is_(None))
+    )
+    return {
+        key: f"Ya la tiene {code or item_id}: la cargó {who} el {when.astimezone(ZoneInfo(BUSINESS_TIMEZONE)):%d/%m/%Y %H:%M}"
+        for key, item_id, code, who, when in rows
+    }

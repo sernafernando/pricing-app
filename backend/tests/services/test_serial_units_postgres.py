@@ -1,0 +1,402 @@
+"""The rule "units in stock = serials, always" (`app.services.serial_units`), on Postgres as production has it.
+
+Invented data. The real tables come from the models; `test_migration` checks that 20270207 builds the same one.
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import threading
+from datetime import datetime
+from decimal import Decimal
+from pathlib import Path
+from typing import Iterator
+
+import pytest
+from alembic.migration import MigrationContext
+from alembic.operations import Operations
+from fastapi import HTTPException
+from sqlalchemy import Engine, inspect, text
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session, sessionmaker
+
+from app.models.combo_componente import ComboComponente
+from app.models.empresa import Empresa
+from app.models.operador import Operador
+from app.models.pedido_compra import PedidoCompra
+from app.models.pedido_compra_ingresos import PedidoCompraIngreso
+from app.models.producto import ProductoERP
+from app.models.proveedor import Proveedor
+from app.models.serial_unit import SerialUnit
+from app.models.stock_por_deposito import StockPorDeposito
+from app.models.tb_item import TBItem
+from app.models.tb_item_serials import TbItemSerial
+from app.models.usuario import Usuario
+from app.scripts import serials_check
+from app.services import recepcion_service, serial_units
+from app.services.combos.componentes import CombosNoSincronizados
+from app.services.serial_units import Difference, PurchaseLine, SerialsRefused, load, stock, take_out
+from tests.routers._pg_app import engine  # noqa: F401 - Postgres instead of the conftest's SQLite
+from tests.services.sell._schema import throwaway_schema
+
+pytestmark = pytest.mark.postgres
+
+MONITOR, MOUSE, COMBO, UNMARKED, SERVICE, NOTEBOOK = 501, 502, 503, 504, 505, 506
+MIGRATION = Path(__file__).parents[2] / "alembic" / "versions" / "20270207_serial_units.py"
+
+
+@pytest.fixture()
+def world(db: Session) -> Session:
+    _fill(db)
+    db.flush()
+    return db
+
+
+def _fill(db: Session) -> None:
+    db.add_all(
+        [
+            Usuario(id=1, username="depo", nombre="Depósito"),
+            Operador(id=1, pin="1234", nombre="Pat"),
+            Empresa(id=1, nombre="Demo"),
+            Proveedor(id=1, nombre="Demo"),
+            ComboComponente(combo_item_id=COMBO, componente_item_id=MONITOR, cantidad=Decimal(1)),
+        ]
+    )
+    for item_id, code, serial, category in (
+        (MONITOR, "MON-1", True, 1),
+        (MOUSE, "MOU-1", False, 1),
+        (COMBO, "COM-1", True, 1),
+        (UNMARKED, "UNM-1", None, 1),
+        (SERVICE, "SER-1", True, 67),
+        (NOTEBOOK, "NOT-1", True, 1),
+    ):
+        db.add(TBItem(comp_id=1, item_id=item_id, item_code=code, item_expser=serial, cat_id=category))
+    db.flush()
+
+
+def _purchase(db: Session, number: int = 1, estado: str = "controlado") -> int:
+    order = PedidoCompra(
+        numero=f"P-{number}",
+        empresa_id=1,
+        proveedor_id=1,
+        moneda="ARS",
+        monto=Decimal(100),
+        estado=estado,
+        creado_por_id=1,
+        oc_comp_id=1,
+        oc_bra_id=1,
+        oc_poh_id=number,
+    )
+    db.add(order)
+    db.flush()
+    return order.id
+
+
+def _arrive(db: Session, pedido_id: int, units: int, item_id: int = MONITOR, pod_id: int = 7) -> PurchaseLine:
+    db.add(
+        PedidoCompraIngreso(
+            pedido_id=pedido_id,
+            oc_comp_id=1,
+            oc_bra_id=1,
+            oc_poh_id=1,
+            pod_id=pod_id,
+            item_id=item_id,
+            cantidad_recibida=units,
+            usuario_id=1,
+        )
+    )
+    db.flush()
+    return PurchaseLine(pedido_id, 1, 1, 1, pod_id)
+
+
+def _user(db: Session) -> Usuario:
+    return db.get(Usuario, 1)
+
+
+def _state(db: Session, line: PurchaseLine) -> tuple[int, int, int]:
+    (units,) = [u for u in serial_units.of_purchase(db, line.pedido_id) if u.line == line]
+    return units.arrived, units.serials, units.pending
+
+
+def test_the_stock_is_the_count_of_serials(world: Session) -> None:
+    line = _arrive(world, _purchase(world), 6)
+    assert stock(world, [MONITOR, MOUSE]) == {MONITOR: 0, MOUSE: 0}  # arrived, not in stock yet
+    assert _state(world, line) == (6, 0, 6)
+
+    loaded = load(world, line, [" sn-1 ", "SN-2"], _user(world), operador_id=1)
+
+    assert [(u.serial, u.item_id, u.operador_id, u.usuario_id) for u in loaded.units] == [
+        ("sn-1", MONITOR, 1, 1),
+        ("SN-2", MONITOR, 1, 1),
+    ]
+    assert loaded.rejected == []
+    assert stock(world, [MONITOR]) == {MONITOR: 2}
+    assert _state(world, line) == (6, 2, 4)
+
+
+def test_the_units_of_a_line_add_up_over_its_deliveries(world: Session) -> None:
+    pedido_id = _purchase(world)
+    _arrive(world, pedido_id, 2)
+    line = _arrive(world, pedido_id, 3)
+    other = _arrive(world, pedido_id, 1, NOTEBOOK, pod_id=8)
+    load(world, line, ["A", "B", "C"], _user(world))
+    assert (_state(world, line), _state(world, other)) == ((5, 3, 2), (1, 0, 1))
+
+
+def test_more_serials_than_units_load_none(world: Session) -> None:
+    line = _arrive(world, _purchase(world), 6)
+    load(world, line, ["A"], _user(world))
+    with pytest.raises(SerialsRefused, match="^Sobran 5: llegaron 6 y ya tienen serie 1$"):
+        load(world, line, [f"B{n}" for n in range(10)], _user(world))
+    with pytest.raises(SerialsRefused, match="^Sobra 1:"):
+        load(world, line, [f"B{n}" for n in range(6)], _user(world))
+    assert stock(world, [MONITOR]) == {MONITOR: 1}
+
+
+def test_a_repeated_serial_says_who_has_it_and_does_not_count_as_left_over(world: Session) -> None:
+    user = _user(world)
+    first = _arrive(world, _purchase(world), 1, NOTEBOOK)
+    unit = load(world, first, ["ab-1"], user, operador_id=1).units[0]
+    unit.created_at = datetime.fromisoformat("2026-12-28T15:05:00+00:00")
+    world.flush()
+    line = _arrive(world, _purchase(world, 2), 1)
+
+    loaded = load(world, line, ["AB-1", "New", "new", "", "x" * 101], user)
+
+    assert [u.serial for u in loaded.units] == ["New"]
+    assert {(r.serial[:5], r.reason) for r in loaded.rejected} == {
+        ("AB-1", "Ya la tiene NOT-1: la cargó Pat el 28/12/2026 12:05"),
+        ("new", "Está repetida en esta carga"),
+        ("", "Está vacía"),
+        ("xxxxx", "Tiene más de 100 caracteres"),
+    }
+    assert stock(world, [MONITOR, NOTEBOOK]) == {MONITOR: 1, NOTEBOOK: 1}
+
+
+def test_taking_one_out_goes_back_to_pending_and_stays_in_the_history(world: Session) -> None:
+    user = _user(world)
+    line = _arrive(world, _purchase(world), 1)
+    unit = load(world, line, ["A"], user).units[0]
+
+    take_out(world, unit.id, user, operador_id=1)
+
+    assert (stock(world, [MONITOR]), _state(world, line)) == ({MONITOR: 0}, (1, 0, 1))
+    assert (unit.removed_by_id, unit.removed_operador_id, unit.removed_at is not None) == (1, 1, True)
+    with pytest.raises(SerialsRefused, match="ya no está cargada"):
+        take_out(world, unit.id, user)
+    assert load(world, line, ["A"], user).units[0].id != unit.id
+    assert world.query(SerialUnit).count() == 2
+
+
+@pytest.mark.parametrize(
+    ("item_id", "needs"),
+    [(MONITOR, True), (UNMARKED, True), (999, True), (MOUSE, False), (COMBO, False), (SERVICE, False)],
+)
+def test_which_products_need_one(world: Session, item_id: int, needs: bool) -> None:
+    line = _arrive(world, _purchase(world), 1, item_id)
+    assert serial_units.needs_serial(world, item_id) is needs
+    if needs:
+        assert len(load(world, line, ["A"], _user(world)).units) == 1
+    else:
+        with pytest.raises(SerialsRefused, match="no lleva serie"):
+            load(world, line, ["A"], _user(world))
+
+
+def test_without_the_combos_nothing_is_guessed(world: Session) -> None:
+    world.query(ComboComponente).delete()
+    with pytest.raises(CombosNoSincronizados):
+        serial_units.needs_serial(world, MONITOR)
+
+
+def test_a_line_not_counted_yet_takes_none(world: Session) -> None:
+    line = PurchaseLine(_purchase(world), 1, 1, 1, 7)
+    with pytest.raises(SerialsRefused, match="todavía no se contó"):
+        load(world, line, ["A"], _user(world))
+
+
+def test_undoing_the_control_waits_for_the_serials_to_be_taken_out(world: Session) -> None:
+    user = _user(world)
+    line = _arrive(world, _purchase(world), 1)
+    unit = load(world, line, ["A"], user).units[0]
+    order = world.get(PedidoCompra, line.pedido_id)
+
+    with pytest.raises(HTTPException) as refused:
+        recepcion_service.revertir_control(world, order, user)
+    assert (refused.value.status_code, order.estado) == (409, "controlado")
+    assert "series cargadas" in refused.value.detail
+    assert _state(world, line) == (1, 1, 0)
+
+    take_out(world, unit.id, user)
+    assert recepcion_service.revertir_control(world, order, user).estado_nuevo == "recibido"
+
+
+def test_the_check_lists_only_what_differs(world: Session) -> None:
+    line = _arrive(world, _purchase(world), 2)
+    load(world, line, ["A", "B"], _user(world))
+    assert serial_units.lines_over(world) == []
+    world.query(PedidoCompraIngreso).update({"cantidad_recibida": 1})
+    assert [(u.line, u.arrived, u.serials) for u in serial_units.lines_over(world)] == [(line, 1, 2)]
+
+
+def _gbp(db: Session) -> None:
+    """Depot 1: MONITOR 3 units and 2 serials, NOTEBOOK equal, MOUSE needs none, UNMARKED without stock control.
+    Depot 2: MONITOR has a serial and no units."""
+    for item_id in (MONITOR, MOUSE, UNMARKED, NOTEBOOK):
+        db.add(ProductoERP(item_id=item_id, codigo=str(item_id), descripcion="Demo", activo=True))
+    for item_id, units in ((MONITOR, 3), (NOTEBOOK, 1), (MOUSE, 9), (UNMARKED, 99999999)):
+        db.add(StockPorDeposito(item_id=item_id, stor_id=1, stock=units))
+    for number, (item_id, stor_id, free) in enumerate(
+        ((MONITOR, 1, True), (MONITOR, 1, True), (MONITOR, 1, False), (NOTEBOOK, 1, True), (MONITOR, 2, True))
+    ):
+        db.add(
+            TbItemSerial(
+                comp_id=1,
+                bra_id=1,
+                is_id=number,
+                item_id=item_id,
+                stor_id=stor_id,
+                is_serial=f"G{number}",
+                is_available=free,
+            )  # fmt: skip
+        )
+    db.flush()
+
+
+def test_the_differences_of_gbp_by_depot(world: Session) -> None:
+    _gbp(world)
+    assert serial_units.gbp_differences(world) == [Difference(1, MONITOR, 3, 2), Difference(2, MONITOR, 0, 1)]
+
+
+@pytest.fixture()
+def committed(engine: Engine) -> Iterator[sessionmaker]:  # noqa: F811 - the fixture above
+    """Sessions that commit, as two people do; emptied at the end."""
+    maker = sessionmaker(bind=engine, autoflush=False)
+    tables = (
+        "serial_units, pedido_compra_ingresos, pedidos_compra, combo_componentes, tb_item, operadores, proveedores, "
+        "empresas, productos_erp, stock_por_deposito, tb_item_serials, usuarios"
+    )
+    try:
+        with maker() as db:
+            _fill(db)
+            db.commit()
+        yield maker
+    finally:
+        with engine.begin() as conn:
+            conn.execute(text(f"TRUNCATE {tables} CASCADE"))
+
+
+def test_two_people_never_load_more_than_what_arrived(committed: sessionmaker) -> None:
+    with committed() as db:
+        line = _arrive(db, _purchase(db), 1)
+        db.commit()
+    results = _both(committed, (line, "A"), (line, "B"))
+    assert sorted(results) == ["1 in, 0 out", "Sobra 1: llegaron 1 y ya tienen serie 1"]
+
+
+def test_the_same_serial_on_two_purchases_at_once_goes_in_one(committed: sessionmaker) -> None:
+    with committed() as db:
+        lines = [_arrive(db, _purchase(db, n), 1) for n in (1, 2)]
+        db.commit()
+    assert sorted(_both(committed, (lines[0], "A"), (lines[1], "a"))) == ["0 in, 1 out", "1 in, 0 out"]
+    with committed() as db:
+        assert stock(db, [MONITOR]) == {MONITOR: 1}
+
+
+def _both(maker: sessionmaker, first: tuple[PurchaseLine, str], second: tuple[PurchaseLine, str]) -> list[str]:
+    """The second one starts while the first has not committed, so it has to wait for it."""
+    results: list[str] = []
+
+    def run(db: Session, line: PurchaseLine, serial: str) -> None:
+        try:
+            loaded = load(db, line, [serial], _user(db))
+            results.append(f"{len(loaded.units)} in, {len(loaded.rejected)} out")
+        except SerialsRefused as exc:
+            results.append(str(exc))
+
+    def other() -> None:
+        with maker() as db:
+            run(db, *second)
+            db.commit()
+
+    with maker() as db:
+        run(db, *first)
+        thread = threading.Thread(target=other)
+        thread.start()
+        thread.join(timeout=1)
+        assert thread.is_alive(), "the second one did not wait"
+        db.commit()
+    thread.join(timeout=20)
+    assert not thread.is_alive()
+    return results
+
+
+def test_the_script_only_fails_for_pricing(
+    committed: sessionmaker, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+) -> None:
+    monkeypatch.setattr(serials_check, "SessionLocal", committed)
+    with committed() as db:
+        _gbp(db)
+        load(db, _arrive(db, _purchase(db), 2), ["A", "B"], _user(db))
+        db.commit()
+    assert serials_check.main([]) == 0
+    assert capsys.readouterr().out.splitlines() == [
+        "Pricing, renglones con más series que unidades: 0",
+        "GBP (nuestra copia), productos con diferencia por depósito:",
+        "  depósito 1: 0 con series de más, 1 con series de menos",
+        "  depósito 2: 1 con series de más, 0 con series de menos",
+    ]
+    with committed() as db:
+        db.query(PedidoCompraIngreso).update({"cantidad_recibida": 1})
+        db.commit()
+    assert serials_check.main(["--detalle"]) == 1
+    out = capsys.readouterr().out
+    assert f"producto {MONITOR}: llegaron 1, series 2" in out
+    assert f"producto {MONITOR}: unidades 3, series 2" in out
+
+
+def _migrate(eng: Engine, step: str) -> None:
+    spec = importlib.util.spec_from_file_location("serial_units_migration", MIGRATION)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    with eng.connect() as conn:
+        context = MigrationContext.configure(conn)
+        with context.begin_transaction(), Operations.context(context):
+            getattr(module, step)()
+
+
+def _shape(eng: Engine) -> dict:
+    table = inspect(eng)
+    name = "serial_units"
+    return {
+        "columns": {c["name"]: (str(c["type"]), c["nullable"]) for c in table.get_columns(name)},
+        "indexes": {i["name"]: (i["unique"], i.get("expressions") or i["column_names"], i["dialect_options"].get("postgresql_where")) for i in table.get_indexes(name)},
+        "checks": {c["name"]: c["sqltext"] for c in table.get_check_constraints(name)},
+        "keys": {
+            (*k["constrained_columns"], k["referred_table"], k["options"].get("ondelete"))
+            for k in table.get_foreign_keys(name)
+        },
+    }  # fmt: skip
+
+
+def test_migration(engine: Engine) -> None:  # noqa: F811 - the fixture above
+    parents = [
+        "CREATE TABLE usuarios (id INTEGER PRIMARY KEY)",
+        "CREATE TABLE operadores (id INTEGER PRIMARY KEY)",
+        "CREATE TABLE pedidos_compra (id BIGINT PRIMARY KEY)",
+        "INSERT INTO usuarios VALUES (1)",
+        "INSERT INTO pedidos_compra VALUES (1)",
+    ]
+    insert = "INSERT INTO serial_units (item_id, serial, usuario_id, pedido_id) VALUES (1, 'a', 1, 1)"
+    with throwaway_schema("serial_units", [], parents) as eng:
+        _migrate(eng, "upgrade")
+        assert _shape(eng) == _shape(engine)
+        with eng.begin() as conn:
+            conn.execute(text(insert))
+        for wrong in (insert.replace("'a'", "'A'"), insert.replace("'a'", "' b'")):
+            with pytest.raises(IntegrityError), eng.begin() as conn:
+                conn.execute(text(wrong))
+        with eng.begin() as conn:  # deleting a purchase keeps the history
+            conn.execute(text("DELETE FROM pedidos_compra"))
+            assert conn.execute(text("SELECT serial, pedido_id FROM serial_units")).all() == [("a", None)]
+        _migrate(eng, "downgrade")
+        assert not inspect(eng).has_table("serial_units")

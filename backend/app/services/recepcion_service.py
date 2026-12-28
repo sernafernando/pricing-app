@@ -52,6 +52,7 @@ from app.schemas.recepcion import (
     SaldoPostIngreso,
     SaldosResponse,
 )
+from app.services import serial_units
 from app.services.oc_recibido import sobrantes_por_pod
 from app.services.sell_in import order_sell_ins
 
@@ -950,6 +951,7 @@ def revertir_control(
     Clears `faltantes_resuelto_en` and retracts `compras.faltantes` banners.
     Locks the pedido row first so it cannot interleave with registrar_ingresos
     or a second revert; estado is re-read under the lock.
+    Refused while the purchase has serials loaded (`serial_units`).
     Permission: deposito.recibir_mercaderia (router).
     """
     pedido = _lock_pedido_recepcion(session, pedido)
@@ -958,6 +960,13 @@ def revertir_control(
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail=(f"Revertir control solo desde estado='controlado' o 'con_faltantes' (estado='{pedido.estado}')"),
+        )
+    # The units with serial are in stock because they were counted here: undoing the count would leave serials without
+    # units.
+    if serial_units.has_serials(session, int(pedido.id)):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Esta compra tiene series cargadas. Hay que sacarlas antes de deshacer el control.",
         )
 
     estado_anterior = pedido.estado
