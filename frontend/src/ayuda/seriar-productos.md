@@ -21,6 +21,18 @@ La cantidad en stock no se escribe: es la cantidad de series cargadas. Una unida
 
 Podés dejarla por la mitad: lo cargado queda guardado, y la compra sigue en la lista hasta que no falte ninguna.
 
+## Cargar muchas de un archivo
+
+1. Tocá **Subir un TXT** o **Subir un Excel** y elegí el producto. El TXT lleva una serie por renglón; el Excel, una por fila en la primera columna.
+2. Para varios productos a la vez, en el Excel marcá **Subida múltiple**: cada columna es un producto, con el EAN en la primera fila y sus series abajo.
+3. Elegí el archivo. Se ve **cómo quedaría**, producto por producto, sin guardar nada todavía.
+4. Si pregunta **¿De qué compra son?**, el producto espera series en más de una compra: elegí la que corresponde. Hasta entonces no entra ninguna de esa columna.
+5. Tocá **Cargar**. Las que quedaron afuera se bajan con su motivo: corregí el archivo y volvé a subirlo, las que ya entraron no se cargan dos veces.
+
+Se lee solo la primera hoja del Excel. Las celdas tienen que ser **texto**: si son números, Excel le saca los ceros de adelante y cambia los números largos. **Bajar un ejemplo** ya viene preparado.
+
+Si un producto trae más series que unidades sin serie, no entra ninguna de ese producto hasta que saques las que sobran.
+
 ## Qué dice cada producto
 
 - **Seriar 6**: llegaron 6 y ninguna tiene serie.

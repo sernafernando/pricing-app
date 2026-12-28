@@ -18,7 +18,7 @@ from datetime import UTC, datetime
 from typing import Literal, NamedTuple, Optional
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import ColumnElement, Integer, String, Subquery, and_, cast, func, literal, or_, select, text
+from sqlalchemy import ColumnElement, Integer, Select, String, Subquery, and_, cast, func, literal, or_, select, text
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
@@ -44,6 +44,15 @@ _NO_STOCK_CONTROL = 99999999
 
 class SerialsRefused(Exception):
     """The whole load is refused; the message is for the person."""
+
+
+class TooManySerials(SerialsRefused):
+    def __init__(self, serials: int, arrived: int, loaded: int, pending: int) -> None:
+        self.serials, self.pending, self.left_over = serials, pending, serials - pending
+        super().__init__(
+            f"{'Sobra' if self.left_over == 1 else 'Sobran'} {self.left_over}: llegaron {arrived} y ya tienen serie "
+            f"{loaded}"
+        )
 
 
 class PurchaseLine(NamedTuple):
@@ -75,6 +84,7 @@ class Rejected:
     serial: str
     code: Literal["empty", "long", "invisible", "repeated", "ean", "taken"]
     reason: str
+    other_product: Optional[str] = None  # who has it, when it is not a unit of the product being loaded
 
 
 @dataclass
@@ -179,6 +189,21 @@ def pending_by_purchase() -> Subquery:
     )
 
 
+def waiting(db: Session, purchases: Select, item_ids: Optional[Iterable[int]] = None) -> list[LineUnits]:
+    """The lines with units without serial of those purchases, of those products or of any."""
+    exigir_combos_disponibles(db)
+    arrived, loaded = _arrived(), _loaded()
+    done = func.coalesce(loaded.c.units, 0)
+    rows = select(*(arrived.c[name] for name in PurchaseLine._fields), arrived.c.units, done)
+    rows = rows.outerjoin_from(arrived, loaded, _same_line(arrived, loaded)).where(
+        arrived.c.pedido_id.in_(purchases), arrived.c.units > done, _needs_serial(arrived.c.item_id)
+    )
+    if item_ids is not None:
+        rows = rows.where(arrived.c.item_id.in_(set(item_ids)))
+    rows = rows.order_by(arrived.c.pedido_id, arrived.c.oc_poh_id, arrived.c.pod_id)
+    return [LineUnits(PurchaseLine(*line), int(units), serials) for *line, units, serials in db.execute(rows)]
+
+
 def line_of(unit: SerialUnit) -> PurchaseLine:
     return PurchaseLine(*(getattr(unit, name) for name in PurchaseLine._fields))
 
@@ -197,11 +222,19 @@ def load(
 ) -> Loaded:
     """Give each serial to one unit of the line. A repeated or invalid one is left out with its reason and the rest go
     in; more serials than units without one, and nothing does (`SerialsRefused`)."""
-    _lock_purchase(db, line.pedido_id)
-    units = next((u for u in of_purchase(db, line.pedido_id) if u.line == line), None)
-    if units is None:
+    return load_lines(db, [line], serials, user, operador_id)
+
+
+def load_lines(
+    db: Session, lines: Sequence[PurchaseLine], serials: Sequence[str], user: Usuario, operador_id: Optional[int] = None
+) -> Loaded:
+    """`load` over the lines a purchase has of one product: they fill in order."""
+    pedido_id, item_id = lines[0].pedido_id, lines[0].item_id
+    lock_purchase(db, pedido_id)
+    units = [u for u in of_purchase(db, pedido_id) if u.line in lines]
+    if len(units) < len(lines):
         raise SerialsRefused("Ese producto todavía no se contó en la compra")
-    if not needs_serial(db, units.line.item_id):
+    if not needs_serial(db, item_id):
         raise SerialsRefused("Este producto no lleva serie")
 
     result = Loaded()
@@ -209,14 +242,12 @@ def load(
     # The box has the EAN's bars next to the serial's: reading the wrong ones would load a serial that is nobody's.
     for key, product in _products_by_ean(db, clean).items():
         result.rejected.append(Rejected(clean.pop(key), "ean", f"Es el EAN de {product}, no una serie"))
+    places = [u.line for u in units for _ in range(u.pending)]
     known = _who_has(db, clean)
     free = {key: serial for key, serial in clean.items() if key not in known}
-    left_over = len(free) - units.pending
-    if left_over > 0:
-        raise SerialsRefused(
-            f"{'Sobra' if left_over == 1 else 'Sobran'} {left_over}: llegaron {units.arrived} y ya tienen serie "
-            f"{units.serials}"
-        )
+    if len(free) > len(places):
+        raise TooManySerials(len(free), sum(u.arrived for u in units), sum(u.serials for u in units), len(places))
+    place = dict(zip(free, places))
     inserted: dict[str, SerialUnit] = {}
     if free:
         # In the same order for everyone: two loads that share numbers wait for each other instead of deadlocking.
@@ -228,7 +259,7 @@ def load(
                         "serial": free[key],
                         "usuario_id": user.id,
                         "operador_id": operador_id,
-                        **line._asdict(),
+                        **place[key]._asdict(),
                     }
                     for key in sorted(free)
                 ]
@@ -241,11 +272,10 @@ def load(
         known |= _who_has(db, {key: serial for key, serial in free.items() if key not in inserted})
     result.units = [inserted[key] for key in clean if key in inserted]
     result.in_gbp = {clean[key]: product for key, product in _in_gbp(db, list(inserted)).items()}
-    result.rejected += [
-        Rejected(serial, "taken", known.get(key, "Otra persona la estaba cargando, probá de nuevo"))
-        for key, serial in clean.items()
-        if key not in inserted
-    ]
+    for key, serial in clean.items():
+        if key not in inserted:
+            owner, name, reason = known.get(key, (item_id, "", "Otra persona la estaba cargando, probá de nuevo"))
+            result.rejected.append(Rejected(serial, "taken", reason, name if owner != item_id else None))
     return result
 
 
@@ -305,7 +335,7 @@ def gbp_differences(db: Session) -> list[Difference]:
     return [Difference(*row) for row in rows]
 
 
-def _lock_purchase(db: Session, pedido_id: int) -> None:
+def lock_purchase(db: Session, pedido_id: int) -> None:
     """The same turn as counting the purchase and undoing that count (`recepcion_service`)."""
     order_sell_ins.lock(db, pedido_id)
     db.execute(select(PedidoCompra.id).where(PedidoCompra.id == pedido_id).with_for_update())
@@ -360,8 +390,8 @@ def _products_by_ean(db: Session, codes: dict[str, str]) -> dict[str, str]:
     return {code: name for code, name in rows}
 
 
-def _who_has(db: Session, serials: dict[str, str]) -> dict[str, str]:
-    """For each number that a unit already has: which product, who loaded it and when."""
+def _who_has(db: Session, serials: dict[str, str]) -> dict[str, tuple[int, str, str]]:
+    """For each number that a unit already has: its product, by id and name, and the reason that says who loaded it."""
     if not serials:
         return {}
     rows = db.execute(
@@ -378,7 +408,11 @@ def _who_has(db: Session, serials: dict[str, str]) -> dict[str, str]:
         .where(func.upper(SerialUnit.serial).in_(list(serials)), SerialUnit.removed_at.is_(None))
     )
     return {
-        key: f"Es de {name or item_id}: {f'la cargó {who} el' if who else 'está desde el'} "
-        f"{when.astimezone(ZoneInfo(BUSINESS_TIMEZONE)):%d/%m/%Y %H:%M}"
+        key: (
+            item_id,
+            name or str(item_id),
+            f"Es de {name or item_id}: {f'la cargó {who} el' if who else 'está desde el'} "
+            f"{when.astimezone(ZoneInfo(BUSINESS_TIMEZONE)):%d/%m/%Y %H:%M}",
+        )
         for key, item_id, name, who, when in rows
     }

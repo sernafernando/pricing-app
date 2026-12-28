@@ -25,7 +25,7 @@ from app.models.proveedor import Proveedor
 from app.models.serial_unit import SerialUnit
 from app.models.tb_item import TBItem
 from app.models.usuario import Usuario
-from app.schemas.serial_units import PurchaseOut, PurchasesOut, PurchaseSummary, SerialLineOut, UnitOut
+from app.schemas.serial_units import PurchaseOut, PurchasesOut, PurchaseSummary, SerialLineOut, UnitOut, WaitingProduct
 from app.services import serial_units
 from app.services.combos.componentes import exigir_combos_disponibles
 from app.services.serial_units import LineUnits, PurchaseLine, SerialsRefused
@@ -76,6 +76,32 @@ def purchases(db: Session, query: str = "") -> PurchasesOut:
         ],
         more=len(found) > MAX_PURCHASES,
     )
+
+
+def waiting(db: Session, item_ids: Optional[Sequence[int]] = None) -> list[LineUnits]:
+    """The lines of this screen's purchases with units without serial."""
+    start, counted = since(db), _counted()
+    if start is None:
+        raise SerialsOff("La carga de series todavía no está encendida")
+    return serial_units.waiting(db, select(counted.c.pedido_id).where(counted.c.first >= _midnight(start)), item_ids)
+
+
+def products(db: Session, query: str = "") -> list[WaitingProduct]:
+    """The products with units without serial, by name; `query` is a piece of the name or the EAN."""
+    missing: dict[int, int] = defaultdict(int)
+    for units in waiting(db):
+        missing[units.line.item_id] += units.pending
+    rows = select(TBItem.item_id, TBItem.item_code, TBItem.item_desc).where(
+        TBItem.item_id.in_(missing), TBItem.comp_id == 1
+    )
+    if query:
+        rows = rows.where(
+            or_(TBItem.item_code.icontains(query, autoescape=True), TBItem.item_desc.icontains(query, autoescape=True))
+        )
+    return [
+        WaitingProduct(item_id=item_id, code=code or str(item_id), name=name or str(item_id), missing=missing[item_id])
+        for item_id, code, name in db.execute(rows.order_by(TBItem.item_desc, TBItem.item_id).limit(MAX_PURCHASES))
+    ]
 
 
 def purchase(db: Session, pedido_id: int) -> PurchaseOut:

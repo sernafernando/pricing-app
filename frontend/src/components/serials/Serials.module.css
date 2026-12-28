@@ -52,3 +52,26 @@
 @media (max-width: 768px) {
   .field.field { font-size: 16px; height: 48px; }
 }
+
+/* From a file (captures 3 to 6). */
+.tabs { margin-bottom: var(--spacing-md); }
+.side { display: flex; flex-direction: column; gap: var(--spacing-sm); }
+.check { display: flex; align-items: flex-start; gap: var(--spacing-sm); font-size: 13px; }
+.check input { width: 18px; height: 18px; margin: 0; flex-shrink: 0; }
+.file { display: flex; flex-wrap: wrap; align-items: center; gap: var(--spacing-sm) var(--spacing-md); padding: var(--spacing-sm) var(--spacing-md); border: 1px solid var(--cf-border-default); border-radius: var(--radius-md); font-size: 13px; }
+.file > svg { flex-shrink: 0; color: var(--tone-success-fg); }
+.file > span { flex: 1 1 160px; min-width: 0; overflow-wrap: anywhere; }
+.file small,
+.check small { display: block; color: var(--cf-text-tertiary); font-size: var(--font-xs); }
+.out { margin: var(--spacing-xs) 0 0; padding-left: var(--spacing-md); color: var(--cf-text-secondary); font-size: 13px; overflow-wrap: anywhere; }
+.ask { display: flex; flex-wrap: wrap; align-items: center; gap: var(--spacing-sm); margin-top: var(--spacing-sm); font-size: 13px; }
+.actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--spacing-sm); margin-top: var(--spacing-md); }
+.right { text-align: right; }
+.pre,
+.sheet { margin: 0; font-family: var(--font-mono, monospace); font-size: var(--font-xs); }
+.pre { padding: var(--spacing-sm); border-radius: var(--radius-base); background: var(--cf-bg-hover); }
+.sheet { width: 100%; border-collapse: collapse; }
+.sheet td,
+.sheet th { height: 18px; padding: 4px 6px; border: 1px solid var(--cf-border-default); }
+.sheet td { text-align: center; }
+.sheet th { background: var(--tone-info-bg); }
