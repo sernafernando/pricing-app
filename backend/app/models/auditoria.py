@@ -165,6 +165,10 @@ class TipoAccion(str, enum.Enum):
     # document's number). Both keep the document in `valores_nuevos`.
     CLIENTE_ALTA_VINCULADA = "cliente_alta_vinculada"
     CLIENTE_ALTA_LIBERADA = "cliente_alta_liberada"
+    # Notebook variants that start or stop following their base's specs, all the ones of one confirmation in one row,
+    # and its undo: entidad_id = the base's item_id, `valores_anteriores` holds their whole rows as they were.
+    SPECS_HERENCIA_CAMBIADA = "specs_herencia_cambiada"
+    SPECS_HERENCIA_DESHECHA = "specs_herencia_deshecha"
 
 
 # Actions about another entity, and which one: they record its id in `entidad_tipo`/`entidad_id`, never in `item_id`
@@ -184,6 +188,7 @@ ENTIDAD_MAIL_BUZON = "mail_buzon"
 ENTIDAD_MAIL_MENSAJE = "mail_mensaje"
 ENTIDAD_GBP_WS_VENDEDOR = "gbp_ws_vendedor"
 ENTIDAD_CLIENTE_ALTA = "cliente_alta"  # a create in progress (clientes_altas_en_curso), by its document
+ENTIDAD_SPECS_BASE = "specs_base"  # a base notebook (item_id), for a change of which variants follow its specs
 ENTIDAD_POR_TIPO = {
     TipoAccion.CLIENTE_CONTACTO_AGREGADO: ENTIDAD_CLIENTE,
     TipoAccion.CLIENTE_CONTACTO_BORRADO: ENTIDAD_CLIENTE,
@@ -229,6 +234,8 @@ ENTIDAD_POR_TIPO = {
     TipoAccion.TN_VINCULO_EMPUJADO: ENTIDAD_TN_VINCULO,
     TipoAccion.CLIENTE_ALTA_VINCULADA: ENTIDAD_CLIENTE,
     TipoAccion.CLIENTE_ALTA_LIBERADA: ENTIDAD_CLIENTE_ALTA,
+    TipoAccion.SPECS_HERENCIA_CAMBIADA: ENTIDAD_SPECS_BASE,
+    TipoAccion.SPECS_HERENCIA_DESHECHA: ENTIDAD_SPECS_BASE,
 }
 TIPOS_DE_OTRA_ENTIDAD = frozenset(ENTIDAD_POR_TIPO)
 # The actions whose `item_id` is a product (or NULL): the only rows a product's history and the product filters read.

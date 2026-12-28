@@ -979,6 +979,13 @@ export const productoSpecsAPI = {
   // `{ valores: { campo: valor }, no_aplica: { campo: bool } }`.
   guardar: (itemId, body) => api.put(`/producto-specs/${itemId}`, body),
   precargar: (itemId) => api.post(`/producto-specs/${itemId}/precargar`),
+  // What these variants (`seguir`: item ids) of a base would change by following it -> `{ codigo, variantes }`.
+  previaHerencia: (itemId, seguir) =>
+    api.get(`/producto-specs/${itemId}/herencia`, { params: { seguir }, paramsSerializer: { indexes: null } }),
+  // `{ seguir: [ids], dejar: [ids], codigo }`: all or none; `codigo` is the preview's. Answers the base's specs.
+  cambiarHerencia: (itemId, body) => api.post(`/producto-specs/${itemId}/herencia`, body),
+  historialHerencia: (itemId) => api.get(`/producto-specs/${itemId}/herencia/historial`),
+  deshacerHerencia: (itemId, eventoId) => api.post(`/producto-specs/${itemId}/herencia/historial/${eventoId}/deshacer`),
   // Every spec field with its group, label, type (numerico / categorico) and unit.
   campos: () => api.get('/producto-specs/campos'),
   // The normalized values of a categorical field, for its suggestions.

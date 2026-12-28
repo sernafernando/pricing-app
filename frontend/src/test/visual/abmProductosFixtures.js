@@ -199,6 +199,42 @@ export const SPECS_BASE = {
   ],
 };
 
+/** The same base with variants that do not follow it yet, one of them with a code nobody understands. */
+export const SPECS_BASE_SUELTAS = {
+  ...SPECS_BASE,
+  variantes: SPECS_BASE.variantes.slice(0, 3).map((v) => ({ ...v, hereda: v.item_id === 9001 })).concat({
+    ...SPECS_BASE.variantes[4], hereda: false, ram_gb: 16, disco_gb: 480, ...WIN, faltan: [],
+  }),
+};
+const cambio = (campo, grupo, etiqueta, hoy, nuevo, origen, origen_hoy = 'ml') => ({ campo, grupo, etiqueta, hoy, nuevo, origen_hoy, origen });
+export const PREVIA_HERENCIA = {
+  codigo: 'abc',
+  variantes: [
+    {
+      item_id: 9002, codigo: `${COD}-32WH`, pedida: true, bloqueo: null,
+      cambios: [
+        cambio('ram_tipo', 'Memoria', 'Tipo', 'DDR4', 'DDR5', 'base'),
+        cambio('pantalla_resolucion', 'Pantalla', 'Resolución', '1366x768', '1920x1080', 'base', 'manual'),
+        cambio('gpu_tipo', 'Placa de video', 'Tipo', 'Dedicada', 'Integrada', 'base'),
+        cambio('gpu_vram_gb', 'Placa de video', 'Memoria', 4, null, null),
+      ],
+    },
+    { item_id: 9003, codigo: `${COD}-1TWP`, pedida: true, bloqueo: null, cambios: [cambio('disco_gb', 'Almacenamiento', 'Capacidad', 512, 1024, 'codigo')] },
+    {
+      item_id: 9005, codigo: `${COD}-OB`, pedida: true, bloqueo: 'sin_entender',
+      cambios: [
+        cambio('ram_gb', 'Memoria', 'Capacidad', 16, null, null),
+        cambio('disco_gb', 'Almacenamiento', 'Capacidad', 480, null, null),
+        cambio('so_nombre', 'Sistema operativo', 'Sistema', 'Windows', null, null),
+      ],
+    },
+  ],
+};
+export const HISTORIAL_HERENCIA = [
+  { id: 2, fecha: '2026-12-28T19:50:00Z', usuario: 'Ana Pérez', siguen: [`${COD}-16`], dejan: [], deshace: false, se_puede_deshacer: true },
+  { id: 1, fecha: '2026-12-28T19:40:00Z', usuario: 'Ana Pérez', siguen: [], dejan: [`${COD}-16`], deshace: false, se_puede_deshacer: false },
+];
+
 export const SPECS_VARIANTE = {
   ...SPECS_4874,
   codigo: `${COD}-32`,

@@ -20,7 +20,7 @@ import {
   productoSpecsAPI,
   productoTnVinculosAPI,
 } from '../../services/api';
-import { CAMPOS_SPECS, CATEGORIAS, IMAGENES, LISTA, MAESTRO, MARCAS, SPECS_4874, SPECS_BASE, SPECS_VARIANTE, TOTALES, VINCULOS } from './abmProductosFixtures';
+import { CAMPOS_SPECS, CATEGORIAS, HISTORIAL_HERENCIA, IMAGENES, LISTA, MAESTRO, MARCAS, PREVIA_HERENCIA, SPECS_4874, SPECS_BASE, SPECS_BASE_SUELTAS, SPECS_VARIANTE, TOTALES, VINCULOS } from './abmProductosFixtures';
 
 // The page asks one permission (nubimetrics.ver, the ficha's Mercado tab): without it, the ficha as before.
 vi.mock('../../contexts/PermisosContext', () => ({
@@ -50,7 +50,10 @@ vi.mock('../../services/api', () => ({
   },
   default: { get: vi.fn() },
   productoMaestroAPI: { listar: vi.fn(), leer: vi.fn(), guardar: vi.fn() },
-  productoSpecsAPI: { leer: vi.fn(), guardar: vi.fn(), precargar: vi.fn(), valores: vi.fn(), campos: vi.fn() },
+  productoSpecsAPI: {
+    leer: vi.fn(), guardar: vi.fn(), precargar: vi.fn(), valores: vi.fn(), campos: vi.fn(),
+    previaHerencia: vi.fn(() => Promise.resolve({ data: { codigo: 'x', variantes: [] } })), cambiarHerencia: vi.fn(), historialHerencia: vi.fn(() => Promise.resolve({ data: [] })), deshacerHerencia: vi.fn(),
+  },
   productoImagenesAPI: { leer: vi.fn(), subirFoto: vi.fn(), subirLogo: vi.fn(), volverAlLogoDeFabrica: vi.fn(), marcarPantalla: vi.fn(), foto: vi.fn(), imagen: vi.fn(), zip: vi.fn() },
   productoTnVinculosAPI: { leer: vi.fn(), candidatos: vi.fn(), vincular: vi.fn() },
   productoMarcasAPI: { listar: vi.fn() },
@@ -132,6 +135,19 @@ describe.each([
     await expect.element(screen.getByText('No se entiende «OB»')).toBeVisible();
     sinScrollHorizontal();
     await shot('variantes');
+  });
+
+  it('shows what following the base would change before confirming it', async () => {
+    productoSpecsAPI.previaHerencia.mockImplementation((_base, ids) =>
+      Promise.resolve({ data: { ...PREVIA_HERENCIA, variantes: PREVIA_HERENCIA.variantes.filter((v) => ids.includes(v.item_id)) } }),
+    );
+    productoSpecsAPI.historialHerencia.mockResolvedValue({ data: HISTORIAL_HERENCIA });
+    const screen = await abrir(SPECS_BASE_SUELTAS, 'Variantes 4');
+    await expect.element(screen.getByText(/No se entiende «OB»: perdería/)).toBeVisible();
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Todas siguen a la base' }));
+    await expect.element(screen.getByRole('button', { name: 'Confirmar 2 variantes' })).toBeEnabled();
+    sinScrollHorizontal();
+    await shot('herencia');
   });
 
   it('shows what saving a base corrects in its variants', async () => {

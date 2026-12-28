@@ -149,7 +149,107 @@
   gap: 8px;
 }
 
+.sigue {
+  display: inline-flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 4px 8px;
+}
+
+.sigueTodas {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+}
+
+.pendiente {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--tone-info-fg);
+}
+
+.motivo {
+  display: inline-flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 4px 8px;
+  max-width: 260px;
+  font-size: 12px;
+  line-height: 16px;
+  white-space: normal;
+  color: var(--cf-text-secondary);
+}
+
+.variantePrevia {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-top: 8px;
+  border-top: 1px solid var(--tone-info-border);
+}
+
+.varianteTitulo {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.cambio {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr) minmax(0, 2fr);
+  gap: 4px 12px;
+}
+
+.cambio dt,
+.cambio dd {
+  margin: 0;
+}
+
+.pierde {
+  font-weight: 500;
+  color: var(--tone-danger-fg);
+}
+
+.botones {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.historial {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 13px;
+}
+
+.evento {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--cf-border-subtle);
+}
+
+.eventoCuando {
+  color: var(--cf-text-tertiary);
+}
+
+.historialTitulo {
+  margin: 8px 0 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--cf-text-primary);
+}
+
 @media (max-width: 640px) {
+  .cambio {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
   .impactoFila {
     grid-template-columns: minmax(0, 1fr);
   }

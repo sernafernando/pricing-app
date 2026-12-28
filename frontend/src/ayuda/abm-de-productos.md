@@ -61,7 +61,13 @@ Una variante es una notebook armada sobre otra: su código es el de la base más
 - En la ficha de una variante, cada dato dice **Base** o **Código** y no se edita ahí: **Abrir la base** lleva a donde se corrige (este botón está en ABM de productos).
 - **No se entiende «…»** quiere decir que el final del código no se puede leer. Con **Cargar a mano** se completan la RAM, el disco y el sistema de esa variante.
 - **El título dice FreeDOS**, en una variante cuyo código dice Windows, marca una contradicción: hay que cargar el sistema a mano.
-- **Todavía no sigue a la base** aparece en las variantes que ya existían y en las que alguien cargó a mano antes de que llegara su base: conservan sus datos y se editan como siempre hasta que se les aplique la regla.
+- **Sigue a la base**, en la pestaña **Variantes**, dice si la variante toma los datos de la base. Las que ya existían, y las que alguien cargó a mano antes de que llegara su base, empiezan sin tildar: conservan sus datos y se editan como siempre.
+  - Al tildarla aparece **Qué va a cambiar**: cada dato, hoy y después, si sale de su código o de la base, y lo que **Se pierde**, con el motivo. Un dato vacío en la base no borra el de la variante: solo se pierde el que era de otro procesador, sistema o placa de video, o el que en la base figura como **No aplica**. No se guarda nada hasta tocar **Confirmar**; se cambian todas las tildadas juntas o ninguna. La tilde del título de la columna marca toda la familia.
+  - Al destildarla, la variante conserva los datos que tiene y se vuelve a editar sola: corregir la base ya no la cambia.
+  - Si el final del código no se entiende, no se puede tildar y dice qué datos perdería. Con **Cargar a mano** se cargan la RAM, el disco y el sistema en su ficha, y después se puede tildar.
+  - Los **sobrantes** con FreeDOS no siguen a la base.
+  - El **Historial**, debajo de la tabla, dice quién lo cambió y cuándo. **Deshacer** devuelve los datos anteriores del último cambio, mientras nadie haya cargado algo a mano después.
+  - Cambiarlo requiere el permiso de editar specs.
 - Una variante nueva aparece sola, ya con los datos de la base, a los pocos minutos de entrar en Pricing.
 
 ### Pestaña Imágenes (notebooks base)
@@ -77,7 +83,7 @@ Arma la imagen de la base y la de cada variante a partir de una sola foto: el lo
 - La versión de Windows (10 u 11) sale del título de GBP. Si el título no la dice, la imagen dice solo **Windows Home** o **Windows Pro**.
 - **El procesador no cuadra** quiere decir que la marca, la línea y el modelo no pueden ser los tres correctos (por ejemplo, Intel con Ryzen 3, o Core i5 con modelo 120U, que es Core 5). Esa imagen no se arma, para no mostrar un logo equivocado: hay que corregir las specs de la base.
 - Una imagen en rojo dice qué le falta y no va en el zip. **Cargar a mano** lleva a las specs donde se completa.
-- Los datos salen de las specs: al corregirlas, las imágenes cambian. Una variante que todavía no sigue a la base se arma igual con la regla: lo que dice su código y, para lo demás, la base.
+- Los datos salen de las specs: al corregirlas, las imágenes cambian. Una variante que no sigue a la base se arma igual con la regla: lo que dice su código y, para lo demás, la base.
 - Las imágenes solo se descargan: no se suben a Mercado Libre ni a Tienda Nube. Mercado Libre no acepta textos ni logos agregados en la foto de portada.
 
 ### Pestaña Mercado (con permiso Ver datos de mercado)
