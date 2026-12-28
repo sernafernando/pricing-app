@@ -29,6 +29,7 @@ from tests.routers.test_preparacion_etiquetas_ml_impresiones_postgres import (
 )
 from tests.routers.test_preparacion_etiquetas_ml_router_postgres import (  # noqa: F401 - fixtures
     CONFIG_URL,
+    GET_SHIPMENT,
     NUEVA,
     URL,
     _por_id,
@@ -248,14 +249,16 @@ def _espejo_cancelado(pgdb):
     pgdb.commit()
 
 
-@pytest.mark.parametrize("estado", ["ready_to_ship", "pending", "shipped", "sin leer"])
+@pytest.mark.parametrize("estado", ["ready_to_ship", "pending", "shipped", "despachado sin leer"])
 def test_envios_flex_reimprime_de_la_copia_sin_llamar_a_ml(con_copia, pgdb, estado):
     """Owner, 28/12: «para qué consumir una llamada si ya tenemos la copia?». Neither for the label nor for the state:
-    with the drain working, our newest row decides. "sin leer" is the small window that leaves."""
+    with the drain working, our newest row decides. A dispatched one is final, even with an ML notice still unread."""
     vieja = datetime.now(timezone.utc) - timedelta(days=5)
     pgdb.query(PreparacionEtiquetaCopia).update({"guardada_at": vieja})
     _drain(pgdb)
-    _sin_leer(pgdb) if estado == "sin leer" else _estado(pgdb, 101, estado)
+    _estado(pgdb, 101, "shipped" if estado == "despachado sin leer" else estado)
+    if estado == "despachado sin leer":
+        _sin_leer(pgdb)
     ml = _ML()
     with _sin_preguntarle_a_ml():
         assert _de_envios_flex(con_copia, ml).json() == {"ok": True, "zpl": _etiqueta("101"), "copia": True}
@@ -277,14 +280,17 @@ def test_envios_flex_nunca_imprime_un_cancelado(con_copia, pgdb, lo_sabe):
     assert ml.llamadas == []
 
 
-@pytest.mark.parametrize("caso", ["sin fila", "drain caido"])
+@pytest.mark.parametrize("caso", ["sin fila", "drain caido", "aviso sin leer"])
 def test_envios_flex_con_datos_viejos_le_pregunta_el_estado_a_ml(con_copia, pgdb, caso):
     if caso == "sin fila":
         _drain(pgdb)
         pgdb.query(MlShipmentOps).filter_by(shipment_id=101).delete()
         pgdb.commit()
-    else:
+    elif caso == "drain caido":
         _drain(pgdb, timedelta(hours=2))
+    else:
+        _drain(pgdb)
+        _sin_leer(pgdb)
     ml = _ML()
     with _en_ml(**{"101": {"status": "cancelled"}}):
         assert _de_envios_flex(con_copia, ml).json()["code"] == "CANCELLED"
@@ -434,6 +440,28 @@ def test_descargar_sin_saber_si_esta_cancelado_no_la_baja(hacer_cliente, escenar
     _drain(pgdb)
     with _sin_preguntarle_a_ml():
         assert c.post(COPIAS, json={"shipment_ids": ["101"]}).json()["zpl"] == _etiqueta("101")
+
+
+def test_con_un_aviso_de_ml_sin_leer_se_pregunta_solo_por_ese(hacer_cliente, escenario, pgdb):
+    """The drain works, but ML already notified a change of 101 we have not read: it may be the cancel."""
+    _drain(pgdb)
+    c = hacer_cliente()
+    _imprimir(c, pedido(["101"]), _MLReal())
+    _imprimir(c, pedido(["103"], tipo="colecta"), _MLReal())
+    _sin_leer(pgdb)
+    preguntados = []
+
+    async def cancelado(shipment_id, **_):
+        preguntados.append(int(shipment_id))
+        return {"id": int(shipment_id), "status": "cancelled"}
+
+    ml = _ML()
+    with patch(GET_SHIPMENT, cancelado):
+        bajadas = c.post(COPIAS, json={"shipment_ids": ["101", "103"]}).json()
+        reimpresa = _imprimir(c, pedido(["101"], reimpresion=True), ml)[0].json()
+    assert (bajadas["encontradas"], bajadas["canceladas"]) == (["103"], ["101"])
+    assert reimpresa["errores"] == [{"shipment_id": "101", "error": "El envío está cancelado"}]
+    assert (reimpresa["zpl"], ml.llamadas, preguntados) == ("", [], [101, 101])
 
 
 def test_descargar_pide_el_mismo_permiso_que_imprimir(hacer_cliente, despachado):

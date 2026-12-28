@@ -3,9 +3,9 @@
 Our copy goes first, and with a copy ML is not called (owner, 28/12: «para qué consumir una llamada si ya tenemos la
 copia?»). A cancelled shipment never comes out, and that is decided with our own data: the shipment row, which every ML
 webhook refreshes within seconds, or the ERP mirror. The small window this leaves: a shipment cancelled at ML whose
-webhook we have not read yet. Only when our data is clearly stale (the activity drain is not working, or there is no
-row) ML is asked how the shipment is; if it does not answer that either, the copy stays put and ML decides by giving the
-label or not."""
+webhook has not reached us. Only when our data is clearly stale (the activity drain is not working, ML notified a change
+we have not read yet, or there is no row) ML is asked how the shipment is; if it does not answer that either, the copy
+stays put and ML decides by giving the label or not."""
 
 import logging
 from dataclasses import dataclass, field
@@ -73,7 +73,8 @@ class Estado:
 
 def estado(db: Session, shipment_ids: Iterable[str]) -> Estado:
     ids = {s for s in shipment_ids if s.isascii() and s.isdigit()}
-    status = {str(e.shipment_id): e.status for e in envios_por_id(db, ids)}
+    filas = {str(e.shipment_id): e for e in envios_por_id(db, ids)}
+    status = {sid: e.status for sid, e in filas.items()}
     espejo = db.query(MercadoLibreOrderShipping.mlshippingid).filter(
         MercadoLibreOrderShipping.mlshippingid.in_(ids), MercadoLibreOrderShipping.mlstatus == "cancelled"
     )
@@ -86,7 +87,12 @@ def estado(db: Session, shipment_ids: Iterable[str]) -> Estado:
         logger.error("Etiquetas ML: no se pudo leer la copia de %s: %s", sorted(ids), type(exc).__name__)
         con_copia = set()
     al_dia = shipment_refresh.drain_al_dia(db, datetime.now(timezone.utc))
-    sin_confirmar = {sid for sid in con_copia if status.get(sid) not in DESPACHADO and not (al_dia and sid in status)}
+    frescas = {
+        sid
+        for sid, e in filas.items()
+        if e.status in DESPACHADO or (al_dia and (e.notified_at is None or e.last_synced_at >= e.notified_at))
+    }
+    sin_confirmar = con_copia - frescas
     return Estado(con_copia, cancelados, sin_confirmar, status)
 
 
