@@ -20,31 +20,42 @@ from app.models.ml_publications import MlItem
 from app.models.producto import ProductoERP
 from app.services.ml_publications.view.filters import deleted, ever_linked, published_products, sin_mla_banlisted
 
-MIRROR_ACTIVE = 2  # `optval_statusId`; NULL counts as active, as in the `estado_mla` filter
+# `optval_statusId`; NULL counts as active, as in the `estado_mla` filter. The others: 5 ended, 10 unlinked
+MIRROR_ACTIVE = 2
+MIRROR_PAUSED = (3, 6)  # paused, paused by force
 
 
-def _mirror_products(item_ids: Optional[list[int]], *, live: bool = False, stored: bool = False) -> Select:
-    """The products the mirror has a publication of; with `stored`, one ML's data (`ml_items`) has too; with `live`, one
-    that is not deleted: ML's data says it and, of one it does not have, the mirror, while it has it active."""
-    mirror, item = MercadoLibreItemPublicado, aliased(MlItem, name="mirror_item")
+def _in_mirror(item_ids: Optional[list[int]]) -> Select:
+    """The products the mirror has a publication of."""
+    mirror = MercadoLibreItemPublicado
     found = select(mirror.item_id).where(mirror.mlp_id.isnot(None), mirror.item_id.isnot(None))
-    if item_ids is not None:
-        found = found.where(mirror.item_id.in_(item_ids))
-    if stored:
-        return found.join(item, item.item_id == mirror.mlp_publicationID)
-    if live:
-        there = and_(item.item_id.isnot(None), item.never_existed.isnot(True), not_(deleted(item)))
-        active = or_(mirror.optval_statusId == MIRROR_ACTIVE, mirror.optval_statusId.is_(None))
-        found = found.outerjoin(item, item.item_id == mirror.mlp_publicationID)
-        return found.where(or_(there, and_(item.item_id.is_(None), active)))
-    return found
+    return found if item_ids is None else found.where(mirror.item_id.in_(item_ids))
+
+
+def _live_in_mirror(item_ids: Optional[list[int]]) -> Select:
+    """The products the mirror has a publication of that is still there. ML's data (`ml_items`) says it. Of one it does
+    not have, only the mirror can: active, or paused and not past its end date."""
+    mirror, item = MercadoLibreItemPublicado, aliased(MlItem, name="mirror_item")
+    there = and_(item.item_id.isnot(None), item.never_existed.isnot(True), not_(deleted(item)))
+    status = mirror.optval_statusId
+    not_ended = or_(mirror.mlp_endDate.is_(None), mirror.mlp_endDate > func.now())
+    assumed = or_(status == MIRROR_ACTIVE, status.is_(None), and_(status.in_(MIRROR_PAUSED), not_ended))
+    found = _in_mirror(item_ids).outerjoin(item, item.item_id == mirror.mlp_publicationID)
+    return found.where(or_(there, and_(item.item_id.is_(None), assumed)))
+
+
+def _deleted_in_mirror(item_ids: Optional[list[int]]) -> Select:
+    """The products the mirror has a publication of that ML's data says was deleted."""
+    item = aliased(MlItem, name="mirror_item")
+    found = _in_mirror(item_ids).join(item, item.item_id == MercadoLibreItemPublicado.mlp_publicationID)
+    return found.where(item.never_existed.isnot(True), deleted(item))
 
 
 def _nothing_published(item_ids: Optional[list[int]] = None) -> ColumnElement:
     """Neither our links nor the mirror has a publication of the product that is not deleted."""
     return and_(
         ProductoERP.item_id.not_in(published_products(item_ids)),
-        ProductoERP.item_id.not_in(_mirror_products(item_ids, live=True)),
+        ProductoERP.item_id.not_in(_live_in_mirror(item_ids)),
     )
 
 
@@ -52,7 +63,7 @@ def without_mla(item_ids: Optional[list[int]] = None) -> ColumnElement:
     """Nothing of the product is published, and it has stock or the mirror never had a publication of it. `item_ids`:
     the only products asked about, when they are known."""
     # IS TRUE: an unknown stock is not stock, never NULL, or the product would be in neither list
-    listed = or_(ProductoERP.item_id.not_in(_mirror_products(item_ids)), ProductoERP.stock > 0)
+    listed = or_(ProductoERP.item_id.not_in(_in_mirror(item_ids)), ProductoERP.stock > 0)
     return and_(_nothing_published(item_ids), listed).is_(true())
 
 
@@ -100,7 +111,7 @@ def all_deleted_ids(db: Session, item_ids: Optional[Iterable[int]] = None) -> se
     wanted = None if item_ids is None else list(item_ids)
     if wanted == []:
         return set()
-    known = or_(ever_linked(ProductoERP), ProductoERP.item_id.in_(_mirror_products(wanted, stored=True)))
+    known = or_(ever_linked(ProductoERP), ProductoERP.item_id.in_(_deleted_in_mirror(wanted)))
     return _product_ids(db, wanted, without_mla(wanted), known)
 
 
@@ -111,5 +122,5 @@ def stale_mirror_ids(db: Session, item_ids: Optional[Iterable[int]] = None, *, a
     if wanted == []:
         return set()
     stock = true() if any_stock else ProductoERP.stock > 0
-    in_mirror = ProductoERP.item_id.in_(_mirror_products(wanted))
+    in_mirror = ProductoERP.item_id.in_(_in_mirror(wanted))
     return _product_ids(db, wanted, _nothing_published(wanted), in_mirror, stock)

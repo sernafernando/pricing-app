@@ -29,10 +29,12 @@ LOST_LISTED, PAUSED_OURS, NOT_LINKED, HIDDEN = range(509, 513)
 # with no link of ours and its mirror publication deleted; ended and never stored by us; all of ours deleted and a new one
 # only the mirror has yet
 NOT_LINKED_LOST, ENDED_LONG_AGO, REPUBLISHED = range(513, 516)
-WITHOUT = {NEVER, NEVER_EMPTY, LOST, LOST_LISTED, NOT_LINKED_LOST, ENDED_LONG_AGO}
-WITH = {LOST_EMPTY, ONE_PAUSED, LIVE, LOST_UNKNOWN, PAUSED_OURS, NOT_LINKED, REPUBLISHED}
+# only in the mirror and never stored by us: paused, with no status; and one ML says never existed
+PAUSED_THERE, NO_STATUS, GHOST = range(516, 519)
+WITHOUT = {NEVER, NEVER_EMPTY, LOST, LOST_LISTED, NOT_LINKED_LOST, ENDED_LONG_AGO, GHOST}
+WITH = {LOST_EMPTY, ONE_PAUSED, LIVE, LOST_UNKNOWN, PAUSED_OURS, NOT_LINKED, REPUBLISHED, PAUSED_THERE, NO_STATUS}
 MARKED = {LOST, LOST_LISTED, NOT_LINKED_LOST}  # only what ML's data says was deleted
-CLASICA, ACTIVE, FINISHED = 4, 2, 3
+CLASICA, ACTIVE, PAUSED, FINISHED = 4, 2, 3, 5
 
 
 @pytest.fixture()
@@ -46,7 +48,7 @@ def lector(rol_ventas, grant_permiso, auth_headers):
 def catalogo(db, admin_user):
     _guard_incompatible_raw_sql(db)
     old = datetime.now(UTC) - timedelta(days=30)
-    for item_id in range(NEVER, REPUBLISHED + 1):
+    for item_id in range(NEVER, GHOST + 1):
         stock = {NEVER_EMPTY: 0, LOST_EMPTY: 0, LOST_UNKNOWN: None, LOST_LISTED: 0}.get(item_id, 5)
         fecha = datetime.now(UTC) if item_id == LOST else old
         db.add(
@@ -59,8 +61,8 @@ def catalogo(db, admin_user):
         db.add(ProductoPricing(item_id=item_id, precio_lista_ml=1000.0))
     # the mirror still has the rows of the deleted ones, one of them as active
     mirror = ((LOST, ACTIVE), (LOST, FINISHED), (LOST_EMPTY, FINISHED), (ONE_PAUSED, FINISHED), (LIVE, ACTIVE))
-    mirror += ((LOST_UNKNOWN, FINISHED), (NOT_LINKED, FINISHED), (NOT_LINKED_LOST, ACTIVE), (ENDED_LONG_AGO, FINISHED))
-    mirror += ((REPUBLISHED, FINISHED),)
+    mirror += ((LOST_UNKNOWN, FINISHED), (NOT_LINKED, FINISHED), (NOT_LINKED_LOST, ACTIVE), (ENDED_LONG_AGO, PAUSED))
+    mirror += ((REPUBLISHED, FINISHED), (PAUSED_THERE, PAUSED), (NO_STATUS, None), (GHOST, ACTIVE))
     for mlp_id, (item_id, status) in enumerate(mirror, start=1):
         db.add(
             MercadoLibreItemPublicado(
@@ -69,6 +71,7 @@ def catalogo(db, admin_user):
                 optval_statusId=status,
                 prli_id=CLASICA,
                 mlp_publicationID=f"MLA{item_id}",
+                mlp_endDate=datetime(2023, 11, 30) if item_id == ENDED_LONG_AGO else None,
             )
         )
     db.add(
@@ -77,6 +80,7 @@ def catalogo(db, admin_user):
         )
     )
     db.add(MlItem(item_id=f"MLA{NOT_LINKED}", status="paused"))
+    db.add(MlItem(item_id=f"MLA{GHOST}", never_existed=True))
     db.add(MlItem(item_id=f"MLA{NOT_LINKED_LOST}", status="closed", sub_status=["deleted"]))
     for item_id in (LOST, LOST_EMPTY, LOST_UNKNOWN, ONE_PAUSED, LOST_LISTED, REPUBLISHED):
         link_publication(db, f"MLA{item_id}", item_id, status="closed", sub_status=["deleted"])
@@ -108,7 +112,7 @@ class TestTheLists:
 
     def test_without_the_filter_it_is_marked_too(self, client, lector, catalogo, url) -> None:
         rows = get(client, lector, url)["productos"]
-        assert len(rows) == 14 and {p["item_id"] for p in rows if p["all_deleted"]} == MARKED
+        assert len(rows) == 17 and {p["item_id"] for p in rows if p["all_deleted"]} == MARKED
 
 
 @pytest.mark.parametrize("stats", ["/api/stats", "/api/stats-dinamicos"])
@@ -125,7 +129,7 @@ def test_each_figure_of_the_card_is_what_its_click_lists(client, lector, catalog
     }
     assert {card: got[card] for card in clicks} == listed
     assert listed == {
-        "sin_mla_no_banlist": 6, "sin_mla_con_stock": 4, "sin_mla_sin_stock": 2, "sin_mla_nuevos": 1,
+        "sin_mla_no_banlist": 7, "sin_mla_con_stock": 5, "sin_mla_sin_stock": 2, "sin_mla_nuevos": 1,
     }  # fmt: skip
     for con_mla, expected in (("false", WITHOUT), ("true", WITH)):
         assert get(client, lector, stats, con_mla=con_mla)["total_productos"] == len(expected)
