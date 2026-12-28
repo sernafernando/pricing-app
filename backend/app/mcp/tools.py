@@ -367,7 +367,9 @@ CATALOG: tuple[ToolSpec, ...] = (
         "pubml_products",
         "/api/ml-publications/view/products",
         "Publicaciones ML: productos",
-        "Publicaciones ML, vista Producto: one row per product with its publications.",
+        "Publicaciones ML, vista Producto: one row per active product, the ones without publications included "
+        "(publications_count 0; con_mla=true leaves them out). A filter about publications lists only the ones that "
+        "have them.",
     ),
     ToolSpec(
         "pubml_groups",
@@ -379,7 +381,8 @@ CATALOG: tuple[ToolSpec, ...] = (
         "pubml_stats",
         "/api/ml-publications/view/stats",
         "Publicaciones ML: conteos",
-        "Facet counts of the Publicaciones ML filters for the current filter set.",
+        "Facet counts of the Publicaciones ML filters for the current filter set. tarjetas_sin_mla=true counts as "
+        "the Producto view does: its products without publications too.",
     ),
     ToolSpec(
         "pubml_kpis",

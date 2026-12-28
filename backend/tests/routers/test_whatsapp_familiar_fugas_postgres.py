@@ -475,6 +475,7 @@ _LECTORES = {
     "app/services/whatsapp_alta.py",
     "app/services/whatsapp_bandeja.py",
     "app/services/whatsapp/derivar.py",
+    "app/services/whatsapp/edicion.py",  # edit of a sent text: only after mensaje_legible (visible)
     "app/services/whatsapp/envios.py",
     # the "Estado de WhatsApp" panel: only the line's newest timestamp, familiar chats left out (its own test)
     "app/services/whatsapp/estado.py",

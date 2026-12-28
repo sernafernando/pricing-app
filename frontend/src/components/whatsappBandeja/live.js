@@ -12,16 +12,25 @@ export const TAB_ID = Math.random().toString(36).slice(2, 12);
 const OVERLAP = 50;
 // Our newest messages still without the blue ticks, asked again after a disconnection.
 const PENDING_TICKS = 100;
+// The messages of the last hour are asked again too: one may have been edited (up to 15 minutes after it was sent)
+// while the connection was down, however long that took to notice.
+const RECENT_MS = 60 * 60000;
+const RECENT = 100;
 const RETRY_CAP_MS = 30000;
 
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const byTime = (a, b) => Date.parse(a.ts) - Date.parse(b.ts) || a.id - b.id;
 
-/** The newer copy of a message; an answer that arrives late never takes back a tick or its time. */
+const editedAt = (m) => Date.parse(m.editado_at) || 0;
+
+/** The newer copy of a message; an answer that arrives late never takes back a tick, its time or an edit. */
 function newer(current, incoming) {
   const merged = {
     ...current,
     ...incoming,
+    ...(editedAt(current) > editedAt(incoming)
+      ? { texto: current.texto, editado: current.editado, editado_at: current.editado_at }
+      : {}),
     ack: current.ack == null ? incoming.ack : Math.max(current.ack, incoming.ack ?? 0),
     delivered_at: incoming.delivered_at ?? current.delivered_at,
     read_at: incoming.read_at ?? current.read_at,
@@ -56,13 +65,16 @@ export function mergeMessages(current, incoming, { hasOlder = false } = {}) {
   return { messages: changed ? [...known.values()].sort(byTime) : current, added };
 }
 
-/** What to ask for after a disconnection: everything stored since, and our messages whose ticks may have moved. */
-export function catchUpParams(messages) {
+/** What to ask for after a disconnection: everything stored since, our messages whose ticks may have moved, and
+ * the recent ones, which may have been edited. */
+export function catchUpParams(messages, now = Date.now()) {
   const newest = messages.reduce((max, m) => Math.max(max, m.id), 0);
   const ticks = messages.filter((m) => m.de_mi && (m.ack ?? 0) < 3).slice(-PENDING_TICKS);
+  const recent = messages.filter((m) => now - Date.parse(m.ts) < RECENT_MS).slice(-RECENT);
+  const again = [...new Set([...ticks, ...recent].map((m) => m.id))].sort((a, b) => a - b);
   return {
     after_id: Math.max(0, newest - OVERLAP),
-    ...(ticks.length ? { message_ids: ticks.map((m) => m.id).join(',') } : {}),
+    ...(again.length ? { message_ids: again.join(',') } : {}),
   };
 }
 

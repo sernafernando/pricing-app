@@ -1,5 +1,6 @@
-"""The only WAHA client that sends (W1): one text to one chat, `POST /api/sendText`, or one file, `POST /api/sendImage`
-(photos) / `POST /api/sendFile` (anything else, as a document), after reading the session's status (`GET /api/sessions/{session}`). Kept apart from the read-only `WahaClient`, so the read path (reconcile,
+"""The only WAHA client that sends (W1): one text to one chat, `POST /api/sendText`, one file, `POST /api/sendImage`
+(photos) / `POST /api/sendFile` (anything else, as a document), or the edit of a sent text,
+`PUT /api/{session}/chats/{chatId}/messages/{messageId}`, after reading the session's status (`GET /api/sessions/{session}`). Kept apart from the read-only `WahaClient`, so the read path (reconcile,
 media) can never send. Same allowlist and error hygiene: errors carry the status code or the exception type, never
 the URL, the body or the key."""
 
@@ -91,6 +92,21 @@ class WahaSender:
             raise WahaError(operacion, kind=type(exc).__name__) from None
         if response.status_code not in (200, 201):
             raise WahaError(operacion, status=response.status_code) from None
+        try:
+            answer = response.json()
+        except ValueError:
+            answer = None
+        return answer if isinstance(answer, dict) else {}
+
+    def edit_text(self, session: str, chat_id: str, message_id: str, text: str) -> dict[str, Any]:
+        """Change the text of message `message_id` (its WhatsApp id) of `chat_id`; returns WAHA's answer."""
+        ruta = f"/api/{quote(session, safe='')}/chats/{quote(chat_id, safe='')}/messages/{quote(message_id, safe='')}"
+        try:
+            response = self._http.put(ruta, json={"text": text})
+        except httpx.HTTPError as exc:
+            raise WahaError("editMessage", kind=type(exc).__name__) from None
+        if response.status_code not in (200, 201):
+            raise WahaError("editMessage", status=response.status_code) from None
         try:
             answer = response.json()
         except ValueError:

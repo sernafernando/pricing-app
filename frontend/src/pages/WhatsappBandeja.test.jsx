@@ -151,7 +151,7 @@ describe('WhatsappBandeja', () => {
     expect(within(conv).getByText('184 KB')).toBeInTheDocument();
     expect(within(conv).getByLabelText('Leído')).toBeInTheDocument();
     expect(within(conv).getByText('Vos')).toBeInTheDocument();
-    expect(within(conv).getByText('editado')).toBeInTheDocument();
+    expect(within(conv).getByText('Editado')).toBeInTheDocument();
     expect(within(conv).getByText('Mensaje eliminado')).toBeInTheDocument();
     const enlace = within(conv).getByRole('link', { name: 'https://tienda.test/f/12' });
     expect(enlace).toHaveAttribute('href', 'https://tienda.test/f/12');

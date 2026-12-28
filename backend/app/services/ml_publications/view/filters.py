@@ -160,6 +160,9 @@ class PublicationFilter:
     # and all their publications deleted (`product_select`); the publication views list nothing, since no publication
     # can match.
     sin_mla: bool = False
+    # `con_mla=true`: the Producto view leaves out the products without publications it lists by default
+    # (`lists_unpublished`). No meaning elsewhere: every row of the other views is a publication.
+    con_mla: bool = False
     listing: tuple[str, ...] = ()
     listing_exclude: tuple[str, ...] = ()  # `tipo_excluir`: the publications of NONE of these listing types
     link: tuple[str, ...] = ()
@@ -501,7 +504,8 @@ def parse_filter(
         nuevos=bool(nuevos_ultimos_7_dias),
         ingreso=_ingreso(ingreso),
         ingreso_dias=ingresos_stock.dias_validos(ingreso_dias),
-        sin_mla=con_mla is False,  # `true` is every row of this screen already: no filter
+        sin_mla=con_mla is False,
+        con_mla=con_mla is True,
         estado_mla=_estado_mla(estado_mla),
         markup_signs=tuple(
             (column, positive)
@@ -1582,7 +1586,12 @@ def product_conditions(f: PublicationFilter, *, audited: bool = False) -> list[C
     refused = publication_filter_in(f)
     if refused is not None:
         raise FilterError(refused, "does not apply to the products without MLA (con_mla=false)")
-    where = _without_mla(audited)
+    return [*_without_mla(audited), *_own_conditions(f)]
+
+
+def _own_conditions(f: PublicationFilter) -> list[ColumnElement]:
+    """The filters of `f` on a product that has no publication (`T.p`): the ones about the product."""
+    where: list[ColumnElement] = []
     if f.producto is not None:  # one product (the product panel asks its row this way)
         where.append(T.p.item_id == f.producto)
     if f.products is not None:
@@ -1611,6 +1620,25 @@ def product_conditions(f: PublicationFilter, *, audited: bool = False) -> list[C
 def product_select(f: PublicationFilter, *columns: Any, audited: bool = False) -> Select:
     """`SELECT <columns> FROM productos_erp p WHERE <the "Sin MLA" filter>`; no ORDER BY, no paging."""
     return select(*columns).select_from(T.p).where(*product_conditions(f, audited=audited))
+
+
+def lists_unpublished(f: PublicationFilter) -> bool:
+    """Whether the Producto view lists, among its rows, the active products without publications (owner, 2026-12-28):
+    unless `f` asks something of the publications, which they cannot answer. "Sin MLA" has its own rows
+    (`product_select`). "Estado MLA" is a product's filter that asks about its publications."""
+    return not f.sin_mla and not f.con_mla and f.estado_mla is None and publication_filter_in(f) is None
+
+
+def unpublished_select(f: PublicationFilter, *columns: Any) -> Select:
+    """`SELECT <columns>` of the products the Producto view lists on their own (`lists_unpublished`): no publication
+    of the screen carries them, with or without stock, and the exclusions of "Sin MLA" apply."""
+    for_sale = (~not_for_sale(), ~product_banlisted(), ~sin_mla_banlisted())
+    return select(*columns).select_from(T.p).where(without_listed_publication(), *for_sale, *_own_conditions(f))
+
+
+def all_deleted() -> ColumnElement:
+    """The product had publications and none of them is still there: the mark "Publicaciones borradas"."""
+    return and_(ever_linked(), T.p.item_id.not_in(published_products()))
 
 
 def product_colors_only(f: PublicationFilter) -> PublicationFilter:

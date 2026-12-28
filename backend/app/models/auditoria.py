@@ -112,6 +112,7 @@ class TipoAccion(str, enum.Enum):
     WHATSAPP_ACCESO_OTORGADO = "whatsapp_acceso_otorgado"
     WHATSAPP_ACCESO_REVOCADO = "whatsapp_acceso_revocado"
     WHATSAPP_MENSAJE_ENVIADO = "whatsapp_mensaje_enviado"  # W1: one row per send from the inbox
+    WHATSAPP_MENSAJE_EDITADO = "whatsapp_mensaje_editado"  # a sent text changed from the inbox: before and after
     WHATSAPP_CHAT_DERIVADO = "whatsapp_chat_derivado"  # W4: a chat handed off to a seller's own WhatsApp
     # An unanswered chat closed ("Contactado por mail" / "Listo (no requiere respuesta)") or reopened (Deshacer).
     WHATSAPP_CHAT_CIERRE = "whatsapp_chat_cierre"
@@ -192,6 +193,7 @@ ENTIDAD_POR_TIPO = {
     TipoAccion.WHATSAPP_ACCESO_REVOCADO: ENTIDAD_CLIENTE,
     TipoAccion.WHATSAPP_CHAT_ESTADO: ENTIDAD_WHATSAPP_CHAT,
     TipoAccion.WHATSAPP_MENSAJE_ENVIADO: ENTIDAD_WHATSAPP_CHAT,
+    TipoAccion.WHATSAPP_MENSAJE_EDITADO: ENTIDAD_WHATSAPP_CHAT,
     TipoAccion.WHATSAPP_CHAT_DERIVADO: ENTIDAD_WHATSAPP_CHAT,
     TipoAccion.WHATSAPP_CHAT_CIERRE: ENTIDAD_WHATSAPP_CHAT,
     TipoAccion.WHATSAPP_INTERNO_AGREGADO: ENTIDAD_WHATSAPP_INTERNO,

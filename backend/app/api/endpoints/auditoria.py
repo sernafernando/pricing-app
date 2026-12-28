@@ -10,6 +10,7 @@ from app.models.auditoria import ENTIDAD_TN_PRODUCTO, Auditoria, TipoAccion, es_
 from app.services.auditoria_costos import ocultas_para
 from app.services.mail.bandeja import auditoria_visible
 from app.services.whatsapp_accesos import auditoria_oculta
+from app.services.whatsapp_bandeja import auditoria_sin_texto, sin_texto
 from pydantic import BaseModel, ConfigDict
 from datetime import datetime
 
@@ -200,7 +201,8 @@ def listar_auditoria_general(
 ):
     """Lista registros de auditoría general con filtros. Las filas de WhatsApp de un chat familiar solo las ve el
     dueño de su línea (handoffs/whatsapp-familiar-plan.md): el envío nombra la línea y el número del familiar. Las de mail (para, CC,
-    asunto), solo quien lee ese buzón en Mail (`auditoria_visible`)."""
+    asunto), solo quien lee ese buzón en Mail (`auditoria_visible`). El texto de
+    un mensaje de WhatsApp editado, solo quien lee ese chat en la Bandeja: los demás ven la fila sin el texto."""
 
     query = (
         db.query(Auditoria, Usuario)
@@ -243,6 +245,12 @@ def listar_auditoria_general(
     offset = (page - 1) * page_size
     results = query.offset(offset).limit(page_size).all()
     ocultas = ocultas_para(db, current_user)
+    ocultar_texto = auditoria_sin_texto(db, current_user, [auditoria for auditoria, _ in results])
+
+    def valores(auditoria: Auditoria, crudos: Optional[dict]) -> Optional[dict]:
+        if auditoria.id in ocultar_texto:
+            crudos = sin_texto(crudos)
+        return ocultas.valores(auditoria.tipo_accion, crudos)
 
     registros = [
         AuditoriaGeneralResponse(
@@ -251,8 +259,8 @@ def listar_auditoria_general(
             usuario_id=auditoria.usuario_id,
             usuario_nombre=usuario.nombre,
             tipo_accion=auditoria.tipo_accion,
-            valores_anteriores=ocultas.valores(auditoria.tipo_accion, auditoria.valores_anteriores),
-            valores_nuevos=ocultas.valores(auditoria.tipo_accion, auditoria.valores_nuevos),
+            valores_anteriores=valores(auditoria, auditoria.valores_anteriores),
+            valores_nuevos=valores(auditoria, auditoria.valores_nuevos),
             es_masivo=auditoria.es_masivo,
             productos_afectados=auditoria.productos_afectados,
             comentario=auditoria.comentario,

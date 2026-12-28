@@ -246,6 +246,12 @@
   cursor: pointer;
 }
 
+/* The toggle's place in a row that has nothing to open: the names stay in one column. */
+.toggleSpace {
+  flex-shrink: 0;
+  width: 24px;
+}
+
 .toggle:hover {
   background: var(--cf-bg-hover);
   color: var(--cf-text-primary);

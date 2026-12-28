@@ -659,6 +659,14 @@ export const SIN_MLA_ROWS = [
   withoutMla(4106, 'Antena sectorial sin publicar', { marca: 'UBIQUITI', stock: 0 }),
 ];
 
+/** The Producto view with nothing filtered: the products without publications after the ones that sell. */
+export const MIXED_ROWS = [
+  ...PRODUCT_ROWS,
+  withoutMla(4105, 'Switch de 8 puertos sin publicar', { marca: 'MERCUSYS', stock: 3 }),
+  withoutMla(4107, 'Kit de montaje con una descripción bastante larga para ver cómo corta junto a la marca', { stock: 7, all_deleted: true }),
+  withoutMla(4106, 'Antena sectorial sin publicar', { marca: 'UBIQUITI', stock: 0 }),
+];
+
 export const productsResponse = (rows = PRODUCT_ROWS, overrides = {}) => ({
   rows,
   total: rows.length,

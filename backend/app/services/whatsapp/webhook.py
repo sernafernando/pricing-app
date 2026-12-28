@@ -2,7 +2,7 @@
 Pricing asking every 5 minutes; the poll (`whatsapp.reconcile`) stays as the slower fallback.
 
 WAHA signs every body with HMAC-SHA512 and the session's `hmac.key` (`X-Webhook-Hmac`, hex). Only `message`,
-`message.any` and `message.ack` are read; a message is stored with the poller's own upsert (`store_messages`,
+`message.any`, `message.ack` and `message.edited` are read; a message is stored with the poller's own upsert (`store_messages`,
 idempotent on the message id), so the webhook, its retries and the poll never store a message twice. WhatsApp is only
 read here: the one WAHA call is the GET of the LID map, and only for a chat whose LID no stored chat knows yet.
 Nothing here logs a message text, a phone or the key.
@@ -16,6 +16,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any, Callable, Mapping, Optional
 
 from app.models.whatsapp import WhatsappChat, WhatsappMessage, WhatsappPhone
+from app.services.whatsapp import edicion
 from app.services.whatsapp.live import Changes, publish_changes
 from app.services.whatsapp.messages import chat_jid, map_message
 from app.services.whatsapp.numero import numero_de, rechazo
@@ -24,8 +25,9 @@ from app.services.whatsapp_accesos import es_familiar
 
 EVENTOS_MENSAJE = frozenset({"message", "message.any"})
 EVENTO_ACK = "message.ack"
+EVENTO_EDICION = "message.edited"
 ENTREGADO, LEIDO = 2, 3  # WAHA's ack: DEVICE, READ
-SIN_MENSAJE = "sin_mensaje"  # an ack whose message is not stored (yet)
+SIN_MENSAJE = "sin_mensaje"  # an ack or an edit whose message is not stored (yet)
 _RELOJ = timedelta(minutes=1)  # slack between WhatsApp's clock and WAHA's
 # A signed event older than this is refused (a replay); the timestamp read is the body's, which the HMAC covers.
 MAX_ANTIGUEDAD = timedelta(minutes=10)
@@ -156,7 +158,7 @@ def procesar_evento(
 ) -> str:
     """Store one verified event; returns what happened (for the log: never a text or a phone)."""
     tipo, payload = evento.get("event"), evento.get("payload")
-    if tipo not in EVENTOS_MENSAJE and tipo != EVENTO_ACK:
+    if tipo not in EVENTOS_MENSAJE and tipo not in (EVENTO_ACK, EVENTO_EDICION):
         return "ignorado"
     if not isinstance(payload, Mapping):
         return "sin_datos"
@@ -173,14 +175,19 @@ def procesar_evento(
         if motivo is not None:
             return motivo
         changes = Changes()
-        resultado = (
-            _guardar_mensaje(db, phone, payload, client_factory, changes)
-            if tipo in EVENTOS_MENSAJE
-            else _subir_ack(db, phone, payload, _hora_evento(evento, ahora), changes)
-        )
+        waha_id = payload.get("id")
+        if tipo in EVENTOS_MENSAJE:
+            resultado = _guardar_mensaje(db, phone, payload, client_factory, changes)
+        elif tipo == EVENTO_ACK:
+            resultado = _subir_ack(db, phone, payload, _hora_evento(evento, ahora), changes)
+        else:
+            waha_id = edicion.id_guardado(
+                db, phone, payload
+            )  # the edited message: the edit has an id of its own, never stored
+            resultado = edicion.recibir(db, phone, waha_id, payload, changes) or SIN_MENSAJE
         # The poll reads this: a line fed by the webhook is polled every 30 minutes instead of 5. Not for a familiar
         # chat's event: the line's webhook time (and so its poll mode) must never tell anyone a familiar was active.
-        if not _de_familiar(db, phone.id, payload.get("id")):
+        if not _de_familiar(db, phone.id, waha_id):
             phone.webhook_last_at = ahora
         db.commit()
         publish_changes(db, changes)

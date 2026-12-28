@@ -9,6 +9,9 @@ from pathlib import Path
 
 from app.main import app
 from app.mcp import lectura, tools
+from app.models.auditoria import Auditoria, TipoAccion, de_entidad
+from app.models.whatsapp import WhatsappChat, WhatsappPhone
+from tests.mcp.conftest import call_tool, connect, tool_text
 
 APP = Path(__file__).resolve().parents[2] / "app"
 LECTORES = re.compile(
@@ -31,6 +34,7 @@ CONOCIDOS = {
     "services/crm_clasificaciones.py",  # the shared cierre mark: the chat's last messages' times, after the router check
     "services/crm_nuevos_clientes.py",  # CRM conversions: joins chats only to leave familiar ones out
     "services/crm_whatsapp_conversaciones.py",  # CRM daily activity: familiar and internal chats out, ts/from_me only
+    "services/whatsapp/edicion.py",  # edits: after mensaje_legible (familiar out), and the webhook ingest
     "services/whatsapp/envios.py",
     "services/whatsapp/estado.py",  # the Estado panel: familiar chats left out for everyone
     "services/whatsapp/reconcile.py",
@@ -56,3 +60,39 @@ def test_only_the_known_modules_read_whatsapp_chats_or_messages():
     lectores = {str(p.relative_to(APP)) for p in APP.rglob("*.py") if LECTORES.search(p.read_text(encoding="utf-8"))}
     assert not any(x.startswith("mcp/") or "export" in x for x in lectores), lectores
     assert lectores == CONOCIDOS, (sorted(lectores - CONOCIDOS), sorted(CONOCIDOS - lectores))
+
+
+def test_the_audit_log_gives_an_edited_messages_text_only_to_who_reads_its_line(
+    mcp_client, mcp_user, rol_admin, grant_permiso, db
+):
+    phone = WhatsappPhone(session="Prueba", label="General", active=True)
+    db.add(phone)
+    db.flush()
+    peer = "5491100000200"
+    chat = WhatsappChat(phone_id=phone.id, chat_key=peer, jid=f"{peer}@c.us", peer_phone=peer, is_group=False)
+    db.add(chat)
+    db.flush()
+    db.add(
+        Auditoria(
+            **de_entidad(TipoAccion.WHATSAPP_MENSAJE_EDITADO, chat.id),
+            usuario_id=mcp_user.id,
+            tipo_accion=TipoAccion.WHATSAPP_MENSAJE_EDITADO,
+            valores_anteriores={"texto": "texto viejo"},
+            valores_nuevos={"texto": "texto nuevo"},
+        )
+    )
+    db.commit()
+    grant_permiso(rol_admin, "productos.ver_auditoria")
+    conn = connect(mcp_client, mcp_user)
+
+    def leer() -> str:
+        result = call_tool(mcp_client, conn.headers, lectura.CONSULTAR, {"endpoint": "auditoria", "argumentos": {}})
+        assert result["isError"] is False, tool_text(result)
+        return tool_text(result)
+
+    oculto = leer()
+    assert "whatsapp_mensaje_editado" in oculto
+    assert "texto viejo" not in oculto and "texto nuevo" not in oculto
+    grant_permiso(rol_admin, "whatsapp.ver")
+    visible = leer()
+    assert "texto viejo" in visible and "texto nuevo" in visible
