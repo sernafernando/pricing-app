@@ -12,7 +12,7 @@ from tests.migrations import test_migration_20270187_mail_templates_postgres as 
 from tests.migrations.test_migration_20270187_mail_templates_postgres import engine  # noqa: F401 - the fixture
 
 SERIALS = """
-SELECT p.code, p.stock, count(s.id) FILTER (WHERE NOT s.sold), count(s.id) FILTER (WHERE s.sold)
+SELECT p.code, p.units, count(s.id) FILTER (WHERE NOT s.sold), count(s.id) FILTER (WHERE s.sold)
 FROM trial_products p LEFT JOIN product_serials s USING (item_id) WHERE p.needs_serial GROUP BY 1, 2 ORDER BY 1
 """
 # A PC costs and is sold for what its parts are.
@@ -29,10 +29,10 @@ def test_upgrade_and_downgrade(engine, monkeypatch) -> None:  # noqa: F811
     monkeypatch.setattr(base, "_REVISION", "20270204_trial_products")
     base._step(engine, "upgrade")
     with engine.begin() as conn:
-        products = conn.execute(text("SELECT item_id, code, ean, stock FROM trial_products ORDER BY item_id")).all()
+        products = conn.execute(text("SELECT item_id, code, ean, units FROM trial_products ORDER BY item_id")).all()
         assert [p.item_id for p in products] == list(range(FIRST_TRIAL_ITEM, FIRST_TRIAL_ITEM + 11))
         assert all(p.code.startswith("PRUEBA-") and es_gtin(p.ean) for p in products)
-        assert [p.code for p in products if p.stock is None] == [
+        assert [p.code for p in products if p.units is None] == [
             "PRUEBA-ILIMITADO",
             "PRUEBA-PC-A",
             "PRUEBA-PC-B",

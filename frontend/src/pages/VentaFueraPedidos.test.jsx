@@ -10,6 +10,7 @@ import {
   APAGADO,
   CABLE,
   EN_ODOO,
+  MONITOR_PRUEBA,
   MOUSE,
   OPCIONES,
   PASANDO,
@@ -80,6 +81,22 @@ async function abrirBorrador(user) {
 }
 
 describe('Venta por fuera', () => {
+  it('marks a trial product where it is chosen and in its line, and no other', async () => {
+    const user = userEvent.setup();
+    api.get.mockImplementation(responder({ '/productos': [CABLE, MONITOR_PRUEBA] }));
+    render(<VentaFueraPedidos />);
+    await empezar(user);
+    await user.type(screen.getByRole('searchbox', { name: 'Producto' }), 'prueba');
+    const results = within(await screen.findByRole('list', { name: 'Resultados: Producto' }));
+    expect(results.getByRole('button', { name: /Cable de red/ })).not.toHaveTextContent('de prueba');
+    expect(results.getByRole('button', { name: /Monitor de prueba/ })).toHaveTextContent('Producto de prueba');
+    await user.click(results.getByRole('button', { name: /Monitor de prueba/ }));
+    const line = campo('Cantidad', 'Monitor de prueba').closest('li');
+    expect(within(line).getByText('Producto de prueba')).toBeVisible();
+    await buscar(user, 'Producto', 'cable', /Cable de red/);
+    expect(screen.getAllByText('Producto de prueba')).toHaveLength(1);
+  });
+
   it('enters a sale: customer, seller, a price of Tienda and a typed one', async () => {
     const user = userEvent.setup();
     render(<VentaFueraPedidos />);

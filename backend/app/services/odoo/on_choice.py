@@ -22,6 +22,7 @@ from app.models.configuracion import Configuracion
 from app.models.odoo_cliente import ODOO_PENDIENTE, OdooCliente
 from app.models.odoo_producto import PENDIENTE, OdooProducto
 from app.services.odoo import clientes, clientes_carga, productos
+from app.services.trial_products import is_trial
 
 SWITCH = "odoo.on_choice"
 ON = "activa"
@@ -86,7 +87,7 @@ def ask_products(db: Session, item_ids: Iterable[int]) -> None:
         return
     db.execute(
         insert(OdooProducto)
-        .values([{"pricing_item_id": i, "gbp_item_id": i, "estado": PENDIENTE} for i in ids])
+        .values([{"pricing_item_id": i, "gbp_item_id": None if is_trial(i) else i, "estado": PENDIENTE} for i in ids])
         .on_conflict_do_nothing()
     )
     db.execute(

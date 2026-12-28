@@ -6,7 +6,7 @@ Create Date: 2026-12-28
 
 odoo-roadmap J, part 3. Three new tables and the permission `ventas_fuera.use_trial_products`, for ADMIN only.
 Nothing that exists changes, and nothing is written in GBP nor in Odoo.
-- PRUEBA-SERIE has one unit more than free serials, to try giving a unit its number, and one serial already sold.
+- PRUEBA-SERIE has one unit that arrived and has no serial yet, so it is not stock, to try giving it its number, and one serial already sold.
 - The EANs start with 2, the range of a shop's own codes: no maker uses them.
 down_revision must be the single alembic head of origin/main at merge; re-chain it if main advanced.
 """
@@ -24,7 +24,7 @@ depends_on: Union[str, Sequence[str], None] = None
 CODIGO = "ventas_fuera.use_trial_products"
 BASE = 900_000_000
 
-# number, code, name, EAN, VAT, cost, price, stock (None: unlimited, or built from its parts), needs a serial
+# number, code, name, EAN, VAT, cost, price, units (None: unlimited, or built from its parts), needs a serial
 PRODUCTS = [
     (1, "PRUEBA-SERIE", "Monitor de prueba", "2900000000018", "21", 100000, 130000, 10, True),
     (2, "PRUEBA-SINSERIE", "Mouse de prueba", "2900000000025", "21", 10000, 13000, 50, False),
@@ -69,12 +69,12 @@ ALREADY_SOLD = {1: 1}
 
 
 def _serials() -> list[dict]:
-    """One per unit, numbered by product; those already sold come after the free ones and are not in the stock."""
+    """One per unit, numbered by product; those already sold come after the free ones and are not here any more."""
     rows = []
-    for number, code, *_, stock, needs_serial in PRODUCTS:
+    for number, code, *_, units, needs_serial in PRODUCTS:
         if not needs_serial:
             continue
-        free = stock - WITHOUT_SERIAL_YET.get(number, 0)
+        free = units - WITHOUT_SERIAL_YET.get(number, 0)
         for n in range(1, free + ALREADY_SOLD.get(number, 0) + 1):
             rows.append({"item_id": BASE + number, "serial": f"{code}-{n:04d}", "sold": n > free})
     return rows
@@ -90,11 +90,11 @@ def upgrade() -> None:
         sa.Column("vat", sa.Numeric(4, 2), nullable=False),
         sa.Column("cost", sa.Numeric(18, 2), nullable=False),
         sa.Column("price", sa.Numeric(18, 2), nullable=False),
-        sa.Column("stock", sa.Integer(), nullable=True),
+        sa.Column("units", sa.Integer(), nullable=True),
         sa.Column("needs_serial", sa.Boolean(), nullable=False, server_default=sa.false()),
         sa.Column("active", sa.Boolean(), nullable=False, server_default=sa.true()),
         sa.CheckConstraint(f"item_id >= {BASE + 1}", name="ck_trial_products_item_id"),
-        sa.CheckConstraint("stock >= 0", name="ck_trial_products_stock"),
+        sa.CheckConstraint("units >= 0", name="ck_trial_products_units"),
         sa.CheckConstraint("vat IN (10.5, 21)", name="ck_trial_products_vat"),
     )
     parts = op.create_table(
@@ -117,12 +117,12 @@ def upgrade() -> None:
         sa.Column("serial", sa.String(100), nullable=False),
         sa.Column("sold", sa.Boolean(), nullable=False, server_default=sa.false()),
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()),
-        sa.CheckConstraint("serial = btrim(serial) AND serial <> ''", name="ck_product_serials_serial"),
+        sa.CheckConstraint("serial = trim(serial) AND serial <> ''", name="ck_product_serials_serial"),
     )
     op.create_index("uq_product_serials_serial", "product_serials", [sa.text("upper(serial)")], unique=True)
     op.create_index("ix_product_serials_item_id", "product_serials", ["item_id"])
 
-    fields = ("item_id", "code", "name", "ean", "vat", "cost", "price", "stock", "needs_serial")
+    fields = ("item_id", "code", "name", "ean", "vat", "cost", "price", "units", "needs_serial")
     op.bulk_insert(products, [dict(zip(fields, (BASE + number, *rest))) for number, *rest in PRODUCTS])
     op.bulk_insert(parts, [{"item_id": BASE + pc, "part_item_id": BASE + part, "quantity": n} for pc, part, n in PARTS])
     op.bulk_insert(serials, _serials())

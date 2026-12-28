@@ -121,7 +121,7 @@ def productos(
     q: str = _Busqueda, db: Session = Depends(get_db), usuario: Usuario = Depends(_puede)
 ) -> list[ProductoOut]:
     """Products by code or description, with today's prices of Tienda."""
-    return servicio.buscar_productos(db, q, servicio.ve_markup(db, usuario))
+    return servicio.buscar_productos(db, usuario, q)
 
 
 @router.get("/productos/elegidos", response_model=list[ProductoOut])
@@ -131,7 +131,7 @@ def productos_elegidos(
     usuario: Usuario = Depends(_puede),
 ) -> list[ProductoOut]:
     """The products of a draft that is opened again, with their prices of now."""
-    return servicio.leer_productos(db, item_id, servicio.ve_markup(db, usuario))
+    return servicio.leer_productos(db, usuario, item_id)
 
 
 @router.post("/calcular", response_model=CalculoOut)
@@ -141,10 +141,10 @@ def calcular(datos: CalculoIn, db: Session = Depends(get_db), usuario: Usuario =
         return servicio.calcular(db, usuario, datos)
 
 
-@router.post("/odoo", response_model=OdooOut, status_code=status.HTTP_202_ACCEPTED, dependencies=[Depends(_puede)])
-def pasar_a_odoo(datos: OdooIn, db: Session = Depends(get_db)) -> OdooOut:
+@router.post("/odoo", response_model=OdooOut, status_code=status.HTTP_202_ACCEPTED)
+def pasar_a_odoo(datos: OdooIn, db: Session = Depends(get_db), usuario: Usuario = Depends(_puede)) -> OdooOut:
     """The customer and products just chosen: the ones that are not in Odoo go by themselves, nobody waits for it."""
-    return servicio.pasar_a_odoo(db, datos.cust_id, datos.item_ids)
+    return servicio.pasar_a_odoo(db, usuario, datos.cust_id, datos.item_ids)
 
 
 @router.get("/odoo", response_model=OdooOut, dependencies=[Depends(_puede)])

@@ -25,6 +25,7 @@ from app.models.producto_propio import ProductoPropio
 from app.models.tb_brand import TBBrand
 from app.models.tb_category import TBCategory
 from app.models.tb_item import TBItem
+from app.models.trial_product import FIRST_TRIAL_ITEM, TrialProduct, TrialProductPart
 from app.models.tb_item_taxes import TBItemTaxes
 from app.models.tb_subcategory import TBSubCategory
 from app.models.tb_tax_name import TBTaxName
@@ -54,6 +55,8 @@ _TABLAS = [
         ProductoPropio,
         ComboComponente,
         Configuracion,
+        TrialProduct,
+        TrialProductPart,
     )
 ]
 EAN_A, EAN_B = "4006381333931", "5901234123457"
@@ -779,3 +782,45 @@ def test_the_migration_matches_the_model_and_its_downgrade_drops_it() -> None:
         run_migration(eng, "downgrade", _PATH)
         with eng.connect() as conn:
             assert conn.execute(text("SELECT to_regclass('odoo_productos')")).scalar() is None
+
+
+def test_a_trial_product_goes_with_its_own_data_and_no_gbp_number(sesion, odoo) -> None:
+    _item(sesion, 1)
+    unit, unlimited, pc = FIRST_TRIAL_ITEM, FIRST_TRIAL_ITEM + 1, FIRST_TRIAL_ITEM + 2
+    with sesion() as db:
+        for item_id, code, units, needs_serial, active in (
+            (unit, "PRUEBA-SERIE", 10, True, True),
+            (unlimited, "PRUEBA-ILIMITADO", None, False, True),
+            (pc, "PRUEBA-PC", None, False, False),
+        ):
+            db.add(
+                TrialProduct(
+                    item_id=item_id,
+                    code=code,
+                    name=f"{code} de prueba",
+                    ean={unit: "2900000000018", unlimited: "2900000000025", pc: "2900000000032"}[item_id],
+                    vat="10.5" if item_id == pc else "21",
+                    cost=1,
+                    price=2,
+                    units=units,
+                    needs_serial=needs_serial,
+                    active=active,
+                )
+            )
+        db.flush()
+        db.add(TrialProductPart(item_id=pc, part_item_id=unit, quantity=1))
+    odoo.con_stock = True
+
+    assert servicio.ejecutar(aplicar=True).creados == 4
+
+    sent = {i: odoo.por_numero(i) for i in (unit, unlimited, pc)}
+    assert {i: (p["type"], p["is_storable"], p["tracking"], p["active"]) for i, p in sent.items()} == {
+        unit: ("consu", True, "serial", True),
+        unlimited: ("service", False, "none", True),
+        pc: ("consu", False, "none", False),
+    }
+    assert (sent[unit]["default_code"], sent[unit]["barcode"]) == ("PRUEBA-SERIE", "2900000000018")
+    assert sent[unit]["taxes_id"] != sent[pc]["taxes_id"]
+    with sesion() as db:
+        assert (db.get(OdooProducto, unit).gbp_item_id, db.get(OdooProducto, 1).gbp_item_id) == (None, 1)
+    assert servicio.ejecutar(aplicar=True).sin_cambios == 4

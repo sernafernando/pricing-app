@@ -15,6 +15,7 @@ from app.models.usuario import Usuario
 from app.services.permisos_service import PermisosService
 
 PERMISSION = "ventas_fuera.use_trial_products"
+NOT_INVOICED = "Es un producto de prueba: no se puede facturar de verdad"
 
 
 def is_trial(item_id: int) -> bool:
