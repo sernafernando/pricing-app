@@ -125,6 +125,7 @@ from app.routers import (
     whatsapp_lineas,
     whatsapp_vinculacion,
     whatsapp_webhook,
+    mercadopago,
     nubimetrics,
     producto_specs,
     catalogo_equipos,
@@ -513,6 +514,7 @@ app.include_router(whatsapp_lineas.router, prefix="/api")
 app.include_router(whatsapp_vinculacion.router, prefix="/api")
 app.include_router(whatsapp_webhook.router, prefix="/api")
 app.include_router(nubimetrics.router, prefix="/api")
+app.include_router(mercadopago.router, prefix="/api")
 app.include_router(producto_specs.router, prefix="/api")
 app.include_router(catalogo_equipos.router, prefix="/api")
 app.include_router(producto_categorias.router, prefix="/api")
