@@ -66,6 +66,7 @@ class Linea:
     activa: bool
     owner: Optional[Dueno]
     familiares: int
+    numero: Optional[str] = None
 
 
 @dataclass
@@ -116,7 +117,7 @@ def _lineas(db: Session, *condiciones) -> List[Linea]:
         .order_by(P.id)
     ).all()
     return [
-        Linea(p.id, p.session, p.label, bool(p.active), Dueno(u.id, _nombre(u)) if u else None, n or 0)
+        Linea(p.id, p.session, p.label, bool(p.active), Dueno(u.id, _nombre(u)) if u else None, n or 0, p.numero)
         for p, u, n in filas
     ]
 
@@ -149,7 +150,14 @@ def _nombre_libre(db: Session, label: str, propio: Optional[int]) -> None:
         raise LineaError("Ya hay una línea con ese nombre", status=409, codigo="nombre_existente")
 
 
-def crear(db: Session, usuario: Usuario, session: str, label: str, owner_usuario_id: Optional[int]) -> Linea:
+def crear(
+    db: Session,
+    usuario: Usuario,
+    session: str,
+    label: str,
+    owner_usuario_id: Optional[int],
+    numero: Optional[str] = None,
+) -> Linea:
     """A new line, always inactive: nothing is ingested until it is activated. 409 `sesion_existente` or
     `nombre_existente`."""
     session, label = session.strip(), label.strip()
@@ -167,6 +175,7 @@ def crear(db: Session, usuario: Usuario, session: str, label: str, owner_usuario
         owner_usuario_id=owner,
         owner_asignado_por=usuario.id if owner is not None else None,
         active=False,
+        numero=whatsapp_internos.telefono(numero) if numero else None,
     )
     db.add(phone)
     db.flush()
@@ -177,17 +186,34 @@ def crear(db: Session, usuario: Usuario, session: str, label: str, owner_usuario
     return _salida(db, phone)
 
 
+def _editable(phone: WhatsappPhone) -> dict:
+    """What an edit may change, as the audit keeps it: of the line's number, its last 4 digits."""
+    return {
+        "label": phone.label,
+        "owner_usuario_id": phone.owner_usuario_id,
+        "activa": bool(phone.active),
+        "numero": phone.numero[-4:] if phone.numero else None,
+    }
+
+
 def editar(db: Session, usuario: Usuario, phone_id: int, cambios: dict, confirmar_sin_familiares: bool) -> Linea:
     """Change the label, the owner (None = no owner) or `activa`. Activating a line without familiar numbers is 409
     `sin_familiares` unless confirmed."""
     phone = _linea(db, phone_id)
-    antes = {"label": phone.label, "owner_usuario_id": phone.owner_usuario_id, "activa": bool(phone.active)}
+    antes = _editable(phone)
     if "label" in cambios and cambios["label"] is not None:
         label = cambios["label"].strip()
         if not label:
             raise LineaError("Falta el nombre", status=422)
         _nombre_libre(db, label, phone.id)
         phone.label = label
+    if "numero" in cambios:
+        nuevo_numero = whatsapp_internos.telefono(cambios["numero"]) if cambios["numero"] else None
+        if nuevo_numero != phone.numero:
+            phone.numero = nuevo_numero
+            # The phone connected now was judged by the old number: never one "scanned with another number" to log out.
+            phone.vinculando_usuario_id = phone.vinculando_desde = None
+            phone.vinculando_qr_at = phone.vinculando_qr_usuario_id = None
     if "owner_usuario_id" in cambios:
         nuevo = _owner_valido(db, cambios["owner_usuario_id"])
         if nuevo != phone.owner_usuario_id:
@@ -204,7 +230,7 @@ def editar(db: Session, usuario: Usuario, phone_id: int, cambios: dict, confirma
                     codigo="sin_familiares",
                 )
         phone.active = bool(cambios["activa"])
-    despues = {"label": phone.label, "owner_usuario_id": phone.owner_usuario_id, "activa": bool(phone.active)}
+    despues = _editable(phone)
     if despues != antes:
         _auditar(db, usuario.id, TipoAccion.WHATSAPP_LINEA_EDITADA, phone.id, antes, despues)
     db.commit()

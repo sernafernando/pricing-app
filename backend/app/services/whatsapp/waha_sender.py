@@ -12,7 +12,7 @@ from urllib.parse import quote
 
 import httpx
 
-from app.services.whatsapp.waha_client import WahaError, http_waha
+from app.services.whatsapp.waha_client import SesionWaha, WahaError, http_waha, leer_sesion
 
 
 # Photos WhatsApp shows inline (`sendImage`); a GIF or anything else goes as a document (`sendFile`).
@@ -28,8 +28,9 @@ class WahaSender:
     def close(self) -> None:
         self._http.close()
 
-    def session_status(self, session: str) -> Optional[str]:
-        """The session's status (WORKING when it can send; STOPPED, STARTING, SCAN_QR_CODE, FAILED otherwise)."""
+    def session_info(self, session: str) -> SesionWaha:
+        """The session's status (WORKING when it can send; STOPPED, STARTING, SCAN_QR_CODE, FAILED otherwise) and the
+        number connected to it."""
         try:
             response = self._http.get(f"/api/sessions/{quote(session, safe='')}")
         except httpx.HTTPError as exc:
@@ -40,7 +41,7 @@ class WahaSender:
             answer = response.json()
         except ValueError:
             answer = None
-        return answer.get("status") if isinstance(answer, dict) else None
+        return leer_sesion(answer)
 
     def send_text(self, session: str, chat_id: str, text: str, reply_to: Optional[str] = None) -> dict[str, Any]:
         """Send `text` to `chat_id` from `session`, quoting message `reply_to` (a WhatsApp message id) if given;

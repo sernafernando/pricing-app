@@ -15,6 +15,7 @@ import pytest
 from sqlalchemy import create_engine, text
 from sqlalchemy.orm import Session, sessionmaker
 
+from app.services.whatsapp.waha_client import SesionWaha
 from app.models.auditoria import Auditoria
 from app.models.anura import AnuraLlamada
 from app.models.crm_clasificacion import CrmClasificacion
@@ -130,8 +131,10 @@ def escena(db):
     """A seller line with a familiar number PRE-LOADED before any chat exists, then a customer and the familiar
     writing in; the same familiar number also writes on the shared line (there it is no familiar)."""
     db.add(TBCustomer(comp_id=1, cust_id=100, cust_name="CLIENTE UNO", cust_cellphone="1100000002"))
-    general = WhatsappPhone(session="Ventas_Prueba", label="General")
-    agus = WhatsappPhone(session="Vendedor_Prueba", label="Vendedor", sm_id=31, owner_usuario_id=1)
+    general = WhatsappPhone(session="Ventas_Prueba", label="General", numero="5491100000860")
+    agus = WhatsappPhone(
+        session="Vendedor_Prueba", label="Vendedor", sm_id=31, owner_usuario_id=1, numero="5491100000860"
+    )
     db.add_all([general, agus])
     db.flush()
     db.add(WhatsappFamiliar(phone_id=agus.id, numero=FAMILIAR, created_by=1, duenio_usuario_id=1))
@@ -212,7 +215,8 @@ def test_a_familiar_chat_is_hidden_from_everyone_but_the_line_owner(db, escena, 
 def test_a_non_owner_cannot_send_to_a_familiar_chat_and_waha_is_never_called(db, escena):
     pedidos = []
     sender = SimpleNamespace(
-        session_status=lambda session: "WORKING", send_text=lambda *a, **k: pedidos.append(a) or {}
+        session_info=lambda session: SesionWaha("WORKING", "5491100000860"),
+        send_text=lambda *a, **k: pedidos.append(a) or {},
     )
     usuario = SimpleNamespace(id=5, sm_id=31)  # may write on the line (same vendedor), but owns nothing
     with pytest.raises(ContactoError) as error:
@@ -260,7 +264,9 @@ def test_config_preloads_a_number_then_never_reads_its_chat(db):
     ingested; config (even reading every line) gets nothing, the owner gets it."""
     from app.services import whatsapp_lineas
 
-    agus = WhatsappPhone(session="Vendedor_Prueba", label="Vendedor", owner_usuario_id=1, active=False)
+    agus = WhatsappPhone(
+        session="Vendedor_Prueba", label="Vendedor", owner_usuario_id=1, active=False, numero="5491100000860"
+    )
     db.add(agus)
     db.commit()
     config = SimpleNamespace(id=2)
@@ -299,7 +305,9 @@ def test_a_concurrent_preload_of_the_same_number_counts_it_as_already_there(db):
 
     from app.services import whatsapp_lineas
 
-    agus = WhatsappPhone(session="Vendedor_Prueba", label="Vendedor", owner_usuario_id=1, active=False)
+    agus = WhatsappPhone(
+        session="Vendedor_Prueba", label="Vendedor", owner_usuario_id=1, active=False, numero="5491100000860"
+    )
     db.add(agus)
     db.commit()
     engine = db.get_bind()
@@ -332,7 +340,9 @@ def test_a_mark_racing_a_preload_of_the_same_number_is_no_500(db):
 
     from app.services import whatsapp_lineas
 
-    agus = WhatsappPhone(session="Vendedor_Prueba", label="Vendedor", sm_id=31, owner_usuario_id=1)
+    agus = WhatsappPhone(
+        session="Vendedor_Prueba", label="Vendedor", sm_id=31, owner_usuario_id=1, numero="5491100000860"
+    )
     db.add(agus)
     db.commit()
     chat = _ingerir(db, agus, FAMILIAR, "false_m1", AHORA - H)

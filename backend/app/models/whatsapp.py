@@ -46,6 +46,18 @@ class WhatsappPhone(Base):
     pass_newest = Column(DateTime(timezone=True), nullable=True)
     last_reconciled_at = Column(DateTime(timezone=True), nullable=True)
     webhook_last_at = Column(DateTime(timezone=True), nullable=True)
+    # The line's own number (549…), the only phone whose chats are stored (`whatsapp.numero`). NULL = not known yet.
+    numero = Column(String(20), nullable=True)
+    # Who is linking the line's phone, since when, and when the last QR was shown and to whom
+    # (`whatsapp.vinculacion`).
+    vinculando_usuario_id = Column(
+        Integer, ForeignKey("usuarios.id", name="fk_whatsapp_phones_vinculando_usuario", ondelete="SET NULL")
+    )
+    vinculando_desde = Column(DateTime(timezone=True), nullable=True)
+    vinculando_qr_at = Column(DateTime(timezone=True), nullable=True)
+    vinculando_qr_usuario_id = Column(
+        Integer, ForeignKey("usuarios.id", name="fk_whatsapp_phones_vinculando_qr_usuario", ondelete="SET NULL")
+    )
     status = Column(String(30), nullable=True)
     created_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
 

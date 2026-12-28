@@ -13,12 +13,13 @@ from sqlalchemy.orm import sessionmaker
 
 from app.models.whatsapp import WhatsappChat, WhatsappEnvio, WhatsappMessage, WhatsappPhone
 from app.services.whatsapp.reconcile import OVERLAP, reconcile_phone
-from app.services.whatsapp.waha_client import WahaError
+from app.services.whatsapp.waha_client import SesionWaha, WahaError
 from tests.services.whatsapp import waha_payloads as p
 
 pytestmark = pytest.mark.postgres
 
 NOW = datetime(2026, 12, 2, 18, 0, tzinfo=UTC)
+PROPIO, AJENO = "5491100000860", "5491100000907"
 # whatsapp_envios: `store_messages` links our own messages to the Pricing sends (20270108_whatsapp_envios)
 TABLES = [WhatsappPhone.__table__, WhatsappChat.__table__, WhatsappMessage.__table__, WhatsappEnvio.__table__]
 
@@ -50,7 +51,7 @@ def sessions():
 
     try:
         with session() as db:
-            db.add(WhatsappPhone(session="Ventas_General", label="General"))
+            db.add(WhatsappPhone(session="Ventas_General", label="General", numero=PROPIO))
             db.commit()
         yield session
     finally:
@@ -74,6 +75,10 @@ class FakeWaha:
         self.fail = fail
         self.contact_rows = p.CONTACTS if contacts is None else contacts
         self.calls: list[tuple] = []
+        self.sesion = SesionWaha("WORKING", PROPIO)
+
+    def session_info(self, session: str) -> SesionWaha:
+        return self.sesion
 
     def messages_page(self, session: str, *, since: Optional[int], limit: int, offset: int) -> list[dict]:
         self.calls.append(("messages", session, since, limit, offset))
@@ -332,3 +337,28 @@ def test_the_poll_tells_the_open_inboxes_of_new_messages_and_raised_acks_only(se
         leido = db.get(WhatsappMessage, primero)
         assert (leido.ack, leido.delivered_at, leido.read_at) == (3, None, None)  # the poll knows no real time
     assert publicados == [{chat_id: {primero: False, segundo: True}}]
+
+
+@pytest.mark.parametrize(
+    "sesion", [SesionWaha("WORKING", AJENO), SesionWaha("WORKING", None), SesionWaha("FAILED", None)]
+)
+def test_a_pass_never_reads_another_phone(sessions, sesion) -> None:
+    waha = FakeWaha(HISTORY)
+    waha.sesion = sesion
+    with pytest.raises(WahaError):
+        _run(sessions, waha)
+    assert waha.calls == [] and _rows(sessions) == []
+    assert _phone(sessions).last_reconciled_at is None
+
+
+def test_a_phone_changed_in_the_middle_of_a_pass_stores_nothing_more(sessions) -> None:
+    class Cambia(FakeWaha):
+        def messages_page(self, session, **kw):
+            pagina = super().messages_page(session, **kw)
+            if kw["offset"]:
+                self.sesion = SesionWaha("WORKING", AJENO)
+            return pagina
+
+    with pytest.raises(WahaError):
+        _run(sessions, Cambia(HISTORY), page_size=2)
+    assert len(_rows(sessions)) == 2 and _names(sessions) == {k: None for k in _names(sessions)}

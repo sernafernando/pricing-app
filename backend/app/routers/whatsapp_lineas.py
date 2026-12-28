@@ -67,7 +67,7 @@ def crear_linea(
 ) -> LineaOut:
     """Register a WAHA session as a line, always inactive (nothing is ingested yet). 409 `sesion_existente`."""
     try:
-        return _linea_out(servicio.crear(db, usuario, datos.session, datos.label, datos.owner_usuario_id))
+        return _linea_out(servicio.crear(db, usuario, datos.session, datos.label, datos.owner_usuario_id, datos.numero))
     except ContactoError as error:
         raise _rechazo(error) from error
 
@@ -79,7 +79,7 @@ def editar_linea(
     usuario: Usuario = Depends(require_permiso(CONFIG)),
     db: Session = Depends(get_db),
 ) -> LineaOut:
-    """Change the label, the owner or `activa`. Activating a line without familiar numbers: 409 `sin_familiares`
+    """Change the label, the owner, the line's own number or `activa`. Activating a line without familiar numbers: 409 `sin_familiares`
     unless `confirmar_sin_familiares`."""
     cambios = datos.model_dump(include=datos.model_fields_set - {"confirmar_sin_familiares"})
     try:
