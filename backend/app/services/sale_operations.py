@@ -227,6 +227,17 @@ def _shipments(db: Session, sale_ids: Iterable[int]) -> dict[int, list[tuple[Eti
     return of_sale
 
 
+def document_product(db: Session, line: VentaFueraOperacionLinea) -> int:
+    """The product that the line has in its document; one that is not there is the row of a shipping nobody charged."""
+    item_id = db.scalar(
+        select(VentaDocumentoLinea.item_id)
+        .join(DOC, DOC.id == VentaDocumentoLinea.documento_id)
+        .join(OP, _is_operation_of(DOC))
+        .where(OP.id == line.operacion_id, VentaDocumentoLinea.renglon == line.renglon)
+    )
+    return ENVIOS[0] if item_id is None else item_id
+
+
 def restore_shipping(db: Session, operation_id: int) -> None:
     """The real shipping cost of the operation's sale, once a person changed or removed a cost there: at once, because
     `sync` no longer looks at an old sale. The caller commits. A failure is logged and does not stop the caller."""
@@ -301,8 +312,8 @@ def _share_shipping(db: Session, invoices: list[tuple[VentaFueraOperacion, bool,
     standing = [operation for operation, credited, _ in invoices if not credited]
     bearer = standing[0] if standing else invoices[-1][0]
     typed = _typed_costs(db, [line for operation, _, _ in invoices for line in operation.lineas])
-    if any(not _is_symbolic(cost) for cost in typed.values()):
-        total = ZERO  # that cost is the one of the shipment, on whichever invoice it was typed
+    if real := {line_id: cost for line_id, cost in typed.items() if not _is_symbolic(cost)}:
+        total, typed = ZERO, real  # that cost is the one of the shipment, on whichever invoice it was typed
     elif total:
         typed = {}
     return sum(_put_shipping(op, total if op is bearer else ZERO, returned, typed) for op, _, returned in invoices)

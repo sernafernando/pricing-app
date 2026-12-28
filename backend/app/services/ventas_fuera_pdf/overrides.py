@@ -44,6 +44,7 @@ from app.services.ventas_fuera_pdf.costo_erp import (
 )
 from app.services.ventas_fuera_pdf.envios import costear_sin_bloquear
 from app.services.ventas_fuera_pdf.resolucion import (
+    ORIGEN_CODIGO,
     ORIGEN_MANUAL,
     ORIGEN_MAPEO,
     Resolucion,
@@ -291,13 +292,20 @@ def _auditar_costo(
 
 
 def _resolucion(db: Session, linea: VentaFueraOperacionLinea) -> Optional[Resolucion]:
+    """The line's automatic product. One of a sale of Pricing has its document's: no code is looked up, and the
+    shipping products are not even in `productos_erp`."""
+    if linea.operacion.origen == ORIGEN_PRICING:
+        from app.services import sale_operations  # it imports this module
+
+        return Resolucion(sale_operations.document_product(db, linea), ORIGEN_CODIGO)
     return resolver(db, [(linea.codigo, linea.articulo)])[(linea.codigo, linea.articulo)]
 
 
-def _costear_envio(db: Session, lineas: list[VentaFueraOperacionLinea], motivo: str) -> None:
-    """The shipping cost of the documents of `lineas` after a fix on `lineas[0]`; a sale of Pricing has its own rule."""
+def _costear_envio(db: Session, lineas: list[VentaFueraOperacionLinea], motivo: str, item_antes: Optional[int]) -> None:
+    """The shipping cost of the documents of `lineas` after a fix on `lineas[0]`, which had the product `item_antes`; a
+    sale of Pricing has its own rule."""
     costear_sin_bloquear(db, lineas, motivo)
-    if lineas[0].operacion.origen == ORIGEN_PRICING and lineas[0].item_id in ENVIOS:
+    if lineas[0].operacion.origen == ORIGEN_PRICING and not {item_antes, lineas[0].item_id}.isdisjoint(ENVIOS):
         from app.services import sale_operations  # it imports this module
 
         sale_operations.restore_shipping(db, lineas[0].operacion_id)
@@ -323,7 +331,7 @@ def guardar(
     if item_id is not None and not item_existe(db, item_id):
         raise OverrideInvalido(f"El producto {item_id} no existe")
     override = override_de(db, linea)
-    antes = _foto_costo(linea, override)
+    antes, item_antes = _foto_costo(linea, override), linea.item_id
     if override is None:
         override = VentaFueraLineaOverride(**_clave(linea))
         db.add(override)
@@ -340,7 +348,7 @@ def guardar(
     otras = _recordar(db, linea, override.item_id, usuario_id) if recordar_mapeo else []
     # Always the line's document too: a manual cost on a shipping line is its shipment's cost, so the other shipping
     # lines go to 0 (`costear_envios` never writes the manual line itself).
-    _costear_envio(db, [linea, *otras], "fix")
+    _costear_envio(db, [linea, *otras], "fix", item_antes)
     db.commit()
     return linea
 
@@ -419,12 +427,12 @@ def quitar(db: Session, linea_id: int, usuario_id: int, motivo: Optional[str] = 
     override = override_de(db, linea)
     if override is None:
         raise OverrideNoEncontrado(linea_id)
-    antes = _foto_costo(linea, override)
+    antes, item_antes = _foto_costo(linea, override), linea.item_id
     db.execute(delete(VentaFueraLineaOverride).where(VentaFueraLineaOverride.id == override.id))
     _automatico(linea, _resolucion(db, linea))
     linea.precio_costo = _costo_erp(db, linea)
     linea.override_estado = None
-    _costear_envio(db, [linea], "fix removed")
+    _costear_envio(db, [linea], "fix removed", item_antes)
     _auditar_costo(db, linea, antes, _foto_costo(linea, None), usuario_id, motivo)
     db.commit()
     return linea
@@ -437,10 +445,10 @@ def confirmar(db: Session, linea_id: int, usuario_id: int, motivo: Optional[str]
     override = override_de(db, linea)
     if override is None:
         raise OverrideNoEncontrado(linea_id)
-    antes = _foto_costo(linea, override)
+    antes, item_antes = _foto_costo(linea, override), linea.item_id
     _tomar_snapshot(override, linea)
     aplicar(db, linea, override, _resolucion(db, linea))
     _auditar_costo(db, linea, antes, _foto_costo(linea, override), usuario_id, motivo)
-    _costear_envio(db, [linea], "fix confirmed")  # one cost per shipment, as in `guardar`
+    _costear_envio(db, [linea], "fix confirmed", item_antes)  # one cost per shipment, as in `guardar`
     db.commit()
     return linea

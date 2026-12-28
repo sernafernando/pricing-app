@@ -19,6 +19,7 @@ from app.models.etiqueta_envio import EtiquetaEnvio
 from app.models.logistica import Logistica
 from app.models.logistica_costo_cordon import LogisticaCostoCordon
 from app.models.producto import ProductoERP
+from app.models.tb_item import TBItem
 from app.models.venta_fuera_envio import VentaFueraEnvio
 from app.models.venta_fuera_pdf import (
     VentaFueraGbpRespaldo,
@@ -179,10 +180,15 @@ def _charge_line(db: Session) -> VentaFueraOperacionLinea:
     return db.scalars(select(VentaFueraOperacionLinea).where(VentaFueraOperacionLinea.item_id == SHIPPING_ITEM)).one()
 
 
-@pytest.fixture()
+@pytest.fixture(autouse=True)
 def shipping_product(db: Session) -> None:
-    """GBP's product of the shipping charge: what the line goes back to when its fix sets no other."""
-    db.add(ProductoERP(item_id=SHIPPING_ITEM, codigo="C460", descripcion="Gastos de Envio", costo=0, activo=True))
+    """As in production: the products of the shipping are only in GBP's mirror, never in `productos_erp`."""
+    db.add_all(
+        [
+            TBItem(comp_id=1, item_id=SHIPPING_ITEM, item_code="3549", item_desc="Gastos de Envio"),
+            TBItem(comp_id=1, item_id=2953, item_code="3550", item_desc="Envio tienda nube"),
+        ]
+    )
     db.flush()
 
 
@@ -485,7 +491,7 @@ def test_the_same_document_in_gbp_does_not_take_the_shipment(db, carrier) -> Non
     assert _shipping(db) == {1: [(0, 3500)]}
 
 
-def test_a_cost_typed_by_hand_stays_and_is_the_only_one(db, carrier, usuario, shipping_product) -> None:
+def test_a_cost_typed_by_hand_stays_and_is_the_only_one(db, carrier, usuario) -> None:
     sale = _sale(db)
     _issued(db, sale, 1, charge=4000)
     _shipment(db, sale, carrier)
@@ -495,7 +501,7 @@ def test_a_cost_typed_by_hand_stays_and_is_the_only_one(db, carrier, usuario, sh
     assert _shipping(db) == {1: [(4000, 2800)]}
 
 
-def test_a_cost_typed_by_hand_is_not_repeated_on_the_next_invoice(db, carrier, usuario, shipping_product) -> None:
+def test_a_cost_typed_by_hand_is_not_repeated_on_the_next_invoice(db, carrier, usuario) -> None:
     sale = _sale(db)
     invoice = _issued(db, sale, 1, charge=4000)
     _shipment(db, sale, carrier)
@@ -508,9 +514,7 @@ def test_a_cost_typed_by_hand_is_not_repeated_on_the_next_invoice(db, carrier, u
 
 
 @pytest.mark.parametrize("cost", [0.5, 1])
-def test_a_symbolic_cost_typed_by_hand_never_beats_the_real_one(
-    client, db, carrier, usuario, shipping_product, cost
-) -> None:
+def test_a_symbolic_cost_typed_by_hand_never_beats_the_real_one(client, db, carrier, usuario, cost) -> None:
     """As in GBP's sales (`envios_vinculados.COSTO_SIMBOLICO`), at once and for good."""
     sale = _sale(db)
     _issued(db, sale, 1, charge=4000)
@@ -535,7 +539,7 @@ def test_a_symbolic_cost_typed_by_hand_never_beats_the_real_one(
     assert label.flag_envio == "cancelado"
 
 
-def test_a_symbolic_cost_does_not_stay_beside_the_real_one(db, carrier, usuario, shipping_product) -> None:
+def test_a_symbolic_cost_does_not_stay_beside_the_real_one(db, carrier, usuario) -> None:
     sale = _sale(db)
     invoice = _issued(db, sale, 1, charge=4000)
     _sync(db)
@@ -548,7 +552,7 @@ def test_a_symbolic_cost_does_not_stay_beside_the_real_one(db, carrier, usuario,
     assert _shipping(db) == {1: [(4000, 0)], 2: [(-4000, 0)], 3: [(4000, 3500)]}
 
 
-def test_just_over_the_symbolic_cost_is_a_real_one(db, carrier, usuario, shipping_product) -> None:
+def test_just_over_the_symbolic_cost_is_a_real_one(db, carrier, usuario) -> None:
     sale = _sale(db)
     _issued(db, sale, 1, charge=4000)
     _shipment(db, sale, carrier)
@@ -593,7 +597,7 @@ def test_recosting_the_shipping_lines_of_tienda_nube_leaves_it(db, carrier, char
     assert _shipping(db) == {1: [(charge or 0, 3500)]}
 
 
-def test_the_limit_is_on_what_the_whole_line_costs(client, db, carrier, usuario, shipping_product) -> None:
+def test_the_limit_is_on_what_the_whole_line_costs(client, db, carrier, usuario) -> None:
     sale = _sale(db)
     _issued(db, sale, 1, charge=4000).lineas[1].cantidad = 2
     _shipment(db, sale, carrier)
@@ -614,7 +618,7 @@ def test_a_fix_on_the_row_of_its_own_does_not_take_the_shipping_away(client, db,
     assert _list(client)["operaciones"][0]["costo"] == 5500.0
 
 
-def test_recosting_leaves_the_real_cost_beside_a_symbolic_one(db, carrier, usuario, shipping_product) -> None:
+def test_recosting_leaves_the_real_cost_beside_a_symbolic_one(db, carrier, usuario) -> None:
     sale = _sale(db)
     invoice = _issued(db, sale, 1, charge=4000)
     invoice.lineas.append(
@@ -631,7 +635,7 @@ def test_recosting_leaves_the_real_cost_beside_a_symbolic_one(db, carrier, usuar
     assert _shipping(db) == {1: [(4000, 3500), (500, 0)]}
 
 
-def test_taking_a_typed_cost_away_brings_the_real_one_back(db, carrier, usuario, shipping_product) -> None:
+def test_taking_a_typed_cost_away_brings_the_real_one_back(db, carrier, usuario) -> None:
     """At once: nothing looks at an old sale again."""
     sale = _sale(db)
     _issued(db, sale, 1, charge=4000)
@@ -643,6 +647,75 @@ def test_taking_a_typed_cost_away_brings_the_real_one_back(db, carrier, usuario,
     overrides.quitar(db, line_id, usuario.id)
     db.expire_all()
     assert _shipping(db) == {1: [(4000, 3500)]}
+
+
+@pytest.mark.parametrize(("typed", "counts"), [(1, 3500), (2800, 2800)])
+def test_a_line_keeps_the_product_of_its_document_whatever_is_typed(
+    client, db, carrier, usuario, typed, counts
+) -> None:
+    """The shipment counts once: typed, looked at again, taken away, and looked at again."""
+    sale = _sale(db)
+    _issued(db, sale, 1, charge=4000)
+    _shipment(db, sale, carrier)
+    _sync(db)
+    line_id = _charge_line(db).id
+    overrides.guardar(db, line_id, {"costo_unitario": typed}, False, usuario.id)
+    for _ in range(2):
+        db.expire_all()
+        assert _shipping(db) == {1: [(4000, counts)]}
+        assert _list(client)["totales"]["costo"] == 2000 + counts
+        _sync(db)
+    overrides.quitar(db, line_id, usuario.id)
+    for _ in range(2):
+        db.expire_all()
+        assert _shipping(db) == {1: [(4000, 3500)]}
+        _sync(db)
+
+
+@pytest.mark.parametrize("charge", [None, 4000], ids=["ours", "charged"])
+def test_another_product_on_the_shipping_line_does_not_lose_the_shipping(db, carrier, usuario, charge) -> None:
+    """At once: nothing looks at an old sale again. And the line gets its own product back."""
+    sale = _sale(db)
+    _issued(db, sale, 1, charge)
+    _shipment(db, sale, carrier)
+    _sync(db)
+    line_id = _charge_line(db).id
+    overrides.guardar(db, line_id, {"item_id": CABLE}, False, usuario.id)
+    db.expire_all()
+    assert _shipping(db) == {1: [(0, 3500)]}
+    overrides.quitar(db, line_id, usuario.id)
+    db.expire_all()
+    assert _shipping(db) == {1: [(charge or 0, 3500)]}
+
+
+def test_a_product_whose_code_is_repeated_keeps_its_line(db, usuario) -> None:
+    _issued(db, _sale(db), 1)
+    _sync(db)
+    db.add(ProductoERP(item_id=7099, codigo=f"C{CABLE}", descripcion="Otro cable", costo=0, activo=True))
+    db.flush()
+    line = db.scalars(select(VentaFueraOperacionLinea)).one()
+    overrides.guardar(db, line.id, {"costo_unitario": 30}, False, usuario.id)
+    assert (line.item_id, line.precio_costo) == (CABLE, 60)
+
+
+def test_a_real_typed_cost_beside_a_symbolic_one_is_the_only_one(db, carrier, usuario) -> None:
+    sale = _sale(db)
+    invoice = _issued(db, sale, 1, charge=4000)
+    invoice.lineas.append(
+        VentaDocumentoLinea(
+            renglon=3, item_id=SHIPPING_ITEM, descripcion="Gastos de Envio", cantidad=1, precio_neto=500, iva=21
+        )
+    )
+    _shipment(db, sale, carrier)
+    _sync(db)
+    by_price = {
+        int(line.precio): line.id
+        for line in db.scalars(select(VentaFueraOperacionLinea).where(VentaFueraOperacionLinea.item_id == 460))
+    }
+    overrides.guardar(db, by_price[4000], {"costo_unitario": 1}, False, usuario.id)
+    overrides.guardar(db, by_price[500], {"costo_unitario": 2800}, False, usuario.id)
+    db.expire_all()
+    assert _shipping(db) == {1: [(4000, 0), (500, 2800)]}
 
 
 # --- Who writes them ---------------------------------------------------------------------------------------------
