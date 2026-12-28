@@ -23,6 +23,7 @@ FRANJA_ANCHO, FRANJA_ALTO, FRANJA_SEPARACION = 400, 86, 28
 FRANJA_COLOR = "#0040d8"
 FUENTE_TAMANO, FUENTE_MINIMA = 47, 24
 FUENTE = Path(__file__).resolve().parents[2] / "assets" / "inter" / "Inter.ttf"
+REVISION = 1  # up when the drawing changes: the browsers ask for the images again
 MAX_PIXELES = 40_000_000
 FORMATOS = ("JPEG", "PNG", "WEBP")
 
@@ -67,6 +68,8 @@ def normalizar_foto(contenido: bytes) -> tuple[bytes, int, int]:
 def normalizar_logo(contenido: bytes) -> bytes:
     """PNG of an uploaded logo, with its transparency, no larger than needed."""
     imagen = abrir(contenido).convert("RGBA")
+    if max(imagen.size) > 5 * min(imagen.size):
+        raise ImagenInvalida("El logo es demasiado angosto o demasiado bajo")
     imagen.thumbnail((LOGO_LADO * 4, LOGO_LADO * 4), Image.LANCZOS)
     salida = io.BytesIO()
     imagen.save(salida, "PNG", optimize=True)

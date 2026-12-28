@@ -23,12 +23,13 @@ from app.models.miniatura import MiniaturaFoto, MiniaturaLogo
 from app.services.miniaturas import dibujo
 from app.services.producto_specs import normalize
 from app.services.producto_specs import store as specs_store
-from app.services.producto_specs.campos import FREEDOS, NOMBRES, NOTEBOOK, clave
+from app.services.producto_specs.campos import FREEDOS, NOMBRES, NOTEBOOK, ORIGEN_NO_APLICA, clave
 from app.services.producto_specs.herencia import heredar
 
 logger = get_logger("services.miniaturas")
 
 NEGRA, WINDOWS = "negra", "windows"
+NOMBRE_CORTO = {"ram_gb": "RAM", "disco_gb": "disco", "so_nombre": "sistema", "so_edicion": "edición de Windows"}
 SIN_SISTEMA = (FREEDOS, "Sin sistema operativo")
 PROPORCION_TOLERANCIA = 0.05  # another photo's screen is only laid over one of the same shape
 
@@ -91,7 +92,7 @@ class Familia:
         """Changes when the drawn image would."""
         logo = self.logos.get(clave(imagen.linea)) if imagen.linea else None
         fotos = [[f.archivo, f.esquinas, f.pantalla] if f else None for f in (self.foto, self.donante)]
-        datos = [fotos, logo.archivo if logo else None, imagen.franjas, imagen.windows]
+        datos = [dibujo.REVISION, fotos, logo.archivo if logo else None, imagen.franjas, imagen.windows]
         return hashlib.sha256(json.dumps(datos).encode()).hexdigest()[:12]
 
 
@@ -106,9 +107,9 @@ def leer(db: Session, item_id: int) -> Familia:
     base, variantes = specs_store.leer_familia(db, item_id)
     if base is not None:
         raise NoEsBase(f"Las imágenes se arman en la base, {base[0].codigo}")
-    foto = db.get(MiniaturaFoto, item_id)
+    foto = foto_de(db, item_id)
     donante = _donante(db, foto)
-    logos = {logo.clave: logo for logo in db.query(MiniaturaLogo)}
+    logos = {logo.clave: logo for logo in db.query(MiniaturaLogo) if _en_disco(logo.archivo)}
 
     propios = _valores(row)
     finales = {item_id: propios}
@@ -117,6 +118,9 @@ def leer(db: Session, item_id: int) -> Familia:
     while pendientes:  # a variant may hang from another one: its own base goes first
         listas = [v for v in pendientes if v.vinculo.base in finales]
         if not listas:
+            logger.error(
+                "miniaturas: variantes de %s sin su base: %s", item_id, [v.producto.item_id for v in pendientes]
+            )
             break
         for v in listas:
             finales[v.producto.item_id] = heredar(
@@ -135,6 +139,12 @@ def leer(db: Session, item_id: int) -> Familia:
     return Familia(
         prod, foto, donante, logos, de_base["cpu_linea"], procesador, texto_pantalla(de_base), falta, imagenes
     )
+
+
+def foto_de(db: Session, item_id: int) -> Optional[MiniaturaFoto]:
+    """The base's photo; None as well when its file is lost, so it is asked for again."""
+    foto = db.get(MiniaturaFoto, item_id)
+    return foto if foto is not None and _en_disco(foto.archivo) else None
 
 
 def _valores(row: Optional[Mapping[str, Any]]) -> tuple[dict[str, Any], dict[str, str]]:
@@ -158,21 +168,25 @@ def _lista(cosas: list[str]) -> str:
     return cosas[0] if len(cosas) == 1 else f"{', '.join(cosas[:-1])} y {cosas[-1]}"
 
 
-def _miniatura(prod, variante, valores, _origenes, foto, donante, logos, base_id) -> Miniatura:
+def _miniatura(prod, variante, valores, origenes, foto, donante, logos, base_id) -> Miniatura:
     pantalla, linea, sistema = texto_pantalla(valores), valores["cpu_linea"], valores["so_nombre"]
     windows = sistema == "Windows"
     # What a person loads in the product itself, and what they load in the base.
-    propias = [n for c, n in (("ram_gb", "RAM"), ("disco_gb", "disco"), ("so_nombre", "sistema")) if valores[c] is None]
+    propias = [c for c in ("ram_gb", "disco_gb", "so_nombre") if valores[c] is None]
+    if windows and valores["so_edicion"] is None and origenes.get("so_edicion") != ORIGEN_NO_APLICA:
+        propias.append("so_edicion")
     comunes = [n for v, n in ((linea, "procesador"), (pantalla, "tamaño y resolución de pantalla")) if v is None]
-    faltan = propias + comunes
+    if valores["disco_tipo"] is None and origenes.get("disco_tipo") != ORIGEN_NO_APLICA:
+        comunes.append("tipo de disco")
+    faltan = [NOMBRE_CORTO[c] for c in propias] + comunes
     problema, cargar_en = None, None
     if faltan:
         problema = f"{'Falta' if len(faltan) == 1 else 'Faltan'} {_lista(faltan)}"
-        if variante is not None and variante.contradice and "sistema" in propias:
+        if variante is not None and variante.contradice and "so_nombre" in propias:
             problema = f"El código dice Windows y el título, FreeDOS. {problema}"
         elif variante is not None and variante.vinculo.sufijo and variante.vinculo.dice is None:
             problema = f"No se entiende «{variante.vinculo.sufijo}». {problema}"
-        en_la_variante = variante is not None and set(propias) & _nombres(
+        en_la_variante = variante is not None and set(propias) & set(
             variante.vinculo.editables(normalize.titulo_freedos(prod.descripcion))
         )
         cargar_en = prod.item_id if en_la_variante else base_id
@@ -203,10 +217,6 @@ def _miniatura(prod, variante, valores, _origenes, foto, donante, logos, base_id
     )
 
 
-def _nombres(campos: list[str]) -> set[str]:
-    return {{"ram_gb": "RAM", "disco_gb": "disco", "so_nombre": "sistema"}.get(c, "") for c in campos}
-
-
 def _donante(db: Session, foto: Optional[MiniaturaFoto]) -> Optional[MiniaturaFoto]:
     """The marked photo with Windows whose screen has the shape closest to this one's."""
     if foto is None or not foto.esquinas or foto.pantalla == WINDOWS:
@@ -215,7 +225,7 @@ def _donante(db: Session, foto: Optional[MiniaturaFoto]) -> Optional[MiniaturaFo
     candidatas = [
         (abs(dibujo.proporcion(f.esquinas) / propia - 1), f.item_id, f)
         for f in db.query(MiniaturaFoto).filter(MiniaturaFoto.pantalla == WINDOWS)
-        if f.esquinas
+        if f.esquinas and _en_disco(f.archivo)
     ]
     mejor = min(candidatas, key=lambda c: c[:2], default=None)
     return mejor[2] if mejor and mejor[0] <= PROPORCION_TOLERANCIA else None
@@ -257,6 +267,13 @@ def _raiz() -> Path:
     return Path(settings.MINIATURAS_UPLOADS_DIR).resolve()
 
 
+def _en_disco(nombre: str) -> bool:
+    if (_raiz() / Path(nombre).name).is_file():
+        return True
+    logger.error("miniaturas: no está el archivo %s", nombre)
+    return False
+
+
 def leer_archivo(nombre: str) -> bytes:
     try:
         return (_raiz() / Path(nombre).name).read_bytes()
@@ -269,8 +286,12 @@ def escribir_archivo(contenido: bytes, extension: str) -> str:
     raiz = _raiz()
     raiz.mkdir(parents=True, exist_ok=True)
     nombre = f"{uuid.uuid4().hex}.{extension}"
-    with open(raiz / nombre, "xb") as destino:
-        destino.write(contenido)
+    try:
+        with open(raiz / nombre, "xb") as destino:
+            destino.write(contenido)
+    except Exception:
+        borrar_archivo(nombre)
+        raise
     return nombre
 
 

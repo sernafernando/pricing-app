@@ -67,8 +67,8 @@ afterEach(() => vi.unstubAllGlobals());
 
 describe('Imágenes: the built images', () => {
   it('shows each one with its code and data, and marks the one that lacks facts', async () => {
-    const onCargar = vi.fn();
-    const user = await abrir({}, { onCargar });
+    const onAbrir = vi.fn();
+    const user = await abrir({}, { onAbrir });
 
     expect(screen.getByText('2 de 3')).toBeInTheDocument();
     expect(await screen.findByAltText(`Imagen de ${COD}-1TWH`)).toBeInTheDocument();
@@ -79,7 +79,7 @@ describe('Imágenes: the built images', () => {
     const rara = screen.getByText(OB.problema).closest('li');
     expect(within(rara).getByText('No va en el zip')).toBeInTheDocument();
     await user.click(within(rara).getByRole('button', { name: `Cargar a mano ${COD}-OB` }));
-    expect(onCargar).toHaveBeenCalledWith(103);
+    expect(onAbrir).toHaveBeenCalledWith(103);
   });
 
   it('downloads the zip with the ready ones, and says why when it fails', async () => {

@@ -15,6 +15,7 @@ from typing import Literal, Optional
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Response, UploadFile, status
 from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
@@ -33,8 +34,11 @@ from app.services.producto_specs.store import ProductoNoEncontrado
 logger = get_logger("routers.producto_imagenes")
 router = APIRouter(prefix="/producto-imagenes", tags=["Imágenes de productos"])
 
-# An image or photo address carries its version: what it returns never changes.
-CACHE = {"Cache-Control": "private, max-age=604800, immutable"}
+
+def _cache(pedida: Optional[str], actual: Optional[str]) -> dict[str, str]:
+    """The browser keeps what it asked for by its version. Anything else is what there is now, and is not kept."""
+    vale = pedida is not None and pedida == actual
+    return {"Cache-Control": "private, max-age=604800, immutable" if vale else "no-store"}
 
 
 class FotoInfo(BaseModel):
@@ -152,10 +156,14 @@ def _subida(archivo: UploadFile) -> bytes:
 
 
 def _guardar(db: Session, tabla, clave_columna: str, valores: dict, archivo: str) -> None:
-    """Insert or replace one row and its file: the new file goes away if the row fails, the old one once it is in."""
+    """Insert or replace one row and its file. The old file goes away once the row is in; the new one, if the row could
+    not be written. After a failed commit both stay: nobody knows which one the row points to."""
     columna = tabla.__table__.c[clave_columna]
     try:
-        anterior = db.query(tabla.archivo).filter(columna == valores[clave_columna]).with_for_update().scalar()
+        # The first upload has no row to lock: two at once would leave a file that nobody points to.
+        llave = f"{tabla.__tablename__}:{valores[clave_columna]}"
+        db.execute(select(func.pg_advisory_xact_lock(func.hashtextextended(llave, 0))))
+        anterior = db.query(tabla.archivo).filter(columna == valores[clave_columna]).scalar()
         datos = {**valores, "archivo": archivo, "updated_at": datetime.now(UTC)}
         orden = pg_insert(tabla).values(**datos)
         db.execute(
@@ -163,11 +171,11 @@ def _guardar(db: Session, tabla, clave_columna: str, valores: dict, archivo: str
                 index_elements=[clave_columna], set_={k: v for k, v in datos.items() if k != clave_columna}
             )
         )
-        db.commit()
     except Exception:
         db.rollback()
         store.borrar_archivo(archivo)
         raise
+    db.commit()
     store.borrar_archivo(anterior)
 
 
@@ -185,14 +193,15 @@ def leer(
 @router.get("/{item_id}/foto")
 def leer_foto(
     item_id: int,
+    v: Optional[str] = None,
     _user: Usuario = Depends(require_permiso(PERMISO_VER)),
     store_db: Session = Depends(get_producto_specs_db),
 ):
-    foto = store_db.get(MiniaturaFoto, item_id)
+    foto = store.foto_de(store_db, item_id)
     if foto is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "La base no tiene foto")
     try:
-        return Response(store.leer_archivo(foto.archivo), media_type="image/jpeg", headers=CACHE)
+        return Response(store.leer_archivo(foto.archivo), media_type="image/jpeg", headers=_cache(v, _version(foto)))
     except store.SinArchivo as exc:
         raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from None
 
@@ -298,6 +307,7 @@ def descargar_zip(
 def leer_imagen(
     item_id: int,
     variante_id: int,
+    v: Optional[str] = None,
     _user: Usuario = Depends(require_permiso(PERMISO_VER)),
     permisos_db: Session = Depends(get_async_db),
     store_db: Session = Depends(get_producto_specs_db),
@@ -308,7 +318,9 @@ def leer_imagen(
     if imagen is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Esa imagen todavía no se puede armar")
     dibujada = _dibujar(store.Dibujante(familia), imagen)
-    return Response(dibujo.a_vista_previa(dibujada), media_type="image/jpeg", headers=CACHE)
+    return Response(
+        dibujo.a_vista_previa(dibujada), media_type="image/jpeg", headers=_cache(v, familia.version(imagen))
+    )
 
 
 def _dibujar(dibujante: store.Dibujante, imagen: store.Miniatura):

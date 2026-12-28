@@ -225,9 +225,6 @@ export default function FichaProducto({ itemId, onSaved, verMercado = false, onA
       .catch(() => setAvisos((prev) => (prev.includes(AVISO_LECTURA) ? prev : [...prev, AVISO_LECTURA])));
   };
 
-  // From an image that lacks a fact: the specs of this base, or of the variant.
-  const cargarEn = (id) => (id === itemId ? setVista('specs') : onAbrir?.(id));
-
   const precargar = async () => {
     if (enviando) return;
     setEnviando(true);
@@ -365,7 +362,7 @@ export default function FichaProducto({ itemId, onSaved, verMercado = false, onA
         ) : enVariantes ? (
           <FichaVariantes specs={specs} onAbrir={onAbrir} />
         ) : enImagenes ? (
-          <FichaImagenes itemId={itemId} specs={specs} onCargar={cargarEn} />
+          <FichaImagenes itemId={itemId} specs={specs} onSpecs={() => setVista('specs')} onAbrir={onAbrir} />
         ) : enSpecs ? (
           <FichaSpecs
             specs={specs}

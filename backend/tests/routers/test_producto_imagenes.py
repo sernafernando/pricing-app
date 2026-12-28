@@ -13,9 +13,11 @@ import zipfile
 import pytest
 from PIL import Image, ImageDraw
 from sqlalchemy import text
+from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.models.miniatura import MiniaturaFoto, MiniaturaLogo
+from app.routers import producto_imagenes
 from app.services.miniaturas import store
 from tests.routers.test_producto_specs import editor, mlpub_pg, preload_all, product, reader  # noqa: F401
 from tests.routers.test_producto_specs import pg as specs_pg  # noqa: F401
@@ -95,6 +97,16 @@ def imagen(client, headers, variante, item_id=100):
         return Image.open(z.open(f"{variante}.png")).convert("RGB")
 
 
+def _con(fallar, metodo, guardar):
+    """`guardar` with one method of its own session replaced."""
+
+    def envuelto(db, *args):
+        setattr(db, metodo, fallar.__get__(db))
+        return guardar(db, *args)
+
+    return envuelto
+
+
 def files(tmp_path):
     return sorted(p.name for p in (tmp_path / "miniaturas").glob("*"))
 
@@ -129,6 +141,7 @@ class TestSteps:
         antes, version = files(tmp_path), leer(client, editor)["foto"]["version"]
         assert subir(client, editor, "foto", b"<svg></svg>").status_code == 422
         assert subir(client, editor, "foto", archivo((1200, 100))).status_code == 422
+        assert subir(client, editor, "logo", archivo((800, 20)), linea="Ryzen 5").status_code == 422
         monkeypatch.setattr(settings, "MINIATURAS_MAX_FILE_SIZE_MB", 0)
         assert subir(client, editor, "foto", archivo()).status_code == 413
         assert (files(tmp_path), leer(client, editor)["foto"]["version"]) == (antes, version)
@@ -155,6 +168,31 @@ class TestSteps:
     def test_the_screen_needs_a_photo_and_the_logo_its_line(self, client, familia, editor):
         assert marcar(client, editor).status_code == 409
         assert subir(client, editor, "logo", archivo(), linea="Core i5").status_code == 409
+
+
+class TestFiles:
+    def test_a_half_written_file_is_removed(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(settings, "MINIATURAS_UPLOADS_DIR", str(tmp_path / "miniaturas"))
+        with pytest.raises(TypeError):
+            store.escribir_archivo("not bytes", "jpg")  # fails in the write, once the file is open
+        assert files(tmp_path) == []
+
+    @pytest.mark.parametrize(("falla", "quedan"), [("execute", 1), ("commit", 2)])
+    def test_a_failed_save_keeps_the_files_a_row_may_point_to(
+        self, client, familia, editor, tmp_path, monkeypatch, falla, quedan
+    ):
+        """After a failed commit nobody knows if the row went in: an extra file is harmless, a missing one is not."""
+        subir(client, editor, "foto", archivo())
+        original = getattr(Session, falla)
+
+        def fallar(self, *args, **kwargs):
+            if falla == "commit" and not self.in_transaction() or falla == "execute" and "INSERT" not in str(args[0]):
+                return original(self, *args, **kwargs)
+            raise RuntimeError("cut")
+
+        monkeypatch.setattr(producto_imagenes, "_guardar", _con(fallar, falla, producto_imagenes._guardar))
+        assert subir(client, editor, "foto", archivo(color="white")).status_code == 500
+        assert len(files(tmp_path)) == quedan
 
 
 class TestWhatEachImageSays:
@@ -189,6 +227,14 @@ class TestWhatEachImageSays:
         assert por_codigo(leer(client, editor))["-32WP"]["problema"] == falta
         marcar(client, editor, 200, pantalla="windows")
         assert por_codigo(leer(client, editor))["-32WP"]["problema"] is None
+
+    def test_the_edition_and_the_kind_of_disk_are_not_left_out_in_silence(self, client, familia, editor):
+        completar(client, editor, pantalla="windows")
+        put(client, editor, 100, {"so_nombre": "Windows", "so_edicion": None, "disco_tipo": None})
+        base = por_codigo(leer(client, editor))[""]
+        assert (base["problema"], base["cargar_en"]) == ("Faltan edición de Windows y tipo de disco", 100)
+        put(client, editor, 100, no_aplica={"so_edicion": True, "disco_tipo": True})
+        assert por_codigo(leer(client, editor))[""]["problema"] is None
 
     def test_a_system_without_image_and_a_fact_missing_in_the_base(self, client, familia, editor):
         completar(client, editor)
@@ -262,12 +308,38 @@ class TestDrawing:
             assert sorted(z.namelist()) == [f"{COD}-1T.png", f"{COD}.png"]
             assert Image.open(z.open(f"{COD}.png")).size == (1200, 1200)
 
-    def test_a_file_lost_on_disk_is_said(self, client, familia, editor, tmp_path):
+    def test_a_photo_or_logo_lost_on_disk_is_asked_again(self, client, familia, editor, tmp_path):
         completar(client, editor)
+        for f in (tmp_path / "miniaturas").glob("*.png"):
+            f.unlink()
+        assert por_codigo(leer(client, editor))[""]["problema"] == "Falta el logo de Ryzen 5"
         for f in (tmp_path / "miniaturas").glob("*.jpg"):
             f.unlink()
-        assert client.get(f"{BASE}/100/zip", headers=editor).status_code == 404
+        body = leer(client, editor)
+        assert (body["foto"], body["falta"], body["listas"]) == (None, "foto", 0)
         assert client.get(f"{BASE}/100/foto", headers=editor).status_code == 404
+
+    def test_the_lost_photo_of_another_base_only_holds_the_windows_images(self, client, familia, editor, tmp_path):
+        completar(client, editor)
+        with familia.begin() as conn:
+            notebook(conn, 200, "OTRA")
+        preload_all(familia)
+        propias = files(tmp_path)
+        completar(client, editor, 200, "windows", "#00ff00")
+        assert leer(client, editor)["listas"] == 3
+        for f in (tmp_path / "miniaturas").glob("*.jpg"):
+            if f.name not in propias:
+                f.unlink()
+        assert leer(client, editor)["listas"] == 2
+        assert client.get(f"{BASE}/100/zip", headers=editor).status_code == 200
+
+    def test_only_the_version_asked_for_is_kept_by_the_browser(self, client, familia, editor):
+        completar(client, editor)
+        body = leer(client, editor)
+        for ruta, version in ((100, por_codigo(body)[""]["version"]), ("foto", body["foto"]["version"])):
+            pedir = lambda v: client.get(f"{BASE}/100/{ruta}?v={v}", headers=editor).headers["cache-control"]  # noqa: E731, B023
+            assert "immutable" in pedir(version)
+            assert pedir("vieja") == "no-store"
 
     def test_the_connections_go_back_before_drawing(self, client, familia, editor, monkeypatch):
         completar(client, editor)

@@ -104,9 +104,10 @@ function Tarjeta({ baseId, imagen, falta, onCargar }) {
  * @param {object} props
  * @param {number} props.itemId The base.
  * @param {object} props.specs Its specs: a new read of them asks for the images again.
- * @param {(itemId: number) => void} [props.onCargar] Opens the specs of the product a person has to complete.
+ * @param {() => void} [props.onSpecs] Shows the specs of this base, where what it lacks is loaded.
+ * @param {(itemId: number) => void} [props.onAbrir] Opens the specs of a variant.
  */
-export default function FichaImagenes({ itemId, specs, onCargar }) {
+export default function FichaImagenes({ itemId, specs, onSpecs, onAbrir }) {
   const [datos, setDatos] = useState(null);
   const [cargaError, setCargaError] = useState(null);
   const [error, setError] = useState(null);
@@ -282,7 +283,7 @@ export default function FichaImagenes({ itemId, specs, onCargar }) {
         </div>
         <ul className={s.grilla}>
           {datos.imagenes.map((imagen) => (
-            <Tarjeta key={imagen.item_id} baseId={itemId} imagen={imagen} falta={datos.falta} onCargar={onCargar} />
+            <Tarjeta key={imagen.item_id} baseId={itemId} imagen={imagen} falta={datos.falta} onCargar={imagen.cargar_en === itemId ? onSpecs : onAbrir} />
           ))}
         </ul>
       </section>

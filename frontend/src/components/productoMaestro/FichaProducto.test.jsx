@@ -657,6 +657,18 @@ describe('Ficha: a notebook base and its variants (abm-variantes)', () => {
     expect(screen.getByRole('tab', { name: /Specs técnicas/ })).toHaveAttribute('aria-selected', 'true');
   });
 
+  it('where another product cannot be opened, the image of a variant offers no way to load it', async () => {
+    productoImagenesAPI.leer.mockResolvedValue({
+      data: {
+        foto: null, linea: null, procesador: null, pantalla: null, logo: false, falta: 'foto', listas: 0, can_edit: true,
+        imagenes: [{ item_id: 102, codigo: `${COD}-OB`, sufijo: 'OB', problema: 'Falta RAM', cargar_en: 102, version: null }],
+      },
+    });
+    await abrir(base(), 'Imágenes');
+    expect(await screen.findByText('Falta RAM')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Cargar a mano/ })).not.toBeInTheDocument();
+  });
+
   it('a variant has no images tab', async () => {
     await abrir(deLaVariante(), /Specs técnicas/);
     expect(screen.queryByRole('tab', { name: 'Imágenes' })).not.toBeInTheDocument();
