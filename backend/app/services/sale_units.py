@@ -439,15 +439,18 @@ def start_over(db: Session, sale_id: int, item_id: int, user: Usuario) -> None:
 def release_not_invoiced(db: Session) -> int:
     """This is being turned off: what was ticked on the sales without an invoice is free again, because from now on
     nobody could take it out one by one. The invoiced ones keep theirs. Returns how many sales. The caller commits."""
-    # The turn of each sale first: one being invoiced right now has its invoice when this looks.
+    # The turn of each sale first: one being invoiced right now has its invoice when the update looks.
     ticked = select(SaleUnit.sale_id).where(SaleUnit.removed_at.is_(None), SaleUnit.sale_id.is_not(None))
-    db.scalars(
-        select(VentaPedido.id).where(VentaPedido.id.in_(ticked)).order_by(VentaPedido.id).with_for_update()
+    locked = db.scalars(
+        select(VentaPedido.id)
+        .where(VentaPedido.id.in_(ticked), ~_invoiced())
+        .order_by(VentaPedido.id)
+        .with_for_update()
     ).all()
-    open_ones = select(VentaPedido.id).where(VentaPedido.id == SaleUnit.sale_id, ~_invoiced()).exists()
+    not_invoiced = select(VentaPedido.id).where(VentaPedido.id.in_(locked), ~_invoiced())
     freed = db.scalars(
         update(SaleUnit)
-        .where(SaleUnit.removed_at.is_(None), open_ones)
+        .where(SaleUnit.removed_at.is_(None), SaleUnit.sale_id.in_(not_invoiced))
         .values(removed_at=datetime.now(UTC))
         .returning(SaleUnit.sale_id)
         .execution_options(synchronize_session=False)

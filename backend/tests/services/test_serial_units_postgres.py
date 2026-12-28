@@ -467,6 +467,7 @@ def test_turning_it_off_waits_for_the_invoice_being_asked(committed: sessionmake
         thread = threading.Thread(target=turn_off)
         thread.start()
         thread.join(timeout=1)
+        assert thread.is_alive(), "it did not wait"
         db.commit()
     thread.join(timeout=20)
     assert freed == [0]

@@ -11,7 +11,7 @@ export default function useScanQueue(reread, owner = null) {
   /** A burst of scans shows every refusal and notice, and only the last success; the next one alone starts clean. */
   const say = useCallback((message) => {
     setMessages((shown) => [
-      ...shown.filter((m) => m.owner === owner && m.message.tone !== 'success'),
+      ...shown.filter((m) => m.owner !== owner || m.message.tone !== 'success'),
       { owner, message },
     ]);
   }, [owner]);

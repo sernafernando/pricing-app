@@ -202,6 +202,33 @@ describe('Scanning a sale', () => {
     expect(screen.queryByText(ANSWERS.same.title)).toBeNull();
   });
 
+  it('a refusal that comes late is still there on going back to its sale', async () => {
+    const answers = api.get.getMockImplementation();
+    api.get.mockImplementation(async (url) => {
+      if (url === '/sale-units/42') return { data: units(false, { id: 42 }) };
+      return url === '/ventas-fuera-pedidos/42' ? { data: { ...pedido, id: 42 } } : answers(url);
+    });
+    render(
+      <MemoryRouter initialEntries={['/ventas-fuera-pedidos?venta=41']}>
+        <Link to="/ventas-fuera-pedidos?venta=41">one</Link>
+        <Link to="/ventas-fuera-pedidos?venta=42">other</Link>
+        <VentaFueraPedidos />
+      </MemoryRouter>,
+    );
+    let late;
+    api.post.mockImplementationOnce(() => new Promise((resolve) => { late = resolve; }));
+    api.post.mockImplementationOnce(async () => ({ data: { sale: units(false, { id: 42 }), answer: ANSWERS.same } }));
+    await userEvent.type(await field(), 'WRONG{Enter}');
+    await userEvent.click(screen.getByRole('link', { name: 'other' }));
+    await screen.findByRole('heading', { name: 'Borrador N° 42' });
+    await userEvent.type(await field(), 'EAN-1{Enter}'); // waits for the other one
+    await act(async () => late({ data: { sale, answer: ANSWERS.other } }));
+    expect(await screen.findByText(ANSWERS.same.title)).toBeInTheDocument();
+    expect(screen.queryByText(ANSWERS.other.title)).toBeNull();
+    await userEvent.click(screen.getByRole('link', { name: 'one' }));
+    expect(await screen.findByText(ANSWERS.other.title)).toBeInTheDocument();
+  });
+
   it('a lost answer: what there is now is read, and it says so', async () => {
     await openSale();
     const input = await field();
