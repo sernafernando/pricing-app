@@ -48,7 +48,7 @@ El **Costo SI** se puede pisar desde la ficha, como una carga manual de costo en
 - Marcá **No aplica** en un campo que no corresponde (por ejemplo, la placa de video dedicada de una notebook que no tiene): queda vacío pero cuenta como completo.
 - **Precargar de nuevo** vuelve a leer el producto de Mercado Libre, del nombre del ERP y del combo. Lo cargado a mano y lo marcado como **No aplica** no se pisa.
 - Si el título de GBP dice **FDOS** o **FreeDOS**, el sistema es **FreeDOS**, aunque Mercado Libre diga otra cosa. Solo lo cambia una carga a mano.
-- Una publicación **finalizada** o borrada nunca le gana al título de GBP. Se usa solo si el producto no tiene otra, para completar lo que falta, y no aporta nada si es de otro procesador.
+- Una publicación **finalizada** o borrada nunca le gana al título de GBP. Solo completa lo que ningún otro dato da, y no aporta nada si es de otro procesador.
 - Una pantalla de **15** con resolución 16:9 (por ejemplo, 1920x1080) se guarda como **15,6**, que es la medida real.
 
 ### Notebooks base y sus variantes

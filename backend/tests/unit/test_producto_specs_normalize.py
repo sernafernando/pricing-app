@@ -425,3 +425,29 @@ def test_the_title_says_freedos(titulo, es):
 def test_the_core_3_5_7_of_a_title(titulo, cpu):
     specs = n.nombre_erp_specs(titulo, NOTEBOOK)
     assert (specs.get("cpu_linea"), specs.get("cpu_modelo")) == cpu
+
+
+@pytest.mark.parametrize(
+    ("titulo", "ram", "disco"),
+    [
+        ('NB X CELERON N4020 14" 120GB 4GB FREE DOS', 4, 120),  # 7798346200460: the disk comes first
+        ('NB X CELERON N4020 14" 120GB 8GB FREE DOS', 8, 120),  # G41D4CELHFDC100+GB
+        ("NB X I7-1255U 2X8GB 512SSD", 16, None),  # 196802081993: two modules
+        ("NB X I7-1255U 2 X 16GB 1TB SSD", 32, 1024),
+        ('NB X 128GB 8GB 14"', 8, 128),
+        ('NB X 128GB SSD 14"', None, 128),
+        ("NB X 64GB 1TB RTX4060 8GB", 64, 1024),
+        ("NB X 16GB 512GB RTX3050 4GB", 16, 512),
+        ("NB X 4GB 64GB EMMC", 4, 64),
+        ("NB X 120GB SSD", None, 120),  # no RAM is 120 GB: left to the ad
+    ],
+)
+def test_the_ram_and_the_disk_of_a_title(titulo, ram, disco):
+    specs = n.nombre_erp_specs(titulo, NOTEBOOK)
+    assert (specs.get("ram_gb"), specs.get("disco_gb")) == (ram, disco)
+
+
+@pytest.mark.parametrize(("titulo", "linea"), [("NB X I3-111G4 8GB", "Core i3"), ("NB X R5 562U 8GB", "Ryzen 5")])
+def test_a_model_with_a_digit_missing_is_left_to_the_ad(titulo, linea):
+    specs = n.nombre_erp_specs(titulo, NOTEBOOK)
+    assert (specs["cpu_linea"], specs.get("cpu_modelo")) == (linea, None)

@@ -369,6 +369,39 @@ class TestClosedAds:
         assert v["pantalla_pulgadas"] == (14.2, "ml")
         assert (v["cpu_modelo"], v["pantalla_panel"]) == (("304", "erp_name"), (None, None))
 
+    def test_with_a_live_ad_the_closed_ones_still_fill_what_nobody_gives(self, client, pg, reader):
+        cpu = [a("PROCESSOR_LINE", "Core 3"), a("PROCESSOR_MODEL", "304")]
+        with pg.begin() as conn:
+            notebook(conn, 100, COD, self.TITULO)
+            publication(conn, "MLA1", 100, [*cpu, a("DISPLAY_SIZE", '14.2 "')])
+            publication(conn, "MLA2", 100, [*cpu, a("DISPLAY_TYPE", "IPS"), a("DISPLAY_SIZE", '14.6 "')])
+            publication(conn, "MLA3", 100, [a("RAM_MEMORY_TYPE", "DDR4"), a("DISPLAY_REFRESH_RATE", "60 Hz")])
+            publication(conn, "MLA4", 100, [*self.OTRO_MODELO, a("GRAPHIC_CARD", "Intel UHD")])
+            for mla in ("MLA2", "MLA3", "MLA4"):
+                self.cerrar(conn, mla)
+        preload_all(pg)
+        v = specs(client, reader, 100)
+        assert v["pantalla_pulgadas"] == (14.2, "ml")  # the live ad
+        assert v["pantalla_panel"] == ("IPS", "ml")  # one closed ad
+        assert v["pantalla_hz"] == (60, "ml")  # another one
+        assert v["ram_tipo"] == ("DDR5", "erp_name")  # the title
+        assert v["gpu_modelo"] == (None, None)  # of another processor
+        assert read(client, reader, 100)["fuente_mla"] == "MLA1"
+
+    def test_the_same_processor_written_shorter_is_the_same(self, client, pg, reader):
+        with pg.begin() as conn:
+            notebook(conn, 100, COD, "NB ASUS I3-1115 8GB")
+            publication(
+                conn,
+                "MLA1",
+                100,
+                [a("PROCESSOR_LINE", "Core i3"), a("PROCESSOR_MODEL", "1115G4"), a("DISPLAY_TYPE", "IPS")],
+            )
+            self.cerrar(conn, "MLA1")
+        preload_all(pg)
+        v = specs(client, reader, 100)
+        assert (v["cpu_modelo"], v["pantalla_panel"]) == (("1115G4", "ml"), ("IPS", "ml"))
+
 
 class TestScreen:
     """Owner 14: 15 and 15.6 are the same notebook screen, or the aspect ratio would not fit."""

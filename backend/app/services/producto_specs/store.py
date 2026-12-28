@@ -8,8 +8,8 @@ Pre-load, per field, first source with a readable value wins:
      then most recently updated on ML, then lowest MLA id);
   2. `erp_name`: the ERP product name;
   3. `combo` (PCs): the combo components whose category is a PC part (48-55).
-A closed or deleted ad comes last, and only when the product has no other: it fills what nobody else gives, never
-contradicts the name, and brings nothing when its processor is another one (owner, 28/12).
+A closed or deleted ad comes last: it fills what nobody else gives, never contradicts what is there, and brings nothing
+when its processor is another one (owner, 28/12).
 The one exception to that order (owner, 28/12): a GBP title that says FDOS / FreeDOS is FreeDOS, over whatever ML says.
 A 15" screen with a 16:9 resolution is stored as 15.6 (`normalize.pulgadas_reales`).
 A notebook variant then follows its base (`herencia`): pre-loading or editing a base also updates its variants, in the
@@ -290,22 +290,28 @@ def _merge(
 
 def _rellenar(
     prod: Producto, values: dict, origenes: dict, cerradas: list[normalize.CandidatoMl], listas: Listas
-) -> Optional[normalize.CandidatoMl]:
-    """Fill what is still empty from the best closed ad of the same notebook or PC; the ad used, if any."""
-    posibles = [c for c in cerradas if PROCESADOR not in componentes_distintos(prod.tipo, values, c.specs)]
-    mejor = normalize.ganador(posibles)
-    if mejor is None:
-        return None
-    otro = componentes_distintos(prod.tipo, values, mejor.specs)
-    usada = False
-    for campo in campos_de(prod.tipo):
-        value = mejor.specs.get(campo.nombre)
-        if value is None or campo.nombre in origenes or campo.grupo in otro:
+) -> Optional[str]:
+    """Fill what is still empty from the closed ads of this same product, the best one first; the first one used."""
+    usada = None
+    while cerradas:
+        mejor = normalize.ganador(cerradas)
+        cerradas = [c for c in cerradas if c is not mejor]
+        otro = componentes_distintos(prod.tipo, values, mejor.specs)
+        if PROCESADOR in otro:
             continue
-        if campo.tipo == CATEGORICO:
-            value = listas.resolver(campo.nombre, str(value)[:MAX_VALOR_LENGTH])
-        values[campo.nombre], origenes[campo.nombre], usada = value, ORIGEN_ML, True
-    return mejor if usada else None
+        for campo in campos_de(prod.tipo):
+            nombre, value = campo.nombre, mejor.specs.get(campo.nombre)
+            if value is None or campo.grupo in otro:
+                continue
+            # The title's "1115" is this ad's 1115G4: the whole model says more.
+            corto = nombre == "cpu_modelo" and origenes.get(nombre) == ORIGEN_NOMBRE_ERP and value != values[nombre]
+            if nombre in origenes and not (corto and clave(str(value)).startswith(clave(str(values[nombre])))):
+                continue
+            if campo.tipo == CATEGORICO:
+                value = listas.resolver(nombre, str(value)[:MAX_VALOR_LENGTH])
+            values[nombre], origenes[nombre] = value, ORIGEN_ML
+            usada = usada or mejor.mla
+    return usada
 
 
 def _pulgadas(values: dict, completo: dict) -> None:
@@ -409,8 +415,9 @@ def calcular(
         combo = normalize.combo_specs(componentes.get(prod.item_id, [])) if prod.tipo == PC else {}
         actual = actuales.get(prod.item_id)
         values, origenes = _merge(prod, actual, ml, nombre, combo, listas)
-        if winner is None:
-            winner = _rellenar(prod, values, origenes, publicaciones, listas)
+        de_ml = winner.mla if winner and ORIGEN_ML in origenes.values() else None
+        relleno = _rellenar(prod, values, origenes, [c for c in publicaciones if c.cerrada], listas)
+        de_ml = de_ml or relleno
         vinculo = vinculos.get(prod.item_id)
         aprobada = prod.item_id in heredan
         hereda = actual is None or actual["hereda"] or aprobada
@@ -426,7 +433,7 @@ def calcular(
             else:
                 hereda = False
         _pulgadas(values, values)
-        fuente_mla = winner.mla if winner and any(o == ORIGEN_ML for o in origenes.values()) else None
+        fuente_mla = de_ml if ORIGEN_ML in origenes.values() else None
         hechos[prod.item_id] = Calculo(prod, vinculo, actual, values, origenes, fuente_mla, hereda)
     return list(hechos.values())
 

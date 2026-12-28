@@ -46,8 +46,13 @@ def componentes_distintos(tipo: str, uno: Mapping[str, Any], otro: Mapping[str, 
         if c.grupo in _UN_COMPONENTE
         and uno.get(c.nombre) is not None
         and otro.get(c.nombre) is not None
-        and clave(str(uno[c.nombre])) != clave(str(otro[c.nombre]))
+        and not _coinciden(c.nombre, clave(str(uno[c.nombre])), clave(str(otro[c.nombre])))
     }
+
+
+def _coinciden(campo: str, uno: str, otro: str) -> bool:
+    """A processor's model may be written short: "1115" is the 1115G4."""
+    return uno == otro or (campo == "cpu_modelo" and (uno.startswith(otro) or otro.startswith(uno)))
 
 
 def heredar(
