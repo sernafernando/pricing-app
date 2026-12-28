@@ -10,6 +10,7 @@ import PageFilters from '../components/kit/PageFilters';
 import PhoneTable from '../components/kit/PhoneTable';
 import phone from '../styles/phone.module.css';
 import { visibleBrands } from '../utils/brandOptions';
+import AllDeletedBadge from '../components/publicacionesMl/AllDeletedBadge';
 import './ItemsSinMLA.css';
 
 // Inline SVG icons — stroke-based, consistent 16x16 default
@@ -1579,6 +1580,8 @@ const ItemsSinMLA = () => {
                           <td>{item.codigo}</td>
                           <td className="descripcion-cell">
                             {esItemNuevo(item.item_id) && <><span className="badge-nuevo">NUEVO</span><span className="espacio-leido"> </span></>}
+                            {/* Before the name: a long one is cut on one line, and would hide it. */}
+                            <AllDeletedBadge allDeleted={item.all_deleted} />{item.all_deleted && ' '}
                             {item.descripcion}
                           </td>
                           <td>{item.marca}</td>

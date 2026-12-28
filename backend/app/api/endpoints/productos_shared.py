@@ -42,6 +42,15 @@ def poner_oc_pendiente(db: Session, productos: list) -> None:
         p.oc_pendiente = float(pendiente) if pendiente is not None else None
 
 
+def poner_publicaciones_borradas(db: Session, productos: list) -> None:
+    """Set each response row's `all_deleted` (one query per page)."""
+    from app.services.sin_mla import all_deleted_ids
+
+    borradas = all_deleted_ids(db, [p.item_id for p in productos])
+    for p in productos:
+        p.all_deleted = p.item_id in borradas
+
+
 def validar_ingreso(ingreso: Optional[str]) -> Optional[str]:
     """D3d's "Ingresos" filter kind (`nuevos` | `reingresos`); anything else is a 400, never a silent no-op."""
     from app.services.ingresos_stock import TIPOS
@@ -93,6 +102,7 @@ class ProductoResponse(BaseModel):
     stock: int
     # D3d: units still pending on open purchase orders ("va a ingresar"); None when nothing is pending
     oc_pendiente: Optional[float] = None
+    all_deleted: bool = False  # it had publications, all deleted (`sin_mla`), on the lists: "Publicaciones borradas"
     precio_lista_ml: Optional[float]
     # Set when the Clásica price was set by the automatic deletion from a kept markup (badge A/B); None = normal
     clasica_origin: Optional[ClasicaOrigin] = None
@@ -230,6 +240,7 @@ class ProductoTiendaResponse(BaseModel):
     stock: int
     # D3d: units still pending on open purchase orders ("va a ingresar"); None when nothing is pending
     oc_pendiente: Optional[float] = None
+    all_deleted: bool = False  # it had publications, all deleted (`sin_mla`), on the lists: "Publicaciones borradas"
     precio_lista_ml: Optional[float]
     # Set when the Clásica price was set by the automatic deletion from a kept markup (badge A/B); None = normal
     clasica_origin: Optional[ClasicaOrigin] = None

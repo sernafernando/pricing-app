@@ -261,8 +261,9 @@ RECORDED_ROWS = json.loads(
 # up front, the list excludes them with a NOT EXISTS inside its own query (`producto_banlist_filtro`). D3d adds three:
 # the page's units pending on open purchase orders, one read inside its own SAVEPOINT (fail-open). The Clásica promo
 # (owner 21/12, "la promo que puso el precio de clásica") adds three: the page's Clásica price origins
-# (`producto_precio_origen`), one read inside its own SAVEPOINT (fail-open).
-RECORDED_STATEMENTS = 35
+# (`producto_precio_origen`), one read inside its own SAVEPOINT (fail-open). The mark
+# "Publicaciones borradas" (owner 2026-12-28) adds one: the page's products whose publications were all deleted.
+RECORDED_STATEMENTS = 36
 
 
 def _snapshot() -> dict:

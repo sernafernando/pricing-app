@@ -24,6 +24,7 @@ from tests.costo_si_lista import costo_si_lista  # noqa: F401  (fixture)
 from tests.integration.test_productos_masivo_cross_db_filters import _seed_user
 from tests.integration.test_productos_masivo_item_ids import PVP, WEB, _loaded, _touched
 from tests.integration.test_productos_official_store_filter import _patch_tienda_nube
+from tests.ml_links import link_publication
 
 pytestmark = pytest.mark.usefixtures("costo_si_lista")
 
@@ -51,6 +52,8 @@ def usuario(db):
         db.add(ProductoPricing(item_id=item_id, precio_lista_ml=1000.0, precio_pvp=1000.0))
     db.add(MercadoLibreItemPublicado(mlp_id=11, item_id=1, optval_statusId=ACTIVA))
     db.add(MercadoLibreItemPublicado(mlp_id=12, item_id=2, optval_statusId=PAUSADA))
+    link_publication(db, "MLA11", 1)
+    link_publication(db, "MLA12", 2, status="paused")
     user = _seed_user(db)
     db.commit()
     _patch_tienda_nube(db)

@@ -817,7 +817,8 @@ def deleted(i: Any = T.i) -> ColumnElement:
     """A deleted item, the `gone` status token: it vanished from ML (`gone_at` set), or ML marks it deleted in its
     `sub_status` (ML keeps a deleted item as `inactive`/`closed` with `deleted` there, and never sets our `gone_at`)."""
     # IS TRUE: on a NULL sub_status `= ANY` is NULL, and NOT of it would hide every live item without a sub_status
-    return or_(i.gone_at.isnot(None), i.sub_status.any("deleted").is_(true()))
+    # Not `sub_status.any(...)`: the SQLite of the tests has no array column, and both read this spelling
+    return or_(i.gone_at.isnot(None), (literal("deleted") == func.any(i.sub_status)).is_(true()))
 
 
 def status_value() -> ColumnElement:
@@ -1498,16 +1499,17 @@ def _still_there(item: Any, link: Any) -> ColumnElement:
     return and_(item.item_id == link.item_id, item.never_existed.isnot(True), not_(deleted(item)))
 
 
-def _published_products() -> Select:
+def published_products(products: Optional[list[int]] = None) -> Select:
     """The products linked to some publication that is still there, by whichever variation: one that is gone, or that we
-    never stored, says nothing of the publication. Uncorrelated, as `_listed_products`."""
+    never stored, says nothing of the publication. Uncorrelated, as `_listed_products`. `products` reads only theirs."""
     link = aliased(MlItemProductLink, name="pl_published")
     item = aliased(MlItem, name="pi_published")
-    return (
+    published = (
         select(link.producto_item_id)
         .join(item, _still_there(item, link))
         .where(link.producto_item_id.isnot(None), link.match_status == LINK_LINKED)
     )
+    return published if products is None else published.where(link.producto_item_id.in_(products))
 
 
 def without_listed_publication() -> ColumnElement:
@@ -1516,16 +1518,16 @@ def without_listed_publication() -> ColumnElement:
     return T.p.item_id.not_in(_listed_products())
 
 
-def ever_linked() -> ColumnElement:
+def ever_linked(p: Any = T.p) -> ColumnElement:
     """Some publication is or was linked to the product. On a product of "Sin MLA": all of them were deleted."""
     link = aliased(MlItemProductLink, name="l_any")
-    return exists(select(1).where(link.producto_item_id == T.p.item_id, link.match_status == LINK_LINKED))
+    return exists(select(1).where(link.producto_item_id == p.item_id, link.match_status == LINK_LINKED))
 
 
 def to_publish() -> ColumnElement:
     """The product has to be published: it never was, or it has stock and all its publications were deleted (owner,
     2026-12-28)."""
-    return or_(~ever_linked(), and_(T.p.stock > 0, T.p.item_id.not_in(_published_products())))
+    return or_(~ever_linked(), and_(T.p.stock > 0, T.p.item_id.not_in(published_products())))
 
 
 def _without_mla(audited: bool = False) -> list[ColumnElement]:
@@ -1564,10 +1566,10 @@ def product_banlisted() -> ColumnElement:
     )
 
 
-def sin_mla_banlisted() -> ColumnElement:
+def sin_mla_banlisted(p: Any = T.p) -> ColumnElement:
     """The product is in the "Sin MLA" ban list: it is not to be published. It says nothing of its stock."""
     sin_mla_banned = aliased(ItemSinMLABanlist, name="smb")
-    return exists(select(1).where(sin_mla_banned.item_id == T.p.item_id))
+    return exists(select(1).where(sin_mla_banned.item_id == p.item_id))
 
 
 def product_conditions(f: PublicationFilter, *, audited: bool = False) -> list[ColumnElement]:

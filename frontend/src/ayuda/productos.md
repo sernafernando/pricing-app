@@ -16,6 +16,8 @@ Los productos que en GBP pasan a la categoría **PRODUCCIÓN** (o a otra que no 
 
 Arriba ves las tarjetas de estadísticas (por ejemplo **📦 Total Productos**, **📊 Stock & Precio**, **✨ Altas (7 días)**, **Sin MLA**, **💎 Oferta sin Rebate**, **📉 Markup Negativo**). Tocando una tarjeta o su sub-ítem se aplica el filtro correspondiente.
 
+**Sin MLA** son los productos sin ninguna publicación en Mercado Libre. Los que tuvieron publicaciones y las tienen todas borradas llevan la etiqueta **Publicaciones borradas** junto al nombre; entran todos los que tienen stock, y hay que publicarlos de nuevo. Uno que estuvo publicado hace mucho puede entrar sin la etiqueta, si ya no tenemos los datos de esa publicación. Si queda al menos una publicación, aunque esté pausada, el producto no es **Sin MLA**. Los números de la tarjeta son los de la lista que abre cada uno, y **Exportar** trabaja sobre los mismos productos.
+
 Debajo está el buscador **Buscar productos...** y la barra de filtros. Podés filtrar por **Stock** y **Precio** con los selectores compactos, y abrir paneles para **Marcas**, **Subcategorías**, **PM** y **Auditoría**. El botón **Avanzados** abre más filtros. **Limpiar** borra todos.
 
 La tabla se puede ordenar haciendo clic en los encabezados. Cada fila se expande con la flecha para ver las publicaciones (MLAs) del producto.

@@ -4,6 +4,7 @@ from sqlalchemy import or_, func, and_, select, tuple_
 from app.api.endpoints.productos_shared import validar_ingreso
 from app.services.ingresos_stock import condicion_ingreso
 from app.services.producto_banlist_filtro import en_venta, excluir_baneados
+from app.services.sin_mla import filter_by_mla, sin_mla_counts
 from app.services.tienda_nube_filtro import aplicar_filtro_tienda_nube
 from typing import Optional
 from app.core.database import get_db
@@ -63,8 +64,6 @@ def obtener_estadisticas(
     """
     from datetime import datetime, timedelta
     from app.models.auditoria_precio import AuditoriaPrecio
-    from app.models.item_sin_mla_banlist import ItemSinMLABanlist
-    from app.models.mercadolibre_item_publicado import MercadoLibreItemPublicado
 
     layer_activo = resolver_layer_activo(equipo_id, current_user, db)
 
@@ -193,45 +192,8 @@ def obtener_estadisticas(
 
         query = query.filter(ProductoERP.item_id.in_(subquery_auditoria))
 
-    # Filtro de MLA (con/sin publicación) - usar subconsultas para evitar conflictos de join
-    if con_mla is not None:
-        if con_mla:
-            # Con MLA: tienen publicación activa
-            items_con_mla_subquery = (
-                db.query(MercadoLibreItemPublicado.item_id)
-                .filter(
-                    MercadoLibreItemPublicado.mlp_id.isnot(None),
-                    or_(
-                        MercadoLibreItemPublicado.optval_statusId == 2,
-                        MercadoLibreItemPublicado.optval_statusId.is_(None),
-                    ),
-                )
-                .distinct()
-                .subquery()
-            )
-
-            query = query.filter(ProductoERP.item_id.in_(select(items_con_mla_subquery.c.item_id)))
-        else:
-            # Sin MLA: no tienen publicación (excluye banlist)
-            items_con_mla_subquery = (
-                db.query(MercadoLibreItemPublicado.item_id)
-                .filter(
-                    MercadoLibreItemPublicado.mlp_id.isnot(None),
-                    or_(
-                        MercadoLibreItemPublicado.optval_statusId == 2,
-                        MercadoLibreItemPublicado.optval_statusId.is_(None),
-                    ),
-                )
-                .distinct()
-                .subquery()
-            )
-
-            items_en_banlist_subquery = db.query(ItemSinMLABanlist.item_id).subquery()
-
-            query = query.filter(
-                ~ProductoERP.item_id.in_(select(items_con_mla_subquery.c.item_id)),
-                ~ProductoERP.item_id.in_(select(items_en_banlist_subquery.c.item_id)),
-            )
+    # Filtro de MLA (con/sin publicación)
+    query = filter_by_mla(query, con_mla)
 
     # Filtro de productos nuevos (últimos 7 días)
     if nuevos_ultimos_7_dias:
@@ -259,20 +221,6 @@ def obtener_estadisticas(
 
     hoy = date.today()
     fecha_limite_nuevos = datetime.now(timezone.utc) - timedelta(days=7)
-
-    # Subquery para items con MLA
-    items_con_mla_subquery = (
-        db.query(MercadoLibreItemPublicado.item_id)
-        .filter(
-            MercadoLibreItemPublicado.mlp_id.isnot(None),
-            or_(MercadoLibreItemPublicado.optval_statusId == 2, MercadoLibreItemPublicado.optval_statusId.is_(None)),
-        )
-        .distinct()
-        .subquery()
-    )
-
-    # Subquery para items en banlist
-    items_en_banlist_subquery = db.query(ItemSinMLABanlist.item_id).subquery()
 
     # Subquery para items con oferta vigente
     items_con_oferta_subquery = (
@@ -304,31 +252,7 @@ def obtener_estadisticas(
     ).count()
 
     # Sin MLA (no en banlist)
-    sin_mla_count = query.filter(
-        ~ProductoERP.item_id.in_(select(items_con_mla_subquery.c.item_id)),
-        ~ProductoERP.item_id.in_(select(items_en_banlist_subquery.c.item_id)),
-    ).count()
-
-    # Sin MLA con stock
-    sin_mla_con_stock = query.filter(
-        ~ProductoERP.item_id.in_(select(items_con_mla_subquery.c.item_id)),
-        ~ProductoERP.item_id.in_(select(items_en_banlist_subquery.c.item_id)),
-        ProductoERP.stock > 0,
-    ).count()
-
-    # Sin MLA sin stock
-    sin_mla_sin_stock = query.filter(
-        ~ProductoERP.item_id.in_(select(items_con_mla_subquery.c.item_id)),
-        ~ProductoERP.item_id.in_(select(items_en_banlist_subquery.c.item_id)),
-        ProductoERP.stock == 0,
-    ).count()
-
-    # Sin MLA nuevos
-    sin_mla_nuevos = query.filter(
-        ~ProductoERP.item_id.in_(select(items_con_mla_subquery.c.item_id)),
-        ~ProductoERP.item_id.in_(select(items_en_banlist_subquery.c.item_id)),
-        ProductoERP.fecha_sync >= fecha_limite_nuevos,
-    ).count()
+    sin_mla = sin_mla_counts(query, fecha_limite_nuevos)
 
     # Mejor oferta sin rebate
     mejor_oferta_sin_rebate = query.filter(
@@ -357,10 +281,7 @@ def obtener_estadisticas(
         "nuevos_ultimos_7_dias": nuevos,
         "nuevos_sin_precio": nuevos_sin_precio,
         "con_stock_sin_precio": stock_sin_precio,
-        "sin_mla_no_banlist": sin_mla_count,
-        "sin_mla_con_stock": sin_mla_con_stock,
-        "sin_mla_sin_stock": sin_mla_sin_stock,
-        "sin_mla_nuevos": sin_mla_nuevos,
+        **sin_mla,
         "mejor_oferta_sin_rebate": mejor_oferta_sin_rebate,
         "markup_negativo_clasica": markup_negativo_clasica,
         "markup_negativo_rebate": markup_negativo_rebate,
@@ -418,7 +339,6 @@ def obtener_stats_dinamicos(
     from datetime import datetime, timedelta, date, timezone
     from app.models.oferta_ml import OfertaML
     from app.models.publicacion_ml import PublicacionML
-    from app.models.item_sin_mla_banlist import ItemSinMLABanlist
     from app.models.mercadolibre_item_publicado import MercadoLibreItemPublicado
 
     layer_activo_t = resolver_layer_activo(equipo_id, current_user, db)
@@ -653,32 +573,7 @@ def obtener_stats_dinamicos(
             query = query.filter(ProductoERP.item_id == -1)
 
     # Filtro de MLA
-    if con_mla is not None:
-        if con_mla:
-            # Con MLA: tienen al menos una publicación (sin importar estado)
-            items_con_mla_subquery = (
-                db.query(MercadoLibreItemPublicado.item_id)
-                .filter(MercadoLibreItemPublicado.mlp_id.isnot(None))
-                .distinct()
-                .subquery()
-            )
-
-            query = query.filter(ProductoERP.item_id.in_(select(items_con_mla_subquery.c.item_id)))
-        else:
-            # Sin MLA: no tienen ninguna publicación (sin importar estado, excluye banlist)
-            items_con_mla_subquery = (
-                db.query(MercadoLibreItemPublicado.item_id)
-                .filter(MercadoLibreItemPublicado.mlp_id.isnot(None))
-                .distinct()
-                .subquery()
-            )
-
-            items_en_banlist_subquery = db.query(ItemSinMLABanlist.item_id).subquery()
-
-            query = query.filter(
-                ~ProductoERP.item_id.in_(select(items_con_mla_subquery.c.item_id)),
-                ~ProductoERP.item_id.in_(select(items_en_banlist_subquery.c.item_id)),
-            )
+    query = filter_by_mla(query, con_mla)
 
     # Filtro de estado de publicaciones MLA
     if estado_mla:
@@ -755,16 +650,6 @@ def obtener_stats_dinamicos(
     hoy = date.today()
     fecha_limite_nuevos = datetime.now(timezone.utc) - timedelta(days=7)
 
-    # Subqueries para cálculos
-    items_con_mla_subquery = (
-        db.query(MercadoLibreItemPublicado.item_id)
-        .filter(MercadoLibreItemPublicado.mlp_id.isnot(None))
-        .distinct()
-        .subquery()
-    )
-
-    items_en_banlist_subquery = db.query(ItemSinMLABanlist.item_id).subquery()
-
     items_con_oferta_subquery = (
         db.query(PublicacionML.item_id)
         .join(OfertaML, PublicacionML.mla == OfertaML.mla)
@@ -790,28 +675,7 @@ def obtener_stats_dinamicos(
         ProductoERP.stock > 0, or_(ProductoPricing.precio_lista_ml.is_(None), ProductoPricing.item_id.is_(None))
     ).count()
 
-    sin_mla_count = query.filter(
-        ~ProductoERP.item_id.in_(select(items_con_mla_subquery.c.item_id)),
-        ~ProductoERP.item_id.in_(select(items_en_banlist_subquery.c.item_id)),
-    ).count()
-
-    sin_mla_con_stock = query.filter(
-        ~ProductoERP.item_id.in_(select(items_con_mla_subquery.c.item_id)),
-        ~ProductoERP.item_id.in_(select(items_en_banlist_subquery.c.item_id)),
-        ProductoERP.stock > 0,
-    ).count()
-
-    sin_mla_sin_stock = query.filter(
-        ~ProductoERP.item_id.in_(select(items_con_mla_subquery.c.item_id)),
-        ~ProductoERP.item_id.in_(select(items_en_banlist_subquery.c.item_id)),
-        ProductoERP.stock == 0,
-    ).count()
-
-    sin_mla_nuevos = query.filter(
-        ~ProductoERP.item_id.in_(select(items_con_mla_subquery.c.item_id)),
-        ~ProductoERP.item_id.in_(select(items_en_banlist_subquery.c.item_id)),
-        ProductoERP.fecha_sync >= fecha_limite_nuevos,
-    ).count()
+    sin_mla = sin_mla_counts(query, fecha_limite_nuevos)
 
     mejor_oferta_sin_rebate = query.filter(
         ProductoERP.item_id.in_(select(items_con_oferta_subquery.c.item_id)),
@@ -832,10 +696,7 @@ def obtener_stats_dinamicos(
         "nuevos_ultimos_7_dias": nuevos,
         "nuevos_sin_precio": nuevos_sin_precio,
         "con_stock_sin_precio": stock_sin_precio,
-        "sin_mla_no_banlist": sin_mla_count,
-        "sin_mla_con_stock": sin_mla_con_stock,
-        "sin_mla_sin_stock": sin_mla_sin_stock,
-        "sin_mla_nuevos": sin_mla_nuevos,
+        **sin_mla,
         "mejor_oferta_sin_rebate": mejor_oferta_sin_rebate,
         "markup_negativo_clasica": markup_negativo_clasica,
         "markup_negativo_rebate": markup_negativo_rebate,

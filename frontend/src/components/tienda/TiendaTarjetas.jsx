@@ -10,6 +10,7 @@ import { tiendaSellInOutDe } from '../../utils/tiendaSellInOut';
 import { getMarkupColor, promosClasicaDe, sellOutTexto, tonoDeFila } from './tiendaCellUtils';
 import { promoActivaLineas } from '../promociones/promoRowFormat';
 import styles from './TiendaTarjetas.module.css';
+import AllDeletedBadge from '../publicacionesMl/AllDeletedBadge';
 import StockOcChip from '../StockOcChip';
 import ClasicaOriginBadge from '../clasicaAutoDelete/ClasicaOriginBadge';
 import EnvioClasicaBadge from '../envioClasica/EnvioClasicaBadge';
@@ -95,6 +96,7 @@ export default function TiendaTarjetas({ productos, ctx, visibles, filaPanel, on
                 {p.marca && <span>{p.marca}</span>}
                 <span>Stock {p.stock ?? '—'}</span>
                 <StockOcChip ocPendiente={p.oc_pendiente} />
+                <AllDeletedBadge allDeleted={p.all_deleted} />
               </span>
               <span className={styles.descripcion}>{p.descripcion}</span>
               {precios.length > 0 && (

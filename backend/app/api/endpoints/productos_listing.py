@@ -32,6 +32,7 @@ from app.services.tienda_web_transf import markup_web_vivo_sql, unir_costos_si
 from app.services.producto_banlist_filtro import en_venta, excluir_baneados, sin_banlist
 from app.services.tienda_nube_filtro import aplicar_filtro_tienda_nube
 from app.services.tienda_promo_clasica import promos_clasica_activas_por_item
+from app.services.sin_mla import filter_by_mla
 from app.services.tienda_filtros import FiltrosTienda, aplicar_filtros_tienda, filtrar_markup_web_vivo
 from app.services.ingresos_stock import condicion_ingreso
 from app.services.tienda_sell_in_out import (
@@ -91,6 +92,7 @@ import logging
 
 from app.api.endpoints.productos_shared import (  # noqa: F401
     poner_oc_pendiente,
+    poner_publicaciones_borradas,
     validar_ingreso,
     ProductoResponse,
     ProductoListResponse,
@@ -863,36 +865,8 @@ def listar_productos(
     # Filtro de colores (lee del layer de equipo activo, ver productos_shared)
     query = filtro_colores(query, colores, color_slot(None))
 
-    # Filtro de MLA (con/sin publicación) - usar subconsultas para evitar conflictos de join
-    if con_mla is not None:
-        from app.models.mercadolibre_item_publicado import MercadoLibreItemPublicado
-        from app.models.item_sin_mla_banlist import ItemSinMLABanlist
-
-        if con_mla:
-            # Con MLA: tienen al menos una publicación (sin importar estado)
-            items_con_mla_subquery = (
-                db.query(MercadoLibreItemPublicado.item_id)
-                .filter(MercadoLibreItemPublicado.mlp_id.isnot(None))
-                .distinct()
-                .subquery()
-            )
-
-            query = query.filter(ProductoERP.item_id.in_(select(items_con_mla_subquery.c.item_id)))
-        else:
-            # Sin MLA: no tienen ninguna publicación (sin importar estado, excluye banlist)
-            items_con_mla_subquery = (
-                db.query(MercadoLibreItemPublicado.item_id)
-                .filter(MercadoLibreItemPublicado.mlp_id.isnot(None))
-                .distinct()
-                .subquery()
-            )
-
-            items_en_banlist_subquery = db.query(ItemSinMLABanlist.item_id).subquery()
-
-            query = query.filter(
-                ~ProductoERP.item_id.in_(select(items_con_mla_subquery.c.item_id)),
-                ~ProductoERP.item_id.in_(select(items_en_banlist_subquery.c.item_id)),
-            )
+    # Filtro de MLA (con/sin publicación)
+    query = filter_by_mla(query, con_mla)
 
     # Filtro de estado de publicaciones MLA
     if estado_mla:
@@ -1651,6 +1625,7 @@ def listar_productos(
         total = total_productos if total_productos is not None else len(productos)
 
     poner_oc_pendiente(db, productos)
+    poner_publicaciones_borradas(db, productos)
     if not ver_costos:
         for producto in productos:
             sin_costos_no_si(producto)
@@ -2781,6 +2756,7 @@ def listar_productos_tienda(
                 producto.tn_has_promotion = tn_dict[producto.item_id]["has_promotion"]
 
     poner_oc_pendiente(db, productos)
+    poner_publicaciones_borradas(db, productos)
     if not ver_costos:
         for producto in productos:
             sin_costos_no_si(producto)

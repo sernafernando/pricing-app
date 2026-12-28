@@ -315,7 +315,8 @@ class TestProductosListingGolden:
 # sell out) add one: the bill of materials of the page's products (`productos_sell_in_out._packs`). The banlist (#2438)
 # drops two: the banned item ids and EANs are no longer read up front, a NOT EXISTS in the main query excludes them.
 # D3d adds three: the page's units pending on open purchase orders, one read inside its own SAVEPOINT (fail-open).
-EXPECTED_DEFAULT_STATEMENTS = 24
+# The mark "Publicaciones borradas" (owner 2026-12-28) adds one: the page's products whose publications were all deleted.
+EXPECTED_DEFAULT_STATEMENTS = 25
 
 
 class TestProductosListingStatementCount:

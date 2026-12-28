@@ -85,7 +85,7 @@ export function ProductCard({ node, canSeeSales, canSeeMargin, selected = false,
       <span className={styles.identity}>
         <span className={styles.title}>{node.label}</span>
         <Meta parts={[node.codigo, node.marca, count]}>
-          <AllDeletedBadge node={node} />
+          <AllDeletedBadge allDeleted={node.allDeleted} />
         </Meta>
       </span>
       <span className={styles.figures}>

@@ -20,6 +20,7 @@ from sqlalchemy.orm import Query, Session
 from app.models.producto import ProductoERP, ProductoPricing
 from app.services import ingresos_stock
 from app.services.producto_banlist_filtro import excluir_baneados
+from app.services.sin_mla import filter_by_mla
 from app.services.tienda_nube_filtro import aplicar_filtro_tienda_nube
 from app.services.tienda_web_transf import markup_web_vivo_sql, unir_costos_si
 from app.utils.text import LIKE_ESCAPE, like_contains
@@ -220,7 +221,8 @@ def aplicar_filtros_tienda(query: Query, db: Session, f: FiltrosTienda) -> Optio
     # Colors: the Tienda slot of the active team's layer
     query = filtro_colores(query, f.colores, color_slot(VISTA_TIENDA))
 
-    if f.con_mla is not None or f.estado_mla:
+    query = filter_by_mla(query, f.con_mla)
+    if f.estado_mla:
         from app.models.mercadolibre_item_publicado import MercadoLibreItemPublicado
 
         con_publicacion = (
@@ -241,17 +243,6 @@ def aplicar_filtros_tienda(query: Query, db: Session, f: FiltrosTienda) -> Optio
             .distinct()
             .subquery()
         )
-
-        if f.con_mla is True:
-            query = query.filter(ProductoERP.item_id.in_(select(con_publicacion.c.item_id)))
-        elif f.con_mla is False:
-            from app.models.item_sin_mla_banlist import ItemSinMLABanlist
-
-            en_banlist_sin_mla = db.query(ItemSinMLABanlist.item_id).subquery()
-            query = query.filter(
-                ~ProductoERP.item_id.in_(select(con_publicacion.c.item_id)),
-                ~ProductoERP.item_id.in_(select(en_banlist_sin_mla.c.item_id)),
-            )
 
         if f.estado_mla == "activa":
             query = query.filter(ProductoERP.item_id.in_(select(activas.c.item_id)))

@@ -9,13 +9,13 @@ from datetime import UTC, datetime
 from app.models.auditoria_precio import AuditoriaPrecio
 from app.api.deps import get_current_user, require_permiso
 from app.api.endpoints.productos_export import (
-    _apply_con_mla_filter,
     _apply_estado_mla_filter,
     _apply_nuevos_7_dias_filter,
 )
 from app.services.envio_real_service import resolver_costos_envio_batch
 from app.services.pricing_calculator import SIN_COSTO_ERROR
 from app.services.producto_banlist_filtro import excluir_baneados
+from app.services.sin_mla import filter_by_mla
 from app.services.tienda_filtros import VISTA_TIENDA, FiltrosTienda, filtrar_como_tienda
 from app.services.tienda_nube_filtro import aplicar_filtro_tienda_nube
 from app.services.recalcular_markups_service import limpio_y_markup
@@ -120,7 +120,7 @@ def _filtros_publicacion(query, db: Session, filtros: Optional[dict]):
     same helpers the exports use, so the written set is the listed one."""
     if not filtros:
         return query
-    query = _apply_con_mla_filter(query, db, filtros.get("con_mla"))
+    query = filter_by_mla(query, filtros.get("con_mla"))
     query = _apply_estado_mla_filter(query, db, filtros.get("estado_mla"))
     return _apply_nuevos_7_dias_filter(query, filtros.get("nuevos_ultimos_7_dias"))
 

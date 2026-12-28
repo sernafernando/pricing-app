@@ -15,6 +15,7 @@ import { useToast } from '../hooks/useToast';
 import Toast from '../components/Toast';
 import { usePrearmadasStats, PREARMADAS_LIMITE } from '../hooks/usePrearmadasStats';
 import PrearmadaBadge from '../components/PrearmadaBadge';
+import AllDeletedBadge from '../components/publicacionesMl/AllDeletedBadge';
 import PxqTramosBadge from '../components/PxqTramosBadge';
 import { NEUTRAL_TONE, catalogState, catalogTooltip } from '../components/catalogStatus';
 import { ChevronDown, ChevronRight, PackageCheck, Pin, Users } from 'lucide-react';
@@ -1781,7 +1782,8 @@ export default function Productos() {
                       {p.codigo}
                     </td>
                     <td>
-                      {p.descripcion}
+                      {p.descripcion}{p.all_deleted && ' '}
+                      <AllDeletedBadge allDeleted={p.all_deleted} />
                       <PrearmadaBadge stats={prearmadasStats[p.item_id]} />
                       <PxqTramosBadge tramos={p.pxq_tramos} precioDesde={p.pxq_precio_desde} />
                       {p.has_catalog && p.catalog_status && (

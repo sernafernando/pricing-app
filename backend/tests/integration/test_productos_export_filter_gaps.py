@@ -33,6 +33,7 @@ from app.models.publicacion_ml import PublicacionML
 from app.models.mercadolibre_item_publicado import MercadoLibreItemPublicado
 from app.api.endpoints import productos_export as export_mod
 from tests.costo_si_lista import costo_si_lista  # noqa: F401 (the costo SI reader's SQLite stand-in)
+from tests.ml_links import link_publication
 
 pytestmark = pytest.mark.usefixtures("costo_si_lista")
 
@@ -89,6 +90,7 @@ def _seed_products(db) -> None:
             optval_statusId=2,  # activa
         )
     )
+    link_publication(db, "MLA1", 1)
     db.commit()
 
 
