@@ -39,7 +39,7 @@ function Fila({ item, on, onSelect }) {
       <span className={styles.rowMain}>
         <span className={styles.rowName}>{item.nombre ?? '—'}</span>
         <span className={`${m.mono} ${styles.rowMeta}`}>{`item ${item.item_id} · ${item.ean ?? 'sin EAN'}`}</span>
-        {base && <span className={styles.rowMeta}>{base}</span>}
+        {base && <span className={styles.rowBase}>{base}</span>}
       </span>
       <span className={`${m.mono} ${styles.rowStock}`}>{numero(item.stock)}</span>
       <span className={styles.rowSpecs}>

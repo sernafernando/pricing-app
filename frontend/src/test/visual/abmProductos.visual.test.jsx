@@ -137,6 +137,22 @@ describe.each([
     await shot('variantes');
   });
 
+  it('filters the bases, each with how many variants it has', async () => {
+    await page.viewport(width, height);
+    setTheme(theme);
+    document.body.style.background = 'var(--cf-bg-app)';
+    const bases = LISTA.filter((p) => p.variantes);
+    productoMaestroAPI.listar.mockImplementation(({ familia, limit }) =>
+      Promise.resolve({ data: { total: familia ? bases.length : LISTA.length, items: limit === 1 ? [] : familia ? bases : LISTA } }),
+    );
+    const screen = await render(<AbmProductos />);
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Bases y variantes' }), 'Solo bases');
+    await expect.element(screen.getByText('Base de 4 variantes, 3 no la siguen')).toBeVisible();
+    await expect.element(screen.getByText('2 de 2 · ordenado por stock')).toBeVisible();
+    sinScrollHorizontal();
+    await shot('filtro-bases');
+  });
+
   it('shows what following the base would change before confirming it', async () => {
     productoSpecsAPI.previaHerencia.mockImplementation((_base, ids) =>
       Promise.resolve({ data: { ...PREVIA_HERENCIA, variantes: PREVIA_HERENCIA.variantes.filter((v) => ids.includes(v.item_id)) } }),
