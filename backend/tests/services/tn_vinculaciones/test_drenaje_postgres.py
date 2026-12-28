@@ -9,7 +9,7 @@ import threading
 from datetime import UTC, datetime, timedelta
 
 import pytest
-from sqlalchemy import create_engine, text
+from sqlalchemy import create_engine, make_url, text
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import NullPool
 
@@ -20,7 +20,11 @@ from tests.conftest import POSTGRES_TEST_URL
 
 pytestmark = pytest.mark.postgres
 
-CANDADO = text("SELECT pid FROM pg_locks WHERE locktype = 'advisory' AND objid = :k AND granted")
+# `pg_locks` lists the whole server: every xdist worker has its own database there.
+CANDADO = text(
+    "SELECT pid FROM pg_locks WHERE locktype = 'advisory' AND objid = :k AND granted "
+    "AND database = (SELECT oid FROM pg_database WHERE datname = current_database())"
+)
 
 
 @pytest.fixture(autouse=True)
@@ -115,6 +119,27 @@ def test_a_failing_drain_closes_its_lock_connection_and_frees_the_lock(vinc_pg, 
 
     with vinc_pg.connect() as otro:
         assert otro.execute(CANDADO, {"k": empuje.DRENAJE_LOCK_KEY}).scalars().all() == []
+
+
+def test_the_same_key_held_in_another_database_is_not_seen_as_the_drains(vinc_pg) -> None:
+    """What another xdist worker does in its own database of the same server. Shared: two runs may hold it at once."""
+    vistos: list[int] = []
+
+    def seguir() -> bool:
+        with vinc_pg.connect() as otro:
+            vistos.extend(otro.execute(CANDADO, {"k": empuje.DRENAJE_LOCK_KEY}).scalars())
+        return False
+
+    ajena = create_engine(make_url(POSTGRES_TEST_URL).set(database="postgres"), poolclass=NullPool)
+    with ajena.connect() as otra_base:
+        otra_base.execute(text("SELECT pg_advisory_lock_shared(:k)"), {"k": empuje.DRENAJE_LOCK_KEY})
+        de_otra_base = otra_base.execute(text("SELECT pg_backend_pid()")).scalar()
+        assert _drenar(vinc_pg, seguir).detenido != "drenaje_en_curso"
+        with vinc_pg.connect() as otro:
+            despues = otro.execute(CANDADO, {"k": empuje.DRENAJE_LOCK_KEY}).scalars().all()
+
+    assert len(vistos) == 1 and vistos[0] != de_otra_base
+    assert despues == []
 
 
 def test_without_a_direct_url_nothing_is_drained(vinc_pg, monkeypatch) -> None:
