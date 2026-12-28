@@ -312,7 +312,7 @@ class TestFreeDosTitle:
 
 
 class TestClosedAds:
-    """Owner 16: a closed or deleted ad never wins over the GBP title; an active or paused one still does."""
+    """Owner 16: where a closed or deleted ad contradicts the GBP title, the title wins. Nothing else changes."""
 
     TITULO = 'NB ASUS VIVOBOOK 14 C3-304 8GB D5 256GB 14" FHD FDOS (3323)'
     OTRO_MODELO = [
@@ -322,19 +322,18 @@ class TestClosedAds:
         a("DISPLAY_SIZE", '14.6 "'),
         a("DISPLAY_TYPE", "LED"),
     ]
-    MISMO_MODELO = [
-        a("DISPLAY_SIZE", '14.6 "'),
-        a("DISPLAY_TYPE", "IPS"),
-        a("OS_NAME", "Windows"),
-        a("OS_EDITION", "Home"),
-    ]
 
     @staticmethod
     def cerrar(conn, mla, valores="status = 'closed'"):
         conn.execute(text(f"UPDATE ml_items SET {valores} WHERE item_id = :m"), {"m": mla})
 
+    @staticmethod
+    def leidas(client, reader, item_id, *campos):
+        v = specs(client, reader, item_id)
+        return tuple(v[c][0] for c in campos)
+
     @pytest.mark.parametrize("estado", ["status = 'closed'", "gone_at = now()", "sub_status = ARRAY['deleted']"])
-    def test_a_closed_ad_of_another_model_brings_nothing(self, client, pg, reader, estado):
+    def test_the_title_wins_only_where_it_is_contradicted(self, client, pg, reader, estado):
         with pg.begin() as conn:
             notebook(conn, 100, COD, self.TITULO)
             publication(conn, "MLA1", 100, self.OTRO_MODELO)
@@ -343,115 +342,57 @@ class TestClosedAds:
         v = specs(client, reader, 100)
         assert (v["cpu_linea"], v["cpu_modelo"]) == (("Core 3", "erp_name"), ("304", "erp_name"))
         assert v["pantalla_pulgadas"] == (14, "erp_name")
-        assert v["pantalla_panel"] == (None, None)
-
-    def test_a_closed_ad_fills_only_what_nobody_else_gives(self, client, pg, reader):
-        with pg.begin() as conn:
-            notebook(conn, 100, COD, self.TITULO)
-            publication(conn, "MLA1", 100, self.MISMO_MODELO)
-            self.cerrar(conn, "MLA1")
-        preload_all(pg)
-        v = specs(client, reader, 100)
-        assert v["pantalla_pulgadas"] == (14, "erp_name")
-        assert v["pantalla_panel"] == ("IPS", "ml")
-        assert (v["so_nombre"], v["so_edicion"]) == (("FreeDOS", "erp_name"), (None, None))
+        assert v["pantalla_panel"] == ("LED", "ml")  # the title says nothing of it: as always
 
     @pytest.mark.parametrize("estado", ["active", "paused"])
-    def test_a_live_ad_wins_over_the_title_and_over_a_fuller_closed_one(self, client, pg, reader, estado):
+    def test_a_live_ad_wins_over_the_title(self, client, pg, reader, estado):
         with pg.begin() as conn:
             notebook(conn, 100, COD, self.TITULO)
             publication(conn, "MLA1", 100, self.OTRO_MODELO)
-            publication(conn, "MLA2", 100, [a("DISPLAY_SIZE", '14.2 "')])
-            self.cerrar(conn, "MLA1")
-            self.cerrar(conn, "MLA2", f"status = '{estado}'")
+            self.cerrar(conn, "MLA1", f"status = '{estado}'")
         preload_all(pg)
-        v = specs(client, reader, 100)
-        assert v["pantalla_pulgadas"] == (14.2, "ml")
-        assert (v["cpu_modelo"], v["pantalla_panel"]) == (("304", "erp_name"), (None, None))
+        assert self.leidas(client, reader, 100, "cpu_linea", "cpu_modelo", "pantalla_pulgadas") == (
+            "Core i3",
+            "100U",
+            14.6,
+        )
 
-    def test_with_a_live_ad_the_closed_ones_still_fill_what_nobody_gives(self, client, pg, reader):
-        cpu = [a("PROCESSOR_LINE", "Core 3"), a("PROCESSOR_MODEL", "304")]
+    def test_a_closed_ad_still_beats_a_live_one_with_less_data(self, client, pg, reader):
         with pg.begin() as conn:
-            notebook(conn, 100, COD, self.TITULO)
-            publication(conn, "MLA1", 100, [*cpu, a("DISPLAY_SIZE", '14.2 "')])
-            publication(conn, "MLA2", 100, [*cpu, a("DISPLAY_TYPE", "IPS"), a("DISPLAY_SIZE", '14.6 "')])
-            publication(conn, "MLA3", 100, [a("RAM_MEMORY_TYPE", "DDR4"), a("DISPLAY_REFRESH_RATE", "60 Hz")])
-            publication(conn, "MLA4", 100, [*self.OTRO_MODELO, a("GRAPHIC_CARD", "Intel UHD")])
-            for mla in ("MLA2", "MLA3", "MLA4"):
-                self.cerrar(conn, mla)
-        preload_all(pg)
-        v = specs(client, reader, 100)
-        assert v["pantalla_pulgadas"] == (14.2, "ml")  # the live ad
-        assert v["pantalla_panel"] == ("IPS", "ml")  # one closed ad
-        assert v["pantalla_hz"] == (60, "ml")  # another one
-        assert v["ram_tipo"] == ("DDR5", "erp_name")  # the title
-        assert v["gpu_modelo"] == (None, None)  # of another processor
-        assert read(client, reader, 100)["fuente_mla"] == "MLA1"
-
-    def test_the_same_processor_written_shorter_is_the_same(self, client, pg, reader):
-        with pg.begin() as conn:
-            notebook(conn, 100, COD, "NB ASUS I3-1115 8GB")
-            publication(
-                conn,
-                "MLA1",
-                100,
-                [a("PROCESSOR_LINE", "Core i3"), a("PROCESSOR_MODEL", "1115G4"), a("DISPLAY_TYPE", "IPS")],
-            )
+            notebook(conn, 100, COD, "NB HP I5-1235U 8GB")
+            publication(conn, "MLA1", 100, [a("DISPLAY_TYPE", "IPS"), a("DISPLAY_REFRESH_RATE", "60 Hz")])
+            publication(conn, "MLA2", 100, [a("DISPLAY_TYPE", "LED")])
             self.cerrar(conn, "MLA1")
         preload_all(pg)
-        v = specs(client, reader, 100)
-        assert (v["cpu_modelo"], v["pantalla_panel"]) == (("1115G4", "ml"), ("IPS", "ml"))
+        assert self.leidas(client, reader, 100, "pantalla_panel", "pantalla_hz") == ("IPS", 60)
 
-    def test_the_model_says_which_processor_it_is_not_a_line_written_wrong(self, client, pg, reader):
-        panel = a("DISPLAY_TYPE", "IPS")
-        with pg.begin() as conn:
-            notebook(conn, 100, COD, "NB HP U5-225U 16GB D5 512GB W11P")  # 199896413978-WP
-            publication(conn, "MLA1", 100, [a("PROCESSOR_LINE", "Core i5"), a("PROCESSOR_MODEL", "225U")])
-            publication(conn, "MLA2", 100, [a("PROCESSOR_LINE", "Core Ultra 5"), a("PROCESSOR_MODEL", "225U"), panel])
-            notebook(conn, 200, "OTRA", "NB DELL FHD I3 111G4 8GB 256GB W11")  # 884116409304
-            publication(conn, "MLA3", 200, [a("PROCESSOR_LINE", "Core i5"), a("PROCESSOR_MODEL", "1115G4"), panel])
-            self.cerrar(conn, "MLA2")
-            self.cerrar(conn, "MLA3")
-        preload_all(pg)
-        v = specs(client, reader, 100)
-        assert (v["cpu_linea"][0], v["cpu_modelo"][0], v["pantalla_panel"][0]) == ("Core Ultra 5", "225U", "IPS")
-        v = specs(client, reader, 200)
-        assert (v["cpu_linea"][0], v["cpu_modelo"][0], v["pantalla_panel"][0]) == ("Core i3", "1115G4", "IPS")
-
-    @pytest.mark.parametrize("estado", ["active", "closed"])
     @pytest.mark.parametrize(
         ("titulo", "linea", "modelo", "queda"),
         [
-            ("I5-120U", "Core 5", "120U", "Core 5"),  # 199764610294-16WH
-            ("I5-225T", "Core Ultra 5", "225T", "Core Ultra 5"),  # 199764174857
-            ("CORE 5 120U", "Core i5", "120U", "Core 5"),  # 4711636437882
-            ("I5-1235U", "Core 5", "1235U", None),  # four digits: a real Core i, the usual order
+            ("I3-1115", "Core i3", "1115G4", ("Core i3", "1115G4")),  # written short
+            ("I3 111G4", "Core i5", "1115G4", ("Core i3", "1115G4")),  # a digit missing, and the ad's line is wrong
+            ("I5-120U", "Core 5", "120U", ("Core 5", "120U")),  # the title's line is the wrong one
+            ("U5-225U", "Core i5", "225U", ("Core Ultra 5", "225U")),
+            ("RYZEN 5", "Ryzen 7", "5700U", ("Ryzen 5", None)),  # not a "Ryzen 5 5700U"
+            ("RYZEN 5", "Ryzen 5", "5500U", ("Ryzen 5", "5500U")),
         ],
     )
-    def test_a_core_i_never_has_a_three_digit_model(self, client, pg, reader, titulo, linea, modelo, queda, estado):
+    def test_what_contradicts_a_processor(self, client, pg, reader, titulo, linea, modelo, queda):
         with pg.begin() as conn:
             notebook(conn, 100, COD, f"NB HP {titulo} 16GB")
             publication(conn, "MLA1", 100, [a("PROCESSOR_LINE", linea), a("PROCESSOR_MODEL", modelo)])
-            self.cerrar(conn, "MLA1", f"status = '{estado}'")
-        preload_all(pg)
-        queda = queda or ("Core 5" if estado == "active" else "Core i5")
-        assert specs(client, reader, 100)["cpu_linea"][0] == queda
-
-    @pytest.mark.parametrize(
-        ("titulo", "aviso", "queda"), [("15", "15.6", 15.6), ("15.5", "15.6", 15.6), ("14", "14.6", 14)]
-    )
-    def test_a_title_that_rounds_15_6_is_read_with_its_ad(self, client, pg, reader, titulo, aviso, queda):
-        with pg.begin() as conn:
-            notebook(conn, 100, COD, f'NB BANGHO I7-1165G7 {titulo}" 8GB 480GB')
-            publication(
-                conn,
-                "MLA1",
-                100,
-                [a("PROCESSOR_LINE", "Core i7"), a("PROCESSOR_MODEL", "10510U"), a("DISPLAY_SIZE", f'{aviso} "')],
-            )
             self.cerrar(conn, "MLA1")
         preload_all(pg)
-        assert specs(client, reader, 100)["pantalla_pulgadas"][0] == queda
+        assert self.leidas(client, reader, 100, "cpu_linea", "cpu_modelo") == queda
+
+    @pytest.mark.parametrize(("titulo", "queda"), [("15", 15.6), ("15.5", 15.6), ("14", 14)])
+    def test_a_title_that_rounds_15_6_does_not_contradict_it(self, client, pg, reader, titulo, queda):
+        with pg.begin() as conn:
+            notebook(conn, 100, COD, f'NB BANGHO I7-1165G7 {titulo}" 8GB 480GB')
+            publication(conn, "MLA1", 100, [a("DISPLAY_SIZE", '15.6 "')])
+            self.cerrar(conn, "MLA1")
+        preload_all(pg)
+        assert self.leidas(client, reader, 100, "pantalla_pulgadas") == (queda,)
 
 
 class TestScreen:

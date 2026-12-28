@@ -28,7 +28,6 @@ from app.services.producto_specs.campos import (
     clave,
 )
 from app.services.producto_specs.familias import CAMPOS_DEL_CODIGO, CAMPOS_DEL_SISTEMA, Vinculo
-from app.services.producto_specs.normalize import mismo_modelo
 
 # Groups whose fields describe one component: an own value fills a gap of the base only when it is the same one.
 _UN_COMPONENTE = (PROCESADOR, SISTEMA_OPERATIVO, PLACA_DE_VIDEO)
@@ -37,22 +36,6 @@ _UN_COMPONENTE = (PROCESADOR, SISTEMA_OPERATIVO, PLACA_DE_VIDEO)
 def no_aplica(valor: Any, origen: str | None) -> bool:
     """The field does not apply: marked by hand, or inherited empty from a base where it is."""
     return origen == ORIGEN_NO_APLICA or (origen == ORIGEN_BASE and valor is None)
-
-
-def componentes_distintos(tipo: str, uno: Mapping[str, Any], otro: Mapping[str, Any]) -> set[str]:
-    """The groups (processor, system, graphics) in which the two describe a different component. The model alone says
-    which processor it is: its line is often written wrong ("Core i5" 225U)."""
-    distintos = {
-        c.grupo
-        for c in campos_de(tipo)
-        if c.grupo in _UN_COMPONENTE
-        and uno.get(c.nombre) is not None
-        and otro.get(c.nombre) is not None
-        and clave(str(uno[c.nombre])) != clave(str(otro[c.nombre]))
-    }
-    if uno.get("cpu_modelo") and otro.get("cpu_modelo") and mismo_modelo(uno["cpu_modelo"], otro["cpu_modelo"]):
-        distintos.discard(PROCESADOR)
-    return distintos
 
 
 def heredar(
@@ -72,7 +55,14 @@ def heredar(
     editables = vinculo.editables(freedos)
     # Its own title decides the system, unless the base already says the same.
     sistema_propio = freedos and base_valores.get("so_nombre") != FREEDOS
-    otro = componentes_distintos(NOTEBOOK, base_valores, valores)
+    otro = {
+        c.grupo
+        for c in campos_de(NOTEBOOK)
+        if c.grupo in _UN_COMPONENTE
+        and base_valores.get(c.nombre) is not None
+        and valores.get(c.nombre) is not None
+        and clave(str(base_valores[c.nombre])) != clave(str(valores[c.nombre]))
+    }
     for campo in campos_de(NOTEBOOK):
         nombre = campo.nombre
         if nombre in editables and origenes.get(nombre) in ORIGENES_A_MANO:

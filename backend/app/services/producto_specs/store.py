@@ -8,8 +8,7 @@ Pre-load, per field, first source with a readable value wins:
      then most recently updated on ML, then lowest MLA id);
   2. `erp_name`: the ERP product name;
   3. `combo` (PCs): the combo components whose category is a PC part (48-55).
-A closed or deleted ad comes last: it fills what nobody else gives, never contradicts what is there, and brings nothing
-when its processor is another one (owner, 28/12).
+Where a closed or deleted publication contradicts the name, the name wins (owner, 28/12).
 The one exception to that order (owner, 28/12): a GBP title that says FDOS / FreeDOS is FreeDOS, over whatever ML says.
 A 15" screen with a 16:9 resolution is stored as 15.6 (`normalize.pulgadas_reales`).
 A notebook variant then follows its base (`herencia`): pre-loading or editing a base also updates its variants, in the
@@ -37,7 +36,7 @@ from app.models.producto_spec import MAX_VALOR_LENGTH, ProductoSpec, ProductoSpe
 from app.services.producto_specs import normalize
 from app.services.producto_specs.familias import CAMPOS_DEL_CODIGO, CAMPOS_DEL_SISTEMA, Familias, Vinculo
 from app.services.producto_specs.familias import cargar as cargar_familias
-from app.services.producto_specs.herencia import componentes_distintos, heredar
+from app.services.producto_specs.herencia import heredar
 from app.services.producto_specs.campos import (
     CATEGORIAS,
     CATEGORICO,
@@ -52,7 +51,6 @@ from app.services.producto_specs.campos import (
     ORIGENES_A_MANO,
     ORIGEN_NOMBRE_ERP,
     PC,
-    PROCESADOR,
     POR_NOMBRE,
     SUBCATEGORIAS_EXCLUIDAS,
     campos_de,
@@ -268,8 +266,6 @@ def _merge(
     aplicables = {c.nombre for c in campos_de(prod.tipo)}
     if normalize.titulo_freedos(prod.descripcion):
         ml, combo = ({k: v for k, v in s.items() if k not in CAMPOS_DEL_SISTEMA} for s in (ml, combo))
-    if normalize.linea_mejor(nombre, ml):
-        ml = {k: v for k, v in ml.items() if k != "cpu_linea"}
     for campo in NOMBRES:
         if origenes_actuales.get(campo) in ORIGENES_A_MANO:
             values[campo] = actual.get(campo)
@@ -288,52 +284,6 @@ def _merge(
             origenes[campo] = origen
             break
     return values, origenes
-
-
-_PULGADAS_REDONDEADAS = (Decimal(15), Decimal("15.5"))
-
-
-def _rellenar(
-    prod: Producto, values: dict, origenes: dict, cerradas: list[normalize.CandidatoMl], listas: Listas
-) -> Optional[str]:
-    """Fill what is still empty from the closed ads of this same product, the best one first; the first one used."""
-    usada = None
-    while cerradas:
-        mejor = normalize.ganador(cerradas)
-        cerradas = [c for c in cerradas if c is not mejor]
-        otro = componentes_distintos(prod.tipo, values, mejor.specs)
-        # The title rounds the size of the 15.6 screen, and any ad of the product that says it settles it.
-        if (
-            origenes.get("pantalla_pulgadas") == ORIGEN_NOMBRE_ERP
-            and values["pantalla_pulgadas"] in _PULGADAS_REDONDEADAS
-            and mejor.specs.get("pantalla_pulgadas") == Decimal("15.6")
-        ):
-            values["pantalla_pulgadas"], origenes["pantalla_pulgadas"] = Decimal("15.6"), ORIGEN_ML
-            usada = usada or mejor.mla
-        if PROCESADOR in otro:
-            continue
-        for campo in campos_de(prod.tipo):
-            nombre, value = campo.nombre, mejor.specs.get(campo.nombre)
-            if value is None or campo.grupo in otro:
-                continue
-            # The title's "1115" is this ad's 1115G4: the whole model says more.
-            completa = (
-                nombre == "cpu_modelo"
-                and origenes.get(nombre) == ORIGEN_NOMBRE_ERP
-                and len(value) > len(values[nombre])
-            )
-            corrige = (
-                nombre == "cpu_linea"
-                and origenes.get(nombre) == ORIGEN_NOMBRE_ERP
-                and normalize.linea_mejor(mejor.specs, values)
-            )
-            if nombre in origenes and not (completa or corrige):
-                continue
-            if campo.tipo == CATEGORICO:
-                value = listas.resolver(nombre, str(value)[:MAX_VALOR_LENGTH])
-            values[nombre], origenes[nombre] = value, ORIGEN_ML
-            usada = usada or mejor.mla
-    return usada
 
 
 def _pulgadas(values: dict, completo: dict) -> None:
@@ -430,16 +380,14 @@ def calcular(
     listas = Listas(db, solo_lectura=solo_lectura)
     hechos: dict[int, Calculo] = {}
     for prod in prods:
-        publicaciones = candidatos.get(prod.item_id, [])
-        winner = normalize.ganador(c for c in publicaciones if not c.cerrada)
+        winner = normalize.ganador(candidatos.get(prod.item_id, []))
         ml = winner.specs if winner else {}
         nombre = normalize.nombre_erp_specs(prod.descripcion, prod.tipo)
+        if winner and winner.cerrada:
+            ml = normalize.sin_contradecir(ml, nombre)
         combo = normalize.combo_specs(componentes.get(prod.item_id, [])) if prod.tipo == PC else {}
         actual = actuales.get(prod.item_id)
         values, origenes = _merge(prod, actual, ml, nombre, combo, listas)
-        de_ml = winner.mla if winner and ORIGEN_ML in origenes.values() else None
-        relleno = _rellenar(prod, values, origenes, [c for c in publicaciones if c.cerrada], listas)
-        de_ml = de_ml or relleno
         vinculo = vinculos.get(prod.item_id)
         aprobada = prod.item_id in heredan
         hereda = actual is None or actual["hereda"] or aprobada
@@ -455,7 +403,7 @@ def calcular(
             else:
                 hereda = False
         _pulgadas(values, values)
-        fuente_mla = de_ml if ORIGEN_ML in origenes.values() else None
+        fuente_mla = winner.mla if winner and any(o == ORIGEN_ML for o in origenes.values()) else None
         hechos[prod.item_id] = Calculo(prod, vinculo, actual, values, origenes, fuente_mla, hereda)
     return list(hechos.values())
 

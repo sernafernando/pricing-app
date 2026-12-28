@@ -731,7 +731,25 @@ class CandidatoMl:
     mla: str
     actualizado: Optional[datetime]
     specs: dict
-    cerrada: bool = False  # closed or deleted: it never wins over the product's own name
+    cerrada: bool = False  # closed or deleted: where it contradicts the product's name, the name wins
+
+
+_PROCESADOR = ("cpu_marca", "cpu_linea", "cpu_modelo")
+_REDONDEAN_15_6 = (Decimal(15), Decimal("15.5"))
+
+
+def sin_contradecir(ml: dict, nombre: dict) -> dict:
+    """A closed publication's specs without what the product's name contradicts; all the rest stays."""
+    distintos = {c for c, v in ml.items() if nombre.get(c) is not None and nombre[c] != v}
+    if ml.get("pantalla_pulgadas") == Decimal("15.6") and nombre.get("pantalla_pulgadas") in _REDONDEAN_15_6:
+        distintos.discard("pantalla_pulgadas")
+    if ml.get("cpu_modelo") and nombre.get("cpu_modelo") and mismo_modelo(ml["cpu_modelo"], nombre["cpu_modelo"]):
+        distintos.discard("cpu_modelo")
+        if linea_mejor(ml, nombre):
+            distintos.discard("cpu_linea")
+    elif distintos & {"cpu_linea", "cpu_modelo"}:
+        distintos.update(_PROCESADOR)  # another processor: not half of each
+    return {c: v for c, v in ml.items() if c not in distintos}
 
 
 def ganador(candidatos: Iterable[CandidatoMl]) -> Optional[CandidatoMl]:
