@@ -360,7 +360,15 @@ export default function FichaProducto({ itemId, onSaved, verMercado = false, onA
         {enMercado ? (
           <MercadoProducto {...productoDelMaestro(maestro)} />
         ) : enVariantes ? (
-          <FichaVariantes specs={specs} onAbrir={onAbrir} />
+          <FichaVariantes
+            specs={specs}
+            info={info}
+            onAbrir={onAbrir}
+            onSpecs={(data) => {
+              setSpecs(data);
+              onSaved?.();
+            }}
+          />
         ) : enImagenes ? (
           <FichaImagenes itemId={itemId} specs={specs} onSpecs={() => setVista('specs')} onAbrir={onAbrir} />
         ) : enSpecs ? (

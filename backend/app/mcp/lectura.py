@@ -508,6 +508,15 @@ LECTURA.update(
         "producto_specs_campos": Entrada(
             "/api/producto-specs/campos", "Productos y precios", "Listar Campos", ("productos.ver",)
         ),
+        "producto_specs_herencia": Entrada(
+            "/api/producto-specs/{item_id}/herencia", "Productos y precios", "Previa Herencia", ("productos.ver",)
+        ),
+        "producto_specs_herencia_historial": Entrada(
+            "/api/producto-specs/{item_id}/herencia/historial",
+            "Productos y precios",
+            "Historial Herencia",
+            ("productos.ver",),
+        ),
         "producto_specs_item": Entrada(
             "/api/producto-specs/{item_id}", "Productos y precios", "Leer", ("productos.ver",)
         ),

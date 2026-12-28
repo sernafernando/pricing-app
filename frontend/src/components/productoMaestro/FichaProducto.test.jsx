@@ -20,7 +20,10 @@ import {
 vi.mock('../../services/api', () => ({
   default: { get: vi.fn(), interceptors: { request: { use: vi.fn() }, response: { use: vi.fn() } } },
   productoMaestroAPI: { leer: vi.fn(), guardar: vi.fn() },
-  productoSpecsAPI: { leer: vi.fn(), guardar: vi.fn(), precargar: vi.fn(), valores: vi.fn(), campos: vi.fn() },
+  productoSpecsAPI: {
+    leer: vi.fn(), guardar: vi.fn(), precargar: vi.fn(), valores: vi.fn(), campos: vi.fn(),
+    previaHerencia: vi.fn(() => Promise.resolve({ data: { codigo: 'x', variantes: [] } })), cambiarHerencia: vi.fn(), historialHerencia: vi.fn(() => Promise.resolve({ data: [] })), deshacerHerencia: vi.fn(),
+  },
   productoImagenesAPI: { leer: vi.fn(), subirFoto: vi.fn(), subirLogo: vi.fn(), volverAlLogoDeFabrica: vi.fn(), marcarPantalla: vi.fn(), foto: vi.fn(), imagen: vi.fn(), zip: vi.fn() },
   productoTnVinculosAPI: { leer: vi.fn(), candidatos: vi.fn(), vincular: vi.fn() },
   productoMarcasAPI: { listar: vi.fn() },
@@ -630,7 +633,8 @@ describe('Ficha: a notebook base and its variants (abm-variantes)', () => {
     const user = await abrir(base({ variantes: [variante(), rara] }), 'Variantes 2', { onAbrir });
 
     const fila = screen.getByRole('row', { name: new RegExp(`${COD}-32WH`) });
-    expect(within(fila).getAllByRole('cell').map((c) => c.textContent)).toEqual(['32 GB', '1 TB', 'Windows Home', 'Igual a la base']);
+    expect(within(fila).getAllByRole('cell').map((c) => c.textContent)).toEqual(['32 GB', '1 TB', 'Windows Home', '']);
+    expect(within(fila).getByRole('checkbox', { name: `Sigue a la base: ${COD}-32WH` })).toBeChecked();
     expect(within(screen.getByRole('row', { name: new RegExp(`${COD}-OB`) })).getByText('No se entiende «OB»')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: `Cargar a mano ${COD}-OB` }));
     expect(onAbrir).toHaveBeenCalledWith(102);
@@ -640,7 +644,7 @@ describe('Ficha: a notebook base and its variants (abm-variantes)', () => {
     const contradice = variante({ item_id: 103, codigo: `${COD}-WH`, sufijo: 'WH', contradice: true, faltan: ['so_nombre'], so_nombre: null, so_edicion: null });
     await abrir(base({ variantes: [variante({ hereda: false }), contradice] }), 'Variantes 2');
 
-    expect(screen.getByText('Todavía no sigue a la base')).toBeInTheDocument();
+    expect(screen.getByRole('checkbox', { name: `Sigue a la base: ${COD}-32WH` })).not.toBeChecked();
     expect(screen.getByText('El título dice FreeDOS')).toBeInTheDocument();
   });
 

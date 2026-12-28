@@ -19,7 +19,7 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.scripts import herencia_specs
-from app.services.producto_specs import store
+from app.services.producto_specs import seguir, store
 from app.services.producto_specs.campos import CATEGORICO, NOTEBOOK, campos_de
 from app.workers.context import WorkerContext
 from app.workers.handlers.producto_specs_nuevos import nuevos
@@ -546,7 +546,7 @@ class TestExistingRows:
         assert specs(client, reader, 90)["ram_gb"] == (24, "erp_name")
 
     def test_the_freedos_leftovers_are_chosen_by_their_own_code_and_listed_apart(self, client, pg, reader, monkeypatch):
-        monkeypatch.setattr(herencia_specs, "SOBRANTES_DE", (COD,))
+        monkeypatch.setattr(seguir, "SOBRANTES_DE", (COD,))
         with pg.begin() as conn:
             notebook(conn, 100, COD, "NB HP 255 16GB W11H")
             notebook(conn, 101, f"{COD}-24", "NB HP 255 I7-1165G7 24GB FREEDOS")

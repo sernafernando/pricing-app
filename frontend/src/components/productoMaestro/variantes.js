@@ -6,6 +6,9 @@ export const plural = (n) => `${n} ${n === 1 ? 'variante' : 'variantes'}`;
 /** How a variant is named next to its base: the end of its code, or all of it when it does not start with the base's. */
 export const corto = (variante, base) => (variante.sufijo && variante.codigo.startsWith(`${base}-`) ? `-${variante.sufijo}` : variante.codigo);
 
+/** The same, when only its code is at hand. */
+export const cortoDe = (codigo, base) => (codigo?.startsWith(`${base}-`) ? codigo.slice(base.length) : codigo);
+
 /** A size in GB as people say it: 1024 is "1 TB". */
 export const gb = (value) => (value >= 1024 && value % 1024 === 0 ? `${value / 1024} TB` : `${value} GB`);
 
@@ -15,6 +18,9 @@ export function valorSpec(campo, valor, unidad) {
   if (campo.endsWith('_gb') && !Number.isNaN(Number(valor))) return gb(Number(valor));
   return unidad ? `${valor} ${unidad}` : String(valor);
 }
+
+/** The unit a spec is shown with, from `/producto-specs/campos` by field name. */
+export const unidadDe = (info, campo) => (info?.[campo]?.unidad === 'pulgadas' ? 'pulg.' : info?.[campo]?.unidad);
 
 /** "Windows Home", "FreeDOS". */
 export const sistema = ({ so_nombre: nombre, so_edicion: edicion }) => (nombre ? [nombre, edicion].filter(Boolean).join(' ') : null);
@@ -41,4 +47,12 @@ export function impacto(specs, edits) {
         siguen: siguen.filter((v) => v.fijos.includes(campo.campo)),
       };
     });
+}
+
+/** "Memoria: 24 GB, Sistema operativo: Windows": the values that would be left empty. */
+export function loQuePierde(cambios, info) {
+  return cambios
+    .filter((c) => c.nuevo == null)
+    .map((c) => `${c.grupo}: ${valorSpec(c.campo, c.hoy, unidadDe(info, c.campo))}`)
+    .join(', ');
 }
