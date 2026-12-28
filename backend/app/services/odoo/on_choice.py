@@ -59,10 +59,9 @@ def is_on(db: Session) -> bool:
 
 
 def ask_customer(db: Session, cust_id: int) -> bool:
-    """Leave the customer waiting for Odoo, unless it is there or waiting already. One that failed is tried again now.
-    With
-    the switch off nothing is tried. False when it cannot be: it does not exist, is our own company, or is still being
-    created. Does not commit."""
+    """Leave the customer waiting for Odoo, unless it is there or waiting already. One that failed is tried again now,
+    if the switch is on. False when it cannot wait: it does not exist, is our own company, or is still being created.
+    Does not commit."""
     if db.scalar(select(OdooCliente.pricing_cust_id).where(OdooCliente.pricing_cust_id == cust_id)) is None:
         return clientes_carga.add_waiting(db, cust_id)
     if not is_on(db):

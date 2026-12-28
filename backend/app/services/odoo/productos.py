@@ -834,9 +834,8 @@ def pasar_pendientes(seguir: Callable[[], bool] = lambda: True) -> dict[str, int
         error = str(exc)
     except (OdooError, OdooNoConfigurado, CombosNoSincronizados) as exc:
         error = _descripcion_error(exc)
-    except (
-        Exception
-    ) as exc:  # whatever it is, it is written down and waits its turn: it would come back every 5 seconds
+    except Exception as exc:
+        # Whatever it is, it is written down and waits its turn: it would come back every 5 seconds.
         logger.exception("odoo.on_choice: products")
         error = type(exc).__name__
     if error:

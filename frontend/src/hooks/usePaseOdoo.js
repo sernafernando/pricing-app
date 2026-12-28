@@ -19,7 +19,8 @@ export default function usePaseOdoo(custId, itemIds) {
   const pedido = useRef(null);
 
   const elegir = useCallback((cuerpo) => {
-    pedido.current = api.post(URL, cuerpo).catch(() => null);
+    // All of them: two may be chosen in a row.
+    pedido.current = Promise.all([pedido.current, api.post(URL, cuerpo).catch(() => null)]);
   }, []);
 
   useEffect(() => {

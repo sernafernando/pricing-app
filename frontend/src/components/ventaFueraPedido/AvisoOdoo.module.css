@@ -7,8 +7,3 @@
 .demorado {
   color: var(--tone-warning-fg);
 }
-
-.pasando:empty,
-.demorado:empty {
-  display: none;
-}
