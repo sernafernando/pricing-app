@@ -10,6 +10,7 @@ const REASONS = {
   sin_comision_clasica: 'Sin comisión de Clásica',
   sin_precio_valido: 'El cálculo no dio un precio válido',
   preservar_porcentaje: 'Conserva su propio % (🔒)',
+  calculo_parcial: 'Faltó calcular alguno de sus precios',
   error_calculo: 'No se pudo calcular',
 };
 

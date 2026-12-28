@@ -320,3 +320,17 @@ def test_naming_the_skipped_products_reads_none_of_them_again(db, endpoint, mode
 
     assert len(result["skipped"]) == 2
     assert committed and reads == []
+
+
+def test_pvp_names_the_products_with_only_some_of_their_prices(db, monkeypatch) -> None:
+    """One installment plan that cannot be computed keeps its old price: the product is not a plain success."""
+    user = _seed(db)
+    monkeypatch.setattr(
+        "app.services.pricing_calculator.calcular_precio_producto",
+        lambda **kwargs: {"error": "invented"} if kwargs["pricelist_id"] == 20 else {"precio": 1500.0},
+    )
+
+    result = calcular_pvp_masivo(request=CalculoPVPMasivoRequest(**PVP, item_ids=[2]), db=db, current_user=user)
+
+    assert _skipped(result) == {2: "calculo_parcial"}
+    assert float(db.query(ProductoPricing).filter_by(item_id=2).one().precio_pvp) == 1500.0

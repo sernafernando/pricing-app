@@ -62,10 +62,13 @@ router = APIRouter()
 # Why a bulk run left a product without a new price, besides the reasons of `web_transferencia`.
 KEEPS_OWN_PERCENTAGE = "preservar_porcentaje"
 NO_EXCHANGE_RATE = "sin_tipo_cambio"
+PARTLY_PRICED = (
+    "calculo_parcial"  # PVP: some of its prices (Clásica, cuotas) could not be computed and stay as they were
+)
 
 
 def _bulk_outcome(productos: list, skipped: dict[int, str]) -> dict:
-    """What a bulk run answers besides its counts: how many products of its set got a price, and which ones did not
+    """What a bulk run answers besides its counts: how many products of its set got their prices, and which ones did not
     and why, so the screen can name them (#2928's R1). Called before the commit, which expires the loaded products."""
     return {
         "calculated": len(productos) - len(skipped),
@@ -824,8 +827,9 @@ def calcular_pvp_masivo(
                 producto_pricing.precio_pvp_12_cuotas = resultado_12["precio"]
 
             resultados = (resultado_clasica, resultado_3, resultado_6, resultado_9, resultado_12)
-            if all("error" in resultado for resultado in resultados):  # none of its prices was written
-                skipped[producto_erp.item_id] = ERROR_CALCULO
+            failed = sum("error" in resultado for resultado in resultados)
+            if failed:
+                skipped[producto_erp.item_id] = ERROR_CALCULO if failed == len(resultados) else PARTLY_PRICED
 
             producto_pricing.fecha_modificacion = datetime.now(UTC)
             procesados += 1
