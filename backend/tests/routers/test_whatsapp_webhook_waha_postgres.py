@@ -34,6 +34,7 @@ pytestmark = pytest.mark.postgres
 URL = "/api/whatsapp/webhook/waha"
 CLAVE = "clave-de-prueba"
 SESION = "Ventas_General"
+PROPIO, AJENO = "5491100000860", "5491100000907"
 AHORA = datetime(2026, 12, 9, 18, 0, tzinfo=UTC)
 TS = int(AHORA.timestamp())
 TABLES = [
@@ -86,7 +87,7 @@ def sesiones() -> Iterator[Any]:
             for table in TABLES:
                 table.create(bind=conn)
         with sesion() as db:
-            db.add(WhatsappPhone(session=SESION, label="General"))
+            db.add(WhatsappPhone(session=SESION, label="General", numero=PROPIO))
             db.commit()
         yield sesion
     finally:
@@ -113,12 +114,15 @@ def client(sesiones, waha, monkeypatch) -> Iterator[TestClient]:
         app.dependency_overrides.pop(get_ingesta, None)
 
 
-def _evento(event: str, payload: dict[str, Any], *, session: str = SESION, cuando: datetime = AHORA) -> bytes:
+def _evento(
+    event: str, payload: dict[str, Any], *, session: str = SESION, cuando: datetime = AHORA, me: Optional[str] = PROPIO
+) -> bytes:
     sobre = {
         "id": f"evt_{uuid.uuid4().hex[:12]}",
         "timestamp": int(cuando.timestamp() * 1000),
         "event": event,
         "session": session,
+        "me": {"id": f"{me}@c.us", "pushName": "Ventas"} if me else None,
         "engine": "GOWS",
         "payload": payload,
     }
@@ -677,3 +681,28 @@ def test_an_ack_that_wins_the_race_with_its_message_is_tried_again(client, sesio
     _ack(client, 2, minuto=1)
     assert _mensajes(sesiones) == [(f"true_{p.CUSTOMER_LID}_OUT1", 2, True)]
     assert _horas(sesiones)[0] == _min(1)
+
+
+@pytest.mark.parametrize("me", [AJENO, None])
+def test_nothing_of_another_phone_is_stored(client, sesiones, me) -> None:
+    """Whoever scans the QR gets linked in WAHA: with another number, or none said, the event leaves no trace."""
+    assert _post(client, _evento("message.any", _entrante(), me=me)).status_code == 200
+    with sesiones() as db:
+        assert db.query(WhatsappMessage).count() == 0 and db.query(WhatsappChat).count() == 0
+        assert db.query(WhatsappPhone).one().webhook_last_at is None
+
+
+def test_a_line_read_until_now_takes_its_phones_number_and_a_down_one_does_not(client, sesiones) -> None:
+    with sesiones() as db:
+        phone = db.query(WhatsappPhone).one()
+        phone.numero, phone.last_reconciled_at = None, AHORA - timedelta(days=3)
+        db.commit()
+    _post(client, _evento("message.any", _entrante()))
+    assert _mensajes(sesiones) == []
+    with sesiones() as db:
+        db.query(WhatsappPhone).one().last_reconciled_at = AHORA - timedelta(minutes=20)
+        db.commit()
+    _post(client, _evento("message.any", _entrante()))
+    assert len(_mensajes(sesiones)) == 1
+    with sesiones() as db:
+        assert db.query(WhatsappPhone).one().numero == PROPIO

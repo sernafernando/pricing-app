@@ -55,7 +55,9 @@ def gente(db, active_user, auth_headers, rol_ventas, grant_permiso):
 
 
 def _linea(db, owner=None, active=False, session="Vendedor_Prueba"):
-    phone = WhatsappPhone(session=session, label="Vendedor", owner_usuario_id=owner, active=active)
+    phone = WhatsappPhone(
+        session=session, label="Vendedor", owner_usuario_id=owner, active=active, numero="5491100000860"
+    )
     db.add(phone)
     db.commit()
     return phone

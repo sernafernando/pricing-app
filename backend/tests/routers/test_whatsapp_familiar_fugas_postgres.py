@@ -22,6 +22,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, text
 from sqlalchemy.orm import Session, sessionmaker
 
+from app.services.whatsapp.waha_client import SesionWaha
 from app.api.deps import get_current_user
 from app.core.database import get_async_db, get_db
 from app.main import app
@@ -172,8 +173,10 @@ def escena(pg):
             WhatsappNumeroInterno(phone=FAM_INTERNO, label="Familiar Prueba Dos"),
         ]
     )
-    general = WhatsappPhone(session="Ventas_Prueba", label="General")
-    linea = WhatsappPhone(session="Vendedor_Prueba", label="Vendedor", sm_id=31, owner_usuario_id=1)
+    general = WhatsappPhone(session="Ventas_Prueba", label="General", numero="5491100000860")
+    linea = WhatsappPhone(
+        session="Vendedor_Prueba", label="Vendedor", sm_id=31, owner_usuario_id=1, numero="5491100000860"
+    )
     pg.add_all([general, linea])
     pg.flush()
 
@@ -545,7 +548,7 @@ def test_storing_a_familiar_message_notifies_nobody(pg, escena, monkeypatch):
 def test_the_owner_sees_and_answers_his_familiar_chats(como, pg, escena, monkeypatch):
     enviados = []
     sender = SimpleNamespace(
-        session_status=lambda session: "WORKING",
+        session_info=lambda session: SesionWaha("WORKING", "5491100000860"),
         send_text=lambda *a, **k: enviados.append(a) or {"id": "true_fuga_resp", "timestamp": int(AHORA.timestamp())},
         close=lambda: None,
     )

@@ -17,6 +17,8 @@ from sqlalchemy.orm import Session
 from app.models.whatsapp import WhatsappChat, WhatsappEnvio, WhatsappMessage, WhatsappPhone
 from app.services.whatsapp.live import Changes, publish_changes
 from app.services.whatsapp.messages import MappedMessage, map_message, unresolved_lids
+from app.services.whatsapp.numero import rechazo
+from app.services.whatsapp.waha_client import SesionWaha, WahaError
 
 OVERLAP = timedelta(minutes=10)
 PAGE_SIZE = 1000
@@ -30,6 +32,8 @@ SessionFactory = Callable[[], ContextManager[Session]]
 
 
 class WahaReader(Protocol):
+    def session_info(self, session: str) -> SesionWaha: ...
+
     def messages_page(self, session: str, *, since: Optional[int], limit: int, offset: int) -> list[dict]: ...
 
     def lids(self, session: str) -> dict[str, str]: ...
@@ -240,6 +244,20 @@ def refresh_contact_names(db: Session, phone_id: int, names: dict[str, str]) -> 
     return changed
 
 
+def _exigir_su_celular(
+    session_factory: SessionFactory, client: WahaReader, phone_id: int, session: str, now: datetime
+) -> None:
+    """WahaError when the line's own phone is not the one connected now: nothing read from it is stored."""
+    sesion = client.session_info(session)
+    if sesion.estado != "WORKING":
+        raise WahaError("session", kind=sesion.estado or "NoStatus")
+    with session_factory() as db:
+        motivo = rechazo(db.get(WhatsappPhone, phone_id), sesion.numero, now)
+        if motivo is not None:
+            raise WahaError("session", kind=motivo)
+        db.commit()  # the number of a line that had none
+
+
 def reconcile_phone(
     session_factory: SessionFactory,
     client: WahaReader,
@@ -251,10 +269,14 @@ def reconcile_phone(
 ) -> dict[str, Any]:
     """One pass over the messages since the cursor. A pass cut by `should_stop` saves its offset and newest message
     with each page, and the next run resumes it (same `since`, since the cursor only moves at the end). A complete
-    pass then refreshes the chats' contact names (`named`: how many changed)."""
+    pass then refreshes the chats' contact names (`named`: how many changed). Raises `WahaError` without reading any
+    message when the phone connected to the session is not the line's (`whatsapp.numero`)."""
+    with session_factory() as db:
+        session = db.get(WhatsappPhone, phone_id).session
+    _exigir_su_celular(session_factory, client, phone_id, session, now)
     with session_factory() as db:
         phone = db.get(WhatsappPhone, phone_id)
-        session, cursor = phone.session, phone.reconciled_until
+        cursor = phone.reconciled_until
         offset, newest = phone.pass_offset or 0, phone.pass_newest
     since = int((cursor - OVERLAP).timestamp()) if cursor else None
     lids: Optional[dict[str, str]] = None
@@ -265,6 +287,8 @@ def reconcile_phone(
         page = client.messages_page(session, since=since, limit=page_size, offset=offset)
         if not page:
             break
+        # Again, now that the page was read: a phone linked meanwhile may be the one it came from.
+        _exigir_su_celular(session_factory, client, phone_id, session, now)
         pages += 1
         if lids is None and unresolved_lids(page, {}):  # any `@lid` chat: read the map once per pass
             lids = client.lids(session)
@@ -282,6 +306,8 @@ def reconcile_phone(
             break
     # after the pass, so the chats it just created get their name too; a run already out of time leaves it to the next
     names = None if should_stop() else client.contacts(session)
+    if names is not None:
+        _exigir_su_celular(session_factory, client, phone_id, session, now)
     with session_factory() as db:
         named = 0 if names is None else refresh_contact_names(db, phone_id, names)
         phone = db.get(WhatsappPhone, phone_id)

@@ -159,6 +159,18 @@ function Linea({ linea, duenios, guardar, version, ocupado, onPreguntarActivar }
     const ok = await guardar(() => api.patch(`/whatsapp/lineas/${linea.phone_id}`, { label: nombreNuevo }), `Nombre de la línea: ${nombreNuevo}`);
     if (ok) setNombreEditado(null);
   };
+  // The line's own number, the same way: the only phone that may be linked to it.
+  const [numeroEditado, setNumeroEditado] = useState(null);
+  const numero = numeroEditado ?? (linea.numero ? `+${linea.numero}` : '');
+  const numeroCambio = numeroEditado != null && /\d/.test(numero) && numero.replace(/\D/g, '') !== (linea.numero ?? '');
+  const guardarNumero = async () => {
+    const valor = numero.trim();
+    const ok = await guardar(
+      () => api.patch(`/whatsapp/lineas/${linea.phone_id}`, { numero: valor }),
+      `Número de ${linea.label} guardado`,
+    );
+    if (ok) setNumeroEditado(null);
+  };
   const [verLista, setVerLista] = useState(false);
   // What asks first: {tipo: 'duenio', usuarioId, nombre} | {tipo: 'cargar', lista} | {tipo: 'desactivar'}.
   const [pregunta, setPregunta] = useState(null);
@@ -237,6 +249,28 @@ function Linea({ linea, duenios, guardar, version, ocupado, onPreguntarActivar }
             Guardar nombre
           </button>
         </div>
+      </div>
+      <div className={styles.campo}>
+        <label htmlFor={`${ids}-numero`}>Número de la línea</label>
+        <div className={styles.acciones}>
+          <input
+            id={`${ids}-numero`}
+            className={styles.nombre}
+            type="tel"
+            value={numero}
+            maxLength={40}
+            placeholder="Con código de área"
+            disabled={ocupado}
+            onChange={(e) => setNumeroEditado(e.target.value)}
+            onKeyDown={(e) => e.key === 'Enter' && numeroCambio && guardarNumero()}
+          />
+          <button type="button" className="btn-tesla outline-subtle-primary sm" disabled={ocupado || !numeroCambio} onClick={guardarNumero}>
+            Guardar número
+          </button>
+        </div>
+        <p className={styles.nota}>
+          {linea.numero ? 'Solo se guardan los chats del celular con este número.' : 'Falta: sin el número no se puede vincular el celular desde Pricing, y si la línea no venía funcionando no se guardan ni se envían mensajes.'}
+        </p>
       </div>
       <div className={styles.campo}>
         <label htmlFor={`${ids}-duenio`}>Dueño de la línea</label>
@@ -369,6 +403,7 @@ export default function Lineas({ guardar, version, ocupado }) {
 
   const crear = async () => {
     const cuerpo = { session: nueva.session.trim(), label: nueva.label.trim(), owner_usuario_id: nueva.owner === '' ? null : Number(nueva.owner) };
+    if (nueva.numero.trim()) cuerpo.numero = nueva.numero.trim();
     const ok = await guardar(() => api.post('/whatsapp/lineas', cuerpo), `Línea ${cuerpo.label} creada (inactiva)`);
     if (ok) setNueva(null);
   };
@@ -385,7 +420,7 @@ export default function Lineas({ guardar, version, ocupado }) {
           Cada línea puede tener un dueño. Los chats que el dueño marca como familiares solo los ve él. Antes de activar la línea de un vendedor,
           cargá sus familiares.
         </p>
-        <button type="button" className="btn-tesla outline-subtle-primary sm" disabled={ocupado} onClick={() => setNueva({ session: '', label: '', owner: '' })}>
+        <button type="button" className="btn-tesla outline-subtle-primary sm" disabled={ocupado} onClick={() => setNueva({ session: '', label: '', owner: '', numero: '' })}>
           <Plus size={14} aria-hidden="true" /> Nueva línea
         </button>
       </div>
@@ -440,6 +475,10 @@ export default function Lineas({ guardar, version, ocupado }) {
                   </option>
                 ))}
               </select>
+            </div>
+            <div className={styles.campo}>
+              <label htmlFor="linea-nueva-numero">Número (con código de área)</label>
+              <input id="linea-nueva-numero" type="tel" className={styles.entrada} value={nueva.numero} maxLength={40} onChange={(e) => setNueva({ ...nueva, numero: e.target.value })} />
             </div>
             <p className={styles.nota}>Se crea inactiva: no se lee nada hasta que la actives. Cargá antes los familiares del dueño.</p>
           </>

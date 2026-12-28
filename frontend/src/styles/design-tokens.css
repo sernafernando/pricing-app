@@ -353,6 +353,9 @@
   --cf-selection-bar-btn-subtle-border: rgba(255, 255, 255, 0.15);
   --cf-selection-bar-btn-subtle-text: rgba(255, 255, 255, 0.6);
 
+  /* ── QR code: white in both themes, a phone reads dark modules on a light background ── */
+  --cf-qr-bg: #ffffff;
+
   /* ── Flag action button colors ───────────────────────── */
   --cf-flag-action-bg: rgba(234, 88, 12, 0.15);
   --cf-flag-action-border: rgba(234, 88, 12, 0.5);

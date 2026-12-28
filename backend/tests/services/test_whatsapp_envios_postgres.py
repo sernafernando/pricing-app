@@ -12,6 +12,7 @@ import pytest
 from sqlalchemy import create_engine, text
 from sqlalchemy.orm import Session, sessionmaker
 
+from app.services.whatsapp.waha_client import SesionWaha
 from app.models.auditoria import Auditoria
 from app.models.whatsapp import WhatsappChat, WhatsappEnvio, WhatsappFamiliar, WhatsappMessage, WhatsappPhone
 from app.services.whatsapp import envios
@@ -65,8 +66,8 @@ class _Sender:
     def __init__(self):
         self.pedidos = []
 
-    def session_status(self, session):
-        return "WORKING"
+    def session_info(self, session):
+        return SesionWaha("WORKING", "5491100000860")
 
     def send_text(self, session, chat_id, texto, reply_to=None):
         self.pedidos.append((session, chat_id, texto))
@@ -74,7 +75,7 @@ class _Sender:
 
 
 def test_the_reconcile_does_not_store_the_sent_message_twice(db):
-    phone = WhatsappPhone(session="Ventas_Prueba", label="General")
+    phone = WhatsappPhone(session="Ventas_Prueba", label="General", numero="5491100000860")
     db.add(phone)
     db.flush()
     chat = WhatsappChat(
@@ -113,7 +114,7 @@ def test_the_reconcile_does_not_store_the_sent_message_twice(db):
 
 
 def test_two_retries_at_once_claim_an_errored_send_once(db):
-    phone = WhatsappPhone(session="Ventas_Prueba", label="General")
+    phone = WhatsappPhone(session="Ventas_Prueba", label="General", numero="5491100000860")
     db.add(phone)
     db.flush()
     chat = WhatsappChat(phone_id=phone.id, chat_key="5491100000002", jid="5491100000002@c.us", is_group=False)
@@ -139,7 +140,7 @@ def test_two_brand_new_sends_with_the_same_client_id_at_once_send_once(db, monke
 
     from app.services.cliente_contacto import ContactoError
 
-    phone = WhatsappPhone(session="Ventas_Prueba", label="General")
+    phone = WhatsappPhone(session="Ventas_Prueba", label="General", numero="5491100000860")
     db.add(phone)
     db.flush()
     chat = WhatsappChat(

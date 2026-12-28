@@ -122,6 +122,7 @@ class TipoAccion(str, enum.Enum):
     # label, state or how many numbers, never a number.
     WHATSAPP_LINEA_CREADA = "whatsapp_linea_creada"
     WHATSAPP_LINEA_EDITADA = "whatsapp_linea_editada"
+    WHATSAPP_LINEA_VINCULADA = "whatsapp_linea_vinculada"  # a phone linked by QR, or refused for its number
     WHATSAPP_FAMILIARES_CARGADOS = "whatsapp_familiares_cargados"
     WHATSAPP_FAMILIAR_MARCADO = "whatsapp_familiar_marcado"
     WHATSAPP_FAMILIAR_BORRADO = "whatsapp_familiar_borrado"
@@ -198,6 +199,7 @@ ENTIDAD_POR_TIPO = {
     TipoAccion.WHATSAPP_INTERNO_BORRADO: ENTIDAD_WHATSAPP_INTERNO,
     TipoAccion.WHATSAPP_LINEA_CREADA: ENTIDAD_WHATSAPP_LINEA,
     TipoAccion.WHATSAPP_LINEA_EDITADA: ENTIDAD_WHATSAPP_LINEA,
+    TipoAccion.WHATSAPP_LINEA_VINCULADA: ENTIDAD_WHATSAPP_LINEA,
     TipoAccion.WHATSAPP_FAMILIARES_CARGADOS: ENTIDAD_WHATSAPP_LINEA,
     TipoAccion.WHATSAPP_FAMILIAR_MARCADO: ENTIDAD_WHATSAPP_LINEA,
     TipoAccion.WHATSAPP_FAMILIAR_BORRADO: ENTIDAD_WHATSAPP_LINEA,

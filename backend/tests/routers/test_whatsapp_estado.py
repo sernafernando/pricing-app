@@ -20,6 +20,7 @@ from app.services.whatsapp import estado, webhook
 from app.services.whatsapp.waha_client import WahaClient, WahaError
 
 URL = "/api/whatsapp/estado"
+ME = {"id": "5491100000860@c.us"}  # the phone WAHA says is connected
 AHORA = datetime(2026, 12, 9, 18, 0, tzinfo=UTC)
 MIN = timedelta(minutes=1)
 
@@ -164,7 +165,7 @@ def test_a_webhook_event_of_a_familiar_chat_changes_nothing_the_panel_shows(
     def sesion():
         yield db
 
-    evento = {"event": "message.ack", "session": sesion_linea, "payload": {"id": waha_id, "ack": 3}}
+    evento = {"event": "message.ack", "session": sesion_linea, "me": ME, "payload": {"id": waha_id, "ack": 3}}
     assert webhook.procesar_evento(sesion, lambda: None, evento, AHORA - MIN) == "ack"
     db.expire_all()
 
@@ -188,7 +189,7 @@ def test_any_other_chats_webhook_event_still_marks_the_webhook_alive(client, aut
     def sesion():
         yield db
 
-    evento = {"event": "message.ack", "session": "Vendedor_Prueba", "payload": {"id": waha_id, "ack": 3}}
+    evento = {"event": "message.ack", "session": "Vendedor_Prueba", "me": ME, "payload": {"id": waha_id, "ack": 3}}
     assert webhook.procesar_evento(sesion, lambda: None, evento, AHORA - MIN) == "ack"
     db.expire_all()
 
