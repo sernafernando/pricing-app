@@ -73,6 +73,7 @@ Define cómo la pestaña **Etiquetas ML** de Preparación clasifica cada envío 
 - **Mediano**: entra en los cortes de mediano. Arranca en 20.000 cm³ y 5 kg.
 - **Grande**: todo lo demás, y siempre que algún lado de un producto supere el corte de grande (arranca en 60 cm).
 - **Al imprimir, cargar automáticamente** (prendido de entrada): al imprimir desde Etiquetas ML, las etiquetas Flex se cargan en Envíos Flex y las de Colecta en un lote de colecta, igual que si subieras el archivo a mano.
+- **Días que se guarda la copia de cada etiqueta impresa**: arranca en 7; va de 1 a 365, en días enteros. Las copias más viejas se borran solas todas las noches. Con la copia se puede descargar o reimprimir la etiqueta de un envío ya despachado desde **Preparación → Etiquetas ML**.
 
 Usá **Guardar**. Cada cambio queda registrado con quién lo hizo y cuándo.
 

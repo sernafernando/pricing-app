@@ -1,0 +1,13 @@
+# La etiqueta de un paquete perdido se puede volver a imprimir
+
+Área: Preparación
+
+**Resumen ejecutivo:** cada etiqueta que se imprime desde **Etiquetas ML** deja una copia guardada. Si se pierde un paquete ya despachado, la etiqueta se puede descargar o reimprimir aunque MercadoLibre ya no la dé.
+
+## Cómo se usa
+
+- En **Preparación → Etiquetas ML**, escribí el número en **N° de envío**. Encuentra también los que ya se despacharon.
+- **Descargar** baja la etiqueta en un archivo `.zpl`. Para bajar varias juntas, tildalas y usá **Descargar seleccionadas**.
+- **Reimprimir** usa la copia cuando MercadoLibre ya no da la etiqueta, y el aviso lo dice.
+- Las copias se guardan 7 días. Se cambia en **Config Operaciones → Tamaños de bulto**.
+- Hay copia de lo que se imprime a partir de ahora: las etiquetas anteriores no la tienen.

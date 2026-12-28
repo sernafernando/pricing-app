@@ -11,8 +11,6 @@ downloaded, and the next ingestion sync takes it out of the pending list. A `pri
 """
 
 import asyncio
-import json
-import re
 import unicodedata
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
@@ -23,8 +21,6 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
-# Colecta's QR regex: "id" may come after carrier_data; it also matches the Flex QRs ("id" first).
-from app.api.endpoints.etiquetas_colecta import QR_JSON_REGEX
 from app.core.constants import BUSINESS_TIMEZONE
 from app.models.codigo_postal_cordon import CodigoPostalCordon
 from app.models.colecta import Colecta
@@ -33,8 +29,10 @@ from app.models.etiqueta_envio import EtiquetaEnvio
 from app.models.ml_orders_ops import MlOrderItemOps, MlOrdersOps, MlShipmentOps
 from app.models.preparacion_etiquetas_config import CONFIG_ID, PreparacionEtiquetasConfig
 from app.models.tb_item import TBItem
+from app.services.preparacion_etiquetas import copias
 from app.services.preparacion_etiquetas.clasificacion import Cortes, MedidasProducto, bulto
 from app.services.preparacion_etiquetas.impresiones import reclamados_de
+from app.services.preparacion_etiquetas.zpl import ETIQUETA, ids_en_zpl
 
 FLEX = "flex"
 TURBO = "turbo"
@@ -57,6 +55,8 @@ ZONAS = ("caba", "cordon_1", "cordon_2", "cordon_3", INTERIOR)
 CON_ZONA = (FLEX, TURBO)
 # A shipment ready to ship for longer than this is a stale row, not a label to print today.
 VENTANA_DIAS = 30
+# A shipment found by its number that ML does not have ready to ship anymore.
+FUERA = {"cancelled": "cancelado"}
 ZONA_NEGOCIO = ZoneInfo(BUSINESS_TIMEZONE)
 # ML /shipment_labels accepts up to 50 shipment ids per call.
 LOTE_ML = 50
@@ -149,6 +149,14 @@ def envios_imprimibles(db: Session, incluir_impresos: bool, shipment_ids: Option
     return q.order_by(MlShipmentOps.date_created, MlShipmentOps.shipment_id).all()
 
 
+def envios_por_id(db: Session, shipment_ids: set[str]) -> list:
+    """These shipments in whatever state they are."""
+    if not shipment_ids:
+        return []
+    q = db.query(MlShipmentOps).filter(MlShipmentOps.shipment_id.in_([int(sid) for sid in shipment_ids]))
+    return q.order_by(MlShipmentOps.date_created, MlShipmentOps.shipment_id).all()
+
+
 def _medidas_por_codigo(db: Session, codigos: set[str]) -> dict[str, tuple[Optional[str], MedidasProducto]]:
     if not codigos:
         return {}
@@ -193,17 +201,29 @@ def listar(
     zona: Optional[str] = None,
     precio_min: Optional[Decimal] = None,
     precio_max: Optional[Decimal] = None,
+    buscar: Optional[list[int]] = None,
 ) -> list[dict]:
     """Printable shipments with their products, units, parcel size, address type, zone, ML sale price and dispatch
     day, oldest first. The price range leaves out the shipments priced outside it; a shipment without a price stays
     (S4). Only what ML expects dispatched today or earlier (late) is listed: a label for a later colecta or Flex day
-    is not today's work; one without a dispatch day stays, marked "sin fecha de despacho"."""
+    is not today's work; one without a dispatch day stays, marked "sin fecha de despacho".
+
+    `buscar`: exactly these shipments, whatever the other filters but the shipping type, printed ones included, and also
+    the ones already with the mensajería while their label's copy is kept."""
+    guardados: set[str] = set()
+    if buscar is not None:
+        tamano = domicilio = zona = precio_min = precio_max = None
+        incluir_impresos = True
+        guardados = copias.con_copia(db, map(str, buscar))
     hoy = datetime.now(ZONA_NEGOCIO).date()
     despacho = {}
     envios_del_dia = []
-    for e in envios_imprimibles(db, incluir_impresos):
+    encontrados = envios_imprimibles(db, incluir_impresos, buscar)
+    vistos = {str(e.shipment_id) for e in encontrados}
+    encontrados += envios_por_id(db, guardados - vistos)
+    for e in encontrados:
         dia = dia_de_despacho(e)
-        if dia is None or dia <= hoy:
+        if dia is None or dia <= hoy or str(e.shipment_id) in guardados:
             despacho[e.shipment_id] = dia
             envios_del_dia.append(e)
     envios = envios_del_dia
@@ -247,7 +267,7 @@ def listar(
         producto["cantidad"] += line.quantity or 0
 
     cortes = cortes_de(cargar_config(db))
-    impreso = {e.shipment_id: e.substatus == IMPRESO or str(e.shipment_id) in reclamados for e in envios}
+    impreso = {e.shipment_id: e.substatus == IMPRESO or str(e.shipment_id) in reclamados | guardados for e in envios}
     originales = fechas_originales(db, [e for e in envios if impreso[e.shipment_id]])
     resultado = []
     for e in envios:
@@ -269,6 +289,7 @@ def listar(
                 "domicilio": domicilio_de(e),
                 "zona": zonas[e.shipment_id],
                 "impreso": impreso[e.shipment_id],
+                "fuera": None if e.status == "ready_to_ship" else FUERA.get(e.status, "despachado"),
                 # Printed: the date of its first print, which a reprint keeps (no date modal on a reprint).
                 "fecha_envio_original": originales.get(e.shipment_id),
                 "fecha": e.date_created,
@@ -314,6 +335,8 @@ class Impresion:
     respuestas: list[tuple[str, str]] = field(default_factory=list)
     impresos: list[str] = field(default_factory=list)
     errores: list[dict] = field(default_factory=list)
+    # Reprinted from our copy, because ML does not give the label anymore.
+    copias: list[str] = field(default_factory=list)
     # Shipments whose claim this print lost while downloading (another print took it over): never delivered.
     perdidos: list[str] = field(default_factory=list)
     # Shipments that failed only because ML was down or saturated, after the automatic retries: worth one more try.
@@ -331,6 +354,14 @@ class Impresion:
     def zpl_colecta(self) -> list[str]:
         return [zpl for fam, zpl in self.respuestas if fam == COLECTA]
 
+    def usar_copias(self, etiquetas: dict[str, str], familia: dict[str, str]) -> None:
+        """Deliver our copy of the labels ML did not give: they are printed ones, and their error goes away."""
+        for sid, zpl in etiquetas.items():
+            self.respuestas.append((familia[sid], zpl))
+        self.impresos.extend(etiquetas)
+        self.copias.extend(etiquetas)
+        self.errores = [e for e in self.errores if e["shipment_id"] not in etiquetas]
+
     def quitar(self, ids: set[str], error: str) -> None:
         """Drop the labels of `ids` from the ZPL (each `^XA...^XZ` label whose QR names one of them), take them out of
         `impresos` and report them in `errores` and `perdidos`: their bytes are never delivered."""
@@ -346,15 +377,11 @@ class Impresion:
         self.errores.extend({"shipment_id": sid, "error": error} for sid in quitados)
 
 
-# One label of a ZPL text: everything up to and including its `^XZ` (a label starts at `^XA`, ends at `^XZ`).
-_ETIQUETA = re.compile(r".*?\^XZ", re.DOTALL)
-
-
 def sin_etiquetas_de(zpl: str, ids: set[str]) -> str:
     """`zpl` without the labels whose ML QR names one of `ids`; every other byte is kept as it came."""
     partes: list[str] = []
     fin = 0
-    for etiqueta in _ETIQUETA.finditer(zpl):
+    for etiqueta in ETIQUETA.finditer(zpl):
         if not (ids_en_zpl(etiqueta.group()) & ids):
             partes.append(etiqueta.group())
         fin = etiqueta.end()
@@ -371,17 +398,6 @@ def _tramos(ids: list[str], familia: dict[str, str]) -> list[tuple[str, list[str
         else:
             tramos.append((familia[sid], [sid]))
     return tramos
-
-
-def ids_en_zpl(zpl: str) -> set[str]:
-    """shipping_ids of the ML label QRs in a ZPL text (the same QR the uploads read)."""
-    ids = set()
-    for raw in QR_JSON_REGEX.findall(zpl):
-        try:
-            ids.add(str(json.loads(raw)["id"]))
-        except (ValueError, KeyError):
-            continue
-    return ids
 
 
 @dataclass
@@ -440,6 +456,28 @@ def validar_pedido(
     familia = {sid: COLECTA if tipo == COLECTA else FLEX for sid, tipo in tipos.items()}
     impresos_ml = {sid for sid in validos if imprimibles[sid].substatus == IMPRESO or impresa_en_ml(en_ml.get(sid, {}))}
     return Pedido(pedidos, validos, familia, tipos, impresos_ml, errores)
+
+
+CANCELADO = "El envío está cancelado"
+SIN_COPIA = "MercadoLibre ya no da esta etiqueta y no hay copia guardada"
+
+
+def sumar_copias(db: Session, pedido: Pedido, en_ml: dict[str, dict]) -> list[str]:
+    """For a reprint: the asked shipments ML does not have ready to ship anymore (already with the mensajería) whose label
+    we kept, never a cancelled one. Their type and family go into `pedido`, and `pedido.errores` keeps why for the rest."""
+    fuera = {sid for sid in pedido.pedidos if sid not in pedido.validos}
+    envios = {str(e.shipment_id): e for e in envios_por_id(db, copias.con_copia(db, fuera))}
+    cancelados = {sid for sid, e in envios.items() if "cancelled" in (e.status, en_ml.get(sid, {}).get("status"))}
+    de_copia = [sid for sid in pedido.pedidos if sid in envios and sid not in cancelados]
+    for sid in de_copia:
+        pedido.tipos[sid] = tipo_envio(envios[sid])
+        pedido.familia[sid] = COLECTA if pedido.tipos[sid] == COLECTA else FLEX
+    pedido.errores = [
+        {"shipment_id": sid, "error": CANCELADO if sid in cancelados else SIN_COPIA}
+        for sid in pedido.pedidos
+        if sid in fuera and sid not in de_copia
+    ]
+    return de_copia
 
 
 PERDIDA = "Otra impresión tomó este envío mientras se descargaba: no se entregó su etiqueta para no duplicarla"

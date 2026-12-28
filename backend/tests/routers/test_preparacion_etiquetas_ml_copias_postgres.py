@@ -1,0 +1,239 @@
+# ruff: noqa: F811 - the fixtures imported from the neighbour test module are taken as parameters
+"""Preparación → Etiquetas ML: a copy of every printed label is kept some days (owner, 28/12: "si perdieron el paquete
+perdieron la etiqueta, van pegados... lo que necesito es la etiqueta para poder volver a enviarlo"). Real Postgres;
+invented data."""
+
+import logging
+from contextlib import contextmanager
+from datetime import datetime, timedelta, timezone
+
+import pytest
+from sqlalchemy import text
+from sqlalchemy.orm import Session
+
+from app.models.ml_orders_ops import MlShipmentOps
+from app.models.preparacion_etiqueta_copia import PreparacionEtiquetaCopia
+from app.services.preparacion_etiquetas import copias
+from app.workers.handlers import preparacion_copias
+from tests.routers.test_preparacion_etiquetas_ml_impresiones_postgres import _ML, _imprimir, _impresiones, _reclamos
+from tests.routers.test_preparacion_etiquetas_ml_router_postgres import (  # noqa: F401 - fixtures
+    CONFIG_URL,
+    NUEVA,
+    URL,
+    _por_id,
+    _zpl,
+    config,
+    escenario,
+    hacer_cliente,
+    pedido,
+    pgdb,
+)
+
+pytestmark = pytest.mark.postgres
+
+COPIAS = f"{URL}/copias"
+SOLO_PESTANA = {"preparacion.etiquetas_ml"}
+
+
+def _etiqueta(shipment_id: str) -> str:
+    """A label with what a real one may bring: a settings block of its own first, accents, CRLF, a NUL."""
+    return f"^XA^MCY^XZ\r\n^XA^CI28^FO1,1^FDJosé Ñandú, Demo 123\x00^FS{_zpl(shipment_id)[3:]}"
+
+
+class _MLReal(_ML):
+    async def __call__(self, ids):
+        self.llamadas.append(list(ids))
+        return {"ok": True, "zpl": "".join(_etiqueta(i) for i in ids)}
+
+
+class _MLNoLaDa(_ML):
+    async def __call__(self, ids):
+        self.llamadas.append(list(ids))
+        return {"ok": False, "error": "Shipment is not in a printable status", "code": "NOT_PRINTABLE_STATUS"}
+
+
+def _guardadas(pgdb) -> dict[str, str]:
+    pgdb.expire_all()
+    return {c.shipment_id: c.zpl.decode() for c in pgdb.query(PreparacionEtiquetaCopia)}
+
+
+def _estado(pgdb, shipment_id: int, status: str) -> None:
+    pgdb.query(MlShipmentOps).filter_by(shipment_id=shipment_id).update({"status": status, "substatus": None})
+    pgdb.commit()
+
+
+@pytest.fixture()
+def despachado(hacer_cliente, escenario, pgdb):
+    """101 was printed and is already with the mensajería: ML does not give its label anymore."""
+    _imprimir(hacer_cliente(), pedido(["101"]), _MLReal())
+    _estado(pgdb, 101, "shipped")
+    return "101"
+
+
+# ── The copy ────────────────────────────────────────────────────────────────
+
+
+def test_la_copia_es_byte_por_byte_lo_que_va_a_la_zebra(hacer_cliente, escenario, pgdb):
+    resp, _ = _imprimir(hacer_cliente(), pedido(["103", "104"], tipo="colecta"), _MLReal())
+    guardadas = _guardadas(pgdb)
+    assert guardadas == {"103": _etiqueta("103"), "104": _etiqueta("104")}
+    assert guardadas["103"] + guardadas["104"] == resp.json()["zpl"]
+
+
+def test_volver_a_imprimir_renueva_la_copia(hacer_cliente, escenario, pgdb):
+    c = hacer_cliente()
+    _imprimir(c, pedido(["101"]))
+    vieja = datetime.now(timezone.utc) - timedelta(days=5)
+    pgdb.query(PreparacionEtiquetaCopia).update({"guardada_at": vieja})
+    pgdb.commit()
+    _imprimir(c, pedido(["101"], reimpresion=True), _MLReal())
+    assert _guardadas(pgdb) == {"101": _etiqueta("101")}
+    assert pgdb.query(PreparacionEtiquetaCopia).one().guardada_at > vieja + timedelta(days=4)
+
+
+def test_si_no_se_puede_guardar_se_imprime_igual_y_el_log_no_lleva_datos_del_comprador(
+    hacer_cliente, escenario, pgdb, caplog
+):
+    pgdb.execute(text("ALTER TABLE preparacion_etiqueta_copias ADD CONSTRAINT no CHECK (shipment_id <> '101')"))
+    pgdb.commit()
+    with caplog.at_level(logging.DEBUG):
+        resp, _ = _imprimir(hacer_cliente(), pedido(["101"]), _MLReal())
+    assert resp.status_code == 200 and resp.json()["impresos"] == ["101"] and resp.json()["zpl"] == _etiqueta("101")
+    assert resp.json()["flex"]["nuevas"] == 1
+    assert "no se pudo guardar la copia" in caplog.text and "101" in caplog.text
+    assert "Demo 123" not in caplog.text and "xa^" not in caplog.text.lower()
+
+
+# ── Descargar ───────────────────────────────────────────────────────────────
+
+
+def test_descargar_una_o_varias_y_dice_cuales_no_tienen_copia(hacer_cliente, despachado, pgdb):
+    _imprimir(hacer_cliente(), pedido(["103"], tipo="colecta"), _MLReal())
+    r = hacer_cliente(SOLO_PESTANA).post(COPIAS, json={"shipment_ids": ["103", "105", "101", "103"]})
+    assert r.status_code == 200, r.text
+    assert r.json() == {
+        "zpl": _etiqueta("103") + _etiqueta("101"),
+        "encontradas": ["103", "101"],
+        "sin_copia": ["105"],
+    }
+
+
+def test_descargar_pide_el_mismo_permiso_que_imprimir(hacer_cliente, despachado):
+    r = hacer_cliente({"envios_flex.subir_etiquetas"}).post(COPIAS, json={"shipment_ids": ["101"]})
+    assert r.status_code == 403 and "Demo 123" not in r.text
+
+
+# ── Reimprimir de la copia ──────────────────────────────────────────────────
+
+
+def test_reimprimir_un_despachado_usa_la_copia_y_lo_dice(hacer_cliente, despachado, pgdb):
+    resp, ml = _imprimir(hacer_cliente(), pedido(["101"], modo="individual", reimpresion=True))
+    body = resp.json()
+    assert (body["zpl"], body["impresos"], body["copias"], body["errores"]) == (_etiqueta("101"), ["101"], ["101"], [])
+    assert ml.llamadas == []
+    assert _reclamos(pgdb)[-1] == ("101", True, "impreso")
+    assert _impresiones(pgdb)[-1].impresos == ["101"]
+    assert body["flex"] == {"nuevas": 0, "duplicadas": 1, "errores": 0}
+
+
+def test_si_ml_la_niega_al_reimprimir_usa_la_copia(hacer_cliente, escenario, pgdb):
+    """Our row still says ready to ship, and ML does not give the label anymore."""
+    c = hacer_cliente()
+    _imprimir(c, pedido(["101"]), _MLReal())
+    resp, ml = _imprimir(c, pedido(["101"], reimpresion=True), _MLNoLaDa())
+    body = resp.json()
+    assert ml.llamadas == [["101"]]
+    assert (body["zpl"], body["copias"], body["errores"]) == (_etiqueta("101"), ["101"], [])
+
+
+def test_si_ml_la_da_no_usa_la_copia(hacer_cliente, escenario):
+    c = hacer_cliente()
+    _imprimir(c, pedido(["101"]), _MLReal())
+    resp, _ = _imprimir(c, pedido(["101"], reimpresion=True))
+    assert (resp.json()["zpl"], resp.json()["copias"]) == (_zpl("101"), [])
+
+
+def test_reimprimir_sin_copia_lo_dice(hacer_cliente, despachado, pgdb):
+    pgdb.query(PreparacionEtiquetaCopia).delete()
+    pgdb.commit()
+    body = _imprimir(hacer_cliente(), pedido(["101"], reimpresion=True))[0].json()
+    assert (body["zpl"], body["copias"]) == ("", [])
+    assert body["errores"] == [
+        {"shipment_id": "101", "error": "MercadoLibre ya no da esta etiqueta y no hay copia guardada"}
+    ]
+
+
+def test_un_envio_cancelado_no_se_reimprime_de_la_copia(hacer_cliente, despachado, pgdb):
+    _estado(pgdb, 101, "cancelled")
+    body = _imprimir(hacer_cliente(), pedido(["101"], reimpresion=True))[0].json()
+    assert (body["zpl"], body["copias"]) == ("", [])
+    assert body["errores"] == [{"shipment_id": "101", "error": "El envío está cancelado"}]
+
+
+def test_sin_reimprimir_la_copia_no_se_usa(hacer_cliente, despachado):
+    body = _imprimir(hacer_cliente(), pedido(["101"]))[0].json()
+    assert (body["zpl"], body["copias"]) == ("", [])
+    assert body["errores"] == [{"shipment_id": "101", "error": "El envío no está listo para imprimir"}]
+
+
+def test_la_copia_tampoco_mezcla_tipos(hacer_cliente, despachado):
+    resp, _ = _imprimir(hacer_cliente(), pedido(["101"], tipo="colecta", reimpresion=True))
+    assert resp.status_code == 422 and "101 (flex)" in resp.text
+
+
+# ── Buscar por número: a shipped parcel is not in the list ──────────────────
+
+
+def test_un_despachado_se_encuentra_por_su_numero(hacer_cliente, despachado, pgdb):
+    c = hacer_cliente()
+    assert "101" not in _por_id(c.get(URL, params={"incluir_impresos": True}))
+    # Several numbers, however they were pasted; 107 is an old row without a copy.
+    envios = _por_id(c.get(URL, params={"buscar": "101, 103\n107 x"}))
+    assert set(envios) == {"101", "103"}
+    assert (envios["101"]["impreso"], envios["101"]["tipo"], envios["103"]["impreso"]) == (True, "flex", False)
+    assert (envios["101"]["fuera"], envios["103"]["fuera"]) == ("despachado", None)
+    # The number wins over the other filters, never over the shipping type.
+    assert set(_por_id(c.get(URL, params={"buscar": "101", "tamano": "grande", "precio_min": 9}))) == {"101"}
+    assert _por_id(c.get(URL, params={"buscar": "101", "tipo": "colecta"})) == {}
+    assert _por_id(c.get(URL, params={"buscar": "x"})) == {}
+    _estado(pgdb, 101, "cancelled")
+    assert _por_id(c.get(URL, params={"buscar": "101"}))["101"]["fuera"] == "cancelado"
+
+
+# ── Days to keep ────────────────────────────────────────────────────────────
+
+
+def test_dias_de_la_copia_en_la_configuracion(hacer_cliente, config, pgdb):
+    c = hacer_cliente()
+    assert c.get(CONFIG_URL).json()["dias_copia"] == 7
+    assert c.put(CONFIG_URL, json={**NUEVA, "dias_copia": 3}).json()["dias_copia"] == 3
+    # A page opened before this version does not send it: it stays.
+    assert c.put(CONFIG_URL, json=NUEVA).json()["dias_copia"] == 3
+    for malo in (0, -1, 1.5, "", None, 99999999999):
+        assert c.put(CONFIG_URL, json={**NUEVA, "dias_copia": malo}).status_code == 422, malo
+
+
+def test_el_worker_borra_las_vencidas(config, pgdb, monkeypatch):
+    ahora = datetime.now(timezone.utc)
+    copias.guardar(pgdb, {"1": "a", "2": "b"})
+    pgdb.flush()
+    pgdb.query(PreparacionEtiquetaCopia).filter_by(shipment_id="1").update({"guardada_at": ahora - timedelta(days=4)})
+    pgdb.commit()
+    engine = pgdb.get_bind()
+
+    @contextmanager
+    def sesion():
+        with Session(engine) as s, s.begin():
+            yield s
+
+    monkeypatch.setattr(preparacion_copias, "get_background_db", sesion)
+
+    class Ctx:
+        def stop_requested(self) -> bool:
+            return False
+
+    assert preparacion_copias.handler.run(Ctx()).detail == {"borradas": 0}
+    config.dias_copia = 3
+    pgdb.commit()
+    assert preparacion_copias.handler.run(Ctx()).detail == {"borradas": 1}
+    assert set(_guardadas(pgdb)) == {"2"}

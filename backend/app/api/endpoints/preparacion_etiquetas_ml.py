@@ -9,7 +9,8 @@
 - GET  /preparacion/etiquetas-ml/impresiones[/{id}]  the print log: who printed, when, with which filters, what
 - POST /preparacion/etiquetas-ml/mensajeria[/conflictos]  the mensajería of the active preset, assigned to the printed
                                            shipments once their labels are out (etiquetas-presets-mensajeria S6)
-- GET/PUT /config-operaciones/tamanos-bulto  size cutoffs and the switch (Config Operaciones, audited)
+- POST /preparacion/etiquetas-ml/copias    the kept copy of printed labels, to download (every print keeps one)
+- GET/PUT /config-operaciones/tamanos-bulto  size cutoffs, the switch and the days a copy is kept (audited)
 """
 
 import json
@@ -24,6 +25,7 @@ from zoneinfo import ZoneInfo
 import anyio
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field, model_validator
+from sqlalchemy import Engine, text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
@@ -46,6 +48,7 @@ from app.services.etiqueta_enrichment_service import enriquecer_etiquetas_sync
 from app.services.etiquetas.logistica_historial_origen import marcar_origen_logistica
 from app.services.ml_orders_ingestion import shipment_refresh
 from app.services.permisos_service import verificar_permiso
+from app.services.preparacion_etiquetas import copias
 from app.services.preparacion_etiquetas import envios as servicio
 from app.services.preparacion_etiquetas import impresiones as log_impresiones
 from app.services.preparacion_etiquetas.clasificacion import TAMANOS
@@ -78,6 +81,8 @@ class EnvioEtiqueta(BaseModel):
     # Only Flex and Turbo have a zone (cordón of the zip code); Colecta: None.
     zona: Optional[Literal["caba", "cordon_1", "cordon_2", "cordon_3", "interior"]] = None
     impreso: bool
+    # Only found by number (`buscar`): ML does not have it ready to ship anymore, and a print uses our copy.
+    fuera: Optional[Literal["despachado", "cancelado"]] = None
     # Only when `impreso`: the shipping date its first print registered (Envíos Flex for Flex/Turbo, its colecta's
     # date for Colecta), the one a reprint keeps; None when it was never loaded.
     fecha_envio_original: Optional[date] = None
@@ -106,13 +111,17 @@ def listar_etiquetas_ml(
     ),
     precio_min: Optional[Decimal] = Query(None, ge=0, description="Precio de venta ML mínimo (sin envío)"),
     precio_max: Optional[Decimal] = Query(None, ge=0, description="Precio de venta ML máximo (sin envío)"),
+    buscar: Optional[str] = Query(
+        None, max_length=2000, description="Números de envío: solo esos, también los ya despachados con copia guardada"
+    ),
     db: Session = Depends(get_db),
     current_user: Usuario = Depends(get_current_user),
 ):
     """Printable ML labels, filterable by method, size, address type, (Flex/Turbo) zone and ML sale price; the
-    shipments without a price stay with the price filter on."""
+    shipments without a price stay with the price filter on. `buscar` wins over every filter but the method."""
     _exigir(db, current_user, PERMISO_TAB)
-    return servicio.listar(db, tipo, tamano, incluir_impresos, domicilio, zona, precio_min, precio_max)
+    numeros = None if buscar is None else [int(n) for n in re.findall(r"[0-9]+", buscar) if len(n) <= 18]
+    return servicio.listar(db, tipo, tamano, incluir_impresos, domicilio, zona, precio_min, precio_max, numeros)
 
 
 def _hoy() -> date:
@@ -179,6 +188,8 @@ class ImprimirResponse(BaseModel):
     # Shipments that failed only because ML was saturated or down, after the automatic retries: the client offers ONE
     # "reintentar las que fallaron" for exactly these (their claims were released).
     reintentar: List[str] = []
+    # Reprinted from our copy because ML does not give their label anymore (already with the mensajería).
+    copias: List[str] = []
 
 
 # How long a print batch can still receive the preset's mensajería: enough to accept Browser Print's popup and retry.
@@ -219,6 +230,19 @@ def _leer_en_ml(db: Session, shipment_ids: List[str]) -> dict[str, dict]:
             db.rollback()
             logger.warning("Etiquetas ML: no se pudo guardar el estado de ML de %s", list(en_ml), exc_info=True)
     return {**confiables, **{str(sid): envio for sid, envio in en_ml.items()}}
+
+
+def _guardar_copias(engine: Engine, zpls: List[str], impresos: List[str]) -> None:
+    """Keep the copy of each printed label, in its own short transaction. Nothing here may stop the print: a failure is
+    logged by its type only, because a database error's text carries the label (the buyer's name and address)."""
+    try:
+        etiquetas = {sid: zpl for texto in zpls for sid, zpl in copias.separar(texto).items() if sid in impresos}
+        with Session(bind=engine) as corta:
+            corta.execute(text("SET LOCAL lock_timeout = '3s'"))
+            copias.guardar(corta, etiquetas)
+            corta.commit()
+    except Exception as exc:
+        logger.error("Etiquetas ML: no se pudo guardar la copia de %s: %s", impresos, type(exc).__name__)
 
 
 def _registrar_lote(db: Session, usuario_id: int, impresos: List[str]) -> uuid.UUID:
@@ -266,7 +290,8 @@ def imprimir_etiquetas_ml(
     # Only ML's own answer clears a label to print; an explicit reprint does not need it.
     en_ml = _leer_en_ml(db, body.shipment_ids)
     pedido = servicio.validar_pedido(db, body.shipment_ids, en_ml, exigir_ml=not body.reimpresion)
-    otro_tipo = [f"{sid} ({pedido.tipos[sid]})" for sid in pedido.validos if pedido.tipos[sid] != body.tipo]
+    de_copia = servicio.sumar_copias(db, pedido, en_ml) if body.reimpresion else []
+    otro_tipo = [f"{sid} ({pedido.tipos[sid]})" for sid in pedido.validos + de_copia if pedido.tipos[sid] != body.tipo]
     if otro_tipo:
         db.rollback()
         raise HTTPException(
@@ -287,7 +312,9 @@ def imprimir_etiquetas_ml(
     )
     db.add(log)
     db.flush()
-    candidatos = pedido.validos if body.reimpresion else [s for s in pedido.validos if s not in pedido.impresos_ml]
+    candidatos = (
+        pedido.validos + de_copia if body.reimpresion else [s for s in pedido.validos if s not in pedido.impresos_ml]
+    )
     reclamados = log_impresiones.reclamar(db, log.id, candidatos, body.reimpresion)
     ya_impresos = [sid for sid in pedido.validos if sid not in reclamados]
     impresion_id = log.id
@@ -308,7 +335,7 @@ def imprimir_etiquetas_ml(
     try:
         impresion = anyio.from_thread.run(
             servicio.descargar_etiquetas,
-            reclamados,
+            [sid for sid in reclamados if sid not in de_copia],
             pedido.familia,
             ml_webhook_service.fetch_shipment_labels_zpl,
             latido,
@@ -318,10 +345,17 @@ def imprimir_etiquetas_ml(
         log_impresiones.liberar(db, impresion_id)
         db.commit()
         raise
+    if body.reimpresion:
+        # ML does not give it anymore (not a failure worth retrying): our copy of the last print.
+        resueltos = {*impresion.impresos, *impresion.reintentables, *impresion.perdidos}
+        faltan = [sid for sid in reclamados if sid not in resueltos]
+        impresion.usar_copias(copias.leer(db, faltan), pedido.familia)
     # Only what this print still owns is delivered: a label whose claim it lost is dropped from the ZPL.
     perdidos = log_impresiones.cerrar(db, log, impresion.impresos)
     db.commit()
     impresion.quitar(perdidos, servicio.PERDIDA)
+    if impresion.impresos:
+        _guardar_copias(engine, impresion.partes, impresion.impresos)
     # ML marks printed every downloaded label, ours too: "desde ML" only for one no print of ours ever claimed.
     de_pricing = log_impresiones.reclamados_de(db, ya_impresos)
     desde_ml = {sid for sid in pedido.impresos_ml if sid not in de_pricing}
@@ -339,6 +373,7 @@ def imprimir_etiquetas_ml(
         ya_impresos=ya_impresos,
         reintentar=[e["shipment_id"] for e in pedido.errores if e["error"] == servicio.SIN_CONFIRMAR]
         + [sid for sid in impresion.reintentables if sid not in impresion.impresos],
+        copias=[sid for sid in impresion.copias if sid in impresion.impresos],
     )
     if impresion.impresos:
         respuesta.lote_id = _registrar_lote(db, current_user.id, impresion.impresos)
@@ -399,6 +434,35 @@ def imprimir_etiquetas_ml(
     if impresion.zpl_colecta:
         sse_publish_bg("colectas:changed", {"hint": "reload"})
     return respuesta
+
+
+# ── Copia de las etiquetas impresas ────────────────────────────────────────
+
+
+class CopiasRequest(BaseModel):
+    shipment_ids: List[str] = Field(..., min_length=1, max_length=500)
+
+
+class CopiasResponse(BaseModel):
+    zpl: str
+    encontradas: List[str]
+    # Never printed from here, or printed longer ago than the days a copy is kept.
+    sin_copia: List[str]
+
+
+@router.post("/preparacion/etiquetas-ml/copias", response_model=CopiasResponse)
+def descargar_copias(
+    body: CopiasRequest, db: Session = Depends(get_db), current_user: Usuario = Depends(get_current_user)
+) -> CopiasResponse:
+    """The kept labels of these shipments, one after the other as they were printed, and which have none. Nothing is
+    asked to ML nor printed. It takes the permission that prints: a label has the buyer's name and address."""
+    _exigir(db, current_user, PERMISO_TAB)
+    guardadas = copias.leer(db, body.shipment_ids)
+    return CopiasResponse(
+        zpl="".join(guardadas.values()),
+        encontradas=list(guardadas),
+        sin_copia=[sid for sid in dict.fromkeys(body.shipment_ids) if sid not in guardadas],
+    )
 
 
 # ── Historial de impresiones (etiquetas-preset-log-duplicada S3) ───────────
@@ -605,6 +669,8 @@ class TamanosBulto(BaseModel):
     mediano_max_peso_kg: Decimal = Field(..., gt=0)
     grande_lado_cm: Decimal = Field(..., gt=0)
     auto_cargar: bool
+    # Days the copy of a printed label is kept. A page opened before it existed does not send it: it stays as it was.
+    dias_copia: int = Field(7, ge=1, le=365)
 
     @model_validator(mode="after")
     def _mediano_sobre_chico(self):
@@ -641,7 +707,7 @@ def guardar_tamanos_bulto(
     _exigir(db, current_user, PERMISO_CONFIG)
     config = servicio.cargar_config(db)
     antes = _como_dict(config)
-    for campo, valor in body.model_dump().items():
+    for campo, valor in body.model_dump(exclude_unset=True).items():
         setattr(config, campo, valor)
     config.updated_by_id = current_user.id
     db.flush()

@@ -39,6 +39,7 @@ const esVerdadero = (valor) => valor === true || valor === 'true' || valor === '
 /** The print's filters and preset as the operator reads them (the tipo has its own column). */
 function resumenFiltros(filtros = {}) {
   const partes = [];
+  if (filtros.buscar) partes.push(`N° de envío: ${filtros.buscar}`);
   if (filtros.preset) partes.push(`Preset: ${filtros.preset}`);
   const tamano = TAMANOS.find((t) => t.key === filtros.tamano)?.label;
   if (tamano) partes.push(tamano);
