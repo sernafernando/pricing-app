@@ -245,6 +245,7 @@ from app.models.costo_si import (
 from app.models.ml_costo_si import MlCostoSiDirty, MlOrderItemCostoBackup
 from app.models.web_transferencia import WebTransferenciaCambio, WebTransferenciaEstado
 from app.models.mercadopago import MpInforme, MpTransferencia
+from app.models.mercadopago_releases import MpReleaseDay, MpReleasePayment
 from app.models.nubimetrics import NubimetricsCache, NubimetricsCupo
 from app.models.shipping_price import SaleShippingCharge, ShippingPrice
 from app.models.whatsapp import (
@@ -741,6 +742,8 @@ __all__ = [
     "SaleShippingCharge",
     "ShippingPrice",
     "MpInforme",
+    "MpReleaseDay",
+    "MpReleasePayment",
     "MpTransferencia",
     "WhatsappAccesoCliente",
     "AnuraCredencial",
