@@ -178,7 +178,11 @@ def put(
     quoted = quote(db, shipment, charge, products_of(sale.lineas), wanted)
     if quoted.price is None and not quoted.waived:
         raise PriceNeeded(_missing(quoted))
-    if quoted.outdated:
+    if quoted.outdated and not quoted.waived:
+        # The products made it so, and who saved them kept its price: it does not stop correcting something else.
+        zone = shipping_prices.zone_of(db, shipment.manual_zip_code, shipment.transporte_id)
+        if line is not None and zone == charge.zone and wanted == as_it_is(charge):
+            return []
         raise PriceNeeded("No hay un precio de envío para la zona y el tamaño nuevos: escribí cuánto se le cobra.")
     before = describe(charge) if charge and line else None
     if charge is None:
