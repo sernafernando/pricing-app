@@ -64,6 +64,8 @@ AUDITORIA_PERMITIDOS = {
     "services/ml_ads/contributions.py": "ad contribution actions only",
     "services/ml_publications/view/filters.py": "product filter: es_de_producto only",
     "services/ml_publications/view/origin.py": "PxQ price and ML link actions only",
+    "services/producto_specs/seguir.py": "a base notebook's history: entidad_tipo `specs_base` rows only, which only the "
+    "two specs actions write",
     "services/tienda_filtros.py": "product filters: `es_de_producto` only",
     "services/tn_vinculaciones/consultas.py": "a TN variant link history: entidad_tipo `tn_vinculo` rows only",
     "services/whatsapp_vinculos.py": "a chat's last link row, read for a chat already through `oculto_familiar`",
