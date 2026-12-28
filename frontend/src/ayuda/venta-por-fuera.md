@@ -46,6 +46,7 @@ Al abrir una venta guardada aparece la caja **Factura** (al costado en la comput
 3. Esperá el **CAE**, el número con el que ARCA aprueba la factura. Podés salir de la página: sigue igual.
 4. Cuando está **Emitida** se ven el número, la fecha, el CAE y su vencimiento, y **Ver PDF**.
 
+- **Emitida:** aparece sola en **Reportes → Operaciones por Fuera** y en Métricas, con el costo del envío. No hay que cargarla en otro lado. Las de prueba no aparecen.
 - **Rechazada:** dice el motivo que dio ARCA u Odoo. Tocá **Corregir la venta** para que vuelva a ser un borrador, o **Facturar de nuevo** si no había nada que corregir en la venta.
 - **Sin respuesta:** todavía no se sabe si se emitió. Se sigue preguntando sola; si hace falta, le avisa a un administrador. **No la factures en otro lado**, porque podría quedar dos veces.
 - **La revisa un administrador:** quien administra Odoo tiene ahí dos botones. **Preguntar de nuevo** le vuelve a preguntar a Odoo en el momento. **Cerrar sin factura** pide una nota con lo que se encontró y la cierra también en Odoo, para que no se pueda emitir más; después la venta se puede facturar otra vez. Si en Odoo ya estaba emitida, la muestra como emitida en lugar de cerrarla. Si Odoo la está mandando en ese momento, no la cierra: esperá unos minutos. Si puede haberse emitido, tampoco: **avisale a Sistemas**, con el número de la venta y lo que encontraste en ARCA. Ellos lo resuelven en Odoo y, cuando te confirmen que no se emitió (o que se anuló), la cerrás. Si te dicen que se emitió, tocá **Preguntar de nuevo** y queda como **Emitida**, con su número y su PDF. En una nota de crédito el botón dice **Cerrar sin nota de crédito**. **Cerrala solo si ya se comprobó en ARCA que no se emitió, o que se anuló allá.**
@@ -125,9 +126,16 @@ Al abrir una venta guardada aparece su chat, con lo más nuevo arriba. **Es inte
 
 **¿Por qué un cliente guardado dice "Está inactivo"?** Porque lo desactivaron después de cargar la venta. Para volver a guardarla hay que elegir otro.
 
-**¿Por qué un cliente dice "Falta pasarlo a Odoo"?** Porque todavía no tiene su ficha propia en Pricing, que es la que se usa para facturar. Se muestra para que sepas que existe, pero no se puede elegir.
+**¿Qué quiere decir "Pasando a Odoo…"?** Que ese cliente o producto todavía no estaba en Odoo y está pasando solo, porque lo elegiste. No hace falta esperar: seguí cargando la venta y guardala. Cuando termina, el aviso desaparece. Solo para facturar tiene que estar en Odoo.
 
-**¿Por qué no puedo elegir un producto?** Debajo del nombre está el motivo: falta pasarlo a Odoo o su IVA no se puede facturar.
+**Dice "Todavía no está en Odoo".** Al lado está el motivo. La venta se guarda igual:
+
+- **El pase a Odoo está apagado:** queda esperando y pasa solo cuando se encienda.
+- **Odoo no contesta, o no lo aceptó:** se vuelve a intentar solo.
+- **Ya hay un contacto con su documento:** alguien tiene que vincularlo en Odoo. Avisale a un administrador.
+- **Al producto le falta un dato:** hay que corregirlo en GBP.
+
+**¿Por qué no puedo elegir un cliente o un producto?** Debajo del nombre está el motivo: el cliente está inactivo o es nuestra propia empresa, o el IVA del producto no se puede facturar.
 
 **¿Por qué el botón Gremio o Sugerido está apagado?** Porque ese producto no tiene ese precio en Tienda. Escribí el precio a mano.
 

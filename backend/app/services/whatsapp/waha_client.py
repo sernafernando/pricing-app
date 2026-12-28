@@ -71,8 +71,10 @@ PERMITIDOS: dict[str, tuple[re.Pattern[str], ...]] = {
             rf"/api/sessions/{_SEGMENTO}",  # the sender reads the line's status before sending (read only)
         )
     ),
-    # the sender's sends: a text, a photo, a file (WAHA GOWS has no forward: a forward re-sends one of these)
-    "POST": tuple(re.compile(p) for p in (r"/api/sendText", r"/api/sendImage", r"/api/sendFile")),
+    # the sender's sends: a text, a photo, a file, contact cards (WAHA GOWS has no forward: a forward re-sends one of these)
+    "POST": tuple(
+        re.compile(p) for p in (r"/api/sendText", r"/api/sendImage", r"/api/sendFile", r"/api/sendContactVcard")
+    ),
     "PUT": (re.compile(rf"/api/{_SEGMENTO}/chats/{_SEGMENTO}/messages/{_SEGMENTO}"),),  # the sender's edit of a text
 }
 

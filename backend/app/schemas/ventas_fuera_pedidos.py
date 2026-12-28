@@ -41,7 +41,7 @@ class ClienteOut(BaseModel):
     documento: Optional[str] = None
     condicion_iva: Optional[str] = None
     localidad: Optional[str] = None
-    # Why it cannot be chosen: inactive, or without Pricing's own record (`odoo_clientes`), the one that goes to Odoo.
+    # Why it cannot be chosen: it is inactive, or our own company.
     motivo: Optional[str] = None
 
 
@@ -61,6 +61,28 @@ class ProductoOut(BaseModel):
     markup_sugerido: Optional[Decimal] = None
     # Why it cannot be sold here; None when it can.
     motivo: Optional[str] = None
+
+
+class ElegidosIn(BaseModel):
+    """The customer and the products chosen in a sale."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    cust_id: Optional[Id] = None
+    item_ids: list[Id] = Field(default_factory=list, max_length=200)
+
+
+class AvisoPaseOut(BaseModel):
+    texto: str
+    # It is not a matter of seconds: nobody has to wait looking at it.
+    demorado: bool
+
+
+class PaseOut(BaseModel):
+    """Only the ones that are not in Odoo yet; products by their id."""
+
+    cliente: Optional[AvisoPaseOut] = None
+    productos: dict[int, AvisoPaseOut] = {}
 
 
 def _valor_valido(modo: Optional[str], valor: Optional[Decimal]) -> None:

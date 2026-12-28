@@ -3,8 +3,9 @@
 It only saves drafts (`ventas_pedidos` in `borrador`): it does not confirm, invoice nor touch GBP. The rules of what
 comes after are in `services/ventas_pedidos`.
 
-- A customer needs Pricing's own record (`odoo_clientes`), and a product its Odoo product and a rate ARCA has: those are
-  what the invoice is made with. The rest is found too, marked, so nobody thinks it does not exist.
+- What is not in Odoo yet can be chosen and saved: choosing it leaves it waiting to go by itself (`odoo/on_choice`), and
+  only the invoice needs it there. A sale points at the customer's record, so saving makes it too. What cannot be sold (a
+  product without a rate ARCA has, an inactive customer) is found too, marked, so nobody thinks it does not exist.
 - Gremio and Sugerido are Tienda's, by its own SQL.
 - What a price typed is worth is in `ventas_fuera_precios`: the screen asks `calcular` and saving computes it again.
 - The shipping (`sale_shipping_charge`) is a line too, but nobody adds it nor takes it out here: only its price is typed.
@@ -28,8 +29,8 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.api.endpoints.productos_listing import construir_orden_precios_derivados
+from app.core.config import settings
 from app.models.odoo_cliente import OdooCliente
-from app.models.odoo_producto import OdooProducto
 from app.models.etiqueta_envio import EtiquetaEnvio
 from app.models.producto import ProductoERP, ProductoPricing
 from app.models.shipping_price import SaleShippingCharge
@@ -47,6 +48,7 @@ from app.models.venta_pedido import (
     VentaPedidoLinea,
 )
 from app.schemas.ventas_fuera_pedidos import (
+    AvisoPaseOut,
     CalculoIn,
     CalculoOut,
     ClienteOut,
@@ -55,6 +57,7 @@ from app.schemas.ventas_fuera_pedidos import (
     LineaCalculadaOut,
     LineaIn,
     LineaOut,
+    PaseOut,
     PedidoIn,
     PedidoNuevoIn,
     PedidoOut,
@@ -68,6 +71,7 @@ from app.services.clientes_busqueda import condicion_busqueda
 from app.services.clientes_condicion_iva import candidatos
 from app.services.costo_si import lote
 from app.services.costo_si.overrides import hoy
+from app.services.odoo import on_choice
 from app.services.ml_daily_metrics.visibilidad import PERMISO_MARKUP
 from app.services.permisos_service import PermisosService
 from app.services.pricing_calculator import (
@@ -112,17 +116,15 @@ def ve_markup(db: Session, usuario: Usuario) -> bool:
 
 
 def buscar_clientes(db: Session, texto: str) -> list[ClienteOut]:
-    """As in Clientes, active ones, those that can be chosen first."""
-    propio = OdooCliente.pricing_cust_id
+    """As in Clientes, active ones."""
     ids = db.scalars(
         select(TBCustomer.cust_id)
-        .outerjoin(OdooCliente, propio == TBCustomer.cust_id)
         .where(
             TBCustomer.comp_id == COMP_ID,
             or_(TBCustomer.cust_inactive.is_(None), TBCustomer.cust_inactive.is_(False)),
             condicion_busqueda(texto),
         )
-        .order_by(propio.is_(None), TBCustomer.cust_name, TBCustomer.cust_id)
+        .order_by(TBCustomer.cust_name, TBCustomer.cust_id)
         .limit(LIMITE)
     ).all()
     clientes = _clientes(db, ids)
@@ -158,34 +160,60 @@ def _clientes(db: Session, cust_ids: Iterable[int]) -> dict[int, ClienteOut]:
             documento=dato.documento or None,
             condicion_iva=dato.condicion_fiscal,
             localidad=getattr(espejo.get(cust_id), "cust_city", None),
-            motivo=_motivo_cliente(cust_id in propios, espejo.get(cust_id)),
+            motivo=_motivo_cliente(dato.documento, espejo.get(cust_id)),
         )
         for cust_id, dato in datos.items()
     }
 
 
-def _motivo_cliente(en_odoo: bool, fila: Any) -> Optional[str]:
+def _motivo_cliente(documento: Optional[str], fila: Any) -> Optional[str]:
     if fila is not None and fila.cust_inactive:
         return "Está inactivo"
-    return None if en_odoo else "Falta pasarlo a Odoo"
+    # Its contact in Odoo is the company itself: the loads leave it out too.
+    propia = _digitos(settings.AFIP_CUIT)
+    return "Es nuestra propia empresa" if propia and _digitos(documento) == propia else None
+
+
+def _digitos(texto: Optional[str]) -> str:
+    return "".join(c for c in texto or "" if c in "0123456789")
+
+
+# --- What is not in Odoo yet -------------------------------------------------------------------------------------
+
+
+def pasar_a_odoo(db: Session, cust_id: Optional[int], item_ids: Sequence[int]) -> PaseOut:
+    """Leave what was chosen waiting to go to Odoo by itself, and say how it is. What cannot be sold is left alone."""
+    if cust_id is not None and (cliente := leer_cliente(db, cust_id)) and not cliente.motivo:
+        on_choice.ask_customer(db, cust_id)
+    on_choice.ask_products(db, [i for i, producto in _productos(db, item_ids).items() if not producto.motivo])
+    db.commit()
+    return estado_en_odoo(db, cust_id, item_ids)
+
+
+def estado_en_odoo(db: Session, cust_id: Optional[int], item_ids: Sequence[int]) -> PaseOut:
+    """What to say of the ones that are not in Odoo; nothing of the ones that are."""
+    cliente = None if cust_id is None else on_choice.customer_notice(db, cust_id)
+    productos = on_choice.product_notices(db, item_ids)
+    return PaseOut(
+        cliente=cliente and AvisoPaseOut(texto=cliente.text, demorado=cliente.delayed),
+        productos={i: AvisoPaseOut(texto=a.text, demorado=a.delayed) for i, a in productos.items()},
+    )
 
 
 # --- Products ----------------------------------------------------------------------------------------------------
 
 
 def buscar_productos(db: Session, texto: str, con_markup: bool = False) -> list[ProductoOut]:
-    """By code or description, every word of it; an exact code first, then those that can be chosen."""
+    """By code or description, every word of it; an exact code first."""
     palabras = [
         or_(ProductoERP.codigo.icontains(p, autoescape=True), ProductoERP.descripcion.icontains(p, autoescape=True))
         for p in texto.split()
     ]
     consulta = (
         select(ProductoERP.item_id)
-        .outerjoin(OdooProducto, OdooProducto.pricing_item_id == ProductoERP.item_id)
         .where(ProductoERP.activo.is_(True), ProductoERP.oculto_por_categoria.is_(False), *palabras)
         .order_by(
             (func.lower(ProductoERP.codigo) == texto.strip().lower()).desc().nulls_last(),
-            OdooProducto.odoo_product_id.is_(None),
             ProductoERP.descripcion,
             ProductoERP.item_id,
         )
@@ -219,10 +247,7 @@ def _productos(db: Session, item_ids: Iterable[int]) -> dict[int, ProductoOut]:
             ProductoERP.marca,
             ProductoERP.iva,
             ProductoERP.activo,
-            OdooProducto.odoo_product_id,
-        )
-        .outerjoin(OdooProducto, OdooProducto.pricing_item_id == ProductoERP.item_id)
-        .where(ProductoERP.item_id.in_(set(item_ids)))
+        ).where(ProductoERP.item_id.in_(set(item_ids)))
     )
     productos = {}
     for fila in filas:
@@ -233,7 +258,7 @@ def _productos(db: Session, item_ids: Iterable[int]) -> dict[int, ProductoOut]:
             descripcion=fila.descripcion,
             marca=fila.marca,
             iva=iva,
-            motivo=motivo_producto(fila.activo, fila.odoo_product_id, iva),
+            motivo=motivo_producto(fila.activo, iva),
         )
     return productos
 
@@ -596,6 +621,9 @@ def _llenar(db: Session, usuario: Usuario, pedido: VentaPedido, datos: PedidoIn)
     if cliente.motivo:
         raise DatosInvalidos(f"No se puede elegir ese cliente: {cliente.motivo}.")
     lineas = _lineas(db, usuario, pedido, datos)
+    if not on_choice.ask_customer(db, datos.pricing_cust_id):
+        raise DatosInvalidos("Ese cliente se está terminando de crear en GBP. Probá de nuevo en unos minutos.")
+    on_choice.ask_products(db, [linea.item_id for linea in lineas])
     pedido.pricing_cust_id = datos.pricing_cust_id
     pedido.sm_id = sm_id
     if pedido.id is not None:

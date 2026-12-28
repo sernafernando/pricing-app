@@ -182,6 +182,36 @@ describe('Operaciones por Fuera: a sale with its own shipment (visual)', () => {
   }
 });
 
+describe('Operaciones por Fuera: a sale of Pricing (visual)', () => {
+  beforeEach(() => {
+    const [product, shipping] = OPERACION_CON_ENVIO.lineas;
+    const sale = {
+      ...OPERACION_CON_ENVIO,
+      sale_id: 53,
+      possible_double: 'Fc A 00008-00018060',
+      lineas: [product, { ...shipping, envio_vinculado: { ...shipping.envio_vinculado, via: 'venta' } }],
+    };
+    api.get.mockReset();
+    api.get.mockImplementation((url) =>
+      Promise.resolve(url === '/ventas-fuera-pdf/operaciones/listado' ? { data: { ...LISTADO, operaciones: [sale, ...LISTADO.operaciones] } } : routeGet(url)),
+    );
+  });
+
+  for (const size of SIZES) {
+    it(`${size.name} ${size.width}: the way to the sale and the possible double fit the panel`, async () => {
+      const screen = await mount(size, <VentasFueraOperaciones />);
+      await expect.element(screen.getByText('Posible doble')).toBeVisible();
+      await screen.getByText('Fc A 00008-00018051').click();
+      const panel = screen.getByRole('complementary', { name: 'Líneas del comprobante' });
+      await expect.element(panel.getByRole('link', { name: 'Ver el pedido N° 53' })).toBeVisible();
+      await expect.element(panel.getByText('¿Es la misma venta que Fc A 00008-00018060?')).toBeVisible();
+      expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(size.width);
+      await shot(`venta-de-pricing-${size.name}`, size);
+      screen.unmount();
+    });
+  }
+});
+
 describe('Ventas ML operations screen, the model (visual reference)', () => {
   beforeEach(() => {
     api.get.mockReset();

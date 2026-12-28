@@ -28,6 +28,7 @@ from app.models.transporte import Transporte
 from app.models.venta_pedido import VentaDocumento, VentaPedido
 from app.routers import ventas_fuera_pedidos as router
 from app.schemas.sale_shipments import NewShipmentIn
+from app.services.odoo import on_choice
 from app.services import sale_shipments
 from tests.routers._pg_app import engine  # noqa: F401 - Postgres instead of the conftest's SQLite
 from tests.routers.test_sale_shipments_postgres import committed  # noqa: F401 - fixture
@@ -689,7 +690,7 @@ def test_a_refused_invoice_is_not_sent_again_with_a_shipment_that_does_not_go(
 def test_it_waits_for_its_item_to_be_in_odoo(client, db, ready) -> None:
     db.execute(delete(OdooProducto).where(OdooProducto.pricing_item_id == ITEM))
     _loaded(client, ready)
-    assert [m["texto"] for m in _ver(client, ready)["motivos"]] == ["Gastos de envío: Falta pasarlo a Odoo"]
+    assert [m["texto"] for m in _ver(client, ready)["motivos"]] == [f"Gastos de envío: {on_choice.NOT_ASKED}"]
 
 
 # --- The markup ---------------------------------------------------------------------------------------------------

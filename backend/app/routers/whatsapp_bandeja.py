@@ -1,7 +1,7 @@
 """The WhatsApp inbox (WAHA bandeja B1; owner L7 Q3 "por ahora ponelo con un permiso", L9, L20-L21): the chats the
 reconcile stored, for users with `whatsapp.ver`, limited to the lines each one may read (B1b, owner L-owner-0312-2/4:
 `services/whatsapp_accesos`), plus the read-only customer grants. Sends: a text (`POST /chats/{id}/mensajes`, W1), a
-file (`POST /chats/{id}/adjuntos`) and a forward (`POST /mensajes/{id}/reenviar`), always from each chat's own line,
+file (`POST /chats/{id}/adjuntos`) contact cards (`POST /chats/{id}/contactos`) and a forward (`POST /mensajes/{id}/reenviar`), always from each chat's own line,
 through `services/whatsapp/envios`; and edits a sent text (`PUT /mensajes/{id}`, `services/whatsapp/edicion`)."""
 
 from __future__ import annotations
@@ -32,6 +32,9 @@ from app.schemas.whatsapp_bandeja import (
     ChatsDeClientesIn,
     ChatsDeClientesOut,
     ChatsListaOut,
+    ContactoOut,
+    ContactosIn,
+    ContactosOut,
     ConteosOut,
     DerivacionOut,
     DerivarEstadoOut,
@@ -59,7 +62,7 @@ from app.services import whatsapp_accesos as accesos
 from app.services import whatsapp_alta, whatsapp_media
 from app.services import whatsapp_productos
 from app.services.whatsapp import derivar as derivaciones
-from app.services.whatsapp import edicion, envios, estado, live, unread
+from app.services.whatsapp import contactos, edicion, envios, estado, live, unread
 from app.services.cliente_contacto import ContactoError
 from app.services.crm_actividad import ActividadError
 from app.services.permisos_service import verificar_permiso
@@ -373,6 +376,60 @@ def enviar_adjunto(
         raise _rechazo_envio(error) from error
     if r.mensaje_id is None:
         return JSONResponse(status_code=202, content={"detail": "Archivo enviado; aparece en el chat en unos minutos"})
+    if r.repetido:
+        response.status_code = 200
+    return _mensaje_enviado(db, chat_id, r.mensaje_id)
+
+
+@router.get("/chats/{chat_id}/contactos", response_model=ContactosOut)
+def ver_contactos(
+    response: Response,
+    chat_id: int = Path(..., ge=1),
+    usuario: Usuario = Depends(require_permiso(RESPONDER)),
+    db: Session = Depends(get_db),
+) -> ContactosOut:
+    """The contacts of the phone of this chat's line, by name, to choose which to share: read from WhatsApp now
+    and not stored. Only for who may answer the chat (404/403/409 as a send). The line's familiar numbers only for its
+    owner. 409: the line is down or another phone is connected; 502/504: WhatsApp did not answer."""
+    try:
+        linea, agenda = contactos.listar(db, usuario, _lector(db, usuario), chat_id)
+    except ContactoError as error:
+        raise _rechazo_envio(error) from error
+    response.headers["Cache-Control"] = "no-store"
+    return ContactosOut(linea=linea, items=[ContactoOut(nombre=n, telefono=t) for t, n in agenda.items()])
+
+
+@router.post(
+    "/chats/{chat_id}/contactos",
+    response_model=MensajeOut,
+    status_code=201,
+    responses={200: {"model": MensajeOut, "description": "Replay of a sent `client_id`: nothing sent now"}},
+)
+def enviar_contactos(
+    datos: ContactosIn,
+    response: Response,
+    chat_id: int = Path(..., ge=1),
+    usuario: Usuario = Depends(require_permiso(RESPONDER)),
+    db: Session = Depends(get_db),
+):
+    """Share one or several contacts of the line's phone as contact cards, in one message (owner 28/12). W1's rules,
+    replay and answers, plus 422 when one of them is not among the contacts `GET` gives this user. The names are that
+    phone's, never the caller's."""
+    try:
+        r = contactos.enviar(
+            db,
+            usuario,
+            _lector(db, usuario),
+            chat_id,
+            datos.telefonos,
+            datos.client_id,
+            cita_id=datos.cita_id,
+            confirmar_cliente_ajeno=datos.confirmar_cliente_ajeno,
+        )
+    except ContactoError as error:
+        raise _rechazo_envio(error) from error
+    if r.mensaje_id is None:
+        return JSONResponse(status_code=202, content={"detail": "Contacto enviado; aparece en el chat en unos minutos"})
     if r.repetido:
         response.status_code = 200
     return _mensaje_enviado(db, chat_id, r.mensaje_id)

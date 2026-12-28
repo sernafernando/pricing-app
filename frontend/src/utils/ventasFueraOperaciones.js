@@ -148,6 +148,7 @@ export const FUENTES_COSTO_ENVIO = {
 export const VIAS_ENVIO = {
   pedido: 'Mismo número de pedido',
   cliente: 'Mismo cliente, confirmado a mano',
+  venta: 'Cargado desde la venta en Pricing',
 };
 
 /** The lines the document brings: without the "Gastos de envío" row the API adds for a shipment it does not charge. */

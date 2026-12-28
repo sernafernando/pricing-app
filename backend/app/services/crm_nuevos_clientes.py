@@ -3,8 +3,8 @@ request time, nothing stored.
 
 A customer's first purchase is the day of its first por fuera document (`ventas_fuera_operaciones`, every loaded
 document: credit notes and consumidor final are no purchase), keyed by GBP's customer code. It counts on that day for
-the seller on that first invoice (its GBP header's `sm_id` -> the user with that `usuarios.sm_id`) as a new customer,
-and also as a conversion when a `prospecto_nuevo` of that customer came on or before that day and the customer was
+the seller on that first invoice (its GBP header's `sm_id`, or the operation's when it was invoiced from Pricing ->
+the user with that `usuarios.sm_id`) as a new customer, and also as a conversion when a `prospecto_nuevo` of that customer came on or before that day and the customer was
 still followed up (any classified call or chat with its `cust_id`, by any seller; a chat now familiar counts for
 nothing) within the 90 days before it. A
 prospecto may stay open without limit while followed up ("aparece y desaparece"); only the last follow-up before the
@@ -19,7 +19,7 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 from typing import Iterable
 
-from sqlalchemy import and_, func, not_, or_, select, tuple_
+from sqlalchemy import and_, case, func, not_, or_, select, tuple_
 from sqlalchemy.orm import Session
 
 from app.models.commercial_transaction import CommercialTransaction
@@ -66,11 +66,11 @@ def _primeras(db: Session, desde: date, hasta: date) -> dict[str, date]:
 
 
 def _vendedores(db: Session, primeras: dict[str, date]) -> dict[str, int]:
-    """Customer code -> GBP `sm_id` on its first-day invoice; the oldest loaded document (lowest id) decides when the
-    day has several."""
+    """Customer code -> GBP `sm_id` on its first-day invoice (a sale of Pricing has no GBP header: its own); the oldest
+    loaded document (lowest id) decides when the day has several."""
     filas = db.execute(
-        select(OP.cliente_codigo, CommercialTransaction.sm_id)
-        .join(CommercialTransaction, CommercialTransaction.ct_transaction == OP.ct_transaction)
+        select(OP.cliente_codigo, case((OP.ct_transaction.is_(None), OP.sm_id), else_=CommercialTransaction.sm_id))
+        .outerjoin(CommercialTransaction, CommercialTransaction.ct_transaction == OP.ct_transaction)
         .where(_compras(), tuple_(OP.cliente_codigo, OP.fecha).in_(list(primeras.items())))
         .order_by(OP.cliente_codigo, OP.id)
     )

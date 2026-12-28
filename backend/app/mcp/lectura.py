@@ -506,6 +506,9 @@ LECTURA.update(
         "producto_categorias_tn_categorias": Entrada(
             "/api/producto-categorias/tn-categorias", "Productos y precios", "Listar Tn", ("productos.ver",)
         ),
+        "producto_imagenes": Entrada(
+            "/api/producto-imagenes/{item_id}", "Productos y precios", "Leer", ("productos.ver",)
+        ),
         "producto_marcas": Entrada("/api/producto-marcas", "Productos y precios", "Listar", ("productos.ver",)),
         "producto_specs": Entrada("/api/producto-specs", "Productos y precios", "Listar", ("productos.ver",)),
         "producto_specs_campos": Entrada(

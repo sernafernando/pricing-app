@@ -16,7 +16,6 @@ export const COMERCIO_VIEJO = {
   cust_id: 502,
   nombre: 'Comercio Viejo SRL',
   documento: '30000000015',
-  motivo: 'Falta pasarlo a Odoo',
 };
 
 export const CABLE = {
@@ -47,7 +46,16 @@ export const MOUSE = {
   markup_sugerido: null,
   motivo: null,
 };
-export const TECLADO = { ...CABLE, item_id: 7003, descripcion: 'Teclado demo', motivo: 'Falta pasarlo a Odoo' };
+export const TECLADO = { ...CABLE, item_id: 7003, descripcion: 'Teclado demo' };
+export const LIBRO = { ...CABLE, item_id: 7004, descripcion: 'Libro demo', iva: '0.00', motivo: 'Su IVA todavía no está habilitado para facturar' };
+export const INACTIVO = { ...COMERCIO, cust_id: 504, nombre: 'Comercio Cerrado SA', motivo: 'Está inactivo' };
+
+export const EN_ODOO = { cliente: null, productos: {} };
+export const PASANDO = { texto: 'Pasando a Odoo…', demorado: false };
+export const APAGADO = {
+  texto: 'Todavía no está en Odoo: el pase a Odoo está apagado. Cuando se encienda, pasa solo.',
+  demorado: true,
+};
 
 export const OPCIONES = {
   vendedores: [
@@ -164,10 +172,12 @@ export function responder(cambios = {}) {
   const respuestas = {
     '': LISTA,
     '/opciones': OPCIONES,
-    '/clientes': [COMERCIO, COMERCIO_VIEJO],
+    '/clientes': [COMERCIO, COMERCIO_VIEJO, INACTIVO],
     '/clientes/501': COMERCIO,
     '/clientes/502': COMERCIO_VIEJO,
-    '/productos': [CABLE, MOUSE, TECLADO],
+    '/clientes/504': INACTIVO,
+    '/odoo': EN_ODOO,
+    '/productos': [CABLE, MOUSE, TECLADO, LIBRO],
     '/productos/elegidos': [CABLE, MOUSE],
     '/40': PEDIDO_CONFIRMADO,
     '/41': PEDIDO,
@@ -182,9 +192,9 @@ export function responder(cambios = {}) {
   };
 }
 
-const COSTOS = { 7001: 1065 }; // the mouse has none
+const COSTOS = { 7001: 1065, 7003: 1065 }; // the mouse has none
 const TABLE_PRICE = '8500.00'; // of the shipping
-const IVAS = { 7001: 21, 7002: 10.5 };
+const IVAS = { 7001: 21, 7003: 21, 7002: 10.5 };
 const cent = (n) => (Math.round(n * 100 + 1e-6) / 100).toFixed(2);
 
 /** `POST .../calcular`, near enough for a screen: the exact arithmetic is the server's and has its own tests. */
@@ -256,8 +266,10 @@ export function calcular({ lineas, pedido }) {
 }
 const NOMBRES = { 7001: CABLE.descripcion, 7002: MOUSE.descripcion };
 
-/** `api.post`: the figures by `calcular`, and `guardada` for a sale that is saved. */
+/** `api.post`: the figures by `calcular`, `odoo` for what was chosen, and `guardada` for a sale that is saved. */
 export const responderPost =
-  (guardada = PEDIDO) =>
-  (url, cuerpo) =>
-    Promise.resolve({ data: url.endsWith('/calcular') ? calcular(cuerpo) : guardada });
+  (guardada = PEDIDO, odoo = EN_ODOO) =>
+  (url, cuerpo) => {
+    if (url.endsWith('/odoo')) return odoo instanceof Error ? Promise.reject(odoo) : Promise.resolve({ data: odoo });
+    return Promise.resolve({ data: url.endsWith('/calcular') ? calcular(cuerpo) : guardada });
+  };

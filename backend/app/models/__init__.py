@@ -29,6 +29,7 @@ from app.models.ml_publicaciones_preset import MlPublicacionesLayout, MlPublicac
 from app.models.usuario_menu_preferencias import UsuarioMenuPreferencias
 
 from app.models.producto_propio import ProductoPropio
+from app.models.miniatura import MiniaturaFoto, MiniaturaLogo
 from app.models.producto_spec import ProductoSpec, ProductoSpecValor
 from app.models.producto_categoria import ProductoCategoria, ProductoSubcategoria
 from app.models.producto_marca import ProductoMarca
@@ -671,6 +672,8 @@ __all__ = [
     "ComboComponenteHistorial",
     "ProductoPropio",
     "ProductoSpec",
+    "MiniaturaFoto",
+    "MiniaturaLogo",
     "ProductoSpecValor",
     "ProductoCategoria",
     "ProductoSubcategoria",

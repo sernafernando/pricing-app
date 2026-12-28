@@ -5,6 +5,7 @@ tables' own rules. Invented data."""
 from __future__ import annotations
 
 import uuid
+from contextlib import nullcontext
 from collections.abc import Iterator
 from datetime import UTC, date, datetime
 from decimal import Decimal
@@ -15,11 +16,13 @@ from sqlalchemy import Engine
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.api.deps import get_current_user
+from app.core.config import settings
 from app.core.database import get_async_db, get_db
 from app.main import app as fastapi_app
 from app.models.equipo import Equipo
 from app.models.markup_tienda import MarkupTiendaBrand
-from app.models.odoo_cliente import OdooCliente
+from app.models.configuracion import Configuracion
+from app.models.odoo_cliente import AltaClienteEnCurso, OdooCliente
 from app.models.odoo_producto import SINCRONIZADO, OdooProducto
 from app.models.precio_gremio_override import PrecioGremioOverride
 from app.models.producto import ProductoERP, ProductoPricing
@@ -30,7 +33,9 @@ from app.models.tb_salesman import TBSalesman
 from app.models.tipo_cambio import TipoCambio
 from app.models.usuario import AuthProvider, RolUsuario, Usuario
 from app.models.venta_pedido import VentaPedido
+from app.scripts import odoo_pasar_al_elegir
 from app.services import ventas_pedidos
+from app.services.odoo import on_choice
 from tests.routers._pg_app import engine  # noqa: F401 - Postgres instead of the conftest's SQLite
 
 pytestmark = pytest.mark.postgres
@@ -218,7 +223,7 @@ def test_only_with_its_own_permission(client, usuario, metodo, ruta) -> None:
 
 def test_customers_are_found_as_in_clientes_and_only_those_with_their_own_record_can_be_chosen(client) -> None:
     filas = client.get(f"{URL}/clientes", params={"q": "comercio"}).json()
-    assert [(f["cust_id"], f["motivo"]) for f in filas] == [(CLIENTE, None), (SOLO_GBP, "Falta pasarlo a Odoo")]
+    assert [(f["cust_id"], f["motivo"]) for f in filas] == [(CLIENTE, None), (SOLO_GBP, None)]
     assert filas[0] == {
         "cust_id": CLIENTE,
         "nombre": "Comercio Demo SA",
@@ -234,7 +239,7 @@ def test_customers_are_found_as_in_clientes_and_only_those_with_their_own_record
 def test_a_customer_is_read_by_its_number(client) -> None:
     """The one the customer window has just created or found."""
     assert client.get(f"{URL}/clientes/{CLIENTE}").json()["nombre"] == "Comercio Demo SA"
-    assert client.get(f"{URL}/clientes/{SOLO_GBP}").json()["motivo"] == "Falta pasarlo a Odoo"
+    assert client.get(f"{URL}/clientes/{SOLO_GBP}").json()["motivo"] is None
     assert client.get(f"{URL}/clientes/{INACTIVO}").json()["motivo"] == "Está inactivo"
     assert client.get(f"{URL}/clientes/999").status_code == 404
 
@@ -245,7 +250,7 @@ def test_products_carry_the_prices_of_tienda_and_why_one_cannot_be_chosen(client
     assert (filas[CABLE]["precio_gremio"], filas[CABLE]["precio_sugerido"]) == ("1278.00", "1384.50")
     assert filas[CABLE]["motivo"] is None and filas[CABLE]["iva"] == "21.00"
     assert (filas[MOUSE]["precio_gremio"], filas[MOUSE]["precio_sugerido"]) == (None, None)  # no cost, no price
-    assert "Odoo" in filas[SIN_ODOO]["motivo"]
+    assert filas[SIN_ODOO]["motivo"] is None
     assert "IVA" in filas[EXENTO]["motivo"]
     assert (filas[CABLE]["precio_gremio_con_iva"], filas[CABLE]["precio_sugerido_con_iva"]) == ("1546.38", "1675.25")
     assert "costo" not in str(filas) and filas[CABLE]["markup_gremio"] is None
@@ -306,13 +311,11 @@ def test_a_draft_keeps_the_sale_and_its_totals_by_rate(client, db) -> None:
 @pytest.mark.parametrize(
     ("cambios", "texto"),
     [
-        ({"pricing_cust_id": SOLO_GBP}, "Odoo"),
         ({"pricing_cust_id": INACTIVO}, "inactivo"),
         ({"pricing_cust_id": 999}, "cliente"),
         ({"sm_id": None}, "vendedor"),
         ({"sm_id": 99}, "endedor"),
         ({"lineas": []}, "lineas"),
-        ({"lineas": [_linea("1", item_id=SIN_ODOO)]}, "Teclado demo"),
         ({"lineas": [_linea("1", item_id=EXENTO)]}, "Libro demo"),
         ({"lineas": [_linea("1", item_id=1)]}, "producto"),
         ({"lineas": [_linea("1", cantidad=0)]}, "cantidad"),
@@ -328,6 +331,76 @@ def test_what_cannot_be_invoiced_is_not_saved(client, db, cambios, texto) -> Non
     r = client.post(URL, json=_pedido(**cambios))
     assert r.status_code == 422 and texto in _mensaje(r), r.text
     assert db.query(VentaPedido).count() == 0
+
+
+def _fuera_de_odoo() -> dict:
+    return _pedido(pricing_cust_id=SOLO_GBP, lineas=[_linea("100", item_id=SIN_ODOO)])
+
+
+def test_what_is_not_in_odoo_is_chosen_and_saved_and_waits(client, db) -> None:
+    """Switched off, as it starts: nothing calls Odoo, and the record the sale points at is made here."""
+    chosen = {"cust_id": SOLO_GBP, "item_ids": [SIN_ODOO, CABLE, EXENTO]}
+    off = {"texto": on_choice.OFF, "demorado": True}
+    for _ in range(2):
+        r = client.post(f"{URL}/odoo", json=chosen)
+        # The cable is in Odoo; the book cannot be invoiced: its reason is another.
+        assert (r.status_code, r.json()["cliente"], r.json()["productos"][str(SIN_ODOO)]) == (202, off, off), r.text
+        assert str(CABLE) not in r.json()["productos"]
+    record = db.get(OdooCliente, SOLO_GBP)
+    assert (record.origen, record.documento, record.odoo_estado) == ("backfill", "30000000015", "pendiente")
+    assert db.get(OdooProducto, SIN_ODOO).estado == "pendiente"
+    assert _guardar(client, **_fuera_de_odoo())["cliente"]["cust_id"] == SOLO_GBP
+
+
+def test_saving_is_enough_to_leave_it_waiting(client, db) -> None:
+    _guardar(client, **_fuera_de_odoo())
+    assert db.get(OdooCliente, SOLO_GBP).odoo_estado == "pendiente"
+    assert db.get(OdooProducto, SIN_ODOO).estado == "pendiente"
+
+
+def test_switched_on_the_screen_says_it_is_passing_and_then_nothing(client, db, monkeypatch) -> None:
+    monkeypatch.setattr("app.services.odoo.clientes.configurado", lambda: True)
+    db.add(Configuracion(clave=on_choice.SWITCH, valor=on_choice.ON, tipo="string"))
+    client.post(f"{URL}/odoo", json={"cust_id": SOLO_GBP, "item_ids": [SIN_ODOO]})
+    passing = {"texto": "Pasando a Odoo…", "demorado": False}
+    query = {"cust_id": SOLO_GBP, "item_id": [SIN_ODOO, CABLE]}
+    assert client.get(f"{URL}/odoo", params=query).json() == {
+        "cliente": passing,
+        "productos": {str(SIN_ODOO): passing},
+    }
+    db.get(OdooCliente, SOLO_GBP).marcar_odoo_creado(77)
+    product = db.get(OdooProducto, SIN_ODOO)
+    product.odoo_product_id = product.odoo_template_id = 9
+    db.flush()
+    assert client.get(f"{URL}/odoo", params=query).json() == {"cliente": None, "productos": {}}
+
+
+def test_the_script_turns_it_on_and_off(client, db, monkeypatch, capsys) -> None:
+    monkeypatch.setattr(odoo_pasar_al_elegir, "get_background_db", lambda: nullcontext(db))
+    client.post(f"{URL}/odoo", json={"cust_id": SOLO_GBP, "item_ids": [SIN_ODOO]})
+    for arguments, state in (
+        ([], "APAGADO"),
+        (["--encender"], "ENCENDIDO"),
+        ([], "ENCENDIDO"),
+        (["--apagar"], "APAGADO"),
+    ):
+        assert odoo_pasar_al_elegir.main(arguments) == 0
+        assert f"{state}. Esperan 1 clientes y 1 productos" in capsys.readouterr().out
+        assert on_choice.is_on(db) == (state == "ENCENDIDO")
+
+
+def test_a_customer_still_being_created_waits_for_that(client, db) -> None:
+    db.add(AltaClienteEnCurso(documento="30000000015", datos={}))
+    db.flush()
+    r = client.post(URL, json=_con_total(client, _pedido(pricing_cust_id=SOLO_GBP)))
+    assert r.status_code == 422 and "terminando de crear" in _mensaje(r)
+
+
+def test_our_own_company_is_not_chosen(client, db, monkeypatch) -> None:
+    monkeypatch.setattr(settings, "AFIP_CUIT", "30000000015")
+    assert client.get(f"{URL}/clientes/{SOLO_GBP}").json()["motivo"] == "Es nuestra propia empresa"
+    client.post(f"{URL}/odoo", json={"cust_id": SOLO_GBP})
+    assert db.get(OdooCliente, SOLO_GBP) is None
 
 
 def test_a_user_with_a_seller_of_their_own_enters_only_their_sales(client, usuario) -> None:

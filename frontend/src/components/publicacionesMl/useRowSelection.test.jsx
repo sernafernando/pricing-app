@@ -1,6 +1,6 @@
 import { act, renderHook } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
-import useRowSelection, { productKey, publicationKey } from './useRowSelection';
+import useRowSelection, { productKey, publicationKey, selectionRow } from './useRowSelection';
 
 // Publication rows: id N is the publication `MLA<N>` of product N * 100; a null id is a row that cannot be checked.
 const row = (id) => (id == null ? { key: null, productId: null, itemId: null } : { key: publicationKey(`MLA${id}`), productId: id * 100, itemId: `MLA${id}` });
@@ -119,6 +119,20 @@ describe('useRowSelection (S12d, Productos useProductosSeleccion; seleccion-por-
     act(() => result.current.onToggle(order[0]));
     expect([...result.current.productIds].sort()).toEqual([7, 8]);
     expect(result.current.itemIds).toEqual(['MLA2', 'MLA3']);
+  });
+
+  it('counts the checked products without publications, also once they are off the page', () => {
+    const order = [
+      selectionRow({ productoItemId: 7, count: 0 }),
+      selectionRow({ productoItemId: 8, count: 3 }),
+      selectionRow({ item_id: 'MLA1', link: { producto_item_id: 9 } }),
+    ];
+    const { result, rerender } = renderHook((props) => useRowSelection(props.order), { initialProps: { order } });
+    expect(result.current.unpublishedCount).toBe(0);
+    act(() => result.current.togglePage());
+    expect(result.current.unpublishedCount).toBe(1);
+    rerender({ order: [] });
+    expect(result.current.unpublishedCount).toBe(1);
   });
 
   it('a checked row keeps its product and publication once it is off the page', () => {

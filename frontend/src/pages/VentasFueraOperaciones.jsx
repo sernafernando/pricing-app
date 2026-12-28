@@ -75,6 +75,11 @@ function Marcas({ operacion }) {
           Envío por confirmar
         </StatusPill>
       )}
+      {operacion.possible_double && (
+        <StatusPill tone="warning" title={`Puede ser la misma venta que ${operacion.possible_double}: mismo cliente, fecha e importe`}>
+          Posible doble
+        </StatusPill>
+      )}
       {cupon !== null && (
         <StatusPill tone="neutral" title={TITULO_CUPON}>
           {`Cupón ${dinero(cupon)}`}

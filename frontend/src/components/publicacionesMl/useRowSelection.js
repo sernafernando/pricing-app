@@ -4,13 +4,19 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 export const publicationKey = (itemId) => `i:${itemId}`;
 export const productKey = (productId) => (productId == null ? null : `p:${productId}`);
 
-/** The selection entry of a row: a publication (`item_id`) checks itself; a product node (`productoItemId`) its product. */
+/** The selection entry of a row: a publication (`item_id`) checks itself; a product node (`productoItemId`) its
+ * product, and says whether it has no publications. */
 export const selectionRow = (row) =>
   row == null
     ? { key: null, productId: null, itemId: null }
     : row.item_id
       ? { key: publicationKey(row.item_id), productId: row.link?.producto_item_id ?? null, itemId: row.item_id }
-      : { key: productKey(row.productoItemId), productId: row.productoItemId ?? null, itemId: null };
+      : {
+          key: productKey(row.productoItemId),
+          productId: row.productoItemId ?? null,
+          itemId: null,
+          unpublished: row.count === 0,
+        };
 
 const indexOf = (rows, key) => rows.findIndex((row) => row.key === key);
 const range = (rows, from, to) => rows.slice(Math.min(from, to), Math.max(from, to) + 1);
@@ -27,7 +33,8 @@ const range = (rows, from, to) => rows.slice(Math.min(from, to), Math.max(from, 
  * relinked publication resolves to its new product; one off the page keeps the product it had when last seen.
  *
  * `productIds` is the distinct products behind the checked rows (a product row's own, a publication's linked one),
- * for the per-product actions; `itemIds`, the checked publications. `togglePage` checks every row on show, or unchecks
+ * for the per-product actions; `itemIds`, the checked publications; `unpublishedCount`, how many checked products have
+ * no publications. `togglePage` checks every row on show, or unchecks
  * them when they all are, leaving the rest as it was. `pageState` says how many of the page's rows are checked:
  * 'empty' (none to check), 'none', 'some' or 'all'; `offPageCount`, how many checked rows are not on show.
  */
@@ -97,6 +104,7 @@ export default function useRowSelection(order) {
     [resolved],
   );
   const itemIds = useMemo(() => resolved.map((row) => row.itemId).filter(Boolean), [resolved]);
+  const unpublishedCount = useMemo(() => resolved.filter((row) => row.unpublished).length, [resolved]);
 
   const togglePage = useCallback(() => {
     const rows = pageRef.current;
@@ -114,5 +122,5 @@ export default function useRowSelection(order) {
     anchor.current = null;
   }, []);
 
-  return { checked, productIds, itemIds, onToggle, extendTo, togglePage, clear, pageState, offPageCount };
+  return { checked, productIds, itemIds, unpublishedCount, onToggle, extendTo, togglePage, clear, pageState, offPageCount };
 }

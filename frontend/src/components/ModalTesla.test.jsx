@@ -12,7 +12,7 @@
  * className, solo sobre roles y foco.
  */
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { render, screen, act } from '@testing-library/react';
+import { render, screen, act, createEvent, fireEvent } from '@testing-library/react';
 import ModalTesla from './ModalTesla';
 
 const AUTOFOCUS_DELAY_MS = 100;
@@ -104,5 +104,29 @@ describe('ModalTesla — auto-focus', () => {
 
     expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Cerrar modal' }));
     externo.remove();
+  });
+});
+
+// The modal is already gone when the listeners on `window` (a side panel behind it) get the same Escape, so looking
+// for its overlay is not enough: the modal marks the key as taken.
+describe('ModalTesla — Escape', () => {
+  const pressEscape = () => {
+    const event = createEvent.keyDown(document.body, { key: 'Escape' });
+    fireEvent(document.body, event);
+    return event;
+  };
+
+  it('closes the modal and marks the key as taken', () => {
+    const onClose = vi.fn();
+    abrirModal({ onClose });
+    expect(pressEscape().defaultPrevented).toBe(true);
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('leaves the key alone when Escape does not close it', () => {
+    const onClose = vi.fn();
+    abrirModal({ onClose, closeOnEsc: false });
+    expect(pressEscape().defaultPrevented).toBe(false);
+    expect(onClose).not.toHaveBeenCalled();
   });
 });
