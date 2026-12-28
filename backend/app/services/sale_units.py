@@ -22,7 +22,7 @@ from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Optional
 
-from sqlalchemy import func, select, update
+from sqlalchemy import Exists, func, select, update
 from sqlalchemy.orm import Session, selectinload
 
 from app.models.etiqueta_envio import EtiquetaEnvio
@@ -53,7 +53,8 @@ from app.services.document_history import SALES_ORDER
 from app.services.serial_units import SerialsRefused
 from app.services.ventas_fuera_pdf.ventas import DESCUENTOS_SIN_COSTO, ENVIOS
 
-MAX_SALES = 100
+# Far above the sales that wait for their invoice at once: the depot has to see all of them.
+MAX_SALES = 1000
 _GBP_COMPANY = 1
 _EAN_LENGTHS = {8, 12, 13, 14}
 NO_PARTS = "Todavía no se sabe con qué partes se arman los productos. Probá en unos minutos"
@@ -104,21 +105,29 @@ def read(db: Session, sale: VentaPedido) -> SaleUnitsOut:
     )
 
 
+def _invoiced() -> Exists:
+    """The sale of the row has an invoice, or one on its way."""
+    return (
+        select(VentaDocumento.id)
+        .where(
+            VentaDocumento.pedido_id == VentaPedido.id,
+            VentaDocumento.clase == FACTURA,
+            VentaDocumento.estado.in_(VIVOS),
+            ~ventas_pedidos.is_credited(VentaDocumento),
+        )
+        .exists()
+    )
+
+
 def waiting(db: Session, user: Usuario) -> WaitingSalesOut:
     """The sales with something to scan, the oldest first, among the last ones loaded; a user with a seller of their own
     sees only theirs. Raises `CombosNoSincronizados`."""
     if serial_loading.since(db) is None:
         return WaitingSalesOut(enabled=False, sales=[])
-    invoiced = select(VentaDocumento.id).where(
-        VentaDocumento.pedido_id == VentaPedido.id,
-        VentaDocumento.clase == FACTURA,
-        VentaDocumento.estado.in_(VIVOS),
-        ~ventas_pedidos.is_credited(VentaDocumento),
-    )
     own = clientes_alta.vendedor_forzado(db, user)
     sales = db.scalars(
         select(VentaPedido)
-        .where(VentaPedido.canal == FUERA, VentaPedido.estado != ANULADO, ~invoiced.exists())
+        .where(VentaPedido.canal == FUERA, VentaPedido.estado != ANULADO, ~_invoiced())
         .where(*([] if own is None else [VentaPedido.sm_id == own]))
         .options(selectinload(VentaPedido.lineas))
         .order_by(VentaPedido.id.desc())
@@ -425,6 +434,20 @@ def start_over(db: Session, sale_id: int, item_id: int, user: Usuario) -> None:
         raise SerialsRefused("De ese producto ya no hay nada pistoleado")
     units = sum(tick.quantity for tick in rows)
     _remove(db, sale, item_id, [tick.id for tick in rows], f"Volvió a cero {units} de", user)
+
+
+def release_not_invoiced(db: Session) -> int:
+    """This is being turned off: what was ticked on the sales without an invoice is free again, because from now on
+    nobody could take it out one by one. The invoiced ones keep theirs. Returns how many sales. The caller commits."""
+    open_ones = select(VentaPedido.id).where(VentaPedido.id == SaleUnit.sale_id, ~_invoiced()).exists()
+    freed = db.scalars(
+        update(SaleUnit)
+        .where(SaleUnit.removed_at.is_(None), open_ones)
+        .values(removed_at=datetime.now(UTC))
+        .returning(SaleUnit.sale_id)
+        .execution_options(synchronize_session=False)
+    )
+    return len(set(freed))
 
 
 def release(db: Session, sale_id: int, user_id: int) -> None:

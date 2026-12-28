@@ -29,6 +29,7 @@ from app.models.pedido_compra import PedidoCompra
 from app.models.pedido_compra_ingresos import PedidoCompraIngreso
 from app.models.producto import ProductoERP
 from app.models.proveedor import Proveedor
+from app.models.sale_unit import SaleUnit
 from app.models.serial_unit import SerialUnit
 from app.models.stock_por_deposito import StockPorDeposito
 from app.models.tb_item import TBItem
@@ -222,9 +223,15 @@ def test_a_serial_gbp_has_in_another_product_or_sold_goes_in_and_says_so(world: 
 def test_the_wipe_of_compras_takes_its_serials_and_leaves_the_loose_ones(world: Session) -> None:
     user = _user(world)
     load(world, _arrive(world, _purchase(world), 2), ["A", "B"], user)
-    world.add(SerialUnit(item_id=NOTEBOOK, serial="LOOSE", usuario_id=1))
+    loose = SerialUnit(item_id=NOTEBOOK, serial="LOOSE", usuario_id=1)
+    world.add_all([loose, SerialUnit(item_id=NOTEBOOK, serial="LOOSE-SOLD", usuario_id=1)])
+    world.flush()
+    sale_id = _sale(world)
+    for unit in world.query(SerialUnit).filter(SerialUnit.serial.in_(["A", "LOOSE-SOLD"])):
+        world.add(SaleUnit(sale_id=sale_id, item_id=unit.item_id, serial_unit_id=unit.id))
     world.flush()
     assert wipe_compras(world, incluir_caja_banco=False)["serial_units"] == 2
+    assert world.query(SaleUnit.item_id).all() == [(NOTEBOOK,)]
     assert stock(world, [MONITOR, NOTEBOOK]) == {MONITOR: 0, NOTEBOOK: 1}
     assert load(world, _arrive(world, _purchase(world, 2), 1), ["A"], user).units  # the number is free again
 

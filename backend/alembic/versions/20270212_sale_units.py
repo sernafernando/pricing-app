@@ -9,7 +9,8 @@ uses it until the serials are turned on (`serials.since`).
 
 The serials of the trial products that were already sold were the last ones left in `product_serials` (20270208 moved the
 others): now that a unit can say that it left, they move too, in no known sale, and that table goes away. The downgrade
-builds it again and gives them back, as sold, with any other of theirs that is in a sale by then.
+builds it again and gives them back, as sold. It refuses while a unit is ticked on a sale: the version before could not
+tell that it left, and would sell it again.
 down_revision must be the single alembic head of origin/main at merge; re-chain it if main advanced.
 """
 
@@ -68,6 +69,10 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     op.execute("SET LOCAL lock_timeout = '5s'")
+    op.execute("LOCK TABLE sale_units IN ACCESS EXCLUSIVE MODE")
+    ticked = "SELECT EXISTS (SELECT 1 FROM sale_units WHERE removed_at IS NULL AND sale_id IS NOT NULL)"
+    if op.get_bind().execute(sa.text(ticked)).scalar():
+        raise RuntimeError("There are units ticked on sales: going back would put them in stock again")
     op.create_table(
         "product_serials",
         sa.Column("id", sa.Integer(), primary_key=True),

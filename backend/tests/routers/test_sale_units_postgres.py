@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import importlib.util
 from decimal import Decimal
+from contextlib import nullcontext
 from pathlib import Path
 
 import pytest
@@ -20,7 +21,8 @@ from app.models.serial_unit import SerialUnit
 from app.models.tb_item import TBItem
 from app.models.trial_product import FIRST_TRIAL_ITEM, TrialProduct, TrialProductPart
 from app.models.usuario import Usuario
-from app.models.venta_pedido import VentaPedido
+from app.models.venta_pedido import FACTURA, VentaDocumento, VentaDocumentoLinea, VentaPedido
+from app.scripts import serials_switch
 from app.services import sale_units, serial_loading, serial_units, trial_products
 from app.services.odoo import on_choice
 from fastapi.testclient import TestClient
@@ -327,6 +329,32 @@ def test_off_nothing_is_scanned_and_nothing_stops_an_invoice(client, db) -> None
     assert _reasons(db, sale) == []
 
 
+def test_turning_it_off_frees_what_was_ticked_on_sales_without_invoice(client, db, monkeypatch, capsys) -> None:
+    draft, invoiced = _sale(client, (SCREEN, 1), (SMALL, 1)), _sale(client, (SCREEN, 1))
+    for sale, code in ((draft, "MON-1"), (draft, _ean(SMALL)), (invoiced, "MON-2")):
+        _scan(client, sale, code)
+    line = VentaDocumentoLinea(renglon=1, item_id=SCREEN, descripcion="Monitor demo", cantidad=1, precio_neto=1, iva=21)
+    db.add(
+        VentaDocumento(
+            pedido_id=invoiced,
+            clase=FACTURA,
+            lineas=[line],
+            receptor_cust_id=CLIENTE,
+            receptor_documento_tipo="CUIT",
+            receptor_documento="30000000007",
+            receptor_condicion_iva="Responsable Inscripto",
+            moneda="ARS",
+            cotizacion=1,
+        )  # fmt: skip
+    )
+    db.commit()
+    monkeypatch.setattr(serials_switch, "get_background_db", lambda: nullcontext(db))
+    serials_switch.main(["--apagar"])
+    assert "ahora libres: 1." in capsys.readouterr().out
+    assert sale_units.serials_of(db, draft) == {}
+    assert sale_units.serials_of(db, invoiced) == {SCREEN: ["MON-2"]}
+
+
 def test_without_the_list_of_parts_nothing_is_guessed(client, db) -> None:
     sale = _sale(client, (CABLE, 1))
     db.query(ComboComponente).delete()
@@ -403,8 +431,12 @@ def test_the_migration_moves_the_sold_trial_serial_and_back(engine: Engine) -> N
             conn.execute(text("INSERT INTO sale_units (sale_id, item_id, serial_unit_id) VALUES (7, 900000001, 1)"))
         with pytest.raises(IntegrityError), eng.begin() as conn:  # one unit, one live sale
             conn.execute(text("INSERT INTO sale_units (sale_id, item_id, serial_unit_id) VALUES (7, 900000001, 1)"))
+        with pytest.raises(RuntimeError, match="would put them in stock again"):
+            _step(eng, "downgrade")
+        with eng.begin() as conn:
+            conn.execute(text("UPDATE sale_units SET removed_at = now() WHERE sale_id = 7"))
         _step(eng, "downgrade")
         with eng.connect() as conn:
             sold = "SELECT serial, sold FROM product_serials ORDER BY 1"
-            assert conn.execute(text(sold)).all() == [("FREE", True), ("SOLD", True)]
-            assert conn.execute(text("SELECT count(*) FROM serial_units")).scalar() == 0
+            assert conn.execute(text(sold)).all() == [("SOLD", True)]
+            assert conn.execute(text("SELECT serial FROM serial_units")).scalars().all() == ["FREE"]
