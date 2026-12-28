@@ -83,6 +83,13 @@ def oculto_familiar(usuario_id: Optional[int]):
     return exists().where(*marca, ajena)
 
 
+def familiares_ocultos(db: Session, phone: WhatsappPhone, usuario_id: int) -> set[str]:
+    """The familiar numbers of line `phone` this user may not see (`oculto_familiar`'s rule): all of them, but the marks
+    bound to him on a line he owns."""
+    marcas = db.query(F.numero, F.duenio_usuario_id).filter(F.phone_id == phone.id)
+    return {numero for numero, duenio in marcas if not (duenio == usuario_id == phone.owner_usuario_id)}
+
+
 # The audit actions about a chat: their row names the chat (and a send row the line and the number, in its message id).
 _TIPOS_DE_CHAT = [tipo for tipo, entidad in ENTIDAD_POR_TIPO.items() if entidad == ENTIDAD_WHATSAPP_CHAT]
 

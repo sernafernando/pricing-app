@@ -13,6 +13,9 @@ and `--restaurar` clears it (`restaurado_at`) in the same transaction as the rem
 The rule is `cuenta_en_metricas` (SQLAlchemy) / `cuenta_en_metricas_sql` (raw SQL): both read the marker at query
 time, and every metrics reader (board, list, VentasPdf, offsets, sell in / sell out) uses one of them.
 
+The documents that Pricing issued itself (origin 'pricing', `services/sale_operations`) always count, whatever the
+marker says; the same document from GBP or a PDF is then a control only.
+
 A document's identity is `(tipo, letra, punto_venta, numero)` (`clave_documento`): the empresa label never splits a
 document (owner: "same invoice numbers, order by order, under 2 different empresas -> everything doubled").
 """
@@ -23,11 +26,11 @@ from datetime import date
 from typing import Any, Optional
 
 from sqlalchemy import and_, func, or_, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, aliased
 
-from app.models.venta_fuera_pdf import VentaFueraGbpRespaldo
+from app.models.venta_fuera_pdf import VentaFueraGbpRespaldo, VentaFueraOperacion
 
-ORIGEN_GBP, ORIGEN_PDF = "gbp", "pdf"
+ORIGEN_GBP, ORIGEN_PDF, ORIGEN_PRICING = "gbp", "pdf", "pricing"
 # The company GBP loads live (comp_id 1), as its operations store it: a label only, never part of the identity.
 EMPRESA_GBP = "GRUPO GAUSS SRL"
 # Owner L0212-gbp-9 e: the live data starts in October 2026: the backfill's default start and the live window's floor.
@@ -56,22 +59,43 @@ def gbp_desde(db: Session) -> Optional[date]:
 
 def cuenta(origen: str, fecha: date, desde: Optional[date]) -> bool:
     """Python side of `cuenta_en_metricas` for a marker `desde` (`gbp_desde`)."""
-    return desde is None or (origen == ORIGEN_GBP) == (fecha >= desde)
+    return origen == ORIGEN_PRICING or desde is None or (origen == ORIGEN_GBP) == (fecha >= desde)
+
+
+def _emitido_en_pricing(origen: Any) -> Any:
+    """SQL: Pricing issued the document of the operation whose `origen` column this is."""
+    tabla = origen.expression.table
+    propia = aliased(VentaFueraOperacion)
+    return (
+        select(propia.id)
+        .where(
+            propia.origen == ORIGEN_PRICING,
+            propia.tipo == tabla.c.tipo,
+            propia.letra == tabla.c.letra,
+            propia.punto_venta == tabla.c.punto_venta,
+            propia.numero == tabla.c.numero,
+        )
+        .correlate(tabla)
+        .exists()
+    )
 
 
 def cuenta_en_metricas(origen: Any, fecha: Any) -> Any:
-    """SQL: an operation (its `origen` and `fecha` columns) counts in metrics. Without the marker every operation counts
-    (as before the switch); with marker D (`gbp_desde`) a GBP one from D on and a PDF one before D.
+    """SQL: an operation (the `origen` and `fecha` columns of its table or alias) counts in metrics. One of Pricing
+    always does, and the same document of another origin never; the rest is the marker's rule: without the marker
+    every operation counts (as before the switch); with marker D (`gbp_desde`) a GBP one from D on and a PDF one
+    before D.
 
     Every empresa label switches at once, on purpose. Owner decision (incident 11/12), verbatim: "GBP is the source for
     the whole period ... (every empresa label, incl. carga 4 'Pastoriza')"; on prod every PDF empresa label is comp 1.
     The backfill's dry-run prints per empresa what stops counting."""
     marcador = _marcador()
-    return or_(
+    por_marcador = or_(
         marcador.is_(None),
         and_(origen == ORIGEN_GBP, fecha >= marcador),
         and_(origen == ORIGEN_PDF, fecha < marcador),
     )
+    return or_(origen == ORIGEN_PRICING, and_(por_marcador, ~_emitido_en_pricing(origen)))
 
 
 _MARCADOR_SQL = "(SELECT min(r.desde) FROM ventas_fuera_gbp_respaldos r WHERE r.aplicado_at IS NOT NULL AND r.restaurado_at IS NULL)"
@@ -81,7 +105,10 @@ def cuenta_en_metricas_sql(alias: str) -> str:
     """`cuenta_en_metricas` as raw SQL over the operations table aliased `alias`; the marker is a subquery, read when
     the query runs (never a Python constant), so a statement built at import follows `--aplicar` / `--restaurar`."""
     return (
-        f"({_MARCADOR_SQL} IS NULL"
+        f"({alias}.origen = '{ORIGEN_PRICING}' OR (({_MARCADOR_SQL} IS NULL"
         f" OR ({alias}.origen = '{ORIGEN_GBP}' AND {alias}.fecha >= {_MARCADOR_SQL})"
         f" OR ({alias}.origen = '{ORIGEN_PDF}' AND {alias}.fecha < {_MARCADOR_SQL}))"
+        f" AND NOT EXISTS (SELECT 1 FROM ventas_fuera_operaciones pr WHERE pr.origen = '{ORIGEN_PRICING}'"
+        f" AND pr.tipo = {alias}.tipo AND pr.letra = {alias}.letra"
+        f" AND pr.punto_venta = {alias}.punto_venta AND pr.numero = {alias}.numero)))"
     )

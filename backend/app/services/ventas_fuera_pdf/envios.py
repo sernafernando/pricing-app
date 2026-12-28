@@ -14,6 +14,8 @@ gives each document ONE shipment cost (real Flex label, real EnvioPack charge or
 - never on a line with a manual cost applied (`costo_erp.costo_manual_aplicado`), and a manual cost on ANY shipping
   line of the document is its shipment's cost: the other shipping lines then store 0.
 
+A sale of Pricing is not of Tienda Nube: `services/sale_operations` gives it its shipping cost, never this.
+
 `costear_envios` recomputes every shipping line in scope and returns only those that change, so it can run again at
 any time: an estimate is replaced by the real cost once the Flex label shows up (`recostear_ventas_fuera_erp
 --envios`), and a run with nothing new changes nothing. The load (`carga`) calls it for the documents it stores.
@@ -30,6 +32,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.models.venta_fuera_pdf import VentaFueraOperacion, VentaFueraOperacionLinea
+from app.services.ventas_fuera_gbp.vigencia import ORIGEN_PRICING
 from app.services.ventas_fuera_pdf.costo_erp import (
     CENTAVO,
     CERO,
@@ -167,7 +170,7 @@ def costear_envios(
     query = (
         select(LN, OP.fecha, costo_manual_aplicado().label("manual"))
         .join(OP, OP.id == LN.operacion_id)
-        .where(LN.item_id.in_(ENVIOS))
+        .where(LN.item_id.in_(ENVIOS), OP.origen != ORIGEN_PRICING)
         .order_by(OP.fecha, LN.operacion_id, LN.renglon)
     )
     if operacion_ids is not None:

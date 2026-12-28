@@ -62,6 +62,7 @@ Filtro de auditoría (panel **Auditoría**): usuario que modificó, tipo de modi
 - **Exportar**: abre la exportación.
 - **Calcular Web Transf.**: cálculo masivo (si tenés permiso).
 - **Calcular PVP**: cálculo masivo de PVP (si tenés permiso).
+- Al terminar, **Calcular Web Transf.** y **Calcular PVP** muestran qué productos quedaron sin calcular y el motivo de cada uno (por ejemplo, **Sin costo**).
 - **Acciones masivas**: acciones sobre el conjunto filtrado (si tenés permiso).
 - **Recalcular Cuotas Web/PVP**: recalcula cuotas para todos los productos filtrados (si tenés permiso y estás en vista cuotas/pvp).
 - En cada fila, el precio se puede editar en línea (✓ guarda, ✗ cancela); también se editan Rebate, Web Transferencia y cuotas.

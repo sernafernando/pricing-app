@@ -82,6 +82,16 @@ export function iniciales(c) {
   return palabras.slice(0, 2).map((p) => p[0].toUpperCase()).join('');
 }
 
+// One id per attempt: a retry of the same text reuses it, so the backend (W1) never sends it twice.
+export function nuevoId() {
+  if (globalThis.crypto?.randomUUID) return globalThis.crypto.randomUUID();
+  const b = globalThis.crypto.getRandomValues(new Uint8Array(16));
+  b[6] = (b[6] & 0x0f) | 0x40;
+  b[8] = (b[8] & 0x3f) | 0x80;
+  const h = [...b].map((x) => x.toString(16).padStart(2, '0')).join('');
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
+}
+
 const TIPOS_MEDIA = {
   image: 'Imagen',
   video: 'Video',
@@ -92,7 +102,12 @@ const TIPOS_MEDIA = {
   sticker: 'Sticker',
   location: 'Ubicación',
   vcard: 'Contacto',
+  contactMessage: 'Contacto',
+  contactsArrayMessage: 'Contactos',
 };
+
+/** A contact card: one contact or several. */
+export const esTarjeta = (m) => m.tipo === 'contactMessage' || m.tipo === 'contactsArrayMessage';
 
 export const nombreMedia = (tipo, mimetype) => {
   if (mimetype === 'application/pdf') return 'Documento PDF';
@@ -117,6 +132,8 @@ export function tamano(bytes) {
 // The API's error envelope is `{error: {code, message}}` (app/core/exceptions.py).
 // The API reason: the error envelope's message, a `detail` string, or FastAPI's 422 list (`[{msg}]`, its
 // "Value error, " prefix dropped). Never an object's "[object Object]".
+export const INCIERTO = 'Puede que se haya enviado. Revisá el chat antes de reintentar.';
+
 /**
  * A send that may have gone out: W1 answers `codigo: 'envio_incierto'` (on a 502 or a 504); a 504 without a code is
  * treated the same. It is not "No se envió": the thread is asked again and no blind retry is offered.

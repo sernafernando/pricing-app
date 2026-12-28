@@ -156,6 +156,8 @@ class TestMasivo:
             "procesados": 3,
             "precios_cambiados": 2,
             "sin_precio": 0,
+            "calculated": 3,
+            "skipped": [],
             "porcentaje_con_precio": 6.0,
             "porcentaje_sin_precio": 9.0,
         }

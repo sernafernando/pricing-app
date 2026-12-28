@@ -1,5 +1,5 @@
 """The only WAHA client that sends (W1): one text to one chat, `POST /api/sendText`, one file, `POST /api/sendImage`
-(photos) / `POST /api/sendFile` (anything else, as a document), or the edit of a sent text,
+(photos) / `POST /api/sendFile` (anything else, as a document), contact cards, `POST /api/sendContactVcard`, or the edit of a sent text,
 `PUT /api/{session}/chats/{chatId}/messages/{messageId}`, after reading the session's status (`GET /api/sessions/{session}`). Kept apart from the read-only `WahaClient`, so the read path (reconcile,
 media) can never send. Same allowlist and error hygiene: errors carry the status code or the exception type, never
 the URL, the body or the key."""
@@ -7,7 +7,7 @@ the URL, the body or the key."""
 from __future__ import annotations
 
 import base64
-from typing import Any, Optional
+from typing import Any, Optional, Sequence
 
 from urllib.parse import quote
 
@@ -92,6 +92,26 @@ class WahaSender:
             raise WahaError(operacion, kind=type(exc).__name__) from None
         if response.status_code not in (200, 201):
             raise WahaError(operacion, status=response.status_code) from None
+        try:
+            answer = response.json()
+        except ValueError:
+            answer = None
+        return answer if isinstance(answer, dict) else {}
+
+    def send_contacts(
+        self, session: str, chat_id: str, contactos: Sequence[tuple[str, str]], reply_to: Optional[str] = None
+    ) -> dict[str, Any]:
+        """Send contact cards, `(name, phone in digits)` each, as one message to `chat_id`; returns WAHA's answer."""
+        tarjetas = [{"fullName": n, "phoneNumber": f"+{t}", "whatsappId": t} for n, t in contactos]
+        body: dict[str, Any] = {"session": session, "chatId": chat_id, "contacts": tarjetas}
+        if reply_to:
+            body["reply_to"] = reply_to
+        try:
+            response = self._http.post("/api/sendContactVcard", json=body)
+        except httpx.HTTPError as exc:
+            raise WahaError("sendContactVcard", kind=type(exc).__name__) from None
+        if response.status_code not in (200, 201):
+            raise WahaError("sendContactVcard", status=response.status_code) from None
         try:
             answer = response.json()
         except ValueError:

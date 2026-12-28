@@ -1451,6 +1451,7 @@ function PublicacionesMLScreen() {
               checkedIds={checkedIds}
               checkedPublications={checkedItemIds.length}
               checkedRowCount={checkedRows.size}
+              unpublishedCount={rowSelection.unpublishedCount}
               offPageCount={agrupado ? 0 : rowSelection.offPageCount}
               onClearChecked={clearChecked}
               canSeeMargin={canSeeMargin}
@@ -1545,6 +1546,7 @@ function PublicacionesMLScreen() {
             checkedIds={checkedIds}
             checkedPublications={checkedItemIds.length}
             checkedRowCount={checkedRows.size}
+            unpublishedCount={rowSelection.unpublishedCount}
             offPageCount={agrupado ? 0 : rowSelection.offPageCount}
             onClearChecked={clearChecked}
             canSeeMargin={canSeeMargin}

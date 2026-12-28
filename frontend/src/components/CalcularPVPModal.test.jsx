@@ -74,4 +74,41 @@ describe('CalcularPVPModal with itemIds', () => {
     renderModal({ itemIds: [] });
     expect(screen.getByRole('button', { name: /calcular/i })).toBeDisabled();
   });
+
+  it('names the products left without a price and why, and closes only when asked', async () => {
+    api.post.mockResolvedValueOnce({
+      data: {
+        procesados: 2,
+        calculated: 1,
+        skipped: [
+          { item_id: 8, codigo: 'COD-8', descripcion: 'Mouse', reason: 'sin_costo' },
+          { item_id: 9, codigo: 'COD-9', descripcion: 'Teclado', reason: 'sin_iva' },
+        ],
+      },
+    });
+    const onClose = vi.fn();
+    const onSuccess = vi.fn();
+    renderModal({ itemIds: [7, 8, 9], onClose, onSuccess });
+    const user = userEvent.setup();
+    const dialog = await openConfirmation(user);
+    await user.click(dialog.getByRole('button', { name: 'Confirmar' }));
+
+    expect(await screen.findByText('1 producto calculado. 2 productos quedaron sin calcular:')).toBeInTheDocument();
+    expect(screen.getByRole('row', { name: 'COD-8 Mouse Sin costo' })).toBeInTheDocument();
+    expect(screen.getByRole('row', { name: 'COD-9 Teclado Sin IVA' })).toBeInTheDocument();
+    expect(onSuccess).toHaveBeenCalledTimes(1);
+    expect(onClose).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: 'Cerrar' }));
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('closes by itself when nothing was skipped', async () => {
+    api.post.mockResolvedValueOnce({ data: { procesados: 3, calculated: 3, skipped: [] } });
+    const onClose = vi.fn();
+    renderModal({ itemIds: [7, 8, 9], onClose });
+    const user = userEvent.setup();
+    const dialog = await openConfirmation(user);
+    await user.click(dialog.getByRole('button', { name: 'Confirmar' }));
+    await vi.waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+  });
 });

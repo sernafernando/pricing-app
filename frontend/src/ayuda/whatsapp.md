@@ -106,12 +106,22 @@ Lo puede editar quien puede responder en esa línea. El texto anterior queda gua
 
 **Adjuntar una foto o un documento**:
 
-1. Tocar el clip (**Adjuntar foto o documento**) al lado de la caja, o arrastrar el archivo sobre la caja, o pegarlo (Ctrl+V) en la caja.
+1. Tocar el clip (**Adjuntar**) al lado de la caja y elegir **Foto o documento**, o arrastrar el archivo sobre la caja, o pegarlo (Ctrl+V) en la caja.
 2. Arriba de la caja aparece el archivo con su tamaño; la **X** lo saca.
 3. Si querés, escribí un texto: va junto con el archivo.
 4. **Enviar**. Mientras sube se ve **Subiendo… N %**; después aparece en la conversación como los archivos que llegan.
 
 Las fotos JPG, PNG y WebP salen como foto; todo lo demás (PDF, Excel, Word, videos…) como documento. Se manda un archivo por vez, de hasta 14 MB (si es más grande, lo avisa antes de subirlo). También se puede citar un mensaje y adjuntar un archivo en la misma respuesta.
+
+**Compartir un contacto**:
+
+1. Tocar el clip (**Adjuntar**) y elegir **Contacto**. Aparecen los contactos del celular de la línea de ese chat: con el nombre agendado o, si no están agendados, con el de su perfil de WhatsApp. No aparecen los que no tienen nombre ni los que WhatsApp muestra sin teléfono.
+2. Buscar por nombre o número y marcar uno o varios (hasta 20).
+3. **Enviar contacto**. Sale como tarjeta, con ese mismo nombre. Si estabas respondiendo un mensaje, va con la cita.
+
+Lo puede usar quien puede responder en esa línea. Los contactos se leen del celular en el momento y Pricing no los guarda: si la línea está desconectada, no se pueden ver. Los familiares los ve solo el dueño de la línea.
+
+**Tarjetas de contacto**: las que llegan y las que se mandan muestran el nombre y los teléfonos. En las que llegaron antes del 28/12, los datos se ven solo en el celular. Las tarjetas no se reenvían desde Pricing.
 
 **Reenviar un mensaje**: pasar el mouse sobre el mensaje y tocar **Reenviar este mensaje** (la flecha hacia la derecha). Buscá los chats por nombre o número, marcá hasta 20 y tocá **Reenviar a N chats**. A cada chat le llega desde su propia línea, y si era una foto o un documento le llega el archivo con su texto. Al terminar se ve cómo salió cada uno: **Enviado**, o el motivo si no se pudo. Si alguno es cliente de otro vendedor, aparece **Enviar igual** para mandárselo de todos modos. Si WhatsApp ya no tiene el archivo, no se reenvía a nadie y lo avisa.
 
