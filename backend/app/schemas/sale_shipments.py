@@ -9,6 +9,8 @@ from typing import Annotated, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
 
+from app.schemas.shipping_prices import Price, Size
+
 
 def _text(maximum: int):
     return Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=maximum)]
@@ -16,6 +18,18 @@ def _text(maximum: int):
 
 def _optional(maximum: int):
     return Optional[Annotated[str, StringConstraints(strip_whitespace=True, max_length=maximum)]]
+
+
+class ChargeIn(BaseModel):
+    """What the customer pays for it (`services/sale_shipping_charge`)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    # None: the one that the products have.
+    size: Optional[Size] = None
+    # With VAT. None: the one of the table.
+    price: Optional[Price] = None
+    waived: bool = False
 
 
 class ShipmentIn(BaseModel):
@@ -34,6 +48,8 @@ class ShipmentIn(BaseModel):
     transporte_id: Optional[int] = None
     # The carrier does not do that zone, and the person said to assign it all the same.
     asignar_igual: bool = False
+    # None: as it was. A first shipment is charged by itself; another one, only with this.
+    charge: Optional[ChargeIn] = None
 
     @field_validator("phone", "comment", "deposito_mensaje")
     @classmethod
@@ -70,6 +86,27 @@ class PrefillOut(BaseModel):
     city_name: str = ""
 
 
+class ChargeOut(BaseModel):
+    zone: Optional[str] = None
+    size: Optional[str] = None
+    size_by_hand: bool = False
+    # With VAT; also of one given for free, unless nobody knew it.
+    price: Optional[Decimal] = None
+    price_by_hand: bool = False
+    waived: bool = False
+    waived_by: Optional[str] = None
+    waived_at: Optional[datetime] = None
+
+
+class ChargeQuoteOut(BaseModel):
+    """What the window says while it is filled in. None: a person has to say it."""
+
+    zone: Optional[str] = None
+    # The one that the products have.
+    size: Optional[Size] = None
+    price: Optional[Decimal] = None
+
+
 class ShipmentOut(PrefillOut):
     shipping_id: str
     fecha_envio: date
@@ -92,12 +129,16 @@ class ShipmentOut(PrefillOut):
     cost: Optional[Decimal] = None
     # As in ventas por fuera (`ventas_fuera_pdf/envios.fuentes`).
     cost_source: Optional[str] = None
+    # What the sale charges for it. None: nothing.
+    charge: Optional[ChargeOut] = None
 
 
 class ShipmentsOut(BaseModel):
     # Off: nothing is loaded from here.
     enabled: bool
     can_load: bool
+    # The sale is a draft without an invoice: what it charges for a shipment can change.
+    can_charge: bool
     shipments: list[ShipmentOut]
     # What the window needs; only for who may load.
     prefill: Optional[PrefillOut] = None

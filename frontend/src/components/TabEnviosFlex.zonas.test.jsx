@@ -101,6 +101,15 @@ describe('Envíos Flex: zones a logistics does not do', () => {
     expect(screen.getByLabelText(`Seleccionar envío ${UNO}`)).not.toBeChecked();
   });
 
+  it('one that was given another logistics by hand leaves the notice', async () => {
+    await asignarLasDos();
+    await screen.findByRole('region', { name: 'Zonas que Elite Demo no hace' });
+    const fila = screen.getByLabelText(`Seleccionar envío ${UNO}`).closest('tr');
+    const selector = within(fila).getAllByRole('combobox').find((s) => within(s).queryByRole('option', { name: 'Elite Demo' }));
+    fireEvent.change(selector, { target: { value: '' } });
+    await waitFor(() => expect(screen.queryByRole('region', { name: /Zonas que/ })).not.toBeInTheDocument());
+  });
+
   it('also after overwriting the ones that had another logistics', async () => {
     conflictos = { sobrescribiria: 1 };
     await asignarLasDos();

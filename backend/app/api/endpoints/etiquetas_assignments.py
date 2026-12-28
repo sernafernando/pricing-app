@@ -657,6 +657,7 @@ def toggle_flag_envio(
             f"Flag inválido. Valores permitidos: {', '.join(sorted(FLAG_ENVIO_VALIDOS))}",
         )
 
+    sale_shipments.hold_sales(db, [shipping_id])
     etiqueta = db.query(EtiquetaEnvio).filter(EtiquetaEnvio.shipping_id == shipping_id).first()
     if not etiqueta:
         raise HTTPException(404, f"Etiqueta {shipping_id} no encontrada")
@@ -731,6 +732,7 @@ def toggle_flag_envio_masivo(
             EtiquetaEnvio.flag_envio_usuario_id: None,
         }
 
+    sale_shipments.hold_sales(db, payload.shipping_ids)
     # Before the update: the sale's history says only what changed.
     changed = db.scalars(
         select(EtiquetaEnvio.shipping_id).where(

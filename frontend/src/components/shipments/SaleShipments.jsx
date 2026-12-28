@@ -1,17 +1,19 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ExternalLink, Pencil, Printer, Truck } from 'lucide-react';
+import { DollarSign, ExternalLink, Pencil, Printer, Truck } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { usePermisos } from '../../contexts/PermisosContext';
 import { useAsignarIgual } from '../../hooks/useAsignarIgual';
 import { useCoalescedReload } from '../../hooks/useCoalescedReload';
 import { useSSEChannel } from '../../hooks/useSSEChannel';
 import api from '../../services/api';
+import { SIZE_NAMES, chargeBody, chargeForm, priceProblem } from '../../utils/shippingCharge';
 import { emptyShipment, shipmentBody } from '../../utils/shipmentForm';
 import { porcentaje } from '../../utils/ventaFueraPedido';
 import { envioDe } from '../../utils/ventasFueraOperaciones';
 import StatusPill from '../kit/StatusPill';
 import styles from '../saleInvoices/SaleInvoices.module.css';
 import { dinero, fecha, fechaHora, mensajeError } from '../ventasFueraPdf/formato';
+import ChargeFields from './ChargeFields';
 import PrintLabelDialog from './PrintLabelDialog';
 import { stateOf } from './shipmentState';
 import ShipmentWindow from './ShipmentWindow';
@@ -56,6 +58,15 @@ function useShipments(saleId, version) {
   return { ...state, url, show, refresh };
 }
 
+/** What the sale charges for it, in one line. */
+function chargeText({ charge, flag }) {
+  if (!charge) return flag ? null : 'No se le cobra';
+  const price = charge.price === null ? null : dinero(charge.price);
+  if (charge.waived) return price ? `Bonificado (eran ${price})` : 'Bonificado';
+  if (charge.price_by_hand) return `${price} · precio a mano`;
+  return [price, [charge.zone, SIZE_NAMES[charge.size]?.toLowerCase()].filter(Boolean).join(', ')].filter(Boolean).join(' · ');
+}
+
 function Shipment({ shipment, children }) {
   const { text, tone } = stateOf(shipment);
   const { tienePermiso } = usePermisos();
@@ -80,6 +91,7 @@ function Shipment({ shipment, children }) {
         id
       ),
     ],
+    ['Se le cobra al cliente', chargeText(shipment)],
     ['Pistoleado', shipment.scanned_at ? fechaHora(shipment.scanned_at) : 'Todavía no'],
     ['Motivo', shipment.flag_reason],
     [
@@ -137,9 +149,9 @@ function Warnings({ shipments, cancelled }) {
  * The Envío box of a sale (odoo-roadmap F): its shipments, the same rows that Preparación → Envíos Flex shows.
  *
  * `version`: the saved sale on the screen. `cancelled`: there is no sale any more. `unsaved`: it has changes that are
- * not saved.
+ * not saved. `onChange()`: what is charged for the shipments is not what it was, so the sale has to be read again.
  */
-export default function SaleShipments({ saleId, version, cancelled, unsaved }) {
+export default function SaleShipments({ saleId, version, cancelled, unsaved, onChange }) {
   const { tienePermiso } = usePermisos();
   const { data, error, url, show, refresh } = useShipments(saleId, version);
   // `{ form, shippingId, seen }`: a new one has no `shippingId`; `seen`, how many were in force when it was asked for.
@@ -150,6 +162,18 @@ export default function SaleShipments({ saleId, version, cancelled, unsaved }) {
   const [notice, setNotice] = useState(null);
   const { conPregunta, pregunta } = useAsignarIgual();
 
+  // Also when it is another person's, or was cancelled in Envíos.
+  const charged = data && JSON.stringify(data.shipments.map((s) => [s.shipping_id, s.charge]));
+  const lastCharged = useRef(null);
+  const told = useRef(onChange);
+  useEffect(() => {
+    told.current = onChange;
+  });
+  useEffect(() => {
+    if (lastCharged.current !== null && charged !== lastCharged.current) told.current?.();
+    if (charged !== null) lastCharged.current = charged;
+  }, [charged]);
+
   const open = (known, more) => {
     setProblem(null);
     setNotice(null);
@@ -157,11 +181,11 @@ export default function SaleShipments({ saleId, version, cancelled, unsaved }) {
   };
 
   const save = async () => {
-    const { form, shippingId, seen } = editing;
+    const { form, shippingId, seen, charge } = editing;
     setSaving(true);
     setProblem(null);
     try {
-      const body = shipmentBody(form);
+      const body = { ...shipmentBody(form), charge: chargeBody(charge) };
       const answer = await conPregunta(
         (extra) =>
           shippingId
@@ -187,6 +211,10 @@ export default function SaleShipments({ saleId, version, cancelled, unsaved }) {
   } else if (data.shipments.length === 0 && (!data.enabled || cancelled)) return null;
 
   const active = data?.shipments.filter(isActive) ?? [];
+  const anyCharged = Boolean(data?.shipments.some((s) => s.charge));
+  const correct = (s, on) =>
+    open(s, { shippingId: s.shipping_id, charge: chargeForm(s.charge, data.can_charge && (on || Boolean(s.charge))) });
+  const editingCharge = editing && data?.shipments.find((s) => s.shipping_id === editing.shippingId)?.charge;
   const mayPrint = tienePermiso('envios_flex.ver') && tienePermiso('documentos.imprimir');
 
   return (
@@ -214,9 +242,20 @@ export default function SaleShipments({ saleId, version, cancelled, unsaved }) {
                         <button
                           type="button"
                           className="btn-tesla ghost sm"
-                          onClick={() => open(s, { shippingId: s.shipping_id })}
+                          disabled={unsaved && data.can_charge}
+                          onClick={() => correct(s)}
                         >
                           <Pencil size={14} aria-hidden="true" /> Corregir
+                        </button>
+                      )}
+                      {s.can_correct && data.can_charge && !s.charge && (
+                        <button
+                          type="button"
+                          className="btn-tesla outline-subtle-primary sm"
+                          disabled={unsaved}
+                          onClick={() => correct(s, true)}
+                        >
+                          <DollarSign size={14} aria-hidden="true" /> Cobrar este envío
                         </button>
                       )}
                       {mayPrint && !cancelled && (
@@ -250,14 +289,23 @@ export default function SaleShipments({ saleId, version, cancelled, unsaved }) {
               {notice}
             </p>
           )}
-          {data.can_load && unsaved && <p className={styles.note}>Guardá los cambios antes de cargar el envío.</p>}
+          {data.can_load && unsaved && (
+            <p className={styles.note}>
+              {`Guardá los cambios antes de cargar${data.can_charge ? ' o corregir' : ''} el envío.`}
+            </p>
+          )}
           {data.can_load && (
             <div className={styles.buttons}>
               <button
                 type="button"
                 className={`btn-tesla ${active.length ? 'ghost sm' : 'outline-subtle-primary'}`}
                 disabled={unsaved}
-                onClick={() => open(data.prefill, { seen: active.length })}
+                onClick={() =>
+                  open(data.prefill, {
+                    seen: active.length,
+                    charge: chargeForm(null, data.can_charge && !anyCharged),
+                  })
+                }
               >
                 <Truck size={16} aria-hidden="true" /> {active.length ? 'Cargar otro envío' : 'Cargar envío'}
               </button>
@@ -275,6 +323,20 @@ export default function SaleShipments({ saleId, version, cancelled, unsaved }) {
           onChange={(changes) => setEditing((now) => ({ ...now, form: { ...now.form, ...changes } }))}
           carriers={choices(data.logisticas, data.shipments, editing.shippingId, 'logistica')}
           transports={choices(data.transportes, data.shipments, editing.shippingId, 'transporte')}
+          customer={
+            data.can_charge && (
+              <ChargeFields
+                url={url}
+                form={editing.form}
+                charge={editing.charge}
+                saved={editingCharge}
+                optional={!editingCharge && (Boolean(editing.shippingId) || anyCharged)}
+                another={anyCharged}
+                onChange={(changes) => setEditing((now) => ({ ...now, charge: { ...now.charge, ...changes } }))}
+              />
+            )
+          }
+          incomplete={Boolean(priceProblem(editing.charge))}
           saving={saving}
           saveText={editing.shippingId ? 'Guardar' : undefined}
           savingText={editing.shippingId ? 'Guardando...' : undefined}

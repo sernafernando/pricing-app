@@ -11,8 +11,8 @@ import { setTheme } from './visualHelpers';
 import VentaFueraPedidos from '../../pages/VentaFueraPedidos';
 import api from '../../services/api';
 import { INVOICES } from '../saleInvoicesFixtures';
-import { SHIPMENTS } from '../saleShipmentsFixtures';
-import { PEDIDO, responder, responderPost } from '../ventaFueraPedidosFixtures';
+import { CHARGE, SHIPMENTS, TYPED, WAIVED, withCharges } from '../saleShipmentsFixtures';
+import { PEDIDO, responder, responderPost, withShipping } from '../ventaFueraPedidosFixtures';
 
 vi.mock('../../contexts/PermisosContext', () => ({ usePermisos: () => ({ tienePermiso: () => true }) }));
 vi.mock('../../store/authStore', () => ({ useAuthStore: (pick) => pick({ user: { id: 1 } }) }));
@@ -29,6 +29,11 @@ const STATES = {
   '4-venta-anulada': [CANCELLED, INVOICES.cancelled, SHIPMENTS.cancelled],
   '5-anulada-con-envio-en-la-calle': [CANCELLED, INVOICES.cancelled, SHIPMENTS.onItsWay],
   '6-tras-la-nota-de-credito': [CONFIRMED, INVOICES.credited, SHIPMENTS.loaded],
+  '10-se-cobra': [withShipping(CHARGE), { ...INVOICES.ready, total: '9969.81' }, withCharges(CHARGE)],
+  '11-bonificado': [withShipping(WAIVED), { ...INVOICES.ready, total: '1469.82' }, withCharges(WAIVED)],
+  '12-precio-a-mano': [withShipping(TYPED), { ...INVOICES.ready, total: '8469.81' }, withCharges(TYPED)],
+  '13-dos-envios': [withShipping(CHARGE), { ...INVOICES.ready, total: '9969.81' }, withCharges(CHARGE, null)],
+  '14-ventana-con-precio': [PEDIDO, INVOICES.ready, withCharges()],
   '8-cliente-cambiado': [PEDIDO, INVOICES.reopened, SHIPMENTS.otherCustomer],
 };
 
@@ -64,7 +69,11 @@ describe.each([
       '/41/envios': shipments,
     });
     api.get.mockImplementation((url) =>
-      url.endsWith('/cordon') ? Promise.resolve({ data: { cordon: 'Cordón 1' } }) : get(url),
+      url.endsWith('/cordon')
+        ? Promise.resolve({ data: { cordon: 'Cordón 1' } })
+        : url.endsWith('/envios/precio')
+          ? Promise.resolve({ data: { zone: 'Cordón 1', size: 'mediano', price: '8500.00' } })
+          : get(url),
     );
     await page.viewport(width, width === 1440 ? 1700 : 3400);
     setTheme(theme);
@@ -95,13 +104,16 @@ describe.each([
       window.scrollTo(0, 0);
       await check('7-anular-con-motivo', false);
     }
-    if (name.startsWith('1')) {
+    if (name.startsWith('1-') || name.startsWith('14')) {
       await userEvent.click(box.getByRole('button', { name: 'Cargar envío' }));
       const shipment = screen.getByRole('dialog', { name: /Crear envío/ });
-      await expect.element(shipment.getByText('Cordón 1')).toBeVisible();
+      await expect.element(shipment.getByText('Cordón 1', { exact: true })).toBeVisible();
+      if (name.startsWith('14')) {
+        await expect.element(shipment.getByLabelText('Se le cobra al cliente, con IVA')).toHaveValue('8500');
+      }
       inside(shipment.element(), shipment.element().querySelectorAll('input, select, textarea, button'));
       window.scrollTo(0, 0);
-      await check('2-cargando', false);
+      await check(name.startsWith('14') ? '14-ventana-abierta' : '2-cargando', false);
     }
     if (name.startsWith('3')) {
       await userEvent.click(box.getByRole('button', { name: 'Imprimir etiqueta' }));

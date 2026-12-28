@@ -49,6 +49,7 @@ _MIGRACIONES = (
     "20270189_ventas_pedidos",
     "20270190_ventas_fuera_enter_orders",
     "20270194_ventas_fuera_invoices",
+    "20270205_sale_shipping_item",
 )
 MODELOS = (VentaPedido, VentaPedidoLinea, VentaDocumento, VentaDocumentoLinea)
 RECEPTOR = Receptor("CUIT", "20000000001", "Responsable Inscripto")
@@ -97,6 +98,7 @@ def engine() -> Iterator[Engine]:
             conn.execute(text("CREATE TABLE odoo_clientes (pricing_cust_id int PRIMARY KEY, nombre text)"))
             DocumentMessage.__table__.create(conn)
             conn.execute(text("INSERT INTO odoo_clientes VALUES (501)"))
+            conn.execute(text("CREATE TABLE etiquetas_envio (id int PRIMARY KEY)"))
         for revision in _MIGRACIONES:
             _migrar(eng, "upgrade", revision)
         yield eng
@@ -181,6 +183,7 @@ def test_the_migration_and_the_models_are_the_same(engine) -> None:
         conn.execute(text("SET LOCAL search_path TO pg_temp"))
         conn.execute(text("CREATE TEMP TABLE usuarios (id int PRIMARY KEY)"))
         conn.execute(text("CREATE TEMP TABLE odoo_clientes (pricing_cust_id int PRIMARY KEY)"))
+        conn.execute(text("CREATE TEMP TABLE etiquetas_envio (id int PRIMARY KEY)"))
         for modelo in MODELOS:
             ddl = str(CreateTable(modelo.__table__).compile(dialect=conn.dialect))
             conn.exec_driver_sql(ddl.replace("CREATE TABLE", "CREATE TEMP TABLE"))

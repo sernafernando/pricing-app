@@ -733,6 +733,12 @@ export default function TabEnviosFlex({ operador = null, fecha = '', envio = '' 
       );
       if (!asignada) return;
 
+      // Decided by hand: an older notice of the zones does not change it back.
+      setFueraDeZona((prev) => {
+        const envios = prev?.envios.filter((e) => e.shipping_id !== shippingId) ?? [];
+        return envios.length > 0 ? { ...prev, envios } : null;
+      });
+
       // Update locally
       const log = logisticas.find(l => l.id === val);
       setEtiquetas(prev =>
