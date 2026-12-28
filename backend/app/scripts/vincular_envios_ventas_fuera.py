@@ -39,19 +39,19 @@ def resumen(db: Session, plan: ev.Plan, hoy: date) -> str:
     con_cobro, sin_costo, probables, quitados = set(), 0, 0, 0
     for cambio in plan.cambios:
         factura = plan.facturas.get(cambio.ct)
-        if cambio.despues is None or factura is None:
-            quitados += 1
-            continue
-        if cambio.despues[0] == ev.PROBABLE:
+        if cambio.despues is not None and cambio.despues[0] == ev.PROBABLE:
             probables += 1
+        elif factura is None or cambio.suma < 0:
+            quitados += 1
         elif factura.cobra_envio:
             con_cobro.add(cambio.ct)
-        elif cambio.despues[1] is None:
+        elif not cambio.suma:
             sin_costo += 1
         else:
-            mes = factura.fecha.replace(day=1)
-            por_mes[mes] += cambio.suma
-            ventas[mes].add(cambio.ct)
+            ventas[factura.fecha.replace(day=1)].add(cambio.ct)
+        if factura is not None and not factura.cobra_envio:
+            # What is taken from one invoice too, or a shipment that moves to another would count twice.
+            por_mes[factura.fecha.replace(day=1)] += cambio.suma
     lineas = [
         f"facturas por fuera desde {vigencia.VIVO_DESDE}: {len(plan.facturas)}",
         f"reciben costo de envio real: {sum(len(v) for v in ventas.values())} ventas, "
@@ -59,10 +59,10 @@ def resumen(db: Session, plan: ev.Plan, hoy: date) -> str:
         f"ya cobran envio (no cambian): {len(con_cobro)}",
         f"envio atado sin costo real todavia: {sin_costo}",
         f"por confirmar: {probables}",
-        f"vinculos que se quitan: {quitados}",
+        f"ventas a las que se les quita o baja el costo: {quitados}",
         "mes      ventas        costo envio   Total Gauss antes -> despues            markup antes -> despues",
     ]
-    for mes in sorted(por_mes):
+    for mes in sorted(m for m in por_mes if por_mes[m] or ventas[m]):
         fin = min((mes + timedelta(days=31)).replace(day=1) - timedelta(days=1), hoy)
         totales = listar(db, Filtros(desde=mes, hasta=fin, page_size=1), True).totales
         tg, costo, suma = Decimal(str(totales["total_gauss"])), Decimal(str(totales["costo"])), por_mes[mes]

@@ -9,7 +9,7 @@ estimate) counts in a row of its own:
   `VENTANA_PROBABLE[1]` after, and that is the only invoice and the only label that fit each other. It counts nothing
   until somebody confirms it (`responder`); a rejected pair is not proposed again;
 - a cancelled label (`flag_envio`), a supplier pick-up and an RMA shipment are never a sale's. A cancelled label takes its
-  cost away; a confirmed one keeps the answer.
+  cost away and keeps the tie, so undoing the cancellation brings it back.
 
 One label of several invoices is split by their sale, to the cent; several labels of one invoice add up. A credit note
 is never tied, so the invoice keeps its cost, until the order is invoiced again: then the shipment moves to the new
@@ -167,31 +167,33 @@ def _reemplazos(db: Session, por_pedido: dict[tuple[int, int], list[Factura]]) -
 
     GBP does not say which invoice a credit note cancels. As the loader does (owner 14/12,
     `operaciones._anular_dobles_con_nc_de_otra_serie`): one of the same customer and amount, from any series. Here also
-    later than the invoice, and of the same order when it carries one; each cancels the oldest invoice that fits. When
-    every invoice of the order is cancelled, the last one stands: the shipping was paid all the same."""
+    later than the invoice, and of the same order when it carries one; each cancels the oldest invoice that fits, none
+    when it could be of two orders. When every invoice of the order is cancelled, the last one stands: the shipping was
+    paid all the same."""
     varias = {pedido: facturas for pedido, facturas in por_pedido.items() if len(facturas) > 1}
     clientes = sorted({f.cliente for facturas in varias.values() for f in facturas if f.cliente is not None})
     if not clientes:
         return {}
     notas = db.execute(text(_NOTAS_DE_CREDITO), {"clientes": clientes, "desde": VIVO_DESDE}).all()
+    quedan = {pedido: list(facturas) for pedido, facturas in varias.items()}
+
+    def anula(nota: Any, factura: Factura) -> bool:
+        misma = (factura.cliente, factura.importe) == (nota.cust_id, nota.importe)
+        return misma and factura.ct < nota.ct_transaction
+
+    # The notes that name their order first. One without order may only be of one, and leaves it an invoice standing.
+    for nota in sorted(notas, key=lambda n: not n.ct_soh_id):
+        if nota.ct_soh_id:
+            pedidos = [(nota.ct_soh_id, nota.ct_soh_bra_id)]
+        else:
+            pedidos = [pedido for pedido, facturas in quedan.items() if len(facturas) > 1]
+        anuladas = [f for pedido in pedidos for f in quedan.get(pedido, ()) if anula(nota, f)]
+        if anuladas and len({f.pedido for f in anuladas}) == 1:
+            quedan[anuladas[0].pedido].remove(anuladas[0])
+
     reemplazos: dict[int, list[int]] = {}
     for pedido, facturas in varias.items():
-        quedan = list(facturas)
-        for nota in notas:
-            if nota.ct_soh_id and (nota.ct_soh_id, nota.ct_soh_bra_id) != pedido:
-                continue
-            anulada = next(
-                (
-                    f
-                    for f in quedan
-                    if f.ct < nota.ct_transaction and (f.cliente, f.importe) == (nota.cust_id, nota.importe)
-                ),
-                None,
-            )
-            if anulada is not None:
-                quedan.remove(anulada)
-        quedan = quedan or facturas[-1:]
-        vigentes = [f.ct for f in quedan]
+        vigentes = [f.ct for f in quedan[pedido] or facturas[-1:]]
         reemplazos.update((f.ct, vigentes) for f in facturas if f.ct not in vigentes)
     return reemplazos
 
@@ -255,8 +257,8 @@ def _probables(
 def planificar(db: Session, hoy: date, *, todo: bool = False) -> Plan:
     """What `sincronizar` would write: the ties as they should be against the stored ones. Reads only.
 
-    Without `todo`, only the invoices of the last `RECIENTE` days, the the ones already tied (or whose label is), and the ones whose label ships
-    from those days on."""
+    Without `todo`, only the invoices of the last `RECIENTE` days, the ones already tied (or whose label is), and the
+    ones whose label ships from those days on."""
     lista = _facturas(db)
     facturas = {f.ct: f for f in lista}
     etiquetas = {e.id: e for e in _etiquetas(db)}
@@ -310,6 +312,12 @@ def planificar(db: Session, hoy: date, *, todo: bool = False) -> Plan:
         if real is not None:
             for ct, parte in zip(cts, repartir(Decimal(real), [facturas[ct].total for ct in cts])):
                 debidos[ct, etiqueta_id] = (estados[ct, etiqueta_id], parte)
+
+    # A sure tie that no longer holds (cancelled label, order number changed) stays without cost, so it comes back by
+    # itself when that is undone, however old the sale is.
+    for par, (estado, _) in guardados.items():
+        if estado == SEGURO:
+            debidos.setdefault(par, (SEGURO, None))
 
     desde = hoy - RECIENTE
     ya_atadas = {ct for ct, _ in guardados}

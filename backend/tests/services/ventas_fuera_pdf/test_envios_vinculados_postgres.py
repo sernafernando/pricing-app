@@ -189,6 +189,11 @@ def _guardados(db: Session) -> dict:
     }
 
 
+def _cuentan(db: Session) -> dict:
+    """What each shipment adds to each invoice."""
+    return {par: costo for par, (estado, costo) in _guardados(db).items() if estado in ev.CUENTAN and costo}
+
+
 def _listar(db: Session, **filtros) -> listado.Listado:
     return listado.listar(db, listado.Filtros(desde=date(2026, 10, 1), hasta=date(2026, 12, 31), **filtros), True)
 
@@ -265,7 +270,25 @@ class TestAtar:
         db.execute(text("DELETE FROM etiquetas_envio WHERE id = 12"))
         db.commit()
         _sync(db)
-        assert _guardados(db) == {}
+        assert _cuentan(db) == {}
+        assert _listar(db).totales["costo"] == 2 * 63900
+
+    @pytest.mark.parametrize(
+        "rompe, repone",
+        [
+            ("flag_envio = 'cancelado'", "flag_envio = NULL"),
+            ("manual_soh_id = 99", "manual_soh_id = 70"),
+        ],
+    )
+    def test_an_old_shipment_cancelled_or_changed_by_mistake_comes_back(self, db, rompe, repone):
+        _venta(db, 1, pedido=70, fecha=VIEJA)
+        _envio(db, 11, manual_soh_id=70, manual_bra_id=1, fecha=VIEJA)
+        _sync(db, todo=True)
+        for cambio, cuenta in ((rompe, {}), (repone, {(1, 11): TARIFA})):
+            db.execute(text(f"UPDATE etiquetas_envio SET {cambio}"))
+            db.commit()
+            _sync(db)
+            assert _cuentan(db) == cuenta
 
     def test_a_second_run_changes_nothing(self, db):
         _venta(db, 1, pedido=70)
@@ -329,6 +352,19 @@ class TestProbable:
         nuevos, usuario = db.execute(text("SELECT valores_nuevos, usuario_id FROM auditoria")).one()
         assert (nuevos["envio"], nuevos["costo_envio"], usuario) == ("confirmado", "5000", 7)
 
+    def test_a_yes_before_its_cost_is_known_counts_once_it_is(self, db):
+        _venta(db, 1)
+        _envio(db, 11, manual_cust_id=900, manual_zip_code="9999")
+        _sync(db)
+        envio = db.execute(text("SELECT id FROM ventas_fuera_envios")).scalar_one()
+        assert _listar(db).operaciones[0]["envio_por_confirmar"]["costo"] is None
+        ev.responder(db, envio, es_de_esta_venta=True, usuario_id=7, alcance=None)
+        assert _cuentan(db) == {}
+        db.execute(text("UPDATE etiquetas_envio SET costo_override = 800"))
+        db.commit()
+        _sync(db)
+        assert _cuentan(db) == {(1, 11): 800}
+
     def test_a_confirmed_shipment_that_is_cancelled_costs_nothing_and_keeps_the_answer(self, db):
         ev.responder(db, self._probable(db), es_de_esta_venta=True, usuario_id=7, alcance=None)
         db.execute(text("UPDATE etiquetas_envio SET flag_envio = 'cancelado'"))
@@ -383,10 +419,10 @@ class TestRefacturada:
         _sync(db)
         self._nota(db, 2)
         _sync(db)
-        assert _guardados(db) == {(1, 11): ("seguro", TARIFA)}
+        assert _cuentan(db) == {(1, 11): TARIFA}
         _venta(db, 3, pedido=70, precio="120000")
         _sync(db)
-        assert _guardados(db) == {(3, 11): ("seguro", TARIFA)}
+        assert _cuentan(db) == {(3, 11): TARIFA}
         costos = {op["numero"]: op["costo"] for op in _listar(db).operaciones}
         # 60% of each price with its Costo D; the shipping only on the new one
         assert costos == {1: 63900.0, 2: -63900.0, 3: 76680.0 + 5000.0}
@@ -399,7 +435,7 @@ class TestRefacturada:
         assert {ct: costo for (ct, _), (_, costo) in _guardados(db).items()} == {1: 2500, 2: 2500}
         self._nota(db, 3)
         _sync(db)
-        assert _guardados(db) == {(2, 11): ("seguro", TARIFA)}
+        assert _cuentan(db) == {(2, 11): TARIFA}
 
     def test_invoiced_three_times_it_ends_on_the_last(self, db):
         _venta(db, 1, pedido=70)
@@ -409,11 +445,11 @@ class TestRefacturada:
         _venta(db, 5, pedido=70)
         _envio(db, 11, manual_soh_id=70, manual_bra_id=1)
         _sync(db)
-        assert _guardados(db) == {(5, 11): ("seguro", TARIFA)}
+        assert _cuentan(db) == {(5, 11): TARIFA}
         # The last one is cancelled too: the shipping was paid all the same, it stays there.
         self._nota(db, 6)
         _sync(db)
-        assert _guardados(db) == {(5, 11): ("seguro", TARIFA)}
+        assert _cuentan(db) == {(5, 11): TARIFA}
 
     @pytest.mark.parametrize(
         "nota",
@@ -440,7 +476,7 @@ class TestRefacturada:
         _venta(db, 2, pedido=70, fecha=VIEJA)
         self._nota(db, 3)
         _sync(db)
-        assert _guardados(db) == {(1, 11): ("confirmado", None), (2, 11): ("seguro", TARIFA)}
+        assert _cuentan(db) == {(2, 11): TARIFA}
 
     def test_a_probable_one_asks_on_the_new_invoice(self, db):
         _venta(db, 1, pedido=70)
@@ -450,6 +486,20 @@ class TestRefacturada:
         _venta(db, 3, pedido=70)
         _sync(db)
         assert _guardados(db) == {(3, 11): ("probable", TARIFA)}
+
+    def test_one_credit_note_without_order_never_cancels_in_two_orders(self, db):
+        for ct, pedido in ((1, 70), (2, 71), (4, 70), (5, 71)):
+            _venta(db, ct, pedido=pedido)
+        self._nota(db, 6)
+        for etiqueta, pedido in ((11, 70), (12, 71)):
+            _envio(db, etiqueta, manual_soh_id=pedido, manual_bra_id=1)
+        _sync(db)
+        # Nobody can tell which order it is of: both stay split.
+        assert _cuentan(db) == {(1, 11): 2500, (4, 11): 2500, (2, 12): 2500, (5, 12): 2500}
+        self._nota(db, 7, pedido=70)
+        _sync(db)
+        # The one that names its order takes that one; the other can only be of the second order.
+        assert _cuentan(db) == {(4, 11): TARIFA, (5, 12): TARIFA}
 
 
 class TestAlcance:
@@ -649,3 +699,15 @@ class TestScript:
         assert _guardados(db) == {(1, 11): ("seguro", TARIFA), (2, 12): ("seguro", TARIFA)}
         totales = listado.listar(db, listado.Filtros(desde=VIEJA, hasta=VIEJA), True).totales
         assert (totales["total_gauss"], totales["markup"]) == (67200.0, 50.6)
+
+    def test_the_report_takes_out_what_moves_to_another_invoice(self, db, engine, monkeypatch, capsys):
+        _marcar_gbp(db)
+        _venta(db, 1, pedido=70, fecha=VIEJA)
+        _envio(db, 11, manual_soh_id=70, manual_bra_id=1, fecha=VIEJA)
+        _sync(db, todo=True)
+        _venta(db, 2, pedido=70, tipo="Nc", precio="-100000", fecha=VIEJA)
+        _venta(db, 3, pedido=70, fecha=VIEJA)
+        monkeypatch.setattr(script, "SessionLocal", sessionmaker(bind=engine))
+        script.main([])
+        # One standing sale of 100,000 at 63,900 less its 5,000: the same before and after.
+        assert "31,100.00 -> 31,100.00" in capsys.readouterr().out
