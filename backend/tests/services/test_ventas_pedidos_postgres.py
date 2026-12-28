@@ -304,8 +304,7 @@ def test_an_invoice_credited_in_parts(db) -> None:
     )
     with pytest.raises(CambioInvalido, match="nothing left"):
         servicio.nueva_nota_credito(db, factura.id)
-    # What was credited is not invoiced again here: the correction is a new pedido.
-    assert servicio.por_facturar(db, pedido.id) == {}
+    assert servicio.por_facturar(db, pedido.id) == {router: 2, cable: 1}
 
 
 def test_only_an_issued_invoice_is_credited(db) -> None:
@@ -574,15 +573,54 @@ def test_the_customer_of_a_confirmed_venta_por_fuera_is_changed_by_correcting_it
     assert servicio.asignar_cliente(db, pedido.id, 502).pricing_cust_id == 502
 
 
-def test_por_fuera_what_was_credited_goes_in_a_new_pedido(db) -> None:
+def test_a_credited_venta_por_fuera_is_corrected_and_invoiced_again(db) -> None:
     pedido = _pedido(db)
-    _acreditar(db, _facturar(db, pedido), 1)
-    for accion in (
-        lambda: servicio.nueva_factura(db, pedido.id, RECEPTOR),
-        lambda: servicio.asignar_cliente(db, pedido.id, 501),
-    ):
-        with pytest.raises(CambioInvalido):
-            accion()
+    factura = _facturar(db, pedido)
+    nota = servicio.nueva_nota_credito(db, factura.id)
+    for accion in (servicio.abrir_para_editar, servicio.anular):  # the note may still be refused
+        with pytest.raises(CambioInvalido, match="document"):
+            accion(db, pedido.id)
+    servicio.registrar_emision(db, nota.id, **_comprobante(1, tipo="3", odoo_move_id=201))
+    servicio.abrir_para_editar(db, pedido.id)
+    pedido.lineas.clear()
+    db.flush()
+    pedido.lineas.append(
+        VentaPedidoLinea(renglon=1, item_id=7, descripcion="Router demo", cantidad=5, precio_neto=100, iva=21)
+    )
+    servicio.confirmar(db, pedido.id)
+    assert servicio.por_facturar(db, pedido.id) == {pedido.lineas[0].id: 5}
+    otra = _facturar(db, pedido, 2)
+    assert servicio.en_vigor(db, pedido.id) == {otra.id}
+    with pytest.raises(CambioInvalido, match="document"):
+        servicio.anular(db, pedido.id)
+    # The first invoice and its note are out of the way of the stock.
+    assert servicio.mover_stock(db, pedido.id, PENDIENTE, ENVIANDO, gbp_documento="remito").stock_estado == ENVIANDO
+
+
+def test_an_invoice_found_issued_after_its_pedido_was_corrected_is_in_force(db) -> None:
+    """Its lines have no line of the pedido any more, so it looks as if nothing had been invoiced."""
+    pedido = _pedido(db)
+    factura = servicio.nueva_factura(db, pedido.id, RECEPTOR)
+    servicio.registrar_rechazo(db, factura.id, "ARCA said no")
+    servicio.abrir_para_editar(db, pedido.id)
+    pedido.lineas.clear()
+    db.flush()
+    servicio.registrar_emision(db, factura.id, **_comprobante(1))
+    assert servicio.en_vigor(db, pedido.id) == {factura.id}
+    with pytest.raises(CambioInvalido, match="document"):
+        servicio.anular(db, pedido.id)
+    _acreditar(db, factura, 1)
+    assert servicio.en_vigor(db, pedido.id) == set()
+    assert servicio.anular(db, pedido.id, motivo="Demo").estado == ANULADO
+
+
+def test_an_invoice_credited_in_part_is_in_force(db) -> None:
+    pedido = _pedido(db)
+    factura = _facturar(db, pedido)
+    nota = _acreditar(db, factura, 1, {pedido.lineas[0].id: Decimal(1)})
+    assert servicio.en_vigor(db, pedido.id) == {factura.id, nota.id}
+    with pytest.raises(CambioInvalido, match="document"):
+        servicio.abrir_para_editar(db, pedido.id)
 
 
 def test_a_corrected_pedido_discounts_its_stock_again(db) -> None:

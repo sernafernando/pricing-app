@@ -31,6 +31,7 @@ from app.models.operador_actividad import OperadorActividad
 from app.models.rma_caso_item import RmaCasoItem
 from app.models.rma_seguimiento_opcion import RmaSeguimientoOpcion
 from app.models.rma_caso_historial import RmaCasoHistorial
+from app.services.etiquetas import manual_shipment
 from app.services.etiquetas.logistica_historial_origen import marcar_origen_logistica
 from app.services.permisos_service import verificar_permiso
 
@@ -166,16 +167,6 @@ def crear_envio_desde_pedido(
             )
         resolved_cust_id = soh.cust_id
 
-    # Generar shipping_id único: MAN_{timestamp}_{seq}
-    ahora = datetime.now(UTC)
-    ts = ahora.strftime("%Y%m%d%H%M%S")
-    prefix = f"MAN_{ts}_"
-    count = (
-        db.query(func.count()).select_from(EtiquetaEnvio).filter(EtiquetaEnvio.shipping_id.like(f"{prefix}%")).scalar()
-        or 0
-    )
-    shipping_id = f"{prefix}{count + 1}"
-
     # Validar transporte si se envió
     transporte = None
     if payload.transporte_id is not None:
@@ -185,30 +176,28 @@ def crear_envio_desde_pedido(
         if not transporte:
             raise HTTPException(404, "Transporte no encontrado o inactivo")
 
-    etiqueta = EtiquetaEnvio(
-        shipping_id=shipping_id,
-        fecha_envio=payload.fecha_envio,
-        es_manual=True,
-        manual_receiver_name=payload.receiver_name,
-        manual_street_name=payload.street_name,
-        manual_street_number=payload.street_number,
-        manual_zip_code=payload.zip_code,
-        manual_city_name=payload.city_name,
-        manual_status=payload.status or "ready_to_ship",
-        manual_cust_id=resolved_cust_id,
-        manual_bra_id=payload.bra_id,
-        manual_soh_id=payload.soh_id,
-        manual_comment=payload.comment,
-        manual_phone=payload.phone,
-        manual_deposito_mensaje=payload.deposito_mensaje,
-        logistica_id=payload.logistica_id,
-        transporte_id=payload.transporte_id,
-        nombre_archivo="desde_pedido",
-        creado_por_usuario_id=current_user.id,
-    )
-    db.add(etiqueta)
-
     try:
+        etiqueta = manual_shipment.create(
+            db,
+            fecha_envio=payload.fecha_envio,
+            manual_receiver_name=payload.receiver_name,
+            manual_street_name=payload.street_name,
+            manual_street_number=payload.street_number,
+            manual_zip_code=payload.zip_code,
+            manual_city_name=payload.city_name,
+            manual_status=payload.status or "ready_to_ship",
+            manual_cust_id=resolved_cust_id,
+            manual_bra_id=payload.bra_id,
+            manual_soh_id=payload.soh_id,
+            manual_comment=payload.comment,
+            manual_phone=payload.phone,
+            manual_deposito_mensaje=payload.deposito_mensaje,
+            logistica_id=payload.logistica_id,
+            transporte_id=payload.transporte_id,
+            nombre_archivo="desde_pedido",
+            creado_por_usuario_id=current_user.id,
+        )
+        shipping_id = etiqueta.shipping_id
         db.commit()
     except Exception as e:
         db.rollback()

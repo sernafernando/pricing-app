@@ -655,6 +655,11 @@
   max-width: 620px;
 }
 
+.modalWide,
+.modalWide * {
+  box-sizing: border-box;
+}
+
 /* ── Form Grid (2 cols) ────────────────────────────────────────────── */
 
 .formGrid {

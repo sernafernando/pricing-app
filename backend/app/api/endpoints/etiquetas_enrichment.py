@@ -30,13 +30,16 @@ from app.models.logistica import Logistica
 from app.models.transporte import Transporte
 from app.models.mercadolibre_order_shipping import MercadoLibreOrderShipping
 from app.models.sale_order_detail import SaleOrderDetail, de_pedido_presente
+from app.models.producto import ProductoERP
 from app.models.tb_item import TBItem
+from app.models.venta_pedido import VentaPedidoLinea
 from app.services.etiqueta_enrichment_service import (
     re_enriquecer_desde_db,
     re_enriquecer_por_http,
 )
 from app.services.ml_webhook_service import fetch_shipment_label_zpl
 from app.services.geocoding_service import geocode_address
+from app.services.ventas_fuera_pdf.ventas import ENVIOS
 
 from app.api.endpoints.etiquetas_shared import (
     _check_permiso,
@@ -261,6 +264,17 @@ def generar_etiqueta_manual_zpl(
         cantidad_total = sum(float(i.sod_qty) if i.sod_qty else 0 for i in items_query)
         skus_list = [i.item_code for i in items_query if i.item_code]
         skus_concatenados = " - ".join(skus_list) if skus_list else "N/A"
+    elif etiqueta.sale_order_id:
+        id_pedido = f"Venta {etiqueta.sale_order_id}"
+        renglones = (
+            db.query(VentaPedidoLinea.cantidad, ProductoERP.codigo)
+            .outerjoin(ProductoERP, ProductoERP.item_id == VentaPedidoLinea.item_id)
+            .filter(VentaPedidoLinea.pedido_id == etiqueta.sale_order_id, VentaPedidoLinea.item_id.notin_(ENVIOS))
+            .order_by(VentaPedidoLinea.renglon)
+            .all()
+        )
+        cantidad_total = sum(cantidad for cantidad, _ in renglones)
+        skus_concatenados = " - ".join(codigo for _, codigo in renglones if codigo) or "N/A"
 
     # ── Datos de dirección del envío manual ──────────────────────────
     destinatario = etiqueta.manual_receiver_name or "N/A"
@@ -325,7 +339,9 @@ def generar_etiqueta_manual_zpl(
     for i in range(1, num_bultos + 1):
         label_context = context.copy()
         label_context["BULTO_ACTUAL"] = str(i)
-        label_context["CODIGO_ENVIO"] = f"{bra_id}-{soh_id}-{i}"
+        label_context["CODIGO_ENVIO"] = (
+            f"V{etiqueta.sale_order_id}-{i}" if etiqueta.sale_order_id and not soh_id else f"{bra_id}-{soh_id}-{i}"
+        )
 
         # QR data: JSON para pistoleado
         qr_obj = {

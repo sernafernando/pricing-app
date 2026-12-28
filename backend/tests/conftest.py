@@ -1298,6 +1298,7 @@ def pg_order_metrics_config_triggers_engine():
         "proveedor_id",
         "proveedor_direccion_id",
         "pedido_compra_id",
+        "sale_order_id",
     }
     etiquetas_envio_table = Table(
         "etiquetas_envio",

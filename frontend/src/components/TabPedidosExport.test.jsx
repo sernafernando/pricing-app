@@ -113,3 +113,59 @@ describe('TabPedidosExport - sync button', () => {
     expect(await screen.findByText('Sincronización completada exitosamente')).toBeInTheDocument();
   });
 });
+
+describe('TabPedidosExport - manual shipment window', () => {
+  async function openWindow() {
+    api.get.mockImplementation((url) => {
+      const answers = {
+        '/logisticas?incluir_inactivas=false': [{ id: 1, nombre: 'Logística Demo' }],
+        '/transportes?incluir_inactivas=false': [{ id: 5, nombre: 'Transporte Demo' }],
+        '/clientes/filtros/sucursales': [{ bra_id: 3, bra_desc: 'Sucursal Demo' }],
+        '/codigos-postales/1000/cordon': { cordon: 'Cordón 1' },
+        '/etiquetas-envio/lookup-pedido?soh_id=54321&bra_id=3': {
+          cust_name: 'Comercio Demo SA',
+          cust_address: 'Calle Inventada 742',
+          cust_zip: '1000',
+        },
+      };
+      return Promise.resolve({ data: answers[url] ?? [] });
+    });
+    render(<TabPedidosExport />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Envío manual' }));
+    return within(await screen.findByRole('dialog', { name: 'Crear envío flex' }));
+  }
+
+  it('finds the GBP order, completes its address and sends the same body as always', async () => {
+    const ventana = await openWindow();
+    await ventana.findByRole('option', { name: 'Sucursal Demo' });
+    fireEvent.change(ventana.getByLabelText('Sucursal'), { target: { value: '3' } });
+    fireEvent.change(ventana.getByLabelText('N° Pedido (ERP)'), { target: { value: '54321' } });
+    fireEvent.click(ventana.getByRole('button', { name: 'Buscar pedido' }));
+    expect(await ventana.findByText('Cordón 1')).toBeInTheDocument();
+    expect(ventana.getByLabelText('Número')).toHaveValue('742');
+    fireEvent.change(ventana.getByLabelText('Logística'), { target: { value: '1' } });
+    fireEvent.change(ventana.getByLabelText('N° Cliente (ERP)'), { target: { value: '501' } });
+    fireEvent.change(ventana.getByLabelText('Fecha de envío'), { target: { value: '2026-12-29' } });
+    api.post.mockResolvedValue({ data: { shipping_id: 'MAN_1', cordon: 'Cordón 1' } });
+    fireEvent.click(ventana.getByRole('button', { name: 'Crear envío' }));
+
+    expect(await screen.findByText('Envío flex creado: MAN_1 (Cordón 1)')).toBeInTheDocument();
+    expect(api.post).toHaveBeenLastCalledWith('/etiquetas-envio/desde-pedido', {
+      fecha_envio: '2026-12-29',
+      receiver_name: 'Comercio Demo SA',
+      phone: null,
+      street_name: 'Calle Inventada',
+      street_number: '742',
+      zip_code: '1000',
+      city_name: 'Sin ciudad',
+      comment: null,
+      deposito_mensaje: null,
+      logistica_id: 1,
+      transporte_id: null,
+      cust_id: 501,
+      soh_id: 54321,
+      bra_id: 3,
+    });
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+});

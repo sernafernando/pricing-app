@@ -13,7 +13,10 @@
 - `GET /ventas-fuera-pedidos/{id}/documentos`: its invoice and credit note, or what is missing to invoice it.
 - `POST /ventas-fuera-pedidos/{id}/facturar` and `.../documentos/{doc}/acreditar`, with `ventas_fuera.issue_invoices`:
   202, the `odoo.invoices` job sends it. The same answers as above, 409 and 422 included.
-- `POST /ventas-fuera-pedidos/{id}/abrir`: back to draft, to correct one whose invoice was refused.
+- `POST /ventas-fuera-pedidos/{id}/abrir`: back to draft, to correct one whose invoice was refused or credited.
+- `POST /ventas-fuera-pedidos/{id}/anular`: there is no sale any more; its shipment is cancelled if it did not leave.
+- `GET /ventas-fuera-pedidos/{id}/envios`, `POST` and `PUT .../envios/{shipping_id}`, with `pedidos.crear_envio_flex`:
+  its shipments (`services/sale_shipments`).
 - `GET /ventas-fuera-pedidos/{id}/documentos/{doc}/pdf`: as it was printed, with the mark of a test.
 
 - `POST /ventas-fuera-pedidos/{id}/documentos/{doc}/preguntar` and `.../cerrar`, with `usuarios.gestionar_odoo`: the
@@ -28,14 +31,17 @@ from __future__ import annotations
 from collections.abc import Iterator
 from contextlib import contextmanager
 
-from fastapi import APIRouter, Depends, Query, Response, status
+from fastapi import APIRouter, BackgroundTasks, Depends, Query, Response, status
 from sqlalchemy.orm import Session
 
 from app.api.deps import require_permiso
+from app.api.endpoints.etiquetas_shared import _geocode_envio_manual
 from app.core.database import get_db
 from app.core.exceptions import ErrorCode, api_error
+from app.core.sse import sse_publish_bg
 from app.models.usuario import Usuario
-from app.schemas.ventas_fuera_facturas import AcreditarIn, CerrarIn, DocumentosOut, FacturarIn
+from app.schemas.sale_shipments import NewShipmentIn, ShipmentIn, ShipmentsOut
+from app.schemas.ventas_fuera_facturas import AcreditarIn, AnularIn, CerrarIn, DocumentosOut, FacturarIn
 from app.schemas.ventas_fuera_pedidos import (
     CalculoIn,
     CalculoOut,
@@ -48,7 +54,7 @@ from app.schemas.ventas_fuera_pedidos import (
     PedidosOut,
     ProductoOut,
 )
-from app.services import clientes_alta
+from app.services import clientes_alta, document_history, sale_shipments
 from app.services import ventas_fuera_facturas as facturas
 from app.services import ventas_fuera_pedidos as servicio
 from app.services.odoo.credenciales import PERMISO_GESTIONAR
@@ -59,6 +65,7 @@ PERMISO = "ventas_fuera.enter_orders"
 router = APIRouter(prefix="/ventas-fuera-pedidos", tags=["Ventas por fuera (carga)"])
 _puede = require_permiso(PERMISO)
 _puede_facturar = require_permiso(facturas.PERMISO_FACTURAR)
+_puede_cargar_envio = require_permiso(sale_shipments.PERMISO_CARGAR)
 _puede_resolver = require_permiso(PERMISO_GESTIONAR)
 _Busqueda = Query(min_length=2, max_length=100, description="At least two characters")
 
@@ -217,9 +224,92 @@ def cerrar(
 
 @router.post("/{pedido_id}/abrir", response_model=PedidoOut)
 def abrir(pedido_id: Id, db: Session = Depends(get_db), usuario: Usuario = Depends(_puede)) -> PedidoOut:
-    """Back to draft, to correct a sale whose invoice was refused."""
+    """Back to draft, to correct a sale whose invoice was refused, or credited."""
     with _errores():
         return facturas.abrir(db, usuario, pedido_id)
+
+
+@router.post("/{pedido_id}/anular", response_model=PedidoOut)
+def anular(
+    pedido_id: Id, datos: AnularIn, db: Session = Depends(get_db), usuario: Usuario = Depends(_puede)
+) -> PedidoOut:
+    """Annul a sale that is not invoiced, or whose invoice was credited, and cancel its shipment."""
+    with _errores():
+        return facturas.anular(db, usuario, pedido_id, datos.motivo)
+
+
+@router.get("/{pedido_id}/envios", response_model=ShipmentsOut)
+def envios(pedido_id: Id, db: Session = Depends(get_db), usuario: Usuario = Depends(_puede)) -> ShipmentsOut:
+    """The sale's shipments, and what the window that loads one needs."""
+    with _errores():
+        return sale_shipments.view(db, usuario, pedido_id)
+
+
+@router.post(
+    "/{pedido_id}/envios",
+    response_model=ShipmentsOut,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(_puede_cargar_envio)],
+)
+def cargar_envio(
+    pedido_id: Id,
+    datos: NewShipmentIn,
+    tareas: BackgroundTasks,
+    db: Session = Depends(get_db),
+    usuario: Usuario = Depends(_puede),
+) -> ShipmentsOut:
+    """Load the sale's shipment. 409: it has one already, and `another` does not say that it is on purpose."""
+    with _errores():
+        envio = sale_shipments.load(db, usuario, pedido_id, datos)
+        return _envio_guardado(db, usuario, pedido_id, envio.shipping_id, datos, tareas, ubicar=True)
+
+
+@router.put(
+    "/{pedido_id}/envios/{shipping_id}",
+    response_model=ShipmentsOut,
+    dependencies=[Depends(_puede_cargar_envio)],
+)
+def corregir_envio(
+    pedido_id: Id,
+    shipping_id: str,
+    datos: ShipmentIn,
+    tareas: BackgroundTasks,
+    db: Session = Depends(get_db),
+    usuario: Usuario = Depends(_puede),
+) -> ShipmentsOut:
+    """Correct a shipment that nobody scanned nor sent yet."""
+    with _errores():
+        _, ubicar = sale_shipments.correct(db, usuario, pedido_id, shipping_id, datos)
+        return _envio_guardado(db, usuario, pedido_id, shipping_id, datos, tareas, ubicar=ubicar)
+
+
+def _envio_guardado(
+    db: Session,
+    usuario: Usuario,
+    pedido_id: int,
+    shipping_id: str,
+    datos: ShipmentIn,
+    tareas: BackgroundTasks,
+    *,
+    ubicar: bool,
+) -> ShipmentsOut:
+    """Save it, tell the open screens, and look for its place on the map after answering."""
+    db.commit()
+    document_history.publish(document_history.SALES_ORDER, pedido_id)
+    sse_publish_bg("etiquetas:changed", {"hint": "reload"})
+    vista = sale_shipments.view(db, usuario, pedido_id)
+    if ubicar:
+        db.close()  # the background tasks run before `get_db` gives the connection back
+        tareas.add_task(
+            _geocode_envio_manual,
+            shipping_id=shipping_id,
+            street_name=datos.street_name,
+            street_number=datos.street_number,
+            city_name=datos.city_name,
+            transporte_id=datos.transporte_id,
+            zip_code=datos.zip_code,
+        )
+    return vista
 
 
 @router.get("/{pedido_id}/documentos/{documento_id}/pdf", response_class=Response)

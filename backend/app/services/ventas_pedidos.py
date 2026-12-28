@@ -5,8 +5,8 @@ between its documents hold with two workers or two people at once. Nothing here 
 commits: before the external call, and again with its answer.
 
 - An invoice never has more than what is left to invoice, nor a credit note more than what its invoice has left.
-- Por fuera, what was credited is not invoiced again in the same pedido: a correction is a credit note and a new one.
-  An order of ML or Tienda Nube comes in once, so there it is invoiced again, once ARCA approved the credit note.
+- What was credited is invoiced again in the same pedido, once ARCA approved the credit note: other invoice data is not
+  another sale. A venta por fuera is opened again for that, or annulled.
 - Por fuera, the stock goes after the invoice: whole, given by ARCA's production, and not credited.
 """
 
@@ -135,12 +135,12 @@ def abrir_para_editar(db: Session, pedido_id: int, usuario_id: Optional[int] = N
     return pedido
 
 
-def anular(db: Session, pedido_id: int, usuario_id: Optional[int] = None) -> VentaPedido:
-    """Abandon it. One already invoiced is not annulled: it is credited."""
+def anular(db: Session, pedido_id: int, usuario_id: Optional[int] = None, motivo: Optional[str] = None) -> VentaPedido:
+    """Abandon it. One that is invoiced is credited first."""
     pedido = tomar(db, pedido_id)
     _exigir_sin_efectos(db, pedido)
     pedido.estado = ANULADO
-    _anotar(db, pedido.id, "Anuló la venta", usuario_id)
+    _anotar(db, pedido.id, f"Anuló la venta: {motivo}" if motivo else "Anuló la venta", usuario_id)
     pedido.stock_proximo_intento_el = None
     db.flush()
     return pedido
@@ -152,8 +152,7 @@ def asignar_cliente(db: Session, pedido_id: int, pricing_cust_id: int, usuario_i
     pedido = tomar(db, pedido_id)
     if pedido.canal == FUERA:
         _exigir(pedido.estado == BORRADOR, f"pedido {pedido_id} is {pedido.estado}, not {BORRADOR}")
-    if not _todo_acreditado(db, pedido):
-        _exigir_sin_documentos(db, pedido)
+    _exigir_sin_documentos(db, pedido)
     if pedido.pricing_cust_id != pricing_cust_id:
         cambio = Change(
             label="Cliente",
@@ -192,12 +191,8 @@ def _exigir_sin_efectos(db: Session, pedido: VentaPedido) -> None:
 
 def _exigir_sin_documentos(db: Session, pedido: VentaPedido) -> None:
     _exigir(pedido.estado != ANULADO, f"pedido {pedido.id} is {ANULADO}")
-    vivo = db.scalar(
-        select(VentaDocumento.id)
-        .where(VentaDocumento.pedido_id == pedido.id, VentaDocumento.estado.in_(VIVOS))
-        .limit(1)
-    )
-    _exigir(vivo is None, f"pedido {pedido.id} has document {vivo}, issued or maybe issued")
+    vigentes = en_vigor(db, pedido.id)
+    _exigir(not vigentes, f"pedido {pedido.id} has document {min(vigentes, default=None)}, issued or maybe issued")
 
 
 # --- Its documents -----------------------------------------------------------------------------------------------
@@ -207,9 +202,8 @@ def por_facturar(db: Session, pedido_id: int) -> dict[int, Decimal]:
     """What is left to invoice of each line, by its id; the ones with nothing left are not there."""
     del_pedido = VentaDocumento.pedido_id == pedido_id
     facturado = _cantidades(db, del_pedido, FACTURA)
-    canal = db.scalar(select(VentaPedido.canal).where(VentaPedido.id == pedido_id))
     # Not those whose answer is missing: ARCA may never have approved them.
-    acreditado = {} if canal == FUERA else _cantidades(db, del_pedido, NOTA_CREDITO, (EMITIDO,))
+    acreditado = _cantidades(db, del_pedido, NOTA_CREDITO, (EMITIDO,))
     lineas = db.execute(
         select(VentaPedidoLinea.id, VentaPedidoLinea.cantidad)
         .where(VentaPedidoLinea.pedido_id == pedido_id)
@@ -233,18 +227,34 @@ def por_acreditar(db: Session, factura_id: int) -> dict[int, Decimal]:
     return {linea_id: resto for linea_id, resto in restos if resto > 0}
 
 
-def _todo_acreditado(db: Session, pedido: VentaPedido) -> bool:
-    """An order of a channel that had been invoiced and has nothing in force nor being sent."""
-    estados = set(
-        db.scalars(
-            select(VentaDocumento.estado).where(VentaDocumento.pedido_id == pedido.id, VentaDocumento.estado.in_(VIVOS))
+def acreditadas(db: Session, pedido_id: int) -> set[int]:
+    """Its invoices that ARCA's credit notes left at nothing."""
+    # By the whole quantity: once the pedido is corrected, the lines of an old document have no line of it.
+    documentos = db.execute(
+        select(
+            VentaDocumento.id, VentaDocumento.clase, VentaDocumento.origen_id, func.sum(VentaDocumentoLinea.cantidad)
+        )
+        .join(VentaDocumentoLinea, VentaDocumentoLinea.documento_id == VentaDocumento.id)
+        .where(VentaDocumento.pedido_id == pedido_id, VentaDocumento.estado == EMITIDO)
+        .group_by(VentaDocumento.id)
+    ).all()
+    facturado = {id_: cantidad for id_, clase, _, cantidad in documentos if clase == FACTURA}
+    acreditado: dict[int, Decimal] = {}
+    for _, clase, origen_id, cantidad in documentos:
+        if clase == NOTA_CREDITO:
+            acreditado[origen_id] = acreditado.get(origen_id, Decimal(0)) + cantidad
+    return {id_ for id_, cantidad in facturado.items() if acreditado.get(id_, 0) >= cantidad}
+
+
+def en_vigor(db: Session, pedido_id: int) -> set[int]:
+    """Its documents issued or being sent, without the invoices wholly credited and their notes."""
+    fuera = acreditadas(db, pedido_id)
+    vivos = db.execute(
+        select(VentaDocumento.id, VentaDocumento.origen_id).where(
+            VentaDocumento.pedido_id == pedido_id, VentaDocumento.estado.in_(VIVOS)
         )
     )
-    return (
-        pedido.canal != FUERA
-        and estados == {EMITIDO}
-        and por_facturar(db, pedido.id) == {linea.id: linea.cantidad for linea in pedido.lineas}
-    )
+    return {id_ for id_, origen_id in vivos if id_ not in fuera and origen_id not in fuera}
 
 
 def _cantidades(db: Session, de: Any, clase: str, estados: tuple[str, ...] = VIVOS) -> dict[int, Decimal]:
@@ -635,7 +645,7 @@ def reintentar_stock(db: Session, pedido_id: int, estado: str, error: str, cuand
 def _exigir_facturado(db: Session, pedido: VentaPedido) -> None:
     documentos = db.execute(
         select(VentaDocumento.clase, VentaDocumento.estado, VentaDocumento.ambiente).where(
-            VentaDocumento.pedido_id == pedido.id, VentaDocumento.estado.in_(VIVOS)
+            VentaDocumento.id.in_(en_vigor(db, pedido.id))
         )
     ).all()
     _exigir(not por_facturar(db, pedido.id), f"pedido {pedido.id} is not wholly invoiced")

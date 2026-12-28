@@ -16,6 +16,7 @@ from datetime import datetime, UTC
 from typing import List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
@@ -27,6 +28,7 @@ from app.models.logistica import Logistica
 from app.models.transporte import Transporte
 from app.models.operador import Operador
 from app.models.operador_actividad import OperadorActividad
+from app.services import sale_shipments
 from app.services.etiquetas.logistica_historial_consulta import (
     historial_de_etiqueta,
     motivo_no_deshacer,
@@ -657,7 +659,13 @@ def toggle_flag_envio(
         etiqueta.flag_envio_at = None
         etiqueta.flag_envio_usuario_id = None
 
+    ventas = (
+        sale_shipments.note_flag(db, [shipping_id], payload.flag_envio, payload.motivo, current_user.id)
+        if payload.flag_envio != valor_anterior
+        else set()
+    )
     db.commit()
+    sale_shipments.publish(ventas)
     sse_publish_bg("etiquetas:changed", {"hint": "reload"})
 
     return {
@@ -707,12 +715,21 @@ def toggle_flag_envio_masivo(
             EtiquetaEnvio.flag_envio_usuario_id: None,
         }
 
+    # Before the update: the sale's history says only what changed.
+    changed = db.scalars(
+        select(EtiquetaEnvio.shipping_id).where(
+            EtiquetaEnvio.shipping_id.in_(payload.shipping_ids),
+            EtiquetaEnvio.flag_envio.is_distinct_from(payload.flag_envio or None),
+        )
+    ).all()
     updated = (
         db.query(EtiquetaEnvio)
         .filter(EtiquetaEnvio.shipping_id.in_(payload.shipping_ids))
         .update(update_values, synchronize_session="fetch")
     )
+    ventas = sale_shipments.note_flag(db, changed, payload.flag_envio, payload.motivo, current_user.id)
     db.commit()
+    sale_shipments.publish(ventas)
     sse_publish_bg("etiquetas:changed", {"hint": "reload"})
 
     return {

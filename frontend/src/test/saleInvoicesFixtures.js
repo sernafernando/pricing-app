@@ -44,9 +44,13 @@ const ISSUED = {
   total: '1469.82',
   tiene_pdf: true,
 };
+const NOTE = { ...ISSUED, id: 72, clase: 'nota_credito', origen_id: 71, numero: '00001-00000002', cae: '76510000000002' };
 const answer = (documentos, changes = {}) => ({
   ambiente: 'homologation',
   puede_facturar: false,
+  sale_state: 'confirmado',
+  needs_decision: false,
+  can_cancel: true,
   motivos: [],
   receptor: RECEIVER,
   total: '1469.82',
@@ -60,8 +64,8 @@ export const REASONS = [
 ];
 
 export const INVOICES = {
-  ready: answer([], { puede_facturar: true }),
-  blocked: answer([], { motivos: REASONS }),
+  ready: answer([], { puede_facturar: true, sale_state: 'borrador' }),
+  blocked: answer([], { motivos: REASONS, sale_state: 'borrador' }),
   sending: answer([DOCUMENT]),
   noAnswer: answer([{ ...DOCUMENT, sin_respuesta: true }]),
   toSolve: answer([{ ...DOCUMENT, sin_respuesta: true, necesita_persona: true, puede_resolver: true }]),
@@ -74,11 +78,11 @@ export const INVOICES = {
     [{ ...DOCUMENT, estado: 'rechazado', error: 'ARCA: 10015 - El CUIT del receptor no figura en el padrón.' }],
     { puede_facturar: true },
   ),
-  issued: answer([{ ...ISSUED, puede_acreditar: true }]),
-  credited: answer([
-    ISSUED,
-    { ...ISSUED, id: 72, clase: 'nota_credito', origen_id: 71, numero: '00001-00000002', cae: '76510000000002' },
-  ]),
+  issued: answer([{ ...ISSUED, puede_acreditar: true }], { can_cancel: false }),
+  credited: answer([ISSUED, NOTE], { needs_decision: true }),
+  // Opened again after its credit note, to correct its data.
+  reopened: answer([ISSUED, NOTE], { sale_state: 'borrador', puede_facturar: true }),
+  cancelled: answer([ISSUED, NOTE], { sale_state: 'anulado', can_cancel: false }),
 };
 
 /** The invoice of a sale as the list of sales carries it (`pedidos[].factura`). */

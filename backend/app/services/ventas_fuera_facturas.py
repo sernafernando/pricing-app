@@ -7,6 +7,8 @@ answers at once, and closing the page changes nothing. Only `cerrar` calls Odoo,
 - ARCA's homologation only: with any other `ODOO_ARCA_AMBIENTE` nothing is invoiced. Production needs its own change.
 - One sale, one invoice: asking again, from another tab or another person, finds the same document. A refused one is
   sent again with its own `clave`, never as a new one.
+- Its credit note leaves the sale without an invoice, and somebody says how it goes on: opened again to correct its data
+  and invoice it (`abrir`), or annulled (`anular`). Neither the note nor a new invoice touch its shipment.
 - One that waits for a person: the administrators of Odoo, who were told, ask for it again or close it with a note.
 - Why one cannot be invoiced, and its receiver's data: `services/ventas_fuera_motivos`.
 - A test invoice never discounts real stock: the sale's stock step is left in `no_aplica`.
@@ -24,8 +26,10 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
 from app.core.config import settings
+from app.core.sse import sse_publish_bg
 from app.models.usuario import Usuario
 from app.models.venta_pedido import (
+    ANULADO,
     BORRADOR,
     CONFIRMADO,
     EMITIDO,
@@ -48,6 +52,7 @@ from app.services import (
     document_history,
     ventas_documentos_envio,
     ventas_fuera_motivos,
+    sale_shipments,
     ventas_fuera_pedidos,
     ventas_pedidos,
 )
@@ -92,15 +97,28 @@ def _vista(db: Session, usuario: Usuario, pedido: VentaPedido) -> DocumentosOut:
     permisos = PermisosService(db)
     puede = permisos.tiene_permiso(usuario, PERMISO_FACTURAR)
     resuelve = permisos.tiene_permiso(usuario, PERMISO_GESTIONAR)
-    factura = next((d for d, _ in documentos if d.clase == FACTURA and d.estado in VIVOS), None)
+    sin_efecto = ventas_pedidos.acreditadas(db, pedido.id)
+    factura = next(
+        (d for d, _ in documentos if d.clase == FACTURA and d.estado in VIVOS and d.id not in sin_efecto), None
+    )
+    por_decidir = _por_decidir(pedido, [d for d, _ in documentos], sin_efecto)
     cliente = ventas_fuera_motivos.leer_cliente(db, pedido.pricing_cust_id)
-    motivos = [] if factura else ventas_fuera_motivos.motivos(db, pedido, cliente)
+    motivos = (
+        [] if factura or por_decidir or pedido.estado == ANULADO else ventas_fuera_motivos.motivos(db, pedido, cliente)
+    )
     acreditadas = {d.origen_id for d, _ in documentos if d.clase == NOTA_CREDITO and d.estado in VIVOS}
     autores = _nombres(db, {u for d, _ in documentos for u in (d.creado_por_usuario_id, d.resuelto_por_usuario_id)})
     return DocumentosOut(
         ambiente=settings.ODOO_ARCA_AMBIENTE,
         actualizado_el=pedido.actualizado_el,
-        puede_facturar=puede and factura is None and not motivos and pedido.estado in (BORRADOR, CONFIRMADO),
+        puede_facturar=puede
+        and factura is None
+        and not por_decidir
+        and not motivos
+        and pedido.estado in (BORRADOR, CONFIRMADO),
+        sale_state=pedido.estado,
+        needs_decision=por_decidir,
+        can_cancel=pedido.estado != ANULADO and factura is None and pedido.stock_estado in (NO_APLICA, PENDIENTE),
         motivos=motivos,
         receptor=_receptor_a_la_vista(cliente, factura),
         total=_totales(pedido.lineas).total,
@@ -115,6 +133,12 @@ def _vista(db: Session, usuario: Usuario, pedido: VentaPedido) -> DocumentosOut:
             for d, tiene_pdf in documentos
         ],
     )
+
+
+def _por_decidir(pedido: VentaPedido, documentos: list[VentaDocumento], sin_efecto: set[int]) -> bool:
+    """Its last invoice was credited, and nobody said yet whether the sale goes on."""
+    ultima = next((d for d in reversed(documentos) if d.clase == FACTURA), None)
+    return pedido.estado == CONFIRMADO and ultima is not None and ultima.id in sin_efecto
 
 
 def _documento(
@@ -190,6 +214,9 @@ def facturar(db: Session, usuario: Usuario, pedido_id: int, leido_el: datetime, 
     pedido = _tomar(db, usuario, pedido_id)
     suma = _totales(pedido.lineas).total
     factura = _ultimo(db, pedido.id, FACTURA)
+    # A credited one is out of the way once the sale was opened again. Until then nothing else is issued.
+    if factura is not None and pedido.estado == BORRADOR and factura.id in ventas_pedidos.acreditadas(db, pedido.id):
+        factura = None
     if factura is not None and factura.estado in VIVOS:
         # A second click, or somebody else's: the same document.
         if suma != total:
@@ -237,7 +264,7 @@ def acreditar(db: Session, usuario: Usuario, pedido_id: int, documento_id: int, 
 
 
 def abrir(db: Session, usuario: Usuario, pedido_id: int) -> PedidoOut:
-    """Back to draft, to correct one whose invoice was refused."""
+    """Back to draft, to correct one whose invoice was refused, or credited: it is invoiced again."""
     pedido = _tomar(db, usuario, pedido_id)
     try:
         ventas_pedidos.abrir_para_editar(db, pedido.id, usuario.id)
@@ -245,6 +272,27 @@ def abrir(db: Session, usuario: Usuario, pedido_id: int) -> PedidoOut:
         raise CambioAjeno("Esa venta ya no se puede corregir: está anulada, facturada o facturándose.") from error
     db.commit()
     document_history.publish(SALES_ORDER, pedido.id)
+    return ventas_fuera_pedidos.leer(db, usuario, pedido.id)
+
+
+def anular(db: Session, usuario: Usuario, pedido_id: int, motivo: str) -> PedidoOut:
+    """There is no sale any more, so its shipment is cancelled too, unless it is already on its way. Asked again, it is
+    the same."""
+    pedido = _tomar(db, usuario, pedido_id)
+    if pedido.estado != ANULADO:
+        if ventas_pedidos.en_vigor(db, pedido.id):
+            raise CambioAjeno(
+                "Esta venta está facturada o facturándose: para anularla, primero hacé la nota de crédito."
+            )
+        try:
+            ventas_pedidos.anular(db, pedido.id, usuario.id, motivo)
+        except CambioInvalido as error:
+            raise CambioAjeno("El stock de esta venta ya se movió en GBP: avisale a Sistemas para anularla.") from error
+        cancelados = sale_shipments.cancel_for_sale(db, pedido.id, motivo, usuario.id)
+        db.commit()
+        document_history.publish(SALES_ORDER, pedido.id)
+        if cancelados:
+            sse_publish_bg("etiquetas:changed", {"hint": "reload"})
     return ventas_fuera_pedidos.leer(db, usuario, pedido.id)
 
 
@@ -308,11 +356,12 @@ def _tomar_sin_respuesta(
 
 
 def _ultimo(db: Session, pedido_id: int, clase: str, origen_id: Optional[int] = None) -> Optional[VentaDocumento]:
-    """The document that counts: the one alive, or else the newest."""
+    """The document that counts: the one in force, or else the newest."""
     de = [VentaDocumento.pedido_id == pedido_id, VentaDocumento.clase == clase]
+    vigentes = ventas_pedidos.en_vigor(db, pedido_id)
     if origen_id is not None:
         de.append(VentaDocumento.origen_id == origen_id)
-    consulta = select(VentaDocumento).where(*de).order_by(VentaDocumento.estado.in_(VIVOS).desc())
+    consulta = select(VentaDocumento).where(*de).order_by(VentaDocumento.id.in_(vigentes).desc())
     return db.scalars(
         consulta.order_by(VentaDocumento.id.desc()).limit(1).execution_options(populate_existing=True)
     ).one_or_none()

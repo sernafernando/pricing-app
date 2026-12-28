@@ -108,7 +108,8 @@ const getMlStatusClass = (status) => {
 
 // ────────────────────────────────────────────────────────────────
 
-export default function TabEnviosFlex({ operador = null }) {
+/** `fecha` y `envio`: con los que abre, cuando se llega desde el envío de una venta. */
+export default function TabEnviosFlex({ operador = null, fecha = '', envio = '' }) {
   const { tienePermiso } = usePermisos();
 
   // Permisos envíos flex
@@ -141,11 +142,11 @@ export default function TabEnviosFlex({ operador = null }) {
   const abortRef = useRef(null);
 
   // Filtros
-  const [fechaDesde, setFechaDesde] = useState(todayStr());
-  const [fechaHasta, setFechaHasta] = useState(todayStr());
-  const [filtroRapidoActivo, setFiltroRapidoActivo] = useState('hoy');
+  const [fechaDesde, setFechaDesde] = useState(fecha || todayStr());
+  const [fechaHasta, setFechaHasta] = useState(fecha || todayStr());
+  const [filtroRapidoActivo, setFiltroRapidoActivo] = useState(fecha ? 'custom' : 'hoy');
   const [mostrarDropdownFecha, setMostrarDropdownFecha] = useState(false);
-  const [fechaTemporal, setFechaTemporal] = useState({ desde: todayStr(), hasta: todayStr() });
+  const [fechaTemporal, setFechaTemporal] = useState({ desde: fecha || todayStr(), hasta: fecha || todayStr() });
   const [filtroCordon, setFiltroCordon] = useState('');
   const [filtroLogistica, setFiltroLogistica] = useState('');
   const [filtroMlStatus, setFiltroMlStatus] = useState('');
@@ -157,7 +158,7 @@ export default function TabEnviosFlex({ operador = null }) {
   const [soloTurbo, setSoloTurbo] = useState(false);
   const [soloFlag, setSoloFlag] = useState(false);
   const [soloDemora, setSoloDemora] = useState(false);
-  const [search, setSearch] = useState('');
+  const [search, setSearch] = useState(envio);
   const debouncedSearch = useDebounce(search, 400);
 
   // Filtros rápidos de fecha (copiados del Dashboard)

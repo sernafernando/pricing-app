@@ -78,6 +78,9 @@ class EtiquetaEnvio(Base):
     manual_phone = Column(String(100), nullable=True)  # Teléfono del destinatario
     manual_deposito_mensaje = Column(Text, nullable=True)  # Nota interna para depósito (NO se imprime en la etiqueta)
 
+    # The venta por fuera of Pricing it was loaded from (`services/sale_shipments`).
+    sale_order_id = Column(Integer, ForeignKey("ventas_pedidos.id", ondelete="RESTRICT"), nullable=True)
+
     # Datos enriquecidos del ML webhook (background enrichment post-upload)
     latitud = Column(Float, nullable=True)
     longitud = Column(Float, nullable=True)
@@ -167,6 +170,11 @@ class EtiquetaEnvio(Base):
             "ix_etiquetas_envio_pedido",
             "pedido_compra_id",
             postgresql_where="pedido_compra_id IS NOT NULL",
+        ),
+        Index(
+            "ix_etiquetas_envio_sale_order_id",
+            "sale_order_id",
+            postgresql_where="sale_order_id IS NOT NULL",
         ),
         CheckConstraint(
             "tipo_envio IN ('cliente','retiro_proveedor')",

@@ -151,6 +151,9 @@ class Settings(BaseSettings):
     ODOO_PUNTO_VENTA: int = 1
     # Which ARCA Odoo has to be in: `homologation` or `production`. With any other nothing is invoiced.
     ODOO_ARCA_AMBIENTE: str = "homologation"
+    # Loading a shipment from a venta por fuera. Off while those sales are tests: the shipment is a real one, and
+    # Preparación would send it.
+    SALE_SHIPMENTS_ENABLED: bool = False
     # Company mail (handoffs/mail-imap-plan.md): comma-separated Fernet keys, newest first, that encrypt the stored
     # mailbox passwords (`app.core.secretos.cifrador_mail`); never in the database. Unset: no mailbox can be saved.
     MAIL_CREDENTIALS_KEYS: Optional[str] = None

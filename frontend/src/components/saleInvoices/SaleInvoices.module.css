@@ -90,6 +90,14 @@
   font-variant-numeric: tabular-nums;
 }
 
+.cost {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--spacing-xs) var(--spacing-sm);
+}
+
 .sending {
   display: flex;
   align-items: flex-start;
@@ -136,6 +144,7 @@
   padding-left: var(--spacing-md);
 }
 
+.figures a,
 .reasons a {
   color: inherit;
   text-decoration: underline;
@@ -147,6 +156,11 @@
   align-items: center;
   justify-content: flex-end;
   gap: var(--spacing-sm);
+}
+
+.choices {
+  composes: buttons;
+  margin-top: var(--spacing-sm);
 }
 
 .badge {
@@ -168,6 +182,16 @@
 
 .amount {
   white-space: nowrap;
+}
+
+.field {
+  composes: input from '../../styles/forms-tesla.css';
+  width: 100%;
+}
+
+.choice {
+  composes: select from '../../styles/forms-tesla.css';
+  width: 100%;
 }
 
 .reason {

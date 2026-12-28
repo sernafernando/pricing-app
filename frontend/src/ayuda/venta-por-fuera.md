@@ -48,7 +48,32 @@ Al abrir una venta guardada aparece la caja **Factura** (al costado en la comput
 - **Sin respuesta:** todavía no se sabe si se emitió. Se sigue preguntando sola; si hace falta, le avisa a un administrador. **No la factures en otro lado**, porque podría quedar dos veces.
 - **La revisa un administrador:** quien administra Odoo tiene ahí dos botones. **Preguntar de nuevo** le vuelve a preguntar a Odoo en el momento. **Cerrar sin factura** pide una nota con lo que se encontró y la cierra también en Odoo, para que no se pueda emitir más; después la venta se puede facturar otra vez. Si en Odoo ya estaba emitida, la muestra como emitida en lugar de cerrarla. Si Odoo la está mandando en ese momento, no la cierra: esperá unos minutos. Si puede haberse emitido, tampoco: **avisale a Sistemas**, con el número de la venta y lo que encontraste en ARCA. Ellos lo resuelven en Odoo y, cuando te confirmen que no se emitió (o que se anuló), la cerrás. Si te dicen que se emitió, tocá **Preguntar de nuevo** y queda como **Emitida**, con su número y su PDF. En una nota de crédito el botón dice **Cerrar sin nota de crédito**. **Cerrala solo si ya se comprobó en ARCA que no se emitió, o que se anuló allá.**
 - **Apareció emitida:** si una factura rechazada o cerrada termina emitida, pasa sola a **Emitida**, queda en el historial y le llega un aviso a quien la pidió y a los administradores. Revisá que la venta siga siendo la misma; si no va, hacé la nota de crédito.
-- **Nota de crédito:** anula la factura completa y pide el motivo. Para corregir una venta ya facturada, hacé la nota de crédito y cargá una venta nueva.
+- **Nota de crédito:** anula la factura completa y pide el motivo. Después la caja dice **Esta venta quedó sin factura** y hay que elegir cómo sigue:
+  - **Corregir los datos y volver a facturar**, si la venta sigue y lo que estaba mal era el cliente, el CUIT, un producto o un precio. Vuelve a ser un borrador con el mismo número: corregila, guardala y tocá **Facturar**.
+  - **Anular la venta**, si ya no hay venta.
+
+## Envío
+
+Si está habilitado, al abrir una venta guardada aparece la caja **Envío**, debajo de **Factura**. El envío se puede cargar **antes de facturar**. Mientras la página está en pruebas, viene apagado: los envíos son de verdad y los vería Preparación.
+
+1. Tocá **Cargar envío**. Se abre la misma ventana que en **Preparación → Pedidos Pendientes**, con el nombre, el teléfono y la dirección del cliente ya puestos.
+2. Revisá la dirección, elegí la **Logística** y, si va al interior, el **Transporte**. Tocá **Crear envío**.
+3. El envío queda en **Preparación → Envíos Flex**, como cualquier otro. Desde la caja, tocá su número para verlo ahí o **Imprimir etiqueta** para imprimir una por bulto: sale con los productos de la venta.
+
+- **Corregir:** se puede hasta que se pistolea o sale. Después, se corrige en Envíos Flex.
+- **Cargar otro envío:** solo si la venta sale en dos envíos. Los dos se pagan.
+- **Si cambia el cliente de la venta**, el envío no cambia solo: la caja avisa a nombre de quién quedó. Si va a otro lado, tocá **Corregir**. Si está bien, tocá **Corregir** y **Guardar** sin cambiar nada, y el aviso se va.
+- **La nota de crédito no toca el envío.** Al volver a facturar, la venta sigue con el mismo.
+- **Costo y markup:** quien puede ver costos de envíos ve cuánto cobra el transporte y de dónde sale: **Envío real**, **Envío estimado** o **Envío sin costo**. Quien además ve markups tiene el **Markup con el envío**: cuenta siempre ese costo, lo pague el cliente o lo paguemos nosotros. Los precios se siguen poniendo con el markup de los productos.
+
+En Envíos Flex, el envío de una venta dice **Sin facturar** hasta que la venta tiene su factura emitida.
+
+## Anular una venta
+
+Tocá **Anular la venta** (al lado de **Guardar borrador**, o en la caja **Factura** después de una nota de crédito) y escribí el motivo. No se puede deshacer.
+
+- Si la venta está facturada, primero hay que hacer la nota de crédito.
+- Si tiene un envío que todavía no se pistoleó ni salió, también se cancela. Si ya se pistoleó o salió, **no se cancela solo**: la caja **Envío** lo dice, y hay que avisarle a Preparación.
 
 ## Ventas cargadas
 
@@ -64,7 +89,7 @@ Al abrir una venta guardada aparece su chat, con lo más nuevo arriba. **Es inte
 - **Mencionar a alguien:** escribí **@** y elegí su nombre. Le llega un aviso a la campana que abre esa venta. Se ofrecen solo personas que pueden ver la venta y tienen la campana de notificaciones.
 - **Adjuntar:** PDF, imágenes (JPG, PNG, WebP), Word o Excel, hasta 10 archivos y 14 MB en total por mensaje.
 - **Editar o eliminar:** solo tus mensajes. Queda la marca **editado** o **Mensaje eliminado**; al eliminarlo se borran también sus archivos. El aviso que ya le llegó a alguien por una mención no se borra.
-- **Historial:** se escribe solo y nadie lo puede cambiar. Dice quién creó, corrigió o confirmó la venta, y en cada corrección el valor anterior y el nuevo del cliente, el vendedor, los productos, las cantidades y los precios.
+- **Historial:** se escribe solo y nadie lo puede cambiar. Dice quién creó, corrigió, confirmó o anuló la venta y qué pasó con su envío, y en cada corrección el valor anterior y el nuevo del cliente, el vendedor, los productos, las cantidades y los precios.
 
 ## Preguntas frecuentes
 
@@ -84,7 +109,9 @@ Al abrir una venta guardada aparece su chat, con lo más nuevo arriba. **Es inte
 
 **Dice "Guardá los cambios antes de facturar".** Se factura lo que está guardado. Tocá **Guardar borrador** y después **Facturar**.
 
-**¿Por qué no aparece el botón Facturar?** Porque tu usuario no tiene ese permiso, o porque la venta ya tiene una factura emitida o en camino.
+**¿Por qué no aparece el botón Cargar envío?** Porque todavía no está habilitado, porque tu usuario no tiene ese permiso o porque la venta está anulada.
+
+**¿Por qué no aparece el botón Facturar?** Porque tu usuario no tiene ese permiso, porque la venta ya tiene una factura emitida o en camino, o porque está anulada.
 
 **¿Por qué dice "La revisa un administrador"?** Porque no se pudo saber si la factura se emitió y tiene que mirarlo una persona. Ya se le avisó.
 
