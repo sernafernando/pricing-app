@@ -35,12 +35,17 @@ def waha(monkeypatch):
         "falla": None,
         "excepcion": None,
         "sesion": "WORKING",
+        "sesion_falla": None,
         "me": {"id": "5491100000860@c.us"},
         "al_editar": None,
     }
 
     def contestar(request: httpx.Request) -> httpx.Response:
         if request.method == "GET":
+            if estado["sesion_falla"] == "timeout":
+                raise httpx.ReadTimeout("no answer", request=request)
+            if estado["sesion_falla"]:
+                return httpx.Response(estado["sesion_falla"], json={"error": "boom"})
             return httpx.Response(200, json={"status": estado["sesion"], "me": estado["me"]})
         estado["pedidos"].append((request.method, request.url.raw_path.decode(), json.loads(request.content)))
         if estado["al_editar"]:
@@ -105,7 +110,7 @@ def test_edits_it_on_its_own_line_and_keeps_the_text_it_had(
         ("PUT", f"/api/Ventas_Prueba/chats/{jid}/messages/true_{jid}_M{chat.id}", {"text": NUEVO})
     ]
     db.refresh(m)
-    assert m.body == NUEVO and m.edited_at is not None
+    assert m.body == NUEVO and m.edited_at is not None and r.json()["editado_at"]
     assert [h["texto"] for h in m.edit_history] == [VIEJO]
     fila = db.query(Auditoria).one()
     assert (fila.tipo_accion, fila.usuario_id, fila.entidad_tipo, fila.entidad_id) == (
@@ -260,6 +265,7 @@ def test_no_clear_answer_says_it_may_have_been_edited(
     responder,
     waha,
     db,
+    active_user,
     fallo,
     status,
 ):
@@ -268,7 +274,20 @@ def test_no_clear_answer_says_it_may_have_been_edited(
     r = _editar(client, auth_headers, m)
     assert (r.status_code, r.json()["codigo"]) == (status, "envio_incierto")
     assert "puede haberse editado" in r.json()["detail"]
-    assert _intacto(db, m)
+    db.refresh(m)
+    assert (m.body, m.edited_at) == (VIEJO, None)
+    fila = db.query(Auditoria).one()  # if it was made, the webhook brings it without saying who
+    assert (fila.usuario_id, fila.valores_anteriores) == (active_user.id, {"texto": VIEJO})
+    assert (fila.valores_nuevos["texto"], fila.valores_nuevos["incierto"]) == (NUEVO, True)
+
+
+@pytest.mark.parametrize("fallo,status", [(500, 502), ("timeout", 504)])
+def test_a_line_that_cannot_be_read_edits_nothing(client, auth_headers, lineas, responder, waha, db, fallo, status):
+    m = _mensaje(db, lineas["general"])
+    waha["sesion_falla"] = fallo
+    r = _editar(client, auth_headers, m)
+    assert r.status_code == status and "codigo" not in r.json()
+    assert waha["pedidos"] == [] and _intacto(db, m)
 
 
 def test_another_sellers_customer_is_asked_first(

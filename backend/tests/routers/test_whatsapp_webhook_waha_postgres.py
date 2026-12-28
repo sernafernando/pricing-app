@@ -744,6 +744,12 @@ def test_an_older_edit_that_arrives_late_does_not_come_back(client, sesiones, sa
     assert _texto(sesiones) == ("segunda", _min(5), ["x" * 12])
 
 
+def test_an_edit_back_to_the_stored_text_that_arrives_first_still_wins(client, sesiones, saliente) -> None:
+    _post(client, _editado("OUT1", "x" * 12, minuto=5))
+    _post(client, _editado("OUT1", "en el medio", minuto=2))
+    assert _texto(sesiones) == ("x" * 12, _min(5), None)
+
+
 def test_a_customer_never_edits_our_message(client, sesiones, saliente) -> None:
     _post(client, _editado("OUT1", "trampa", minuto=1, from_me=False))
     assert _texto(sesiones)[0] == "x" * 12

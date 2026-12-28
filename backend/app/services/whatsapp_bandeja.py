@@ -139,6 +139,7 @@ class Mensaje:
     # Ours only: when the customer's phone received and read it; None = not yet, or not known (never made up).
     delivered_at: Optional[datetime] = None
     read_at: Optional[datetime] = None
+    editado_at: Optional[datetime] = None
     editable_hasta: Optional[datetime] = None  # `editable_hasta`: None = never
 
 
@@ -791,6 +792,7 @@ def _mensaje(m: WhatsappMessage, citados: Dict[str, List[WhatsappMessage]]) -> M
         cita=cita,
         delivered_at=m.delivered_at,
         read_at=m.read_at,
+        editado_at=m.edited_at,
         editable_hasta=editable_hasta(m),
     )
 

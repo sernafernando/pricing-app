@@ -151,6 +151,7 @@ class MensajeOut(BaseModel):
     # Ours only: when the customer's phone received and read it. None = not yet, or not known (never made up).
     delivered_at: Optional[datetime] = None
     read_at: Optional[datetime] = None
+    editado_at: Optional[datetime] = None  # the last edit: which of two copies of the message is the newer
     # A text of ours: WhatsApp lets it be edited until then. None = never.
     editable_hasta: Optional[datetime] = None
 

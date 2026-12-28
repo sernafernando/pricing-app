@@ -5,7 +5,8 @@ import PreguntaAjeno from './PreguntaAjeno';
 import { motivo } from './formato';
 import styles from './WhatsappBandeja.module.css';
 
-// No answer, or one that is not ours (a proxy's page): WhatsApp may have made the change.
+// Wider than the reply box's `envioIncierto`: no answer at all, or one that is not ours (a proxy's page), counts too.
+// Here saying "maybe" costs nothing, since saving the same text again is harmless.
 const incierto = (error) => {
   const { status, data } = error?.response ?? {};
   return status == null || data?.codigo === 'envio_incierto' || (status >= 500 && typeof data?.detail !== 'string');
@@ -15,11 +16,11 @@ const incierto = (error) => {
  * The box that changes a text we sent (owner 28/12), in place of the reply box while it is open: the check or Enter
  * (on the computer) saves it through `PUT /whatsapp/mensajes/{id}`; the X or Escape leave it as it was. When WhatsApp
  * refuses it says why; without a clear answer it says it may have been edited and asks the thread again. Saving the
- * same text twice is harmless, so it can be tried again.
+ * same text twice is harmless, so it can be tried again. `guardando` lives in the chat, which holds the other edits and
+ * quotes back until the answer arrives.
  */
-export default function EditarMensaje({ mensaje, esTelefono, onCerrar, onEditado, onIncierto }) {
+export default function EditarMensaje({ mensaje, esTelefono, guardando, onGuardando, onCerrar, onEditado, onIncierto }) {
   const [texto, setTexto] = useState(mensaje.texto);
-  const [guardando, setGuardando] = useState(false);
   const [aviso, setAviso] = useState(null);
   const [vendedor, setVendedor] = useState(null); // the other seller's name while asking
   const caja = useRef(null);
@@ -35,7 +36,7 @@ export default function EditarMensaje({ mensaje, esTelefono, onCerrar, onEditado
   const guardar = (confirmar = false) => {
     if (!listo || enCurso.current) return;
     enCurso.current = true;
-    setGuardando(true);
+    onGuardando(true);
     setAviso(null);
     api
       .put(`/whatsapp/mensajes/${mensaje.id}`, { texto: nuevo, ...(confirmar ? { confirmar_cliente_ajeno: true } : {}) })
@@ -53,7 +54,7 @@ export default function EditarMensaje({ mensaje, esTelefono, onCerrar, onEditado
       })
       .finally(() => {
         enCurso.current = false;
-        setGuardando(false);
+        onGuardando(false);
       });
   };
 

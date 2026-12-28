@@ -155,7 +155,7 @@ describe('editing a sent message', () => {
     expect(within(conv).queryByRole('textbox', { name: 'Editar mensaje' })).not.toBeInTheDocument();
   });
 
-  it('Enter saves on the computer and adds a line on the phone', async () => {
+  it('Enter saves on the computer', async () => {
     const { user, caja } = await editando();
     await user.type(caja, '!{Enter}');
     await waitFor(() => expect(ediciones()).toHaveLength(1));
@@ -167,6 +167,19 @@ describe('editing a sent message', () => {
     await user.type(caja, '{Enter}Chau');
     expect(caja).toHaveValue(`${VIEJO}\nChau`);
     expect(ediciones()).toEqual([]);
+  });
+
+  it('while it saves, no other message can be edited or quoted; if it fails they are back', async () => {
+    let fallar;
+    guardar = () => new Promise((_, rechazar) => (fallar = rechazar));
+    const { user, conv, caja } = await editando();
+    await user.type(caja, '!{Enter}');
+    expect(within(conv).getByText('Guardando…')).toBeInTheDocument();
+    expect(within(conv).queryByRole('button', { name: EDITAR })).not.toBeInTheDocument();
+    expect(within(conv).queryByRole('button', { name: 'Responder este mensaje' })).not.toBeInTheDocument();
+    await act(async () => fallar(falla(502, { detail: 'WhatsApp no aceptó el cambio' })));
+    expect(within(conv).getByRole('alert')).toHaveTextContent('No se editó: WhatsApp no aceptó el cambio');
+    expect(within(conv).getByRole('button', { name: EDITAR })).toBeInTheDocument();
   });
 
   it('when WhatsApp refuses, the original stays and it says why', async () => {

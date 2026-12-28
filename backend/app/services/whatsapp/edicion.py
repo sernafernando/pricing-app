@@ -4,7 +4,8 @@ From the inbox: a text of ours, up to 15 minutes after it was sent, by whoever m
 checks as a send (the line working and its own phone connected; another seller's customer asked first).
 From elsewhere (the phone, the customer, or our own edit coming back): WAHA's `message.edited`, through the webhook.
 Both end in `aplicar`: the message shows the new text, the one it had goes to `edit_history`. An edit made here is also
-audited with the text before and after."""
+audited with the text before and after, and so is one WhatsApp did not confirm (`incierto`): if it was made, the
+webhook brings it without saying who asked."""
 
 from __future__ import annotations
 
@@ -46,10 +47,13 @@ def _momento(respuesta: dict[str, Any]) -> datetime:
 
 def aplicar(m: WhatsappMessage, texto: str, cuando: datetime) -> bool:
     """Put `texto`, written at `cuando`, on the stored message (its row locked by the caller). False when nothing
-    changes: it already says so (an event told twice, our own edit coming back), or a later edit is already there."""
+    to show changes: it already says so (an event told twice, our own edit coming back), or a later edit is already there."""
     ultima = envios._aware(m.edited_at)
-    if m.body == texto or (ultima is not None and cuando < ultima):
+    if ultima is not None and cuando < ultima:
         return False
+    if m.body == texto:  # its time is kept all the same: an older edit that arrives later must not win
+        m.edited_at = cuando
+        return ultima is None
     m.edit_history = [*(m.edit_history or []), {"texto": m.body, "hasta": cuando.isoformat()}]
     m.body, m.edited_at = texto, cuando
     return True
@@ -92,8 +96,20 @@ def editar_texto(
         return chat.id
 
     # read now: no query (nor pooled connection) while WAHA answers
-    chat_id, jid, waha_id, anterior = chat.id, chat.jid, m.waha_id, m.body
-    phone_id, etiqueta, linea = phone.id, phone.label, envios.copia_de_linea(phone)
+    chat_id, jid, waha_id, linea = chat.id, chat.jid, m.waha_id, envios.copia_de_linea(phone)
+    registro = Auditoria(
+        **de_entidad(TipoAccion.WHATSAPP_MENSAJE_EDITADO, chat_id),
+        usuario_id=usuario.id,
+        tipo_accion=TipoAccion.WHATSAPP_MENSAJE_EDITADO,
+        valores_anteriores={"texto": m.body},
+        valores_nuevos={
+            "mensaje_id": mensaje_id,
+            "phone_id": phone.id,
+            "linea": phone.label,
+            "texto": texto,
+            **({"cliente_ajeno": True, "vendedor": ajeno} if ajeno else {}),
+        },
+    )
     waha = sender or envios._sender()
     try:
         release_connection(db)
@@ -106,6 +122,9 @@ def editar_texto(
         except WahaError as error:
             if envios._no_salio(error):
                 raise ContactoError("WhatsApp no aceptó el cambio; el mensaje quedó como estaba", status=502) from error
+            registro.valores_nuevos = {**registro.valores_nuevos, "incierto": True}
+            db.add(registro)
+            db.commit()
             raise EdicionIncierta(504 if error.kind in envios._TIMEOUTS else 502) from error
     finally:
         if sender is None:
@@ -119,21 +138,7 @@ def editar_texto(
         .one()
     )
     aplicar(m, texto, _momento(respuesta))
-    db.add(
-        Auditoria(
-            **de_entidad(TipoAccion.WHATSAPP_MENSAJE_EDITADO, chat_id),
-            usuario_id=usuario.id,
-            tipo_accion=TipoAccion.WHATSAPP_MENSAJE_EDITADO,
-            valores_anteriores={"texto": anterior},
-            valores_nuevos={
-                "mensaje_id": mensaje_id,
-                "phone_id": phone_id,
-                "linea": etiqueta,
-                "texto": texto,
-                **({"cliente_ajeno": True, "vendedor": ajeno} if ajeno else {}),
-            },
-        )
-    )
+    db.add(registro)
     db.commit()
     avisar(db, chat_id, mensaje_id)
     return chat_id

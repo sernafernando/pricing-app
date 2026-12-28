@@ -131,6 +131,7 @@ export default function Conversacion({ chatId, ahora, fila = null, onCambio, onV
   const [error, setError] = useState(null);
   const [cita, setCita] = useState(null);
   const [edicion, setEdicion] = useState(null); // our message being edited
+  const [guardando, setGuardando] = useState(false); // that edit is on its way
   const [reenviar, setReenviar] = useState(null); // the message being forwarded
   const [info, setInfo] = useState(null); // the id of the message whose times are shown
   const [nuevos, setNuevos] = useState(0); // arrived below while reading further up
@@ -513,8 +514,8 @@ export default function Conversacion({ chatId, ahora, fila = null, onCambio, onV
               <Burbuja
                 m={m}
                 entra={entrantes.has(m.id)}
-                onEditar={puedeResponder && Date.parse(m.editable_hasta) > reloj.getTime() ? setEdicion : null}
-                onCitar={puedeResponder ? citar : null}
+                onEditar={puedeResponder && !guardando && Date.parse(m.editable_hasta) > reloj.getTime() ? setEdicion : null}
+                onCitar={puedeResponder && !guardando ? citar : null}
                 onReenviar={puedeResponder ? setReenviar : null}
                 onInfo={(elegido) => setInfo(elegido.id)}
               />
@@ -538,6 +539,8 @@ export default function Conversacion({ chatId, ahora, fila = null, onCambio, onV
             key={edicion.id}
             mensaje={edicion}
             esTelefono={esTelefono}
+            guardando={guardando}
+            onGuardando={setGuardando}
             onCerrar={() => setEdicion(null)}
             onEditado={editado}
             onIncierto={releer}
