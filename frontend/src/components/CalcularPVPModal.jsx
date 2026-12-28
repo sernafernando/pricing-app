@@ -32,8 +32,9 @@ export default function CalcularPVPModal({ onClose, onSuccess, filtrosActivos, s
   // Cerrar modal con Escape y capturar Tab para navegación interna
   useEffect(() => {
     const handleKeyDown = (e) => {
-      // The confirmation dialog, or the result, owns the keyboard while it is open.
-      if (confirmacion || resultado) return;
+      // The confirmation dialog, or the result, owns the keyboard while it is open. Escape closes it before this
+      // listener gets the same key, already taken.
+      if (confirmacion || resultado || e.defaultPrevented) return;
 
       if (e.key === 'Escape' && !calculando) {
         onClose();

@@ -10,8 +10,8 @@ const REASONS = {
   sin_comision_clasica: 'Sin comisión de Clásica',
   sin_precio_valido: 'El cálculo no dio un precio válido',
   preservar_porcentaje: 'Conserva su propio % (🔒)',
+  error_calculo: 'No se pudo calcular',
 };
-const FAILED = 'No se pudo calcular';
 
 // A run over the whole catalog can skip thousands; the list says how many it leaves out.
 const MAX_ROWS = 500;
@@ -52,7 +52,7 @@ export default function BulkSkipped({ calculated, skipped, onClose }) {
               <tr key={row.item_id}>
                 <td>{row.codigo}</td>
                 <td>{row.descripcion}</td>
-                <td>{REASONS[row.reason] ?? FAILED}</td>
+                <td>{REASONS[row.reason] ?? row.reason}</td>
               </tr>
             ))}
           </tbody>

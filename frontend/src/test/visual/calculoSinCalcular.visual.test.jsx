@@ -33,6 +33,13 @@ describe.each([
     setTheme(theme);
     const onClose = vi.fn();
     render(<CalcularWebModal itemIds={[1, 2, 3]} onClose={onClose} onSuccess={vi.fn()} showToast={vi.fn()} />);
+    // Escape on the confirmation goes back to the form, with what was typed.
+    await userEvent.click(page.getByRole('button', { name: 'Calcular Precios' }));
+    await expect.element(page.getByRole('button', { name: 'Confirmar' })).toBeVisible();
+    await userEvent.keyboard('{Escape}');
+    await expect.element(page.getByRole('button', { name: 'Confirmar' })).not.toBeInTheDocument();
+    expect(onClose).not.toHaveBeenCalled();
+
     await userEvent.click(page.getByRole('button', { name: 'Calcular Precios' }));
     await userEvent.click(page.getByRole('button', { name: 'Confirmar' }));
 

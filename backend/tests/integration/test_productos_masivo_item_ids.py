@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import pytest
 from fastapi import HTTPException
+from sqlalchemy import event
 from pydantic import ValidationError
 
 from app.api.endpoints.productos_pricing import (
@@ -283,3 +284,39 @@ def test_pvp_names_the_products_whose_calculation_failed(db, monkeypatch, fails)
 
     assert _skipped(result) == ({2: "error_calculo"} if fails else {})
     assert result["calculated"] == (0 if fails else 1)
+
+
+def test_pvp_names_the_products_in_dollars_without_an_exchange_rate(db, monkeypatch) -> None:
+    user = _seed(db)
+    db.get(ProductoERP, 2).moneda_costo = "USD"
+    db.commit()
+    monkeypatch.setattr("app.services.pricing_calculator.obtener_tipo_cambio_actual", lambda *_a, **_k: None)
+
+    result = calcular_pvp_masivo(request=CalculoPVPMasivoRequest(**PVP, item_ids=[2]), db=db, current_user=user)
+
+    assert _skipped(result) == {2: "sin_tipo_cambio"}
+
+
+@pytest.mark.parametrize("endpoint, model, base", _ENDPOINTS)
+def test_naming_the_skipped_products_reads_none_of_them_again(db, endpoint, model, base) -> None:
+    """The commit expires the loaded products: naming them after it would be one query per product of the run."""
+    user = _seed(db)
+    for item_id in (1, 2):
+        db.get(ProductoERP, item_id).costo = None
+    db.commit()
+    committed, reads = [], []
+    event.listen(db, "after_commit", lambda _s: committed.append(1), once=True)
+
+    def read(_conn, _cursor, statement, *_a):
+        if committed and "FROM productos_erp" in statement:
+            reads.append(statement)
+
+    engine = db.get_bind()
+    event.listen(engine, "before_cursor_execute", read)
+    try:
+        result = endpoint(request=model(**base, item_ids=[1, 2]), db=db, current_user=user)
+    finally:
+        event.remove(engine, "before_cursor_execute", read)
+
+    assert len(result["skipped"]) == 2
+    assert committed and reads == []

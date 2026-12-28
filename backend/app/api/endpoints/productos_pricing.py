@@ -66,7 +66,7 @@ NO_EXCHANGE_RATE = "sin_tipo_cambio"
 
 def _bulk_outcome(productos: list, skipped: dict[int, str]) -> dict:
     """What a bulk run answers besides its counts: how many products of its set got a price, and which ones did not
-    and why, so the screen can name them (#2928's R1)."""
+    and why, so the screen can name them (#2928's R1). Called before the commit, which expires the loaded products."""
     return {
         "calculated": len(productos) - len(skipped),
         "skipped": [
@@ -550,6 +550,7 @@ def calcular_web_masivo(
         MOTIVO_WEB_TRANSFERENCIA,
     )
 
+    outcome = _bulk_outcome(productos, skipped)
     db.commit()
 
     # Registrar auditoría masiva
@@ -577,7 +578,7 @@ def calcular_web_masivo(
         "procesados": procesados,
         "precios_cambiados": len(resumen.cambiados),
         "sin_precio": len(resumen.omitidos),  # price kept: no VAT or no Clásica commission (logged per product)
-        **_bulk_outcome(productos, skipped),
+        **outcome,
         "porcentaje_con_precio": request.porcentaje_con_precio,
         "porcentaje_sin_precio": request.porcentaje_sin_precio,
     }
@@ -836,6 +837,7 @@ def calcular_pvp_masivo(
 
     # The stored PVP markups follow the new PVP prices through the one shared recompute; PVP does not move the web price
     recalcular_tras_cambio_de_precio(db, escritos, MOTIVO_MASIVO, usuario_id=current_user.id, web=False)
+    outcome = _bulk_outcome(productos, skipped)
     db.commit()
 
     # Registrar auditoría masiva
@@ -861,7 +863,7 @@ def calcular_pvp_masivo(
 
     return {
         "procesados": procesados,
-        **_bulk_outcome(productos, skipped),
+        **outcome,
         "markup_pvp_clasica": request.markup_pvp_clasica,
         "adicional_cuotas": request.adicional_cuotas,
     }
