@@ -116,7 +116,7 @@ class FileColumn(BaseModel):
     enters: int = 0
     waiting: int = Field(0, description="Units without serial before this file")
     numbers: int = Field(0, description="How many of the ones that go in were numbers in the Excel")
-    in_gbp: int = Field(0, description="How many of the ones that go in GBP also has")
+    in_gbp: int = Field(0, description="How many of the ones that go in GBP has in another product or as sold")
     left_out: list[LeftOut] = []
     blocked: Optional[str] = None
     products: list[ProductOption] = []

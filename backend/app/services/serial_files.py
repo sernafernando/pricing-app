@@ -248,7 +248,8 @@ def _targets(
         arrived = waiting[product]
         if not arrived:
             out.blocked = (
-                "No hay unidades de este producto esperando su serie."
+                "No hay unidades de este producto esperando su serie. Solo se serian las que llegaron en una compra con "
+                "orden en GBP."
                 if serial_units.needs_serial(db, product)
                 else "Este producto no lleva serie: se cuenta en Compras y se vende con su EAN. No hay nada que cargar."
             )

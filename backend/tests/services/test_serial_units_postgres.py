@@ -191,13 +191,29 @@ def test_invisible_characters_never_make_a_second_unit(world: Session) -> None:
     assert [u.serial for u in load(world, line, ["\ufeffAB 12-Ñ/3"], user).units] == ["AB 12-Ñ/3"]
 
 
-def test_a_serial_gbp_has_goes_in_and_says_so(world: Session) -> None:
-    for number, (item_id, serial) in enumerate(((NOTEBOOK, "gbp-1"), (999, "gbp-2"))):
-        world.add(TbItemSerial(comp_id=1, bra_id=1, is_id=number, item_id=item_id, is_serial=serial))
+def test_a_serial_gbp_has_in_another_product_or_sold_goes_in_and_says_so(world: Session) -> None:
+    """On this product and in stock there it says nothing: it is what happens while GBP is serialised too."""
+    rows = [
+        (MONITOR, "same", True),
+        (NOTEBOOK, "other", True),
+        (999, "unknown", None),
+        (MONITOR, "sold", False),
+        (MONITOR, "back", False),
+        (MONITOR, "back", True),
+        (MONITOR, "both", None),
+        (NOTEBOOK, "both", True),
+    ]
+    for number, (item_id, serial, free) in enumerate(rows):
+        world.add(TbItemSerial(comp_id=1, bra_id=1, is_id=number, item_id=item_id, is_serial=serial, is_available=free))
     world.flush()
-    loaded = load(world, _arrive(world, _purchase(world), 3), ["GBP-1", "gbp-2", "NEW"], _user(world))
-    assert [u.serial for u in loaded.units] == ["GBP-1", "gbp-2", "NEW"]
-    assert loaded.in_gbp == {"GBP-1": "NOT-1", "gbp-2": "999"}
+    serials = ["SAME", "other", "unknown", "sold", "back", "both", "NEW"]
+    loaded = load(world, _arrive(world, _purchase(world), 7), serials, _user(world))
+    assert [u.serial for u in loaded.units] == serials
+    assert loaded.in_gbp == {
+        "other": "En GBP esta serie es de otro producto: NOT-1",
+        "unknown": "En GBP esta serie es de otro producto: 999",
+        "sold": "En GBP esta serie ya salió",
+    }
 
 
 def test_the_wipe_of_compras_takes_its_serials_and_leaves_the_loose_ones(world: Session) -> None:

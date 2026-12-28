@@ -29,7 +29,7 @@ function Column({ column, onAnswer }) {
   if (numbers > 0) {
     lines.push(`${numbers === 1 ? 'Entra 1 que es número: si empezaba' : `Entran ${numbers} que son números: si empezaban`} con cero, Excel se lo sacó. Fijate antes de cargar`);
   }
-  if (inGbp > 0) lines.push(`${inGbp === 1 ? 'Entra 1 que GBP ya tiene' : `Entran ${inGbp} que GBP ya tiene`}. Revisá que sean de estas cajas`);
+  if (inGbp > 0) lines.push(`${inGbp === 1 ? 'Entra 1 que GBP tiene' : `Entran ${inGbp} que GBP tiene`} en otro producto o ya salida. Revisá que sean de estas cajas`);
   let title = column.name || 'EAN sin producto';
   if (products.length > 0) title = 'EAN de dos productos';
   let tone = 'danger';

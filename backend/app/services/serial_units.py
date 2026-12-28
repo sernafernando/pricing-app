@@ -18,7 +18,21 @@ from datetime import UTC, datetime
 from typing import Literal, NamedTuple, Optional
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import ColumnElement, Integer, Select, String, Subquery, and_, cast, func, literal, or_, select, text
+from sqlalchemy import (
+    ColumnElement,
+    Integer,
+    Select,
+    String,
+    Subquery,
+    and_,
+    cast,
+    func,
+    literal,
+    or_,
+    select,
+    text,
+    true,
+)
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
@@ -91,7 +105,8 @@ class Rejected:
 class Loaded:
     units: list[SerialUnit] = field(default_factory=list)
     rejected: list[Rejected] = field(default_factory=list)
-    # The ones that went in and GBP also has, with its product there. Our copy is late: it warns, it doesn't refuse.
+    # The ones that went in and GBP has in another product or already sold, with what to say. Having it there on this
+    # product is the normal case while GBP is serialised too. Our copy is late: it warns, it doesn't refuse.
     in_gbp: dict[str, str] = field(default_factory=dict)
 
 
@@ -175,8 +190,9 @@ def of_purchase(db: Session, pedido_id: int, only_with_serial: bool = False) -> 
     return [LineUnits(PurchaseLine(*line), int(units), serials) for *line, units, serials in rows]
 
 
-def pending_by_purchase() -> Subquery:
-    """The purchases with units without serial: how many products need one (`products`) and how many units miss it."""
+def pending_by_purchase(finished: bool = False) -> Subquery:
+    """The purchases with units without serial, and with `finished` also the ones that have them all: how many products
+    need one (`products`) and how many units miss it."""
     arrived, loaded = _arrived(), _loaded()
     missing = func.sum(func.greatest(arrived.c.units - func.coalesce(loaded.c.units, 0), 0))
     return (
@@ -184,7 +200,7 @@ def pending_by_purchase() -> Subquery:
         .outerjoin_from(arrived, loaded, _same_line(arrived, loaded))
         .where(_needs_serial(arrived.c.item_id))
         .group_by(arrived.c.pedido_id)
-        .having(missing > 0)
+        .having(true() if finished else missing > 0)
         .subquery()
     )
 
@@ -271,7 +287,7 @@ def load_lines(
         # Somebody loaded the same number in another purchase meanwhile.
         known |= _who_has(db, {key: serial for key, serial in free.items() if key not in inserted})
     result.units = [inserted[key] for key in clean if key in inserted]
-    result.in_gbp = {clean[key]: product for key, product in _in_gbp(db, list(inserted)).items()}
+    result.in_gbp = {clean[key]: notice for key, notice in _odd_in_gbp(db, item_id, list(inserted)).items()}
     for key, serial in clean.items():
         if key not in inserted:
             owner, name, reason = known.get(key, (item_id, "", "Otra persona la estaba cargando, probá de nuevo"))
@@ -366,18 +382,28 @@ def _invisible(char: str) -> bool:
     return char != " " and unicodedata.category(char)[0] in "CZM"
 
 
-def _in_gbp(db: Session, keys: Sequence[str]) -> dict[str, str]:
-    """The numbers GBP also has, by key, with the product they are there."""
+def _odd_in_gbp(db: Session, item_id: int, keys: Sequence[str]) -> dict[str, str]:
+    """What to say of the numbers GBP has in another product, or only as sold, by key."""
     if not keys:
         return {}
     key = func.upper(TbItemSerial.is_serial)
+    here = TbItemSerial.item_id == item_id
     rows = db.execute(
-        select(key, func.min(func.coalesce(TBItem.item_desc, cast(TbItemSerial.item_id, String))))
+        select(
+            key,
+            func.bool_or(here),
+            func.bool_or(and_(here, TbItemSerial.is_available.is_not(False))),
+            func.min(func.coalesce(TBItem.item_desc, cast(TbItemSerial.item_id, String))).filter(~here),
+        )
         .outerjoin(TBItem, (TBItem.item_id == TbItemSerial.item_id) & (TBItem.comp_id == TbItemSerial.comp_id))
-        .where(key.in_(keys), TbItemSerial.comp_id == _GBP_COMPANY)
+        .where(key.in_(keys), TbItemSerial.comp_id == _GBP_COMPANY, TbItemSerial.item_id.is_not(None))
         .group_by(key)
     )
-    return {serial: product for serial, product in rows}
+    return {
+        serial: "En GBP esta serie ya salió" if mine else f"En GBP esta serie es de otro producto: {other}"
+        for serial, mine, free, other in rows
+        if not free
+    }
 
 
 def _products_by_ean(db: Session, codes: dict[str, str]) -> dict[str, str]:

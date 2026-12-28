@@ -72,7 +72,7 @@ describe('Seriar productos, from a file', () => {
     const memory = within(row('Memoria demo 8 GB'));
     expect(memory.getByText(/2 perdieron dígitos en Excel/)).toBeInTheDocument();
     expect(memory.getByText(/Entran 3 que son números: si empezaban con cero/)).toBeInTheDocument();
-    expect(memory.getByText(/Entra 1 que GBP ya tiene/)).toBeInTheDocument();
+    expect(memory.getByText(/Entra 1 que GBP tiene en otro producto o ya salida/)).toBeInTheDocument();
     expect(within(row('Disco demo 480 GB')).getByText(/^Sobran 5/)).toBeInTheDocument();
     expect(within(row('EAN sin producto')).getByText('No entra ninguna')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Cargar 145 series' })).toBeEnabled();

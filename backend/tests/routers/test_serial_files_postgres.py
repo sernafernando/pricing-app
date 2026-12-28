@@ -14,7 +14,7 @@ from app.models.serial_unit import SerialUnit
 from app.models.tb_item_serials import TbItemSerial
 from app.models.usuario import Usuario
 from tests.routers._pg_app import engine  # noqa: F401 - Postgres instead of the conftest's SQLite
-from tests.routers.test_serial_units_postgres import URL, _counted, http  # noqa: F401
+from tests.routers.test_serial_units_postgres import BEFORE, URL, _counted, http  # noqa: F401
 from tests.services.test_serial_files import xlsx
 from tests.services.test_serial_units_postgres import MONITOR, MOUSE, NOTEBOOK, world  # noqa: F401
 
@@ -52,7 +52,7 @@ def test_the_preview_saves_nothing_and_says_what_confirming_does(http: TestClien
     monitors, notebooks = _counted(eans, 1, (MONITOR, 6)), _counted(eans, 2, (NOTEBOOK, 2))
     _send(http, b"OLD", "a.txt", item_id=MONITOR, save=True)
     _send(http, b"NB", "a.txt", item_id=NOTEBOOK, save=True)
-    eans.add(TbItemSerial(comp_id=1, bra_id=1, is_id=1, item_id=MONITOR, is_serial="GBP"))
+    eans.add(TbItemSerial(comp_id=1, bra_id=1, is_id=1, item_id=NOTEBOOK, is_serial="GBP"))
     eans.commit()
     content = xlsx(["Serie"], ["old"], ["NB"], ["779-mon"], ["N1"], ["n1"], ["GBP"], [123], [12345678901234567])
 
@@ -114,7 +114,7 @@ def test_a_column_per_product_and_one_that_is_wrong_does_not_stop_the_rest(http:
 
 def test_two_purchases_waiting_ask_which_one_and_none_is_guessed(http: TestClient, eans: Session) -> None:  # noqa: F811
     first, second = _counted(eans, 1, (MONITOR, 2)), _counted(eans, 2, (MONITOR, 5))
-    _counted(eans, 3, (MONITOR, 1), day="2027-01-01T03:00:00+00:00")  # before it was turned on: GBP has those
+    _counted(eans, 3, (MONITOR, 1), day=BEFORE)  # controlled before it was turned on: GBP has those
     content = xlsx(["779-MON"], ["A"])
 
     (asked,) = _send(http, content, save=True)

@@ -83,6 +83,7 @@ function ScanGuide() {
       <section className={box.box}>
         <h2>¿No está el producto?</h2>
         <p className={box.note}>Acá salen solo los que llevan serie. Los demás se cuentan en Compras, Depósito, y se venden con su EAN.</p>
+        <p className={box.note}>Tampoco se pueden seriar las compras sin orden en GBP ni las unidades sueltas: no se sabe cuántas llegaron de cada producto.</p>
         <p className={box.note}>Si uno está mal marcado, se corrige en la ficha del producto en GBP.</p>
       </section>
       <section className={box.box}>

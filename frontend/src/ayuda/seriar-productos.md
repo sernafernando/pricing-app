@@ -47,6 +47,10 @@ Si un producto trae más series que unidades sin serie, no entra ninguna de ese 
 - **Sobra 1**: ya tienen serie todas las unidades que llegaron de ese producto.
 - Si cargaste una por error, tocá la cruz de la serie: la unidad sale del stock y vuelve a faltar.
 
-Si la serie se carga y además dice **GBP ya tiene esta serie**, revisá que sea la de esa caja. El aviso no la frena.
+Si la serie se carga y además avisa que **en GBP es de otro producto** o **ya salió**, revisá que sea la de esa caja. El aviso no la frena.
+
+Para corregir una compra que ya tiene todas sus series, buscala por número o proveedor.
+
+No se pueden seriar las compras sin orden en GBP ni las unidades sueltas: no se sabe cuántas llegaron de cada producto.
 
 Un producto que lleva serie y no aparece, o al revés, está mal marcado: se corrige en la ficha del producto en GBP.

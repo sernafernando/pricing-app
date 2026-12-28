@@ -96,7 +96,7 @@ def scan(pedido_id: int, data: ScanIn, db: Session = Depends(get_db), user: Usua
             rejected=RejectedOut(serial=rejected.serial, code=rejected.code, reason=rejected.reason)
             if rejected
             else None,
-            notice=f"GBP ya tiene esta serie, en {in_gbp}" if in_gbp else None,
+            notice=in_gbp,
         )
 
 

@@ -42,6 +42,16 @@ describe('Seriar productos', () => {
     expect(await screen.findByText('Compras con unidades sin serie')).toBeInTheDocument();
   });
 
+  it('a finished purchase is found by searching, to correct it', async () => {
+    await open('/seriar-productos');
+    await screen.findByRole('button', { name: 'Seriar 8' });
+    list = { enabled: true, purchases: [{ ...purchases.purchases[0], state: 'controlado', missing: 0 }] };
+    await userEvent.type(screen.getByPlaceholderText('Número de compra o proveedor'), '1204');
+    await userEvent.click(await screen.findByRole('button', { name: 'Ver series' }));
+    expect(api.get).toHaveBeenCalledWith('/serial-units/purchases', { params: { q: '1204' } });
+    expect(await screen.findByRole('button', { name: 'Quitar SN-1' })).toBeInTheDocument();
+  });
+
   it('says so while it is turned off', async () => {
     list = { enabled: false, purchases: [] };
     await open('/seriar-productos');
@@ -122,9 +132,9 @@ describe('Seriar productos', () => {
     api.post.mockImplementationOnce(() => new Promise((resolve) => { answerFirst = resolve; })).mockResolvedValueOnce(loaded(null));
     await scan(field, 'SN-3');
     await scan(field, 'SN-4');
-    answerFirst(loaded('GBP ya tiene esta serie, en Disco demo'));
+    answerFirst(loaded('En GBP esta serie es de otro producto: Disco demo'));
     expect(await screen.findByText('Serie SN-4. Van 3 de 6.')).toBeInTheDocument();
-    expect(screen.getByText(/GBP ya tiene esta serie, en Disco demo\. Revisá que sea la de esta caja/)).toBeInTheDocument();
+    expect(screen.getByText(/En GBP esta serie es de otro producto: Disco demo\. Revisá que sea la de esta caja/)).toBeInTheDocument();
   });
 
   it('a refusal says why and leaves everything as it was', async () => {
