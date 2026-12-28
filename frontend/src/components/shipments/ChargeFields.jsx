@@ -7,6 +7,7 @@ import { dinero } from '../ventasFueraPdf/formato';
 import { ShipmentField } from './ShipmentWindow';
 
 const WAIT_MS = 300;
+const FAILED = { failed: true, zone: null, size: null, price: null };
 
 /** What the table says for the address that is written, or null while it is coming. */
 function useQuote(url, { zip_code: zipCode, transporte_id: transport }, size) {
@@ -17,7 +18,7 @@ function useQuote(url, { zip_code: zipCode, transporte_id: transport }, size) {
     const wait = setTimeout(() => {
       api.get(`${url}/precio`, { params: JSON.parse(asked) }).then(
         ({ data }) => current && setAnswer({ asked, data }),
-        () => current && setAnswer({ asked, data: { zone: null, size: null, price: null } }),
+        () => current && setAnswer({ asked, data: FAILED }),
       );
     }, WAIT_MS);
     return () => {
@@ -59,7 +60,7 @@ function Fields({ url, form, charge, saved, onChange }) {
   const price = kept ? saved.price : (quote?.price ?? null);
   return (
     <>
-      <ShipmentField id="flex-size" label="Tamaño" hint={quote && sizeHint(charge.size, quote.size)}>
+      <ShipmentField id="flex-size" label="Tamaño" hint={quote && sizeHint(charge.size, quote)}>
         <select
           id="flex-size"
           value={size}
@@ -77,7 +78,7 @@ function Fields({ url, form, charge, saved, onChange }) {
       <ShipmentField
         id="flex-price"
         label="Se le cobra al cliente, con IVA"
-        hint={quote && priceHint(quote, size, price, charge.price !== null, kept)}
+        hint={quote && priceHint(quote, size, price, charge.price, kept)}
         error={priceProblem(charge)}
       >
         <input
@@ -85,7 +86,7 @@ function Fields({ url, form, charge, saved, onChange }) {
           type="text"
           inputMode="decimal"
           value={charge.price ?? comoTexto(CON_IVA, price)}
-          onChange={(e) => onChange({ price: e.target.value || null })}
+          onChange={(e) => onChange({ price: e.target.value })}
           disabled={charge.waived}
           className={styles.formInput}
           autoComplete="one-time-code"
@@ -99,13 +100,16 @@ function Fields({ url, form, charge, saved, onChange }) {
   );
 }
 
-function sizeHint(chosen, own) {
+function sizeHint(chosen, { failed, size }) {
   if (chosen) return 'Elegido a mano';
-  return own ? 'Calculado con las medidas de los productos' : 'Un producto no tiene medidas: elegilo';
+  if (failed) return null;
+  return size ? 'Calculado con las medidas de los productos' : 'Un producto no tiene medidas: elegilo';
 }
 
-function priceHint({ zone }, size, price, byHand, kept) {
-  if (byHand) return price === null ? 'Precio a mano' : `Precio a mano. Borralo para usar el de la tabla: ${dinero(price)}`;
+function priceHint({ zone, failed }, size, price, typed, kept) {
+  if (typed === '' && price !== null) return `Vacío: se cobra el de la tabla, ${dinero(price)}`;
+  if (typed) return price === null ? 'Precio a mano' : `Precio a mano. Borralo para usar el de la tabla: ${dinero(price)}`;
+  if (failed) return 'No se pudo leer la tabla de precios. Al guardar se pone su precio.';
   if (kept) return 'El que ya tenía. Lo podés cambiar.';
   if (!zone) return 'Ese código postal no tiene zona: escribí el precio';
   if (!size) return 'Sale de la tabla cuando elijas el tamaño';

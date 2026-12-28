@@ -84,6 +84,24 @@ describe('Precios Envío', () => {
     expect(api.put).not.toHaveBeenCalled();
   });
 
+  it('a price typed and taken away where there was none is nothing to save', async () => {
+    await open();
+    type('Cordón 1, chico', '10');
+    type('Cordón 1, chico', '');
+    expect(screen.queryByRole('button', { name: 'Guardar todo' })).not.toBeInTheDocument();
+  });
+
+  it('a price after the one that waits is always saved: others may be waiting too', async () => {
+    await open();
+    fireEvent.change(screen.getByLabelText('Los precios nuevos de CABA valen desde'), { target: { value: '2099-01-20' } });
+    type('CABA, mediano', '7000');
+    save();
+    await waitFor(() => expect(api.put).toHaveBeenCalledTimes(1));
+    expect(api.put.mock.calls[0][1].prices).toEqual([
+      { zone: 'CABA', size: 'mediano', price: '7000', valid_from: '2099-01-20' },
+    ]);
+  });
+
   it('says why it was not saved, and keeps what was typed', async () => {
     api.put.mockRejectedValue({ response: { data: { detail: 'No tenés permiso' } } });
     await open();

@@ -22,9 +22,11 @@ function costOf({ cost_min: min, cost_max: max }) {
   return Number(min) === Number(max) ? dinero(min) : `${dinero(min)} a ${dinero(max)}`;
 }
 
-/** The price that rules on `day`: the one of now, or the one that is already waiting. */
+/** The price that rules on `day`: the one of now, or the one that is already waiting. After that one there may be others
+ * that this screen does not have: NaN, which no typed price is equal to. */
 function priceOn(cell, day) {
-  return cell?.next_from && day >= cell.next_from ? cell.next_price : cell?.price;
+  if (!cell?.next_from || day < cell.next_from) return cell?.price;
+  return day === cell.next_from ? cell.next_price : NaN;
 }
 
 /** Config Operaciones → Precios Envío: what we charge for the shipment of a sale, by zone and size, with IVA. */
@@ -59,7 +61,8 @@ export default function TabPreciosEnvio() {
   const isChanged = ({ zone, prices }, size) => {
     const value = typed[keyOf(zone, size)];
     if (value === undefined) return false;
-    return value === '' || Number(value) !== Number(priceOn(prices[size], dayOf(zone)));
+    if (value === '') return prices[size]?.price != null; // back to empty, as it was
+    return Number(value) !== Number(priceOn(prices[size], dayOf(zone)));
   };
   const changes = (zones ?? []).flatMap((row) =>
     SIZES.filter(({ key }) => isChanged(row, key)).map(({ key, label }) => ({
@@ -138,6 +141,7 @@ export default function TabPreciosEnvio() {
                       <div className={styles.logisticaName}>{row.zone}</div>
                       <input
                         type="date"
+                        min={toLocalDateString()}
                         className={styles.logisticaDate}
                         aria-label={`Los precios nuevos de ${row.zone} valen desde`}
                         value={dayOf(row.zone)}

@@ -63,7 +63,7 @@ function chargeText({ charge, flag }) {
   const price = charge.price === null ? null : dinero(charge.price);
   if (charge.waived) return price ? `Bonificado (eran ${price})` : 'Bonificado';
   if (charge.price_by_hand) return `${price} · precio a mano`;
-  return `${price} · ${charge.zone}, ${SIZE_NAMES[charge.size].toLowerCase()}`;
+  return [price, [charge.zone, SIZE_NAMES[charge.size]?.toLowerCase()].filter(Boolean).join(', ')].filter(Boolean).join(' · ');
 }
 
 function Shipment({ shipment, children }) {

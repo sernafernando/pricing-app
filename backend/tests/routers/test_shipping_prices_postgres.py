@@ -129,6 +129,7 @@ def test_only_a_later_price_is_no_price_today(client, db) -> None:
         _price("CABA", "chico", "0"),
         _price("CABA", "chico", "-1"),
         _price("CABA", "chico", "10.555"),
+        _price("CABA", "chico", "4500", TODAY - timedelta(days=1)),
     ],
 )
 def test_one_wrong_price_saves_none(client, db, wrong) -> None:

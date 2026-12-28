@@ -294,6 +294,33 @@ describe('what the customer is charged', () => {
     expect(api.post.mock.calls[0][1].charge).toEqual({ size: 'grande', price: '7000.50', waived: false });
   });
 
+  it('the price of the table can be cleared to write another, and left empty it is the table again', async () => {
+    const user = userEvent.setup();
+    await showCharging(withCharges());
+    await user.click(button('Cargar envío'));
+    const price = await dialog().findByDisplayValue('8500');
+    await user.clear(price);
+    expect(price).toHaveValue('');
+    expect(dialog().getByText(/Vacío: se cobra el de la tabla, \$\s8.500,00/)).toBeVisible();
+    await user.type(price, '6500');
+    expect(price).toHaveValue('6500');
+    await user.clear(price);
+    api.post.mockResolvedValue({ data: withCharges(CHARGE) });
+    await user.click(dialog().getByRole('button', { name: 'Crear envío' }));
+    await screen.findByRole('status');
+    expect(api.post.mock.calls[0][1].charge).toEqual({ size: null, price: null, waived: false });
+  });
+
+  it('a table that cannot be read is not a missing price', async () => {
+    const user = userEvent.setup();
+    await showCharging(withCharges());
+    const answer = api.get.getMockImplementation();
+    api.get.mockImplementation((url, options) => (url === `${URL}/precio` ? Promise.reject(failure(500, 'x')) : answer(url, options)));
+    await user.click(button('Cargar envío'));
+    expect(await dialog().findByText('No se pudo leer la tabla de precios. Al guardar se pone su precio.')).toBeVisible();
+    expect(dialog().queryByText(/no tiene zona|no tiene medidas/)).toBeNull();
+  });
+
   it('is given for free in the window', async () => {
     const user = userEvent.setup();
     await showCharging(withCharges());

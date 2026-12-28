@@ -9,7 +9,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Sequence
+from collections.abc import Sequence
 from datetime import date
 from decimal import Decimal
 from typing import Optional
@@ -119,8 +119,14 @@ def _costs(db: Session, today: date) -> dict[str, list[Decimal]]:
     return {zone: [amount for name, amount in rows if name == normalizar_cordon(zone)] for zone in ZONES}
 
 
-def save(db: Session, prices: Iterable[PriceIn], user_id: int) -> None:
-    """All of them or none. The caller commits."""
+class PastDate(ValueError):
+    """It would be saved and change nothing: the price in force is of a later date."""
+
+
+def save(db: Session, prices: Sequence[PriceIn], user_id: int) -> None:
+    """All of them or none. The caller commits. Raises `PastDate`."""
+    if any(p.valid_from < hoy() for p in prices):
+        raise PastDate("La fecha no puede ser anterior a hoy")
     db.add_all(
         ShippingPrice(zone=p.zone, size=p.size, price=p.price, valid_from=p.valid_from, user_id=user_id) for p in prices
     )

@@ -4,7 +4,7 @@
 - `PUT`: new prices from a date. The ones before stay as history, and what was already charged does not change.
 """
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user, require_permiso
@@ -27,6 +27,9 @@ def list_prices(db: Session = Depends(get_db)) -> PricesOut:
 
 @router.put("", response_model=PricesOut)
 def save_prices(data: PricesIn, db: Session = Depends(get_db), user: Usuario = Depends(get_current_user)) -> PricesOut:
-    shipping_prices.save(db, data.prices, user.id)
+    try:
+        shipping_prices.save(db, data.prices, user.id)
+    except shipping_prices.PastDate as error:
+        raise HTTPException(422, str(error)) from error
     db.commit()
     return shipping_prices.table(db)
