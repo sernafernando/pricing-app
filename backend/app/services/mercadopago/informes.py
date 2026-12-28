@@ -13,7 +13,7 @@ from itertools import takewhile
 from typing import Any, NoReturn
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import func, text
+from sqlalchemy import func, or_, text
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
@@ -88,7 +88,8 @@ class Dia:
     informe: MpInforme | None = None
     completable: bool = False  # held without the columns, and the account's reports have them now
     releer: MpInforme | None = None  # its report is made and could not be read: that one is read, no other is asked
-    reintento: datetime | None = None  # failed: from when it can be asked again
+    fallido: MpInforme | None = None  # its last request failed, and until `reintento` no other is asked
+    reintento: datetime | None = None
 
 
 def _con_columnas(informe: MpInforme | None) -> bool:
@@ -119,7 +120,7 @@ def _reintento(propios: list[MpInforme]) -> datetime | None:
         return None
     seguidos = 1 if propios[0].archivo else sum(1 for _ in takewhile(lambda i: i.estado == FALLO, propios))
     espera = min(REINTENTO * 4 ** min(seguidos - 1, 5), REINTENTO_MAXIMO)
-    return con_zona(propios[0].terminado_at) + espera
+    return (con_zona(propios[0].terminado_at) + espera).astimezone(AR)
 
 
 def _dia(fecha: date, informes: list[MpInforme], momento: datetime, las_trae: bool) -> Dia:
@@ -129,20 +130,22 @@ def _dia(fecha: date, informes: list[MpInforme], momento: datetime, las_trae: bo
     propios = [i for i in informes if i.desde <= fecha <= i.hasta]
     en_curso = next((i for i in propios if i.estado in EN_CURSO), None)
     reintento = _reintento(propios)
-    recien_fallo = bool(reintento and momento < reintento)
+    espera = (propios[0], reintento) if reintento and momento < reintento else (None, None)
     sin_leer = next(
         (i for i in propios if i.estado == FALLO and i.archivo and con_zona(i.corte_at) >= fin(fecha)), None
     )
     for informe in propios:
         corte = con_zona(informe.corte_at)
         if informe.estado == LISTO and (corte >= fin(fecha) or (fecha == hoy and momento - corte < VIGENCIA_HOY)):
-            completable = las_trae and not _con_columnas(informe) and not en_curso and not recien_fallo
+            completable = las_trae and not _con_columnas(informe) and not en_curso
+            if completable and espera[0]:
+                return Dia(fecha, LISTO, informe, False, None, *espera)
             mejor = sin_leer if completable and sin_leer and sin_leer.id > informe.id else None
             return Dia(fecha, LISTO, informe, completable, mejor)
     if en_curso:
         return Dia(fecha, PENDIENTE, en_curso)
-    if recien_fallo:
-        return Dia(fecha, FALLO, propios[0], reintento=reintento)
+    if espera[0]:
+        return Dia(fecha, FALLO, propios[0], False, None, *espera)
     return Dia(fecha, FALTA, releer=sin_leer)
 
 
@@ -151,7 +154,7 @@ def tramos(cobertura: list[Dia]) -> list[dict[str, Any]]:
     grupos: list[dict[str, Any]] = []
     for dia in cobertura:
         estado = "en preparación" if dia.estado == PENDIENTE else dia.estado
-        motivo = dia.informe.error if dia.estado == FALLO else None
+        motivo = dia.fallido.error if dia.fallido else None
         ultimo = grupos[-1] if grupos else None
         if ultimo and (ultimo["estado"], ultimo["motivo"], ultimo["reintentar_desde"]) == (
             estado,
@@ -204,22 +207,78 @@ def _por_tramo(fechas: list[date]) -> list[list[date]]:
     return corridas
 
 
+def _ya_hechos(db: Session, desde: date, hasta: date) -> list[dict[str, Any]]:
+    """Mercado Pago's finished reports, only if there are days waiting after a failure: one of them may serve."""
+    esperan = any(d.fallido for d in dias(db, desde, hasta))
+    db.commit()  # no transaction is open while Mercado Pago answers
+    if not esperan:
+        return []
+    try:
+        with MpCliente() as cliente:
+            return [informe for informe in cliente.informes() if _hecho(informe)]
+    except MpError as exc:
+        logger.warning("mercadopago.informes: finished reports not looked at: %s", exc)
+        return []
+
+
+def _usar_hechos(db: Session, cobertura: list[Dia], hechos: list[dict[str, Any]], usuario_id: int) -> bool:
+    """The days that wait are read from a report made after their failure (on the website, or ours that came late): it
+    asks Mercado Pago for nothing, so it neither waits nor counts. True: days already held will be completed."""
+    por_archivo: dict[str, list[Dia]] = {}
+    for dia in cobertura:
+        if not dia.fallido:
+            continue
+        # An older one was already looked at before asking for the one that failed; an unread one is read again apart.
+        nuevos = [
+            i
+            for i in hechos
+            if i["file_name"] != dia.fallido.archivo
+            and (creado := _momento(i.get("date_created")))
+            and creado > con_zona(dia.fallido.pedido_at)
+        ]
+        informe = _que_cubre(nuevos, inicio(dia.fecha), fin(dia.fecha))
+        if informe:
+            por_archivo.setdefault(informe["file_name"], []).append(dia)
+    for nombre, propios in por_archivo.items():
+        for primero, ultimo in _por_tramo([d.fecha for d in propios]):
+            db.add(
+                MpInforme(
+                    desde=primero,
+                    hasta=ultimo,
+                    corte_at=fin(ultimo).astimezone(UTC),
+                    estado=GENERANDO,
+                    archivo=nombre,
+                    pedido_por_id=usuario_id,
+                    pedido_at=_ya(),
+                )
+            )
+    db.flush()
+    return any(d.estado == LISTO for propios in por_archivo.values() for d in propios)
+
+
 def pedir(db: Session, desde: date, hasta: date, usuario_id: int) -> bool:
     """Queues the days nobody asked for yet, all or none; then, with what is left of the limits, the ones held
     without columns we can get now. A report already made that could not be read is read again: it spends nothing.
+    After a failure only a new request waits: a report made since then is used (`_usar_hechos`).
     Commits. True: days already held will be completed."""
     validar_rango(desde, hasta)
+    hechos = _ya_hechos(db, desde, hasta)
     if db.get_bind().dialect.name == "postgresql":
         # One request at a time: two users asking the same dates share the report, and the limits hold.
         db.execute(text("SELECT pg_advisory_xact_lock(hashtext(:clave))"), {"clave": _LOCK})
     cobertura = dias(db, desde, hasta)
+    de_hechos = _usar_hechos(db, cobertura, hechos, usuario_id)
     nuevos = _por_tramo([d.fecha for d in cobertura if d.estado == FALTA and not d.releer])
     completar = _por_tramo([d.fecha for d in cobertura if d.completable and not d.releer])
     momento = ahora()
     for informe in {d.releer.id: d.releer for d in cobertura if d.releer}.values():
         informe.estado, informe.generado_at = GENERANDO, momento.astimezone(UTC)
     if nuevos or completar:
-        hoy = db.query(func.count(MpInforme.id)).filter(MpInforme.pedido_at >= inicio(momento.date()).astimezone(UTC))
+        hoy = db.query(func.count(MpInforme.id)).filter(
+            MpInforme.pedido_at >= inicio(momento.date()).astimezone(UTC),
+            # Asked to Mercado Pago, or about to be: reading one already made is not a request.
+            or_(MpInforme.generado_at.isnot(None), MpInforme.estado == PENDIENTE),
+        )
         propios = hoy.filter(MpInforme.pedido_por_id == usuario_id).scalar()
         cupos = (
             (propios, settings.MP_REPORTS_PER_USER_PER_DAY, "por usuario"),
@@ -246,7 +305,7 @@ def pedir(db: Session, desde: date, hasta: date, usuario_id: int) -> bool:
             )
         )
     db.commit()
-    return bool(completar) or any(d.completable and d.releer for d in cobertura)
+    return bool(completar) or de_hechos or any(d.completable and d.releer for d in cobertura)
 
 
 # ---------------------------------------------------------------- the worker
@@ -280,12 +339,12 @@ def _hecho(informe: dict[str, Any]) -> bool:
     return bool(informe.get("file_name")) and str(informe.get("status")).lower() in _LISTOS_MP
 
 
-def _que_cubre(lista: list[dict[str, Any]], pedido: _Pedido) -> dict[str, Any] | None:
+def _que_cubre(lista: list[dict[str, Any]], primero: datetime, ultimo: datetime) -> dict[str, Any] | None:
     """The newest finished report with all those instants."""
     sirven = []
     for informe in lista:
         desde, hasta = _momento(informe.get("begin_date")), _momento(informe.get("end_date"))
-        if _hecho(informe) and desde and hasta and desde <= pedido.desde and hasta >= pedido.corte:
+        if _hecho(informe) and desde and hasta and desde <= primero and hasta >= ultimo:
             sirven.append(informe)
     return max(sirven, key=lambda i: str(i.get("date_created") or ""), default=None)
 
@@ -395,7 +454,7 @@ def _guardar(
 
 def _avanzar(sesion: Sesion, cliente: MpCliente, lista: list[dict[str, Any]], pedido: _Pedido) -> None:
     if pedido.estado == PENDIENTE:
-        existente = _que_cubre(lista, pedido)
+        existente = _que_cubre(lista, pedido.desde, pedido.corte)
         if existente:
             try:
                 columnas, filas = archivo.leer(cliente.bajar(existente["file_name"]))

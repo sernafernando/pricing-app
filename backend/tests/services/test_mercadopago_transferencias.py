@@ -706,6 +706,95 @@ def test_reports_that_fail_at_once_are_asked_again_more_and_more_apart(
     assert pedidos == [0, 30, 150, 630]  # 4 in a day: never the 5 of one person
 
 
+def _fallidos(db, usuario_id: int, veces: int = 3, desde: int = 1, hasta: int = 3) -> None:
+    """That many failures in a row, the last one just now: the next request waits hours."""
+    for n in range(veces):
+        momento = (AHORA - timedelta(minutes=veces - 1 - n)).astimezone(UTC)
+        db.add(
+            MpInforme(
+                desde=date(2026, 11, desde),
+                hasta=date(2026, 11, hasta),
+                corte_at=datetime(2026, 11, hasta + 1, 2, 59, 59, tzinfo=UTC),
+                estado=FALLO,
+                error="Mercado Pago no hizo el informe",
+                pedido_por_id=usuario_id,
+                pedido_at=momento,
+                generado_at=momento,
+                terminado_at=momento,
+            )
+        )
+    db.commit()
+
+
+WEB = ("2026-11-01T03:00:00Z", "2026-11-04T02:59:59Z", AHORA + timedelta(minutes=5), "web.csv")
+
+
+def test_a_report_made_on_the_website_is_used_without_waiting_nor_spending(
+    client, auth_headers, ver, mp, correr, db, active_user, monkeypatch
+):
+    _fallidos(db, active_user.id)
+    monkeypatch.setattr(settings, "MP_REPORTS_PER_USER_PER_DAY", 3)  # nothing left today
+    monkeypatch.setattr(informes, "ahora", lambda: AHORA + timedelta(minutes=10))
+    mp.listo(*WEB)
+    assert _pedir(client, auth_headers).json()["tramos"][0]["estado"] == "en preparación"
+    correr()
+    assert _get(client, auth_headers, sentido="enviadas")["enviadas"]["completas"] is True
+    assert mp.creados == []
+    monkeypatch.setattr(settings, "MP_REPORTS_PER_USER_PER_DAY", 4)  # and it did not count as one more
+    assert _pedir(client, auth_headers, "2026-11-10", "2026-11-10").status_code == 202
+
+
+def test_a_website_report_of_some_of_the_days_serves_those(client, auth_headers, ver, mp, correr, db, active_user):
+    _fallidos(db, active_user.id)
+    mp.listo("2026-11-02T03:00:00Z", *WEB[1:])
+    tramos = _pedir(client, auth_headers).json()["tramos"]
+    assert [(t["desde"], t["estado"]) for t in tramos] == [("2026-11-01", FALLO), ("2026-11-02", "en preparación")]
+    correr()
+    assert mp.creados == [] and db.query(MpInforme).filter_by(estado=LISTO).one().desde == date(2026, 11, 2)
+
+
+@pytest.mark.parametrize("caso", ["none", "older", "unfinished", "list down"])
+def test_without_a_newer_finished_report_the_wait_goes_on(client, auth_headers, ver, mp, correr, db, active_user, caso):
+    _fallidos(db, active_user.id)
+    if caso == "older":  # the worker already looked at it before asking for another
+        mp.listo(*WEB[:2], AHORA - timedelta(days=1))
+    if caso == "unfinished":
+        mp.listo(*WEB[:3], None, status="pending")
+    if caso == "list down":
+        mp.falla = 500
+    respuesta = _pedir(client, auth_headers)
+    assert respuesta.status_code == 202 and respuesta.json()["tramos"][0]["estado"] == FALLO
+    correr()
+    assert db.query(MpInforme).count() == 3 and mp.creados == []
+
+
+def test_a_website_report_that_cannot_be_read_does_not_ask_for_another(
+    client, auth_headers, ver, mp, correr, db, active_user
+):
+    _fallidos(db, active_user.id)
+    mp.listo(*WEB)
+    mp.archivo = b"PK broken"
+    for _ in range(3):
+        _pedir(client, auth_headers)
+        correr()
+    assert db.query(MpInforme).count() == 4 and mp.creados == []
+
+
+def test_days_held_without_the_destination_also_say_when_and_use_the_website_report(
+    client, auth_headers, ver, mp, correr, db, active_user
+):
+    _leido(db, active_user.id, 1, 3, ["DATE"], 0)
+    _leido(db, active_user.id, 5, 5, ["DATE", "PAYOUT_BANK_ACCOUNT_NUMBER"], 1)
+    _fallidos(db, active_user.id)
+    (tramo,) = _get(client, auth_headers, sentido="enviadas")["enviadas"]["tramos"]
+    assert tramo["estado"] == LISTO and tramo["motivo"] and tramo["reintentar_desde"] == "2026-12-28T20:00:00-03:00"
+    mp.listo(*WEB)
+    assert _pedir(client, auth_headers).json()["completando"] is True
+    correr()
+    (tramo,) = _get(client, auth_headers, sentido="enviadas")["enviadas"]["tramos"]
+    assert tramo["reintentar_desde"] is None and mp.creados == []
+
+
 def test_after_a_good_report_the_wait_starts_over(client, auth_headers, ver, db, active_user):
     for n, estado in enumerate([FALLO, FALLO, LISTO, FALLO]):
         momento = (AHORA - timedelta(hours=10 - n)).astimezone(UTC)

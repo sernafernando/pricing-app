@@ -3,7 +3,7 @@ says it is being prepared, and the audit row carries no answer."""
 
 from __future__ import annotations
 
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 
 import httpx
 import pytest
@@ -13,7 +13,7 @@ from app.main import app
 from app.mcp import loopback, mercadopago, tools
 from app.models.mcp_oauth import McpToolCall
 from app.models.mercadopago import MpInforme
-from app.services.mercadopago import cliente
+from app.services.mercadopago import cliente, informes
 from tests.mcp.conftest import call_tool, connect, tool_text
 
 TOOL = "mercadopago_transferencias"
@@ -75,6 +75,45 @@ def test_days_held_without_the_columns_are_asked_again_and_it_is_said(
     assert "Se pidió de nuevo" in texto and "a partir de las " in texto and "en unos minutos" not in texto
     assert "Se pidió de nuevo" not in tool_text(call_tool(mcp_client, conn.headers, TOOL, FECHAS))
     assert db.query(MpInforme).count() == 3
+
+
+def test_a_failure_tells_the_day_and_hour_in_argentina_to_ask_again(
+    mcp_client, mcp_user, rol_admin, grant_permiso, db, monkeypatch
+):
+    grant_permiso(rol_admin, "mercadopago.ver_transferencias")
+    momento = datetime(2026, 1, 11, 1, 0, tzinfo=UTC)  # 22:00 of the 10th in Argentina
+    monkeypatch.setattr(informes, "ahora", lambda: momento.astimezone(informes.AR))
+    corte = datetime(2026, 1, 4, 2, 59, 59, tzinfo=UTC)
+    for _ in range(2):
+        db.add(
+            MpInforme(
+                desde=date(2026, 1, 1),
+                hasta=date(2026, 1, 3),
+                corte_at=corte,
+                estado="fallo",
+                error="Mercado Pago no hizo el informe",
+                pedido_por_id=mcp_user.id,
+                pedido_at=momento,
+                generado_at=momento,
+                terminado_at=momento - timedelta(minutes=30),
+            )
+        )
+    db.commit()
+    conn = connect(mcp_client, mcp_user)
+    texto = tool_text(call_tool(mcp_client, conn.headers, TOOL, FECHAS))
+    assert (
+        "Del 01/01 al 03/01 no se pudieron traer las enviadas: Mercado Pago no hizo el informe. "
+        "Se puede volver a pedir desde el 10/01 a las 23:30 (hora argentina)."
+    ) in texto
+    assert "2026-01-10T23:30:00-03:00" in texto and db.query(MpInforme).count() == 2
+
+
+def test_the_notice_of_one_day_and_of_days_without_their_destination():
+    tramo = {"desde": "2026-01-01", "hasta": "2026-01-01", "estado": "listo", "motivo": "X", "reintentar_desde": None}
+    assert mercadopago.avisos_de_espera([tramo]) == []
+    (aviso,) = mercadopago.avisos_de_espera([{**tramo, "reintentar_desde": "2026-01-10T23:30:00-03:00"}])
+    assert aviso.startswith("El 01/01 no se pudieron completar la cuenta de destino y la referencia: X. ")
+    assert "asked again" in mercadopago.SPECS[0].description
 
 
 def test_the_assistant_is_told_when_to_ask_again(monkeypatch):
