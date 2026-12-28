@@ -26,6 +26,15 @@ rate. Stamped `lista_gbp`, and the only TP cost a list-8 price may later
 replace (`resolver_y_escribir`). Scope (owner, 21/12): TP-store sales only --
 the publication's CURRENT `mlp_official_store_id` under the `tplink` clave,
 the same rule the board uses.
+
+First price, settled (28/12, after GBP loaded 212 list-8 prices 10 or 100 times
+too high and corrected them 4 minutes later): an item's first price is the LAST
+one loaded in its first 24 hours (`ASENTAR`), and nothing is costed from the item
+until those hours have passed (`SKIP_PRECIO_RECIENTE`). A correction GBP made
+without leaving a history row is read from the current list (`_con_precio_actual`).
+`corregir_primer_precio` rewrites the first-price costs taken from a price that
+was replaced in those hours -- the only other TP cost ever rewritten. A later
+price change is outside them and touches no sale already costed.
 """
 
 from __future__ import annotations
@@ -33,15 +42,19 @@ from __future__ import annotations
 import logging
 from collections import Counter
 from dataclasses import dataclass, field
-from datetime import date
-from decimal import Decimal
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from datetime import date, datetime, timedelta
+from decimal import ROUND_HALF_UP, Decimal
+from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple
+from zoneinfo import ZoneInfo
 
-from sqlalchemy import func, or_, select, update
+from sqlalchemy import func, insert, literal, literal_column, or_, select, update
 from sqlalchemy.orm import Session
 
+from app.core.constants import BUSINESS_TIMEZONE
+from app.models.item_cost_list import ItemCostList
 from app.models.item_cost_list_history import ItemCostListHistory
 from app.models.mercadolibre_item_publicado import MercadoLibreItemPublicado
+from app.models.ml_costo_si import MlOrderItemCostoBackup
 from app.models.ml_order_item_costo import MlOrderItemCosto
 from app.models.ml_orders_ops import MlOrdersOps
 from app.models.tipo_cambio import TipoCambio
@@ -80,6 +93,14 @@ FUENTE_TP_PRIMER_PRECIO_COMBO = "lista8_primer_precio_combo"
 FUENTE_TP_LISTA_GBP = "lista_gbp"
 GBP_LIST_COSLIS_ID = 1
 
+FUENTES_PRIMER_PRECIO = (FUENTE_TP_PRIMER_PRECIO, FUENTE_TP_PRIMER_PRECIO_COMBO)
+
+# How long an item's first price takes to settle: nothing is costed from it
+# before, and a price loaded within that time replaces it.
+ASENTAR = timedelta(hours=24)
+# `iclh_cd` and `coslis_cd` are GBP's local time, stored without a zone.
+ZONA = ZoneInfo(BUSINESS_TIMEZONE)
+
 SKIP_NO_ORDER_DATE = "no_order_date"
 # `producto_item_id` is NOT NULL in the schema; guarded anyway so one bad
 # row can never abort its batch -- and every re-run with it.
@@ -91,6 +112,8 @@ SKIP_ERROR = "error_resolucion"
 SKIP_FUERA_CATALOGO = "fuera_catalogo_tp"
 # Has real list-8 prices, but none of them carries a date to pick from.
 SKIP_NO_HISTORY = "no_dated_list8_price"
+# The item's first list-8 price is less than `ASENTAR` old: try again later.
+SKIP_PRECIO_RECIENTE = "first_price_too_recent"
 SKIP_AMBIGUOUS = "companies_disagree"
 SKIP_BAD_CURRENCY = "unknown_currency"
 SKIP_NO_FX = "no_fx_rate"
@@ -113,15 +136,52 @@ class BackfillTpResult:
     written: int = 0
     batches: int = 0
     last_id: int = 0
+    # When every too-recent first price met will have settled.
+    asienta_at: Optional[datetime] = None
     skipped: Counter = field(default_factory=Counter)
     resolved_by_fuente: Counter = field(default_factory=Counter)
     written_by_fuente: Counter = field(default_factory=Counter)
 
 
+def ahora_local() -> datetime:
+    """Now, comparable with `iclh_cd`: GBP's local time without a zone."""
+    return datetime.now(ZONA).replace(tzinfo=None)
+
+
+def _con_precio_actual(db: Session, por_item: Dict[int, List[ItemCostListHistory]]) -> None:
+    """Adds the CURRENT list-8 price as one more row of its item's history when
+    it is dated after the last one: GBP can correct a price without leaving a
+    history row. In memory only; an item with no history at all gets nothing."""
+    if not por_item:
+        return
+    actuales = db.query(ItemCostList).filter(
+        ItemCostList.coslis_id == TPLINK_COSLIS_ID,
+        ItemCostList.item_id.in_(sorted(por_item)),
+        ItemCostList.coslis_price > 0,
+        ItemCostList.coslis_cd.isnot(None),
+    )
+    for actual in actuales:
+        propias = [r for r in por_item[actual.item_id] if r.comp_id == actual.comp_id and r.iclh_cd is not None]
+        if not propias or actual.coslis_cd <= max(r.iclh_cd for r in propias):
+            continue
+        por_item[actual.item_id].append(
+            ItemCostListHistory(
+                iclh_id=max(r.iclh_id for r in propias) + 1,  # sorts last on its day; never saved
+                comp_id=actual.comp_id,
+                coslis_id=TPLINK_COSLIS_ID,
+                item_id=actual.item_id,
+                iclh_price=actual.coslis_price,
+                curr_id=actual.curr_id,
+                iclh_cd=actual.coslis_cd,
+            )
+        )
+
+
 def _historia_lista8(
     db: Session, item_ids: Sequence[int], coslis_id: int = TPLINK_COSLIS_ID
 ) -> Dict[int, List[ItemCostListHistory]]:
-    """Every list-8 (or `coslis_id`) history row for these ERP items, in ONE query per batch."""
+    """Every list-8 (or `coslis_id`) history row for these ERP items, in ONE
+    query per batch; list 8 also counts its current price (`_con_precio_actual`)."""
     if not item_ids:
         return {}
     rows = (
@@ -135,6 +195,8 @@ def _historia_lista8(
     by_item: Dict[int, List[ItemCostListHistory]] = {}
     for row in rows:
         by_item.setdefault(row.item_id, []).append(row)
+    if coslis_id == TPLINK_COSLIS_ID:
+        _con_precio_actual(db, by_item)
     return by_item
 
 
@@ -143,12 +205,34 @@ def _historia_lista8(
 _SIN_PRECIO_A_FECHA = "sin_precio_a_fecha"
 
 
-def _primer_precio(rows: Sequence[ItemCostListHistory]) -> Optional[ItemCostListHistory]:
-    """The EARLIEST dated row that carries a real price (`> 0`)."""
-    fechadas = [row for row in rows if as_date(row.iclh_cd) is not None and tiene_precio(row)]
-    if not fechadas:
-        return None
-    return min(fechadas, key=lambda row: (as_date(row.iclh_cd), row.iclh_id))
+def _primeras(rows: Sequence[ItemCostListHistory]) -> List[ItemCostListHistory]:
+    """The real prices (`> 0`) of ONE company loaded within `ASENTAR` of its first, oldest first."""
+    fechadas = [row for row in rows if row.iclh_cd is not None and tiene_precio(row)]
+    fechadas.sort(key=lambda row: (row.iclh_cd, row.iclh_id))
+    return [row for row in fechadas if row.iclh_cd < fechadas[0].iclh_cd + ASENTAR]
+
+
+def _primeras_por_compania(rows: Sequence[ItemCostListHistory]) -> List[List[ItemCostListHistory]]:
+    primeras = [_primeras([r for r in rows if r.comp_id == comp]) for comp in {row.comp_id for row in rows}]
+    return [de_una for de_una in primeras if de_una]
+
+
+def _asienta_at(rows: Sequence[ItemCostListHistory]) -> Optional[datetime]:
+    """When the item's first price settles, or None if it already did."""
+    limites = [de_una[0].iclh_cd + ASENTAR for de_una in _primeras_por_compania(rows)]
+    return max(limites) if limites and max(limites) > ahora_local() else None
+
+
+def con_primer_precio_corregido(db: Session, item_ids: Sequence[int]) -> Set[int]:
+    """The items whose first price was replaced by another before settling."""
+    return {
+        item_id
+        for item_id, rows in _historia_lista8(db, item_ids).items()
+        if any(
+            len({(Decimal(str(r.iclh_price)), r.curr_id) for r in de_una}) > 1
+            for de_una in _primeras_por_compania(rows)
+        )
+    }
 
 
 def _validar(picks: Sequence[ItemCostListHistory]) -> Tuple[Optional[Tuple[Decimal, str]], Optional[str]]:
@@ -166,10 +250,13 @@ def _precio_exacto(
 ) -> Tuple[Optional[Tuple[Decimal, str]], Optional[str]]:
     """The price in effect at `as_of`: `((price, moneda), None)` or
     `(None, reason)`. Never had a real price -> `SKIP_FUERA_CATALOGO`; real
-    prices but none in effect yet -> `_SIN_PRECIO_A_FECHA`; anything else is
+    prices but none in effect yet -> `_SIN_PRECIO_A_FECHA`; the first one still
+    settling -> `SKIP_PRECIO_RECIENTE`; anything else is
     a REJECTED price (companies disagree, unknown currency)."""
     if not any(tiene_precio(row) for row in rows):
         return None, SKIP_FUERA_CATALOGO
+    if _asienta_at(rows) is not None:
+        return None, SKIP_PRECIO_RECIENTE
     companias = {row.comp_id for row in rows}
     picks = [pick_history_row([r for r in rows if r.comp_id == comp], as_of) for comp in companias]
     picks = [pick for pick in picks if pick is not None]
@@ -179,11 +266,9 @@ def _precio_exacto(
 
 
 def _precio_primero(rows: Sequence[ItemCostListHistory]) -> Tuple[Optional[Tuple[Decimal, str]], Optional[str]]:
-    """The item's FIRST real list-8 price (approximate), per company and
-    validated the same way. Only undated real rows -> `SKIP_NO_HISTORY`."""
-    companias = {row.comp_id for row in rows}
-    primeros = [_primer_precio([r for r in rows if r.comp_id == comp]) for comp in companias]
-    primeros = [pick for pick in primeros if pick is not None]
+    """The item's FIRST real list-8 price (approximate), as left once settled,
+    per company and validated the same way. Only undated real rows -> `SKIP_NO_HISTORY`."""
+    primeros = [de_una[-1] for de_una in _primeras_por_compania(rows)]
     if not primeros:
         return None, SKIP_NO_HISTORY
     return _validar(primeros)
@@ -213,6 +298,7 @@ def _sumar_componentes(
     NOTHING. Every component is examined before deciding, so a REJECTED
     component always wins: `SKIP_COMBO_COMPONENT`/`SKIP_NO_FX` (terminal),
     then `SKIP_FUERA_CATALOGO` (a component never on list 8, terminal), then
+    `SKIP_PRECIO_RECIENTE` (a component's first price still settling), then
     `_SIN_PRECIO_A_FECHA` (only without `con_primer_precio`: try later)."""
     total = Decimal("0")
     algun_aproximado = False
@@ -225,7 +311,8 @@ def _sumar_componentes(
             precio, motivo = _precio_primero(rows)
             aproximado = precio is not None
         if precio is None:
-            motivos.add(motivo if motivo in (SKIP_FUERA_CATALOGO, _SIN_PRECIO_A_FECHA) else SKIP_COMBO_COMPONENT)
+            conocidos = (SKIP_FUERA_CATALOGO, SKIP_PRECIO_RECIENTE, _SIN_PRECIO_A_FECHA)
+            motivos.add(motivo if motivo in conocidos else SKIP_COMBO_COMPONENT)
             continue
         convertido = _a_ars(precio, rates, as_of)
         if convertido is None:
@@ -233,7 +320,7 @@ def _sumar_componentes(
             continue
         total += convertido[0] * qty
         algun_aproximado = algun_aproximado or aproximado
-    for motivo in (SKIP_COMBO_COMPONENT, SKIP_NO_FX, SKIP_FUERA_CATALOGO, _SIN_PRECIO_A_FECHA):
+    for motivo in (SKIP_COMBO_COMPONENT, SKIP_NO_FX, SKIP_FUERA_CATALOGO, SKIP_PRECIO_RECIENTE, _SIN_PRECIO_A_FECHA):
         if motivo in motivos:
             return None, motivo
     if total <= 0:
@@ -463,6 +550,8 @@ def resolver_y_escribir(
             continue
         if valores is None:
             result.skipped[motivo] += 1
+            if motivo == SKIP_PRECIO_RECIENTE:
+                _anotar_espera(result, row.producto_item_id, datos)
             continue
         result.resolved += 1
         result.resolved_by_fuente[valores[4]] += 1
@@ -491,6 +580,102 @@ def resolver_y_escribir(
         escritas = len(db.execute(stmt).fetchall())
         result.written += escritas
         result.written_by_fuente[fuente] += escritas
+
+
+def _anotar_espera(result: BackfillTpResult, erp_id: int, datos: DatosLote) -> None:
+    componentes = [componente_id for componente_id, _ in datos.combos.get(erp_id, [])]
+    esperas = [_asienta_at(datos.historia.get(item_id, [])) for item_id in (erp_id, *componentes)]
+    result.asienta_at = max((e for e in (result.asienta_at, *esperas) if e is not None), default=None)
+
+
+def _guardado(valores: Sequence[Any]) -> Tuple[Any, ...]:
+    """Resolved values as the `costo_tp_*` columns store them (4 decimals)."""
+    return tuple(
+        v.quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP) if isinstance(v, Decimal) else v for v in valores
+    )
+
+
+def _precio_reemplazado(row: Any, datos: DatosLote) -> Optional[_TpValues]:
+    """The right values of a first-price cost taken from a price replaced before
+    it settled, or None. The proof: resolving with only the prices known at one
+    of the moments a first price was loaded gives exactly the stored cost."""
+    guardado = (
+        row.costo_tp_origen,
+        row.costo_tp_moneda,
+        row.costo_tp_tipo_cambio,
+        row.costo_tp_unitario_ars,
+        row.costo_tp_fuente,
+    )
+    as_of = as_date(row.date_created)
+    items = [row.producto_item_id, *(c for c, _ in datos.combos.get(row.producto_item_id, []))]
+    historia = {item_id: datos.historia.get(item_id, []) for item_id in items}
+    valores, _ = _resolver(row.producto_item_id, as_of, historia, datos.combos, datos.rates)
+    if valores is None or valores[4] != row.costo_tp_fuente or _guardado(valores) == guardado:
+        return None
+    momentos = {r.iclh_cd for rows in historia.values() for de_una in _primeras_por_compania(rows) for r in de_una}
+    for momento in sorted(momentos):
+        hasta = {
+            item_id: [r for r in rows if r.iclh_cd is not None and r.iclh_cd <= momento]
+            for item_id, rows in historia.items()
+        }
+        antes, _ = _resolver(row.producto_item_id, as_of, hasta, datos.combos, datos.rates)
+        if antes is not None and _guardado(antes) == guardado:
+            return valores
+    return None
+
+
+def corregir_primer_precio(db: Session, rows: Iterable[Any], datos: DatosLote, result: BackfillTpResult) -> None:
+    """Rewrites the first-price costs among `rows` (each also with its five
+    `costo_tp_*` values) taken from a price that was replaced before it settled
+    (`_precio_reemplazado`), backing each row up first. Never commits."""
+    tabla, respaldo = MlOrderItemCosto.__table__, MlOrderItemCostoBackup.__table__
+    for row in rows:
+        if row.date_created is None:
+            continue
+        try:
+            valores = _precio_reemplazado(row, datos)
+        except Exception:  # noqa: BLE001 -- counted; the caller rolls its savepoint back
+            logger.exception("tp_cost_resolver: correcting ml_order_item_costos.id=%s failed", row.id)
+            result.skipped[SKIP_ERROR] += 1
+            continue
+        if valores is None:
+            continue
+        # The lock makes the backup and the UPDATE see the same row.
+        sigue = select(tabla.c.id).where(
+            tabla.c.id == row.id,
+            tabla.c.costo_tp_fuente == row.costo_tp_fuente,
+            tabla.c.costo_tp_unitario_ars == row.costo_tp_unitario_ars,
+        )
+        if db.execute(sigue.with_for_update()).first() is None:
+            continue
+        copiadas = ("order_id", "item_id", "variation_id")
+        db.execute(
+            insert(respaldo).from_select(
+                ["costo_id", *copiadas, "fila", "motivo"],
+                select(
+                    tabla.c.id,
+                    *(tabla.c[c] for c in copiadas),
+                    func.to_jsonb(literal_column(tabla.name)),
+                    literal("list 8 first price corrected"),
+                ).where(tabla.c.id == row.id),
+            )
+        )
+        origen, moneda, tipo_cambio, ars, fuente = valores
+        db.execute(
+            update(tabla)
+            .where(tabla.c.id == row.id)
+            .values(
+                costo_tp_origen=origen,
+                costo_tp_moneda=moneda,
+                costo_tp_tipo_cambio=tipo_cambio,
+                costo_tp_unitario_ars=ars,
+                costo_tp_at=func.now(),
+            )
+        )
+        result.resolved += 1
+        result.resolved_by_fuente[fuente] += 1
+        result.written += 1
+        result.written_by_fuente[fuente] += 1
 
 
 def pendiente_tp() -> Any:

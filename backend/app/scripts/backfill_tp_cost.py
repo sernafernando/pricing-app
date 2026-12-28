@@ -23,7 +23,9 @@ predate every list-8 row (owner decision, measured on prod). Such a sale --
 no real price at or before its date, but real prices later -- is costed with
 the item's FIRST real list-8 price, still converted at the SALE-DATE rate,
 and stamped `lista8_primer_precio` (`lista8_primer_precio_combo` when any
-component of a combo took it) so it can be shown as approximate. An item
+component of a combo took it) so it can be shown as approximate. That first
+price is the last one loaded in the item's first 24 hours, and nothing is
+costed from an item before those hours pass (`first_price_too_recent`). An item
 that never had a real list-8 price is not in TP's catalog: it stays NULL
 and is counted as `fuera_catalogo_tp`, apart from the real problems --
 unless it is a TP-store sale, which takes the GBP list fallback above

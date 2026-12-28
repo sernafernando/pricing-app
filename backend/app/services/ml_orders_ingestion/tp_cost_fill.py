@@ -23,7 +23,11 @@ items and of the combos containing them, and resolve them with
 the backfill script -- same rules (price at the sale date, else the
 first price flagged approximate, combo precedence, rejected prices stay NULL),
 same `costo_tp_unitario_ars IS NULL` guard on the UPDATE so a TP cost already
-set is never rewritten. An item that still does not resolve (no usable price)
+set is never rewritten -- except a first-price cost taken from a price that was
+corrected within its first day (`corregir_primer_precio`). An item whose first
+price is still settling stays queued, with `enqueued_at` set to the moment it
+settles: the claim skips rows dated in the future, and a new list-8 change
+dates the row now again. An item that still does not resolve (no usable price)
 leaves the queue anyway: the next list-8 change queues it again. An item whose
 fill FAILS (an error) is isolated in its own savepoint, charged an attempt with
 `last_error`, and parked after `MAX_ATTEMPTS`; a new list-8 change resets it.
@@ -40,19 +44,24 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, field
+from datetime import datetime
 from functools import partial
 from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Set
 
-from sqlalchemy import text
+from sqlalchemy import and_, or_, text
 from sqlalchemy.orm import Session
 
 from app.models.ml_order_item_costo import MlOrderItemCosto
 from app.models.ml_orders_ops import MlOrdersOps
 from app.services.combos.componentes import CombosNoSincronizados, combos_que_contienen, exigir_combos_disponibles
 from app.services.ml_orders_ingestion.tp_cost_resolver import (
+    FUENTES_PRIMER_PRECIO,
     SKIP_ERROR,
+    ZONA,
     BackfillTpResult,
     DatosLote,
+    con_primer_precio_corregido,
+    corregir_primer_precio,
     leer_datos,
     pendiente_tp,
     resolver_y_escribir,
@@ -130,18 +139,26 @@ DOWNGRADE_SQL: List[str] = [
 # The ONE query an empty queue costs, on a table that is empty almost all the
 # time. Parked items (`attempts >= MAX_ATTEMPTS`) are never claimed; items that
 # already failed in THIS run are excluded so they cannot spin it. Fresh items
-# (`attempts = 0`) go first. The rows stay in the queue, locked, until their
+# (`attempts = 0`) go first; one waiting for its first price to settle is dated
+# in the future. The rows stay in the queue, locked, until their
 # own outcome is settled in the same transaction.
 _CLAIM_SQL = text(
     """
 SELECT item_id FROM tp_cost_fill_queue
-WHERE attempts < :max_attempts AND NOT (item_id = ANY(CAST(:excluded AS integer[])))
+WHERE attempts < :max_attempts AND enqueued_at <= clock_timestamp() AND NOT (item_id = ANY(CAST(:excluded AS integer[])))
 ORDER BY attempts, item_id
 LIMIT :limit
 FOR UPDATE SKIP LOCKED
 """
 )
 _DONE_SQL = text("DELETE FROM tp_cost_fill_queue WHERE item_id = :item_id")
+_WAIT_SQL = text(
+    """
+INSERT INTO tp_cost_fill_queue (item_id, enqueued_at) VALUES (:item_id, :hasta)
+ON CONFLICT (item_id) DO UPDATE
+SET enqueued_at = GREATEST(tp_cost_fill_queue.enqueued_at, EXCLUDED.enqueued_at), attempts = 0, last_error = NULL
+"""
+)
 _FAILED_SQL = text(
     "UPDATE tp_cost_fill_queue SET attempts = attempts + 1, last_error = :error WHERE item_id = :item_id"
 )
@@ -181,26 +198,48 @@ def _llenar(
     filas: Sequence[Any],
     datos: DatosLote,
     total: BackfillTpResult,
-    after: Optional[Callable[[], Any]] = None,
+    after: Optional[Callable[[Optional[datetime]], Any]] = None,
 ) -> None:
     """Resolves and writes `filas` over the prefetched `datos` inside their OWN
-    savepoint, then runs `after` in it. Any failure, including a row the
+    savepoint, then runs `after` in it with the moment the first prices still
+    settling will be usable (None: nothing to wait for). Any failure, including a row the
     resolver could not handle, rolls the savepoint back and re-raises; on
     success the counts join `total`. No reads happen here."""
     parcial = BackfillTpResult(examined=len(filas))
     savepoint = db.begin_nested()
     try:
-        if filas:
-            resolver_y_escribir(db, filas, datos, False, parcial)
+        pendientes = [f for f in filas if f.costo_tp_fuente not in FUENTES_PRIMER_PRECIO]
+        if pendientes:
+            resolver_y_escribir(db, pendientes, datos, False, parcial)
+        corregir_primer_precio(db, [f for f in filas if f.costo_tp_fuente in FUENTES_PRIMER_PRECIO], datos, parcial)
         if parcial.skipped[SKIP_ERROR]:
             raise RuntimeError(f"{parcial.skipped[SKIP_ERROR]} row(s) failed to resolve")
         if after is not None:
-            after()
+            after(parcial.asienta_at.replace(tzinfo=ZONA) if parcial.asienta_at else None)
         savepoint.commit()
     except Exception:
         savepoint.rollback()
         raise
     _sumar(total, parcial)
+
+
+def _esperar(db: Session, item_ids: Iterable[int], hasta: datetime) -> None:
+    for item_id in sorted(item_ids):
+        db.execute(_WAIT_SQL, {"item_id": item_id, "hasta": hasta})
+
+
+def _cerrar(db: Session, item_id: int, hasta: Optional[datetime]) -> None:
+    """A processed item leaves the queue, or waits in it for its first price to settle."""
+    if hasta is None:
+        db.execute(_DONE_SQL, {"item_id": item_id})
+    else:
+        _esperar(db, [item_id], hasta)
+
+
+def _esperar_combo(db: Session, componentes: Set[int], hasta: Optional[datetime]) -> None:
+    """A combo has no queue row: its claimed components wait for it."""
+    if hasta is not None:
+        _esperar(db, componentes, hasta)
 
 
 def _sin_combos(items: Sequence[int]) -> FillBatch:
@@ -226,7 +265,8 @@ def fill_batch(db: Session, limit: int, excluded: Iterable[int] = ()) -> FillBat
     1. The CLAIMED items, each in its own savepoint over its own rows: a
        failure (an exception, or a row the resolver could not handle) rolls
        back that item's writes only and charges it an attempt with the error.
-       A claimed item leaves the queue only when its own rows succeeded.
+       A claimed item leaves the queue only when its own rows succeeded and
+       none is waiting for a first price to settle.
     2. Then the combos containing a claimed item that are NOT claimed
        themselves, each in its own savepoint: a broken combo never charges,
        undoes or parks a component. It is logged and reported in
@@ -263,13 +303,30 @@ def fill_batch(db: Session, limit: int, excluded: Iterable[int] = ()) -> FillBat
         for combo_id in contenedores - reclamados:
             derivados.setdefault(combo_id, set()).add(componente_id)
 
+    corregidos = con_primer_precio_corregido(db, items)
+    corregidos |= {combo_id for item_id in corregidos for combo_id in combos.get(item_id, ())}
+
     # By `producto_item_id` (indexed): rows with no TP cost yet, or with the
-    # GBP list fallback ('lista_gbp') that a list-8 price now replaces.
+    # GBP list fallback ('lista_gbp') that a list-8 price now replaces; and the
+    # first-price ones of a product whose first price was corrected.
+    C = MlOrderItemCosto
     rows = (
-        db.query(MlOrderItemCosto.id, MlOrderItemCosto.producto_item_id, MlOrdersOps.date_created)
+        db.query(
+            C.id,
+            C.producto_item_id,
+            MlOrdersOps.date_created,
+            C.costo_tp_origen,
+            C.costo_tp_moneda,
+            C.costo_tp_tipo_cambio,
+            C.costo_tp_unitario_ars,
+            C.costo_tp_fuente,
+        )
         .outerjoin(MlOrdersOps, MlOrdersOps.order_id == MlOrderItemCosto.order_id)
         .filter(
-            pendiente_tp(),
+            or_(
+                pendiente_tp(),
+                and_(C.costo_tp_fuente.in_(FUENTES_PRIMER_PRECIO), C.producto_item_id.in_(sorted(corregidos))),
+            ),
             MlOrderItemCosto.producto_item_id.in_(sorted(reclamados | set(derivados))),
         )
         .order_by(MlOrderItemCosto.id)
@@ -293,7 +350,7 @@ def fill_batch(db: Session, limit: int, excluded: Iterable[int] = ()) -> FillBat
                 filas_por_producto.get(item_id, []),
                 datos,
                 batch.result,
-                after=partial(db.execute, _DONE_SQL, {"item_id": item_id}),
+                after=partial(_cerrar, db, item_id),
             )
         except Exception as exc:  # noqa: BLE001 -- one item must never stop the batch
             logger.warning("tp_cost.fill: item_id=%s failed: %s", item_id, exc, exc_info=True)
@@ -305,7 +362,8 @@ def fill_batch(db: Session, limit: int, excluded: Iterable[int] = ()) -> FillBat
         if not filas:
             continue
         try:
-            _llenar(db, filas, datos, batch.result)
+            esperan = derivados[combo_id] - set(batch.failed)
+            _llenar(db, filas, datos, batch.result, after=partial(_esperar_combo, db, esperan))
         except Exception as exc:  # noqa: BLE001 -- a combo must never charge its components
             logger.warning(
                 "tp_cost.fill: combo item_id=%s (via components %s) failed: %s",

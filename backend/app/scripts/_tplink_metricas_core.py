@@ -51,6 +51,7 @@ from typing import Any, Iterable
 from sqlalchemy import bindparam, text
 from sqlalchemy.sql.elements import TextClause
 
+from app.services.ml_orders_ingestion.list_history import PRECIO_ACTUAL_VIGENTE_SQL
 from app.utils.ml_metrics_calculator import calcular_metricas_ml
 
 # Module-level constants — kept identical to the existing jobs. The store ids
@@ -85,7 +86,7 @@ def build_aggregation_sql() -> TextClause:
       - Date window uses half-open bounds on `tmloh.mlo_cd`
         (`>= :from_ts AND < :to_ts`), not `BETWEEN` (design D3).
     """
-    return text("""
+    return text(f"""
     WITH sales_data AS (
         SELECT
             tmlod.mlo_id as id_operacion,
@@ -101,6 +102,16 @@ def build_aggregation_sql() -> TextClause:
             tmlod.mlo_unit_price * tmlod.mlo_quantity as monto_total,
 
             COALESCE(
+                CASE WHEN {PRECIO_ACTUAL_VIGENTE_SQL} THEN
+                    CASE WHEN ticl.curr_id = 2 THEN
+                        ticl.coslis_price * COALESCE(
+                            (SELECT tc.venta FROM tipo_cambio tc WHERE tc.moneda = 'USD' AND tc.fecha <= tmloh.mlo_cd::date ORDER BY tc.fecha DESC LIMIT 1),
+                            (SELECT ceh.ceh_exchange FROM tb_cur_exch_history ceh WHERE ceh.ceh_cd <= tmloh.mlo_cd ORDER BY ceh.ceh_cd DESC LIMIT 1)
+                        )
+                    ELSE
+                        ticl.coslis_price
+                    END
+                END,
                 (
                     SELECT CASE
                         WHEN iclh.curr_id = 2 THEN
@@ -142,6 +153,9 @@ def build_aggregation_sql() -> TextClause:
             -- mirrors the SAME COALESCE structure as costo_sin_iva above so
             -- the currency label always matches the source of the value.
             COALESCE(
+                CASE WHEN {PRECIO_ACTUAL_VIGENTE_SQL} THEN
+                    CASE WHEN ticl.curr_id = 2 THEN 'USD' ELSE 'ARS' END
+                END,
                 (
                     SELECT CASE WHEN iclh.curr_id = 2 THEN 'USD' ELSE 'ARS' END
                     FROM tb_item_cost_list_history iclh
