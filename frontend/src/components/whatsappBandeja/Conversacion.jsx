@@ -6,6 +6,7 @@ import { useSSEChannel } from '../../hooks/useSSEChannel';
 import ClientePanel from './ClientePanel';
 import TextoConEnlaces from './TextoConEnlaces';
 import MediaMensaje from './MediaMensaje';
+import TarjetaContacto from './TarjetaContacto';
 import CierreChat from './CierreChat';
 import PasarAMiWhatsapp, { BannerDerivacion } from './Derivar';
 import OrganizarChat from './OrganizarChat';
@@ -15,7 +16,7 @@ import Reenviar from './Reenviar';
 import InfoMensaje from './InfoMensaje';
 import { LIVE_CHANNEL, TAB_ID, catchUpParams, mergeMessages } from './live';
 import { useLiveReader } from './useLiveReader';
-import { ESTADOS, claveDia, dia, fechaHora, hora, iniciales, motivo, nombreMedia, telefono, titulo } from './formato';
+import { ESTADOS, claveDia, dia, esTarjeta, fechaHora, hora, iniciales, motivo, nombreMedia, telefono, titulo } from './formato';
 import styles from './WhatsappBandeja.module.css';
 
 const POR_PAGINA = 50;
@@ -96,6 +97,7 @@ function Burbuja({ m, entra, onEditar, onCitar, onReenviar, onInfo }) {
       ) : (
         <>
           {m.tiene_media && <MediaMensaje m={m} />}
+          {esTarjeta(m) && <TarjetaContacto m={m} />}
           {m.texto && (
             <p className={styles.texto}>
               <TextoConEnlaces texto={m.texto} />
@@ -114,7 +116,7 @@ function Burbuja({ m, entra, onEditar, onCitar, onReenviar, onInfo }) {
 
 /**
  * One chat of the WhatsApp inbox (artboard 01, center pane): header, the stored messages oldest first with day rules,
- * quotes, media cards, edited and deleted marks and our ticks, older pages on demand, and the reply box (`Redactor`)
+ * quotes, media and contact cards, edited and deleted marks and our ticks, older pages on demand, and the reply box (`Redactor`)
  * when the user may answer on this line (`puede_responder`), with a quote button on each message.
  * Live (owner 23/12), like WhatsApp Web: an event names the messages that arrived or changed and only those are asked for
  * and put in place; the rest of the thread, the scroll and the reply box are not touched. At the bottom it follows the
@@ -516,7 +518,7 @@ export default function Conversacion({ chatId, ahora, fila = null, onCambio, onV
                 entra={entrantes.has(m.id)}
                 onEditar={puedeResponder && !guardando && Date.parse(m.editable_hasta) > reloj.getTime() ? setEdicion : null}
                 onCitar={puedeResponder && !guardando ? citar : null}
-                onReenviar={puedeResponder ? setReenviar : null}
+                onReenviar={puedeResponder && !esTarjeta(m) ? setReenviar : null}
                 onInfo={(elegido) => setInfo(elegido.id)}
               />
             </Fragment>

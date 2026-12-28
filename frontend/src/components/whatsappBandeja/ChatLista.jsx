@@ -1,6 +1,6 @@
 import { Building2, Clock, FileText, Image, Link2, MapPin, Search, User, UserCheck, Volume2 } from 'lucide-react';
 import { EtiquetaChip } from './Carpetas';
-import { CIERRES, ESTADOS, FUENTES, cuando, espera, iniciales, nombreMedia, telefono, titulo } from './formato';
+import { CIERRES, ESTADOS, FUENTES, cuando, esTarjeta, espera, iniciales, nombreMedia, telefono, titulo } from './formato';
 import styles from './WhatsappBandeja.module.css';
 
 const FILTROS = [
@@ -15,12 +15,13 @@ const ICONOS_MEDIA = { image: Image, video: Image, sticker: Image, audio: Volume
 function Vista({ ultimo }) {
   if (!ultimo) return <span className={styles.vistaVacia}>Sin mensajes guardados</span>;
   if (ultimo.eliminado) return <span className={styles.vistaVacia}>Mensaje eliminado</span>;
-  const Icono = ultimo.tiene_media ? ICONOS_MEDIA[ultimo.tipo] || FileText : null;
+  const tarjeta = esTarjeta(ultimo);
+  const Icono = tarjeta ? User : ultimo.tiene_media ? ICONOS_MEDIA[ultimo.tipo] || FileText : null;
   return (
     <>
       {ultimo.de_mi && <span className={styles.vistaYo}>Vos: </span>}
       {Icono && <Icono size={14} aria-hidden="true" className={styles.vistaIcono} />}
-      {ultimo.texto || (ultimo.tiene_media ? nombreMedia(ultimo.tipo) : '')}
+      {ultimo.texto || (ultimo.tiene_media || tarjeta ? nombreMedia(ultimo.tipo) : '')}
     </>
   );
 }
