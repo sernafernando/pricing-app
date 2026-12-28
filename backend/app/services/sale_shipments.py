@@ -37,9 +37,7 @@ from app.models.venta_pedido import (
     ANULADO,
     EMITIDO,
     FACTURA,
-    NOTA_CREDITO,
     VentaDocumento,
-    VentaDocumentoLinea,
     VentaPedido,
 )
 from app.schemas.sale_shipments import (
@@ -335,17 +333,18 @@ def is_for_the_depot() -> ColumnElement[bool]:
         func.coalesce(EtiquetaEnvio.pistoleado_bultos, "") != "",
         func.coalesce(func.nullif(EtiquetaEnvio.manual_status, ""), READY) != READY,
     )
+    return or_(can_be_scanned(), and_(EtiquetaEnvio.flag_envio.is_(None), on_its_way))
+
+
+def can_be_scanned() -> ColumnElement[bool]:
+    """SQL: every shipment but the ones of an annulled sale, also the packages that one on its way still lacks. One that
+    was scanned whole reads as scanned."""
     annulled = (
         exists()
         .where(VentaPedido.id == EtiquetaEnvio.sale_order_id, VentaPedido.estado == ANULADO)
         .correlate(EtiquetaEnvio)
     )
-    return or_(
-        EtiquetaEnvio.sale_order_id.is_(None),
-        EtiquetaEnvio.pistoleado_at.is_not(None),
-        and_(EtiquetaEnvio.flag_envio.is_(None), on_its_way),
-        ~annulled,
-    )
+    return or_(EtiquetaEnvio.sale_order_id.is_(None), EtiquetaEnvio.pistoleado_at.is_not(None), ~annulled)
 
 
 def take_for_scan(db: Session, shipment: EtiquetaEnvio) -> bool:
@@ -354,7 +353,7 @@ def take_for_scan(db: Session, shipment: EtiquetaEnvio) -> bool:
     if shipment.sale_order_id is None:
         return True
     db.refresh(shipment, with_for_update={"of": EtiquetaEnvio})
-    return bool(db.scalar(select(is_for_the_depot()).where(EtiquetaEnvio.id == shipment.id)))
+    return bool(db.scalar(select(can_be_scanned()).where(EtiquetaEnvio.id == shipment.id)))
 
 
 # --- What is done to it in Envíos --------------------------------------------------------------------------------
@@ -362,25 +361,11 @@ def take_for_scan(db: Session, shipment: EtiquetaEnvio) -> bool:
 
 def is_invoiced() -> ColumnElement[bool]:
     """SQL: the shipment's sale has an invoice that was issued and not wholly credited (`ventas_pedidos.acreditadas`)."""
-    invoice, note = aliased(VentaDocumento), aliased(VentaDocumento)
-    of_invoice, of_note = aliased(VentaDocumentoLinea), aliased(VentaDocumentoLinea)
-    invoiced = (
-        select(func.sum(of_invoice.cantidad))
-        .where(of_invoice.documento_id == invoice.id)
-        .correlate(invoice)
-        .scalar_subquery()
-    )
-    credited = (
-        select(func.coalesce(func.sum(of_note.cantidad), 0))
-        .join(note, of_note.documento_id == note.id)
-        .where(note.origen_id == invoice.id, note.clase == NOTA_CREDITO, note.estado == EMITIDO)
-        .correlate(invoice)
-        .scalar_subquery()
-    )
+    invoice = aliased(VentaDocumento)
     return (
         exists()
         .where(invoice.pedido_id == EtiquetaEnvio.sale_order_id, invoice.clase == FACTURA, invoice.estado == EMITIDO)
-        .where(credited < invoiced)
+        .where(~ventas_pedidos.is_credited(invoice))
         .correlate(EtiquetaEnvio)
     )
 

@@ -300,7 +300,7 @@ def test_a_draft_keeps_the_sale_and_its_totals_by_rate(client, db) -> None:
     assert pedido["total"] == "1469.82"
     guardado = db.get(VentaPedido, pedido["id"])
     assert (guardado.canal, guardado.moneda, guardado.stock_estado) == ("fuera", "ARS", "pendiente")
-    assert client.get(URL).json() == {"total": 1, "pedidos": [pedido]}
+    assert client.get(URL).json()["pedidos"] == [pedido | {"state": "draft", "shipment": None}]
 
 
 @pytest.mark.parametrize(

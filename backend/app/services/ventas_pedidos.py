@@ -18,8 +18,8 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any, Mapping, Optional
 
-from sqlalchemy import func, select, update
-from sqlalchemy.orm import Session, selectinload
+from sqlalchemy import ColumnElement, func, select, update
+from sqlalchemy.orm import Session, aliased, selectinload
 
 from app.core.config import settings
 from app.models.odoo_cliente import OdooCliente
@@ -244,6 +244,18 @@ def acreditadas(db: Session, pedido_id: int) -> set[int]:
         if clase == NOTA_CREDITO:
             acreditado[origen_id] = acreditado.get(origen_id, Decimal(0)) + cantidad
     return {id_ for id_, cantidad in facturado.items() if acreditado.get(id_, 0) >= cantidad}
+
+
+def is_credited(invoice: Any) -> ColumnElement[bool]:
+    """SQL: whether that issued invoice (an alias of `VentaDocumento`) is one of `acreditadas`."""
+    note, of_invoice, of_note = aliased(VentaDocumento), aliased(VentaDocumentoLinea), aliased(VentaDocumentoLinea)
+    invoiced = select(func.sum(of_invoice.cantidad)).where(of_invoice.documento_id == invoice.id)
+    credited = (
+        select(func.coalesce(func.sum(of_note.cantidad), 0))
+        .join(note, of_note.documento_id == note.id)
+        .where(note.origen_id == invoice.id, note.clase == NOTA_CREDITO, note.estado == EMITIDO)
+    )
+    return credited.correlate(invoice).scalar_subquery() >= invoiced.correlate(invoice).scalar_subquery()
 
 
 def en_vigor(db: Session, pedido_id: int) -> set[int]:

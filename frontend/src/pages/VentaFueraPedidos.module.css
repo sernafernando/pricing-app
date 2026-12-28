@@ -1,4 +1,4 @@
-/* CRM → Venta por fuera: the sale on the left, the loaded ones beside it (below it on a phone). Tokens only. */
+/* CRM → Venta por fuera: the list of the loaded sales, or one of them with its boxes beside it (below it on a phone). Tokens only. */
 
 .container {
   composes: screen from '../styles/phone.module.css';
@@ -54,7 +54,6 @@
   align-items: start;
 }
 
-/* The chat of the sale over the loaded ones; on a phone, between the sale and them. */
 .lateral {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -182,63 +181,8 @@
   margin-top: var(--spacing-md);
 }
 
-.cargadas {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.cargadas li + li {
-  border-top: 1px solid var(--cf-border-subtle);
-}
-
-.cargada {
-  display: flex;
-  flex-direction: column;
-  gap: var(--spacing-xs);
-  width: 100%;
-  padding: var(--spacing-sm);
-  font: inherit;
-  font-size: 13px;
-  letter-spacing: normal;
-  text-align: left;
-  color: var(--cf-text-primary);
-  background: none;
-  border: 0;
-  border-radius: var(--radius-sm);
-  cursor: pointer;
-}
-
-.cargada:hover:not(:disabled),
-.cargada:focus-visible,
-.cargada[aria-current] {
-  background: var(--cf-bg-hover);
-}
-
-.cargada:disabled {
-  cursor: default;
-}
-
-.filaCargada {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: var(--spacing-sm);
-}
-
-.filaCargada strong {
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-
-.estado {
-  flex-shrink: 0;
-  white-space: nowrap;
-}
-
-.importe {
-  white-space: nowrap;
-  font-variant-numeric: tabular-nums;
+.error.avisoLista {
+  margin: 0 0 var(--spacing-md);
 }
 
 @media (max-width: 1024px) {
@@ -256,6 +200,7 @@
     grid-template-columns: minmax(0, 1fr);
   }
 
+  .header > button,
   .acciones button {
     width: 100%;
   }

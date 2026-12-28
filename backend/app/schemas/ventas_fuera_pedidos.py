@@ -18,6 +18,12 @@ ModoPedido = Literal["con_iva", "sin_iva", "markup"]
 Valor = Annotated[Decimal, Field(max_digits=18, decimal_places=6)]
 
 
+# The state of a sale in the list: `services/sales_list`.
+SaleState = Literal[
+    "draft", "sending", "unanswered", "review", "refused", "closed", "invoiced", "credited", "cancelled"
+]
+
+
 class OpcionesOut(BaseModel):
     vendedores: list[VendedorOut]
     vendedor: Optional[VendedorOut] = None
@@ -208,6 +214,27 @@ class PedidoOut(BaseModel):
     actualizado_el: datetime
 
 
+class ShipmentSummaryOut(BaseModel):
+    """The shipment of a sale, for its row in the list."""
+
+    status: str
+    # Why it was taken out of circulation, when none of them is in it.
+    flag: Optional[str] = None
+    count: int
+
+
+class PedidoListadoOut(PedidoOut):
+    state: SaleState
+    shipment: Optional[ShipmentSummaryOut] = None
+
+
 class PedidosOut(BaseModel):
+    """A page of the list. What each figure counts: `services/sales_list`."""
+
     total: int
-    pedidos: list[PedidoOut]
+    counts: dict[SaleState, int]
+    # The ones to filter by. Empty for who only sees their own.
+    sellers: list[VendedorOut]
+    # Whether there are shipments to show: they are switched on, or there is one from before.
+    with_shipments: bool
+    pedidos: list[PedidoListadoOut]

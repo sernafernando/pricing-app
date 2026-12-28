@@ -1,0 +1,172 @@
+/* The list of the sales loaded in Pricing. Tokens only. */
+.filters,
+.list {
+  min-width: 0;
+  margin-bottom: var(--spacing-md);
+  background: var(--cf-bg-card);
+  border: 1px solid var(--cf-border-subtle);
+  border-radius: var(--radius-md);
+}
+
+.filters {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-sm);
+  padding: var(--spacing-md);
+}
+
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-sm) var(--spacing-md);
+  min-width: 0;
+}
+
+.search {
+  position: relative;
+  display: flex;
+  flex: 1 1 260px;
+  align-items: center;
+  min-width: 0;
+}
+
+.search > svg {
+  position: absolute;
+  left: 10px;
+  color: var(--cf-text-tertiary);
+}
+
+.field {
+  composes: input from '../../styles/forms-tesla.css';
+  width: 100%;
+  padding-left: 34px;
+}
+
+.select {
+  composes: select from '../../styles/forms-tesla.css';
+}
+
+.customer,
+.shipment {
+  display: flex;
+  min-width: 0;
+}
+
+.customer {
+  flex-direction: column;
+}
+
+.customer span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.shipment {
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px var(--spacing-xs);
+}
+
+.none {
+  font-size: 12px;
+  color: var(--cf-text-tertiary);
+}
+
+.empty {
+  margin: 0;
+  padding: var(--spacing-xl) var(--spacing-md);
+  text-align: center;
+  font-size: 13px;
+  color: var(--cf-text-tertiary);
+}
+
+.cards {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.cards li + li {
+  border-top: 1px solid var(--cf-border-subtle);
+}
+
+.cards button {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-xs);
+  width: 100%;
+  padding: var(--spacing-md);
+  font: inherit;
+  font-size: 14px;
+  letter-spacing: normal;
+  text-align: left;
+  color: var(--cf-text-primary);
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+
+.line {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--spacing-sm);
+}
+
+.line strong {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.amount {
+  flex-shrink: 0;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.marks {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-xs) var(--spacing-sm);
+  font-size: 13px;
+}
+
+.search .field {
+  padding-left: 34px;
+}
+
+.pages {
+  padding: 0 var(--spacing-md) var(--spacing-sm);
+}
+
+.row .select {
+  width: auto;
+}
+
+.open {
+  padding: 0;
+  font: inherit;
+  font-weight: var(--font-bold);
+  letter-spacing: normal;
+  color: inherit;
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+
+.cards button:disabled,
+.open:disabled {
+  cursor: default;
+}
+
+.error {
+  margin: 0 0 var(--spacing-md);
+  padding: var(--spacing-sm) var(--spacing-md);
+  font-size: 13px;
+  background: var(--tone-danger-bg);
+  border: 1px solid var(--tone-danger-border);
+  border-radius: var(--radius-md);
+}

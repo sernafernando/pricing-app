@@ -12,6 +12,8 @@ Sirve para cargar una venta por fuera con su cliente, su vendedor, sus productos
 
 ## Cómo se usa
 
+Tocá **Nueva venta** y:
+
 1. En **Cliente**, buscá por nombre, CUIT o DNI, dirección o número de cliente, y elegilo. Si no existe y tenés permiso, tocá **Crear cliente**: se abre la misma ventana que en Clientes y al terminar queda elegido.
 2. Elegí el **Vendedor**. Si tu usuario tiene un vendedor propio, ya viene puesto.
 3. En **Productos**, buscá por código o descripción y elegí el producto para agregarlo.
@@ -73,11 +75,24 @@ En Envíos Flex, el envío de una venta dice **Sin facturar** hasta que la venta
 Tocá **Anular la venta** (al lado de **Guardar borrador**, o en la caja **Factura** después de una nota de crédito) y escribí el motivo. No se puede deshacer.
 
 - Si la venta está facturada, primero hay que hacer la nota de crédito.
-- Si tiene un envío que todavía no se pistoleó ni salió, también se cancela: Preparación deja de verlo y no lo puede pistolear. Si ya se pistoleó o salió, **no se cancela solo**: la caja **Envío** lo dice, y hay que avisarle a Preparación.
+- Si tiene un envío que todavía no se pistoleó ni salió, también se cancela: Preparación deja de verlo y no lo puede pistolear. Si ya se pistoleó o salió, **no se cancela solo**: la caja **Envío** lo dice, y hay que avisarle a Preparación. Los bultos que faltaban pistolear ya no se pueden pistolear.
 
-## Ventas cargadas
+## La lista de ventas
 
-Al costado (abajo, en el celular) están las ventas cargadas, de la más nueva a la más vieja, con su número, cliente, total, estado, quién la cargó y cuándo. Si tiene factura, también su número o cómo viene. Tocá una venta para abrirla: un borrador se puede corregir; una ya facturada se ve como quedó. Si tenés cambios sin guardar, primero te pregunta si querés descartarlos.
+La página se abre en la lista de las ventas cargadas, de la más nueva a la más vieja: número, fecha, cliente, vendedor, factura, envío y total. Tocá una para abrirla, o **Nueva venta** para cargar otra. Un borrador se puede corregir; una ya facturada se ve como quedó.
+
+- **Un filtro por estado**, cada uno con su cantidad. Cada venta está en uno solo:
+  - **Borradores:** todavía no se mandaron a facturar.
+  - **Enviando**, **Sin respuesta** y **En revisión:** la factura va en camino, no hubo respuesta todavía o la revisa un administrador.
+  - **Rechazadas** y **Cerradas sin emitir:** la factura no salió. Siguen ahí mientras las corregís, hasta que las mandás de nuevo.
+  - **Facturadas:** tienen su factura emitida.
+  - **Con nota de crédito:** quedaron sin factura. Hay que volver a facturarlas o anularlas.
+  - **Anuladas:** ya no hay venta.
+- **Buscar:** por nombre del cliente, CUIT o DNI, número de venta o número de factura.
+- **Fecha** y **Vendedor:** en el celular están en **Filtros**. La fecha es la del día en que se cargó.
+- **Sin envío:** solo las que no tienen un envío en curso. Se combina con los otros filtros. Aparece cuando la carga de envíos está habilitada.
+
+**Volver a la lista**, arriba de la venta, te deja donde estabas, con los mismos filtros. Si tenés cambios sin guardar, primero te pregunta si querés descartarlos.
 
 Quien tiene un vendedor propio y no puede asignar otros ve solo sus ventas.
 
@@ -105,7 +120,7 @@ Al abrir una venta guardada aparece su chat, con lo más nuevo arriba. **Es inte
 
 **Dice que los importes cambiaron.** Cambió algo del producto mientras cargabas la venta, por ejemplo su costo o su IVA. Revisá los importes y volvé a guardar.
 
-**Dice que alguien cambió la venta.** Otra persona la guardó mientras la tenías abierta y tus cambios no se guardaron. Volvé a abrirla desde **Ventas cargadas** para ver cómo quedó.
+**Dice que alguien cambió la venta.** Otra persona la guardó mientras la tenías abierta y tus cambios no se guardaron. Volvé a abrirla desde la lista para ver cómo quedó.
 
 **Dice "Guardá los cambios antes de facturar".** Se factura lo que está guardado. Tocá **Guardar borrador** y después **Facturar**.
 

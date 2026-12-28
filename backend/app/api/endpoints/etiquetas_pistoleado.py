@@ -352,7 +352,7 @@ def stats_pistoleado(
     fecha_filtro = fecha or date.today()
 
     # Base query: etiquetas de la fecha
-    base = db.query(EtiquetaEnvio).filter(EtiquetaEnvio.fecha_envio == fecha_filtro, sale_shipments.is_for_the_depot())
+    base = db.query(EtiquetaEnvio).filter(EtiquetaEnvio.fecha_envio == fecha_filtro, sale_shipments.can_be_scanned())
 
     if logistica_id is not None:
         base = base.filter(EtiquetaEnvio.logistica_id == logistica_id)

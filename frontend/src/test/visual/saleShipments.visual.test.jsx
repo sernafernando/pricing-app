@@ -12,7 +12,7 @@ import VentaFueraPedidos from '../../pages/VentaFueraPedidos';
 import api from '../../services/api';
 import { INVOICES } from '../saleInvoicesFixtures';
 import { SHIPMENTS } from '../saleShipmentsFixtures';
-import { PEDIDO, PEDIDO_CONFIRMADO, responder, responderPost } from '../ventaFueraPedidosFixtures';
+import { PEDIDO, responder, responderPost } from '../ventaFueraPedidosFixtures';
 
 vi.mock('../../contexts/PermisosContext', () => ({ usePermisos: () => ({ tienePermiso: () => true }) }));
 vi.mock('../../store/authStore', () => ({ useAuthStore: (pick) => pick({ user: { id: 1 } }) }));
@@ -59,7 +59,6 @@ describe.each([
   it.each(Object.keys(STATES))('%s', async (name) => {
     const [sale, documents, shipments] = STATES[name];
     const get = responder({
-      '': { total: 2, pedidos: [sale, PEDIDO_CONFIRMADO] },
       '/41': sale,
       '/41/documentos': documents,
       '/41/envios': shipments,

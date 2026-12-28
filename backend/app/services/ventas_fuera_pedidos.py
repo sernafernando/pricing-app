@@ -24,7 +24,7 @@ from typing import Any, Optional
 
 from sqlalchemy import Integer, Numeric, column, func, or_, select, text
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session, selectinload
+from sqlalchemy.orm import Session
 
 from app.api.endpoints.productos_listing import construir_orden_precios_derivados
 from app.models.odoo_cliente import OdooCliente
@@ -55,7 +55,6 @@ from app.schemas.ventas_fuera_pedidos import (
     PedidoIn,
     PedidoNuevoIn,
     PedidoOut,
-    PedidosOut,
     ProductoOut,
 )
 from app.services import cliente_contacto, clientes_alta, costo_d, document_history
@@ -77,7 +76,6 @@ from app.services.ventas_pedidos import PedidoNoEncontrado, en_vigor, espera_res
 
 COMP_ID = 1
 LIMITE = 20
-LIMITE_LISTA = 100
 _COSTO = Decimal("0.000001")  # `unit_cost`
 
 
@@ -465,26 +463,9 @@ def _iva(totales: precios.Totales) -> list[IvaOut]:
 # --- Drafts ------------------------------------------------------------------------------------------------------
 
 
-def listar(db: Session, usuario: Usuario) -> PedidosOut:
-    """The latest ones this user may see, newest first, and how many there are."""
-    condiciones = [VentaPedido.canal == FUERA]
-    propio = clientes_alta.vendedor_forzado(db, usuario)
-    if propio is not None:
-        condiciones.append(VentaPedido.sm_id == propio)
-    pedidos = db.scalars(
-        select(VentaPedido)
-        .where(*condiciones)
-        .options(selectinload(VentaPedido.lineas))
-        .order_by(VentaPedido.id.desc())
-        .limit(LIMITE_LISTA)
-    ).all()
-    total = db.scalar(select(func.count()).select_from(VentaPedido).where(*condiciones))
-    return PedidosOut(total=total, pedidos=_salida(db, usuario, pedidos))
-
-
 def leer(db: Session, usuario: Usuario, pedido_id: int) -> PedidoOut:
     """One sale. Raises `PedidoNoEncontrado`, or `VendedorAjeno` when this user may not see it."""
-    return _salida(db, usuario, [exigir_acceso(db, usuario, pedido_id)])[0]
+    return salida(db, usuario, [exigir_acceso(db, usuario, pedido_id)])[0]
 
 
 def exigir_acceso(db: Session, usuario: Usuario, pedido_id: int) -> VentaPedido:
@@ -517,7 +498,7 @@ def crear(db: Session, usuario: Usuario, datos: PedidoNuevoIn) -> PedidoOut:
         return _ya_guardada(db, usuario, datos, contenido)
     document_history.record(db, SALES_ORDER, pedido.id, "Creó la venta", user_id=usuario.id)
     db.commit()
-    return _salida(db, usuario, [pedido])[0]
+    return salida(db, usuario, [pedido])[0]
 
 
 def _ya_guardada(db: Session, usuario: Usuario, datos: PedidoNuevoIn, contenido: _Contenido) -> PedidoOut:
@@ -527,7 +508,7 @@ def _ya_guardada(db: Session, usuario: Usuario, datos: PedidoNuevoIn, contenido:
         raise CambioAjeno("Esa venta ya la guardó otra persona.")
     _exigir_propio(db, usuario, pedido)
     if _contenido(pedido) == contenido:
-        return _salida(db, usuario, [pedido])[0]
+        return salida(db, usuario, [pedido])[0]
     if pedido.actualizado_el != pedido.creado_el:
         raise CambioAjeno(f"Esta venta ya se guardó como la N° {pedido.id} y después se cambió. Abrila de la lista.")
     return corregir(db, usuario, pedido.id, datos, pedido.actualizado_el)
@@ -550,7 +531,7 @@ def corregir(db: Session, usuario: Usuario, pedido_id: int, datos: PedidoIn, lei
         document_history.record(db, SALES_ORDER, pedido.id, "Corrigió la venta", user_id=usuario.id, changes=cambios)
     db.commit()
     document_history.publish(SALES_ORDER, pedido.id)
-    return _salida(db, usuario, [pedido])[0]
+    return salida(db, usuario, [pedido])[0]
 
 
 def _llenar(db: Session, usuario: Usuario, pedido: VentaPedido, datos: PedidoIn) -> None:
@@ -653,7 +634,8 @@ def _lineas(db: Session, usuario: Usuario, pedido: VentaPedido, datos: PedidoIn)
     ]
 
 
-def _salida(db: Session, usuario: Usuario, pedidos: list[VentaPedido]) -> list[PedidoOut]:
+def salida(db: Session, usuario: Usuario, pedidos: Sequence[VentaPedido]) -> list[PedidoOut]:
+    """Them as this user sees them, in the same order."""
     clientes = _clientes(db, {p.pricing_cust_id for p in pedidos})
     vendedores = cliente_contacto.nombres_vendedores(db, [p.sm_id for p in pedidos])
     item_ids = {linea.item_id for p in pedidos for linea in p.lineas}

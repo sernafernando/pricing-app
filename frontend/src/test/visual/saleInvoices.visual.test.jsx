@@ -10,7 +10,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { setTheme } from './visualHelpers';
 import VentaFueraPedidos from '../../pages/VentaFueraPedidos';
 import api from '../../services/api';
-import { INVOICES, LIST_INVOICE } from '../saleInvoicesFixtures';
+import { INVOICES } from '../saleInvoicesFixtures';
 import { COMERCIO, PEDIDO, PEDIDO_CONFIRMADO, responder, responderPost } from '../ventaFueraPedidosFixtures';
 
 vi.mock('../../contexts/PermisosContext', () => ({ usePermisos: () => ({ tienePermiso: () => true }) }));
@@ -21,24 +21,6 @@ vi.mock('../../services/api', () => ({ default: { get: vi.fn(), post: vi.fn(), p
 
 const SHOTS_DIR = import.meta.env.VITE_SALE_INVOICES_SHOTS_DIR;
 const INVOICED = { ...PEDIDO_CONFIRMADO, cliente: COMERCIO };
-const SALES = {
-  total: 6,
-  pedidos: [
-    PEDIDO,
-    INVOICED,
-    ...[
-      [39, { estado: 'enviando' }],
-      [38, { estado: 'enviando', sin_respuesta: true }],
-      [37, { estado: 'rechazado' }],
-      [36, { acreditada: true }],
-    ].map(([id, invoice]) => ({
-      ...INVOICED,
-      id,
-      factura: { ...LIST_INVOICE, ...(invoice.estado && { letra: null, numero: null }), ...invoice },
-    })),
-  ],
-};
-
 beforeEach(() => {
   localStorage.clear();
   api.post.mockImplementation(responderPost());
@@ -60,7 +42,7 @@ describe.each([
     await page.viewport(width, tall);
     setTheme(theme);
     document.body.style.background = 'var(--cf-bg-app)';
-    api.get.mockImplementation(responder({ '': SALES, '/40': INVOICED, [`/${sale}/documentos`]: INVOICES[state] }));
+    api.get.mockImplementation(responder({ '/40': INVOICED, [`/${sale}/documentos`]: INVOICES[state] }));
     const screen = await render(
       <MemoryRouter>
         <VentaFueraPedidos />
@@ -96,6 +78,7 @@ describe.each([
     await check('3-confirmar', false);
     await userEvent.click(screen.getByRole('button', { name: 'Cancelar' }));
 
+    await userEvent.click(screen.getByRole('button', { name: 'Volver a la lista' }));
     await userEvent.click(screen.getByRole('button', { name: /Abrir la venta 40/ }));
     await userEvent.click(box.getByRole('button', { name: 'Nota de crédito', exact: true }));
     await userEvent.fill(screen.getByRole('textbox', { name: 'Motivo' }), 'El cliente devolvió la mercadería');

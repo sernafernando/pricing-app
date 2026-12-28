@@ -8,7 +8,6 @@ import api from '../services/api';
 import { INVOICES } from '../test/saleInvoicesFixtures';
 import {
   CABLE,
-  LISTA,
   MOUSE,
   OPCIONES,
   PEDIDO,
@@ -64,7 +63,15 @@ async function buscar(user, campo, texto, resultado) {
   await user.click(within(lista).getByRole('button', { name: resultado }));
 }
 
+/** The page opens on the list: a new sale is one click away. */
+async function empezar(user) {
+  await user.click(screen.getByRole('button', { name: 'Nueva venta' }));
+}
+
+const volver = () => screen.queryByRole('button', { name: 'Volver a la lista' });
+
 async function abrirBorrador(user) {
+  if (volver()) await user.click(volver());
   await user.click(await screen.findByRole('button', { name: /Abrir la venta 41/ }));
   await screen.findByRole('heading', { name: 'Borrador N° 41' });
 }
@@ -73,6 +80,7 @@ describe('Venta por fuera', () => {
   it('enters a sale: customer, seller, a price of Tienda and a typed one', async () => {
     const user = userEvent.setup();
     render(<VentaFueraPedidos />);
+    await empezar(user);
     await buscar(user, 'Cliente', 'comercio', /Comercio Demo SA/);
     await user.selectOptions(await screen.findByRole('combobox', { name: 'Vendedor' }), 'Ana Demo');
     await buscar(user, 'Producto', 'demo', /Cable de red/);
@@ -126,6 +134,7 @@ describe('Venta por fuera', () => {
   it('a new sale keeps its key until it is saved, so a lost answer does not save it twice', async () => {
     const user = userEvent.setup();
     render(<VentaFueraPedidos />);
+    await empezar(user);
     const cargar = async () => {
       await buscar(user, 'Cliente', 'comercio', /Comercio Demo SA/);
       await user.selectOptions(await screen.findByRole('combobox', { name: 'Vendedor' }), 'Ana Demo');
@@ -175,6 +184,7 @@ describe('Venta por fuera', () => {
     expect(await screen.findByText('Con IVA $ 1.675,25 · Sin IVA $ 1.384,50')).toBeVisible();
     unmount();
     render(<VentaFueraPedidos />);
+    await empezar(user);
     await waitFor(() => expect(screen.getByRole('button', { name: 'Markup %' })).toHaveAttribute('aria-pressed', 'true'));
   });
 
@@ -272,6 +282,7 @@ describe('Venta por fuera', () => {
   it('shows what cannot be chosen, with the reason', async () => {
     const user = userEvent.setup();
     render(<VentaFueraPedidos />);
+    await empezar(user);
     await user.type(screen.getByRole('searchbox', { name: 'Cliente' }), 'comercio');
     expect(await screen.findByRole('button', { name: /Comercio Viejo.*Falta pasarlo a Odoo/ })).toBeDisabled();
     await user.type(screen.getByRole('searchbox', { name: 'Producto' }), 'demo');
@@ -281,6 +292,7 @@ describe('Venta por fuera', () => {
   it('says what is missing and saves nothing', async () => {
     const user = userEvent.setup();
     render(<VentaFueraPedidos />);
+    await empezar(user);
     await user.click(guardar());
     expect(await screen.findByRole('alert')).toHaveTextContent('Falta elegir el cliente, el vendedor, un producto.');
     await abrirBorrador(user);
@@ -329,14 +341,20 @@ describe('Venta por fuera', () => {
   it('asks before losing changes', async () => {
     const user = userEvent.setup();
     render(<VentaFueraPedidos />);
+    await empezar(user);
     await buscar(user, 'Producto', 'demo', /Mouse/);
-    await user.click(await screen.findByRole('button', { name: /Abrir la venta 41/ }));
+    await user.click(volver());
     const aviso = screen.getByRole('alertdialog');
     await user.click(within(aviso).getByRole('button', { name: 'Seguir con esta venta' }));
     expect(screen.getByRole('heading', { name: 'Venta nueva' })).toBeVisible();
     await user.click(screen.getByRole('button', { name: 'Nueva venta' }));
     await user.click(screen.getByRole('button', { name: 'Descartar los cambios' }));
     expect(screen.queryByRole('textbox', { name: /Mouse/ })).toBeNull();
+    await buscar(user, 'Producto', 'demo', /Mouse/);
+    await user.click(volver());
+    await user.click(screen.getByRole('button', { name: 'Descartar los cambios' }));
+    expect(await screen.findByRole('button', { name: /Abrir la venta 41/ })).toBeVisible();
+    expect(volver()).toBeNull();
   });
 
   it('no other sale is opened while one is being saved: its number would go to the wrong one', async () => {
@@ -347,7 +365,7 @@ describe('Venta por fuera', () => {
     await abrirBorrador(user);
     await user.click(guardar());
     expect(screen.getByRole('button', { name: 'Nueva venta' })).toBeDisabled();
-    expect(screen.getByRole('button', { name: /Abrir la venta 41/ })).toBeDisabled();
+    expect(volver()).toBeDisabled();
     responderGuardado({ data: PEDIDO });
     await screen.findByText('Se guardó el borrador N° 41.');
     expect(screen.getByRole('button', { name: 'Nueva venta' })).toBeEnabled();
@@ -357,6 +375,7 @@ describe('Venta por fuera', () => {
     const user = userEvent.setup();
     api.get.mockImplementation(responder({ '/opciones': error(500, 'Sin vendedores') }));
     render(<VentaFueraPedidos />);
+    await empezar(user);
     await buscar(user, 'Producto', 'demo', /Mouse/);
     expect(screen.getByRole('alert')).toHaveTextContent('Sin vendedores');
     api.get.mockImplementation(responder());
@@ -369,10 +388,11 @@ describe('Venta por fuera', () => {
   it('an invoiced sale is opened as it was saved, with its invoice and nothing to change', async () => {
     const user = userEvent.setup();
     render(<VentaFueraPedidos />);
-    const fila = await screen.findByRole('button', { name: /Abrir la venta 40/ });
+    const abrir = await screen.findByRole('button', { name: /Abrir la venta 40/ });
+    const fila = abrir.closest('tr');
     expect(within(fila).getByText('Factura A 00001-00000007')).toBeVisible();
     expect(within(fila).getByText('PRUEBA · ARCA homologación')).toBeVisible();
-    await user.click(fila);
+    await user.click(abrir);
     expect(await screen.findByRole('heading', { name: 'Venta N° 40' })).toBeVisible();
     const datos = within(screen.getByRole('region', { name: 'Datos de la venta' }));
     expect(datos.getByText(CABLE.descripcion)).toBeVisible();
@@ -420,13 +440,14 @@ describe('Venta por fuera', () => {
     const facturada = { ...PEDIDO_CONFIRMADO, id: 41, actualizado_el: 'otro' };
     api.get.mockImplementation(responder({ '/41': facturada, '/41/documentos': INVOICES.issued }));
     await llega(41);
-    await waitFor(() => expect(leidas(`${URL}/41`)).toBe(1));
+    await waitFor(() => expect(leidas(`${URL}/41`)).toBe(2)); // when it was opened, and now
     expect(campo('Cantidad', CABLE.descripcion)).toHaveValue('30');
 
     // Without changes, it is shown.
-    await user.click(screen.getByRole('button', { name: /Abrir la venta 41/ }));
     api.get.mockImplementation(responder());
+    await user.click(volver());
     await user.click(screen.getByRole('button', { name: 'Descartar los cambios' }));
+    await abrirBorrador(user);
     await waitFor(() => expect(campo('Cantidad', CABLE.descripcion)).toHaveValue('3'));
     api.get.mockImplementation(responder({ '/41': facturada, '/41/documentos': INVOICES.sending }));
     await llega(41);
@@ -445,7 +466,7 @@ describe('Venta por fuera', () => {
     let tarde;
     con(INVOICES.sending, new Promise((resolve) => (tarde = resolve)));
     await llega(41);
-    await waitFor(() => expect(leidas(`${URL}/41`)).toBe(1));
+    await waitFor(() => expect(leidas(`${URL}/41`)).toBe(2));
     con(INVOICES.issued, Promise.resolve({ data: { ...PEDIDO_CONFIRMADO, id: 41, actualizado_el: 'nueva' } }));
     await llega(41);
     expect(await screen.findByRole('heading', { name: 'Venta N° 41' })).toBeVisible();
@@ -483,10 +504,12 @@ describe('Venta por fuera', () => {
   });
 
   it('a user with a seller of their own cannot choose another', async () => {
+    const user = userEvent.setup();
     api.get.mockImplementation(
       responder({ '/opciones': { ...OPCIONES, vendedor: { sm_id: 12, nombre: 'Beto Demo' }, vendedor_editable: false } }),
     );
     render(<VentaFueraPedidos />);
+    await empezar(user);
     await waitFor(() => expect(screen.getByRole('combobox', { name: 'Vendedor' })).toHaveDisplayValue('Beto Demo'));
     expect(screen.getByRole('combobox', { name: 'Vendedor' })).toBeDisabled();
   });
@@ -494,6 +517,7 @@ describe('Venta por fuera', () => {
   it('the customer just created is chosen; one without its record is not', async () => {
     const user = userEvent.setup();
     render(<VentaFueraPedidos />);
+    await empezar(user);
     await user.click(screen.getByRole('button', { name: 'Crear cliente' }));
     await user.click(screen.getByRole('button', { name: 'usar existente' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('No se puede elegir Comercio Viejo SRL: Falta pasarlo a Odoo.');
@@ -502,20 +526,12 @@ describe('Venta por fuera', () => {
     expect(await screen.findByRole('button', { name: 'Cambiar cliente' })).toBeVisible();
   });
 
-  it('without clientes.crear there is no button to create one', () => {
+  it('without clientes.crear there is no button to create one', async () => {
+    const user = userEvent.setup();
     permisos = ['ventas_fuera.enter_orders'];
     render(<VentaFueraPedidos />);
+    await empezar(user);
     expect(screen.queryByRole('button', { name: 'Crear cliente' })).toBeNull();
-  });
-
-  it('a list that could not be read can be asked again', async () => {
-    const user = userEvent.setup();
-    api.get.mockImplementation(responder({ '': error(500, 'No anduvo') }));
-    render(<VentaFueraPedidos />);
-    expect(await screen.findByRole('alert')).toHaveTextContent('No anduvo');
-    api.get.mockImplementation(responder({ '': { ...LISTA, total: 250 } }));
-    await user.click(screen.getByRole('button', { name: 'Reintentar' }));
-    expect(await screen.findByText('Se ven las últimas 2 de 250.')).toBeVisible();
   });
 
   it('the chat is there once the sale is saved, and reads its history again when it is saved', async () => {
@@ -527,8 +543,6 @@ describe('Venta por fuera', () => {
     await abrirBorrador(user);
     expect(chat()).toHaveTextContent('Interno: no le llega al cliente ni se manda por mail.');
     expect(await screen.findByText('¿Le confirmamos el precio?')).toBeVisible();
-    // Beside the sale, before the loaded ones: on a phone it is right below it.
-    expect(chat().nextElementSibling).toHaveAccessibleName('Ventas cargadas');
     const antes = leidas('/document-messages/sales_order/41');
     await user.click(guardar());
     await waitFor(() => expect(leidas('/document-messages/sales_order/41')).toBe(antes + 1));
@@ -572,7 +586,7 @@ describe('Venta por fuera', () => {
     expect(screen.getByRole('heading', { name: 'Borrador N° 41' })).toBeVisible();
     await user.click(screen.getByRole('button', { name: 'Descartar los cambios' }));
     expect(await screen.findByRole('heading', { name: 'Borrador N° 7' })).toBeVisible();
-    expect(leidas(`${URL}/41`)).toBe(0);
+    expect(leidas(`${URL}/41`)).toBe(1); // only when it was opened
   });
 
   it('a notice that comes while a sale is being saved waits for it', async () => {
@@ -599,7 +613,7 @@ describe('Venta por fuera', () => {
     api.get.mockImplementation(responder({ '/7': error(403, 'Esa venta es de otro vendedor.') }));
     render(<VentaFueraPedidos />, `${URL}?venta=7`);
     expect(await screen.findByRole('alert')).toHaveTextContent('Esa venta es de otro vendedor.');
-    expect(screen.getByRole('heading', { name: 'Venta nueva' })).toBeVisible();
+    expect(await screen.findByRole('button', { name: /Abrir la venta 41/ })).toBeVisible();
   });
 
   it('a notice of a sale that was invoiced opens it as it was saved', async () => {

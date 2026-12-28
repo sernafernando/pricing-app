@@ -12,22 +12,9 @@ import StatusPill from '../kit/StatusPill';
 import styles from '../saleInvoices/SaleInvoices.module.css';
 import { dinero, fecha, fechaHora, mensajeError } from '../ventasFueraPdf/formato';
 import PrintLabelDialog from './PrintLabelDialog';
+import { stateOf } from './shipmentState';
 import ShipmentWindow from './ShipmentWindow';
 
-const STATES = {
-  ready_to_ship: { text: 'Pendiente', tone: 'warning' },
-  shipped: { text: 'En tránsito', tone: 'info' },
-  delivered: { text: 'Entregado', tone: 'success' },
-};
-const FLAGS = {
-  envio_cancelado: 'Cancelado',
-  duplicado: 'Duplicado',
-  mal_pasado: 'Mal pasado',
-  otro: 'Fuera de circuito',
-};
-
-const stateOf = ({ flag, status }) =>
-  flag ? { text: FLAGS[flag] ?? flag, tone: 'danger' } : (STATES[status] ?? { text: status, tone: 'neutral' });
 const isActive = ({ flag }) => !flag;
 const addressOf = (s) => `${s.street_name} ${s.street_number}, ${s.city_name} (${s.zip_code})`;
 /** What the server knows, as the window writes it. */
