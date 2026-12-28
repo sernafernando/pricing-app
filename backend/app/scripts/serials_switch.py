@@ -6,20 +6,18 @@
     python -m app.scripts.serials_switch --apagar
 
 Turned on, the purchases that were not controlled yet that day wait for their serials in Pricing, with everything that
-came in them. The ones already controlled have theirs in GBP. Turned off, the serials loaded stay. It writes nothing in GBP and needs no restart."""
+came in them. The ones already controlled have theirs in GBP. Turned off, the serials loaded stay, and the
+purchases that were waiting for theirs end as their count says. It writes nothing in GBP and needs no restart."""
 
 from __future__ import annotations
 
 import argparse
 from collections.abc import Sequence
-from datetime import date, datetime
+from datetime import date
 from typing import Optional
-from zoneinfo import ZoneInfo
 
-from app.core.constants import BUSINESS_TIMEZONE
 from app.core.database import get_background_db
-from app.models.configuracion import Configuracion
-from app.services import serial_loading
+from app.services import recepcion_service, serial_loading
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
@@ -32,18 +30,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     if args.desde and not args.encender:
         parser.error("--desde va con --encender")
     with get_background_db() as db:
-        if args.encender or args.apagar:
-            # Already on: its day stays, or the purchases being loaded would leave the screen.
-            day = args.desde or serial_loading.since(db) or datetime.now(ZoneInfo(BUSINESS_TIMEZONE)).date()
-            db.merge(
-                Configuracion(
-                    clave=serial_loading.SINCE,
-                    valor=day.isoformat() if args.encender else "",
-                    descripcion="Seriar productos: desde qué día se cargan series en Pricing. Vacío = apagado.",
-                    tipo="string",
-                )
-            )
-            db.flush()
+        if args.encender:
+            serial_loading.turn_on(db, args.desde)
+        elif args.apagar:
+            recepcion_service.settle_without_serials(db, serial_loading.turn_off(db))
         since = serial_loading.since(db)
     print(f"Seriar productos: ENCENDIDO desde el {since:%d/%m/%Y}." if since else "Seriar productos: APAGADO.")
     return 0

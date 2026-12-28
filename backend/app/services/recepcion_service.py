@@ -380,6 +380,32 @@ def settle_serials(session: Session, pedido_id: int, user: Usuario) -> None:
     session.flush()
 
 
+def settle_without_serials(session: Session, pedido_ids: list[int]) -> None:
+    """The serials were turned off: the purchases that were left open for them take the state their count gives, as if it
+    had never been on. Nobody pressed anything, so it goes in the history as of the last one who counted."""
+    for pedido_id in pedido_ids:
+        serial_units.lock_purchase(session, pedido_id)
+        pedido = session.get(PedidoCompra, pedido_id, populate_existing=True)
+        if pedido.estado != "recibido":
+            continue
+        counted = (
+            session.query(PedidoCompraIngreso)
+            .filter(PedidoCompraIngreso.pedido_id == pedido_id, PedidoCompraIngreso.pod_id.is_not(None))
+            .order_by(PedidoCompraIngreso.id)
+            .all()
+        )
+        touched = {(int(i.oc_comp_id), int(i.oc_bra_id), int(i.oc_poh_id)) for i in counted if i.oc_poh_id is not None}
+        after = recalcular_estado(session, pedido, _for_estado(computar_saldos(session, pedido)), touched)
+        if after == "recibido":
+            continue
+        tipo = "recepcion_registrada" if after == "controlado" else "recepcion_con_faltantes"
+        payload = {"modo": "serials_off", "estado_nuevo": after}
+        _emit_evento(
+            session, pedido=pedido, user=session.get(Usuario, counted[-1].usuario_id), tipo=tipo, payload=payload
+        )
+        session.flush()
+
+
 def recalcular_estado(
     session: Session,
     pedido: PedidoCompra,
