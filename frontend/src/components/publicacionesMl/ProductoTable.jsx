@@ -108,7 +108,7 @@ export default function ProductoTable({
               const { node } = row;
               const badges = (
                 <>
-                  <AllDeletedBadge node={node} />
+                  <AllDeletedBadge allDeleted={node.allDeleted} />
                   <PrearmadaBadge outline stats={prearmadasStats[node.productoItemId]} />
                   <PxqTramosBadge tramos={node.pxqTramos} precioDesde={node.pxqPrecioDesde} />
                   <CatalogStatusBadge product={listingById.get(Number(node.productoItemId))} />

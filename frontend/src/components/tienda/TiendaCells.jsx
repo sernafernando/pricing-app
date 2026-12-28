@@ -16,6 +16,7 @@ import { promoActivaLineas } from '../promociones/promoRowFormat';
 import { CeldaFina } from './CeldaFina';
 import ClasicaOriginBadge from '../clasicaAutoDelete/ClasicaOriginBadge';
 import EnvioClasicaBadge from '../envioClasica/EnvioClasicaBadge';
+import AllDeletedBadge from '../publicacionesMl/AllDeletedBadge';
 import { usePermisos } from '../../contexts/PermisosContext';
 
 const pesos = (monto) => `$${monto.toLocaleString('es-AR')}`;
@@ -26,6 +27,8 @@ export function DescripcionCell({ p, ctx }) {
   if (ctx?.densa) {
     return (
       <span className="tienda-celda-fina tienda-celda-fina--texto" title={p.descripcion}>
+        {/* First, so a long name that is cut never hides it. */}
+        <AllDeletedBadge allDeleted={p.all_deleted} />{p.all_deleted && ' '}
         {p.descripcion}
         <CatalogBadge p={p} />
       </span>
@@ -33,7 +36,8 @@ export function DescripcionCell({ p, ctx }) {
   }
   return (
     <>
-      {p.descripcion}
+      {p.descripcion}{p.all_deleted && ' '}
+      <AllDeletedBadge allDeleted={p.all_deleted} />
       <CatalogBadge p={p} />
     </>
   );

@@ -12,7 +12,7 @@ Sirve para gestionar los productos que no tienen publicación en MercadoLibre: v
 
 La pantalla tiene varias pestañas (según permisos): **Sin MLA**, **Banlist**, **Comparación Listas**, **Anomalías** y **Tienda Nube**.
 
-En **Sin MLA** se listan los items que faltan en alguna lista. Se pueden filtrar por marca, lista faltante, stock, tienda oficial, solo nuevos y sin ninguna publicación. Se puede ordenar por columnas y seleccionar varios para banear o asignar masivamente.
+En **Sin MLA** se listan los items que faltan en alguna lista. Un producto con stock y todas sus publicaciones borradas en Mercado Libre aparece con todas las listas faltantes y la etiqueta **Publicaciones borradas**: hay que publicarlo de nuevo. Se pueden filtrar por marca, lista faltante, stock, tienda oficial, solo nuevos y sin ninguna publicación. Se puede ordenar por columnas y seleccionar varios para banear o asignar masivamente.
 
 En **Banlist** se gestionan los items baneados (con filtros por marca, búsqueda y solo nuevos) y, si tenés permiso, la banlist de comparación.
 

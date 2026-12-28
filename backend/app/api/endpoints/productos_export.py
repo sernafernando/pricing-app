@@ -12,6 +12,7 @@ from app.services.ingresos_stock import condicion_ingreso
 from app.services.precio_tn import redondear_a_10
 from app.services.costo_si import lote as costo_si_lote
 from app.services.producto_banlist_filtro import en_venta, excluir_baneados
+from app.services.sin_mla import filter_by_mla
 from app.services.tienda_filtros import VISTA_TIENDA, FiltrosTienda, filtrar_como_tienda
 from app.services.tienda_nube_filtro import aplicar_filtro_tienda_nube
 from fastapi.responses import Response
@@ -185,32 +186,6 @@ def _apply_pxq_filter(query, db: Session, con_pxq: Optional[bool]):
         db,
         fetch_mlas_with_pxq_tiers,
         "Filtro precios mayoristas (PxQ)",
-    )
-
-
-def _apply_con_mla_filter(query, db: Session, con_mla: Optional[bool]):
-    """FF-3 bugfix: 'con MLA / sin MLA' filter, mirrored from
-    `listar_productos` (previously missing on every export endpoint, and
-    declared-but-unused on `/exportar-clasica`)."""
-    if con_mla is None:
-        return query
-
-    from app.models.mercadolibre_item_publicado import MercadoLibreItemPublicado
-    from app.models.item_sin_mla_banlist import ItemSinMLABanlist
-
-    items_con_mla_subquery = (
-        db.query(MercadoLibreItemPublicado.item_id)
-        .filter(MercadoLibreItemPublicado.mlp_id.isnot(None))
-        .distinct()
-        .subquery()
-    )
-    if con_mla:
-        return query.filter(ProductoERP.item_id.in_(select(items_con_mla_subquery.c.item_id)))
-
-    items_en_banlist_subquery = db.query(ItemSinMLABanlist.item_id).subquery()
-    return query.filter(
-        ~ProductoERP.item_id.in_(select(items_con_mla_subquery.c.item_id)),
-        ~ProductoERP.item_id.in_(select(items_en_banlist_subquery.c.item_id)),
     )
 
 
@@ -517,7 +492,7 @@ def exportar_rebate(
             filtros.get("con_promo_sin_aplicar"),
         )
         query = _apply_pxq_filter(query, db, filtros.get("con_pxq"))
-        query = _apply_con_mla_filter(query, db, filtros.get("con_mla"))
+        query = filter_by_mla(query, filtros.get("con_mla"))
         query = _apply_nuevos_7_dias_filter(query, filtros.get("nuevos_ultimos_7_dias"))
         query = _apply_ingreso_filter(query, filtros.get("ingreso"), filtros.get("ingreso_dias"))
 
@@ -1040,7 +1015,7 @@ def exportar_web_transferencia(
     # completo en este endpoint.
     query = _apply_promo_filters(query, db, promo_tipos, promo_estado, con_promo_aplicada, con_promo_sin_aplicar)
     query = _apply_pxq_filter(query, db, con_pxq)
-    query = _apply_con_mla_filter(query, db, con_mla)
+    query = filter_by_mla(query, con_mla)
     query = _apply_nuevos_7_dias_filter(query, nuevos_ultimos_7_dias)
     query = _apply_ingreso_filter(query, ingreso, ingreso_dias)
 
@@ -1476,7 +1451,7 @@ def exportar_clasica(
     # solo este endpoint declaraba con_mla/nuevos_ultimos_7_dias en la firma
     # pero nunca los aplicaba a la query).
     query = _apply_estado_mla_filter(query, db, estado_mla)
-    query = _apply_con_mla_filter(query, db, con_mla)
+    query = filter_by_mla(query, con_mla)
     query = _apply_nuevos_7_dias_filter(query, nuevos_ultimos_7_dias)
     query = _apply_ingreso_filter(query, ingreso, ingreso_dias)
 
@@ -2105,7 +2080,7 @@ def exportar_vista_actual(
         # completo en este endpoint.
         query = _apply_promo_filters(query, db, promo_tipos, promo_estado, con_promo_aplicada, con_promo_sin_aplicar)
         query = _apply_pxq_filter(query, db, con_pxq)
-        query = _apply_con_mla_filter(query, db, con_mla)
+        query = filter_by_mla(query, con_mla)
         query = _apply_nuevos_7_dias_filter(query, nuevos_ultimos_7_dias)
         query = _apply_ingreso_filter(query, ingreso, ingreso_dias)
 
@@ -2373,7 +2348,7 @@ def exportar_lista_gremio(
         query = _apply_estado_mla_filter(query, db, estado_mla)
         query = _apply_promo_filters(query, db, promo_tipos, promo_estado, con_promo_aplicada, con_promo_sin_aplicar)
         query = _apply_pxq_filter(query, db, con_pxq)
-        query = _apply_con_mla_filter(query, db, con_mla)
+        query = filter_by_mla(query, con_mla)
         query = _apply_nuevos_7_dias_filter(query, nuevos_ultimos_7_dias)
         query = _apply_ingreso_filter(query, ingreso, ingreso_dias)
 
@@ -2583,7 +2558,7 @@ def exportar_lista_sugerido(
         query = _apply_estado_mla_filter(query, db, estado_mla)
         query = _apply_promo_filters(query, db, promo_tipos, promo_estado, con_promo_aplicada, con_promo_sin_aplicar)
         query = _apply_pxq_filter(query, db, con_pxq)
-        query = _apply_con_mla_filter(query, db, con_mla)
+        query = filter_by_mla(query, con_mla)
         query = _apply_nuevos_7_dias_filter(query, nuevos_ultimos_7_dias)
         query = _apply_ingreso_filter(query, ingreso, ingreso_dias)
 
@@ -2787,7 +2762,7 @@ def exportar_lista_web_transferencia(
         query = _apply_estado_mla_filter(query, db, estado_mla)
         query = _apply_promo_filters(query, db, promo_tipos, promo_estado, con_promo_aplicada, con_promo_sin_aplicar)
         query = _apply_pxq_filter(query, db, con_pxq)
-        query = _apply_con_mla_filter(query, db, con_mla)
+        query = filter_by_mla(query, con_mla)
         query = _apply_nuevos_7_dias_filter(query, nuevos_ultimos_7_dias)
         query = _apply_ingreso_filter(query, ingreso, ingreso_dias)
 

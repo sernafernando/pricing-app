@@ -20,6 +20,7 @@ from app.models.ml_tienda_oficial import MlTiendaOficial
 from app.models.usuario import Usuario
 from app.models.ml_publication_snapshot import MLPublicationSnapshot
 from app.services.permisos_service import verificar_permiso
+from app.services.sin_mla import all_deleted_ids
 from app.scripts.audit_publication_link_coverage import list_anomalies
 
 router = APIRouter()
@@ -93,6 +94,7 @@ class ItemSinMLAResponse(BaseModel):
     stock: int
     listas_sin_mla: List[str]  # Lista de nombres de listas donde NO tiene MLA (compatibilidad)
     listas_con_mla: List[str]  # Lista de nombres de listas donde SÍ tiene MLA (compatibilidad)
+    all_deleted: bool = False  # tuvo publicaciones y están todas borradas en Mercado Libre (`sin_mla`)
     listas_detalle_sin: List[ListaTiendaInfo] = []  # Detalle con tiendas donde falta
     listas_detalle_con: List[ListaTiendaInfo] = []  # Detalle con tiendas donde tiene
 
@@ -245,6 +247,9 @@ def get_items_sin_mla(
 
     productos = query.order_by(ProductoERP.descripcion).all()
 
+    # El espejo del ERP conserva las publicaciones borradas: a estos productos les faltan todas las listas
+    borradas = all_deleted_ids(db)
+
     # Para cada producto, determinar en qué listas NO tiene MLA
     resultados = []
     for producto in productos:
@@ -259,7 +264,7 @@ def get_items_sin_mla(
             )
         )
 
-        publicaciones = pub_query.all()
+        publicaciones = [] if producto.item_id in borradas else pub_query.all()
 
         # Agrupar: por cada prli_id, qué tiendas oficiales lo tienen
         # prli_to_stores: {prli_id: set de store_ids}
@@ -338,6 +343,7 @@ def get_items_sin_mla(
                 stock=producto.stock or 0,
                 listas_sin_mla=listas_sin_mla_nombres,
                 listas_con_mla=listas_con_mla_nombres,
+                all_deleted=producto.item_id in borradas,
                 listas_detalle_sin=listas_detalle_sin,
                 listas_detalle_con=listas_detalle_con,
             )

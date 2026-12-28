@@ -277,6 +277,8 @@ def engine():
         cursor = dbapi_conn.cursor()
         cursor.execute("PRAGMA foreign_keys=ON")
         cursor.close()
+        # Postgres' `'deleted' = ANY(ml_items.sub_status)` (`filters.deleted`) over the JSON text of the column
+        dbapi_conn.create_function("ANY", 1, lambda array: "deleted" if "deleted" in (array or "") else None)
 
     _patch_pg_types_for_sqlite()
     Base.metadata.create_all(bind=eng)
