@@ -86,12 +86,24 @@ def _save(session: Session, item: tuple[int, int], user_id: int, **fields: objec
     return rma.actualizar_item(*item, rma.ItemUpdate(**fields), session, session.get(Usuario, user_id))
 
 
+def _waits(pg: Engine, pids: list[int]) -> bool:
+    """Whether the backend in `pids` gets to wait for another one. Only that backend: other tests run next to this."""
+    with pg.connect() as conn:
+        for _ in range(200):
+            if pids and conn.scalar(text("SELECT cardinality(pg_blocking_pids(:pid)) > 0"), {"pid": pids[0]}):
+                return True
+            time.sleep(0.05)
+    return False
+
+
 def _at_once(db: Session, pg: Engine, first: Callable[[Session], object], second: Callable[[Session], object]) -> list:
     """`second` runs while `first` has written and not committed. What `second` returned, or raised."""
     result: list = []
+    pids: list[int] = []
 
     def run() -> None:
         with sessionmaker(bind=pg, autoflush=False)() as other:
+            pids.append(other.scalar(text("SELECT pg_backend_pid()")))
             try:
                 result.append(second(other))
             except Exception as exc:  # noqa: BLE001 - the test looks at it
@@ -103,7 +115,7 @@ def _at_once(db: Session, pg: Engine, first: Callable[[Session], object], second
     def commit_later() -> None:
         db.flush()
         thread.start()
-        time.sleep(0.7)  # the second one reaches the lock
+        assert _waits(pg, pids), "the second one never met the first"
         commit()
 
     db.commit = commit_later
