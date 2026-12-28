@@ -646,6 +646,19 @@ export const PRODUCT_ROWS = [
   }),
 ];
 
+const withoutMla = (key, descripcion, overrides = {}) =>
+  makeProductRow({
+    key: String(key), product_item_id: key, codigo: `COD-${key}`, descripcion, publications_count: 0, metrics: null, params: { producto: String(key) }, ...overrides,
+  });
+
+/** The Sin MLA list: two products whose publications were all deleted among the never published ones. */
+export const SIN_MLA_ROWS = [
+  withoutMla(4101, 'Router Archer AX55', { codigo: 'ARCHER-AX55', all_deleted: true }),
+  withoutMla(4104, 'Sistema Mesh Deco X20 pack x3 con una descripción bastante larga para ver cómo corta', { stock: 7, all_deleted: true }),
+  withoutMla(4105, 'Switch de 8 puertos sin publicar', { marca: 'MERCUSYS', stock: 3 }),
+  withoutMla(4106, 'Antena sectorial sin publicar', { marca: 'UBIQUITI', stock: 0 }),
+];
+
 export const productsResponse = (rows = PRODUCT_ROWS, overrides = {}) => ({
   rows,
   total: rows.length,

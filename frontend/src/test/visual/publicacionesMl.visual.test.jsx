@@ -47,6 +47,7 @@ import {
   productsResponse,
   COST_LINES,
   PRODUCT_ROWS,
+  SIN_MLA_ROWS,
 } from './publicacionesMlFixtures';
 
 // The markup column, its filters and the sub-rows' cost are for `ver_ganancia` only.
@@ -1175,6 +1176,23 @@ describe('Publicaciones ML Producto view (visual)', () => {
         }
         if (PRODUCT_SHOTS_DIR) await page.screenshot({ path: `${PRODUCT_SHOTS_DIR}/products-header-${width}-${theme}.png` });
         expect(filterLabels()).not.toContain('Markup');
+        screen.unmount();
+      });
+
+      it(`${width}x${height} ${theme}: a Sin MLA product whose publications were all deleted says so on one line`, async () => {
+        const rows = SIN_MLA_ROWS;
+        const screen = await renderProducts({ width, height, theme, rows, entry: '/ml-publicaciones?vista=producto&mla=sin_mla' });
+        const scroller = scrollerOf();
+        await expect.element(screen.getByText('Publicaciones borradas').first()).toBeVisible();
+        const marks = [...scroller.querySelectorAll('tbody [data-tone="danger"]')].filter((el) => el.textContent === 'Publicaciones borradas');
+        expect(marks).toHaveLength(2);
+        expect(wrapped(marks)).toEqual([]);
+        for (const mark of marks) expect(rect(mark).right).toBeLessThanOrEqual(rect(mark.closest('td')).right + 0.5);
+        if (PRODUCT_SHOTS_DIR) {
+          await page.viewport(1440, 1150); // tall enough for the rows under the filters
+          await frame();
+          await page.screenshot({ path: `${PRODUCT_SHOTS_DIR}/sin-mla-1440-${theme}.png` });
+        }
         screen.unmount();
       });
 

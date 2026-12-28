@@ -312,6 +312,18 @@ class TestSinMla:
         assert (got["total"], got["mla_count"], got["sin_mla_count"]) == (1, 0, 1)
         assert got["rows"][0]["publications_count"] == 0
 
+    def test_one_whose_publications_are_all_deleted_says_so(
+        self, client, unlinked, db, rol_admin, admin_auth_headers
+    ) -> None:
+        grant(db, rol_admin, VER)
+        with unlinked.begin() as conn:
+            seed.add_product(conn, 80, "S80", "Zeta", marca="Kabel", stock=3)
+            seed.add_item(conn, "MLA80", status="closed", sub_status=["deleted"])
+            seed.add_link(conn, "MLA80", 80)
+        rows = {row["key"]: row for row in body(client, admin_auth_headers, con_mla="false")["rows"]}
+        assert rows["80"]["all_deleted"] is True
+        assert "all_deleted" not in rows["79"]  # never published
+
     def test_every_page_says_how_many_products_have_no_mla(
         self, client, unlinked, db, rol_admin, admin_auth_headers
     ) -> None:

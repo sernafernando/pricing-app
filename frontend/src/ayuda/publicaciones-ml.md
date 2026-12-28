@@ -83,6 +83,8 @@ Cifras: todos los números de la tabla (precio, ventas, markups, ageing, stocks 
 
 Etiquetas de un producto (vista **Producto**): las prearmadas (**2 listas**, o **1 disponible (upgrade)**) y el estado en el catálogo (trofeo si gana, apretón de manos si comparte el primer lugar, alerta si compite) se dibujan con un borde fino y su color en el texto y el ícono, sin relleno. Al pasar el mouse se ve el detalle, como antes.
 
+Tarjeta **Sin MLA** (vista **Producto**): lista los productos que no tienen ninguna publicación viva en Mercado Libre. Entran los que nunca se publicaron y los que tienen stock y todas sus publicaciones borradas; estos últimos llevan la etiqueta **Publicaciones borradas** al lado del nombre. Si queda al menos una publicación, aunque esté pausada, el producto no está en esta lista.
+
 Stock: el grupo **Stock** tiene tres columnas, **ERP** (el stock del producto vinculado en el ERP), **Full** (lo que hay en Full de Mercado Libre) y **Total** (ERP + Full; si falta uno, suma el que hay, y muestra "—" solo si faltan los dos). Las tres se ordenan con un clic en su título. La cantidad publicada en Mercado Libre no es un stock real y no aparece como columna. Los botones de stock son **Full sin stock**, **Sin stock ERP** y **Con stock ERP**; un enlace guardado con el viejo **Sin stock propio** abre igual, sin ese filtro.
 
 Un stock ERP en 0 (o menos) se ve en rojo; al pasar el mouse dice "Sin stock ERP".

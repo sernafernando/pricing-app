@@ -63,6 +63,7 @@ from app.services.ml_publications.view.filters import (
     T,
     build_base_select,
     erp_stock,
+    ever_linked,
     has_product,
     joined,
     linked_product_conditions,
@@ -137,6 +138,8 @@ class ProductsPage:
     # key -> what the row shows in Tipo, Estado and Precio (`listing.summaries`), over ALL its publications; a row
     # missing here (no publication: "Sin MLA") reads `listing.EMPTY_SUMMARY`
     summaries: dict[str, Summary] = field(default_factory=dict)
+    # keys of the "Sin MLA" rows that had publications, all deleted; the other rows of that list never had one
+    all_deleted: frozenset[str] = field(default_factory=frozenset)
 
 
 def product_pairs(f: PublicationFilter, mlas: Any, *columns: Any) -> Any:
@@ -246,9 +249,21 @@ def _sin_mla_rows(db: Session, f: PublicationFilter) -> Any:
         T.p.stock,
         literal(0).label("pubs"),
         literal(0).label("board_rows"),
+        ever_linked().label("all_deleted"),
         *(null().label(column) for column in nothing),
         name.label("name"),
     ).subquery("product_rows")
+
+
+def _sin_mla_page(found: Sequence[Any], total: int) -> ProductsPage:
+    today = board.today_business()
+    return ProductsPage(
+        [_row(r, today) for r in found],
+        total,
+        0,
+        without_figures=frozenset(str(r["product"]) for r in found),
+        all_deleted=frozenset(str(r["product"]) for r in found if r["all_deleted"]),
+    )
 
 
 def applied_sort(f: PublicationFilter, key: str, descending: bool, then: SortKeys = ()) -> tuple[str, bool, SortKeys]:
@@ -447,8 +462,7 @@ def list_products(
             ordered = _ordered(rows, *applied_sort(f, key, descending, then))
             page = select(rows).order_by(*ordered).limit(limit).offset(offset)
             found = list(db.execute(page).mappings())
-        today = board.today_business()
-        return ProductsPage([_row(r, today) for r in found], int(total), 0, frozenset(str(r["product"]) for r in found))
+        return _sin_mla_page(found, int(total))
     with _product_rows(db, f, sell=sell) as (b, members, rows):
         # The publications are counted once: one linked to two products is a member of both rows.
         total, mla_count = db.execute(
@@ -500,8 +514,7 @@ def products_for_keys(db: Session, f: PublicationFilter, keys: Sequence[int], se
         query = select(rows).where(rows.c.product == any_(literal(list(keys), ARRAY(Integer))))
         by_key = {int(r["product"]): r for r in db.execute(query).mappings()}
         found = [by_key[k] for k in keys if k in by_key]
-        today = board.today_business()
-        return ProductsPage([_row(r, today) for r in found], len(found), 0, frozenset(str(k) for k in by_key))
+        return _sin_mla_page(found, len(found))
     with _product_rows(db, f, only=keys, sell=sell) as (b, members, rows):
         by_product = {int(r["product"]): r for r in db.execute(select(rows)).mappings()}
         # the publications of the rows returned, counted once (as `list_products` does): the set also holds sibling

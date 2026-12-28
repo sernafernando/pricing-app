@@ -155,8 +155,9 @@ class PublicationFilter:
     # item-level link or a live variation's link).
     producto: Optional[int] = None
     sin_producto: bool = False
-    # Productos' "Sin MLA" (`con_mla=false`): the Producto view lists the ERP products no publication is linked to
-    # (`product_select`); the publication views list nothing, since no publication can match.
+    # Productos' "Sin MLA" (`con_mla=false`): the Producto view lists the ERP products never published, or with stock
+    # and all their publications deleted (`product_select`); the publication views list nothing, since no publication
+    # can match.
     sin_mla: bool = False
     listing: tuple[str, ...] = ()
     listing_exclude: tuple[str, ...] = ()  # `tipo_excluir`: the publications of NONE of these listing types
@@ -1489,17 +1490,48 @@ def _listed_products() -> Select:
     Uncorrelated, so it is read once and hashed."""
     link, var = _link_aliases("pl_listed")
     item = aliased(MlItem, name="pi_listed")
-    return _live_links(link, var, link.producto_item_id).join(
-        item, and_(item.item_id == link.item_id, item.never_existed.isnot(True), not_(deleted(item)))
+    return _live_links(link, var, link.producto_item_id).join(item, _still_there(item, link))
+
+
+def _still_there(item: Any, link: Any) -> ColumnElement:
+    """`item` is the publication of `link`, and it is not deleted nor a ghost."""
+    return and_(item.item_id == link.item_id, item.never_existed.isnot(True), not_(deleted(item)))
+
+
+def _published_products() -> Select:
+    """The products linked to some publication that is still there, by whichever variation: one that is gone, or that we
+    never stored, says nothing of the publication. Uncorrelated, as `_listed_products`."""
+    link = aliased(MlItemProductLink, name="pl_published")
+    item = aliased(MlItem, name="pi_published")
+    return (
+        select(link.producto_item_id)
+        .join(item, _still_there(item, link))
+        .where(link.producto_item_id.isnot(None), link.match_status == LINK_LINKED)
     )
 
 
-def _without_mla(audited: bool = False) -> list[ColumnElement]:
+def without_listed_publication() -> ColumnElement:
+    """No publication the screen lists carries the product, so the audit lists it on its own: its stock would be nowhere
+    else. Wider than "Sin MLA" (`to_publish`): the product of a variation that is gone is here, published or not."""
+    return T.p.item_id.not_in(_listed_products())
+
+
+def ever_linked() -> ColumnElement:
+    """Some publication is or was linked to the product. On a product of "Sin MLA": all of them were deleted."""
     link = aliased(MlItemProductLink, name="l_any")
+    return exists(select(1).where(link.producto_item_id == T.p.item_id, link.match_status == LINK_LINKED))
+
+
+def to_publish() -> ColumnElement:
+    """The product has to be published: it never was, or it has stock and all its publications were deleted (owner,
+    2026-12-28)."""
+    return or_(~ever_linked(), and_(T.p.stock > 0, T.p.item_id.not_in(_published_products())))
+
+
+def _without_mla(audited: bool = False) -> list[ColumnElement]:
     if audited:
-        return [T.p.item_id.not_in(_listed_products()), or_(~not_for_sale(), hidden_pc_part(), in_production())]
-    unlinked = ~exists(select(1).where(link.producto_item_id == T.p.item_id, link.match_status == LINK_LINKED))
-    return [unlinked, ~not_for_sale(), ~product_banlisted(), ~sin_mla_banlisted()]
+        return [without_listed_publication(), or_(~not_for_sale(), hidden_pc_part(), in_production())]
+    return [to_publish(), ~not_for_sale(), ~product_banlisted(), ~sin_mla_banlisted()]
 
 
 def not_for_sale() -> ColumnElement:
@@ -1539,8 +1571,10 @@ def sin_mla_banlisted() -> ColumnElement:
 
 
 def product_conditions(f: PublicationFilter, *, audited: bool = False) -> list[ColumnElement]:
-    """The WHERE of the "Sin MLA" products over `productos_erp` (`T.p`), when `audited` with every one the audit
-    values too: the ones whose publications are all deleted, the ones of both ban lists, PRODUCCIÓN's and the PCs' parts
+    """The WHERE of the "Sin MLA" products over `productos_erp` (`T.p`: never published, or with stock and all their
+    publications deleted), when `audited` with every one the audit
+    values too: the ones with all their publications deleted whatever their stock, the ones of both ban lists,
+    PRODUCCIÓN's and the PCs' parts
     that are not for sale; `FilterError` for a publication filter."""
     refused = publication_filter_in(f)
     if refused is not None:
