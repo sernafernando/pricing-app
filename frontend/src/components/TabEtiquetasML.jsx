@@ -436,7 +436,6 @@ export default function TabEtiquetasML() {
   };
 
   const descargarCopias = async (ids) => {
-    setReintento(null);
     try {
       const { data } = await api.post(URL_COPIAS, { shipment_ids: ids });
       if (data.encontradas.length) {

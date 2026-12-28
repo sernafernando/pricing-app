@@ -93,6 +93,22 @@ describe('Descargar the copy', () => {
     expect(descargarZpl).toHaveBeenCalledWith('COPIA', 'copias-1');
   });
 
+  it('keeps the button that prints again the ones that failed', async () => {
+    impresion = {
+      zpl: '', impresos: [], errores: [{ shipment_id: '3', error: 'ML caído' }], reintentar: ['3'], carga_activa: false, copias: [],
+    };
+    render(<TabEtiquetasML />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Flex' }));
+    await abrirR1();
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Imprimir envío 3' })).toBeEnabled());
+    fireEvent.click(screen.getByRole('button', { name: 'Imprimir envío 3' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Imprimir' }));
+    await screen.findByRole('button', { name: /Reintentar las que fallaron \(1\)/ });
+    fireEvent.click(await screen.findByRole('button', { name: 'Descargar etiqueta 1' }));
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Se descargó la copia'));
+    expect(screen.getByRole('button', { name: /Reintentar las que fallaron \(1\)/ })).toBeInTheDocument();
+  });
+
   it('without a copy says so and downloads nothing', async () => {
     copias = { zpl: '', encontradas: [], sin_copia: ['1'] };
     render(<TabEtiquetasML />);

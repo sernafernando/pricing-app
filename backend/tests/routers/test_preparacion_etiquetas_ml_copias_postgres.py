@@ -15,7 +15,14 @@ from app.models.ml_orders_ops import MlShipmentOps
 from app.models.preparacion_etiqueta_copia import PreparacionEtiquetaCopia
 from app.services.preparacion_etiquetas import copias
 from app.workers.handlers import preparacion_copias
-from tests.routers.test_preparacion_etiquetas_ml_impresiones_postgres import _ML, _imprimir, _impresiones, _reclamos
+from tests.routers.test_preparacion_etiquetas_ml_impresiones_postgres import (
+    _ML,
+    NO_CONTESTA,
+    _en_ml,
+    _impresiones,
+    _imprimir,
+    _reclamos,
+)
 from tests.routers.test_preparacion_etiquetas_ml_router_postgres import (  # noqa: F401 - fixtures
     CONFIG_URL,
     NUEVA,
@@ -104,6 +111,22 @@ def test_si_no_se_puede_guardar_se_imprime_igual_y_el_log_no_lleva_datos_del_com
     assert "Demo 123" not in caplog.text and "xa^" not in caplog.text.lower()
 
 
+def test_una_etiqueta_sin_numero_no_entra_en_la_copia_de_otro_envio(hacer_cliente, escenario, pgdb, caplog):
+    """ML returns 103's label with a QR nobody can read: its buyer must not come out with 104's copy."""
+
+    class _QrIlegible(_ML):
+        async def __call__(self, ids):
+            return {
+                "ok": True,
+                "zpl": "^XA^FDPersona Demo 103^FS^XZ\n" + _etiqueta("104") + "^XA^FDPersona Demo 9^FS^XZ\n",
+            }
+
+    with caplog.at_level(logging.WARNING):
+        _imprimir(hacer_cliente(), pedido(["103", "104"], tipo="colecta"), _QrIlegible())
+    assert _guardadas(pgdb) == {"104": _etiqueta("104")}
+    assert "2 etiquetas sin número de envío" in caplog.text and "Persona Demo" not in caplog.text
+
+
 # ── Descargar ───────────────────────────────────────────────────────────────
 
 
@@ -127,8 +150,11 @@ def test_descargar_pide_el_mismo_permiso_que_imprimir(hacer_cliente, despachado)
 
 
 def test_reimprimir_un_despachado_usa_la_copia_y_lo_dice(hacer_cliente, despachado, pgdb):
-    resp, ml = _imprimir(hacer_cliente(), pedido(["101"], modo="individual", reimpresion=True))
+    resp, ml = _imprimir(
+        hacer_cliente(), pedido(["101"], modo="individual", reimpresion=True, filtros={"buscar": "101"})
+    )
     body = resp.json()
+    assert _impresiones(pgdb)[-1].filtros == {"buscar": "101"}
     assert (body["zpl"], body["impresos"], body["copias"], body["errores"]) == (_etiqueta("101"), ["101"], ["101"], [])
     assert ml.llamadas == []
     assert _reclamos(pgdb)[-1] == ("101", True, "impreso")
@@ -144,6 +170,25 @@ def test_si_ml_la_niega_al_reimprimir_usa_la_copia(hacer_cliente, escenario, pgd
     body = resp.json()
     assert ml.llamadas == [["101"]]
     assert (body["zpl"], body["copias"], body["errores"]) == (_etiqueta("101"), ["101"], [])
+
+
+def test_un_cancelado_que_solo_sabe_ml_no_se_reimprime_de_la_copia(hacer_cliente, escenario, pgdb):
+    """Our row still says ready to ship: ML says cancelled, or it does not answer and refuses the label."""
+    c = hacer_cliente()
+    _imprimir(c, pedido(["101"]), _MLReal())
+    with _en_ml(**{"101": NO_CONTESTA}):
+        body = _imprimir(c, pedido(["101"], reimpresion=True), _MLNoLaDa())[0].json()
+    assert (body["zpl"], body["copias"], body["impresos"]) == ("", [], [])
+    assert body["errores"] == [
+        {
+            "shipment_id": "101",
+            "error": "MercadoLibre no dio la etiqueta y no se pudo confirmar si el envío está cancelado; reintentá",
+        }
+    ]
+    with _en_ml(**{"101": {"status": "cancelled"}}):
+        body = _imprimir(c, pedido(["101"], reimpresion=True), _MLNoLaDa())[0].json()
+    assert (body["zpl"], body["copias"]) == ("", [])
+    assert body["errores"] == [{"shipment_id": "101", "error": "El envío está cancelado"}]
 
 
 def test_si_ml_la_da_no_usa_la_copia(hacer_cliente, escenario):

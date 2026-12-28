@@ -236,7 +236,14 @@ def _guardar_copias(engine: Engine, zpls: List[str], impresos: List[str]) -> Non
     """Keep the copy of each printed label, in its own short transaction. Nothing here may stop the print: a failure is
     logged by its type only, because a database error's text carries the label (the buyer's name and address)."""
     try:
-        etiquetas = {sid: zpl for texto in zpls for sid, zpl in copias.separar(texto).items() if sid in impresos}
+        etiquetas: dict[str, str] = {}
+        sin_numero = 0
+        for texto in zpls:
+            separadas, sueltas = copias.separar(texto)
+            etiquetas.update({sid: zpl for sid, zpl in separadas.items() if sid in impresos})
+            sin_numero += sueltas
+        if sin_numero:
+            logger.warning("Etiquetas ML: %s etiquetas sin número de envío legible, sin copia", sin_numero)
         with Session(bind=engine) as corta:
             corta.execute(text("SET LOCAL lock_timeout = '3s'"))
             copias.guardar(corta, etiquetas)
@@ -349,7 +356,10 @@ def imprimir_etiquetas_ml(
         # ML does not give it anymore (not a failure worth retrying): our copy of the last print.
         resueltos = {*impresion.impresos, *impresion.reintentables, *impresion.perdidos}
         faltan = [sid for sid in reclamados if sid not in resueltos]
-        impresion.usar_copias(copias.leer(db, faltan), pedido.familia)
+        # One ML did not answer about may be cancelled: `sumar_copias` already checked the ones in `de_copia`.
+        confirmados = [sid for sid in faltan if sid in de_copia or sid in en_ml]
+        impresion.usar_copias(copias.leer(db, confirmados), pedido.familia)
+        impresion.sin_estado([sid for sid in faltan if sid not in confirmados])
     # Only what this print still owns is delivered: a label whose claim it lost is dropped from the ZPL.
     perdidos = log_impresiones.cerrar(db, log, impresion.impresos)
     db.commit()

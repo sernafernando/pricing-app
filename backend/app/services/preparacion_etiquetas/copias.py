@@ -16,24 +16,28 @@ from app.services.preparacion_etiquetas.zpl import ids_en_zpl
 _BLOQUE = re.compile(r".*?\^XZ\s*", re.DOTALL)
 
 
-def separar(zpl: str) -> dict[str, str]:
-    """The text of each shipment in what ML returned: joined in order, they are that same text.
+def separar(zpl: str) -> tuple[dict[str, str], int]:
+    """The text of each shipment in what ML returned (joined in order, they are that same text), and how many labels name
+    no shipment: those go in nobody's copy, because they may be another buyer's.
 
-    A `^XA...^XZ` block without a shipment's QR (printer settings) goes with the label after it; whatever is left after
+    A `^XA...^XZ` block that prints nothing (printer settings) goes with the label after it; whatever is left after
     the last label, with the last one."""
     copias: dict[str, str] = {}
-    previo, ultimo, fin = "", None, 0
+    previo, ultimo, fin, sin_numero = "", None, 0, 0
     for bloque in _BLOQUE.finditer(zpl):
         fin = bloque.end()
-        previo += bloque.group()
         ids = ids_en_zpl(bloque.group())
+        if not ids and "^FD" in bloque.group():
+            sin_numero += 1
+            continue
+        previo += bloque.group()
         if ids:
             ultimo = min(ids)
             copias[ultimo] = copias.get(ultimo, "") + previo
             previo = ""
     if ultimo is not None:
         copias[ultimo] += previo + zpl[fin:]
-    return copias
+    return copias, sin_numero
 
 
 def guardar(db: Session, etiquetas: dict[str, str]) -> None:

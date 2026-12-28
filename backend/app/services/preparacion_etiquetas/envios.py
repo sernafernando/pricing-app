@@ -267,7 +267,8 @@ def listar(
         producto["cantidad"] += line.quantity or 0
 
     cortes = cortes_de(cargar_config(db))
-    impreso = {e.shipment_id: e.substatus == IMPRESO or str(e.shipment_id) in reclamados | guardados for e in envios}
+    ya_salidos = reclamados | guardados
+    impreso = {e.shipment_id: e.substatus == IMPRESO or str(e.shipment_id) in ya_salidos for e in envios}
     originales = fechas_originales(db, [e for e in envios if impreso[e.shipment_id]])
     resultado = []
     for e in envios:
@@ -361,6 +362,11 @@ class Impresion:
         self.impresos.extend(etiquetas)
         self.copias.extend(etiquetas)
         self.errores = [e for e in self.errores if e["shipment_id"] not in etiquetas]
+
+    def sin_estado(self, ids: list[str]) -> None:
+        """ML refused these labels and did not say how the shipment is: it may be cancelled, so our copy stays put."""
+        self.errores = [e for e in self.errores if e["shipment_id"] not in ids]
+        self.errores.extend({"shipment_id": sid, "error": SIN_ESTADO} for sid in ids)
 
     def quitar(self, ids: set[str], error: str) -> None:
         """Drop the labels of `ids` from the ZPL (each `^XA...^XZ` label whose QR names one of them), take them out of
@@ -459,6 +465,7 @@ def validar_pedido(
 
 
 CANCELADO = "El envío está cancelado"
+SIN_ESTADO = "MercadoLibre no dio la etiqueta y no se pudo confirmar si el envío está cancelado; reintentá"
 SIN_COPIA = "MercadoLibre ya no da esta etiqueta y no hay copia guardada"
 
 
