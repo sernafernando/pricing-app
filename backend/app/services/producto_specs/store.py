@@ -398,7 +398,8 @@ def calcular(
                 fila = actuales[vinculo.base]
                 base = (fila, fila.get("origenes") or {})
             heredado = heredar(vinculo, base, (values, origenes), freedos=normalize.titulo_freedos(prod.descripcion))
-            if aprobada or not _pierde_lo_manual(origenes, heredado[1]):
+            guardados = (actual or {}).get("origenes") or {}  # `origenes` is computed anew: it never says it follows
+            if aprobada or not _pierde_lo_manual(guardados, heredado[1]):
                 values, origenes = heredado
             else:
                 hereda = False

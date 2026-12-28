@@ -310,6 +310,13 @@ class TestFreeDosTitle:
         assert specs(client, editor, 101)["so_nombre"] == ("Windows", "manual")
         assert read(client, editor, 100)["variantes"][0]["faltan"] == []
 
+        # GBP's title is corrected: nothing contradicts the code any more, and the variant still follows its base.
+        with pg.begin() as conn:
+            conn.execute(text("UPDATE productos_erp SET descripcion = 'NB HP 255 32GB W11H' WHERE item_id = 101"))
+        preload_all(pg)
+        assert read(client, editor, 101)["variante_de"]["hereda"] is True
+        assert specs(client, editor, 101)["so_nombre"] == ("Windows", "codigo")
+
 
 class TestClosedAds:
     """Owner 16: where a closed or deleted ad contradicts the GBP title, the title wins. Nothing else changes."""
