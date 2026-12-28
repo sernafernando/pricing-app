@@ -85,3 +85,17 @@ def test_a_current_price_after_the_sale_or_older_than_the_history_changes_nothin
 ) -> None:
     _mundo(engine, "60", "70", actual_cd)
     assert _costos(engine, db, datetime(2026, 12, 27, 10)) == (60000, "USD", 60000)
+
+
+def test_a_later_change_does_not_reach_an_earlier_sale(engine: Engine, db: Session) -> None:
+    """GBP keeps the current row's date when its price changes: the change's own
+    history row, though after the sale, says that price is not the one of that date."""
+    _mundo(engine, "60", "64", CORRECCION)
+    w.run(
+        engine,
+        "INSERT INTO tb_item_cost_list_history (iclh_id, coslis_id, item_id, iclh_price, curr_id, iclh_cd)"
+        " VALUES (999999, 8, :i, 64, 2, :cd)",
+        i=ITEM,
+        cd=datetime(2027, 1, 10, 9),
+    )
+    assert _costos(engine, db, datetime(2026, 12, 27, 10)) == (60000, "USD", 60000)

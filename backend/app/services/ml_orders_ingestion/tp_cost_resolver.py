@@ -31,7 +31,8 @@ First price, settled (28/12, after GBP loaded 212 list-8 prices 10 or 100 times
 too high and corrected them 4 minutes later): an item's first price is the LAST
 one loaded in its first 24 hours (`ASENTAR`), and nothing is costed from the item
 until those hours have passed (`SKIP_PRECIO_RECIENTE`). A correction GBP made
-without leaving a history row is read from the current list (`_con_precio_actual`).
+without leaving a history row is read from the current list, only in the item's
+first 48 hours and never to rewrite a cost (`_con_precio_actual`).
 `corregir_primer_precio` rewrites the first-price costs taken from a price that
 was replaced in those hours -- the only other TP cost ever rewritten. A later
 price change is outside them and touches no sale already costed.
@@ -98,6 +99,12 @@ FUENTES_PRIMER_PRECIO = (FUENTE_TP_PRIMER_PRECIO, FUENTE_TP_PRIMER_PRECIO_COMBO)
 # How long an item's first price takes to settle: nothing is costed from it
 # before, and a price loaded within that time replaces it.
 ASENTAR = timedelta(hours=24)
+# How long after an item's first price the CURRENT list counts as a correction
+# of it: time for the worker to cost the waiting sales. GBP dates the current
+# row when it creates it and keeps that date on every later price change, so
+# afterwards its price says nothing about that first day.
+CORRECCION_SIN_HISTORIAL = timedelta(hours=48)
+_LOTE_ACTUAL = "precio actual"  # marks the in-memory row, never saved
 # `iclh_cd` and `coslis_cd` are GBP's local time, stored without a zone.
 ZONA = ZoneInfo(BUSINESS_TIMEZONE)
 
@@ -150,7 +157,8 @@ def ahora_local() -> datetime:
 
 def _con_precio_actual(db: Session, por_item: Dict[int, List[ItemCostListHistory]]) -> None:
     """Adds the CURRENT list-8 price as one more row of its item's history when
-    it is dated after the last one: GBP can correct a price without leaving a
+    it is dated after the last one and the item's first price is recent
+    (`CORRECCION_SIN_HISTORIAL`): GBP can correct a price without leaving a
     history row. In memory only; an item with no history at all gets nothing."""
     if not por_item:
         return
@@ -164,12 +172,16 @@ def _con_precio_actual(db: Session, por_item: Dict[int, List[ItemCostListHistory
         propias = [r for r in por_item[actual.item_id] if r.comp_id == actual.comp_id and r.iclh_cd is not None]
         if not propias or actual.coslis_cd <= max(r.iclh_cd for r in propias):
             continue
+        primeras = _primeras(propias)
+        if primeras and ahora_local() > primeras[0].iclh_cd + CORRECCION_SIN_HISTORIAL:
+            continue
         por_item[actual.item_id].append(
             ItemCostListHistory(
                 iclh_id=max(r.iclh_id for r in propias) + 1,  # sorts last on its day; never saved
                 comp_id=actual.comp_id,
                 coslis_id=TPLINK_COSLIS_ID,
                 item_id=actual.item_id,
+                iclh_lote=_LOTE_ACTUAL,
                 iclh_price=actual.coslis_price,
                 curr_id=actual.curr_id,
                 iclh_cd=actual.coslis_cd,
@@ -606,7 +618,8 @@ def _guardado(valores: Sequence[Any]) -> Tuple[Any, ...]:
 def _precio_reemplazado(row: Any, datos: DatosLote) -> Optional[_TpValues]:
     """The right values of a first-price cost taken from a price replaced before
     it settled, or None. The proof: resolving with only the prices known at one
-    of the moments a first price was loaded gives exactly the stored cost."""
+    of the moments a first price was loaded gives exactly the stored cost. Only
+    history rows count here: the current price may be a later, ordinary change."""
     guardado = (
         row.costo_tp_origen,
         row.costo_tp_moneda,
@@ -616,7 +629,9 @@ def _precio_reemplazado(row: Any, datos: DatosLote) -> Optional[_TpValues]:
     )
     as_of = as_date(row.date_created)
     items = [row.producto_item_id, *(c for c, _ in datos.combos.get(row.producto_item_id, []))]
-    historia = {item_id: datos.historia.get(item_id, []) for item_id in items}
+    historia = {
+        item_id: [r for r in datos.historia.get(item_id, []) if r.iclh_lote != _LOTE_ACTUAL] for item_id in items
+    }
     valores, _ = _resolver(row.producto_item_id, as_of, historia, datos.combos, datos.rates)
     if valores is None or valores[4] != row.costo_tp_fuente or _guardado(valores) == guardado:
         return None

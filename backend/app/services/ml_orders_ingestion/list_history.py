@@ -22,14 +22,14 @@ from app.models.tipo_cambio import TipoCambio
 
 # GBP sometimes corrects a price without leaving a history row: the current list then has a later date than the last
 # one. True when the current price (`ticl`, one list) was already in force at the sale (`tmloh`) and no history row
-# up to the sale is as new. A price dated after the sale never applies to it.
+# is as new. `coslis_cd` is when GBP CREATED the current row, not when its price last changed, so any history row from
+# that date on, even after the sale, means the price of that date is no longer the current one.
 PRECIO_ACTUAL_VIGENTE_SQL = """(
                 ticl.coslis_price > 0 AND ticl.coslis_cd <= tmloh.mlo_cd AND NOT EXISTS (
                     SELECT 1 FROM tb_item_cost_list_history iclh_nueva
                     WHERE iclh_nueva.item_id = ticl.item_id
                       AND iclh_nueva.coslis_id = ticl.coslis_id
                       AND iclh_nueva.iclh_price > 0
-                      AND iclh_nueva.iclh_cd <= tmloh.mlo_cd
                       AND iclh_nueva.iclh_cd >= ticl.coslis_cd
                 )
             )"""

@@ -816,13 +816,14 @@ class TestFirstPriceCorrected:
         assert self._espera(pg_tp_engine, 901) == (cargado + timedelta(days=1)).replace(tzinfo=_ZONA)
 
     def test_the_first_price_is_the_one_left_after_its_first_day(self, pg_tp_engine: Engine) -> None:
+        self._son(_PRIMERA + timedelta(hours=25))
         with _session(pg_tp_engine) as s:
             _venta(s, 1, 500, when=_VIEJA)
             _venta(s, 2, 501, when=_VIEJA)
             self._precio(s, 500, 5890, _PRIMERA)
             self._precio(s, 500, 58.9, _PRIMERA + timedelta(minutes=4))
-            self._precio(s, 500, 61, _PRIMERA + timedelta(days=2))  # an ordinary change
-            # GBP corrected this one without leaving a history row.
+            self._precio(s, 500, 61, _PRIMERA + timedelta(hours=24, minutes=30))  # an ordinary change
+            # GBP corrected this one without leaving a history row (read when it settles).
             self._precio(s, 501, 589, _PRIMERA)
             self._actual(s, 501, 58.9, _PRIMERA + timedelta(minutes=4))
             s.commit()
@@ -832,10 +833,33 @@ class TestFirstPriceCorrected:
         assert _tp(pg_tp_engine, 1) == (Decimal("58.9000"), resolver.FUENTE_TP_PRIMER_PRECIO)
         assert _tp(pg_tp_engine, 2) == (Decimal("58.9000"), resolver.FUENTE_TP_PRIMER_PRECIO)
 
-    @pytest.mark.parametrize("deja_historial", [True, False])
-    def test_a_correction_rewrites_the_costs_taken_from_the_wrong_price(
-        self, pg_tp_engine: Engine, deja_historial: bool
+    @pytest.mark.parametrize("pasaron", [timedelta(hours=30), timedelta(days=42)])
+    def test_a_change_that_keeps_the_date_of_the_current_price_is_not_a_correction(
+        self, pg_tp_engine: Engine, pasaron: timedelta
     ) -> None:
+        """GBP keeps the date the current row was CREATED when its price changes,
+        and that list is synced before the change's own history row."""
+        self._son(_PRIMERA + pasaron)
+        with _session(pg_tp_engine) as s:
+            _venta(s, 1, 500, when=_VIEJA, **self._congelado(58.9))
+            self._precio(s, 500, 58.9, _PRIMERA)
+            self._actual(s, 500, 64, _PRIMERA + timedelta(minutes=4))
+            if pasaron > timedelta(days=2):
+                _venta(s, 2, 500, when=_VIEJA)
+            s.commit()
+
+        handler.run(_ctx())
+
+        assert _tp(pg_tp_engine, 1)[0] == Decimal("58.9000")
+        if pasaron > timedelta(days=2):
+            assert _tp(pg_tp_engine, 2)[0] == Decimal("58.9000")
+        with _session(pg_tp_engine) as s:
+            self._precio(s, 500, 64, _PRIMERA + pasaron)
+            s.commit()
+        handler.run(_ctx())
+        assert _tp(pg_tp_engine, 1)[0] == Decimal("58.9000")
+
+    def test_a_correction_rewrites_the_costs_taken_from_the_wrong_price(self, pg_tp_engine: Engine) -> None:
         with _session(pg_tp_engine) as s:
             _venta(s, 1, 500, when=_VIEJA, **self._congelado(5890))
             _venta(s, 2, 900, when=_VIEJA, **self._congelado(11785, resolver.FUENTE_TP_PRIMER_PRECIO_COMBO))
@@ -843,8 +867,7 @@ class TestFirstPriceCorrected:
             s.add(ComboComponente(combo_item_id=900, componente_item_id=502, cantidad=1))
             self._precio(s, 502, 5, datetime(2026, 9, 1))
             self._precio(s, 500, 5890, _PRIMERA)
-            corregir = self._precio if deja_historial else self._actual
-            corregir(s, 500, 58.9, _PRIMERA + timedelta(minutes=4))
+            self._precio(s, 500, 58.9, _PRIMERA + timedelta(minutes=4))
             s.commit()
 
         result = handler.run(_ctx())
