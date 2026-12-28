@@ -23,7 +23,7 @@ En **Pedidos Pendientes** cada pedido puede mostrar dos avisos:
 
 Las pestañas **Envíos Flex**, **Pistoleado** y **Etiquetas ML** piden identificación del operador con PIN cuando están cargadas en **Config Operaciones → Tabs con PIN**.
 
-Un envío cargado desde **CRM → Venta por fuera** aparece en **Envíos Flex** como cualquier otro y dice **Facturado** o **Sin facturar**. Si se anula la venta y el paquete no se pistoleó ni salió, queda **cancelado** solo.
+Un envío cargado desde **CRM → Venta por fuera** aparece en **Envíos Flex** como cualquier otro y dice **Facturado** o **Sin facturar**. Si se anula la venta y el paquete no se pistoleó ni salió, desaparece de las listas y de los conteos. Si alguien pistolea igual esa etiqueta, la app avisa **Venta anulada** y no guarda nada: separá el paquete.
 
 La lista de **Envíos Flex** se actualiza sola cuando cambian las etiquetas o llega un envío de MercadoLibre: como mucho una vez cada 5 segundos, aunque lleguen muchos cambios juntos. Si la pestaña del navegador está oculta, no se actualiza hasta que volvés a ella.
 

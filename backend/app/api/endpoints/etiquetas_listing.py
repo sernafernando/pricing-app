@@ -512,6 +512,9 @@ def listar_etiquetas(
             | (MercadoLibreUserData.nickname.ilike(search_term))
         )
 
+    # The ones of an annulled sale are not the depot's any more
+    query = query.filter(sale_shipments.is_for_the_depot())
+
     # Excluir etiquetas que existen en colecta (son de otro flujo)
     colecta_ids = db.query(EtiquetaColecta.shipping_id).subquery()
     query = query.filter(~EtiquetaEnvio.shipping_id.in_(db.query(colecta_ids.c.shipping_id)))
@@ -601,6 +604,8 @@ def listar_etiquetas(
                 | (MercadoLibreUserData.nickname.ilike(search_term))
             )
 
+        count_q = count_q.filter(sale_shipments.is_for_the_depot())
+
         # Excluir colecta
         count_q = count_q.filter(~EtiquetaEnvio.shipping_id.in_(db.query(colecta_ids.c.shipping_id)))
 
@@ -684,7 +689,7 @@ def check_updates(
     elif pistoleado == "no":
         query = query.filter(EtiquetaEnvio.pistoleado_at.is_(None))
 
-    row = query.one()
+    row = query.filter(sale_shipments.is_for_the_depot()).one()
 
     return CheckUpdatesResponse(
         count=row.count,

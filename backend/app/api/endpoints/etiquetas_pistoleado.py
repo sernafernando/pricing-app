@@ -27,6 +27,7 @@ from app.models.sale_order_status import SaleOrderStatus
 from app.models.mercadolibre_order_shipping import MercadoLibreOrderShipping
 from app.models.operador import Operador
 from app.models.operador_actividad import OperadorActividad
+from app.services import sale_shipments
 from app.services.etiquetas.logistica_historial_origen import marcar_origen_logistica
 
 from app.api.endpoints.etiquetas_shared import (
@@ -45,6 +46,7 @@ router = APIRouter()
     summary="Pistolear etiqueta (escaneo de paquete en depósito)",
     responses={
         409: {"description": "Ya pistoleada"},
+        410: {"description": "La venta por fuera del envío está anulada"},
         422: {"description": "Logística no coincide"},
     },
 )
@@ -68,8 +70,9 @@ def pistolear_etiqueta(
 
     Validaciones:
     1. La etiqueta debe existir en el sistema (→ 404).
-    2. La logística asignada debe coincidir (→ 422).
-    3. No debe haber sido pistoleada antes — por envío completo o por bulto (→ 409).
+    2. Su venta por fuera, si es de una, no debe estar anulada (→ 410).
+    3. La logística asignada debe coincidir (→ 422).
+    4. No debe haber sido pistoleada antes — por envío completo o por bulto (→ 409).
 
     Side effects:
     - Graba pistoleado_at, pistoleado_caja, pistoleado_operador_id.
@@ -100,6 +103,17 @@ def pistolear_etiqueta(
     )
     if not etiqueta:
         raise HTTPException(404, f"Etiqueta {payload.shipping_id} no encontrada en el sistema")
+
+    # Before the carrier: a refused scan assigns nothing
+    if not sale_shipments.take_for_scan(db, etiqueta):
+        raise HTTPException(
+            410,
+            detail={
+                "code": "VENTA_ANULADA",
+                "message": f"Venta N° {etiqueta.sale_order_id} anulada: el paquete {etiqueta.shipping_id} no se "
+                "despacha. Separalo.",
+            },
+        )
 
     # Validar logística coincide — o asignar si pistoleado_asigna está activo
     logistica_pistoleando = db.query(Logistica).filter(Logistica.id == payload.logistica_id).first()
@@ -338,7 +352,7 @@ def stats_pistoleado(
     fecha_filtro = fecha or date.today()
 
     # Base query: etiquetas de la fecha
-    base = db.query(EtiquetaEnvio).filter(EtiquetaEnvio.fecha_envio == fecha_filtro)
+    base = db.query(EtiquetaEnvio).filter(EtiquetaEnvio.fecha_envio == fecha_filtro, sale_shipments.is_for_the_depot())
 
     if logistica_id is not None:
         base = base.filter(EtiquetaEnvio.logistica_id == logistica_id)

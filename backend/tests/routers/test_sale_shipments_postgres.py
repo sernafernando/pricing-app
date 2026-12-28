@@ -8,11 +8,13 @@ from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
+from io import BytesIO
 from threading import Barrier
 from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
+from openpyxl import load_workbook
 from sqlalchemy import Engine, delete, select
 from sqlalchemy.orm import Session
 
@@ -24,10 +26,12 @@ from app.models.etiqueta_envio_audit import EtiquetaEnvioAudit
 from app.models.logistica import Logistica
 from app.models.logistica_costo_cordon import LogisticaCostoCordon
 from app.models.odoo_cliente import OdooCliente
+from app.models.operador import Operador
+from app.models.operador_actividad import OperadorActividad
 from app.models.tb_customer import TBCustomer
 from app.models.transporte import Transporte
 from app.models.usuario import AuthProvider, Usuario
-from app.models.venta_pedido import CONFIRMADO, VentaPedido, VentaPedidoLinea, NOTA_CREDITO, VentaDocumento
+from app.models.venta_pedido import ANULADO, CONFIRMADO, VentaPedido, VentaPedidoLinea, NOTA_CREDITO, VentaDocumento
 from app.routers import ventas_fuera_pedidos as router
 from app.schemas.sale_shipments import NewShipmentIn
 from app.services import sale_shipments
@@ -698,3 +702,146 @@ def test_an_invoiced_sale_is_annulled_after_its_credit_note(client, db, usuario,
     usuario._permisos_cache -= {FACTURAR}  # who loads sales may annul them
     assert _cancel(client, venta).status_code == 200
     assert _row(db, number).flag_envio == "envio_cancelado"
+
+
+# --- An annulled sale in the depot -------------------------------------------------------------------------------
+
+DAY = "2026-12-29"
+SCAN = "envios_flex.pistoleado"
+
+
+@pytest.fixture()
+def depot(client, db, usuario, carrier) -> SimpleNamespace:
+    """Two of a sale, one that Preparación cancelled by hand and one of ML, all of the same day and carrier."""
+    usuario._permisos_cache = {PERMISO, LOAD, SEE, SCAN, "envios_flex.exportar"}
+    operator = Operador(pin="9871", nombre="Operador Demo", activo=True)
+    db.add(operator)
+    db.flush()
+    sale, other = _guardar(client), _guardar(client)
+    number = _loaded(client, sale, logistica_id=carrier.id)["shipping_id"]
+    kept = _loaded(client, other, logistica_id=carrier.id)["shipping_id"]
+    common = {"fecha_envio": date.fromisoformat(DAY), "logistica_id": carrier.id}
+    db.add_all(
+        [
+            EtiquetaEnvio(shipping_id="MAN_DEMO_1", es_manual=True, flag_envio="envio_cancelado", **common),
+            EtiquetaEnvio(shipping_id="48000000001", **common),
+        ]
+    )
+    db.flush()
+
+    def scan(shipping_id: str, **more):
+        return client.post(
+            "/api/etiquetas-envio/pistolear",
+            json={
+                "shipping_id": shipping_id,
+                "caja": "CAJA 1",
+                "logistica_id": carrier.id,
+                "operador_id": operator.id,
+                **more,
+            },
+        )
+
+    return SimpleNamespace(sale=sale, number=number, kept=kept, other=other, scan=scan)
+
+
+def _seen_by_the_depot(client: TestClient) -> dict:
+    """The numbers of every list, and every count, of that day."""
+
+    def get(path: str, **params):
+        r = client.get(f"/api/etiquetas-envio{path}", params=params)
+        assert r.status_code == 200, r.text
+        return r
+
+    span = {"fecha_desde": DAY, "fecha_hasta": DAY}
+    page = get("", fecha_envio=DAY, page=1).json()
+    sheet = load_workbook(BytesIO(get("/export", columnas="shipping_id", **span).content)).active
+    (day,) = get("/estadisticas-por-dia", **span).json()["dias"]
+    return {
+        "list": {e["shipping_id"] for e in get("", fecha_envio=DAY).json()},
+        "page": {e["shipping_id"] for e in page["items"]},
+        "export": {str(row[0]) for row in sheet.iter_rows(min_row=2, values_only=True)},
+        "counts": [
+            page["total"],
+            get("/check-updates", fecha_envio=DAY).json()["count"],
+            get("/estadisticas", fecha_envio=DAY).json()["total"],
+            day["total"],
+            get("/pistoleado/stats", fecha=DAY).json()["total_etiquetas"],
+        ],
+    }
+
+
+def test_the_depot_does_not_see_the_shipment_of_an_annulled_sale(client, depot) -> None:
+    rest = {depot.kept, "MAN_DEMO_1", "48000000001"}
+    everything = rest | {depot.number}
+    assert _seen_by_the_depot(client) == {
+        "list": everything,
+        "page": everything,
+        "export": everything,
+        "counts": [4] * 5,
+    }
+    assert _cancel(client, depot.sale).status_code == 200
+    assert _seen_by_the_depot(client) == {"list": rest, "page": rest, "export": rest, "counts": [3] * 5}
+    assert _view(client, depot.sale)["shipments"][0]["flag"] == "envio_cancelado"
+
+
+@pytest.mark.parametrize("carrier_id", ["its", "none"])
+def test_its_label_is_refused_and_nothing_is_stored(client, db, depot, carrier_id) -> None:
+    if carrier_id == "none":
+        _row(db, depot.number).logistica_id = None
+    db.flush()
+    assert _cancel(client, depot.sale).status_code == 200
+    before = _row(db, depot.number).logistica_id
+    for more in ({}, {"forzar_asignacion": True}, {"bulto": 1, "total_bultos": 2}):
+        r = depot.scan(depot.number, **more)
+        assert r.status_code == 410, r.text
+        assert r.json()["error"]["code"] == "VENTA_ANULADA"
+        assert (
+            r.json()["error"]["message"]
+            == f"Venta N° {depot.sale['id']} anulada: el paquete {depot.number} no se despacha. Separalo."
+        )
+    row = _row(db, depot.number)
+    assert (row.pistoleado_at, row.pistoleado_bultos, row.total_bultos) == (None, None, None)
+    assert row.logistica_id == before
+    assert db.scalars(select(OperadorActividad)).all() == []
+
+
+def test_the_others_are_scanned_as_before(client, db, depot) -> None:
+    assert _cancel(client, depot.sale).status_code == 200
+    # Also one that Preparación cancelled by hand, of a sale that goes on or of none.
+    _row(db, depot.kept).flag_envio = "envio_cancelado"
+    db.flush()
+    for number in (depot.kept, "MAN_DEMO_1", "48000000001"):
+        assert depot.scan(number).status_code == 200
+        assert _row(db, number).pistoleado_at is not None
+        again = depot.scan(number)
+        assert (again.status_code, again.json()["error"]["code"]) == (409, "YA_PISTOLEADA")
+
+
+def test_one_on_its_way_stays_in_the_lists(client, db, depot) -> None:
+    """Somebody has to go and get it. Its other package goes on, until Preparación takes it out."""
+    assert depot.scan(depot.number, bulto=1, total_bultos=3).status_code == 200
+    assert _cancel(client, depot.sale).status_code == 200
+    assert depot.number in _seen_by_the_depot(client)["list"]
+    assert depot.scan(depot.number, bulto=2, total_bultos=3).status_code == 200
+    _row(db, depot.number).flag_envio = "envio_cancelado"
+    db.flush()
+    assert depot.scan(depot.number, bulto=3, total_bultos=3).status_code == 410
+    assert _row(db, depot.number).pistoleado_at is None
+
+
+def test_a_scan_that_waited_for_the_annulment_is_refused(engine, committed) -> None:
+    """The scan had read the shipment before the sale was annulled."""
+    with Session(engine) as s:
+        user = SimpleNamespace(id=committed.user, sm_id=None)
+        number = sale_shipments.load(s, user, committed.sale, NewShipmentIn(**_data())).shipping_id
+        s.commit()
+    with Session(engine) as scan, Session(engine) as annul, ThreadPoolExecutor(1) as pool:
+        shipment = scan.scalars(select(EtiquetaEnvio).where(EtiquetaEnvio.shipping_id == number)).one()
+        annul.get(VentaPedido, committed.sale).estado = ANULADO
+        assert sale_shipments.cancel_for_sale(annul, committed.sale, "Se arrepintió", committed.user) == 1
+        waiting = pool.submit(sale_shipments.take_for_scan, scan, shipment)
+        with pytest.raises(TimeoutError):
+            waiting.result(timeout=1)
+        annul.commit()
+        assert waiting.result(timeout=10) is False
+        assert shipment.flag_envio == "envio_cancelado"

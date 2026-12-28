@@ -6,6 +6,7 @@ it of a sale is `sale_order_id`, never its invoice: another invoice of the same 
 - It is loaded as soon as the sale is saved. A second one is loaded only by who was seeing the first.
 - From here it is corrected only until it is scanned or sent. Afterwards, in Envíos.
 - Annulling the sale cancels it, unless it is already on its way: somebody has to go and get it.
+- Cancelled with its sale, the depot does not see it nor scan it (owner, 28/12); the sale still shows it.
 - Its cost has the sources of ventas por fuera (`ventas_fuera_pdf/envios`), and it always counts in the sale's markup,
   once, whether the sale charges a shipping or we pay it (owner, 28/12). Ventas por fuera and Métricas count it only on
   the line that charges it.
@@ -22,7 +23,7 @@ from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Optional
 
-from sqlalchemy import ColumnElement, exists, func, select
+from sqlalchemy import ColumnElement, and_, exists, func, or_, select
 from sqlalchemy.orm import Session, aliased
 
 from app.core.config import settings
@@ -322,6 +323,38 @@ def _shown(db: Session, field: str, value: object) -> Optional[str]:
         model = Logistica if field == "logistica_id" else Transporte
         return db.scalar(select(model.nombre).where(model.id == value))
     return str(value)
+
+
+# --- What the depot has ------------------------------------------------------------------------------------------
+
+
+def is_for_the_depot() -> ColumnElement[bool]:
+    """SQL: every shipment but the ones of an annulled sale. Of those, only what is on its way and nobody took out of
+    circulation, and what was scanned whole."""
+    on_its_way = or_(
+        func.coalesce(EtiquetaEnvio.pistoleado_bultos, "") != "",
+        func.coalesce(func.nullif(EtiquetaEnvio.manual_status, ""), READY) != READY,
+    )
+    annulled = (
+        exists()
+        .where(VentaPedido.id == EtiquetaEnvio.sale_order_id, VentaPedido.estado == ANULADO)
+        .correlate(EtiquetaEnvio)
+    )
+    return or_(
+        EtiquetaEnvio.sale_order_id.is_(None),
+        EtiquetaEnvio.pistoleado_at.is_not(None),
+        and_(EtiquetaEnvio.flag_envio.is_(None), on_its_way),
+        ~annulled,
+    )
+
+
+def take_for_scan(db: Session, shipment: EtiquetaEnvio) -> bool:
+    """Whether it may be scanned. One of a sale is locked and read again, so that a scan and an annulment at the same
+    time do not leave it scanned and cancelled."""
+    if shipment.sale_order_id is None:
+        return True
+    db.refresh(shipment, with_for_update={"of": EtiquetaEnvio})
+    return bool(db.scalar(select(is_for_the_depot()).where(EtiquetaEnvio.id == shipment.id)))
 
 
 # --- What is done to it in Envíos --------------------------------------------------------------------------------

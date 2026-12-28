@@ -73,7 +73,7 @@ En Envíos Flex, el envío de una venta dice **Sin facturar** hasta que la venta
 Tocá **Anular la venta** (al lado de **Guardar borrador**, o en la caja **Factura** después de una nota de crédito) y escribí el motivo. No se puede deshacer.
 
 - Si la venta está facturada, primero hay que hacer la nota de crédito.
-- Si tiene un envío que todavía no se pistoleó ni salió, también se cancela. Si ya se pistoleó o salió, **no se cancela solo**: la caja **Envío** lo dice, y hay que avisarle a Preparación.
+- Si tiene un envío que todavía no se pistoleó ni salió, también se cancela: Preparación deja de verlo y no lo puede pistolear. Si ya se pistoleó o salió, **no se cancela solo**: la caja **Envío** lo dice, y hay que avisarle a Preparación.
 
 ## Ventas cargadas
 
