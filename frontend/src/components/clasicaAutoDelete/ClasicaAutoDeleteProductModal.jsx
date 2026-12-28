@@ -1,11 +1,13 @@
 import { useEffect, useState } from 'react';
 import { clasicaAutoDeleteAPI } from '../../services/api';
+import { usePermisos } from '../../contexts/PermisosContext';
 import ModalTesla, { ModalFooterButtons } from '../ModalTesla';
 import { apiErrorMessage } from '../../utils/apiErrorMessage';
 import styles from './ClasicaAutoDeleteProductModal.module.css';
 import {
   ACTION_OPTIONS,
   HELP_TEXT,
+  deletionsUrl,
   formatDateTime,
   formatPercent,
   formatPrice,
@@ -25,7 +27,8 @@ const toForm = (override) => ({
 });
 
 // Per-product override of the automatic Clásica price deletion. An empty field means "usar global" (sent as null).
-export default function ClasicaAutoDeleteProductModal({ itemId, descripcion, onClose }) {
+export default function ClasicaAutoDeleteProductModal({ itemId, descripcion, onClose, onRestored }) {
+  const { tienePermiso } = usePermisos();
   const [state, setState] = useState(null);
   const [globals, setGlobals] = useState(null);
   const [form, setForm] = useState(null);
@@ -85,6 +88,7 @@ export default function ClasicaAutoDeleteProductModal({ itemId, descripcion, onC
     setError(null);
     try {
       await clasicaAutoDeleteAPI.restore(deletion.id);
+      onRestored?.();
       const { data } = await clasicaAutoDeleteAPI.getProduct(itemId);
       apply(data);
     } catch (err) {
@@ -95,16 +99,25 @@ export default function ClasicaAutoDeleteProductModal({ itemId, descripcion, onC
   const last = state?.last_deletion;
 
   return (
-    <div className="shortcuts-modal-overlay" onClick={onClose}>
-      <div className="shortcuts-modal config-modal" role="dialog" aria-label="Borrado automático Clásica" onClick={(e) => e.stopPropagation()}>
-        <div className="shortcuts-header">
-          <h2>Borrado automático Clásica</h2>
-          <button type="button" onClick={onClose} className="close-btn" aria-label="Cerrar">
-            ✕
-          </button>
-        </div>
-        <div className="config-modal-content">
-          {descripcion && <p className={styles.ayuda}>{descripcion}</p>}
+    <>
+      <ModalTesla
+        isOpen
+        onClose={onClose}
+        // The confirmation on top takes Escape first.
+        closeOnEsc={!toRestore}
+        title="Borrado automático Clásica"
+        subtitle={descripcion}
+        size="sm"
+        footer={
+          <ModalFooterButtons
+            onCancel={onClose}
+            onConfirm={save}
+            cancelText="Cerrar"
+            confirmText="Guardar"
+            confirmDisabled={!form || saving}
+          />
+        }
+      >
           {error && <div className={styles.mensajeError}>{error}</div>}
           {form && (
             <>
@@ -202,19 +215,15 @@ export default function ClasicaAutoDeleteProductModal({ itemId, descripcion, onC
                   <p className={styles.ayuda}>{restoreBlockedText(last)}</p>
                 </>
               )}
+              {last.codigo && tienePermiso('admin.ver_panel') && (
+                <a className={styles.verBorrados} href={deletionsUrl(last.codigo)} target="_blank" rel="noreferrer">
+                  Ver borrados
+                </a>
+              )}
             </div>
           )}
 
-          <div className="config-modal-actions">
-            <button type="button" onClick={onClose} className="btn-tesla secondary">
-              Cerrar
-            </button>
-            <button type="button" onClick={save} disabled={!form || saving} className="btn-tesla outline-subtle-primary">
-              Guardar
-            </button>
-          </div>
-        </div>
-      </div>
+      </ModalTesla>
       {toRestore && (
         <ModalTesla
           isOpen
@@ -233,6 +242,6 @@ export default function ClasicaAutoDeleteProductModal({ itemId, descripcion, onC
           <p>¿Restaurar el último precio Clásica borrado?</p>
         </ModalTesla>
       )}
-    </div>
+    </>
   );
 }

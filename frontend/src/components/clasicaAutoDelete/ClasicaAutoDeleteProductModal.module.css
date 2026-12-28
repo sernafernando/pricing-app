@@ -1,4 +1,4 @@
-/* Per-product override modal; the overlay and frame come from the shared modal classes of Productos. */
+/* Per-product override modal, on the shared ModalTesla. */
 
 .campo {
   display: flex;
@@ -60,4 +60,16 @@
 
 .ultimo dd {
   margin: 0;
+}
+
+.verBorrados {
+  display: inline-block;
+  margin-left: var(--spacing-md);
+  color: var(--brand-primary);
+  font-size: var(--font-sm);
+}
+
+/* The button that opens the modal: its own width in a panel that stacks its blocks. */
+.abrir {
+  align-self: flex-start;
 }

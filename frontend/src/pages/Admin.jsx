@@ -48,7 +48,9 @@ export default function Admin() {
   const puedeMail = tienePermiso('mail.administrar');
   const puedeGbpWs = tienePermiso('gbp.ws_vendedores');
   const { toast, showToast, hideToast } = useToast(4000);
-  const [tabActiva, setTabActiva] = useState('general');
+  // `?tab=borrado-clasica&buscar=<código>`: the link to a product's deleted Clásica prices ("Ver borrados").
+  const [enlace] = useState(() => new URLSearchParams(window.location.search));
+  const [tabActiva, setTabActiva] = useState(enlace.get('tab') === 'borrado-clasica' ? 'borrado-clasica' : 'general');
   const [sincronizando, setSincronizando] = useState(false);
   const [sincronizandoIva, setSincronizandoIva] = useState(false);
   const [logSync, setLogSync] = useState([]);
@@ -429,7 +431,7 @@ export default function Admin() {
         <PanelConstantesPricing />
       )}
 
-      {tabActiva === 'borrado-clasica' && <ClasicaAutoDeletePanel />}
+      {tabActiva === 'borrado-clasica' && <ClasicaAutoDeletePanel initialSearch={enlace.get('buscar') ?? ''} />}
 
       {tabActiva === 'tiendas' && (
         <PanelTiendasOficiales />
