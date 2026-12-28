@@ -278,13 +278,19 @@ def _gpu_marca(text: str) -> Optional[str]:
     return None
 
 
+def _nvidia(match: re.Match) -> str:
+    """The 16 series is GTX only: a title's "RTX1650" is a GTX 1650."""
+    familia = "GTX" if re.fullmatch(r"16\d\d", match.group(2)) else match.group(1)
+    return f"{familia} {match.group(2)}{' Ti' if match.group(3) else ''}"
+
+
 def gpu_dedicada(brand: Optional[str], model: Optional[str]) -> Optional[tuple[str, Optional[str]]]:
     """(brand, model) of a dedicated GPU, or None when the text does not name one (an Intel UHD is integrated)."""
     text = " ".join(t for t in (_upper(brand), _upper(model)) if t)
     if not text:
         return None
     if match := _NVIDIA_MODEL.search(text):
-        return "NVIDIA", f"{match.group(1)} {match.group(2)}{' Ti' if match.group(3) else ''}"
+        return "NVIDIA", _nvidia(match)
     marca = _gpu_marca(text)
     if marca == "NVIDIA":
         bare = _NVIDIA_BARE.match(_upper(model) or "")
@@ -490,7 +496,7 @@ _HZ = re.compile(r"\b(\d{2,3})\s?HZ\b")
 
 def _cpu_from_name(text: str) -> dict:
     specs: dict = {}
-    if match := re.search(r"\bULTRA\s*([579])[\s-]+(\d{3}[A-Z]{0,2})\b", text):
+    if match := re.search(r"\bU(?:LTRA)?\s*([579])[\s-]+(\d{3}[A-Z]{0,2})\b(?<![GT]B)", text):
         specs.update(cpu_marca="Intel", cpu_linea=f"Core Ultra {match.group(1)}", cpu_modelo=match.group(2))
     elif match := re.search(r"\bC(?:ORE\s*)?([3579])[\s-]+(\d{3}[A-Z]{0,2})\b(?<![GT]B)", text):
         specs.update(cpu_marca="Intel", cpu_linea=f"Core {match.group(1)}", cpu_modelo=match.group(2))
@@ -517,12 +523,27 @@ def _cpu_from_name(text: str) -> dict:
     return specs
 
 
-def _le_falta_un_digito(linea: Optional[str], modelo: Optional[str]) -> bool:
-    """A typo no processor has: "I3-111G4" is a 1115G4, "R5 562U" a 5625U. The model is left to the ad."""
-    if not linea or not modelo:
-        return False
-    patron = r"\d{3}G\d" if linea.startswith("Core i") else r"\d{3}U" if linea.startswith("Ryzen") else None
-    return patron is not None and re.fullmatch(patron, modelo) is not None
+# No processor has these: "111G4" is a 1115G4 and "562U" a 5625U, with a digit missing.
+_LE_FALTA_UN_DIGITO = re.compile(r"11\dG\d|[5-7][2-8]\dU")
+
+
+def mismo_modelo(uno: str, otro: str) -> bool:
+    """The two name the same processor, one of them maybe written short: "1115" is the 1115G4 (not 12450H / 12450HX)."""
+    corto, largo = sorted((_upper(uno) or "", _upper(otro) or ""), key=len)
+    if corto == largo:
+        return True
+    if len(corto) >= 4 and corto.isdigit() and largo.startswith(corto):
+        return largo[len(corto)].isalpha()
+    return _LE_FALTA_UN_DIGITO.fullmatch(corto) is not None and any(
+        largo[i].isdigit() and largo[:i] + largo[i + 1 :] == corto for i in range(len(largo))
+    )
+
+
+def linea_mal_escrita(ml: dict, nombre: dict) -> bool:
+    """The ad and the name give the same processor model under another line: the name's line is the right one."""
+    modelos = ml.get("cpu_modelo"), nombre.get("cpu_modelo")
+    lineas = ml.get("cpu_linea"), nombre.get("cpu_linea")
+    return all(modelos) and all(lineas) and lineas[0] != lineas[1] and mismo_modelo(*modelos)
 
 
 def _os_from_name(text: str) -> dict:
@@ -575,12 +596,13 @@ def nombre_erp_specs(nombre: Optional[str], tipo: str) -> dict:
         return {}
     # "2X8GB" is 16 GB.
     text = re.sub(r"\b([2-4])\s?X\s?(\d{1,2})\s?GB\b", lambda m: f"{int(m.group(1)) * int(m.group(2))}GB", text)
+    # A disk without its unit: "512SSD", "SSD 256".
+    text = re.sub(r"\b(\d{3})\s?SSD\b", r"\1GB SSD", text)
+    text = re.sub(r"\bSSD\s?(\d{3})\b(?!\s?(?:GB|TB))", r"SSD \1GB", text)
     # Glued tokens in real names: "I5-13420H32GB" (CPU and RAM), "15.6FHD" (size and resolution).
     text = re.sub(r"([A-Z])(\d+(?:GB|TB)\b)", r"\1 \2", text)
     text = re.sub(r"(\d)(FHD|QHD|UHD|HD)\b", r"\1 \2", text)
     specs = _cpu_from_name(text)
-    if _le_falta_un_digito(specs.get("cpu_linea"), specs.get("cpu_modelo")):
-        del specs["cpu_modelo"]
 
     ram, disco = _ram_y_disco(text)
     _put(specs, "ram_gb", _ranged("ram_gb", ram))
@@ -607,7 +629,7 @@ def nombre_erp_specs(nombre: Optional[str], tipo: str) -> dict:
 
 def _dedicated_in_text(text: str) -> Optional[tuple[str, str]]:
     if match := _NVIDIA_MODEL.search(text):
-        return "NVIDIA", f"{match.group(1)} {match.group(2)}{' Ti' if match.group(3) else ''}"
+        return "NVIDIA", _nvidia(match)
     if match := _AMD_DEDICATED.search(text):
         return "AMD", f"Radeon RX {match.group(1)}{' XT' if match.group(2) else ''}"
     return None

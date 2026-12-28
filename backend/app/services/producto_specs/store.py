@@ -268,6 +268,8 @@ def _merge(
     aplicables = {c.nombre for c in campos_de(prod.tipo)}
     if normalize.titulo_freedos(prod.descripcion):
         ml, combo = ({k: v for k, v in s.items() if k not in CAMPOS_DEL_SISTEMA} for s in (ml, combo))
+    if normalize.linea_mal_escrita(ml, nombre):
+        ml = {k: v for k, v in ml.items() if k != "cpu_linea"}
     for campo in NOMBRES:
         if origenes_actuales.get(campo) in ORIGENES_A_MANO:
             values[campo] = actual.get(campo)
@@ -288,6 +290,9 @@ def _merge(
     return values, origenes
 
 
+_PULGADAS_REDONDEADAS = (Decimal(15), Decimal("15.5"))
+
+
 def _rellenar(
     prod: Producto, values: dict, origenes: dict, cerradas: list[normalize.CandidatoMl], listas: Listas
 ) -> Optional[str]:
@@ -297,6 +302,14 @@ def _rellenar(
         mejor = normalize.ganador(cerradas)
         cerradas = [c for c in cerradas if c is not mejor]
         otro = componentes_distintos(prod.tipo, values, mejor.specs)
+        # The title rounds the size of the 15.6 screen, and any ad of the product that says it settles it.
+        if (
+            origenes.get("pantalla_pulgadas") == ORIGEN_NOMBRE_ERP
+            and values["pantalla_pulgadas"] in _PULGADAS_REDONDEADAS
+            and mejor.specs.get("pantalla_pulgadas") == Decimal("15.6")
+        ):
+            values["pantalla_pulgadas"], origenes["pantalla_pulgadas"] = Decimal("15.6"), ORIGEN_ML
+            usada = usada or mejor.mla
         if PROCESADOR in otro:
             continue
         for campo in campos_de(prod.tipo):
@@ -304,8 +317,12 @@ def _rellenar(
             if value is None or campo.grupo in otro:
                 continue
             # The title's "1115" is this ad's 1115G4: the whole model says more.
-            corto = nombre == "cpu_modelo" and origenes.get(nombre) == ORIGEN_NOMBRE_ERP and value != values[nombre]
-            if nombre in origenes and not (corto and clave(str(value)).startswith(clave(str(values[nombre])))):
+            completa = (
+                nombre == "cpu_modelo"
+                and origenes.get(nombre) == ORIGEN_NOMBRE_ERP
+                and len(value) > len(values[nombre])
+            )
+            if nombre in origenes and not completa:
                 continue
             if campo.tipo == CATEGORICO:
                 value = listas.resolver(nombre, str(value)[:MAX_VALOR_LENGTH])

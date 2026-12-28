@@ -28,6 +28,7 @@ from app.services.producto_specs.campos import (
     clave,
 )
 from app.services.producto_specs.familias import CAMPOS_DEL_CODIGO, CAMPOS_DEL_SISTEMA, Vinculo
+from app.services.producto_specs.normalize import mismo_modelo
 
 # Groups whose fields describe one component: an own value fills a gap of the base only when it is the same one.
 _UN_COMPONENTE = (PROCESADOR, SISTEMA_OPERATIVO, PLACA_DE_VIDEO)
@@ -39,20 +40,19 @@ def no_aplica(valor: Any, origen: str | None) -> bool:
 
 
 def componentes_distintos(tipo: str, uno: Mapping[str, Any], otro: Mapping[str, Any]) -> set[str]:
-    """The groups (processor, system, graphics) in which the two describe a different component."""
-    return {
+    """The groups (processor, system, graphics) in which the two describe a different component. The model alone says
+    which processor it is: its line is often written wrong ("Core i5" 225U)."""
+    distintos = {
         c.grupo
         for c in campos_de(tipo)
         if c.grupo in _UN_COMPONENTE
         and uno.get(c.nombre) is not None
         and otro.get(c.nombre) is not None
-        and not _coinciden(c.nombre, clave(str(uno[c.nombre])), clave(str(otro[c.nombre])))
+        and clave(str(uno[c.nombre])) != clave(str(otro[c.nombre]))
     }
-
-
-def _coinciden(campo: str, uno: str, otro: str) -> bool:
-    """A processor's model may be written short: "1115" is the 1115G4."""
-    return uno == otro or (campo == "cpu_modelo" and (uno.startswith(otro) or otro.startswith(uno)))
+    if uno.get("cpu_modelo") and otro.get("cpu_modelo") and mismo_modelo(uno["cpu_modelo"], otro["cpu_modelo"]):
+        distintos.discard(PROCESADOR)
+    return distintos
 
 
 def heredar(

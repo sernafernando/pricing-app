@@ -402,6 +402,38 @@ class TestClosedAds:
         v = specs(client, reader, 100)
         assert (v["cpu_modelo"], v["pantalla_panel"]) == (("1115G4", "ml"), ("IPS", "ml"))
 
+    def test_the_model_says_which_processor_it_is_not_a_line_written_wrong(self, client, pg, reader):
+        panel = a("DISPLAY_TYPE", "IPS")
+        with pg.begin() as conn:
+            notebook(conn, 100, COD, "NB HP U5-225U 16GB D5 512GB W11P")  # 199896413978-WP
+            publication(conn, "MLA1", 100, [a("PROCESSOR_LINE", "Core i5"), a("PROCESSOR_MODEL", "225U")])
+            publication(conn, "MLA2", 100, [a("PROCESSOR_LINE", "Core Ultra 5"), a("PROCESSOR_MODEL", "225U"), panel])
+            notebook(conn, 200, "OTRA", "NB DELL FHD I3 111G4 8GB 256GB W11")  # 884116409304
+            publication(conn, "MLA3", 200, [a("PROCESSOR_LINE", "Core i5"), a("PROCESSOR_MODEL", "1115G4"), panel])
+            self.cerrar(conn, "MLA2")
+            self.cerrar(conn, "MLA3")
+        preload_all(pg)
+        v = specs(client, reader, 100)
+        assert (v["cpu_linea"][0], v["cpu_modelo"][0], v["pantalla_panel"][0]) == ("Core Ultra 5", "225U", "IPS")
+        v = specs(client, reader, 200)
+        assert (v["cpu_linea"][0], v["cpu_modelo"][0], v["pantalla_panel"][0]) == ("Core i3", "1115G4", "IPS")
+
+    @pytest.mark.parametrize(
+        ("titulo", "aviso", "queda"), [("15", "15.6", 15.6), ("15.5", "15.6", 15.6), ("14", "14.6", 14)]
+    )
+    def test_a_title_that_rounds_15_6_is_read_with_its_ad(self, client, pg, reader, titulo, aviso, queda):
+        with pg.begin() as conn:
+            notebook(conn, 100, COD, f'NB BANGHO I7-1165G7 {titulo}" 8GB 480GB')
+            publication(
+                conn,
+                "MLA1",
+                100,
+                [a("PROCESSOR_LINE", "Core i7"), a("PROCESSOR_MODEL", "10510U"), a("DISPLAY_SIZE", f'{aviso} "')],
+            )
+            self.cerrar(conn, "MLA1")
+        preload_all(pg)
+        assert specs(client, reader, 100)["pantalla_pulgadas"][0] == queda
+
 
 class TestScreen:
     """Owner 14: 15 and 15.6 are the same notebook screen, or the aspect ratio would not fit."""
