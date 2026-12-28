@@ -27,7 +27,7 @@ counted twice.
 A shipping line without a cost does not stop it (owner 28/12, "sí, como en todos los casos de envío"): one typed by hand
 at $ 0 or $ 1, or a shipping item (`ventas.ENVIOS`) whose carrier cost nobody knows (0, `envios.costear_envios`). The
 real cost goes on that line, in place of the symbolic one (`filas().linea_id`, `en_lineas`), so its charge counts too,
-as on any line with a cost. A user's fix at $ 0 or $ 1 is as symbolic; one above it is a real cost and stays. It is
+as on any line with a cost. A user's fix up to $ 1 is as symbolic; one above it is a real cost and stays. It is
 replaced when read: the stored line stays as it was. So two invoices of one order that charge the same shipment split
 it, and a credit note takes nothing of it back. A shipping item with a carrier cost stored (a Tienda Nube sale's) is not
 touched.
