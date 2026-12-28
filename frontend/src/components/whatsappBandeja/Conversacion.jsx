@@ -10,6 +10,7 @@ import CierreChat from './CierreChat';
 import PasarAMiWhatsapp, { BannerDerivacion } from './Derivar';
 import OrganizarChat from './OrganizarChat';
 import Redactor from './Redactor';
+import EditarMensaje from './EditarMensaje';
 import Reenviar from './Reenviar';
 import InfoMensaje from './InfoMensaje';
 import { LIVE_CHANNEL, TAB_ID, catchUpParams, mergeMessages } from './live';
@@ -49,11 +50,16 @@ function Tilde({ m }) {
 // What a quote shows, like WhatsApp: its text, else what kind of file it quotes, else that it is not available.
 const textoCita = (c) => c.texto ?? (c.media_tipo ? nombreMedia(null, c.media_tipo) : 'Mensaje no disponible');
 
-function Burbuja({ m, entra, onCitar, onReenviar, onInfo }) {
+function Burbuja({ m, entra, onEditar, onCitar, onReenviar, onInfo }) {
   return (
     <div className={`${styles.burbuja} ${m.de_mi ? styles.burbujaYo : ''} ${entra ? styles.burbujaEntra : ''}`} data-mensaje={m.id}>
       {(onCitar || onReenviar || m.de_mi) && !m.eliminado && (
         <span className={styles.acciones}>
+          {onEditar && (
+            <button type="button" className={styles.citar} aria-label="Editar este mensaje" title="Editar" onClick={() => onEditar(m)}>
+              <Pencil size={14} aria-hidden="true" />
+            </button>
+          )}
           {onCitar && (
             <button type="button" className={styles.citar} aria-label="Responder este mensaje" title="Responder" onClick={() => onCitar(m)}>
               <Reply size={14} aria-hidden="true" />
@@ -98,11 +104,7 @@ function Burbuja({ m, entra, onCitar, onReenviar, onInfo }) {
         </>
       )}
       <span className={styles.pie}>
-        {m.editado && !m.eliminado && (
-          <span className={styles.editado}>
-            <Pencil size={11} aria-hidden="true" /> editado
-          </span>
-        )}
+        {m.editado && !m.eliminado && <span className={styles.editado}>Editado</span>}
         <time dateTime={m.ts}>{hora(m.ts)}</time>
         {m.de_mi && <Tilde m={m} />}
       </span>
@@ -128,6 +130,8 @@ export default function Conversacion({ chatId, ahora, fila = null, onCambio, onV
   const [cargando, setCargando] = useState(true);
   const [error, setError] = useState(null);
   const [cita, setCita] = useState(null);
+  const [edicion, setEdicion] = useState(null); // our message being edited
+  const [guardando, setGuardando] = useState(false); // that edit is on its way
   const [reenviar, setReenviar] = useState(null); // the message being forwarded
   const [info, setInfo] = useState(null); // the id of the message whose times are shown
   const [nuevos, setNuevos] = useState(0); // arrived below while reading further up
@@ -148,7 +152,10 @@ export default function Conversacion({ chatId, ahora, fila = null, onCambio, onV
     setMensajes(lista);
   };
   // One message or a page, merged without repeating any.
-  const sumar = (items) => poner(mergeMessages(vigentes.current, items).messages);
+  const sumar = (items) => {
+    poner(mergeMessages(vigentes.current, items).messages);
+    setReloj(new Date());
+  };
 
   useEffect(() => {
     let vigente = true;
@@ -158,6 +165,7 @@ export default function Conversacion({ chatId, ahora, fila = null, onCambio, onV
     vigentes.current = [];
     setMensajes([]);
     setCita(null);
+    setEdicion(null);
     Promise.all([
       api.get(`/whatsapp/chats/${chatId}`),
       api.get(`/whatsapp/chats/${chatId}/mensajes`, { params: { limit: POR_PAGINA } }),
@@ -168,6 +176,7 @@ export default function Conversacion({ chatId, ahora, fila = null, onCambio, onV
         setDetalle(d.data);
         vigentes.current = m.data.items;
         setMensajes(m.data.items);
+        setReloj(new Date());
         setHayMas(m.data.hay_mas);
       })
       .catch((e) => vigente && setError(motivo(e, 'No se pudo abrir el chat.')))
@@ -176,6 +185,14 @@ export default function Conversacion({ chatId, ahora, fila = null, onCambio, onV
       vigente = false;
     };
   }, [chatId]);
+
+  // A pencil goes away when its message's time to be edited ends.
+  useEffect(() => {
+    const plazos = mensajes.map((m) => Date.parse(m.editable_hasta) - reloj.getTime()).filter((ms) => ms > 0);
+    if (!plazos.length) return undefined;
+    const timer = setTimeout(() => setReloj(new Date()), Math.min(...plazos) + 50);
+    return () => clearTimeout(timer);
+  }, [mensajes, reloj]);
 
   useLayoutEffect(() => {
     const el = hilo.current;
@@ -346,6 +363,18 @@ export default function Conversacion({ chatId, ahora, fila = null, onCambio, onV
     onCambio();
   };
 
+  // The message as edited, in its place; the list shows it too when it is the last one.
+  const editado = (m) => {
+    setEdicion(null);
+    sumar([m]);
+    onCambio();
+  };
+
+  const citar = (m) => {
+    setEdicion(null);
+    setCita(m);
+  };
+
   // A send that timed out may have gone out: the newest page again, so the user sees whether it is there.
   const releer = () => {
     api
@@ -485,7 +514,8 @@ export default function Conversacion({ chatId, ahora, fila = null, onCambio, onV
               <Burbuja
                 m={m}
                 entra={entrantes.has(m.id)}
-                onCitar={puedeResponder ? setCita : null}
+                onEditar={puedeResponder && !guardando && Date.parse(m.editable_hasta) > reloj.getTime() ? setEdicion : null}
+                onCitar={puedeResponder && !guardando ? citar : null}
                 onReenviar={puedeResponder ? setReenviar : null}
                 onInfo={(elegido) => setInfo(elegido.id)}
               />
@@ -504,6 +534,18 @@ export default function Conversacion({ chatId, ahora, fila = null, onCambio, onV
             </button>
           </div>
         )}
+        {puedeResponder && edicion && (
+          <EditarMensaje
+            key={edicion.id}
+            mensaje={edicion}
+            esTelefono={esTelefono}
+            guardando={guardando}
+            onGuardando={setGuardando}
+            onCerrar={() => setEdicion(null)}
+            onEditado={editado}
+            onIncierto={releer}
+          />
+        )}
         {detalle &&
           (puedeResponder ? (
             <Redactor
@@ -516,6 +558,7 @@ export default function Conversacion({ chatId, ahora, fila = null, onCambio, onV
               onQuitarCita={(id) => setCita((actual) => (actual?.id === id ? null : actual))}
               onEnviado={enviado}
               onIncierto={releer}
+              enPausa={edicion != null}
             />
           ) : (
             <footer className={styles.redactor}>

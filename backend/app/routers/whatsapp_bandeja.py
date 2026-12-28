@@ -2,7 +2,7 @@
 reconcile stored, for users with `whatsapp.ver`, limited to the lines each one may read (B1b, owner L-owner-0312-2/4:
 `services/whatsapp_accesos`), plus the read-only customer grants. Sends: a text (`POST /chats/{id}/mensajes`, W1), a
 file (`POST /chats/{id}/adjuntos`) and a forward (`POST /mensajes/{id}/reenviar`), always from each chat's own line,
-through `services/whatsapp/envios`."""
+through `services/whatsapp/envios`; and edits a sent text (`PUT /mensajes/{id}`, `services/whatsapp/edicion`)."""
 
 from __future__ import annotations
 
@@ -37,6 +37,7 @@ from app.schemas.whatsapp_bandeja import (
     DerivarEstadoOut,
     DerivarIn,
     DerivarOut,
+    EdicionIn,
     EnvioIn,
     EstadoOut,
     LineaOut,
@@ -58,7 +59,7 @@ from app.services import whatsapp_accesos as accesos
 from app.services import whatsapp_alta, whatsapp_media
 from app.services import whatsapp_productos
 from app.services.whatsapp import derivar as derivaciones
-from app.services.whatsapp import envios, estado, live, unread
+from app.services.whatsapp import edicion, envios, estado, live, unread
 from app.services.cliente_contacto import ContactoError
 from app.services.crm_actividad import ActividadError
 from app.services.permisos_service import verificar_permiso
@@ -375,6 +376,33 @@ def enviar_adjunto(
     if r.repetido:
         response.status_code = 200
     return _mensaje_enviado(db, chat_id, r.mensaje_id)
+
+
+@router.put("/mensajes/{mensaje_id}", response_model=MensajeOut)
+def editar_mensaje(
+    datos: EdicionIn,
+    mensaje_id: int = Path(..., ge=1),
+    usuario: Usuario = Depends(require_permiso(RESPONDER)),
+    db: Session = Depends(get_db),
+) -> MensajeOut:
+    """Edit a text we sent, up to 15 minutes after sending it, on the line it went out from; answers the message as
+    the chat shows it. The text it had stays in its history and in the audit. The same checks as a send. 404: not a
+    message this user reads. 422: not a text of ours. 403: another seller's line. 409: too late, the line is not
+    ready, or another seller's customer (`codigo` cliente_de_otro_vendedor: again with `confirmar_cliente_ajeno`).
+    502: WhatsApp refused and the message stays as it was; 502/504 with `codigo` envio_incierto: it may have been
+    edited."""
+    try:
+        chat_id = edicion.editar_texto(
+            db,
+            usuario,
+            _lector(db, usuario),
+            mensaje_id,
+            datos.texto,
+            confirmar_cliente_ajeno=datos.confirmar_cliente_ajeno,
+        )
+    except ContactoError as error:
+        raise _rechazo_envio(error) from error
+    return _mensaje_enviado(db, chat_id, mensaje_id)
 
 
 @router.post("/mensajes/{mensaje_id}/reenviar", response_model=ReenvioOut)

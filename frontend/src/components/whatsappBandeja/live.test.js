@@ -42,6 +42,24 @@ it('after a disconnection asks from its newest message and for the ticks still o
   expect(catchUpParams([])).toEqual({ after_id: 0 });
 });
 
+it('an answer read before an edit never brings the old text back', () => {
+  const thread = [msg(1, 1, { de_mi: true, ack: 1, texto: 'segunda', editado: true, editado_at: '2026-12-23T12:03:00Z' })];
+  const copia = (texto, minuto) => mergeMessages(thread, [msg(1, 1, { de_mi: true, ack: 3, texto, editado: minuto != null, editado_at: minuto && `2026-12-23T12:0${minuto}:00Z` })]).messages[0];
+  expect(copia('original', null)).toMatchObject({ texto: 'segunda', editado: true, ack: 3 });
+  expect(copia('primera', 2)).toMatchObject({ texto: 'segunda', editado_at: '2026-12-23T12:03:00Z' });
+  expect(copia('tercera', 4)).toMatchObject({ texto: 'tercera' });
+});
+
+it('after a disconnection also asks for the messages that could still be edited meanwhile', () => {
+  const thread = [msg(500, 1, { de_mi: true, ack: 3 }), msg(501, 30), msg(502, 40, { de_mi: true, ack: 3 })];
+  expect(catchUpParams(thread, Date.parse('2026-12-23T13:20:00Z')).message_ids).toBe('501,502');
+  // a busy hour never pushes out our messages still without their ticks
+  const muchos = [msg(1, 1, { de_mi: true, ack: 1 }), ...Array.from({ length: 150 }, (_, i) => msg(600 + i, 50))];
+  const pedidos = catchUpParams(muchos, Date.parse('2026-12-23T13:20:00Z')).message_ids.split(',');
+  expect(pedidos).toContain('1');
+  expect(pedidos).toHaveLength(101);
+});
+
 describe('the list', () => {
   const rows = [row(1, 9), row(2, 8), row(3, 7)];
 

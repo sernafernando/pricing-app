@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react';
 import { FileText, Paperclip, Send, X } from 'lucide-react';
 import api from '../../services/api';
-import ModalTesla, { ModalFooterButtons } from '../ModalTesla';
+import PreguntaAjeno from './PreguntaAjeno';
 import { envioIncierto, motivo, nombreMedia } from './formato';
 import styles from './WhatsappBandeja.module.css';
 
@@ -35,8 +35,9 @@ function nuevoId() {
  * A file (owner 22/12: "no se pueden adjuntar ni archivos ni documentos"): the clip, pasting or dropping it on the box
  * attaches one file; the text becomes its caption and it goes to `POST /whatsapp/chats/{id}/adjuntos` as multipart,
  * with the upload progress. Above `maxMb` (the backend's limit) it is refused before uploading.
+ * `enPausa`: a sent message is being edited in its place (`EditarMensaje`); hidden, it keeps what was being written.
  */
-export default function Redactor({ chatId, cita, esTelefono, vendedorAjeno, onQuitarCita, onEnviado, onIncierto, maxMb = MAX_MB }) {
+export default function Redactor({ chatId, cita, esTelefono, vendedorAjeno, onQuitarCita, onEnviado, onIncierto, maxMb = MAX_MB, enPausa = false }) {
   const [texto, setTexto] = useState('');
   const [estado, setEstado] = useState(null); // null | enviando | enviado | error
   const [aviso, setAviso] = useState(null);
@@ -172,6 +173,7 @@ export default function Redactor({ chatId, cita, esTelefono, vendedorAjeno, onQu
   return (
     <footer
       className={`${styles.redactor} ${arrastrando ? styles.redactorArrastrando : ''}`}
+      hidden={enPausa}
       onDragOver={(e) => {
         if (!conArchivos(e.dataTransfer)) return;
         e.preventDefault();
@@ -288,22 +290,7 @@ export default function Redactor({ chatId, cita, esTelefono, vendedorAjeno, onQu
               : ''}
         </p>
       )}
-      <ModalTesla
-        isOpen={pregunta != null}
-        onClose={() => setPregunta(null)}
-        title="Cliente de otro vendedor"
-        size="sm"
-        closeOnOverlay={false}
-        footer={
-          <ModalFooterButtons
-            onCancel={() => setPregunta(null)}
-            onConfirm={escribirIgual}
-            confirmText="Escribir igual"
-          />
-        }
-      >
-        <p className={styles.preguntaAjeno}>Este cliente es de {pregunta}. ¿Querés escribirle igual?</p>
-      </ModalTesla>
+      <PreguntaAjeno vendedor={pregunta} onCancelar={() => setPregunta(null)} onEscribir={escribirIgual} />
     </footer>
   );
 }
