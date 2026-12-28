@@ -1,7 +1,7 @@
 """Mercado Pago pending releases: our copy of the payments to be released, by day
 
 Revision ID: 20270209_mp_pending_releases
-Revises: 20270206_wa_contact_cards
+Revises: 20270204_trial_products
 Create Date: 2026-12-28
 
 Two new, empty tables: the worker fills them. It uses the permission `mercadopago.ver_transferencias`, already there.
@@ -14,7 +14,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "20270209_mp_pending_releases"
-down_revision: Union[str, None] = "20270206_wa_contact_cards"
+down_revision: Union[str, None] = "20270204_trial_products"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
