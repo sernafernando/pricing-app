@@ -745,6 +745,18 @@ CATALOG: tuple[ToolSpec, ...] = (
         "those seen in the last 90 days, plus the assigned ones, each with its label), each with the legajo that "
         "holds it. Needs rrhh.ver.",
     ),
+    ToolSpec(
+        "mercadopago_pendientes",
+        "/api/mercadopago/pendientes",
+        "Mercado Pago: acreditaciones pendientes",
+        "What the company's Mercado Pago account still has to receive, by release date (Argentina), in ARS and net of "
+        "Mercado Pago's charges: `hoy` (already credited and still pending, apart) and `proximos`, each with sales and "
+        "bonuses. From a copy read every 15 minutes (today) or 2 hours (the rest): `leido_at` says when, always tell "
+        "it. A day 'incompleto' has no amounts and then `total_pendiente` is null: say so with its `motivo`, never add "
+        "up the others as the total. `aparte` counts payments left out and why. The available balance is not known to "
+        "us (`saldo_disponible`): never estimate it. Always tell the user the `avisos`. Needs "
+        "mercadopago.ver_transferencias.",
+    ),
 )
 
 
