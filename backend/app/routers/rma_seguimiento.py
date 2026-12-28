@@ -1089,7 +1089,14 @@ def actualizar_item(
     """Actualiza un artículo del caso (recepción, revisión, proceso, proveedor)."""
     _check_permiso(db, current_user, "rma.gestionar")
 
-    item = db.query(RmaCasoItem).filter(RmaCasoItem.id == item_id, RmaCasoItem.caso_id == caso_id).first()
+    # One save of an item at a time: a second one (another click, another person) waits here and starts from what the
+    # first left. key_share: a scan writing this item's history must not wait for us while we wait for its entry.
+    item = (
+        db.query(RmaCasoItem)
+        .filter(RmaCasoItem.id == item_id, RmaCasoItem.caso_id == caso_id)
+        .with_for_update(of=RmaCasoItem, key_share=True)
+        .first()
+    )
     if not item:
         raise HTTPException(status_code=404, detail="Item no encontrado en este caso")
 
