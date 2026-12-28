@@ -217,6 +217,8 @@ export function useTiendaKeyboard({
 
       // ESC: Salir de edición o modo navegación
       if (e.key === 'Escape') {
+        // A modal over the page already closed with this key (ModalTesla): the panel and the navigation stay.
+        if (e.defaultPrevented) return;
         e.preventDefault();
         // The history modal is on top of everything (the panel too): Esc closes it alone.
         if (ui.auditoriaVisible) {

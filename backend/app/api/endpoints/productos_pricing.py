@@ -23,7 +23,9 @@ from app.services.web_transferencia import (
     MOTIVO_MASIVO,
     MOTIVO_N,
     MOTIVO_CLASICA,
+    ERROR_CALCULO,
     SIN_COSTO,
+    SIN_IVA,
     bloquear_filas,
     con_orden_bajo_piso,
     guardar_orden_bajo_piso,
@@ -56,6 +58,26 @@ from app.api.endpoints.productos_shared import (  # noqa: F401
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
+
+# Why a bulk run left a product without a new price, besides the reasons of `web_transferencia`.
+KEEPS_OWN_PERCENTAGE = "preservar_porcentaje"
+NO_EXCHANGE_RATE = "sin_tipo_cambio"
+PARTLY_PRICED = (
+    "calculo_parcial"  # PVP: some of its prices (Clásica, cuotas) could not be computed and stay as they were
+)
+
+
+def _bulk_outcome(productos: list, skipped: dict[int, str]) -> dict:
+    """What a bulk run answers besides its counts: how many products of its set got their prices, and which ones did not
+    and why, so the screen can name them (#2928's R1). Called before the commit, which expires the loaded products."""
+    return {
+        "calculated": len(productos) - len(skipped),
+        "skipped": [
+            {"item_id": p.item_id, "codigo": p.codigo, "descripcion": p.descripcion, "reason": skipped[p.item_id]}
+            for p, _ in productos
+            if p.item_id in skipped
+        ],
+    }
 
 
 def _web_tn(pricing: Optional[ProductoPricing]) -> tuple[bool, Optional[Decimal]]:
@@ -489,6 +511,7 @@ def calcular_web_masivo(
     costos = costos_ars_actuales(db, [p.item_id for p, _ in productos], tipo_cambio_usd)  # one query for the set
 
     a_calcular = []
+    skipped: dict[int, str] = {}  # item_id -> why it got no new price
     # Item-ordered row locks before n changes anywhere, as the recompute takes them (no deadlock with the worker).
     bloqueadas = bloquear_filas(db, [p.item_id for p, _ in productos])
     web_antes = {item_id: _web_tn(fila) for item_id, fila in bloqueadas.items()}
@@ -498,6 +521,7 @@ def calcular_web_masivo(
         producto_pricing = bloqueadas.get(producto_erp.item_id)
         # "preservar %" keeps its own n out of the bulk tool (L2 Q6: "lo que se preserva es el +n")
         if producto_pricing and producto_pricing.preservar_porcentaje_web:
+            skipped[producto_erp.item_id] = KEEPS_OWN_PERCENTAGE
             continue
 
         # Con precio Clásica: n sobre su markup; sin precio: n solo sobre el costo
@@ -506,6 +530,7 @@ def calcular_web_masivo(
 
         if costos.get(producto_erp.item_id) is None:  # unknown cost: no price from a made-up cost (D4)
             logger.warning("calcular-web-masivo: item %s skipped: sin_costo", producto_erp.item_id)
+            skipped[producto_erp.item_id] = SIN_COSTO
             continue
 
         if not producto_pricing:
@@ -520,6 +545,7 @@ def calcular_web_masivo(
 
     guardar_orden_bajo_piso(db, a_calcular, False)  # a bulk save puts them back under the floor's rule
     resumen = recalcular_precios_web(db, a_calcular, MOTIVO_MASIVO, forzar=True, usuario_id=current_user.id)
+    skipped.update(resumen.omitidos)
     procesados = len(a_calcular)  # as before: every product with a cost the run set n on
     encolar_tn(
         db,
@@ -527,6 +553,7 @@ def calcular_web_masivo(
         MOTIVO_WEB_TRANSFERENCIA,
     )
 
+    outcome = _bulk_outcome(productos, skipped)
     db.commit()
 
     # Registrar auditoría masiva
@@ -554,6 +581,7 @@ def calcular_web_masivo(
         "procesados": procesados,
         "precios_cambiados": len(resumen.cambiados),
         "sin_precio": len(resumen.omitidos),  # price kept: no VAT or no Clásica commission (logged per product)
+        **outcome,
         "porcentaje_con_precio": request.porcentaje_con_precio,
         "porcentaje_sin_precio": request.porcentaje_sin_precio,
     }
@@ -673,6 +701,7 @@ def calcular_pvp_masivo(
 
     procesados = 0
     escritos: list[int] = []  # item_ids whose prices this run wrote
+    skipped: dict[int, str] = {}  # item_id -> why it got no new price
     tipo_cambio_cache = {}
 
     for producto_erp, producto_pricing in productos:
@@ -684,14 +713,17 @@ def calcular_pvp_masivo(
                     tipo_cambio_cache["USD"] = obtener_tipo_cambio_actual(db, "USD")
                 tipo_cambio = tipo_cambio_cache["USD"]
                 if not tipo_cambio:
+                    skipped[producto_erp.item_id] = NO_EXCHANGE_RATE
                     continue  # Saltar este producto si no hay tipo de cambio
 
             costo_ars = costos.get(producto_erp.item_id)
             if costo_ars is None:  # unknown cost (interfaz §7): nothing priced or written for it (D4)
                 logger.warning("calcular-pvp-masivo: item %s skipped: sin_costo", producto_erp.item_id)
+                skipped[producto_erp.item_id] = SIN_COSTO
                 continue
             if producto_erp.iva is None:  # no price can be computed: no empty pricing row either
                 logger.warning("calcular-pvp-masivo: item %s skipped: sin_iva", producto_erp.item_id)
+                skipped[producto_erp.item_id] = SIN_IVA
                 continue
 
             # Crear pricing si no existe
@@ -794,15 +826,22 @@ def calcular_pvp_masivo(
             if "error" not in resultado_12:
                 producto_pricing.precio_pvp_12_cuotas = resultado_12["precio"]
 
+            resultados = (resultado_clasica, resultado_3, resultado_6, resultado_9, resultado_12)
+            failed = sum("error" in resultado for resultado in resultados)
+            if failed:
+                skipped[producto_erp.item_id] = ERROR_CALCULO if failed == len(resultados) else PARTLY_PRICED
+
             producto_pricing.fecha_modificacion = datetime.now(UTC)
             procesados += 1
 
         except Exception as e:
             logger.error("Error procesando producto %s: %s", producto_erp.item_id, e, exc_info=True)
+            skipped[producto_erp.item_id] = ERROR_CALCULO
             continue
 
     # The stored PVP markups follow the new PVP prices through the one shared recompute; PVP does not move the web price
     recalcular_tras_cambio_de_precio(db, escritos, MOTIVO_MASIVO, usuario_id=current_user.id, web=False)
+    outcome = _bulk_outcome(productos, skipped)
     db.commit()
 
     # Registrar auditoría masiva
@@ -828,6 +867,7 @@ def calcular_pvp_masivo(
 
     return {
         "procesados": procesados,
+        **outcome,
         "markup_pvp_clasica": request.markup_pvp_clasica,
         "adicional_cuotas": request.adicional_cuotas,
     }

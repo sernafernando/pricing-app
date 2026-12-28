@@ -131,6 +131,17 @@ describe('BulkActions', () => {
     expect(screen.getByText(note)).toBeInTheDocument();
   });
 
+  it('says how many checked products have no publications, in the menu and in the modal', async () => {
+    resolved({ item_ids: [4101], count: 1, sin_producto: 0 });
+    const user = userEvent.setup();
+    renderBulk({ checkedIds: new Set([4101, 4102, 4103]), unpublishedCount: 2 });
+    await openMenu(user);
+    const note = '2 de los marcados no tienen publicaciones';
+    expect(screen.getByText(note)).toBeInTheDocument();
+    await user.click(screen.getByRole('menuitem', { name: /calcular pvp/i }));
+    expect(screen.getByText(note)).toBeInTheDocument();
+  });
+
   it('adds no note when every checked product is on the page', async () => {
     resolved({ item_ids: [4101], count: 1, sin_producto: 0 });
     const user = userEvent.setup();

@@ -58,8 +58,13 @@ export const clasicaOriginTitle = (origin) => {
 };
 
 // The deletion log (Admin) opened on one product's deletions: `codigo:` matches the whole code, so a code contained in
-// another one does not bring both products. `Admin.jsx` reads `tab` and `buscar`.
-export const deletionsUrl = (codigo) => `/admin?tab=borrado-clasica&buscar=${encodeURIComponent(`codigo:${codigo}`)}`;
+// another one does not bring both products. The search trims the text, so a code stored with a space at its start or end
+// never equals it: that one goes without `codigo:`. `Admin.jsx` reads `tab` and `buscar`.
+export const deletionsUrl = (codigo) => {
+  const trimmed = codigo.trim();
+  const search = trimmed === codigo ? `codigo:${codigo}` : trimmed;
+  return `/admin?tab=borrado-clasica&buscar=${encodeURIComponent(search)}`;
+};
 
 // Restaurar of a deletion: the reason the button is disabled (the backend's `restore_blocked_reason`).
 export const restoreBlockedText = (d) =>
