@@ -78,7 +78,7 @@ Al cargar el envío, la venta suma sola una línea **Gastos de envío**, con el 
 
 - **Bonificar:** un toque en la línea, y **Guardar borrador**. No se le cobra, y queda anotado quién lo bonificó, cuándo y cuánto valía. En la factura sale con su precio y 100 % de descuento. **Volver a cobrar** lo deshace.
 - **Otro precio:** escribilo en la línea. Queda ese aunque cambie la dirección, y al lado aparece **Usar el de la tabla** para volver.
-- **Si cambian la dirección, el transporte o los productos**, el precio de la tabla se calcula de nuevo. Si cambia la tabla, las ventas ya cargadas no se mueven.
+- **Si cambian la dirección, el transporte o los productos**, el precio de la tabla se calcula de nuevo. Si la dirección o el transporte se cambian en Envíos Flex, el precio se actualiza recién cuando abrís la venta y la guardás: hacelo antes de facturar. Si cambia la tabla, las ventas ya cargadas no se mueven.
 - **Si falta algo** (el código postal no tiene zona, un producto no tiene medidas o no hay un precio cargado), la ventana lo pide. Nunca se cobra $ 0 sin que alguien lo decida.
 - **Un segundo envío** no se cobra solo: marcá **Cobrarle también este envío al cliente** en la ventana, o tocá **Cobrar este envío** en la caja. Corregir un envío que no se cobra no cambia lo que paga el cliente, tampoco si el primero se canceló.
 - **Si el envío se cancela o se borra**, acá o en Envíos Flex, la línea se va sola mientras la venta no esté facturada.
