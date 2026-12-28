@@ -50,7 +50,12 @@ export default function ChargeFields({ url, form, charge, saved, optional, onCha
 function Fields({ url, form, charge, saved, onChange }) {
   const quote = useQuote(url, form, charge.size);
   const size = charge.size || quote?.size || '';
-  const kept = saved && !saved.price_by_hand && quote && saved.zone === quote.zone && saved.size === size;
+  const kept =
+    saved &&
+    !saved.price_by_hand &&
+    quote &&
+    saved.zone === quote.zone &&
+    (saved.size === size || (!charge.size && quote.price === null)); // the products have no size any more: it stays
   const price = kept ? saved.price : (quote?.price ?? null);
   return (
     <>
@@ -72,7 +77,7 @@ function Fields({ url, form, charge, saved, onChange }) {
       <ShipmentField
         id="flex-price"
         label="Se le cobra al cliente, con IVA"
-        hint={quote && priceHint(quote, size, price, charge.price !== null)}
+        hint={quote && priceHint(quote, size, price, charge.price !== null, kept)}
         error={priceProblem(charge)}
       >
         <input
@@ -99,8 +104,9 @@ function sizeHint(chosen, own) {
   return own ? 'Calculado con las medidas de los productos' : 'Un producto no tiene medidas: elegilo';
 }
 
-function priceHint({ zone }, size, price, byHand) {
+function priceHint({ zone }, size, price, byHand, kept) {
   if (byHand) return price === null ? 'Precio a mano' : `Precio a mano. Borralo para usar el de la tabla: ${dinero(price)}`;
+  if (kept) return 'El que ya tenía. Lo podés cambiar.';
   if (!zone) return 'Ese código postal no tiene zona: escribí el precio';
   if (!size) return 'Sale de la tabla cuando elijas el tamaño';
   if (price === null) return `No hay un precio para ${zone}, ${SIZE_NAMES[size].toLowerCase()}: escribilo`;

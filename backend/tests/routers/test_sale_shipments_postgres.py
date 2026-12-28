@@ -80,7 +80,7 @@ def _open(db: Session, usuario: Usuario, monkeypatch: pytest.MonkeyPatch) -> Non
     monkeypatch.setattr(settings, "SALE_SHIPMENTS_ENABLED", True)
     monkeypatch.setattr(db, "close", lambda: None)  # the request's session is the test's
     # What the customer is charged for it is another file: test_sale_shipping_charge_postgres.
-    monkeypatch.setattr(sale_shipments.sale_shipping_charge, "put", lambda *_: [])
+    monkeypatch.setattr(sale_shipments.sale_shipping_charge, "put", lambda *_, **__: [])
     located: list[str] = []
 
     async def geocode(shipping_id: str, **_) -> None:

@@ -469,6 +469,28 @@ def test_cancelled_in_envios_it_is_not_charged_and_back_it_is(client, db, usuari
     assert (_one(client, sale)["precio_con_iva"], _sale(client, sale)["total"]) == ("3500.00", "4500.00")
 
 
+def test_back_it_charges_what_it_did_also_when_the_table_cannot_say_it(client, db, usuario) -> None:
+    sale = _small(client)
+    shipment = _loaded(client, sale)
+    _flag(client, usuario, shipment, "envio_cancelado")
+    db.get(TBItem, (1, CABLE)).item_weight = None
+    db.flush()
+    _flag(client, usuario, shipment, None)
+    assert _one(client, sale)["precio_con_iva"] == "4000.00"
+    assert _history(db)[-1][1] == [(None, "$ 4.000,00 con IVA")]
+
+
+def test_back_without_a_price_the_history_says_it_is_not_charged(client, db, usuario) -> None:
+    sale = _small(client)
+    first = _loaded(client, sale)
+    second = _loaded(client, sale, seen=1, zip_code="5000")  # nobody charged it, and its zone is not known
+    _flag(client, usuario, first, "envio_cancelado")
+    _flag(client, usuario, second, "envio_cancelado")
+    _flag(client, usuario, second, None)
+    assert _charged(client, sale) == []
+    assert _history(db)[-1][1] == [(None, "Nada: falta el precio")]
+
+
 def test_deleted_in_envios_it_is_not_charged(client, db, usuario) -> None:
     sale = _small(client)
     shipment = _loaded(client, sale)

@@ -163,10 +163,16 @@ def reprice(sale: VentaPedido) -> None:
 
 
 def put(
-    db: Session, sale: VentaPedido, shipment: EtiquetaEnvio, wanted: Optional[ChargeIn], user_id: Optional[int]
+    db: Session,
+    sale: VentaPedido,
+    shipment: EtiquetaEnvio,
+    wanted: Optional[ChargeIn],
+    user_id: Optional[int],
+    *,
+    back: bool = False,
 ) -> list[Change]:
     """The shipment was loaded or corrected. `wanted`: what the person asked for, None when they said nothing. What
-    changed, for the history. Raises `PriceNeeded`."""
+    changed, for the history. `back`: with what it charged, whatever the table says now. Raises `PriceNeeded`."""
     if not is_open(db, sale):
         return []
     line = _line_of(sale, shipment.id)
@@ -178,7 +184,7 @@ def put(
     quoted = quote(db, shipment, charge, products_of(sale.lineas), wanted)
     if quoted.price is None and not quoted.waived:
         raise PriceNeeded(_missing(quoted))
-    if quoted.outdated and not quoted.waived:
+    if quoted.outdated and not quoted.waived and not back:
         # The products made it so, and who saved them kept its price: it does not stop correcting something else.
         zone = shipping_prices.zone_of(db, shipment.manual_zip_code, shipment.transporte_id)
         if line is not None and zone == charge.zone and wanted == as_it_is(charge):
@@ -219,11 +225,11 @@ def take_out(db: Session, sale: VentaPedido, shipment_ids: Iterable[int]) -> lis
 
 def bring_back(db: Session, sale: VentaPedido, shipment: EtiquetaEnvio) -> list[Change]:
     """It goes again: with what it charged, if nothing else is charged in the meantime. Without a price nobody is there
-    to say it: the sale's box shows that it is not charged."""
+    to say it: the sale's history and its box show that it is not charged."""
     try:
-        return put(db, sale, shipment, None, None)
+        return put(db, sale, shipment, None, None, back=True)
     except PriceNeeded:
-        return []
+        return [Change(label="Se le cobra al cliente", before=None, after="Nada: falta el precio")]
 
 
 def of_no_shipment(db: Session, sale: VentaPedido) -> list[VentaPedidoLinea]:

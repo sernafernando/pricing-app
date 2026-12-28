@@ -346,6 +346,15 @@ describe('what the customer is charged', () => {
     expect(await dialog().findByDisplayValue('8500')).toBeVisible();
   });
 
+  it('nor does a product without measures, added later', async () => {
+    const user = userEvent.setup();
+    quote = { zone: 'Cordón 1', size: null, price: null };
+    await showCharging(withCharges(CHARGE));
+    await user.click(button('Corregir'));
+    expect(await dialog().findByText('El que ya tenía. Lo podés cambiar.')).toBeVisible();
+    expect(dialog().getByLabelText(PRICE)).toHaveValue('8500');
+  });
+
   it('the sale is read again when it changes, and only then', async () => {
     const onChange = vi.fn();
     const { change } = await showCharging(withCharges(CHARGE), { onChange });
