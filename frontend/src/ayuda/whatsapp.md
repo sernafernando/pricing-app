@@ -51,7 +51,7 @@ Si el celular de una línea se desvincula, no entran ni salen mensajes y arriba 
 - **Sin leer**: el círculo azul con un número dice cuántos mensajes del cliente no viste (hasta **99+**). Es **tuyo**: cada usuario tiene el suyo, y que otro lea el chat no lo cambia. Cuenta desde la primera vez que entrás a Pricing con esta función: los mensajes anteriores no aparecen como sin leer.
 - **Vendedor**: el asignado en Pricing al cliente; si no tiene, el del cliente en GBP cuando es una persona; si el chat no tiene cliente, el dueño de la línea; si no, **Sin asignar**.
 
-En la conversación, los mensajes citados muestran el texto original; los editados dicen **editado** y los borrados **Mensaje eliminado**. Los archivos se traen de WhatsApp al abrirlos:
+En la conversación, los mensajes citados muestran el texto original; los editados dicen **Editado** (también los que se editaron desde el teléfono o los que editó el cliente) y los borrados **Mensaje eliminado**. Los archivos se traen de WhatsApp al abrirlos:
 
 - **Fotos y stickers**: se ve la miniatura. Al tocarla se abre grande, con botones para verla en tamaño real, **Descargar** y **Abrir en otra pestaña**. Escape la cierra.
 - **Audios y videos**: **Reproducir** los trae y los reproduce ahí mismo.
@@ -91,6 +91,14 @@ La respuesta sale **del mismo número al que escribió el cliente**: la línea d
 **Quién lo mandó**: arriba de cada mensaje que salió de Pricing se ve el nombre de quien lo escribió. Los que se mandaron desde el teléfono no llevan nombre.
 
 **Responder un mensaje (citarlo)**: como en WhatsApp. Pasar el mouse sobre cualquier mensaje, del cliente o tuyo (en el celular, los botones ya se ven), y tocar la flecha **Responder este mensaje**. La cita aparece arriba de la caja y se quita con la **X**; el cliente ve tu respuesta con el mensaje citado. Si citás una foto o un documento sin texto, la cita dice qué es (**Imagen**, **Documento PDF**…). Si el mensaje citado es tan viejo que Pricing no lo tiene, se ve el texto que manda WhatsApp con la respuesta.
+
+**Editar un mensaje enviado**: hasta 15 minutos después de enviarlo, si es un mensaje de texto nuestro (también si se mandó desde el teléfono).
+
+1. Pasar el mouse sobre el mensaje (en el celular, los botones ya se ven) y tocar el lápiz **Editar este mensaje**.
+2. Cambiar el texto en la caja y tocar el **tilde** azul (en la computadora también con **Enter**). Con la **X** o **Esc** queda como estaba. Si tenías una respuesta a medio escribir, vuelve al terminar.
+3. El mensaje queda con el texto nuevo y dice **Editado**, igual que en el WhatsApp del cliente.
+
+Lo puede editar quien puede responder en esa línea. El texto anterior queda guardado en la auditoría, con quién lo cambió. Si WhatsApp no lo acepta, el mensaje queda como estaba y se ve el motivo. Si WhatsApp no contesta, avisa que **puede que se haya editado**: revisá el chat antes de probar de nuevo. Las fotos, los documentos y sus textos no se editan desde Pricing.
 
 **Adjuntar una foto o un documento**:
 

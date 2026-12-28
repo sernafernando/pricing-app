@@ -42,6 +42,19 @@ it('after a disconnection asks from its newest message and for the ticks still o
   expect(catchUpParams([])).toEqual({ after_id: 0 });
 });
 
+it('an answer read before an edit never brings the old text back', () => {
+  const thread = [msg(1, 1, { de_mi: true, ack: 1, texto: 'nuevo', editado: true })];
+  const { messages } = mergeMessages(thread, [msg(1, 1, { de_mi: true, ack: 3, texto: 'viejo', editado: false })]);
+  expect(messages[0]).toMatchObject({ texto: 'nuevo', editado: true, ack: 3 });
+  const otra = mergeMessages(messages, [msg(1, 1, { de_mi: true, ack: 3, texto: 'otro', editado: true })]);
+  expect(otra.messages[0].texto).toBe('otro');
+});
+
+it('after a disconnection also asks for the messages that could still be edited meanwhile', () => {
+  const thread = [msg(500, 1, { de_mi: true, ack: 3 }), msg(501, 30), msg(502, 40, { de_mi: true, ack: 3 })];
+  expect(catchUpParams(thread, Date.parse('2026-12-23T13:20:00Z')).message_ids).toBe('501,502');
+});
+
 describe('the list', () => {
   const rows = [row(1, 9), row(2, 8), row(3, 7)];
 

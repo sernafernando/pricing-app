@@ -12,16 +12,19 @@ export const TAB_ID = Math.random().toString(36).slice(2, 12);
 const OVERLAP = 50;
 // Our newest messages still without the blue ticks, asked again after a disconnection.
 const PENDING_TICKS = 100;
+// A message can be edited for 15 minutes: the ones of the last hour are asked again too.
+const EDITABLE_MS = 60 * 60000;
 const RETRY_CAP_MS = 30000;
 
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const byTime = (a, b) => Date.parse(a.ts) - Date.parse(b.ts) || a.id - b.id;
 
-/** The newer copy of a message; an answer that arrives late never takes back a tick or its time. */
+/** The newer copy of a message; an answer that arrives late never takes back a tick, its time or an edit. */
 function newer(current, incoming) {
   const merged = {
     ...current,
     ...incoming,
+    ...(current.editado && !incoming.editado ? { texto: current.texto, editado: true } : {}),
     ack: current.ack == null ? incoming.ack : Math.max(current.ack, incoming.ack ?? 0),
     delivered_at: incoming.delivered_at ?? current.delivered_at,
     read_at: incoming.read_at ?? current.read_at,
@@ -56,10 +59,13 @@ export function mergeMessages(current, incoming, { hasOlder = false } = {}) {
   return { messages: changed ? [...known.values()].sort(byTime) : current, added };
 }
 
-/** What to ask for after a disconnection: everything stored since, and our messages whose ticks may have moved. */
-export function catchUpParams(messages) {
+/** What to ask for after a disconnection: everything stored since, our messages whose ticks may have moved, and
+ * the recent ones, which may have been edited. */
+export function catchUpParams(messages, now = Date.now()) {
   const newest = messages.reduce((max, m) => Math.max(max, m.id), 0);
-  const ticks = messages.filter((m) => m.de_mi && (m.ack ?? 0) < 3).slice(-PENDING_TICKS);
+  const ticks = messages
+    .filter((m) => (m.de_mi && (m.ack ?? 0) < 3) || now - Date.parse(m.ts) < EDITABLE_MS)
+    .slice(-PENDING_TICKS);
   return {
     after_id: Math.max(0, newest - OVERLAP),
     ...(ticks.length ? { message_ids: ticks.map((m) => m.id).join(',') } : {}),
