@@ -312,7 +312,7 @@ describe('Venta por fuera', () => {
         await waitFor(() => expect(screen.getAllByText('Pasando a Odoo…')).toHaveLength(2));
         expect(pedidos()).toEqual([
           { cust_id: 502, item_ids: [] },
-          { cust_id: 502, item_ids: [7003] },
+          { cust_id: null, item_ids: [7003] },
         ]);
         api.get.mockImplementation(responder());
         await act(() => vi.advanceTimersByTimeAsync(3_000));
@@ -331,6 +331,7 @@ describe('Venta por fuera', () => {
     ])('the sale is saved all the same when %s', async (_caso, odoo) => {
       const user = userEvent.setup();
       api.post.mockImplementation(responderPost({ ...PEDIDO, id: 42 }, odoo));
+      api.get.mockImplementation(responder({ '/odoo': odoo }));
       render(<VentaFueraPedidos />);
       await elegirAmbos(user);
       if (!(odoo instanceof Error)) expect(await screen.findAllByText(APAGADO.texto)).toHaveLength(2);
@@ -341,15 +342,30 @@ describe('Venta por fuera', () => {
       expect(guardados()[0][1]).toMatchObject({ pricing_cust_id: 502, lineas: [{ item_id: 7003 }] });
     });
 
+    it("another customer does not show the first one's notice", async () => {
+      const user = userEvent.setup();
+      api.get.mockImplementation(responder({ '/odoo': { ...EN_ODOO, cliente: PASANDO } }));
+      render(<VentaFueraPedidos />);
+      await empezar(user);
+      await buscar(user, 'Cliente', 'comercio', /Comercio Viejo/);
+      expect(await screen.findByText('Pasando a Odoo…')).toBeVisible();
+      api.get.mockImplementation(responder({ '/odoo': new Error('red') }));
+      await user.click(screen.getByRole('button', { name: 'Cambiar cliente' }));
+      await buscar(user, 'Cliente', 'comercio', /Comercio Demo SA/);
+      expect(screen.queryByText('Pasando a Odoo…')).toBeNull();
+    });
+
     it('why it cannot be invoiced is read again when it arrives', async () => {
       vi.useFakeTimers({ shouldAdvanceTime: true });
       try {
         const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
-        api.post.mockImplementation(responderPost(PEDIDO, { ...EN_ODOO, cliente: PASANDO }));
+        api.get.mockImplementation(responder({ '/odoo': { cliente: PASANDO, productos: { 7001: APAGADO } } }));
         render(<VentaFueraPedidos />);
         await abrirBorrador(user);
         await screen.findByText('Pasando a Odoo…');
+        expect(pedidos()).toEqual([]); // opening a saved sale chooses nothing
         const antes = leidas(`${URL}/41/documentos`);
+        api.get.mockImplementation(responder({ '/odoo': { cliente: null, productos: { 7001: APAGADO } } }));
         await act(() => vi.advanceTimersByTimeAsync(3_000));
         await waitFor(() => expect(leidas(`${URL}/41/documentos`)).toBeGreaterThan(antes));
       } finally {

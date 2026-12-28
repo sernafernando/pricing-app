@@ -813,6 +813,14 @@ def test_with_the_pass_to_odoo_off_it_is_said_in_plain_words(client, db, odoo, v
     assert [m["texto"] for m in vista["motivos"]] == [f"Cliente: {on_choice.OFF}", f"Cable demo: {on_choice.OFF}"]
 
 
+def test_a_customer_that_arrives_while_it_is_read_is_no_reason(client, db, odoo, venta, monkeypatch) -> None:
+    _sin_llegar(db)
+    db.commit()
+    db.expire_all()
+    monkeypatch.setattr(on_choice, "customer_notice", lambda *_: None)
+    assert _ver(client, venta)["motivos"] == []
+
+
 def test_what_broke_after_the_button_is_refused_before_sending(client, db, odoo, venta, worker) -> None:
     _facturar(client, venta)
     _cliente(cust_inactive=True)(db)

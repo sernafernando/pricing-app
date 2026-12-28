@@ -95,6 +95,8 @@ def _motivo_cliente(db: Session, cust_id: int, cliente: Optional[clientes_reglas
         return _BLOQUEOS[bloqueo]
     if propio.odoo_partner_id is None:
         aviso = on_choice.customer_notice(db, cust_id)
+        if aviso is None:
+            return None  # it arrived meanwhile
         if aviso.delayed:
             return f"Cliente: {aviso.text}"
         return "El cliente se está pasando a Odoo, probá en unos minutos"

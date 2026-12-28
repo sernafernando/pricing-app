@@ -735,7 +735,7 @@ def ejecutar(
             if p.item_id not in resumen.observados and None in catalogo.impuestos_de(p):
                 resumen.observados[p.item_id] = IVA_NO_ESTA_EN_ODOO
         resumen.perdidos, resumen.a_reenlazar = len(perdidos), len(reenlazar)
-        if aplicar and not aceptar_cambios:
+        if aplicar and solo is None and not aceptar_cambios:  # with `solo` nothing is written of the others
             _exigir_cambio_normal(enviados, resumen)  # before the first write, categories and brands included
 
         alcance = productos if solo is None else [p for p in productos if p.item_id in solo]
@@ -832,8 +832,13 @@ def pasar_pendientes(seguir: Callable[[], bool] = lambda: True) -> dict[str, int
         return {"products_waiting": len(solo)}
     except Interrumpida as exc:
         error = str(exc)
-    except (OdooError, OdooNoConfigurado, CombosNoSincronizados, CambioSospechoso) as exc:
+    except (OdooError, OdooNoConfigurado, CombosNoSincronizados) as exc:
         error = _descripcion_error(exc)
+    except (
+        Exception
+    ) as exc:  # whatever it is, it is written down and waits its turn: it would come back every 5 seconds
+        logger.exception("odoo.on_choice: products")
+        error = type(exc).__name__
     if error:
         logger.warning("odoo.on_choice: products: %s", error)
     fallidos = 0

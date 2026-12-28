@@ -164,6 +164,24 @@ def test_a_lost_answer_or_the_full_load_at_once_give_one_contact(opened, odoo, b
     assert (_customer(opened, COMPANY)[1], _customer(opened, SHOP)[1]) == (None, None)
 
 
+def test_one_that_breaks_the_run_does_not_hold_the_others(opened, odoo, bells, monkeypatch) -> None:  # noqa: F811
+    _switch(opened)
+    _choose(opened, COMPANY)
+    _choose(opened, PERSON)
+    save = load._save
+
+    def broken(sent, started) -> None:
+        if any(customer.pricing_cust_id == COMPANY for customer, *_ in sent):
+            raise ValueError("demo")
+        save(sent, started)
+
+    monkeypatch.setattr(load, "_save", broken)
+    _pass(monkeypatch, opened)
+    row, notice = _customer(opened, COMPANY)
+    assert (row.odoo_intentos, row.odoo_ultimo_error, "no lo aceptó" in notice) == (1, "ValueError", True)
+    assert _customer(opened, PERSON)[1] is None
+
+
 def test_bad_data_goes_and_only_blocks_the_invoice(opened, odoo, bells, monkeypatch) -> None:  # noqa: F811
     _switch(opened)
     _choose(opened, EMPTY)
@@ -275,6 +293,26 @@ def test_products_with_odoo_down_are_tried_again(sesion, products, monkeypatch) 
     assert len(products.escrituras) == writes  # not yet
     _pass(monkeypatch, sesion, timedelta(minutes=3))
     assert _product(sesion, 1) == (SINCRONIZADO, None)
+
+
+def test_what_nobody_expected_waits_its_turn_too(sesion, products, monkeypatch) -> None:  # noqa: F811
+    _choose_product(sesion, 1)
+    monkeypatch.setattr(productos, "_planificar", lambda *_: 1 / 0)
+    _pass(monkeypatch, sesion)
+    with sesion() as db:
+        row = db.get(OdooProducto, 1)
+        assert (row.intentos, row.ultimo_error) == (1, "ZeroDivisionError")
+
+
+def test_the_guard_of_the_full_load_does_not_stop_the_chosen_ones(sesion, products, monkeypatch) -> None:  # noqa: F811
+    productos.ejecutar(aplicar=True, limite=2)
+    monkeypatch.setattr(productos, "SALTO_MINIMO", 0)
+    products.productos.clear()  # the others are not in Odoo any more: a full load asks a person first
+    _choose_product(sesion, 3)
+    _pass(monkeypatch, sesion)
+    assert _product(sesion, 3) == (SINCRONIZADO, None)
+    with pytest.raises(productos.CambioSospechoso):
+        productos.ejecutar(aplicar=True)
 
 
 def test_a_run_for_the_chosen_ones_touches_no_other_product(sesion, products, monkeypatch) -> None:  # noqa: F811

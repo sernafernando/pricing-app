@@ -58,14 +58,25 @@ def _customers(ctx: WorkerContext) -> dict[str, int]:
     ids = _take(now)
     if not ids:
         return {}
-    try:
-        failed = clientes_carga.send_waiting(ids)
-    except (OdooError, OdooNoConfigurado) as error:
-        logger.warning("odoo.on_choice: customers: %s", _descripcion_error(error))
-        failed = dict.fromkeys(ids, _descripcion_error(error))
+    failed = _send(ids)
     for cust_id, error in failed.items():
         _failed(cust_id, error, now)
     return {"customers": len(ids) - len(failed), "customers_failed": len(failed)}
+
+
+def _send(ids: list[int]) -> dict[int, str]:
+    """Send them, and return why each of the ones that did not go. Whatever it is, it is written down and waits."""
+    try:
+        return clientes_carga.send_waiting(ids)
+    except (OdooError, OdooNoConfigurado) as error:
+        logger.warning("odoo.on_choice: customers: %s", _descripcion_error(error))
+        return dict.fromkeys(ids, _descripcion_error(error))
+    except Exception as error:
+        logger.exception("odoo.on_choice: customers")
+        if len(ids) == 1:
+            return {ids[0]: type(error).__name__}
+    # One of them is the bad one: the others do not wait for it.
+    return {number: why for one in ids for number, why in _send([one]).items()}
 
 
 def _failed(cust_id: int, error: str, now: datetime) -> None:

@@ -258,6 +258,16 @@ export default function VentaFueraPedidos() {
     setEnLista(false);
   };
 
+  const elegirCliente = (cliente) => {
+    if (cliente) paseOdoo.elegir({ cust_id: cliente.cust_id, item_ids: [] });
+    cambiar({ cliente });
+  };
+
+  const agregarProducto = (producto) => {
+    paseOdoo.elegir({ cust_id: null, item_ids: [producto.item_id] });
+    cambiar({ lineas: [...venta.lineas, nuevaLinea(producto)] });
+  };
+
   const volver = () => {
     mostrar(VACIA);
     setEnLista(true);
@@ -348,7 +358,7 @@ export default function VentaFueraPedidos() {
     try {
       const { data } = await api.get(`${BASE_URL}/clientes/${custId}`);
       if (data.motivo) setMensaje({ tipo: 'error', texto: `No se puede elegir ${data.nombre}: ${data.motivo}.` });
-      else cambiar({ cliente: data });
+      else elegirCliente(data);
     } catch (err) {
       setMensaje({ tipo: 'error', texto: mensajeError(err, 'No se pudo leer el cliente.') });
     } finally {
@@ -480,7 +490,7 @@ export default function VentaFueraPedidos() {
                     cliente={venta.cliente}
                     aviso={paseOdoo.cliente}
                     puedeCrear={tienePermiso('clientes.crear')}
-                    onElegir={(cliente) => cambiar({ cliente })}
+                    onElegir={elegirCliente}
                     onCrear={() => setCreando(true)}
                   />
 
@@ -515,7 +525,7 @@ export default function VentaFueraPedidos() {
                     placeholder="Código o descripción"
                     buscar={buscarProductos}
                     opcion={opcionProducto}
-                    onElegir={(producto) => cambiar({ lineas: [...venta.lineas, nuevaLinea(producto)] })}
+                    onElegir={agregarProducto}
                     vacio="No hay productos con ese código o descripción."
                   />
                   {venta.lineas.length === 0 ? (
@@ -586,7 +596,7 @@ export default function VentaFueraPedidos() {
                   version={venta.actualizadoEl}
                   editable={!venta.leida}
                   unsaved={sinGuardar}
-                  waitingForOdoo={Boolean(paseOdoo.cliente) || Object.keys(paseOdoo.productos).length > 0}
+                  missingInOdoo={JSON.stringify([paseOdoo.cliente, paseOdoo.productos])}
                   onChange={() => releer(venta.id)}
                   onCancel={() => setAnulando({ error: null })}
                 />
