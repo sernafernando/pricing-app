@@ -94,9 +94,10 @@ class _Trabajo:
     # What its PDF is called, once issued.
     nombre: str
     factura: Optional[Factura] = None
-    # Of a credit note: its invoice's `clave`, and why.
+    # Of a credit note: its invoice's `clave`, why, and its products.
     clave_origen: str = ""
     motivo: str = ""
+    item_ids: tuple[int, ...] = ()
     # What is wrong now with its customer or its products.
     problemas: str = ""
 
@@ -180,7 +181,12 @@ def _leer(db: Session, documento_id: int) -> Optional[_Trabajo]:
         return _Trabajo(**trabajo)
     if d.clase != FACTURA:
         origen = db.get_one(VentaDocumento, d.origen_id)
-        return _Trabajo(**trabajo, clave_origen=str(origen.clave), motivo=d.credit_reason or "")
+        return _Trabajo(
+            **trabajo,
+            clave_origen=str(origen.clave),
+            motivo=d.credit_reason or "",
+            item_ids=tuple(r.item_id for r in d.lineas),
+        )
     pedido = db.get_one(VentaPedido, d.pedido_id)
     problemas = ventas_fuera_motivos.motivos(db, pedido, ventas_fuera_motivos.leer_cliente(db, pedido.pricing_cust_id))
     return _Trabajo(**trabajo, factura=_factura(d), problemas=". ".join(m.texto for m in problemas))
@@ -202,7 +208,7 @@ def _factura(d: VentaDocumento) -> Factura:
 
 def _emitir(trabajo: _Trabajo) -> Comprobante:
     if trabajo.factura is None:
-        return facturas.acreditar(trabajo.clave, trabajo.clave_origen, trabajo.motivo)
+        return facturas.acreditar(trabajo.clave, trabajo.clave_origen, trabajo.motivo, trabajo.item_ids)
     if trabajo.problemas:
         # An earlier attempt may have issued it: only Odoo knows.
         if (emitida := facturas.consultar(trabajo.clave)) is None:

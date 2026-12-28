@@ -59,6 +59,8 @@ class ProductoOut(BaseModel):
     markup_sugerido: Optional[Decimal] = None
     # Why it cannot be sold here; None when it can.
     motivo: Optional[str] = None
+    # An invented one, to try the sale with (`services/trial_products`).
+    trial: bool = False
 
 
 class ElegidosIn(BaseModel):

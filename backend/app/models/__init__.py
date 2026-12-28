@@ -389,6 +389,7 @@ from app.models.document_message_copy import DocumentMessageCopy
 from app.models.venta_fuera_envio import VentaFueraEnvio
 
 # Sales Pricing invoices in Odoo, and their documents (odoo-migracion-plan P4)
+from app.models.trial_product import ProductSerial, TrialProduct, TrialProductPart
 from app.models.venta_pedido import VentaDocumento, VentaDocumentoLinea, VentaPedido, VentaPedidoLinea
 
 __all__ = [
@@ -771,6 +772,9 @@ __all__ = [
     "OdooCredencial",
     "OdooCliente",
     "OdooProducto",
+    "ProductSerial",
+    "TrialProduct",
+    "TrialProductPart",
     "DocumentMessage",
     "DocumentMessageAttachment",
     "VentaDocumento",
