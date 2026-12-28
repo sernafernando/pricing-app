@@ -21,7 +21,7 @@ function useImagen(pedir, clave) {
   const pedirRef = useRef(pedir);
   useEffect(() => {
     pedirRef.current = pedir;
-  });
+  }, [pedir]);
   useEffect(() => {
     if (!clave) return undefined;
     const pedido = new AbortController();
