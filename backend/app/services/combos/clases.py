@@ -46,7 +46,8 @@ def classify_combos(
     categories: dict[int, tuple[Optional[int], Optional[int]]],
     costs: dict[int, Optional[float]],
 ) -> dict[int, ComboKind]:
-    """Each combo of `components` (combo -> [(component, quantity)]) as the module docstring says."""
+    """Each combo of `components` (combo -> [(component, quantity)]), by the rules in the docstring of
+    `ml_publications.view.stock_audit`."""
     kinds: dict[int, ComboKind] = {}
     for combo, parts in components.items():
         own = categories.get(combo)

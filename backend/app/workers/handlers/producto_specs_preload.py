@@ -3,8 +3,8 @@
 Daily at 05:15 Argentina time, and right away on the first worker start after deploy (a job that never succeeded is
 due once today's slot has passed), which is the initial backfill. Idempotent: an unchanged product writes nothing, and
 a field an operator set by hand is never touched (`services.producto_specs.store.precargar`). New PCs
-get their specs on the next run (new notebooks sooner: `producto_specs.nuevos`); one product can be re-pre-loaded at once from the ABM (`POST
-/api/producto-specs/{item_id}/precargar`).
+get their specs on the next run (new notebooks sooner: `producto_specs.nuevos`); one product can be re-pre-loaded at
+once from the ABM (`POST /api/producto-specs/{item_id}/precargar`).
 
 Products go in batches of `BATCH_SIZE`, each in its own short transaction, so a manual edit waits at most one batch for
 its row lock. When `ctx.deadline` passes, the run stops between batches with `success=False`: the job stays due and the

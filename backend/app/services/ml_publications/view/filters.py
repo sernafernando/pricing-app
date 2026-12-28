@@ -69,7 +69,6 @@ from app.services.combos.pcs import PC_PARTS
 from app.services.ml_daily_metrics.groups import NO_GROUP, pm_pairs
 from app.services.ml_publications.events import EVENT_TYPES as real_event_types
 from app.services.ml_publications.links import sku_divergence
-from app.services.producto_specs.campos import SUBCATEGORIAS_EXCLUIDAS
 
 MAX_Q_LENGTH = 100
 MIN_ID, MAX_ID = -(2**63), 2**63 - 1  # what the database can hold (bigint): anything beyond is a mistake, not a miss
@@ -1651,9 +1650,6 @@ def product_colors_only(f: PublicationFilter) -> PublicationFilter:
 # The audit values each product's stock at its catalog cost and tells a notebook variant from a pack by the ERP
 # category of its components. Those reads are built here, the view's catalog extraction module, so `stock_audit` only
 # runs them and never names the catalog or the ERP mirror itself.
-
-# The notebook category's subcategories that are accessories, not notebooks (`producto_specs.campos`).
-NOTEBOOK_ACCESSORY_SUBCATEGORIES = SUBCATEGORIAS_EXCLUIDAS
 
 
 def catalog_products_select(ids: list[int]) -> Select:

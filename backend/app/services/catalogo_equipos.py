@@ -4,8 +4,9 @@ base with its variants under it, and per-component filters that cascade.
 Owner L3: "una vista que tenga cada columna como procesador, mother, ram, disco, so, entonces ves por columnas que es
 cada uno, agrupados por el item base y cada variante dentro de un spoiler". The specs are the ABM's (`producto_specs`).
 
-The item base of a notebook is the one its specs follow (`producto_specs.familias`): by its code, else by its combo. A PC is one row even
-when it is built as a combo of its parts (owner: "las pcs que son un combo persé pero en realidad es un item solo").
+The item base of a notebook is the one its specs follow (`producto_specs.familias`): by its code, else by its combo. A
+PC is one row even when it is built as a combo of its parts (owner: "las pcs que son un combo persé pero en realidad es
+un item solo").
 
 Owner L4 filters: "es procesador, marca y eso deriva en modelo también, lo mismo con el resto de componentes
 disponibles". Each spec field is a facet counted over the items (bases and variants) that match every OTHER selected

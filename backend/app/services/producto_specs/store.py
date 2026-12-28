@@ -13,9 +13,10 @@ The one exception to that order (owner, 28/12): a GBP title that says FDOS / Fre
 A 15" screen with a 16:9 resolution is stored as 15.6 (`normalize.pulgadas_reales`).
 A notebook variant then follows its base (`herencia`): pre-loading or editing a base also updates its variants, in the
 same transaction. Rows with `hereda` false (older than the rule) stay out of it.
-A field whose origin is `manual` or `no_aplica` is never touched, value or emptiness. Running it twice with the same data writes
-nothing the second time. Categorical values go through the field's normalized list (`producto_spec_valores`): an
-existing value with the same identity (case and spacing folded) is reused as it is spelled there; a new one is added.
+A field whose origin is `manual` or `no_aplica` is never touched, value or emptiness. Running it twice with the same
+data writes nothing the second time. Categorical values go through the field's normalized list
+(`producto_spec_valores`): an existing value with the same identity (case and spacing folded) is reused as it is
+spelled there; a new one is added.
 
 Postgres only: rows are locked while a product is pre-loaded or edited, so a manual edit is never lost to a pre-load
 that read the row before it. A family is always locked in `item_id` order, so an edit and a pre-load never deadlock.
@@ -214,7 +215,8 @@ class Listas:
 
 
 def valores(db: Session, campo: str) -> list[Any]:
-    """The values a field can take: the normalized list for a categorical field, the stored numbers for a numeric one."""
+    """The values a field can take: the normalized list for a categorical field, the stored numbers for a numeric
+    one."""
     definicion = POR_NOMBRE[campo]
     if definicion.tipo == CATEGORICO:
         rows = db.execute(
@@ -417,7 +419,8 @@ def precargar(
     heredan: Sequence[int] = (),
 ) -> dict:
     """Pre-load the given products (all notebooks and PCs when None) and their variants. Idempotent; never touches
-    manual or no-aplica fields, but in a variant of `heredan` (approved), where the base wins. Returns the counts {productos, creados, actualizados, sin_cambios}. The caller commits."""
+    manual or no-aplica fields, but in a variant of `heredan` (approved), where the base wins. Returns the counts
+    {productos, creados, actualizados, sin_cambios}. The caller commits."""
     now = now or datetime.now(UTC)
     calculos = calcular(db, item_ids, heredan=heredan)
     counts = {"productos": len(calculos), "creados": 0, "actualizados": 0, "sin_cambios": 0}
