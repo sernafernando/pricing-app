@@ -59,7 +59,8 @@ class PurchaseOrder(models.Model):
         if order and order.company_id != order.env.company:
             raise AccessError("Esa compra es de otra empresa.")
         # Uninstalling this module deletes `pricing_key`, but not what Odoo keeps of it.
-        forgotten = orders.search([("origin", "=", key), ("pricing_key", "=", False)], limit=1)
+        mine = [("company_id", "=", orders.env.company.id), ("pricing_key", "=", False)]
+        forgotten = orders.search([("origin", "=", key), *mine], limit=1)
         if not order and forgotten:
             raise UserError(f"Esa compra ya está en Odoo como {forgotten.name}, sin su número de Pricing.")
         return order
@@ -202,12 +203,12 @@ class PurchaseOrder(models.Model):
         order = self._pricing_take(key)
         document = order._pricing_invoice_a()
         number = document._format_document_number(number)
-        order._pricing_refuse_draft()
         bills = order._pricing_bills()
         if bills:
             if len(bills) == 1 and bills.l10n_latam_document_number == number and str(bills.invoice_date) == date:
                 return order._pricing_state()
             raise UserError("La compra ya tiene una factura cargada.")
+        order._pricing_refuse_draft()
         if fields.Date.to_date(date) > order._pricing_today():
             raise UserError("La fecha de la factura no puede ser futura.")
         # Of the branch itself: the company's journals are visible from it too.
