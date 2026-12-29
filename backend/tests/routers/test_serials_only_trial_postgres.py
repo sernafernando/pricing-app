@@ -236,6 +236,30 @@ def test_real_no_stock_moves(http: TestClient, world: Session, switch) -> None:
 # --- The switch --------------------------------------------------------------------------------------------------
 
 
+@pytest.mark.parametrize(
+    "value",
+    [
+        "2026-12-01 Trial",
+        "2026-12-01 prueba",
+        "2026-12-01  trial",
+        "2026-12-01 trial ",
+        "2026-12-01 ",
+        " 2026-12-01",
+        "2026-12-01trial",
+        "trial",
+        "2026-13-01",
+        "20261201",
+    ],
+)
+def test_a_value_nobody_knows_is_off(http: TestClient, world: Session, switch, value: str) -> None:
+    switch(value)
+    real, trial = _arrived(world, 1, (MONITOR, 1)), _arrived(world, 2, (SCREEN, 1))
+    assert serial_loading.switch(world) is None
+    for order in (real, trial):
+        assert _serials(http, order) == (None, [None])
+        assert _count(http, order, 1) == "controlado"
+
+
 def test_the_third_position(http: TestClient, world: Session, switch, monkeypatch, capsys) -> None:
     monkeypatch.setattr(serials_switch, "get_background_db", lambda: nullcontext(world))
 

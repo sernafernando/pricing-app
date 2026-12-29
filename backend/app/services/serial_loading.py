@@ -10,6 +10,7 @@ With «trial» after the date it is on only for the trial products: a purchase t
 
 from __future__ import annotations
 
+import re
 from collections import defaultdict
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -45,6 +46,7 @@ PIN_TAB = ("scan", "/seriar-productos")
 MAX_PURCHASES = 100
 _SINCE_IS = "Seriar productos: desde qué día se cargan series en Pricing. Con «trial», solo de prueba. Vacío = apagado."
 _ONLY_TRIAL = "trial"
+_WRITTEN = re.compile(rf"(?P<day>[0-9]{{4}}-[0-9]{{2}}-[0-9]{{2}})(?P<only> {_ONLY_TRIAL})?")
 _OFF = "La carga de series todavía no está encendida"
 _NO_ORDER = (
     "Esta compra no tiene orden en GBP: no se sabe cuántas unidades llegaron de cada producto, y no se puede seriar"
@@ -80,8 +82,14 @@ def switch_until_saved(db: Session) -> Optional[Switch]:
 
 
 def _read(db: Session, query: Select) -> Optional[Switch]:
-    day, _, only = (db.scalar(query) or "").partition(" ")
-    return Switch(date.fromisoformat(day), only == _ONLY_TRIAL) if day else None
+    """A value that is not one of the two it is written with is off: it never turns it on for the real ones."""
+    written = _WRITTEN.fullmatch(db.scalar(query) or "")
+    if written is None:
+        return None
+    try:
+        return Switch(date.fromisoformat(written["day"]), written["only"] is not None)
+    except ValueError:  # a day that doesn't exist
+        return None
 
 
 def since(db: Session) -> Optional[date]:

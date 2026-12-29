@@ -29,6 +29,7 @@ from app.models.sale_unit import SaleUnit
 from app.models.serial_unit import SerialUnit
 from app.models.tb_item import TBItem
 from app.models.tb_item_serials import TbItemSerial
+from app.models.trial_product import FIRST_TRIAL_ITEM
 from app.models.usuario import Usuario
 from app.schemas.prearmado import (
     ComboSearchResult,
@@ -216,11 +217,16 @@ def _validar_serial_core(serial: str, item_id_esperado: int) -> ValidateSerialRe
                 item_desc_real=item_desc_real,
             )
 
-        # One unit, one sale: scanned in a sale of Pricing, it can't go in a Prearmado too.
+        # One unit, one sale: scanned in a sale of Pricing, it can't go in a Prearmado too. A trial product's unit is
+        # another one, even with the number of a real box.
         en_venta = db.execute(
             select(SaleUnit.sale_id)
             .join(SerialUnit, SerialUnit.id == SaleUnit.serial_unit_id)
-            .where(func.upper(SerialUnit.serial) == serial.strip().upper(), SaleUnit.removed_at.is_(None))
+            .where(
+                func.upper(SerialUnit.serial) == serial.strip().upper(),
+                SerialUnit.item_id < FIRST_TRIAL_ITEM,
+                SaleUnit.removed_at.is_(None),
+            )
         ).first()
         if en_venta is not None:
             return ValidateSerialResponse(

@@ -521,6 +521,22 @@ def test_prearmado_and_the_returns_of_a_real_product_do_not_look_at_the_switch(
     assert db.query(SerialUnit).filter_by(item_id=MOUSE).count() == 0
 
 
+def test_a_real_box_used_in_a_trial_sale_still_goes_in_a_prearmado(client, db, gbp, monkeypatch) -> None:
+    """The boxes at hand to try it are real ones: their number, loaded on a trial product, is another unit."""
+    from contextlib import nullcontext
+
+    from app.routers import prearmado
+
+    db.get(Configuracion, serial_loading.SINCE).valor = "2026-12-01 trial"
+    db.add(SerialUnit(item_id=SCREEN, serial="RAT-1"))
+    db.commit()
+    _copy(db, (100, "RAT-1", MOUSE))
+    assert _says(client, _sale(client, (SCREEN, 1)), "RAT-1")[0] == "success"
+    monkeypatch.setattr(prearmado, "get_background_db", lambda: nullcontext(db))
+    said = prearmado._validar_serial_core("RAT-1", MOUSE)
+    assert (said.valid, said.motivo) == (True, None)
+
+
 def test_a_returned_unit_is_not_part_of_the_next_invoice_of_that_sale(client, db, gbp, invoiced, rma, worker) -> None:
     sale, invoice = invoiced["id"], invoiced["invoice"]["id"]
     # All of a test is one transaction, where now() stands still: the first invoice is from before.
