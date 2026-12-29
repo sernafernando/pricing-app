@@ -11,6 +11,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render } from 'vitest-browser-react';
 import { page } from 'vitest/browser';
 import { setTheme } from './visualHelpers';
+import layout from '../../components/AppLayout.module.css';
 import VentasFueraOperaciones from '../../pages/VentasFueraOperaciones';
 import VentasML from '../../pages/VentasML';
 import api from '../../services/api';
@@ -112,6 +113,93 @@ const mount = async ({ width, height, name }, contenido) => {
     </Shell>,
   );
 };
+
+const longTotals = {
+  ...LISTADO.totales,
+  documentos: 987654321,
+  unidades: 875432109,
+  lineas: 765432109,
+  venta: 987654321.9876,
+  costo: -763214598.76,
+  total_gauss: 1750868920.74,
+  markup: -12345.67,
+  sell_out_ars: 998765432.19,
+  sell_out_estimado: true,
+  sell_out_usd: -123456789.12,
+  sell_out_pendientes: 123456789,
+  total_gauss_sell: 2749634352.93,
+  markup_sell: 98765.43,
+  sin_producto_lineas: 123456789,
+  sin_producto_venta: 876543219.87,
+  revisar_lineas: 234567891,
+};
+
+const expectedCards = [
+  ['Comprobantes', '987.654.321', '875.432.109 unidades en 765.432.109 líneas'],
+  ['Venta', '$ 987.654.321,9876', 'Suma de las líneas'],
+  ['Costo D', '-$ 763.214.598,76', 'Líneas en pesos con costo'],
+  ['Total Gauss', '$ 1.750.868.920,74', 'Venta − costo'],
+  ['Markup', '-12.345,67%', 'Venta / costo − 1'],
+  ['Sell out', '≈ $ 998.765.432,19', '-USD 123.456.789,12 · 123.456.789 pendientes'],
+  ['Total c/ SO', '$ 2.749.634.352,93', 'Total Gauss + sell out'],
+  ['Markup c/ SO', '98.765,43%', 'Con el sell out en la ganancia'],
+  ['Sin producto', '123.456.789', '$ 876.543.219,87 de venta'],
+  ['A revisar', '234.567.891', 'Correcciones que una carga nueva cambió'],
+];
+
+const matrix = [[1920, 1080], [1440, 900], [1366, 768], [1024, 768], [390, 844]].flatMap(([width, height]) =>
+  ['light', 'dark'].flatMap((theme) => [true, false].map((expanded) => ({ width, height, theme, expanded }))),
+);
+
+const KPI_SHOTS_DIR = import.meta.env.VITE_VENTAS_FUERA_KPI_SHOTS_DIR;
+
+it.each(matrix)('Totales: $width px, $theme, menu expanded=$expanded', async ({ width, height, theme, expanded }) => {
+  await page.viewport(width, height);
+  setTheme(theme);
+  api.get.mockReset();
+  api.get.mockImplementation((url) => Promise.resolve(url === '/ventas-fuera-pdf/operaciones/listado'
+    ? { data: { ...LISTADO, totales: longTotals } }
+    : routeGet(url)));
+  const screen = await render(
+    <div className={layout.appLayout}>
+      <div className={layout.mainWrapper} data-sidebar-expanded={String(expanded)}>
+        <main className={layout.mainContent}><VentasFueraOperaciones /></main>
+      </div>
+    </div>,
+  );
+  const totals = page.getByRole('region', { name: 'Totales' });
+  await expect.element(totals.getByText('A revisar', { exact: true })).toBeVisible();
+  await document.fonts.ready;
+  if (KPI_SHOTS_DIR) {
+    await page.screenshot({ path: `${KPI_SHOTS_DIR}/${width}-${theme}-${expanded ? 'open' : 'closed'}.png`, element: totals.element() });
+  }
+
+  const cards = [...totals.element().children];
+  expect(cards).toHaveLength(expectedCards.length);
+  for (const [index, card] of cards.entries()) {
+    const [label, value, detail] = card.children;
+    expect.soft([label.textContent, value.textContent, detail.textContent]).toEqual(expectedCards[index]);
+    const bounds = card.getBoundingClientRect();
+    expect.soft(bounds.right, label.textContent).toBeLessThanOrEqual(width + 1);
+    expect.soft(bounds.left, label.textContent).toBeGreaterThanOrEqual(0);
+    for (const text of [value, detail]) {
+      const textRange = document.createRange();
+      textRange.selectNodeContents(text);
+      const lines = [...textRange.getClientRects()];
+      expect.soft(lines.length, text.textContent).toBeGreaterThan(0);
+      for (const line of lines) {
+        expect.soft(line.right, text.textContent).toBeLessThanOrEqual(bounds.right + 1);
+        expect.soft(line.left, text.textContent).toBeGreaterThanOrEqual(bounds.left - 1);
+        expect.soft(line.bottom, text.textContent).toBeLessThanOrEqual(bounds.bottom + 1);
+      }
+      const style = getComputedStyle(text);
+      expect.soft(style.textOverflow).not.toBe('ellipsis');
+      expect.soft(style.visibility).toBe('visible');
+    }
+  }
+  expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(width);
+  screen.unmount();
+});
 
 describe('Operaciones por Fuera (visual)', () => {
   beforeEach(() => {
