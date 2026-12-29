@@ -178,6 +178,7 @@ def _as_text(value: Any) -> Any:
                 "quantity": ln.quantity,
                 "unit_cost": str(ln.unit_cost),
                 "discount": str(ln.discount),
+                "vat_rate": str(ln.vat_rate),
             }
             for ln in value
         ]

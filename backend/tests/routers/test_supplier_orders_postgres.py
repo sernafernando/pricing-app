@@ -319,6 +319,18 @@ def test_a_retired_product_already_ordered_can_still_be_corrected(approved, call
     assert call("POST", f"/{order['id']}/corregir", 201, reason="Menos", lines=lines)["lines"][0]["quantity"] == 1
 
 
+def test_a_product_whose_vat_changed_is_said_in_the_history(draft, approved, call, db):
+    one, two = draft(), approved()
+    db.get(TrialProduct, SCREEN).vat = Decimal("21")
+    db.flush()
+    edited = call("PUT", f"/{one['id']}", lines=THREE)
+    corrected = call("POST", f"/{two['id']}/corregir", 201, reason="Me equivoqué", lines=THREE)
+    for order in (edited, corrected):
+        assert order["total"] == "822.90"  # 59.85 more: 570 at 21 % and not at 10.5 %
+        assert set(order["events"][0]["data"]["changes"]) == {"lines"}
+    assert corrected["status"] == "pendiente_aprobacion"
+
+
 def test_the_list_by_state_company_and_supplier(draft, approved, call, company):
     one, two = draft(), approved(supplier_id=OTHER)
     page = call("GET")

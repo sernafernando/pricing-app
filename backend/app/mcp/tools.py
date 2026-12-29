@@ -47,7 +47,11 @@ CHAT_INTERNO = "what the staff write to each other on a sale still in tests, and
 SERIALS_OFF = "loading serials in the depot, turned off and admins only until the stock leaves GBP"
 ARCHIVO_ZPL = "label file (ZPL) for the printer, not data"
 IMAGEN_NOTEBOOK = "image file (photo, drawn image or zip), not data; what is ready is read through producto_imagenes"
+NEW_PURCHASES_OFF = "the purchases made in Pricing are only test ones until the migration (odoo-roadmap N)"
+
 EXCLUDED_ROUTES: dict[str, str] = {
+    "/api/administracion/compras-nuevas/pedidos": NEW_PURCHASES_OFF,
+    "/api/administracion/compras-nuevas/pedidos/{order_id}": NEW_PURCHASES_OFF,
     "/api/serial-units/purchases": SERIALS_OFF,
     "/api/serial-units/products": SERIALS_OFF,
     "/api/serial-units/file-example": SERIALS_OFF,
