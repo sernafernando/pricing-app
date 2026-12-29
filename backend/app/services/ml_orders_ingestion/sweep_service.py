@@ -12,9 +12,9 @@ prove with a test):
   upsert) is EXPLICITLY recorded and does NOT stall the sweep -- fail-open
   per row.
 - The window itself is fail-closed: if the sweep cannot enumerate every
-  order in a leaf sub-window (proxy down/5xx/timeout), NOTHING is written
-  for that leaf and the cursor is NOT advanced past it, so the same leaf
-  is retried on the next run.
+  order in a leaf sub-window (proxy down/5xx/timeout), the cursor is NOT
+  advanced past it, so the same leaf is retried whole on the next run. The
+  pages already read may be stored: the upsert is idempotent.
 - An order ML reports as updated whose own `date_created` falls outside
   the configured rolling window is a HARD EXCLUSION -- never ingested --
   counted in the pass result (`orders_out_of_window`) and logged with its
@@ -29,7 +29,7 @@ EACH leaf sub-window completes (not only once at the very end). This makes
 a cold start durable: if the process dies or a LATER leaf fails, every
 EARLIER leaf's writes and cursor progress survive, and a retry resumes
 from there instead of redoing the whole window. The fail-closed guarantee
-still holds: a failed leaf's own writes/checkpoint never happen, so the
+still holds: a failed leaf is never checkpointed, so the
 cursor never jumps past a leaf that failed.
 
 Whole hours: `/orders/search` filters by the hour. Measured live on
@@ -47,8 +47,9 @@ lose another one unseen.
 Unenumerable hours: one that still cannot be listed whole is counted
 (`windows_unenumerable`), logged at ERROR, and written as its own row of
 `ml_ops_sync_cursor` (`SKIPPED_PREFIX`). The cursor goes on, so it does not
-hold back the later ones; every pass retries those rows first and deletes each
-once its hour is complete, and no pass counts as a success while one is left.
+hold back the later ones; every pass retries those rows once the new orders
+are read and deletes each when its hour is complete, and no pass counts as a
+success while one is left.
 The backfill walks the same windows but only logs what it skips.
 
 Concurrency (post-review fix): `ml_ops_sync_cursor.state` is 'running' for
@@ -1929,24 +1930,22 @@ def run_sweep(seller_id: Optional[int] = None, window_days: Optional[int] = None
         except Exception:  # noqa: BLE001
             logger.exception("sync_ml_orders_ops: deferred payments recheck failed; continuing with the pass")
 
-        # The hours earlier passes could not list, before anything new.
+        # The hours EARLIER passes could not list: read after the new window, so they never take its calls.
         with get_background_db() as db:
             skipped = [(row.name, tz_aware(row.window_from), tz_aware(row.window_to)) for row in _skipped_windows(db)]
+        _walk(window_start, window_end)
         for name, skipped_from, skipped_to in skipped:
+            if result.budget_exhausted:
+                break
             try:
                 listed = _walk(skipped_from, skipped_to, retrying=True)
             except WindowFetchError as e:
                 logger.error("sync_ml_orders_ops: retry of %s failed, it stays pending: %s", name, e)
                 _flush_pending()
                 continue
-            if result.budget_exhausted:
-                break
             if listed:
                 with get_background_db() as db:
                     db.query(MlOpsSyncCursor).filter_by(name=name).delete(synchronize_session=False)
-
-        if not result.budget_exhausted:
-            _walk(window_start, window_end)
 
         # Settle any `activity_unresolved` debt whose order this pass (or
         # an earlier one) has since upserted into `ml_orders_ops` --

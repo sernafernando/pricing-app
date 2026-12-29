@@ -268,6 +268,16 @@ class TestASkippedHourIsNotForgotten:
         assert db.query(MlOrdersOps).filter_by(order_id=7000).count() == 1
         assert len(_skipped_rows(db)) == 1
 
+    def test_pending_hours_never_take_the_calls_of_the_new_orders(self, db, ml, monkeypatch):
+        fake = ml([_order(i, BUSY, BUSY) for i in range(1, 1201)])
+        sweep_service.run_sweep(seller_id=SELLER, window_days=1)
+        fake.orders.append(_order(7000, NOW_HOUR, NOW_HOUR))
+        monkeypatch.setattr(sweep_service, "MAX_WINDOW_FETCHES_PER_PASS", 2)
+
+        result = sweep_service.run_sweep(seller_id=SELLER, window_days=1)
+        assert db.query(MlOrdersOps).filter_by(order_id=7000).count() == 1
+        assert (result.budget_exhausted, result.windows_pending) == (True, 1)
+
 
 class TestResumeAfterStoppingEarly:
     def test_the_next_passes_start_from_the_last_complete_hour_and_miss_nothing(self, db, ml, monkeypatch):
