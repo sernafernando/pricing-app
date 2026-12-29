@@ -49,6 +49,7 @@ class Tramo(BaseModel):
     estado: str
     motivo: str | None
     reintentar_desde: datetime | None
+    pedido_at: datetime | None  # being made: when it was asked for
 
 
 class Recibidas(BaseModel):
