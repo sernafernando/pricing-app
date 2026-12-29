@@ -22,7 +22,7 @@ from sqlalchemy.orm import Session
 from app.models.configuracion import Configuracion
 from app.models.odoo_cliente import ODOO_PENDIENTE, OdooCliente
 from app.models.odoo_producto import PENDIENTE, OdooProducto
-from app.services.odoo import clientes, clientes_carga, productos
+from app.services.odoo import clientes, clientes_carga, own_key, productos
 from app.services.trial_products import goes_to_odoo, is_trial
 
 SWITCH = "odoo.on_choice"
@@ -39,6 +39,7 @@ _NO_ANSWER = f"{_NOT_YET}: Odoo no contesta. {_ALONE}"
 _NOT_ACCEPTED = f"{_NOT_YET}: Odoo no lo aceptó. {_ALONE}"
 # By the stored reason; an error of Odoo is stored as its type and operation.
 _REASONS = {
+    own_key.WithoutKey.__name__: f"{_NOT_YET}: quien lo creó no tiene clave de Odoo. Pasa solo cuando guarde una venta con este cliente alguien que la tenga y pueda crear clientes.",
     clientes_carga.HELD: f"{_NOT_YET}: ya hay un contacto con su documento y alguien los tiene que vincular.",
     productos.SIN_NOMBRE: f"{_NOT_YET}: el producto no tiene nombre. {_ALONE}",
     productos.SIN_IVA: f"{_NOT_YET}: el producto no tiene IVA en GBP. {_ALONE}",

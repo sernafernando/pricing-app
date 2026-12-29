@@ -10,6 +10,8 @@ answers at once, and closing the page changes nothing. Only `cerrar` calls Odoo,
 - Its credit note leaves the sale without an invoice, and somebody says how it goes on: opened again to correct its data
   and invoice it (`abrir`), or annulled (`anular`). Neither the note nor a new invoice touch its shipment.
 - One that waits for a person: the administrators of Odoo, who were told, ask for it again or close it with a note.
+- With `own_key` on, each one goes with the Odoo key of who asked for it, and without one nothing is asked for. Who
+  invoices and has a key takes over, asking again, one whose person lost it.
 - Why one cannot be invoiced, and its receiver's data: `services/ventas_fuera_motivos`.
 - A test invoice never discounts real stock: the sale's stock step is left in `no_aplica`.
 - Whole invoices and whole credit notes. The tables take parts; no screen offers them.
@@ -17,7 +19,8 @@ answers at once, and closing the page changes nothing. Only `cerrar` calls Odoo,
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
+from contextlib import contextmanager
 from datetime import datetime
 from decimal import Decimal
 from typing import Optional
@@ -61,7 +64,7 @@ from app.services import (
 from app.services import ventas_fuera_precios as precios
 from app.services.afip_service import canonical_condicion_iva
 from app.services.document_history import SALES_ORDER
-from app.services.odoo import clientes_reglas
+from app.services.odoo import clientes_reglas, own_key
 from app.services.odoo.credenciales import PERMISO_GESTIONAR
 from app.services.odoo import facturas as facturas_odoo
 from app.services.odoo.facturas import AmbienteInesperado, NoSeCierra
@@ -75,6 +78,10 @@ PERMISO_FACTURAR = "ventas_fuera.issue_invoices"
 
 class OdooNoContesta(RuntimeError):
     """Odoo did not answer, or answered with an error: nothing was changed."""
+
+
+class SinPermiso(PermissionError):
+    """This person may not do that with the document."""
 
 
 class SinPdf(LookupError):
@@ -130,6 +137,7 @@ def _vista(db: Session, usuario: Usuario, pedido: VentaPedido) -> DocumentosOut:
                 tiene_pdf,
                 puede and _se_puede_acreditar(d) and d.id not in acreditadas,
                 resuelve,
+                resuelve or (own_key.is_on() and puede),
                 autores,
             )
             for d, tiene_pdf in documentos
@@ -144,7 +152,12 @@ def _por_decidir(pedido: VentaPedido, documentos: list[VentaDocumento], sin_efec
 
 
 def _documento(
-    d: VentaDocumento, tiene_pdf: bool, puede_acreditar: bool, resuelve: bool, autores: dict[int, str]
+    d: VentaDocumento,
+    tiene_pdf: bool,
+    puede_acreditar: bool,
+    resuelve: bool,
+    pregunta: bool,
+    autores: dict[int, str],
 ) -> DocumentoOut:
     sin_respuesta, necesita_persona = ventas_pedidos.espera_respuesta(d.estado, d.intentos, d.proximo_intento_el)
     datos = {c: getattr(d, c) for c in ("letra", "numero", "fecha", "cae", "cae_vence", "neto", "importe_iva", "total")}
@@ -163,6 +176,7 @@ def _documento(
         tiene_pdf=tiene_pdf,
         puede_acreditar=puede_acreditar,
         puede_resolver=resuelve and necesita_persona,
+        can_ask_again=pregunta and necesita_persona,
         nota=d.resuelto_nota,
         resuelto_por=autores.get(d.resuelto_por_usuario_id),
         ambiente=d.ambiente,
@@ -213,6 +227,7 @@ def _receptor_a_la_vista(cliente: Optional[clientes_reglas.Customer], factura: O
 
 def facturar(db: Session, usuario: Usuario, pedido_id: int, leido_el: datetime, total: Decimal) -> DocumentosOut:
     """Confirm the sale and leave its invoice ready to be sent, in one step."""
+    own_key.require(db, usuario)
     pedido = _tomar(db, usuario, pedido_id)
     suma = _totales(pedido.lineas).total
     factura = _ultimo(db, pedido.id, FACTURA)
@@ -246,6 +261,7 @@ def facturar(db: Session, usuario: Usuario, pedido_id: int, leido_el: datetime, 
 
 def acreditar(db: Session, usuario: Usuario, pedido_id: int, documento_id: int, motivo: str) -> DocumentosOut:
     """Leave the credit note for the whole of an issued invoice ready to be sent."""
+    own_key.require(db, usuario)
     pedido = _tomar(db, usuario, pedido_id)
     factura = db.get(VentaDocumento, documento_id, populate_existing=True)
     if factura is None or (factura.pedido_id, factura.clase) != (pedido.id, FACTURA):
@@ -302,9 +318,17 @@ def anular(db: Session, usuario: Usuario, pedido_id: int, motivo: str) -> Pedido
 
 
 def preguntar(db: Session, usuario: Usuario, pedido_id: int, documento_id: int) -> DocumentosOut:
-    """Ask Odoo now for one that waits for a person: what stopped it was solved there."""
-    pedido, _ = _tomar_sin_respuesta(db, usuario, pedido_id, documento_id)
+    """Ask Odoo now for one that waits for a person: what stopped it was solved there. With each one's
+    own key, who invoices takes it over; who only manages Odoo asks for it in the name of who had asked."""
+    toma = own_key.is_on() and PermisosService(db).tiene_permiso(usuario, PERMISO_FACTURAR)
+    if toma:
+        own_key.require(db, usuario)
+    elif not PermisosService(db).tiene_permiso(usuario, PERMISO_GESTIONAR):
+        raise SinPermiso("No tenés permiso para preguntar de nuevo por este comprobante.")
+    pedido, documento = _tomar_sin_respuesta(db, usuario, pedido_id, documento_id)
     ventas_pedidos.preguntar_de_nuevo(db, documento_id, usuario.id)
+    if toma:
+        documento.creado_por_usuario_id = usuario.id
     return _guardar(db, usuario, pedido)
 
 
@@ -312,11 +336,13 @@ def cerrar(db: Session, usuario: Usuario, pedido_id: int, documento_id: int, not
     """Close one that waits for a person, who found that it was not issued: the sale can be invoiced again. It is closed
     in Odoo first, where nothing can send it afterwards, and here only if Odoo says so. One it has as issued is recorded
     as issued. If this ends before saving, pressing again finds it closed there."""
+    own_key.require(db, usuario)
+    quien = usuario.id
     _, documento = _tomar_sin_respuesta(db, usuario, pedido_id, documento_id)
     clave = str(documento.clave)
     db.commit()  # nothing is held while Odoo answers
     try:
-        comprobante = facturas_odoo.cerrar(clave, nota)
+        comprobante = own_key.act(lambda: _corta(db), quien, lambda persona: facturas_odoo.cerrar(clave, nota, persona))
     except NoSeCierra as error:
         raise CambioAjeno(str(error)) from error
     except OdooMetodoInexistente as error:
@@ -331,6 +357,13 @@ def cerrar(db: Session, usuario: Usuario, pedido_id: int, documento_id: int, not
     else:
         ventas_documentos_envio.registrar(db, documento_id, comprobante)
     return _guardar(db, usuario, pedido)
+
+
+@contextmanager
+def _corta(db: Session) -> Iterator[Session]:
+    """The request's session, that holds nothing afterwards."""
+    yield db
+    db.commit()
 
 
 def pdf(db: Session, usuario: Usuario, pedido_id: int, documento_id: int) -> tuple[str, bytes]:

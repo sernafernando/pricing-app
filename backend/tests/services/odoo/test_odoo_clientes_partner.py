@@ -32,7 +32,7 @@ class FakeOdoo:
             raise OdooNoResponde(f"{model}.{method}", "connection error (ConnectTimeout)")
         if method == "search":
             return list(self.existentes)
-        if method == "create":
+        if method in ("create", "pricing_new_customer"):
             return self.nuevo_id
         raise AssertionError(f"unexpected Odoo call {model}.{method}")
 

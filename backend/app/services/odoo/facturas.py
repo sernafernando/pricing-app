@@ -46,6 +46,7 @@ from app.services.afip_service import (
 )
 from app.services.odoo.cumpleanos import identidad_sistema
 from app.services.odoo.rpc import (
+    Identidad,
     OdooCredencialesInvalidas,
     OdooError,
     OdooNoResponde,
@@ -186,18 +187,33 @@ def _del_ambiente(clave: str, estado: dict[str, Any]) -> dict[str, Any]:
     return estado
 
 
-class _Odoo:
-    """The operator's calls. Resolving them raises `OdooNoConfigurado` when Odoo or the operator is not set."""
+def _codigos(receptor: Receptor) -> tuple[str, str]:
+    """ARCA's codes of its document and its condition."""
+    documento = CODIGO_DOCUMENTO.get(receptor.documento_tipo)
+    condicion = CODIGO_CONDICION.get(canonical_condicion_iva(receptor.condicion_iva) or "")
+    if documento is None or condicion is None:
+        raise FacturaNoEmitida(
+            f"No se puede facturar con documento {receptor.documento_tipo} y condición {receptor.condicion_iva!r}"
+        )
+    return documento, condicion
 
-    def __init__(self) -> None:
-        self._identidad = identidad_sistema()
+
+class _Odoo:
+    """The calls of a person with their own key, or of the system operator. Resolving them raises `OdooNoConfigurado` when
+    Odoo or the operator is not set."""
+
+    def __init__(self, persona: Optional[Identidad] = None) -> None:
+        self.de_una_persona = persona is not None
+        self._identidad = persona or identidad_sistema()
         self._rpc = cliente()
 
     def llamar(self, modelo: str, metodo: str, *args: Any, timeout: Optional[float] = None, **kwargs: Any) -> Any:
         return self._rpc.execute_kw(self._identidad, modelo, metodo, args, kwargs, timeout=timeout)
 
     def estado(self, clave: str) -> dict[str, Any]:
-        estado = self.llamar(MOVIMIENTO, "pricing_estado", clave)
+        return self._vigente(clave, self.llamar(MOVIMIENTO, "pricing_estado", clave))
+
+    def _vigente(self, clave: str, estado: dict[str, Any]) -> dict[str, Any]:
         if estado["estado"] == "cerrada":
             raise FacturaCerrada("Está cerrada en Odoo y no se emite más. Cerrala también en Pricing")
         return _del_ambiente(clave, estado)
@@ -211,14 +227,39 @@ class _Odoo:
 
     # --- The draft -------------------------------------------------------------------------------------------------
 
+    def borrador(self, factura: Factura) -> dict[str, Any]:
+        """Make it, or put its content in the one that was not issued, as a person: the addon does it for them, who have
+        no right over invoices."""
+        documento, condicion = _codigos(factura.receptor)
+        contenido = {
+            "huella": factura.huella(),
+            "pricing_cust_id": factura.receptor.pricing_cust_id,
+            "documento_tipo": documento,
+            "documento": factura.receptor.documento,
+            "condicion": condicion,
+            "punto_venta": settings.ODOO_PUNTO_VENTA,
+            "moneda": factura.moneda,
+            "cotizacion": float(factura.cotizacion),
+            "referencia": factura.referencia or "",
+            "renglones": [],
+        }
+        for r in factura.renglones:
+            precio = r.odoo_price()
+            contenido["renglones"].append(
+                {
+                    "item_id": r.item_id,
+                    "descripcion": r.descripcion,
+                    "cantidad": float(r.cantidad),
+                    "precio": precio["price_unit"],
+                    "descuento": precio.get("discount", 0.0),
+                    "iva": float(r.iva),
+                }
+            )
+        return self._vigente(factura.clave, self.llamar(MOVIMIENTO, "pricing_borrador", factura.clave, contenido))
+
     def _receptor(self, receptor: Receptor) -> int:
         """The customer's Odoo contact, with the fiscal data ARCA needs brought up to date."""
-        documento = CODIGO_DOCUMENTO.get(receptor.documento_tipo)
-        condicion = CODIGO_CONDICION.get(canonical_condicion_iva(receptor.condicion_iva) or "")
-        if documento is None or condicion is None:
-            raise FacturaNoEmitida(
-                f"No se puede facturar con documento {receptor.documento_tipo} y condición {receptor.condicion_iva!r}"
-            )
+        documento, condicion = _codigos(receptor)
         partner_id = self.unico(
             "res.partner",
             [("pricing_cust_id", "=", receptor.pricing_cust_id)],
@@ -349,8 +390,10 @@ def _enviar(odoo: _Odoo, clave: str) -> Comprobante:
 
 def _preparar(odoo: _Odoo, factura: Factura, estado: dict[str, Any]) -> dict[str, Any]:
     """Create the draft, or put the corrected content in the one that was not issued."""
-    valores = odoo.valores(factura)
+    valores = {} if odoo.de_una_persona else odoo.valores(factura)
     try:
+        if odoo.de_una_persona:
+            return odoo.borrador(factura)
         if estado["estado"] == "inexistente":
             odoo.llamar(MOVIMIENTO, "create", [valores])
         else:
@@ -365,12 +408,12 @@ def _preparar(odoo: _Odoo, factura: Factura, estado: dict[str, Any]) -> dict[str
     return odoo.estado(factura.clave)
 
 
-def emitir(factura: Factura) -> Comprobante:
+def emitir(factura: Factura, persona: Optional[Identidad] = None) -> Comprobante:
     """Issue the invoice, or return it if this `clave` was already issued. Blocking (HTTP, up to a couple of minutes):
     call it off the event loop. Raises `FacturaIncierta`, `FacturaNoEmitida`, `FacturaCerrada`, `ClaveReutilizada`,
     `AmbienteInesperado`, `OdooNoConfigurado`, `OdooPermiso`, `OdooCredencialesInvalidas` or
     `OdooError` (Odoo failed before anything was sent)."""
-    odoo = _Odoo()
+    odoo = _Odoo(persona)
     try:
         estado = odoo.estado(factura.clave)
         if estado["estado"] in ("emitida", "incierta") and estado["huella"] != factura.huella():
@@ -396,10 +439,12 @@ def emitir(factura: Factura) -> Comprobante:
     return _enviar(odoo, factura.clave)
 
 
-def acreditar(clave: str, clave_origen: str, motivo: str, item_ids: Iterable[int]) -> Comprobante:
+def acreditar(
+    clave: str, clave_origen: str, motivo: str, item_ids: Iterable[int], persona: Optional[Identidad] = None
+) -> Comprobante:
     """Issue the credit note for the whole of an issued invoice, at the invoice's own exchange rate, or return it if
     this `clave` was already issued. `item_ids`: the products of the invoice. Raises as `emitir`."""
-    odoo = _Odoo()
+    odoo = _Odoo(persona)
     pedido = (MOVIMIENTO, "pricing_acreditar", clave, clave_origen, motivo)
     try:
         estado = odoo.estado(clave)
@@ -421,9 +466,9 @@ def acreditar(clave: str, clave_origen: str, motivo: str, item_ids: Iterable[int
     return _enviar(odoo, clave)
 
 
-def consultar(clave: str) -> Optional[Comprobante]:
+def consultar(clave: str, persona: Optional[Identidad] = None) -> Optional[Comprobante]:
     """The document issued with this `clave`, or None. Raises `FacturaIncierta` while it may have been issued."""
-    odoo = _Odoo()
+    odoo = _Odoo(persona)
     estado = odoo.estado(clave)
     if estado["estado"] == "incierta":
         raise FacturaIncierta("ARCA no contestó: puede haberse emitido.")
@@ -452,11 +497,11 @@ _NO_SE_CIERRA = {
 }
 
 
-def cerrar(clave: str, nota: str) -> Optional[Comprobante]:
+def cerrar(clave: str, nota: str, persona: Optional[Identidad] = None) -> Optional[Comprobante]:
     """Close this `clave` in Odoo for good, so that nothing can send or post it any more. Safe to repeat. None: it is
     closed. An issued one is not, and is returned. Raises `NoSeCierra`; `OdooMetodoInexistente` with an addon older than
     this; and `OdooError` when it is not known: only None means closed."""
-    respuesta = _Odoo().llamar(MOVIMIENTO, "pricing_cerrar", clave, nota)
+    respuesta = _Odoo(persona).llamar(MOVIMIENTO, "pricing_cerrar", clave, nota)
     if respuesta == "cerrada":
         return None
     if respuesta == "emitida" and (emitida := buscar_emitida(clave)):

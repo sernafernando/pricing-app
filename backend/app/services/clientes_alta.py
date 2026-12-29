@@ -700,7 +700,9 @@ async def _crear_en_odoo(db: Session, fila: OdooCliente) -> str:
     """The Odoo partner with the same number; on any failure the row stays pending for the worker."""
     cust_id = fila.pricing_cust_id
     try:
-        partner_id = await run_in_threadpool(partner.asegurar_partner, partner.valores_partner(fila))
+        usuario_id, valores = partner.person_for(db, fila), partner.valores_partner(fila)
+        release_connection(db)
+        partner_id = await run_in_threadpool(partner.pasar, valores, usuario_id)
     except Exception as error:  # noqa: BLE001 - any failure leaves the row pending, never fails the create
         return _pendiente(db, fila, error)
     fila.marcar_odoo_creado(partner_id)

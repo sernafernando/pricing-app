@@ -11,6 +11,7 @@ else picks an enabled person."""
 
 from __future__ import annotations
 
+from contextlib import nullcontext
 from datetime import UTC, datetime, timedelta
 from typing import Any, Callable, Iterator, Optional
 
@@ -34,6 +35,10 @@ from app.models.tb_state import TBState
 from app.services import afip_service, cliente_contacto, clientes_alta
 from app.services.erp_worker_client import ERPWorkerClient
 from app.services.gbp.clientes import GbpAltaIncierta, GbpAltaRechazada
+from app.services.odoo import clientes as partner
+from app.services.odoo import own_key
+from app.services.odoo.credenciales import SinCredencialOdoo
+from app.services.odoo.rpc import Identidad
 from tests.services.odoo.test_odoo_clientes_partner import FakeOdoo, instalar
 
 URL = "/api/clientes/alta"
@@ -790,6 +795,45 @@ class TestAlta:
         proximo = proximo if proximo.tzinfo else proximo.replace(tzinfo=UTC)
         assert proximo > antes
         assert db.query(TBCustomer).filter(TBCustomer.cust_id == NUEVO).count() == 1
+
+    @pytest.mark.parametrize(
+        ("key", "state", "calls", "attempts"),
+        [
+            (31, ODOO_CREADO, ["res.partner.pricing_new_customer"], 0),
+            (None, ODOO_PENDIENTE, [], 0),  # GBP has it all the same, and it waits without counting as a failure
+        ],
+    )
+    def test_with_own_keys_on_it_goes_with_the_one_of_who_creates_it(
+        self,
+        client,
+        db,
+        auth_headers,
+        con_permiso,
+        catalogos,
+        habilitada,
+        gbp,
+        odoo,
+        monkeypatch,
+        key,
+        state,
+        calls,
+        attempts,
+    ) -> None:
+        def identity(db, user) -> Identidad:
+            if key is None:
+                raise SinCredencialOdoo("no Odoo key")
+            return Identidad(key, "clave-de-prueba-no-real")
+
+        monkeypatch.setattr(own_key, "identidad_de", identity)
+        monkeypatch.setattr(partner, "get_background_db", lambda: nullcontext(db))
+        monkeypatch.setattr(settings, "ODOO_SALES_OWN_KEYS_ON", True)
+
+        r = client.post(URL, json=_cuerpo(), headers=auth_headers)
+
+        assert (r.status_code, r.json()["odoo_estado"]) == (201, state)
+        assert odoo.metodos() == calls
+        assert [quien.uid for quien, *_ in odoo.llamadas] == [31] * len(calls)
+        assert db.get(OdooCliente, NUEVO).odoo_intentos == attempts
 
     def test_unconfigured_odoo_answers_201_pending(
         self, client, db, auth_headers, con_permiso, catalogos, habilitada, gbp, monkeypatch

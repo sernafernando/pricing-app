@@ -339,8 +339,32 @@ class TestSincronizar:
         monkeypatch.setattr(settings, "ODOO_PURCHASES_ON", False)
         assert sync.grupos_odoo(db, active_user) == base
 
+    @pytest.mark.parametrize(
+        ("permiso", "grupo"),
+        [
+            ("ventas_fuera.issue_invoices", "pricing_bridge_invoice.group_invoices"),
+            ("clientes.crear", "pricing_bridge_links.group_new_customers"),
+        ],
+    )
+    def test_the_sales_groups_come_with_their_permission_and_only_with_the_switch_on(
+        self, db, active_user, rol_ventas, con_permiso, grant_permiso, monkeypatch, permiso, grupo
+    ) -> None:
+        base = ["project.group_project_user"]
+        monkeypatch.setattr(settings, "ODOO_SALES_OWN_KEYS_ON", True)
+        assert sync.grupos_odoo(db, active_user) == base
+        grant_permiso(rol_ventas, permiso)
+        assert sync.grupos_odoo(db, active_user) == [grupo, *base]
+        monkeypatch.setattr(settings, "ODOO_SALES_OWN_KEYS_ON", False)
+        assert sync.grupos_odoo(db, active_user) == base
+
     def test_the_twin_permissions_are_the_base_one_and_every_group_permission(self) -> None:
-        assert sync.PERMISOS_DEL_GEMELO == {PERMISO_USAR, sync.PERMISO_PROYECTOS, sync.PERMISO_COMPRAS}
+        assert sync.PERMISOS_DEL_GEMELO == {
+            PERMISO_USAR,
+            sync.PERMISO_PROYECTOS,
+            sync.PERMISO_COMPRAS,
+            "ventas_fuera.issue_invoices",
+            "clientes.crear",
+        }
         assert sync.GRUPOS_POR_PERMISO[sync.PERMISO_PROYECTOS] == ("project.group_project_manager",)
 
     def test_groups_follow_the_pricing_permissions_and_a_lost_one_is_taken_away(

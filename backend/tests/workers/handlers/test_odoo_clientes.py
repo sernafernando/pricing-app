@@ -22,8 +22,11 @@ from app.models.odoo_cliente import (
     OdooCliente,
 )
 from app.models.tb_customer import TBCustomer
+from app.core.config import settings
 from app.services.odoo import clientes as partner
-from app.services.odoo.credenciales import PERMISO_GESTIONAR
+from app.services.odoo import on_choice, own_key
+from app.services.odoo.credenciales import PERMISO_GESTIONAR, SinCredencialOdoo
+from app.services.odoo.rpc import Identidad
 from app.workers.context import WorkerContext
 from app.workers.handlers import odoo_clientes
 from app.workers.handlers.odoo_clientes import MAX_INTENTOS, OdooClientesHandler
@@ -600,3 +603,53 @@ def test_a_claim_renewed_while_gbp_was_read_is_left_alone(db, monkeypatch, erp) 
 
     assert "gbp" not in resultado.detail
     assert db.query(AltaClienteEnCurso).count() == 1
+
+
+# --- With the key of who created it ---------------------------------------------------------------------------------
+
+
+def _con_claves(monkeypatch, claves: dict[int, int]) -> None:
+    def identidad(db, usuario) -> Identidad:
+        if usuario.id not in claves:
+            raise SinCredencialOdoo("no Odoo key")
+        return Identidad(claves[usuario.id], "clave-de-prueba-no-real")
+
+    monkeypatch.setattr(own_key, "identidad_de", identidad)
+    monkeypatch.setattr(partner, "verificar_permiso", lambda *a: True)
+    monkeypatch.setattr(settings, "ODOO_SALES_OWN_KEYS_ON", True)
+
+
+@pytest.mark.parametrize(
+    ("created_by_a_person", "calls"),
+    # Those of Tienda Nube have no person.
+    [(True, [(31, "pricing_new_customer")]), (False, [(7, "search"), (7, "create")])],
+)
+def test_it_goes_with_the_key_of_who_created_it(db, monkeypatch, active_user, created_by_a_person, calls) -> None:
+    odoo = instalar(monkeypatch, FakeOdoo(nuevo_id=901))
+    _con_claves(monkeypatch, {active_user.id: 31})
+    monkeypatch.setattr(partner, "get_background_db", _Sesiones(db))
+    fila = _pendiente(db, 427_990)
+    fila.creado_por_usuario_id = active_user.id if created_by_a_person else None
+
+    with patch(MODULO, _Sesiones(db)):
+        assert OdooClientesHandler().run(_ctx()).detail == {"created": 1, "failed": 0}
+
+    assert [(quien.uid, metodo) for quien, _, metodo, _, _ in odoo.llamadas] == calls
+    assert fila.odoo_partner_id == 901
+
+
+def test_without_anybodys_key_it_waits_and_never_gives_up(db, monkeypatch, active_user, admin_odoo) -> None:
+    odoo = instalar(monkeypatch)
+    _con_claves(monkeypatch, {})
+    fila = _pendiente(db, 427_990, intentos=MAX_INTENTOS - 1)
+    fila.creado_por_usuario_id = active_user.id
+
+    with patch(MODULO, _Sesiones(db)):
+        OdooClientesHandler().run(_ctx())
+
+    assert (odoo.llamadas, _avisos(db)) == ([], [])
+    db.refresh(fila)
+    assert (fila.odoo_estado, fila.odoo_intentos) == (ODOO_PENDIENTE, MAX_INTENTOS - 1)
+    assert fila.odoo_ultimo_error in on_choice._REASONS
+    espera = fila.odoo_proximo_intento_el.replace(tzinfo=UTC) - datetime.now(UTC)
+    assert timedelta(minutes=9) < espera <= partner.WITHOUT_KEY_WAIT

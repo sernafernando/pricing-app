@@ -56,6 +56,7 @@ CATALOGO = {
     ("account.tax", "amount", 10.5): 72,
 }
 IVA = {71: Decimal(21), 72: Decimal("10.5")}
+SISTEMA = 7  # any other user is a person, whose only right is to call the addon
 
 
 class FakeOdoo:
@@ -72,6 +73,7 @@ class FakeOdoo:
         self.arca, self.ambiente = "aprueba", "homologation"
         self.emitidas = 0
         self.llamadas: list[str] = []
+        self.quienes: list[tuple[str, int]] = []
         self.timeouts: dict[str, Optional[float]] = {}
         self.cerradas: set[str] = set()
         self.addon_viejo = self.mandando = False
@@ -80,7 +82,11 @@ class FakeOdoo:
     def execute_kw(self, identidad, model, method, args=(), kwargs=None, timeout=None) -> Any:
         operacion = f"{model}.{method}"
         self.llamadas.append(operacion)
+        quien = identidad.uid if identidad else SISTEMA
+        self.quienes.append((method, quien))
         self.timeouts[operacion] = timeout
+        if quien != SISTEMA and not method.startswith("pricing_"):
+            raise OdooPermiso(operacion, "they have no right over it")
         if operacion in self.antes:
             raise self.antes.pop(operacion)
         if method == "search":
@@ -172,6 +178,54 @@ class FakeOdoo:
             "cae_vence": "2027-01-02" if emitida else None,
             "qr": "https://www.afip.gob.ar/fe/qr/?p=e30=" if emitida else None,
         }
+
+    def _account_move_pricing_borrador(self, clave, contenido) -> dict:
+        estado = self._account_move_pricing_estado(clave)
+        if estado["estado"] not in ("inexistente", "borrador", "rechazada") or (
+            estado.get("huella") == contenido["huella"]
+        ):
+            return estado
+        impuestos = {float(iva): codigo for codigo, iva in IVA.items()}
+        self.partner = {
+            "l10n_latam_identification_type_id": CATALOGO[
+                "l10n_latam.identification.type", "l10n_ar_afip_code", contenido["documento_tipo"]
+            ],
+            "vat": contenido["documento"],
+            "l10n_ar_afip_responsibility_type_id": CATALOGO[
+                "l10n_ar.afip.responsibility.type", "code", contenido["condicion"]
+            ],
+        }
+        valores = {
+            "move_type": "out_invoice",
+            "journal_id": CATALOGO["account.journal", "l10n_ar_afip_pos_number", contenido["punto_venta"]],
+            "partner_id": CATALOGO["res.partner", "pricing_cust_id", contenido["pricing_cust_id"]],
+            "currency_id": CATALOGO["res.currency", "name", contenido["moneda"]],
+            "invoice_currency_rate": 1 / contenido["cotizacion"],
+            "pricing_cotizacion": contenido["cotizacion"],
+            "pricing_clave": clave,
+            "pricing_huella": contenido["huella"],
+            "ref": contenido["referencia"] or False,
+            "invoice_line_ids": [
+                [
+                    0,
+                    0,
+                    {
+                        "product_id": self.productos[r["item_id"]],
+                        "name": r["descripcion"],
+                        "quantity": r["cantidad"],
+                        "price_unit": r["precio"],
+                        **({"discount": r["descuento"]} if r["descuento"] else {}),
+                        "tax_ids": [[6, 0, [impuestos[r["iva"]]]]],
+                    },
+                ]
+                for r in contenido["renglones"]
+            ],
+        }
+        if estado["estado"] == "inexistente":
+            self._account_move_create([valores])
+        else:
+            self.movimientos[clave].update(valores)
+        return self._account_move_pricing_estado(clave)
 
     def _account_move_pricing_emitir(self, clave, ambiente) -> dict:
         if ambiente != self.ambiente:
@@ -556,3 +610,63 @@ def test_what_was_already_sent_keeps_its_fingerprint() -> None:
 
     before = hashlib.sha256(json.dumps(content, sort_keys=True, default=simple).encode()).hexdigest()
     assert FACTURA.huella() == before
+
+
+# --- With the key of the person who asked for it ------------------------------------------------------------------
+
+PERSONA = Identidad(31, "clave-de-persona-no-real")
+
+
+@pytest.mark.parametrize("moneda", [{}, {"moneda": "USD", "cotizacion": Decimal(1200)}])
+def test_a_person_makes_the_same_draft_as_the_system_operator(odoo, moneda) -> None:
+    regalado = Renglon(1, "Envío demo", Decimal(1), Decimal(0), Decimal(21), waived_price=Decimal("80"))
+    pedida = replace(FACTURA, renglones=(*FACTURA.renglones, regalado), referencia="Venta demo", **moneda)
+    facturas.emitir(pedida)
+    del_sistema, cliente_del_sistema = odoo.movimientos.pop("PED-1"), dict(odoo.partner)
+    odoo.quienes.clear()
+
+    facturas.emitir(pedida, PERSONA)
+
+    de_la_persona = odoo.movimientos["PED-1"]
+    assert de_la_persona == {**del_sistema, "numero": de_la_persona["numero"]}
+    assert odoo.partner == cliente_del_sistema
+    assert odoo.quienes == [("pricing_estado", 31), ("pricing_borrador", 31), ("pricing_emitir", 31)]
+
+
+def test_whoever_repeats_it_gets_the_same_one(odoo) -> None:
+    odoo.despues = _sin_respuesta("pricing_emitir")
+    with pytest.raises(FacturaIncierta):
+        facturas.emitir(FACTURA, PERSONA)
+    otra = facturas.emitir(FACTURA, Identidad(32, "otra-no-real"))
+    assert facturas.emitir(FACTURA) == otra == facturas.emitir(FACTURA, PERSONA)
+    assert odoo.emitidas == 1
+
+
+@pytest.mark.parametrize("cuando", ["antes", "despues"])
+def test_a_person_whose_draft_got_no_answer_does_not_repeat_it(odoo, cuando) -> None:
+    setattr(odoo, cuando, _sin_respuesta("pricing_borrador"))
+    with pytest.raises(FacturaIncierta):
+        facturas.emitir(FACTURA, PERSONA)
+    facturas.emitir(FACTURA, PERSONA)
+    assert (len(odoo.movimientos), odoo.emitidas) == (1, 1)
+
+
+def test_a_person_corrects_a_refused_one_with_the_same_clave(odoo) -> None:
+    odoo.arca = "rechaza"
+    with pytest.raises(FacturaNoEmitida) as rechazo:
+        facturas.emitir(FACTURA, PERSONA)
+    assert rechazo.value.por_arca
+    odoo.arca = "aprueba"
+    corregida = replace(FACTURA, renglones=FACTURA.renglones[:1], total=Decimal("242"))
+    assert facturas.emitir(corregida, PERSONA).total == Decimal("242")
+    assert len(odoo.movimientos) == 1
+
+
+def test_a_person_credits_and_closes(odoo) -> None:
+    facturas.emitir(FACTURA, PERSONA)
+    facturas.acreditar("NC-1", "PED-1", "Demo", SOLD, PERSONA)
+    assert facturas.cerrar("PED-9", "Demo", PERSONA) is None
+    assert facturas.consultar("PED-1", PERSONA) is not None
+    assert {uid for _, uid in odoo.quienes} == {31}
+    with pytest.raises(facturas.FacturaCerrada):
+        facturas.emitir(replace(FACTURA, clave="PED-9"), PERSONA)

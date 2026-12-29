@@ -68,9 +68,14 @@ GRUPOS_POR_PERMISO: dict[str, tuple[str, ...]] = {
 # until the addon is ready there, Odoo would refuse the group, and with it the whole sync of that person.
 PERMISO_COMPRAS = "ventas_fuera.use_trial_products"
 GRUPO_COMPRAS = "pricing_bridge_purchases.group_purchases"
+# The same for what a person asks for in a sale (`own_key`): each group only lets them call our addons.
+GRUPOS_VENTAS = {
+    "ventas_fuera.issue_invoices": "pricing_bridge_invoice.group_invoices",
+    "clientes.crear": "pricing_bridge_links.group_new_customers",
+}
 # Every permission that changes what a user's twin must be (whether it exists, or its groups): granting or removing
 # one of them must enqueue a re-sync (the permission and role hooks).
-PERMISOS_DEL_GEMELO: frozenset[str] = frozenset({PERMISO_USAR, PERMISO_COMPRAS, *GRUPOS_POR_PERMISO})
+PERMISOS_DEL_GEMELO: frozenset[str] = frozenset({PERMISO_USAR, PERMISO_COMPRAS, *GRUPOS_POR_PERMISO, *GRUPOS_VENTAS})
 
 
 def _permisos(db: Session, usuario: Usuario) -> set[str]:
@@ -91,6 +96,8 @@ def grupos_odoo(db: Session, usuario: Usuario) -> list[str]:
     grupos = {g for permiso, suyos in GRUPOS_POR_PERMISO.items() if permiso in permisos for g in suyos}
     if settings.ODOO_PURCHASES_ON and PERMISO_COMPRAS in permisos:
         grupos.add(GRUPO_COMPRAS)
+    if settings.ODOO_SALES_OWN_KEYS_ON:
+        grupos.update(grupo for permiso, grupo in GRUPOS_VENTAS.items() if permiso in permisos)
     return sorted(grupos)
 
 

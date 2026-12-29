@@ -232,6 +232,14 @@ describe('one that waits for a person', () => {
     expect(screen.queryByText(/ya la tenía emitida/)).toBeNull(); // nobody was closing it
   });
 
+  it('who invoices and does not manage Odoo can take it over, and not close it', async () => {
+    answers(INVOICES.toTakeOver);
+    show({ editable: false });
+    expect(await screen.findByRole('button', { name: 'Preguntar de nuevo' })).toBeEnabled();
+    expect(screen.getByText(/Si tocás Preguntar de nuevo, sigue a tu nombre/)).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Cerrar sin factura' })).toBeNull();
+  });
+
   it('when it could not be asked, it says so and not that it was', async () => {
     const user = userEvent.setup();
     answers(INVOICES.toSolve);

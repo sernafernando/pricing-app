@@ -27,7 +27,8 @@ per row, the row locked (`SKIP LOCKED` on Postgres) through the idempotent partn
 second one. GBP is only read here, never written.
 
 A failure records only the error's type and Odoo operation and backs off like the Odoo user sync (2^attempts minutes,
-at most 6 h). The `MAX_INTENTOS`-th failure warns the `usuarios.gestionar_odoo` holders once (bell) and the row stops.
+at most 6 h). One without anybody's key (`own_key`) waits without counting. The `MAX_INTENTOS`-th failure warns the
+`usuarios.gestionar_odoo` holders once (bell) and the row stops.
 The Odoo phase does not run while Odoo or the system operator (`ODOO_SISTEMA_UID` / `ODOO_SISTEMA_KEY`) is not
 configured; the GBP phase still does.
 """
@@ -100,7 +101,7 @@ def _procesar(cust_id: int) -> bool | Exception:
             fila = query.first()
             if fila is None:
                 return False
-            fila.marcar_odoo_creado(partner.asegurar_partner(partner.valores_partner(fila)))
+            fila.marcar_odoo_creado(partner.pasar(partner.valores_partner(fila), partner.person_for(db, fila)))
     except Exception as exc:  # noqa: BLE001 - any failure is charged to the row, never stops the queue
         return exc
     return True
