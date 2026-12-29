@@ -6,6 +6,7 @@ from `Request.is_disconnected`."""
 
 from __future__ import annotations
 
+import asyncio
 import socket
 import threading
 import time
@@ -21,6 +22,7 @@ from slowapi.middleware import SlowAPIMiddleware
 from sqlalchemy import create_engine, text
 from sqlalchemy.orm import Session, sessionmaker
 
+from app.core import abandoned_requests
 from app.core.abandoned_requests import stop_when_client_leaves
 from app.core.database import get_db
 from app.core.rate_limit import limiter
@@ -138,3 +140,25 @@ def test_the_heavy_reads_of_metricas_stop_when_abandoned():
         "/board/clientes",
         "/board/group-nodes",
     }
+
+
+def test_a_cancel_that_arrives_before_the_statement_is_sent_again(monkeypatch):
+    """Postgres ignores a cancel with nothing running: it goes on until the statement ends, and not after."""
+    monkeypatch.setattr(abandoned_requests, "CANCEL_AGAIN_SECONDS", 0)
+    work = abandoned_requests._Work()
+    cancels: list[int] = []
+
+    def cancel() -> None:
+        cancels.append(1)
+        if len(cancels) == 3:
+            work._running = None  # the statement ended, as `_after` and `finish` tell
+
+    work._before(SimpleNamespace(connection=SimpleNamespace(dbapi_connection=SimpleNamespace(cancel=cancel))))
+
+    async def left() -> dict:
+        return {"type": "http.disconnect"}
+
+    asyncio.run(asyncio.wait_for(abandoned_requests._until_client_leaves(SimpleNamespace(receive=left), work), 5))
+
+    assert len(cancels) == 3
+    assert work.left

@@ -732,8 +732,9 @@ export default function MetricasML({ vistaFija = null }) {
   const sinIva = ivaAplica(canal) && !conIva;
   const requestSortKey = ivaSortKey(sortKey, sinIva);
 
+  const pideTablero = puedeVer && verKpis && !auditoriaLink;
   const cargar = useCallback(async () => {
-    if (!puedeVer || !verKpis || auditoriaLink) return;
+    if (!pideTablero) return;
     const requestId = ++latestRequestRef.current;
     boardAborterRef.current?.abort();
     const controller = new AbortController();
@@ -784,7 +785,7 @@ export default function MetricasML({ vistaFija = null }) {
     } finally {
       if (requestId === latestRequestRef.current) setLoading(false);
     }
-  }, [puedeVer, verKpis, auditoriaLink, esAuditoria, askedParams, requestSortKey, sort.desc, pageSize, allRows, isPhone, offset, rejectTp]);
+  }, [pideTablero, esAuditoria, askedParams, requestSortKey, sort.desc, pageSize, allRows, isPhone, offset, rejectTp]);
 
   // The next part of "Todos": the same params from the next offset, its rows appended (once each, by key). The KPIs,
   // the chips and the total stay the first part's, and so do the open rows. A part of a board that is no longer the
@@ -817,7 +818,7 @@ export default function MetricasML({ vistaFija = null }) {
   // never goes out sorted without VAT and flashes; a failed load counts as loaded (sin IVA). Other canals never wait.
   const esperaIva = ivaAplica(canal) && !ivaStore.loaded;
   useEffect(() => {
-    if (presetEntry.pending || esperaIva) return;
+    if (presetEntry.pending || esperaIva || !pideTablero) return;
     if (settling) {
       // The board of the old filters is no longer wanted: drop it now, ask when the ticking stops.
       latestRequestRef.current += 1;
@@ -826,7 +827,7 @@ export default function MetricasML({ vistaFija = null }) {
       return;
     }
     cargar();
-  }, [cargar, presetEntry.pending, esperaIva, settling]);
+  }, [cargar, presetEntry.pending, esperaIva, pideTablero, settling]);
   useEffect(() => () => boardAborterRef.current?.abort(), []);
 
   // Opens or closes a row and loads what it opens into: a product's

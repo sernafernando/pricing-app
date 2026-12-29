@@ -22,6 +22,7 @@ from app.core.database import get_db
 logger = logging.getLogger(__name__)
 
 CLIENT_CLOSED_REQUEST = 499
+CANCEL_AGAIN_SECONDS = 0.25
 
 
 class ClientLeft(HTTPException):
@@ -52,13 +53,15 @@ class _Work:
         with self._lock:
             self._running = None
 
-    def stop(self) -> None:
+    def stop(self) -> bool:
+        """Cancels the running statement, and says whether there was one."""
         with self._lock:
             self.left = True
             # psycopg2's `cancel` is made to be called from another thread; SQLite (tests) has none.
             cancel = getattr(self._running, "cancel", None)
             if cancel is not None:
                 cancel()
+            return cancel is not None
 
     def finish(self) -> None:
         """No cancel from here on: the connection goes back to the pool."""
@@ -71,7 +74,9 @@ async def _until_client_leaves(request: Request, work: _Work) -> None:
     while (await request.receive())["type"] != "http.disconnect":
         pass
     try:
-        await asyncio.to_thread(work.stop)
+        # Again until it ends: a cancel that arrives just before the statement does finds nothing to cancel.
+        while await asyncio.to_thread(work.stop):
+            await asyncio.sleep(CANCEL_AGAIN_SECONDS)
     except Exception:
         logger.warning("Could not cancel the query of an abandoned request", exc_info=True)
 

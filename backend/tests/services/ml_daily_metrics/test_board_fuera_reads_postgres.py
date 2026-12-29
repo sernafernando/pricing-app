@@ -102,3 +102,26 @@ def test_the_ml_view_never_reads_them(client, db, builds):
     _seed(db)
     _get(client, URL, canal="ml")
     assert builds == []
+
+
+def test_the_kept_rows_have_statistics_of_what_joins_them_with_the_documents(client, db, conn):
+    """Without them the planner reads the documents once per product sold; the ML view has no such join."""
+    _seed(db)
+    analyzed: List[str] = []
+
+    def after(_conn, _cursor, statement, _parameters, _context, _many) -> None:
+        if statement.startswith("ANALYZE board_members"):
+            analyzed.append(statement.split(" ", 2)[2])
+
+    event.listen(conn, "after_cursor_execute", after)
+    try:
+        for canal, columns in (
+            ("fuera", "(store_id, product, mla)"),
+            ("todo", "(store_id, product, mla)"),
+            ("ml", "(store_id)"),
+        ):
+            analyzed.clear()
+            _get(client, URL, canal=canal)
+            assert analyzed and set(analyzed) == {columns}, canal
+    finally:
+        event.remove(conn, "after_cursor_execute", after)
