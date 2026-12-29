@@ -618,7 +618,7 @@ class TestListado:
         [
             ((460, "Gastos de Envio", 900), 64800.0),
             ((2953, "Envio tienda nube", 900), 64800.0),
-            ((None, "ENVÍO a Lanús", 900), 64858.5),
+            ((None, "ENVÍO a Lanús", 900), 64800.0),
         ],
     )
     def test_a_document_that_charges_shipping_is_never_counted_twice(self, db, linea, costo):
@@ -684,7 +684,7 @@ class TestEnvioEscritoAMano:
         assert (totales["costo"], totales["total_gauss"]) == (base + 5000, 96000 - base)
 
     @pytest.mark.parametrize(
-        "linea, costo, total_gauss", [(A_MANO[0], 63900.0, 36100.0), (A_MANO[1], 63901.06, 37098.94)]
+        "linea, costo, total_gauss", [(A_MANO[0], 63900.0, 36100.0), (A_MANO[1], 63901.0, 37099.0)]
     )
     @pytest.mark.parametrize("envio", [None, {"manual_zip_code": "9999"}, {"flag_envio": "cancelado"}])
     def test_without_a_real_cost_nothing_changes(self, db, linea, costo, total_gauss, envio):
@@ -704,6 +704,37 @@ class TestEnvioEscritoAMano:
         antes = self._fila(db)
         _sync(db)
         assert self._fila(db) == antes
+
+    @pytest.mark.parametrize("base", ["costo_d", "costo"])
+    @pytest.mark.parametrize("atado", [False, True])
+    def test_a_real_cost_typed_on_it_counts_as_typed_with_no_costo_d(self, db, base, atado):
+        """Owner 28/12, on a 2,800 that counted 2,982: a shipping cost is not merchandise."""
+        op = _venta(db, 1, pedido=70, lineas=(A_MANO[1],))
+        if atado:
+            _envio(db, 11, manual_soh_id=70, manual_bra_id=1)
+        _sync(db)
+        ln = db.scalars(
+            select(VentaFueraOperacionLinea).where(
+                VentaFueraOperacionLinea.operacion_id == op, VentaFueraOperacionLinea.renglon == 2
+            )
+        ).one()
+        overrides.guardar(db, ln.id, {"costo_unitario": 2800}, recordar_mapeo=False, usuario_id=7)
+        fila = self._fila(db, costo=base)
+        monitor, envio = fila["lineas"]
+        mercaderia = 63900.0 if base == "costo_d" else 60000.0
+        assert (monitor["costo"], monitor["sin_costo_d"]) == (mercaderia, False)
+        assert (envio["costo"], envio["total_gauss"], envio["sin_costo_d"]) == (2800.0, -1800.0, True)
+        assert (fila["costo"], fila["total_gauss"]) == (mercaderia + 2800, 98200 - mercaderia)
+        assert _listar(db, costo=base).totales["costo"] == mercaderia + 2800
+        db.expire_all()
+        assert listado.linea_listado(db, ln, True, base)["costo"] == 2800.0  # the answer of the cost window
+
+    @pytest.mark.parametrize("articulo, sin_costo_d", [("envio a domicilio", True), ("Servicio Tecnico", False)])
+    def test_only_a_shipping_line_goes_without_costo_d(self, db, articulo, sin_costo_d):
+        _venta(db, 1, lineas=((None, articulo, "1000"),))
+        fila = self._fila(db)
+        assert fila["lineas"][1]["sin_costo_d"] is sin_costo_d
+        assert fila["costo"] == 63900.0 + (1000 if sin_costo_d else 1065)
 
     def test_a_catalogue_shipping_item_with_its_cost_on_the_same_document_keeps_it(self, db):
         _venta(db, 1, pedido=70, lineas=(A_MANO[1], (460, "Gastos de Envio", "900")))
@@ -727,7 +758,7 @@ class TestEnvioEscritoAMano:
         _envio(db, 12, manual_soh_id=70, manual_bra_id=1, costo_override=Decimal("1500"))
         _sync(db)
         fila = self._fila(db)
-        assert [ln["costo"] for ln in fila["lineas"]] == [63900.0, 6500.0, 1.06]
+        assert [ln["costo"] for ln in fila["lineas"]] == [63900.0, 6500.0, 1.0]
         assert len(fila["lineas"][1]["envios_reales"]) == 2
 
     def test_a_shipment_of_two_invoices_is_split_and_a_credit_note_keeps_or_moves_it(self, db):
@@ -1014,8 +1045,8 @@ class TestScript:
         salida = capsys.readouterr().out
         assert "reciben costo de envio real: 1 ventas, $ 5,000.00" in salida
         assert "ya cobran envio (no cambian): 1" in salida
-        # Two sales of 100,000 at 63,900 and a hand typed shipping of 1,000 at 958.50: 72,241.50 before, 5,000 less after
-        assert "72,241.50 -> 67,241.50   56.11% -> 50.27%" in salida
+        # Two sales of 100,000 at 63,900 and a hand typed shipping of 1,000 at 900: 72,300 before, 5,000 less after
+        assert "72,300.00 -> 67,300.00   56.18% -> 50.34%" in salida
         assert "dry run: nothing written" in salida
         assert _guardados(db) == {}
         db.rollback()
@@ -1023,7 +1054,7 @@ class TestScript:
         assert "written: 2 ties" in capsys.readouterr().out
         assert _guardados(db) == {(1, 11): ("seguro", TARIFA), (2, 12): ("seguro", TARIFA)}
         totales = listado.listar(db, listado.Filtros(desde=VIEJA, hasta=VIEJA), True).totales
-        assert (totales["total_gauss"], totales["markup"]) == (67241.5, 50.27)
+        assert (totales["total_gauss"], totales["markup"]) == (67300.0, 50.34)
 
     def test_the_report_takes_out_what_moves_to_another_invoice(self, db, engine, monkeypatch, capsys):
         _marcar_gbp(db)

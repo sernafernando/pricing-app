@@ -106,11 +106,11 @@ function Document({ document, environment, children }) {
  * The Factura box of a sale (odoo-roadmap P6): what will be invoiced, how it is going, and its documents.
  *
  * `version`: the saved sale on the screen (`actualizado_el`). `editable`: it is a draft. `unsaved`: it has changes that
- * are not saved. `onChange`: the sale has to be read again. `onCancel`: asks to annul it.
+ * are not saved. `missingInOdoo`: text that changes with what of it is not in Odoo. `onChange`: the sale has to be read again. `onCancel`: asks to annul it.
  */
-export default function SaleInvoices({ saleId, version, editable, unsaved, onChange, onCancel }) {
+export default function SaleInvoices({ saleId, version, editable, unsaved, missingInOdoo, onChange, onCancel }) {
   const { tienePermiso } = usePermisos();
-  const invoices = useSaleInvoices(saleId, { version, editable, onChange });
+  const invoices = useSaleInvoices(saleId, { version, editable, missingInOdoo, onChange });
   // `{ issue: version }`, the sale it was opened for, `{ credit: id }`, the invoice, or `{ close: id }`, the document.
   const [dialog, setDialog] = useState(null);
   const [busy, setBusy] = useState(false);

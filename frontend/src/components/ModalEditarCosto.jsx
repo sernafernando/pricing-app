@@ -299,7 +299,7 @@ export default function ModalEditarCosto({
   const markupCostoVal = parseFloat(markupCosto) || 0;
   const costoConMarkup = costoUnitarioARS * (1 + markupCostoVal / 100);
   // Operaciones por Fuera: the list adds Costo D on top of the saved cost, so the preview's profit does too.
-  // A TN shipping line (`sin_costo_d`) is the carrier's charge: taken as is, never × Costo D.
+  // A shipping line (`sin_costo_d`) costs what we pay for it: taken as is, never × Costo D.
   const conCostoD = porFuera && !operacion.sin_costo_d;
   // Costo D of the document's date (dated admin constant, sent by the list). Without it the Costo D is unknown: no
   // preview of Costo D, profit or markup (`sinFactorD`), never a guessed factor.

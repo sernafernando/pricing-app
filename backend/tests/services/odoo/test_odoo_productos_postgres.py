@@ -12,10 +12,6 @@ from pathlib import Path
 from typing import Any, Optional
 
 import pytest
-from sqlalchemy import text
-from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session, sessionmaker
-
 from app.models.combo_componente import ComboComponente
 from app.models.configuracion import Configuracion
 from app.models.odoo_producto import OBSERVADO, PENDIENTE, SINCRONIZADO, OdooProducto
@@ -28,12 +24,18 @@ from app.models.tb_item import TBItem
 from app.models.tb_item_taxes import TBItemTaxes
 from app.models.tb_subcategory import TBSubCategory
 from app.models.tb_tax_name import TBTaxName
+from app.models.trial_product import FIRST_TRIAL_ITEM, TrialProduct, TrialProductPart
 from app.scripts import odoo_productos as script
+from app.services import trial_products
 from app.services.combos.componentes import CombosNoSincronizados
 from app.services.odoo import productos as servicio
 from app.services.odoo.rpc import Identidad, OdooNoConfigurado, OdooNoResponde, OdooPermiso, OdooValidacion
 from app.workers.context import WorkerContext
 from app.workers.handlers.odoo_productos import handler
+from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session, sessionmaker
+
 from tests.services.ml_ads.test_contributions_migration import run_migration, throwaway_schema
 
 pytestmark = pytest.mark.postgres
@@ -54,6 +56,8 @@ _TABLAS = [
         ProductoPropio,
         ComboComponente,
         Configuracion,
+        TrialProduct,
+        TrialProductPart,
     )
 ]
 EAN_A, EAN_B = "4006381333931", "5901234123457"
@@ -779,3 +783,83 @@ def test_the_migration_matches_the_model_and_its_downgrade_drops_it() -> None:
         run_migration(eng, "downgrade", _PATH)
         with eng.connect() as conn:
             assert conn.execute(text("SELECT to_regclass('odoo_productos')")).scalar() is None
+
+
+UNIT, UNLIMITED, PC = FIRST_TRIAL_ITEM, FIRST_TRIAL_ITEM + 1, FIRST_TRIAL_ITEM + 2
+
+
+def add_trial_products(sesion) -> None:
+    with sesion() as db:
+        for item_id, code, units, needs_serial, active in (
+            (UNIT, "PRUEBA-SERIE", 10, True, True),
+            (UNLIMITED, "PRUEBA-ILIMITADO", None, False, True),
+            (PC, "PRUEBA-PC", None, False, False),
+        ):
+            db.add(
+                TrialProduct(
+                    item_id=item_id,
+                    code=code,
+                    name=f"{code} de prueba",
+                    ean={UNIT: "2900000000018", UNLIMITED: "2900000000025", PC: "2900000000032"}[item_id],
+                    vat="10.5" if item_id == PC else "21",
+                    cost=1,
+                    price=2,
+                    units=units,
+                    needs_serial=needs_serial,
+                    active=active,
+                )
+            )
+        db.flush()
+        db.add(TrialProductPart(item_id=PC, part_item_id=UNIT, quantity=1))
+
+
+def switch_trial_products(sesion, value: str) -> None:
+    with sesion() as db:
+        db.merge(Configuracion(clave=trial_products.ODOO_SWITCH, valor=value, tipo="string"))
+
+
+@pytest.mark.parametrize("value", [None, "apagada"])
+def test_no_run_sends_a_trial_product_until_their_own_switch_is_on(sesion, odoo, value) -> None:
+    """Neither the first load nor the one of every 30 minutes, which is on in production."""
+    _item(sesion, 1)
+    add_trial_products(sesion)
+    if value:
+        switch_trial_products(sesion, value)
+    assert servicio.ejecutar(aplicar=True).creados == 1
+    result = handler.run(WorkerContext(stop_requested=lambda: False, deadline=datetime.now(UTC) + timedelta(minutes=4)))
+    assert (result.success, result.detail["creados"]) == (True, 0)
+    assert ([p["pricing_item_id"] for p in odoo.productos.values()], list(_filas(sesion))) == ([1], [1])
+
+
+def test_a_trial_product_goes_with_its_own_data_and_no_gbp_number(sesion, odoo) -> None:
+    _item(sesion, 1)
+    add_trial_products(sesion)
+    switch_trial_products(sesion, trial_products.ODOO_ON)
+    odoo.con_stock = True
+
+    assert servicio.ejecutar(aplicar=True).creados == 4
+
+    sent = {i: odoo.por_numero(i) for i in (UNIT, UNLIMITED, PC)}
+    assert {i: (p["type"], p["is_storable"], p["tracking"], p["active"]) for i, p in sent.items()} == {
+        UNIT: ("consu", True, "serial", True),
+        UNLIMITED: ("service", False, "none", True),
+        PC: ("consu", False, "none", False),
+    }
+    assert (sent[UNIT]["default_code"], sent[UNIT]["barcode"]) == ("PRUEBA-SERIE", "2900000000018")
+    assert sent[UNIT]["taxes_id"] != sent[PC]["taxes_id"]
+    with sesion() as db:
+        assert (db.get(OdooProducto, UNIT).gbp_item_id, db.get(OdooProducto, 1).gbp_item_id) == (None, 1)
+    assert servicio.ejecutar(aplicar=True).sin_cambios == 4
+
+
+def test_turning_their_switch_off_leaves_the_trial_products_that_are_in_odoo(sesion, odoo) -> None:
+    _item(sesion, 1)
+    add_trial_products(sesion)
+    switch_trial_products(sesion, trial_products.ODOO_ON)
+    servicio.ejecutar(aplicar=True)
+    before = (_filas(sesion), {i: dict(p) for i, p in odoo.productos.items()})
+    switch_trial_products(sesion, "apagada")
+    odoo.escrituras.clear()
+    summary = servicio.ejecutar(aplicar=True)
+    assert (summary.sin_cambios, summary.perdidos, odoo.escrituras) == (1, 0, [])
+    assert (_filas(sesion), odoo.productos) == before

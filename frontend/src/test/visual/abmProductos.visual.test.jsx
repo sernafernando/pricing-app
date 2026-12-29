@@ -14,12 +14,13 @@ import { setTheme } from './visualHelpers';
 import AbmProductos from '../../pages/AbmProductos';
 import {
   productoCategoriasAPI,
+  productoImagenesAPI,
   productoMaestroAPI,
   productoMarcasAPI,
   productoSpecsAPI,
   productoTnVinculosAPI,
 } from '../../services/api';
-import { CAMPOS_SPECS, CATEGORIAS, LISTA, MAESTRO, MARCAS, SPECS_4874, SPECS_BASE, SPECS_VARIANTE, TOTALES, VINCULOS } from './abmProductosFixtures';
+import { CAMPOS_SPECS, CATEGORIAS, IMAGENES, LISTA, MAESTRO, MARCAS, SPECS_4874, SPECS_BASE, SPECS_VARIANTE, TOTALES, VINCULOS } from './abmProductosFixtures';
 
 // The page asks one permission (nubimetrics.ver, the ficha's Mercado tab): without it, the ficha as before.
 vi.mock('../../contexts/PermisosContext', () => ({
@@ -50,6 +51,7 @@ vi.mock('../../services/api', () => ({
   default: { get: vi.fn() },
   productoMaestroAPI: { listar: vi.fn(), leer: vi.fn(), guardar: vi.fn() },
   productoSpecsAPI: { leer: vi.fn(), guardar: vi.fn(), precargar: vi.fn(), valores: vi.fn(), campos: vi.fn() },
+  productoImagenesAPI: { leer: vi.fn(), subirFoto: vi.fn(), subirLogo: vi.fn(), volverAlLogoDeFabrica: vi.fn(), marcarPantalla: vi.fn(), foto: vi.fn(), imagen: vi.fn(), zip: vi.fn() },
   productoTnVinculosAPI: { leer: vi.fn(), candidatos: vi.fn(), vincular: vi.fn() },
   productoMarcasAPI: { listar: vi.fn() },
   productoCategoriasAPI: { listar: vi.fn() },
@@ -70,6 +72,15 @@ beforeEach(() => {
   productoMarcasAPI.listar.mockResolvedValue({ data: MARCAS });
   productoCategoriasAPI.listar.mockResolvedValue({ data: CATEGORIAS });
 });
+
+// A drawn notebook on white: the real photos are not public.
+const notebook = (pantalla, alto = 1000) =>
+  new Blob(
+    [
+      `<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="${alto}" viewBox="0 0 1200 ${alto}"><rect width="1200" height="${alto}" fill="white"/><rect x="170" y="50" width="860" height="560" fill="dimgray"/><rect x="182" y="70" width="836" height="526" fill="${pantalla}"/><path d="M170 610h860l110 320H60z" fill="gray"/></svg>`,
+    ],
+    { type: 'image/svg+xml' },
+  );
 
 const sinScrollHorizontal = () => expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(window.innerWidth);
 
@@ -130,6 +141,21 @@ describe.each([
     await expect.element(screen.getByRole('region', { name: 'Cambios en las variantes' })).toBeVisible();
     sinScrollHorizontal();
     await shot('base');
+  });
+
+  it('shows the photo with its marked screen and the image of each product', async () => {
+    productoImagenesAPI.leer.mockResolvedValue({ data: IMAGENES });
+    productoImagenesAPI.foto.mockResolvedValue({ data: notebook('black') });
+    productoImagenesAPI.imagen.mockImplementation((_base, id) => Promise.resolve({ data: notebook(id % 2 ? 'steelblue' : 'black', 1200) }));
+    const screen = await abrir(SPECS_BASE, 'Imágenes');
+    await expect.element(screen.getByAltText('Foto de la base')).toBeVisible();
+    await expect.element(screen.getByText('No se entiende «OB». Faltan RAM, disco y sistema')).toBeVisible();
+    await expect.poll(() => document.querySelectorAll('img[alt^="Imagen de"]').length).toBe(IMAGENES.listas);
+    const foto = document.querySelector('img[alt="Foto de la base"]').getBoundingClientRect();
+    const puntos = document.querySelector('svg[viewBox="0 0 1200 1000"]').getBoundingClientRect();
+    expect(Math.abs(foto.height - puntos.height)).toBeLessThan(1);
+    sinScrollHorizontal();
+    await shot('imagenes');
   });
 
   it('shows a variant with the data of its base', async () => {

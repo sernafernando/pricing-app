@@ -10,6 +10,7 @@ Callers (frontend; MCP `lectura.py` keeps the same permissions; no script, worke
   `ordenes.ver_preparacion`. Marking pre-armed: the tab's button, `produccion.marcar_prearmado`. The banlist writes
   already asked for an admin.
 - `/codigos-postales/*`: the Códigos postales tab (`envios_flex.ver_codigos_postales`), which also edits and imports.
+- `/logisticas-zonas`: the same tab's matrix; written by whoever manages the logísticas.
 - `/logisticas`, `/transportes`: read by the Envíos Flex, Etiquetas ML, Export and Pistoleado tabs and
   /config-operaciones; written by Envíos Flex's Logísticas modal (`envios_flex.gestionar_logisticas`) and
   /config-operaciones (`envios_flex.config`).
@@ -54,6 +55,20 @@ ENDPOINTS: list[tuple[str, str, dict | None, list[str] | str]] = [
     ("GET", "/api/codigos-postales", None, [PERMISO_CODIGOS_POSTALES]),
     ("GET", "/api/codigos-postales/estadisticas", None, [PERMISO_CODIGOS_POSTALES]),
     ("PUT", "/api/codigos-postales/{cp}/cordon", {"cordon": "CABA"}, [PERMISO_CODIGOS_POSTALES]),
+    (
+        "PUT",
+        "/api/codigos-postales/barrio",
+        {"codigos_postales": ["1000"], "barrio": "Balvanera"},
+        [PERMISO_CODIGOS_POSTALES],
+    ),
+    ("GET", "/api/logisticas-zonas", None, [PERMISO_CODIGOS_POSTALES]),
+    ("GET", "/api/logisticas-zonas/historial", None, [PERMISO_CODIGOS_POSTALES]),
+    (
+        "PUT",
+        "/api/logisticas-zonas/{logistica}",
+        {"codigos_postales": ["1000"], "hace": False},
+        PERMISOS_LOGISTICAS_ESCRITURA,
+    ),
     ("GET", "/api/logisticas", None, PERMISOS_LOGISTICAS_LECTURA),
     ("POST", "/api/logisticas", {"nombre": "Logistica Nueva"}, PERMISOS_LOGISTICAS_ESCRITURA),
     ("PUT", "/api/logisticas/{logistica}", {"pistoleado_asigna": True}, PERMISOS_LOGISTICAS_ESCRITURA),

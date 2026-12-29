@@ -11,6 +11,35 @@
   gap: 8px;
 }
 
+/* Which day the list is of: always in sight, and marked when it is not today's. */
+.dia {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+}
+
+.diaProximo {
+  padding: 10px 12px;
+  border: 1px solid var(--brand-primary);
+  border-left-width: 4px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-secondary);
+}
+
+.diaTexto {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  margin: 0;
+  color: var(--text-primary);
+}
+
+.retenidas {
+  color: var(--text-secondary);
+}
+
 .segmentos {
   display: inline-flex;
   border: 1px solid var(--border-primary);
@@ -317,4 +346,20 @@
   margin: 0;
   color: var(--text-secondary);
   font-size: var(--font-sm);
+}
+
+/* On a phone the product's name takes its own line, instead of one letter per line next to the button. */
+@media (max-width: 600px) {
+  .productoFila {
+    flex-wrap: wrap;
+  }
+
+  .productoNombre {
+    flex-basis: calc(100% - 40px);
+  }
+}
+
+.fueraDeZona {
+  color: var(--text-primary);
+  font-size: 0.85em;
 }
