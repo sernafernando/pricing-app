@@ -26,6 +26,10 @@ class SerialUnit(Base):
     oc_poh_id = Column(BigInteger, nullable=True)
     pod_id = Column(BigInteger, nullable=True)
 
+    # GBP's record of a unit nobody loaded here: scanned in a sale, and GBP said it was free. It is not Pricing's stock.
+    # Loading it from its purchase makes it Pricing's, and this goes back to empty.
+    gbp_is_id = Column(BigInteger, nullable=True)
+
     # The user is the session's; the operator, whoever typed the PIN on that shared computer. Nobody loaded the trial
     # products' ones: they came with a migration.
     usuario_id = Column(Integer, ForeignKey("usuarios.id", ondelete="RESTRICT"), nullable=True)

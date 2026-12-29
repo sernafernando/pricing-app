@@ -15,6 +15,7 @@ ValidationMotivo = Literal[
     "AlreadyInSaleOrder",
     "AlreadyInvoiced",
     "NoDisponible",
+    "InPricingSale",
 ]
 
 
@@ -87,6 +88,8 @@ class ValidateSerialResponse(BaseModel):
     usado_en_soh_id: Optional[int] = None
     usado_en_factura: Optional[int] = None
     usado_en_factura_soh_id: Optional[int] = None
+    # InPricingSale: la venta de Pricing que tiene esa unidad (vacío: salió antes de que se anotara en cuál)
+    usado_en_venta_id: Optional[int] = None
 
 
 # --- Crear y editar prearmado ---

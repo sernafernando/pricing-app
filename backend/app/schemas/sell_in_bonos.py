@@ -162,7 +162,7 @@ class SellInBonoGrupoIn(BaseModel):
 
 class SellInBonoItemFacturaIn(BaseModel):
     """An item of an invoice bonus's list: at most one of its own `porcentaje` / `monto_unit`, a `grupo` (a group's
-    name) or `sin_descuento`; none: the bonus's value."""
+    name) or `sin_descuento`; none: the bonus's value (nothing when it has none)."""
 
     model_config = ConfigDict(extra="forbid")
 

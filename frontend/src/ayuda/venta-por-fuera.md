@@ -64,6 +64,23 @@ Al abrir una venta guardada aparece la caja **Factura** (al costado en la comput
   - **Corregir los datos y volver a facturar**, si la venta sigue y lo que estaba mal era el cliente, el CUIT, un producto o un precio. Vuelve a ser un borrador con el mismo número: corregila, guardala y tocá **Facturar**.
   - **Anular la venta**, si ya no hay venta.
 
+## Pistolear antes de facturar
+
+> Está apagado hasta que se decida usarlo. Mientras tanto esto no aparece y la venta se factura como siempre.
+
+Al abrir una venta guardada, arriba de los productos dice cuántas unidades faltan y cuáles. **No se puede facturar hasta que estén todas**: la caja **Factura** dice qué falta de cada producto y, cuando está completa, **Lista para facturar**. Se puede dejar por la mitad y seguir después, y varias personas pueden pistolear la misma venta. El depósito también la puede pistolear, sin ver los precios, en **Operaciones → Seriar productos → Ventas**.
+
+- **Lleva serie:** pistoleá la serie de cada caja. Una unidad va en una sola venta. Si nadie la cargó en Pricing, se le pregunta a GBP en el momento: entra solo si está libre, es de ese producto y está en un depósito de venta. Si no, dice por qué.
+- **No lleva serie:** pistoleá el EAN de una y, si hay más iguales, escribí cuántas quedan y tocá **Sumar iguales**.
+- **PC o combo:** se pistolea cada parte. Si ya está armado en **Prearmado**, pistoleá su código (PRE-2026-7) y entran todas las partes juntas. Una unidad que está en un prearmado no se vende suelta.
+- **GBP no contestó:** no se sabe si la unidad está libre y no se suma nada. Probá de nuevo en un minuto.
+- **La caja no tiene EAN:** tocá **No tiene EAN**, elegí el producto y contá. Queda anotado quién lo hizo a mano.
+- **Te equivocaste:** la cruz saca una serie, o vuelve a cero lo contado de ese producto.
+- **Cambiaste la venta después de pistolear:** guardala. Si ahora lleva menos, te dice qué sobra: sacalo con la cruz.
+- **Anulás la venta:** sus unidades quedan libres para otra, salvo que el envío ya haya salido.
+
+Una vez facturada, sus unidades no se cambian. **La nota de crédito no las libera:** si el cliente devuelve una, se puede vender de nuevo cuando el depósito la pistolea en **Control Depósito** y RMA la marcó apta para la venta (Nuevo, Sí pero con detalles, Outlet o Full). En la venta queda como **devuelta**. Si la unidad es de GBP, también tiene que volver en GBP.
+
 ## Envío
 
 Si está habilitado, al abrir una venta guardada aparece la caja **Envío**, debajo de **Factura**. El envío se puede cargar **antes de facturar**. Mientras la página está en pruebas, viene apagado: los envíos son de verdad y los vería Preparación.

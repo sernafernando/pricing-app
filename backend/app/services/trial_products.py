@@ -62,6 +62,17 @@ def search(db: Session, query: str, limit: int) -> list[TrialProduct]:
     )
 
 
+def names(db: Session, item_ids: Iterable[int]) -> dict[int, tuple[str, str]]:
+    """The EAN and the name of the trial ones among those, as GBP gives them for a real product."""
+    return {i: (p.ean, p.name) for i, p in read(db, item_ids).items()}
+
+
+def by_ean(db: Session, eans: Iterable[str]) -> dict[str, tuple[int, str]]:
+    """The trial products with those EANs: which one and its name."""
+    rows = db.scalars(select(TrialProduct).where(TrialProduct.ean.in_(set(eans))))
+    return {p.ean: (p.item_id, p.name) for p in rows}
+
+
 def read(db: Session, item_ids: Iterable[int]) -> dict[int, TrialProduct]:
     """By id, the inactive ones too. Asks nothing when none of them is a trial one."""
     wanted = {i for i in item_ids if is_trial(i)}

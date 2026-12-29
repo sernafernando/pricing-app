@@ -27,6 +27,7 @@ import {
   modosNoDisponibles,
   MONTO_TOTAL_RETIRADO,
   totalRetirado,
+  pideMonto,
   puedeCompartir,
   repartePorCriterio,
 } from './tacticalLineas';
@@ -282,6 +283,12 @@ function Incluye({ linea, n, marcas, categorias, abierto, onAbrir, onCerrar, cam
   );
 }
 
+/** What the amount of an invoice line with its items grid is for, or where it goes when the line asks for none. */
+function ayudaDelMonto(linea) {
+  if (!pideMonto(linea)) return 'Se carga en cada producto';
+  return linea.modo === 'por_unidad' ? 'Para los productos sin monto' : 'Resto de la factura';
+}
+
 export default function TacticalLinea({
   linea,
   n,
@@ -294,6 +301,7 @@ export default function TacticalLinea({
   onAbrir,
   onCerrar,
   onCambiar,
+  onGrillas,
   onDuplicar,
   onEliminar,
   contadores = 1, // caps per line: one per store or channel when the cap is not shared (`contadoresDelTope`)
@@ -343,18 +351,20 @@ export default function TacticalLinea({
       {/* Amounts and caps are text read as typed in Argentina ("3000,5", "1.500"): a number input would read the dot
           as a decimal point. */}
       <div className={styles.monto}>
-        <input
-          className={`${styles.num} ${falta('monto') ? styles.numFalta : ''}`}
-          type="text"
-          inputMode="decimal"
-          autoComplete="off"
-          placeholder="—"
-          aria-label={`Monto de la línea ${n}`}
-          aria-invalid={falta('monto') || undefined}
-          value={linea.monto}
-          onChange={(e) => cambiar({ monto: e.target.value })}
-        />
-        {conGrilla(linea) && <span className={styles.help}>Resto de la factura</span>}
+        {pideMonto(linea) && (
+          <input
+            className={`${styles.num} ${falta('monto') ? styles.numFalta : ''}`}
+            type="text"
+            inputMode="decimal"
+            autoComplete="off"
+            placeholder="—"
+            aria-label={`Monto de la línea ${n}`}
+            aria-invalid={falta('monto') || undefined}
+            value={linea.monto}
+            onChange={(e) => cambiar({ monto: e.target.value })}
+          />
+        )}
+        {conGrilla(linea) && <span className={styles.help}>{ayudaDelMonto(linea)}</span>}
         <Seg
           size="xxs"
           label={`Unidad del monto, línea ${n}`}
@@ -444,6 +454,7 @@ export default function TacticalLinea({
             operacion={operacion}
             linea={linea}
             moneda={moneda}
+            onGrillas={onGrillas}
             onCambiar={(lista) =>
               cambiar({ facturas: linea.facturas.map((f) => (f.id === operacion.id ? { ...f, lista } : f)) })
             }

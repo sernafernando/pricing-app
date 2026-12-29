@@ -25,6 +25,7 @@ from app.models.rma_control_deposito_item import ControlDepoItem
 from app.models.operador import Operador
 from app.models.operador_actividad import OperadorActividad
 from app.models.usuario import Usuario
+from app.services import sale_units
 
 logger = logging.getLogger(__name__)
 
@@ -245,6 +246,9 @@ class ControlDepositoService:
         else:
             raise HTTPException(400, f"Estado '{entry.estado}' no permite escaneo")
 
+        # A unit sold in Pricing: back in the depot, it can be sold again if RMA marked it fit for sale.
+        sellable = sale_units.give_back(self.db, entry, user.id)
+
         # Audit trail in RMA historial
         self.db.add(
             RmaCasoHistorial(
@@ -274,6 +278,7 @@ class ControlDepositoService:
             "message": (
                 f"{entry.serial_number or 'Sin serie'} · {entry.numero_caso} → "
                 f"{'Depósito' if entry.estado == 'deposito' else 'RMA'}"
+                f"{f'. {sellable}' if sellable else ''}"
             ),
         }
 

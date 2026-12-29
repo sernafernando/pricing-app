@@ -87,6 +87,7 @@ export default function OrderCorrect({ order, options, onClose }) {
             {again ? <AlertTriangle size={14} /> : <Info size={14} />}
             <span>
               {again ? 'Cambiaron los productos: hay que aprobarlo de nuevo.' : 'Los productos no cambian: el pedido nuevo sigue aprobado.'}
+              {!again && moved && ' Si cambió el IVA de alguno, cambia el total y hay que aprobarlo de nuevo.'}
             </span>
           </div>
           {error && <div className={styles.errorBanner} role="alert">{error}</div>}

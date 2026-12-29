@@ -7,6 +7,7 @@ import {
   alcanceDeLinea,
   alternarFactura,
   conAlcance,
+  conModo,
   conLineaDeLaPantalla,
   copiarLinea,
   cuerpoDe,
@@ -21,7 +22,9 @@ import {
   faltantesDeForm,
   faltantesDeLinea,
   porFactura,
+  pideMonto,
   problemaDe,
+  productosSinMonto,
   puedeCompartir,
   topesDeLineas,
   unidadesDelTope,
@@ -309,7 +312,7 @@ describe('an invoice line on an operation with several invoices (varias facturas
   it('a % or per-unit invoice line always sends its item list, empty without one; a whole-invoice total never does', () => {
     // A full edit that leaves `grupos` / `items` out keeps the stored list (PR-A `_con_listas_guardadas`): `[]` clears.
     const lista = { grupos: [{ nombre: 'Fijo', tipo: 'por_unidad', valor: '0,5', reparto: '' }], items: { 4601: { tipo: 'grupo', grupo: 'Fijo', cuota: null }, 4700: { tipo: 'linea' } } };
-    const conLista = linea({ alcance: 'factura', modo: 'por_unidad', monto: '2', facturas: [{ ...otra, lista }] });
+    const conLista = linea({ alcance: 'factura', modo: 'por_unidad', monto: '2', montoGuardado: true, facturas: [{ ...otra, lista }] });
     expect(cuerpoDe(SELL_IN, [conLista]).body.lineas[0]).toEqual({
       alcance: 'factura',
       pedido_compra_id: 9002,
@@ -322,6 +325,78 @@ describe('an invoice line on an operation with several invoices (varias facturas
     const total = linea({ alcance: 'factura', modo: 'monto_total', monto: '850000', facturas: [{ ...otra, lista }] });
     expect(cuerpoDe(SELL_IN, [total]).body.lineas[0]).not.toHaveProperty('items');
     expect(cuerpoDe(SELL_IN, [total]).body.lineas[0]).not.toHaveProperty('grupos');
+  });
+
+  describe('a per-unit line asks for no amount (owner 2026-12-29)', () => {
+    const form = { ...SELL_IN, nombre: 'Epson', marcas: ['EPSON'] };
+    const lista = {
+      grupos: [],
+      items: {
+        4601: { tipo: 'por_unidad', valor: '3', codigo: 'T544' },
+        4700: { tipo: 'linea', codigo: 'USB' },
+        4800: { tipo: 'sin', codigo: 'HDMI' },
+      },
+    };
+    const porUnidad = (cambios = {}) =>
+      linea({ alcance: 'factura', modo: 'por_unidad', monto: '', facturas: [{ ...otra, lista }], ...cambios });
+
+    it('sends no amount and names the products left empty, not the ones marked without discount', () => {
+      expect(problemaDe(form, [porUnidad()])).toBeNull();
+      expect(faltantesDeLinea(form, porUnidad())).toEqual([]);
+      expect(productosSinMonto([porUnidad()])).toEqual(['USB']);
+      expect(cuerpoDe(form, [porUnidad()]).body.lineas[0]).toEqual({
+        alcance: 'factura',
+        pedido_compra_id: 9002,
+        modo_monto: 'por_unidad',
+        valor: null,
+        ...sinTope,
+        grupos: [],
+        items: [{ item_id: 4601, monto_unit: 3 }, { item_id: 4700 }, { item_id: 4800, sin_descuento: true }],
+      });
+    });
+
+    it('never sends the hidden amount of the kind it had before, which comes back with it', () => {
+      const antes = linea({ alcance: 'factura', modo: 'porcentaje', monto: '7', facturas: [{ ...otra, lista }] });
+      const ahora = conModo(antes, 'por_unidad');
+      expect(pideMonto(ahora)).toBe(false);
+      expect(cuerpoDe(form, [ahora]).body.lineas[0].valor).toBeNull();
+      expect(maximoACobrar({ ...ahora, topeUnidades: '10' })).toBeNull();
+      const vuelta = conModo(ahora, 'porcentaje');
+      expect(cuerpoDe(form, [vuelta]).body.lineas[0].valor).toBe(7);
+      expect(productosSinMonto([vuelta])).toEqual([]);
+    });
+
+    it('a line where no product has an amount has nothing to save', () => {
+      const vacio = 'Hay 1 línea sin ningún producto con monto. Completala o eliminala.';
+      const sinNada = { ...lista, items: { 4700: lista.items[4700], 4800: lista.items[4800] } };
+      expect(problemaDe(form, [porUnidad({ facturas: [otra] })])).toBe(vacio);
+      expect(problemaDe(form, [porUnidad({ facturas: [{ ...otra, lista: sinNada }] })])).toBe(vacio);
+      // One contract line per operation: each one needs a product with an amount.
+      expect(problemaDe(form, [porUnidad({ facturas: [{ ...otra, lista }, conDos] })])).toBe(vacio);
+      expect(faltantesDeLinea(form, porUnidad({ facturas: [otra] }))).toEqual(['incluye']);
+    });
+
+    it('a stored line with its amount keeps it, also in a copy; cleared, its products without one are left empty', () => {
+      const guardada = porUnidad({ monto: '1,25', montoGuardado: true });
+      expect(pideMonto(guardada)).toBe(true);
+      expect(productosSinMonto([guardada])).toEqual([]);
+      expect(cuerpoDe(form, [guardada]).body.lineas[0].valor).toBe(1.25);
+      expect(cuerpoDe(form, [copiarLinea(guardada)]).body.lineas[0].valor).toBe(1.25);
+
+      const borrada = { ...guardada, monto: '' };
+      expect(pideMonto(borrada)).toBe(true);
+      expect(problemaDe(form, [borrada])).toBeNull();
+      expect(productosSinMonto([borrada])).toEqual(['USB']);
+      expect(cuerpoDe(form, [borrada]).body.lineas[0].valor).toBeNull();
+      expect(problemaDe(form, [{ ...guardada, monto: '0' }])).toBe('Hay 1 línea sin monto. Completala o eliminala.');
+    });
+
+    it('a % line, and a per-unit one on products, still ask for theirs', () => {
+      const sinMonto = 'Hay 1 línea sin monto. Completala o eliminala.';
+      expect(problemaDe(form, [porUnidad({ modo: 'porcentaje' })])).toBe(sinMonto);
+      const deProductos = linea({ alcance: 'productos', modo: 'por_unidad', monto: '', productos: [{ item_id: 1, codigo: 'A' }] });
+      expect(problemaDe({ ...form, fechaDesde: '2026-11-01', fechaHasta: '2026-11-30' }, [deProductos])).toBe(sinMonto);
+    });
   });
 
   it('an item or group value the backend would refuse stops the save', () => {

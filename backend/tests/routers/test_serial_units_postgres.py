@@ -70,11 +70,14 @@ def _counted(
     day: str = "2027-01-10T03:00:00+00:00",
     state: str = "controlado",
 ) -> int:
-    """A purchase counted at that moment (by default, the first minute of the day it was turned on)."""
+    """A purchase counted at that moment (by default, the first minute of the day it was turned on). One from before and
+    not controlled was still open when it was turned on."""
     pedido_id = _purchase(db, number, state)
     for pod_id, (item_id, arrived) in enumerate(units, start=1):
         _arrive(db, pedido_id, arrived, item_id, pod_id)
     db.query(PedidoCompraIngreso).filter_by(pedido_id=pedido_id).update({"created_at": datetime.fromisoformat(day)})
+    if day == BEFORE and state != "controlado":
+        db.merge(Configuracion(clave=serial_loading.OPEN, valor=str(pedido_id)))
     db.commit()
     return pedido_id
 
@@ -300,6 +303,21 @@ def test_the_switch(world: Session, monkeypatch: pytest.MonkeyPatch, capsys: pyt
     today = datetime.now(UTC)
     assert run("--encender") != "Seriar productos: APAGADO."
     assert abs((serial_loading.since(world) - today.date()).days) <= 1
+
+
+def test_turning_it_on_takes_the_ones_still_open(world: Session, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
+    """The one that is controlled that day has its serials in GBP; one opened later was counted since."""
+    monkeypatch.setattr(serials_switch, "get_background_db", lambda: nullcontext(world))
+    waiting, _done = (
+        _counted(world, n, (MONITOR, 1), day=BEFORE, state=s) for n, s in ((1, "recibido"), (2, "controlado"))
+    )
+    world.query(Configuracion).delete()
+    serials_switch.main(["--encender", "--desde", "2027-01-10"])
+    assert world.get(Configuracion, serial_loading.OPEN).valor == str(waiting)
+    _counted(world, 3, (MONITOR, 1), day=BEFORE)
+    world.query(PedidoCompra).update({"estado": "con_faltantes"})
+    serials_switch.main(["--encender"])  # already on: the same ones
+    assert [p.id for p in serial_loading.purchases(world).purchases] == [waiting]
 
 
 def _step(eng: Engine, step: str) -> None:

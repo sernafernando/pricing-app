@@ -46,6 +46,7 @@ export const withCharges = (...charges) =>
 const answer = (shipments, changes = {}) => ({
   enabled: true,
   can_load: true,
+  shows_charge: true,
   shipments,
   prefill: {
     receiver_name: 'Comercio Demo SA',
@@ -75,5 +76,10 @@ export const SHIPMENTS = {
     [{ ...SHIPMENT, can_correct: false, flag: 'envio_cancelado', flag_reason: 'Se anuló la venta N° 41: Se arrepintió' }],
     CLOSED,
   ),
+  // Who scans the units and does not enter sales.
+  depot: answer([{ ...SHIPMENT, can_correct: false, charge: null, cost: null, cost_source: null }], {
+    ...CLOSED,
+    shows_charge: false,
+  }),
   onItsWay: answer([{ ...SHIPMENT, can_correct: false, status: 'shipped', scanned_at: '2026-12-29T12:14:00Z' }], CLOSED),
 };

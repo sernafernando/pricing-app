@@ -14,9 +14,12 @@
  * reaches ONLY them: an invoiced item without a row gets nothing and is flagged "Ítem nuevo sin cargar" (owner L3, Q4
  * "opción 2") until someone gives it a value, a group, "Usar el de la línea" or "Sin descuento". The first action on an
  * operation without a list writes every row of the grid, each with the line's value, then applies itself.
+ *
+ * On a per-unit line with no amount of its own (`sinMontoPropio`, owner 2026-12-29) a `linea` item is an empty one: it
+ * gets no discount, and the screen names it before saving. Each item keeps its `codigo` for that.
  */
 
-import { REPARTOS, numeroDe } from './tacticalLineas';
+import { REPARTOS, montoDe, numeroDe, sinMontoPropio } from './tacticalLineas';
 
 export const LISTA_VACIA = { grupos: [], items: {} };
 
@@ -41,9 +44,23 @@ export function listaDeGuardada(grupos = [], items = []) {
   };
   return {
     grupos: grupos.map((g) => ({ nombre: g.nombre, tipo: g.tipo, valor: texto(g.valor), reparto: g.reparto_criterio ?? '' })),
-    items: Object.fromEntries(items.map((i) => [i.item_id, deItem(i)])),
+    items: Object.fromEntries(items.map((i) => [i.item_id, { ...deItem(i), codigo: i.codigo ?? undefined }])),
   };
 }
+
+/** Whether some item has an amount, its own or its group's. */
+export const tieneAlgunMonto = (lista) => Object.values(lista?.items ?? {}).some((v) => v.tipo !== 'linea' && v.tipo !== 'sin');
+
+/**
+ * The items left empty, by code: the rows the grid shows empty, one of a later invoice ("sin cargar") too, or the
+ * list's own while the grid (`{ filas, facturado }`) is not loaded.
+ */
+export const vaciosDe = (lista, grilla) =>
+  grilla
+    ? grilla.filas.filter((f) => ['linea', 'sin_cargar'].includes(estadoDe(lista, f, grilla.facturado).tipo)).map((f) => f.codigo)
+    : Object.entries(lista?.items ?? {})
+        .filter(([, v]) => v.tipo === 'linea')
+        .map(([id, v]) => v.codigo ?? `Ítem ${id}`);
 
 /**
  * The contract's `grupos` / `items` of a list, both always sent for a line that shows the grid: a full edit that
@@ -92,7 +109,7 @@ function sinGruposVacios(lista) {
 /** The first action on an operation without a list writes every row of the grid with the line's value. */
 function sembrada(lista, filas) {
   if (tieneLista(lista)) return lista;
-  return { grupos: [...(lista?.grupos ?? [])], items: Object.fromEntries(filas.map((f) => [f.item_id, { tipo: 'linea' }])) };
+  return { grupos: [...(lista?.grupos ?? [])], items: Object.fromEntries(filas.map((f) => [f.item_id, { tipo: 'linea', codigo: f.codigo }])) };
 }
 
 /** The fixed shares of these groups go: they no longer hold (the save fixes them again). */
@@ -109,7 +126,7 @@ function conValor(lista, filas, ids, valor) {
   if (valor.grupo) tocados.add(valor.grupo);
   const items = { ...base.items };
   ids.forEach((id) => {
-    items[id] = { ...valor };
+    items[id] = { ...valor, codigo: filas.find((f) => f.item_id === id)?.codigo ?? items[id]?.codigo };
   });
   return sinGruposVacios(sinCuotas({ ...base, items }, tocados));
 }
@@ -127,6 +144,10 @@ export const ponerValor = (lista, filas, ids, tipo, valor) => conValor(lista, fi
 export const sinDescuento = (lista, filas, ids) => conValor(lista, filas, ids, { tipo: 'sin' });
 /** "Usar el de la línea": the item takes the line's value (its row stays, so it is no longer "sin cargar"). */
 export const usarLinea = (lista, filas, ids) => conValor(lista, filas, ids, { tipo: 'linea' });
+
+/** An amount typed on a row of a per-unit line with none of its own; clearing it leaves the item empty. */
+export const escribirMonto = (lista, filas, id, valor) =>
+  valor.trim() === '' ? usarLinea(lista, filas, [id]) : ponerValor(lista, filas, [id], 'por_unidad', valor);
 
 export const cambiarGrupo = (lista, nombre, cambios) =>
   sinCuotas(
@@ -217,7 +238,7 @@ export function previsualizar({ datos, lista, linea, moneda }) {
   if (!datos?.facturado || !datos.items.length) return null;
   const monedaFactura = datos.moneda;
   const tc = Number(datos.tipo_cambio);
-  const valorLinea = numeroDe(linea.monto);
+  const valorLinea = montoDe(linea);
   const grupos = Object.fromEntries((lista?.grupos ?? []).map((g) => [g.nombre, g]));
   const porItem = {};
   const deGrupoTotal = {};
@@ -307,13 +328,14 @@ export function textoValor(tipo, valor, moneda) {
   return tipo === 'porcentaje' ? `${decimal(n)} %` : `${dinero2(moneda, n)} por unidad`;
 }
 
-/** "10 · 2 grupos, 1 propio, 1 sin descuento" (plus the items "sin cargar" when there are). */
-export function resumenDe(lista, filas, facturado) {
+/** "10 · 2 grupos, 1 propio, 1 sin descuento" (plus the items "sin cargar", and the empty ones, when there are). */
+export function resumenDe(lista, filas, facturado, linea = {}) {
   const cuenta = (n, uno, varios) => (n ? `${n} ${n === 1 ? uno : varios}` : null);
   const estados = filas.map((f) => estadoDe(lista, f, facturado).tipo);
   const partes = [
     cuenta(lista?.grupos?.length ?? 0, 'grupo', 'grupos'),
     cuenta(estados.filter((t) => t === 'porcentaje' || t === 'por_unidad').length, 'propio', 'propios'),
+    sinMontoPropio(linea) ? cuenta(estados.filter((t) => t === 'linea').length, 'sin monto', 'sin monto') : null,
     cuenta(estados.filter((t) => t === 'sin').length, 'sin descuento', 'sin descuento'),
     cuenta(estados.filter((t) => t === 'sin_cargar').length, 'ítem nuevo sin cargar', 'ítems nuevos sin cargar'),
     cuenta(filas.filter((f) => f.sin_porcentaje).length, 'sin % para costo SI', 'sin % para costo SI'),

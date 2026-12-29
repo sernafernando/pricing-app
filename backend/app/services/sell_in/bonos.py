@@ -230,7 +230,8 @@ class _Grupo:
 
 @dataclass(frozen=True)
 class _ItemLista:
-    """A row of an invoice bonus's item list: at most one of these is set; none takes the bonus's value."""
+    """A row of an invoice bonus's item list: at most one of these is set; none takes the bonus's value. A row with
+    none on a bonus with no value of its own is read as `sin_descuento` (`_sin_descuento`)."""
 
     porcentaje: Optional[Decimal] = None
     monto_unit: Optional[Decimal] = None
@@ -399,6 +400,16 @@ def tasas_bna_por_fecha(db: Session, fechas: Set[date]) -> Dict[date, Optional[D
     return tasas
 
 
+def _sin_valor(bono: SellInBonoMarca) -> bool:
+    """A per-unit invoice bonus with no amount of its own (owner 2026-12-29): only the items with one are paid."""
+    return bono.tipo == "por_unidad" and bono.monto_unit is None
+
+
+def _sin_descuento(bono: SellInBonoMarca, sin_descuento, monto_unit, porcentaje, grupo_id) -> bool:
+    """Whether an item's row gets nothing: marked so, or left with no value on a bonus that has none either."""
+    return bool(sin_descuento) or (_sin_valor(bono) and monto_unit is None and porcentaje is None and grupo_id is None)
+
+
 def _alcanzadas(
     bono: SellInBonoMarca,
     pedido: _Pedido,
@@ -408,13 +419,15 @@ def _alcanzadas(
 ) -> List[_Linea]:
     """The operation's lines the bonus reaches. No duplicate or non-positive units: the snapshot has
     UNIQUE(pedido_id, item_id) and CHECK(cantidad > 0). `lista`: the items an invoice bonus's item list pays (Q4:
-    only those); None: it has no list and reaches its whole invoice."""
+    only those); None: it has no list and reaches its whole invoice, or nothing without an amount of its own."""
     if bono.alcance == "categoria":
         return [linea for linea in lineas if linea.categoria == bono.categoria]
     if bono.alcance == "modelos":
         return [linea for linea in lineas if linea.item_id in modelos]
     if bono.alcance == "factura":
         if bono.pedido_id != pedido.id:
+            return []
+        if lista is None and _sin_valor(bono):
             return []
         return list(lineas) if lista is None else [linea for linea in lineas if linea.item_id in lista]
     return [
@@ -914,7 +927,8 @@ def _modelos_y_listas(
         i.bono_id, i.item_id, i.monto_unit, i.porcentaje, i.grupo_id, i.sin_descuento, i.cuota
     ).filter(i.bono_id.in_(list(bonos) or [-1])):
         if bonos[bid].alcance == "factura":
-            filas[bid][item_id] = _ItemLista(porcentaje, monto_unit, grupo_id, bool(sin_descuento), cuota)
+            sin = _sin_descuento(bonos[bid], sin_descuento, monto_unit, porcentaje, grupo_id)
+            filas[bid][item_id] = _ItemLista(porcentaje, monto_unit, grupo_id, sin, cuota)
         else:
             modelos[bid][item_id] = porcentaje if bonos[bid].tipo == "porcentaje" else monto_unit
     grupos: Dict[int, Dict[int, _Grupo]] = defaultdict(dict)
@@ -1052,10 +1066,14 @@ def bonos_que_alcanzan(db: Session, item_id: int) -> List[SellInBonoMarca]:
         db, [(b.tactical_id, b.tactical_linea) for b in bonos.values() if b.alcance == "factura"]
     )
     filas = {
-        bid: bool(sin_descuento)
-        for bid, sin_descuento in db.query(SellInBonoItem.bono_id, SellInBonoItem.sin_descuento).filter(
-            SellInBonoItem.bono_id.in_(list(bonos)), SellInBonoItem.item_id == item_id
-        )
+        bid: _sin_descuento(bonos[bid], *valores)
+        for bid, *valores in db.query(
+            SellInBonoItem.bono_id,
+            SellInBonoItem.sin_descuento,
+            SellInBonoItem.monto_unit,
+            SellInBonoItem.porcentaje,
+            SellInBonoItem.grupo_id,
+        ).filter(SellInBonoItem.bono_id.in_(list(bonos)), SellInBonoItem.item_id == item_id)
     }
     modelos = {bid for bid in filas if bonos[bid].alcance != "factura"}
     # An invoice bonus with an item list reaches the product only through a row that pays (Q4).
