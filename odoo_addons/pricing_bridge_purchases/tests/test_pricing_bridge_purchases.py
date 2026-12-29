@@ -6,6 +6,7 @@ from odoo.tests import new_test_user, tagged
 
 KEY = "TEST-01"
 DAY = "2026-12-01"
+BRANCH = "pricing_bridge_purchases.company_id"
 SUPPLIER, PRODUCT = 999999901, 999999902
 
 
@@ -52,14 +53,16 @@ class TestPricingBridgePurchases(TestArCommon):
         cls.product = cls.env["product.product"].create(
             {"name": "Demo product", "type": "consu", "pricing_item_id": PRODUCT, "purchase_method": "receive"}
         )
-        cls.user = new_test_user(
-            cls.env,
-            login="pbp_user",
-            groups="base.group_user,pricing_bridge_purchases.group_purchases",
-            company_id=cls.branch.id,
-            company_ids=[(6, 0, cls.branch.ids)],
-        )
-        cls.orders = cls.env["purchase.order"].with_user(cls.user).with_context(allowed_company_ids=cls.branch.ids)
+        cls.env["ir.config_parameter"].set_param(BRANCH, str(cls.branch.id))
+        cls.user, cls.other = (cls._person(login) for login in ("pbp_user", "pbp_other"))
+        # As a call from outside: with no company in it.
+        cls.orders = cls.env(user=cls.user, context={})["purchase.order"]
+
+    @classmethod
+    def _person(cls, login, groups="base.group_user,pricing_bridge_purchases.group_purchases"):
+        """As Pricing makes them: of the main company, and not of the branch."""
+        main = cls.main.ids
+        return new_test_user(cls.env, login=login, groups=groups, company_id=main[0], company_ids=[(6, 0, main)])
 
     def _send(self, key=KEY, fingerprint="a", total="121.00", currency="ARS"):
         line = {"item_id": PRODUCT, "name": "Demo", "quantity": 2, "unit_cost": "50", "discount": "0", "vat": "21"}
@@ -241,22 +244,53 @@ class TestPricingBridgePurchases(TestArCommon):
         self.assertTrue(self.orders.pricing_undo_payment(KEY, 1)["payments"][0]["undone"])
         self.assertEqual((self.orders.pricing_cancel(KEY)["state"], self._caja()), ("cancel", "0.00"))
 
-    def test_only_its_own_user_in_its_own_branch(self):
+    def test_each_thing_is_of_the_person_who_did_it(self):
         self._send()
-        with self.assertRaises(AccessError):
-            self.orders.with_user(self.env.ref("base.user_admin")).pricing_read([KEY])
-        in_main = new_test_user(
-            self.env,
-            login="pbp_main",
-            groups="base.group_user,pricing_bridge_purchases.group_purchases",
-            company_id=self.main.id,
-            company_ids=[(6, 0, self.main.ids)],
+        others = self.orders.with_user(self.other)
+        self.assertEqual(others.pricing_send(KEY, "a", {"lines": [1]})["name"], self._order().name)  # it was there
+        others.pricing_bill(KEY, "1-32", DAY)
+        self._pay()
+        order = self._order()
+        self.assertEqual(
+            [order.create_uid, order._pricing_bills().create_uid, order.pricing_payment_ids.create_uid],
+            [self.user, self.other, self.user],
         )
+
+    def test_the_group_gives_no_right_of_its_own(self):
+        self._send()
+        self.orders.pricing_bill(KEY, "1-33", DAY)
+        self._pay()
+        without = self._person("pbp_without", "base.group_user")
         with self.assertRaises(AccessError):
-            self.env["purchase.order"].with_user(in_main).pricing_sources()
-        # It has no right of its own over orders, invoices or payments.
-        for model in ("purchase.order", "account.move", "account.payment"):
-            self.assertFalse(self.env[model].with_user(self.user).has_access("write"))
+            self.orders.with_user(without).pricing_read([KEY])
+        self.assertEqual(self.user.company_ids, self.main)
+        for model in ("purchase.order", "account.move", "account.payment", "account.journal", "stock.picking"):
+            for right in ("read", "write", "create", "unlink"):
+                mine, usual = (self.env[model].with_user(who).has_access(right) for who in (self.user, without))
+                self.assertEqual(mine, usual, (model, right))
+                self.assertFalse(mine and right != "read", (model, right))
+        # Not even asking for the branch by hand.
+        with self.assertRaises(AccessError):
+            self.orders.with_context(allowed_company_ids=self.branch.ids).search([])
+
+    def test_only_in_the_branch_that_is_written(self):
+        self._send()
+        parameters = self.env["ir.config_parameter"]
+        gone = self.env["res.company"].search([], order="id desc", limit=1).id + 1000
+        for value in (False, "", "x", "0", "-1", str(self.main.id), str(gone)):
+            parameters.set_param(BRANCH, value)
+            for call in (self._send, self._pay, self.orders.pricing_sources, lambda: self.orders.pricing_read([KEY])):
+                with self.assertRaisesRegex(UserError, "sucursal"), self.env.cr.savepoint():
+                    call()
+        with self.assertRaises(AccessError):
+            parameters.with_user(self.user).set_param(BRANCH, str(self.branch.id))
+        sister = self.env["res.company"].create(
+            {"name": "Demo sister", "parent_id": self.main.id, "country_id": self.main.country_id.id}
+        )
+        parameters.set_param(BRANCH, str(sister.id))
+        self.assertEqual(self.orders.pricing_read([KEY]), {})
+        with self.assertRaises(AccessError), self.env.cr.savepoint():
+            self._pay()
 
     def test_the_main_company_does_not_see_it(self):
         self._send()

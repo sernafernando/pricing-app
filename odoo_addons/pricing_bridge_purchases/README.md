@@ -22,6 +22,10 @@ did not see the others is refused, and so is one bigger than what is owed, or an
 
 **The invoice may come before or after the payment.** They are matched when the second one arrives.
 
+**Each person with their own user.** Pricing calls with the key of whoever is acting, so Odoo has them as the author of
+the order, the invoice and the payment. The group gives no right over them, nor over the branch, that is not added to the
+person's companies: only these methods can be called. Who may do which step is decided in Pricing.
+
 **What is owed** = what is left of its invoices + what is not invoiced yet - payments without an invoice. It does not use
 Odoo's own "paid" label: with a payment method that has no account, Odoo gives the invoice as paid without moving the
 caja. Such a caja or bank is refused.
@@ -29,13 +33,13 @@ caja. Such a caja or bank is refused.
 ## Setting it up, once
 
 1. Install it, with a backup. It needs `pricing_bridge_links`.
-2. Make the user: internal, of **one branch only**, with its groups **written explicitly**: internal user and "Pricing:
-   purchases", nothing else. Left out, Odoo gives it those of its template user, which can include manager of purchases
-   and invoicing: look at the list afterwards. The methods act by themselves, only in that branch, and refuse a user of
-   a main company or of several ones. Like any internal user, it can read the shared contacts.
-3. Turn on "Use Documents?" in the branch's purchase journal, the only one of its own.
-4. Give each caja and bank of the branch its own account in its payment methods.
-5. Write Pricing's number (`pricing_supp_id`) in the supplier's contact.
+2. Write the branch's id in the system parameter `pricing_bridge_purchases.company_id`. It has to be a branch: with a
+   main company, or empty, every call is refused.
+3. Add `pricing_bridge_purchases.group_purchases` to the parameter `pricing_bridge.allowed_groups`, so Pricing can give it
+   to the people who use its purchases.
+4. Turn on "Use Documents?" in the branch's purchase journal, the only one of its own.
+5. Give each caja and bank of the branch its own account in its payment methods.
+6. Write Pricing's number (`pricing_supp_id`) in the supplier's contact.
 
 ## What it does not see
 
@@ -44,7 +48,7 @@ caja. Such a caja or bank is refused.
 
 ## Uninstalling it
 
-The orders, invoices and payments stay, but without their number of Pricing. **Take the key out of Pricing's settings
+The orders, invoices and payments stay, but without their number of Pricing. **Turn `ODOO_PURCHASES_ON` off in Pricing
 first.** Installed again, it recognises its old orders by their origin and refuses to make, pay or cancel them until
 somebody writes their number back. It does not if that origin was changed by hand.
 
