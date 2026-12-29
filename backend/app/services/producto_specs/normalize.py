@@ -140,8 +140,10 @@ def panel(value: Optional[str]) -> Optional[str]:
         return "IPS"
     if re.search(r"\bVA\b", text):
         return "VA"
-    if re.search(r"\bTN\b|\bSVA\b", text):  # HP's "standard viewing angle" is its TN panel, not a VA one
+    if re.search(r"\bTN\b", text):
         return "TN"
+    if re.search(r"\bSVA\b", text):  # HP's "standard viewing angle": it does not say which panel it is
+        return None
     if "LED" in text:
         return "LED"
     if "LCD" in text:

@@ -14,7 +14,8 @@ Pre-load, per field, the first source that says it wins (owner, 29/12; `preceden
   7. anything else the row already has: a pre-load never empties a value because its source stopped saying it;
   8. the winning ad again, for a field its ads contradict each other on and nothing above says.
 The title decides, against the ads, the RAM and disk size, the system, and any other field the ads contradict each other
-on; every field against an ad that is closed or deleted (owner, 28/12). Where the ads agree, the rest is theirs.
+on; every field against an ad that is closed or deleted, unless a live one says the same (owner, 28/12). Where the ads
+agree, the rest is theirs.
 A GBP title that says FDOS / FreeDOS is FreeDOS, over the rest of the sources (owner, 28/12).
 A 15" screen with a 16:9 resolution is stored as 15.6 (`normalize.pulgadas_reales`).
 A notebook variant then follows its base (`herencia`): pre-loading or editing a base also updates its variants, in the
@@ -291,16 +292,21 @@ def _propios(
 
     decide = precedencia.lo_que_decide(nombre, [sin_ajenos(c.specs) for c in candidatos])
 
-    def leido(specs: dict, *, cerrada: bool) -> dict:
-        return precedencia.sin_contradecir_el_titulo(sin_ajenos(specs), nombre if cerrada else decide)
+    vivas = [sin_ajenos(c.specs) for c in candidatos if not c.cerrada]
+
+    def leido(aviso: normalize.CandidatoMl) -> dict:
+        specs, manda = sin_ajenos(aviso.specs), decide
+        if aviso.cerrada:
+            manda = precedencia.lo_que_decide_ante_una_cerrada(nombre, decide, specs, vivas)
+        return precedencia.sin_contradecir_el_titulo(specs, manda)
 
     winner = normalize.ganador(candidatos)
-    ml = leido(winner.specs, cerrada=winner.cerrada) if winner else {}
-    disputa = precedencia.en_disputa(leido(c.specs, cerrada=c.cerrada) for c in candidatos)
+    ml = leido(winner) if winner else {}
+    disputa = precedencia.en_disputa(leido(c) for c in candidatos)
     firme = {c: v for c, v in ml.items() if c not in disputa}
-    de_ml = leido(
-        {c: fila[c] for c, o in guardados.items() if o == ORIGEN_ML and fila.get(c) is not None},
-        cerrada=bool(candidatos) and all(c.cerrada for c in candidatos),
+    de_ml = precedencia.sin_contradecir_el_titulo(
+        sin_ajenos({c: fila[c] for c, o in guardados.items() if o == ORIGEN_ML and fila.get(c) is not None}),
+        decide if vivas or not candidatos else nombre,
     )
     de_la_familia = (ORIGEN_BASE, ORIGEN_CODIGO) if vinculo is not None and hereda else ()
     resto = {
@@ -332,6 +338,18 @@ def _propios(
         if value is not None and campo not in a_mano and POR_NOMBRE[campo].tipo == CATEGORICO:
             values[campo] = listas.resolver(campo, str(value)[:MAX_VALOR_LENGTH])
     return {c: values.get(c) for c in NOMBRES}, origenes
+
+
+def _para_sus_variantes(
+    values: Mapping[str, Any], origenes: Mapping[str, str], ads: list[normalize.CandidatoMl]
+) -> tuple[Mapping[str, Any], Mapping[str, str]]:
+    """What a base passes on: all but a VA panel none of its ads says. HP's "SVA" used to be read as VA, and what a
+    base already has stays there until a person corrects it (owner, 29/12)."""
+    if values.get("pantalla_panel") != "VA" or origenes.get("pantalla_panel") != ORIGEN_ML:
+        return values, origenes
+    if any(ad.specs.get("pantalla_panel") == "VA" for ad in ads):
+        return values, origenes
+    return {**values, "pantalla_panel": None}, origenes
 
 
 def _pulgadas(values: dict, completo: dict) -> None:
@@ -423,7 +441,8 @@ def calcular(
     actuales = filas(db, pedidos | {v.base for v in vinculos.values()}, bloquear=not solo_lectura)
 
     prods = [todos[i] for i in sorted(pedidos, key=lambda i: (familias.profundidad(i), i))]
-    candidatos = _ml_candidatos(db, prods)
+    # Their bases' ads too: `_para_sus_variantes` looks at them.
+    candidatos = _ml_candidatos(db, [*prods, *(todos[b] for b in {v.base for v in vinculos.values()} - pedidos)])
     componentes = _componentes(db, prods)
     listas = Listas(db, solo_lectura=solo_lectura)
     hechos: dict[int, Calculo] = {}
@@ -437,6 +456,8 @@ def calcular(
             base = (hechos[vinculo.base].values, hechos[vinculo.base].origenes)
         elif vinculo is not None:
             base = (actuales[vinculo.base], actuales[vinculo.base].get("origenes") or {})
+        if vinculo is not None:
+            base = _para_sus_variantes(*base, candidatos.get(vinculo.base, []))
         ads = candidatos.get(prod.item_id, [])
         values, origenes = _propios(
             prod, actual, ads, componentes.get(prod.item_id, []), vinculo, base[0], hereda, listas

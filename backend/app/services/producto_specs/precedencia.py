@@ -116,6 +116,21 @@ def lo_que_decide(titulo: Valores, avisos: Iterable[Valores]) -> dict:
     return {c: v for c, v in titulo.items() if c in decide}
 
 
+def lo_que_decide_ante_una_cerrada(titulo: Valores, decide: Valores, cerrada: Valores, vivas: list[Valores]) -> dict:
+    """What the title says against an ad that is closed: everything but what a live ad says too, a whole component when
+    the live one backs all that the title contradicts of it. `decide`: what the title decides anyway."""
+    contradice = {c for c, v in cerrada.items() if _distintos(v, titulo.get(c))}
+    respaldos = [{c for c, v in viva.items() if v is not None} - en_disputa([cerrada, viva]) for viva in vivas]
+    respaldado: set[str] = set()
+    for grupo, campos in _CAMPOS_DEL_GRUPO.items():
+        identidad = contradice & set(_IDENTIDAD.get(grupo, ()))
+        if identidad and any(identidad <= r for r in respaldos):
+            respaldado |= set(campos)
+        elif not identidad:
+            respaldado |= {c for c in contradice & set(campos) if any(c in r for r in respaldos)}
+    return {c: v for c, v in titulo.items() if c in decide or c not in respaldado}
+
+
 def sin_contradecir_el_titulo(specs: Valores, titulo: Valores) -> dict:
     """The same, against a GBP title: "FHD" there is the usual short name of a 1920x1200 screen too."""
     if specs.get("pantalla_resolucion") == "1920x1200" and titulo.get("pantalla_resolucion") == "1920x1080":

@@ -17,4 +17,4 @@
 
 - Lo cargado a mano no cambia nunca.
 - Un dato menos detallado no reemplaza a uno mejor: LED no reemplaza a IPS, ni DDR5 a LPDDR5.
-- El «SVA» de las publicaciones de HP se lee como TN. Antes se leía como VA.
+- El «SVA» de las publicaciones de HP ya no se lee como VA: no dice qué tipo de panel es, así que el dato no se carga.

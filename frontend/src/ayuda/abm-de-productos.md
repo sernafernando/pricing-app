@@ -50,7 +50,7 @@ El **Costo SI** se puede pisar desde la ficha, como una carga manual de costo en
 - Si el título de GBP dice **FDOS** o **FreeDOS**, el sistema es **FreeDOS**, aunque Mercado Libre diga otra cosa. Solo lo cambia una carga a mano.
 - La carga automática de cada noche **nunca vacía un dato** que ya estaba: si la publicación o el título dejan de decirlo, queda el que había. La excepción es el dato de otro componente: si cambia el procesador, el sistema o la placa de video, no queda el modelo o la edición del anterior.
 - En la **memoria**, el **disco** y el **sistema con su edición**, el **título** de GBP vale siempre más que las publicaciones.
-- En los demás datos, el título decide cuando las publicaciones **se contradicen entre sí**. Si todas dicen lo mismo, valen las publicaciones. Una publicación finalizada o borrada nunca le gana al título.
+- En los demás datos, el título decide cuando las publicaciones **se contradicen entre sí**. Si todas dicen lo mismo, valen las publicaciones. Una publicación finalizada o borrada solo le gana al título si otra que sigue activa o pausada dice lo mismo.
 - Si las publicaciones se contradicen y el título no dice nada, queda el dato que había.
 - Decir lo mismo con menos detalle no es contradecir: DDR5 en el título no reemplaza a LPDDR5, ni 15 pulgadas a 15,6, ni FHD a 1920x1200, ni LED o LCD a IPS, TN o VA.
 - En una variante, lo que dice el final de su código (memoria, disco y Windows) vale más que su título y que sus publicaciones, siga o no a la base.

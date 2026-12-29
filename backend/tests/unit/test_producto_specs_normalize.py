@@ -81,7 +81,6 @@ class TestMlCategories:
         [
             ("IPS LCD", "IPS"),
             ("LCD/LED", "LED"),
-            ("LCD LED SVA", "TN"),
             ("LCD VA", "VA"),
             ("TN", "TN"),
             ("OLED", "OLED"),
@@ -90,7 +89,7 @@ class TestMlCategories:
     def test_panel_types(self, raw, panel):
         assert ml(attr("DISPLAY_TYPE", raw))["pantalla_panel"] == panel
 
-    @pytest.mark.parametrize("raw", ["FHD", "pantalla panorámica 16:9"])
+    @pytest.mark.parametrize("raw", ["FHD", "pantalla panorámica 16:9", "LCD LED SVA"])
     def test_a_panel_that_is_not_a_panel_type_is_left_empty(self, raw):
         assert "pantalla_panel" not in ml(attr("DISPLAY_TYPE", raw))
 

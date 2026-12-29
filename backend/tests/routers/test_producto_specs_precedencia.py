@@ -187,6 +187,19 @@ class TestTitleAgainstAds:
         preload_all(pg)
         assert values(client, editor, 100, "ram_tipo", "cpu_modelo", "pantalla_panel") == ["DDR4", "5625U", None]
 
+    def test_a_closed_ad_that_says_what_the_live_ones_say_does_not_lose_to_the_title(self, client, pg, editor):
+        with pg.begin() as conn:
+            notebook(conn, 100, COD, self.TITULO)
+            ads(conn, [*CPU_7, a("RAM_MEMORY_TYPE", "DDR5"), a("DISPLAY_TYPE", "IPS")])
+            close_ads(conn)  # the most complete one: it is the winner
+            for n in range(3):
+                publication(conn, f"MLA9{n}", 100, CPU_7, updated=at(9))
+        preload_all(pg)
+        # The live ones back its processor, and say nothing of its memory: there the title still wins.
+        campos = ("cpu_linea", "cpu_modelo", "ram_tipo", "pantalla_panel")
+        assert values(client, editor, 100, *campos) == ["Ryzen 7", "5825U", "DDR4", "IPS"]
+        assert preload_all(pg)["actualizados"] == 0
+
     def test_what_a_title_says_does_not_replace_what_a_lost_ad_said(self, client, pg, editor):
         with pg.begin() as conn:
             notebook(conn, 100, COD, self.TITULO)
@@ -291,6 +304,49 @@ class TestScreenOfAVariant:
             ads(conn, [a("DISPLAY_SIZE", '15.6 "'), a("DISPLAY_TYPE", "TN")], producto=101)
         preload_all(par)
         assert values(client, editor, 101, *self.CAMPOS) == [16, "1920x1200", "IPS", 60]
+
+
+class TestSva:
+    """HP's "SVA" says no panel type. The VA it used to be read as stays in its base, and does not reach a variant."""
+
+    @pytest.fixture(params=[False, True], ids=["does not follow", "follows"])
+    def par(self, pg, request):
+        with pg.begin() as conn:
+            notebook(conn, 100, COD, "NB HP 250")
+            notebook(conn, 101, f"{COD}-16", "NB HP 250 16GB")
+            ads(conn, [a("DISPLAY_TYPE", "LCD VA")])
+        with Session(pg) as session:
+            store.precargar(session, [100])
+            session.commit()
+        with pg.begin() as conn:
+            conn.execute(text("DELETE FROM producto_specs WHERE item_id = 101"))
+            ads(conn, [a("DISPLAY_TYPE", "LCD LED SVA")])
+        self.hereda = request.param
+        return pg
+
+    def cargar(self, engine, *items):
+        for _ in range(2):  # the second time, with the variant's row already there
+            with Session(engine) as session:
+                store.precargar(session, items or None)
+                session.execute(text("UPDATE producto_specs SET hereda = :h"), {"h": self.hereda})
+                session.commit()
+
+    @pytest.mark.parametrize("items", [(), (101,)], ids=["all", "the variant alone"])
+    def test_the_stored_va_stays_and_does_not_spread(self, client, par, editor, items):
+        self.cargar(par, *items)
+        assert specs(client, editor, 100)["pantalla_panel"] == ("VA", "ml")
+        assert specs(client, editor, 101)["pantalla_panel"] == (None, None)
+
+    def test_a_va_an_ad_says_does(self, client, par, editor):
+        with par.begin() as conn:
+            ads(conn, [a("DISPLAY_TYPE", "LCD VA")])
+        self.cargar(par)
+        assert specs(client, editor, 101)["pantalla_panel"] == ("VA", "base")
+
+    def test_one_loaded_by_hand_does_too(self, client, par, editor):
+        self.cargar(par)
+        assert put(client, editor, 100, {"pantalla_panel": "VA"}).status_code == 200
+        assert specs(client, editor, 101)["pantalla_panel"] == ("VA", "base")
 
 
 class TestPanel:
