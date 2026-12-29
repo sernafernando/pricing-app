@@ -21,9 +21,11 @@ from app.schemas.supplier_order import (
     ReceptionLine,
     ReceptionOut,
     ResolveIn,
+    SerialsOut,
     TrashDetail,
     TrashOut,
     TrashPage,
+    UndoWithSerials,
     WithReason,
 )
 from app.services import supplier_order_attachments, supplier_orders, trial_products
@@ -34,6 +36,7 @@ router = APIRouter(
     prefix="/administracion/compras-nuevas", dependencies=[Depends(require_permiso(trial_products.PERMISSION))]
 )
 _receive = require_permiso(reception.RECEIVE)
+_undo_with_serials = require_permiso(reception.UNDO_WITH_SERIALS)
 _delete = require_permiso(trash.PERMISSION)
 ORDER = "/pedidos/{order_id}/recepcion"
 
@@ -49,6 +52,7 @@ def _out(db: Session, user: Usuario, order: SupplierOrder) -> ReceptionOut:
     eans = dict(db.execute(select(TrialProduct.item_id, TrialProduct.ean).where(TrialProduct.item_id.in_(items))).all())
     missing, answer = reception.said(order)
     arrived, counted = (reception.quantities(db, order, step) for step in (ARRIVAL, COUNT))
+    serials = reception.serials(db, order)
     return ReceptionOut(
         order_id=order.id,
         number=order.number,
@@ -60,6 +64,7 @@ def _out(db: Session, user: Usuario, order: SupplierOrder) -> ReceptionOut:
         responsible_id=order.responsible_id or order.created_by_id,
         missing_text=missing,
         resolution=answer,
+        serials=serials and SerialsOut(on=serials.on, loaded=serials.loaded, products=serials.products),
         lines=[
             ReceptionLine(
                 line_id=ln.id,
@@ -70,6 +75,7 @@ def _out(db: Session, user: Usuario, order: SupplierOrder) -> ReceptionOut:
                 ordered=ln.quantity,
                 arrived=arrived.get(ln.id, 0),
                 counted=counted.get(ln.id, 0),
+                serials=serials.of_line.get(ln.id) if serials else None,
             )
             for ln in order.lines
         ],
@@ -126,6 +132,17 @@ def count(
 def undo_count(order_id: OrderId, db: Session = Depends(get_db), user: Usuario = Depends(_receive)) -> ReceptionOut:
     """Deletes the whole count of the order."""
     return _saved(db, user, reception.undo_count(db, order_id, user.id))
+
+
+@router.post(f"{ORDER}/undo-control-with-serials", response_model=ReceptionOut)
+def undo_count_with_serials(
+    order_id: OrderId,
+    data: UndoWithSerials,
+    db: Session = Depends(get_db),
+    user: Usuario = Depends(_undo_with_serials),
+) -> ReceptionOut:
+    """Deletes the whole count of the order and takes out its serials, all of them or none."""
+    return _saved(db, user, reception.undo_count_with_serials(db, order_id, data.serials, user))
 
 
 @router.post(f"{ORDER}/resolver-faltantes", response_model=ReceptionOut)

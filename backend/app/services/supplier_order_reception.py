@@ -3,6 +3,7 @@ shared:
 
 1. It arrives, in parts or whole ("Marcar pedido como recibido completo"), only once it is paid or on account.
 2. It is counted: all of it is "controlado"; if something is missing, somebody says what and follows it.
+3. With "Seriar productos" on, what was counted waits for its serials: it is "controlado" with the last one.
 
 It moves no money: with units missing, the order and what is owed stay as they were. Every step takes the order's row
 first, and then its lines. The caller commits.
@@ -33,12 +34,13 @@ from app.models.supplier_order import (
 )
 from app.models.usuario import Usuario
 from app.schemas.supplier_order import CountIn, UnitsIn
-from app.services import supplier_order_odoo, supplier_orders, trial_products
+from app.services import serial_loading, serial_units, supplier_order_odoo, supplier_orders, trial_products
 from app.services.notificacion_service import resolver_usuarios_con_algun_permiso
 from app.services.notificacion_suscripciones import esta_silenciada
 from app.services.permisos_service import PermisosService
 
 RECEIVE = "deposito.recibir_mercaderia"
+UNDO_WITH_SERIALS = "deposito.undo_control_with_serials"
 MANAGE = "administracion.gestionar_ordenes_compra"
 # Kinds of their own: today's `compras.faltantes` looks for its order among today's.
 NOTICE = "compras.nuevas_faltantes"
@@ -166,6 +168,28 @@ def quantities(db: Session, order: SupplierOrder, step: str) -> dict[int, int]:
     return {line_id: int(quantity) for line_id, quantity in rows}
 
 
+class Serials(NamedTuple):
+    on: bool  # they are loaded in Pricing
+    loaded: int
+    products: int
+    of_line: dict[int, int]  # the ones each line has; without the lines that need none
+
+
+def serials(db: Session, order: SupplierOrder) -> Serials | None:
+    """The serials of the order; None when they are not loaded here and it has none."""
+    one = serial_units.NewOrder(order.id)
+    on = serial_loading.takes(db, one)
+    loaded, products = serial_units.loaded_in(db, one)
+    if not on and not loaded:
+        return None
+    of_line: dict[int, int] = {}
+    if on:
+        need = serial_units.which_need(db, {ln.item_id for ln in order.lines})
+        have = {units.line.supplier_order_line_id: units.serials for units in serial_units.of_purchase(db, one)}
+        of_line = {ln.id: have.get(ln.id, 0) for ln in order.lines if ln.item_id in need}
+    return Serials(on, loaded, products, of_line)
+
+
 def said(order: SupplierOrder) -> tuple[str | None, str | None]:
     """What is missing now, and what was answered about it."""
     if order.reception != MISSING:
@@ -278,13 +302,13 @@ def count(db: Session, order_id: int, data: CountIn, user_id: int) -> SupplierOr
         raise _bad("No hay unidades para guardar")
 
     counted = _with(db, order, COUNT, data.lines)
+    whole = all(counted.get(ln.id, 0) == ln.quantity for ln in order.lines)
+    if whole and not data.lines:  # all here, waiting for its serials
+        raise _bad("No hay unidades para guardar")
     said: dict[str, Any] = {"lines": _said(order, data.lines)}
     if data.notes:
         said["notes"] = data.notes
-    if all(counted.get(ln.id, 0) == ln.quantity for ln in order.lines):
-        order.reception = CONTROLLED
-        _close_notices(db, order)
-    elif not data.keep_open:
+    if not whole and not data.keep_open:
         if not data.missing_text:
             raise _bad("Hay que decir qué falta")
         _follow(db, order, data.responsible_id)
@@ -292,22 +316,91 @@ def count(db: Session, order_id: int, data: CountIn, user_id: int) -> SupplierOr
         said["missing"] = data.missing_text
         _tell_missing(db, order, data.missing_text)
     _add(db, COUNT, data.lines, user_id)
+    db.flush()
+    if whole:
+        _all_here(db, order)
     kind = "recepcion_con_faltantes" if "missing" in said else "recepcion_registrada"
     supplier_orders.note(db, order, kind, user_id, **said)
     db.flush()
     return order
 
 
-def undo_count(db: Session, order_id: int, user_id: int) -> SupplierOrder:
-    """ "Revertir control": deletes all that was counted, and it is received again."""
+def _all_here(db: Session, order: SupplierOrder) -> None:
+    """Every unit was counted: it is controlled, or still open while some of them has no serial."""
+    waits = serial_loading.pending(db, serial_units.NewOrder(order.id))
+    order.reception, order.missing_resolved_at = (RECEIVED, None) if waits else (CONTROLLED, order.missing_resolved_at)
+    _close_notices(db, order)
+
+
+def _is_whole(db: Session, order: SupplierOrder) -> bool:
+    counted = quantities(db, order, COUNT)
+    return all(counted.get(ln.id, 0) == ln.quantity for ln in order.lines)
+
+
+def settle_serials(db: Session, order_id: int, user_id: int, kind: str = "serials_complete") -> None:
+    """After loading or taking out serials, or turning them off: "controlado" is having everything, serials included.
+    With units missing it stays as Depósito left it."""
     order = supplier_orders.take(db, order_id)
+    before = order.reception
+    if before not in (RECEIVED, CONTROLLED) or not _is_whole(db, order):
+        return
+    _all_here(db, order)
+    if order.reception != before:
+        supplier_orders.note(db, order, kind if order.reception == CONTROLLED else "serials_missing", user_id)
+    db.flush()
+
+
+def settle_without_serials(db: Session, order_id: int) -> None:
+    """They were turned off: an order with everything counted is controlled. One counted by half goes on later, as it can
+    without them. Nobody pressed anything, so it goes in the history as of the last one who counted."""
+    receipt, line = SupplierOrderReceipt, SupplierOrderLine
+    last = (
+        select(receipt.user_id)
+        .join(line, line.id == receipt.line_id)
+        .where(line.order_id == order_id, receipt.step == COUNT)
+        .order_by(receipt.id.desc())
+        .limit(1)
+    )
+    settle_serials(db, order_id, db.scalar(last), "serials_turned_off")
+
+
+def undo_count_with_serials(db: Session, order_id: int, expected: int, user: Usuario) -> SupplierOrder:
+    """Undoes the count and takes out every serial of the order, all or nothing. `expected`: how many the person was told.
+    One that is or was in a sale can't come out: then nothing is touched, and it says which ones and where."""
+    order = supplier_orders.take(db, order_id)
+    one = serial_units.NewOrder(order_id)
+    loaded, _ = serial_units.loaded_in(db, one)
+    if loaded != expected:
+        raise _conflict(f"Las series de esta compra cambiaron: ahora son {loaded}. No se tocó nada. Mirala de nuevo.")
+    try:
+        taken_out = serial_units.take_out_all(db, one, user)
+    except serial_units.SerialsRefused as refused:
+        raise _conflict(f"{refused}.") from refused
+    return _undo_count(db, order, user.id, serials=[{"item_id": u.item_id, "serial": u.serial} for u in taken_out])
+
+
+def undo_count(db: Session, order_id: int, user_id: int) -> SupplierOrder:
+    """ "Revertir control": deletes all that was counted, and it is received again. Not with serials loaded: they would
+    be left without units."""
+    order = supplier_orders.take(db, order_id)
+    loaded, _ = serial_units.loaded_in(db, serial_units.NewOrder(order_id))
+    if loaded:
+        raise _conflict(
+            f"Esta compra tiene {loaded} {'serie cargada' if loaded == 1 else 'series cargadas'}. Para deshacer el "
+            "control hay que sacarlas todas juntas: abrí la compra y tocá «Deshacer el control y sacar las series». "
+            "Lo puede hacer un administrador, o quien tenga ese permiso."
+        )
+    return _undo_count(db, order, user_id)
+
+
+def _undo_count(db: Session, order: SupplierOrder, user_id: int, **more: Any) -> SupplierOrder:
     counted = bool(order.reception) and bool(quantities(db, order, COUNT))
     if order.reception not in (CONTROLLED, MISSING) and not counted:
         raise _conflict("Este pedido no tiene un control para revertir")
     before, deleted = order.reception, _delete(db, order, COUNT)
     order.reception, order.missing_resolved_at = RECEIVED, None
     _close_notices(db, order)
-    supplier_orders.note(db, order, "recepcion_undo_control", user_id, before=before, deleted=deleted)
+    supplier_orders.note(db, order, "recepcion_undo_control", user_id, before=before, deleted=deleted, **more)
     db.flush()
     return order
 

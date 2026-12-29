@@ -57,6 +57,14 @@ En la pestaña **Depósito** se recibe y se controla lo que llega. Un pedido apa
 - Si se anula el pago de un pedido que ya empezó a llegar, sigue en **Por recibir** con el motivo. Para recibir lo que falta tiene que estar pagado o en cuenta corriente.
 - Para saber qué está pagado se consulta Odoo con tu clave. Si no tenés una, o si Odoo no contesta, los pedidos en cuenta corriente se reciben igual y un aviso explica por qué no se ven los pagados.
 
+## Las series, en Depósito
+
+Mientras la carga de series está encendida (ver **Seriar productos**), funciona como en Compras:
+
+- Cada producto muestra cuántas series tiene. **Seriar 6** guarda lo contado y abre la carga de series de ese pedido.
+- El pedido queda **Controlado** solo con la última serie. Hasta entonces sigue en *Sin controlar*.
+- **Deshacer el control y sacar las series** saca todas juntas, o ninguna si una ya pasó por una venta. Lo puede hacer un administrador, o quien tenga ese permiso.
+
 ## Papelera
 
 **Eliminar definitivamente** saca un pedido cargado por error y pide el motivo. Sirve solo para los que nunca se aprobaron: borradores, o cancelados después de unos días. En la pestaña **Papelera** queda cómo era, quién lo eliminó y por qué. No se puede recuperar, y sus archivos se borran.

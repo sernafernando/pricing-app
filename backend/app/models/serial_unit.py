@@ -26,6 +26,12 @@ class SerialUnit(Base):
     oc_poh_id = Column(BigInteger, nullable=True)
     pod_id = Column(BigInteger, nullable=True)
 
+    # Or the line of an order made in Pricing (`supplier_order`). Then the five above are empty, never both.
+    supplier_order_id = Column(BigInteger, ForeignKey("supplier_orders.id", ondelete="RESTRICT"), nullable=True)
+    supplier_order_line_id = Column(
+        BigInteger, ForeignKey("supplier_order_lines.id", ondelete="RESTRICT"), nullable=True
+    )
+
     # GBP's record of a unit nobody loaded here: scanned in a sale, and GBP said it was free. It is not Pricing's stock.
     # Loading it from its purchase makes it Pricing's, and this goes back to empty.
     gbp_is_id = Column(BigInteger, nullable=True)
@@ -43,6 +49,11 @@ class SerialUnit(Base):
     __table_args__ = (
         CheckConstraint("serial = trim(serial) AND serial <> ''", name="ck_serial_units_serial"),
         CheckConstraint("(removed_at IS NULL) = (removed_by_id IS NULL)", name="ck_serial_units_removed"),
+        CheckConstraint(
+            "(supplier_order_id IS NULL) = (supplier_order_line_id IS NULL) AND (supplier_order_id IS NULL OR "
+            "(pedido_id IS NULL AND oc_comp_id IS NULL AND oc_bra_id IS NULL AND oc_poh_id IS NULL AND pod_id IS NULL))",
+            name="ck_serial_units_origin",
+        ),
         # One unit per number among all the products; a number taken out can be loaded again.
         Index(
             "uq_serial_units_serial",
@@ -53,4 +64,6 @@ class SerialUnit(Base):
         ),
         Index("ix_serial_units_item_id", "item_id"),
         Index("ix_serial_units_pedido_id", "pedido_id"),
+        Index("ix_serial_units_supplier_order_id", "supplier_order_id"),
+        Index("ix_serial_units_supplier_order_line_id", "supplier_order_line_id"),
     )

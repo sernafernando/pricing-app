@@ -29,11 +29,12 @@ from app.models.pedido_compra import PedidoCompra
 from app.models.producto import ProductoERP
 from app.models.proveedor import Proveedor
 from app.models.serial_unit import SerialUnit
+from app.models.supplier_order import SupplierOrder, TrialSupplier
 from app.models.tb_item import TBItem
 from app.models.usuario import Usuario
-from app.schemas.serial_units import Choice, FileColumn, FileOut, LeftOut, ProductOption, PurchaseOption
-from app.services import recepcion_service, serial_loading, serial_units, trial_products
-from app.services.serial_units import LineUnits, SerialsRefused, TooManySerials
+from app.schemas.serial_units import Choice, FileColumn, FileOut, LeftOut, ProductOption, PurchaseId, PurchaseOption
+from app.services import recepcion_service, serial_loading, serial_units, supplier_order_reception, trial_products
+from app.services.serial_units import LineUnits, NewOrder, Purchase, SerialsRefused, TooManySerials
 
 MAX_BYTES = 5 * 1024 * 1024
 # An .xlsx is a zip: a small one can be huge once opened, and its texts are read whole.
@@ -86,7 +87,7 @@ def load_file(
     user: Usuario,
     *,
     item_id: Optional[int] = None,
-    pedido_id: Optional[int] = None,
+    pedido_id: Optional[PurchaseId] = None,
     choices: Optional[Mapping[int, Choice]] = None,
     operador_id: Optional[int] = None,
     save: bool = False,
@@ -95,31 +96,39 @@ def load_file(
     unless `save`."""
     columns = read(name, content, multiple=item_id is None)
     db.execute(_TURN)
-    targets = _targets(db, columns, item_id, pedido_id, choices or {})
+    targets = _targets(db, columns, item_id, pedido_id, choices or {}, serial_loading.sees_new(db, user))
     # All the purchases before any serial, and in the same order for everyone (a scan locks its purchase first too).
-    for purchase in sorted({target.lines[0].line.pedido_id for target in targets if target.lines}):
+    for purchase in serial_units.in_turn({target.lines[0].line.purchase for target in targets if target.lines}):
         serial_units.lock_purchase(db, purchase)
     seen: dict[str, str] = {}
-    gone: dict[tuple[Optional[int], int], int] = defaultdict(int)
+    gone: dict[tuple[Optional[Purchase], int], int] = defaultdict(int)
     for target in targets:
         if target.lines:  # an earlier column can be of the same product
             line = target.lines[0].line
-            target.out.waiting -= gone[line.pedido_id, line.item_id]
+            target.out.waiting -= gone[line.purchase, line.item_id]
         _load(db, target, seen, user, operador_id)
         if target.lines:
-            gone[line.pedido_id, line.item_id] += target.out.enters
+            gone[line.purchase, line.item_id] += target.out.enters
     for pedido, item in gone:
-        same = [
-            t for t in targets if t.lines and (t.lines[0].line.pedido_id, t.lines[0].line.item_id) == (pedido, item)
-        ]
+        same = [t for t in targets if t.lines and (t.lines[0].line.purchase, t.lines[0].line.item_id) == (pedido, item)]
         _refuse_together(db, same)
     if save:
-        for purchase in sorted({target.lines[0].line.pedido_id for target in targets if target.out.enters}):
-            recepcion_service.settle_serials(db, purchase, user)
+        for purchase in serial_units.in_turn(
+            {target.lines[0].line.purchase for target in targets if target.out.enters}
+        ):
+            settle(db, purchase, user)
         db.commit()
     else:
         db.rollback()
     return FileOut(saved=save, columns=[target.out for target in targets])
+
+
+def settle(db: Session, purchase: Purchase, user: Usuario) -> None:
+    """The state of a purchase after its serials changed, each kind with its own reception."""
+    if isinstance(purchase, NewOrder):
+        supplier_order_reception.settle_serials(db, purchase.id, user.id)
+    else:
+        recepcion_service.settle_serials(db, purchase, user)
 
 
 # --- Reading the file --------------------------------------------------------------------------------------------
@@ -244,8 +253,9 @@ def _targets(
     db: Session,
     columns: Sequence[Column],
     item_id: Optional[int],
-    pedido_id: Optional[int],
+    pedido_id: Optional[PurchaseId],
     choices: Mapping[int, Choice],
+    new: bool,
 ) -> list[_Target]:
     eans = {column.ean.upper() for column in columns if column.ean}
     found_by = (
@@ -267,9 +277,9 @@ def _targets(
             products[code][found] = name
     for found, (code, name) in trial_products.names(db, [item_id or 0]).items():
         products[""][found], columns[0].ean = name, code
-    waiting: dict[int, dict[int, list[LineUnits]]] = defaultdict(lambda: defaultdict(list))
-    for units in serial_loading.waiting(db, [found for group in products.values() for found in group]):
-        waiting[units.line.item_id][units.line.pedido_id].append(units)
+    waiting: dict[int, dict[Purchase, list[LineUnits]]] = defaultdict(lambda: defaultdict(list))
+    for units in serial_loading.waiting(db, [found for group in products.values() for found in group], new):
+        waiting[units.line.item_id][units.line.purchase].append(units)
     purchases = _purchases(db, {purchase for group in waiting.values() for purchase in group})
 
     targets = []
@@ -300,11 +310,15 @@ def _targets(
                 else "Este producto no lleva serie: se cuenta en Compras y se vende con su EAN. No hay nada que cargar."
             )
             continue
-        chosen = next((one for one in (choice.pedido_id, pedido_id) if one in arrived), None)
+        said = [serial_units.purchase_of(one) for one in (choice.pedido_id, pedido_id) if one is not None]
+        chosen = next((one for one in said if one in arrived), None)
         if chosen is None and len(arrived) > 1:
             out.purchases = [
                 PurchaseOption(
-                    pedido_id=one, number=purchases[one][0], supplier=purchases[one][1], missing=_pending(lines)
+                    pedido_id=serial_units.name_of(one),
+                    number=purchases[one][0],
+                    supplier=purchases[one][1],
+                    missing=_pending(lines),
                 )
                 for one, lines in arrived.items()
             ]
@@ -319,13 +333,21 @@ def _pending(lines: Sequence[LineUnits]) -> int:
     return sum(units.pending for units in lines)
 
 
-def _purchases(db: Session, ids: set[int]) -> dict[int, tuple[str, str]]:
+def _purchases(db: Session, purchases: set[Purchase]) -> dict[Purchase, tuple[str, str]]:
+    new = {one.id for one in purchases if isinstance(one, NewOrder)}
     rows = db.execute(
         select(PedidoCompra.id, PedidoCompra.numero, Proveedor.nombre)
         .join(Proveedor, Proveedor.id == PedidoCompra.proveedor_id)
-        .where(PedidoCompra.id.in_(ids))
+        .where(PedidoCompra.id.in_([one for one in purchases if not isinstance(one, NewOrder)]))
     )
-    return {purchase: (number, supplier) for purchase, number, supplier in rows}
+    orders = db.execute(
+        select(SupplierOrder.id, SupplierOrder.number, TrialSupplier.name)
+        .join(TrialSupplier, TrialSupplier.id == SupplierOrder.supplier_id)
+        .where(SupplierOrder.id.in_(new))
+    )
+    return {one: (number, supplier) for one, number, supplier in rows} | {
+        NewOrder(one): (number, supplier) for one, number, supplier in orders
+    }
 
 
 # --- Loading -----------------------------------------------------------------------------------------------------

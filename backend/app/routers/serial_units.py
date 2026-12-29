@@ -1,7 +1,7 @@
 """Seriar productos: each unit that arrived gets the maker's serial (odoo-roadmap I), with `deposito.load_serials`.
 
 - GET    /serial-units/purchases               the purchases with units without serial
-- GET    /serial-units/purchases/{pedido_id}   one of them, line by line
+- GET    /serial-units/purchases/{pedido_id}   one of them ("N12" if made in Pricing), line by line
 - POST   /serial-units/purchases/{pedido_id}   one scan: one serial on one line
 - DELETE /serial-units/{unit_id}               a serial loaded by mistake
 - GET    /serial-units/products                the products with units without serial
@@ -28,6 +28,7 @@ from app.models.usuario import Usuario
 from app.schemas.serial_units import (
     Choice,
     FileOut,
+    PurchaseId,
     PurchaseOut,
     PurchasesOut,
     RejectedOut,
@@ -35,9 +36,9 @@ from app.schemas.serial_units import (
     ScanOut,
     WaitingProduct,
 )
-from app.services import recepcion_service, serial_files, serial_loading, serial_units
+from app.services import serial_files, serial_loading, serial_units
 from app.services.combos.componentes import MENSAJE_COMBOS_NO_SINCRONIZADOS, CombosNoSincronizados
-from app.services.serial_units import PurchaseLine, SerialsRefused
+from app.services.serial_units import NewOrder, PurchaseLine, SerialsRefused, purchase_of
 
 router = APIRouter(prefix="/serial-units", tags=["Seriar productos"])
 _may = require_permiso(serial_loading.PERMISSION)
@@ -64,32 +65,34 @@ def _answers(db: Session) -> Iterator[None]:
 def list_purchases(
     q: str = Query("", max_length=100, description="Number of the purchase or supplier"),
     db: Session = Depends(get_db),
-    _user: Usuario = Depends(_may),
+    user: Usuario = Depends(_may),
 ) -> PurchasesOut:
     """The purchases that wait for serials; `enabled` false while it is turned off."""
     with _answers(db):
-        return serial_loading.purchases(db, q.strip())
+        return serial_loading.purchases(db, q.strip(), new=serial_loading.sees_new(db, user))
 
 
 @router.get("/purchases/{pedido_id}", response_model=PurchaseOut)
-def read_purchase(pedido_id: int, db: Session = Depends(get_db), _user: Usuario = Depends(_may)) -> PurchaseOut:
+def read_purchase(pedido_id: PurchaseId, db: Session = Depends(get_db), user: Usuario = Depends(_may)) -> PurchaseOut:
     """Its products that need a serial, with the serials each one has."""
     with _answers(db):
-        return serial_loading.purchase(db, pedido_id)
+        return serial_loading.purchase(db, purchase_of(pedido_id), new=serial_loading.sees_new(db, user))
 
 
 @router.post("/purchases/{pedido_id}", response_model=ScanOut)
-def scan(pedido_id: int, data: ScanIn, db: Session = Depends(get_db), user: Usuario = Depends(_may)) -> ScanOut:
+def scan(pedido_id: PurchaseId, data: ScanIn, db: Session = Depends(get_db), user: Usuario = Depends(_may)) -> ScanOut:
     """One serial for one unit of the line: it is in stock from now on. A serial that can't go in comes back with its
     reason (`rejected`); 409 when the line takes no more."""
     with _answers(db):
-        serial_loading.purchase(db, pedido_id)  # refuses a purchase that is not of this screen
+        purchase, new = purchase_of(pedido_id), serial_loading.sees_new(db, user)
+        serial_loading.purchase(db, purchase, new)  # refuses a purchase that is not of this screen
         serial_loading.check_operator(db, data.operador_id)
-        line = PurchaseLine(pedido_id=pedido_id, **data.line.model_dump())
+        of = {"supplier_order_id": purchase.id} if isinstance(purchase, NewOrder) else {"pedido_id": purchase}
+        line = PurchaseLine(**{"pedido_id": None, **of, **data.line.model_dump()})
         loaded = serial_units.load(db, line, [data.serial], user, data.operador_id)
         if loaded.units:
-            recepcion_service.settle_serials(db, pedido_id, user)
-        after = serial_loading.purchase(db, pedido_id)
+            serial_files.settle(db, purchase, user)
+        after = serial_loading.purchase(db, purchase, new)
         db.commit()
         rejected = loaded.rejected[0] if loaded.rejected else None
         in_gbp = next(iter(loaded.in_gbp.values()), None)
@@ -106,18 +109,18 @@ def scan(pedido_id: int, data: ScanIn, db: Session = Depends(get_db), user: Usua
 def list_products(
     q: str = Query("", max_length=100, description="Name or EAN"),
     db: Session = Depends(get_db),
-    _user: Usuario = Depends(_may),
+    user: Usuario = Depends(_may),
 ) -> list[WaitingProduct]:
     """The products with units without serial, to choose the one of a file."""
     with _answers(db):
-        return serial_loading.products(db, q.strip())
+        return serial_loading.products(db, q.strip(), new=serial_loading.sees_new(db, user))
 
 
 @router.post("/file", response_model=FileOut)
 def load_file(
     file: UploadFile = File(..., description=".txt or .xlsx"),
     item_id: Optional[int] = Form(None, description="The product of the whole file; empty: a product per column"),
-    pedido_id: Optional[int] = Form(None, description="The purchase the screen was opened from"),
+    pedido_id: Optional[PurchaseId] = Form(None, description="The purchase the screen was opened from"),
     choices: str = Form("{}", description='What was answered, by column from 0: {"4": {"item_id": 1, "pedido_id": 2}}'),
     operador_id: Optional[int] = Form(None),
     save: bool = Form(False, description="Without it, it only says how it would be"),
@@ -166,10 +169,9 @@ def take_out(
     """One unit less in stock, back to "falta seriar". The serial stays in the history."""
     with _answers(db):
         serial_loading.check_operator(db, operador_id)
-        pedido_id = serial_loading.take_out(db, unit_id, user, operador_id)
-        recepcion_service.settle_serials(db, pedido_id, user)
-        after = serial_loading.purchase(
-            db, pedido_id
-        )  # before saving: it refuses a purchase that is not of this screen
+        purchase = serial_loading.take_out(db, unit_id, user, operador_id)
+        serial_files.settle(db, purchase, user)
+        # Before saving: it refuses a purchase that is not of this screen, or that this person can't see.
+        after = serial_loading.purchase(db, purchase, new=serial_loading.sees_new(db, user))
         db.commit()
         return after

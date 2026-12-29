@@ -82,6 +82,19 @@ describe('Seriar productos', () => {
     expect(field).toHaveFocus();
   });
 
+  it('a line of an order made in Pricing goes by its own id', async () => {
+    const ofNew = (line, id) => ({ ...line, oc_comp_id: null, oc_bra_id: null, oc_poh_id: null, pod_id: null, supplier_order_line_id: id });
+    const lines = [ofNew(monitor('SN-1'), 31), ofNew(monitor(), 32)]; // the same product, for two depots
+    api.get.mockImplementation(async (url) => ({ data: url === '/serial-units/purchases/N26' ? purchase(lines) : [] }));
+    const field = await open('/seriar-productos?compra=N26');
+    api.post.mockResolvedValue({ data: { purchase: purchase(lines), rejected: null } });
+    await userEvent.click(screen.getAllByRole('button', { name: 'Monitor demo 24" IPS' })[1]);
+    await scan(field, 'SN-9');
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/serial-units/purchases/N26', {
+      line: { supplier_order_line_id: 32, item_id: 501 }, serial: 'SN-9', operador_id: null,
+    }));
+  });
+
   it('the EAN of another product changes to it, without loading anything', async () => {
     const field = await open();
     await scan(field, '7790000000024');

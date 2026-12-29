@@ -13,7 +13,8 @@ function Arrival({ line }) {
   );
 }
 
-function Serials({ line, onSerials }) {
+/** How many serials a line has, of `arrival`; `onSerials` goes to load the ones it misses. */
+export function LineSerials({ line, onSerials }) {
   if (line.serials === null) return <span className={styles.muted}>No lleva</span>;
   if (line.arrived === 0) return <span className={styles.muted}>Lleva serie</span>;
   if (line.pending === 0) return <StatusPill tone="success" variant="soft">{progressText(line)}</StatusPill>;
@@ -74,7 +75,7 @@ export default function ReceptionLines({ orderId, lines, counts, onCount, onSeri
                   {line.over && <small id={`${id}-error`} role="alert" className={styles.error}>Son más de las que faltan ({line.left})</small>}
                 </td>
                 <td><Arrival line={line} /></td>
-                <td><Serials line={line} onSerials={onSerials} /></td>
+                <td><LineSerials line={line} onSerials={onSerials} /></td>
                 <td className={table.tdRight} data-label="En stock">{line.inStock}</td>
               </tr>
             );

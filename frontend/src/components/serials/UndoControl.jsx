@@ -9,8 +9,9 @@ import { units } from './format';
 import styles from './Serials.module.css';
 
 /** Undoing the count of a purchase whose units have serials: all of them come out together, with a permission of its
- * own. Without serials yet, the usual undo, which the header only offers once it is controlled. */
-export default function UndoControl({ orderId, state, serials, counted, onDone, onFailed }) {
+ * own. Without serials yet, the usual undo, which the header only offers once it is controlled. `undoAll(loaded)`: how an
+ * order made in Pricing is undone. */
+export default function UndoControl({ orderId, state, serials, counted, undoAll, onDone, onFailed }) {
   const { tienePermiso } = usePermisos();
   const { revertirControl, undoControlWithSerials } = useRecepcionDeposito();
   const [asking, setAsking] = useState(false);
@@ -64,7 +65,7 @@ export default function UndoControl({ orderId, state, serials, counted, onDone, 
         footer={
           <>
             <button type="button" className="btn-tesla ghost" disabled={busy} onClick={() => setAsking(false)}>Cancelar</button>
-            <button type="button" className="btn-tesla outline-subtle-danger" disabled={busy} onClick={() => run(() => undoControlWithSerials(orderId, loaded))}>
+            <button type="button" className="btn-tesla outline-subtle-danger" disabled={busy} onClick={() => run(() => (undoAll ? undoAll(loaded) : undoControlWithSerials(orderId, loaded)))}>
               {busy ? 'Sacando…' : `Sacar ${all}`}
             </button>
           </>

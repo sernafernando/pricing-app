@@ -1,5 +1,5 @@
 import { FileText, Package, ShoppingCart, Trash2 } from 'lucide-react';
-import { useSearchParams } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { usePermisos } from '../contexts/PermisosContext';
 import OrdersTab from '../components/supplierOrders/OrdersTab';
 import ReceptionTab from '../components/supplierOrders/ReceptionTab';
@@ -16,6 +16,7 @@ const TABS = [
 export default function ComprasNuevas() {
   const { tienePermiso } = usePermisos();
   const [searchParams, setSearchParams] = useSearchParams();
+  const navigate = useNavigate();
   const tabs = TABS.filter((t) => tienePermiso(t.permission));
   const active = tabs.find((t) => t.id === searchParams.get('tab')) ?? tabs[0];
   return (
@@ -36,7 +37,7 @@ export default function ComprasNuevas() {
               </button>
             ))}
           </nav>
-          <div className={styles.tabContent}><active.Tab /></div>
+          <div className={styles.tabContent}><active.Tab onSerials={(purchase) => navigate(`/seriar-productos?compra=${purchase}`)} /></div>
         </>
       ) : (
         <div className={styles.emptyState}>No tenés permiso para ver los pedidos de compra. Contactá al administrador.</div>

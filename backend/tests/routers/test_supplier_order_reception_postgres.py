@@ -442,6 +442,7 @@ ROUTES = [
     ("POST", "/1/recepcion/deshacer-recibido", {RECEIVE}),
     ("POST", "/1/recepcion/conteos", {RECEIVE}),
     ("POST", "/1/recepcion/revertir-control", {RECEIVE}),
+    ("POST", "/1/recepcion/undo-control-with-serials", {"deposito.undo_control_with_serials"}),
     ("DELETE", "/1", {DELETE}),
     ("GET", "/../papelera", {DELETE}),
     ("GET", "/../papelera/1", {DELETE}),

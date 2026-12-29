@@ -5,7 +5,7 @@ import { cdp, page, userEvent } from 'vitest/browser';
 import { MemoryRouter } from 'react-router-dom';
 import { setTheme } from './visualHelpers';
 import ComprasNuevas from '../../pages/ComprasNuevas';
-import { answer, detailOf, NEW_IN_ODOO, ORDERS, PESOS_ORDER, RECEPTIONS } from '../supplierOrdersFixtures';
+import { answer, detailOf, NEW_IN_ODOO, ORDERS, PESOS_ORDER, RECEPTIONS, withSerials } from '../supplierOrdersFixtures';
 import api from '../../services/api';
 
 vi.mock('../../contexts/PermisosContext', () => ({ usePermisos: () => ({ tienePermiso: () => true }) }));
@@ -79,6 +79,14 @@ const SCREENS = [
   ['22-registrar-pago', '/?pedido=15', async () => {
     await press('Registrar pago');
     await userEvent.selectOptions(page.getByLabelText('Fuente de fondos *'), '46');
+  }],
+  ['23-deposito-con-series', '/?tab=deposito', async () => {
+    api.get.mockImplementation(async (url, config) => ({
+      data: url.endsWith('/26/recepcion') ? withSerials([6, 0, 0], [2, 0, null]) : answer(url, ALL, config?.params),
+    }));
+    await tab('Sin controlar');
+    await userEvent.click(page.getByRole('button', { name: new RegExp(`^#${RECEPTIONS[2].number}`) }));
+    await userEvent.fill(page.getByLabelText('Recibidas de Memoria de prueba 8 GB'), '4');
   }],
 ];
 
