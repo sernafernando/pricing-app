@@ -4,6 +4,8 @@ from odoo.exceptions import AccessError, UserError
 from .. import rules
 
 GROUP = "pricing_bridge_purchases.group_purchases"
+# The id of the only branch these methods work in. Not set, or not of a branch: they all refuse.
+BRANCH = "pricing_bridge_purchases.company_id"
 # No mail and no history of each field: nobody is told of what Pricing makes. Confirming an order still adds its supplier
 # as a follower, as Odoo always does.
 QUIET = {
@@ -42,13 +44,14 @@ class PurchaseOrder(models.Model):
 
     @api.model
     def _pricing_branch(self):
-        """This model with every right, in the only branch of the calling user, who has to be Pricing's."""
-        user = self.env.user
-        if not user.has_group(GROUP):
-            raise AccessError("Solo el usuario de compras de Pricing puede hacer esto.")
-        company = user.company_id
-        if user.company_ids != company or not company.parent_id:
-            raise AccessError("El usuario de compras de Pricing tiene que ser de una sola sucursal.")
+        """This model with every right, in the branch written in `BRANCH` and no other. What is made is by the person who
+        calls, whose own companies and rights don't count: the group only lets him call these methods."""
+        if not self.env.user.has_group(GROUP):
+            raise AccessError("Tu usuario de Odoo no tiene habilitadas las compras de Pricing.")
+        branch = self.env["ir.config_parameter"].sudo().get_param(BRANCH) or ""
+        company = self.env["res.company"].sudo().browse(int(branch) if branch.isdecimal() else []).exists()
+        if not company.parent_id or not company.active:
+            raise UserError("En Odoo falta indicar en qué sucursal se hacen las compras de Pricing.")
         return self.sudo().with_context(**QUIET, allowed_company_ids=company.ids)
 
     def _pricing_find(self, key):

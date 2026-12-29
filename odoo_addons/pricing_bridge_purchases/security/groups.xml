@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <odoo>
-    <!-- Who may call the methods of this module: Pricing's own user of purchases, added by hand after installing. It
-         needs no right to purchases or invoices: the methods act by themselves, in that user's branch and no other. -->
+    <!-- Who may call the methods of this module: each person of Pricing's purchases, given by Pricing. It brings no
+         right to purchases or invoices: the methods act by themselves, in one branch and no other. -->
     <record id="group_purchases" model="res.groups">
         <field name="name">Pricing: purchases</field>
         <field name="category_id" ref="base.module_category_hidden"/>
