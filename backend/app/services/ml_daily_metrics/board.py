@@ -323,7 +323,10 @@ MEMBER_COLUMNS = (
     "categoria",
     "subcategoria_id",
 )
-MEMBER_STATS = ("store_id",)
+# `product` and `mla` are join keys, and still analyzed: with a por fuera channel the kept pairs are joined with the
+# documents (`fuera._documents`), and without them the planner takes `mla = 'fuera'` for ONE row and reads every
+# document again for each product sold (prod 29/12: 9.7 s of the 12.4 s of canal=fuera, 0.1 s with them).
+MEMBER_STATS = ("store_id", "product", "mla")
 # The cursors whose completed passes keep the sales fresh (same as Ventas ML's
 # sync-status): the windowed sweep and the event-driven activity drain.
 FRESHNESS_CURSORS = ("sweep", "ml_activity")
