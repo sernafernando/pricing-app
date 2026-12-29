@@ -530,7 +530,8 @@ _LE_FALTA_UN_DIGITO = re.compile(r"11\dG\d|[5-7][2-8]\dU")
 
 
 def mismo_modelo(uno: str, otro: str) -> bool:
-    """The two name the same processor, one of them maybe written short: "1115" is the 1115G4, "210" the 210H (not 12450HX)."""
+    """The two name the same processor, one of them maybe written short: "1115" is the 1115G4 and "210" the 210H, but
+    a 12450H is not a 12450HX."""
     corto, largo = sorted((_upper(uno) or "", _upper(otro) or ""), key=len)
     if corto == largo:
         return True
