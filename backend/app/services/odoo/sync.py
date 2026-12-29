@@ -36,6 +36,7 @@ from app.models.odoo_credencial import OdooCredencial, OdooSyncPendiente
 from app.models.usuario import Usuario
 from app.services.odoo import provision
 from app.services.odoo.credenciales import (
+    PERMISO_GESTIONAR,
     PERMISO_USAR,
     guardar_credencial,
     revocar_credencial,
@@ -71,6 +72,7 @@ GRUPO_COMPRAS = "pricing_bridge_purchases.group_purchases"
 # The same for what a person asks for in a sale (`own_key`): each group only lets them call our addons.
 GRUPOS_VENTAS = {
     "ventas_fuera.issue_invoices": "pricing_bridge_invoice.group_invoices",
+    PERMISO_GESTIONAR: "pricing_bridge_invoice.group_invoices",  # they close the ones that got no answer
     "clientes.crear": "pricing_bridge_links.group_new_customers",
 }
 # Every permission that changes what a user's twin must be (whether it exists, or its groups): granting or removing

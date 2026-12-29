@@ -14,7 +14,6 @@ from typing import Optional, TypeVar
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
-from app.core.secretos import SecretosNoConfigurados
 from app.models.usuario import Usuario
 from app.services.odoo.credenciales import OdooSinAcceso, identidad_de, renovar_clave
 from app.services.odoo.rpc import Identidad, OdooCredencialesInvalidas
@@ -28,6 +27,10 @@ T = TypeVar("T")
 
 class WithoutKey(OdooSinAcceso):
     """There is no key to do it with, and nothing was sent to Odoo with another one. The message is for the person."""
+
+
+class KeyRefused(WithoutKey):
+    """There is one, but Odoo refuses it and it could not be renewed."""
 
 
 def is_on() -> bool:
@@ -45,7 +48,7 @@ def _identity(db: Session, user: Optional[Usuario], message: str) -> Identidad:
         raise WithoutKey(message)
     try:
         return identidad_de(db, user)
-    except (OdooSinAcceso, SecretosNoConfigurados) as error:
+    except OdooSinAcceso as error:
         raise WithoutKey(message) from error
 
 
@@ -74,6 +77,6 @@ def act(
         with session() as db:
             user = db.get_one(Usuario, user_id)
             if not renovar_clave(db, user):
-                raise WithoutKey(REFUSED) from error
+                raise KeyRefused(REFUSED) from error
             identity = _identity(db, user, LOST)
     return do(identity)

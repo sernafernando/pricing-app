@@ -573,6 +573,7 @@ def test_a_number_the_column_cannot_hold_is_refused(
     path,
 ):
     grant_permiso(rol_ventas, "administracion.ejecutar_pagos")
-    r = client.request(method, f"{URL}/{2**63}/{path}", headers=auth_headers)
-    assert r.status_code == 422, r.text
-    assert ["path", "order_id"] in [e["loc"] for e in r.json()["detail"]]
+    for number in (0, 2**63):
+        r = client.request(method, f"{URL}/{number}/{path}", headers=auth_headers)
+        assert r.status_code == 422, r.text
+        assert ["path", "order_id"] in [e["loc"] for e in r.json()["detail"]]

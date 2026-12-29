@@ -113,7 +113,7 @@ def asegurar_partner(valores: dict[str, Any], persona: Optional[Identidad] = Non
 def registrar_fallo(fila: OdooCliente, exc: Exception) -> None:
     """Count a failed attempt: the row stays pending and is retried after the backoff. One that waits for
     somebody with a key did not fail: it is not counted, so it never gives up. Does not commit."""
-    if isinstance(exc, own_key.WithoutKey):
+    if isinstance(exc, own_key.WithoutKey) and not isinstance(exc, own_key.KeyRefused):
         fila.odoo_ultimo_error = _descripcion_error(exc)
         fila.odoo_proximo_intento_el = datetime.now(timezone.utc) + WITHOUT_KEY_WAIT
         return

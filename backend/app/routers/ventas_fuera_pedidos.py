@@ -42,6 +42,7 @@ from app.api.deps import require_algun_permiso, require_permiso
 from app.api.endpoints.etiquetas_shared import _geocode_envio_manual
 from app.core.database import get_db
 from app.core.exceptions import ErrorCode, api_error
+from app.core.secretos import SecretosNoConfigurados
 from app.core.sse import sse_publish_bg
 from app.models.usuario import Usuario
 from app.schemas.sale_shipments import ChargeQuoteOut, NewShipmentIn, ShipmentIn, ShipmentsOut
@@ -99,6 +100,8 @@ def _errores() -> Iterator[None]:
         raise api_error(404, ErrorCode.NOT_FOUND, "Esa venta no existe.") from error
     except facturas.OdooNoContesta as error:
         raise api_error(503, ErrorCode.INTERNAL_ERROR, str(error)) from error
+    except SecretosNoConfigurados as error:
+        raise api_error(503, ErrorCode.INTERNAL_ERROR, "La conexión con Odoo no está configurada.") from error
     except facturas.SinPdf as error:
         raise api_error(404, ErrorCode.NOT_FOUND, "Ese comprobante todavía no tiene PDF.") from error
 

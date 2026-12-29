@@ -15,6 +15,7 @@ from types import SimpleNamespace
 
 import pytest
 from app.core.config import settings
+from app.core.secretos import SecretosNoConfigurados
 from app.models.configuracion import Configuracion
 from app.models.document_message import DocumentMessage
 from app.models.notificacion import Notificacion
@@ -1122,6 +1123,24 @@ def test_a_refused_key_that_cannot_be_renewed_waits_as_a_lost_one(client, db, od
     assert (worker(), worker(600)) == ({"unanswered": 1}, {})
     assert _ultimo(client, venta)["error"] == own_key.REFUSED
     assert db.query(Notificacion).count() == 1
+
+
+def test_pricing_without_its_own_configuration_is_not_a_person_without_a_key(
+    client, odoo, venta, worker, keys, monkeypatch
+) -> None:
+    def broken(*args) -> Identidad:
+        raise SecretosNoConfigurados("demo")
+
+    works = own_key.identidad_de
+    monkeypatch.setattr(own_key, "identidad_de", broken)
+    assert _facturar(client, venta).status_code == 503
+    assert _ver(client, venta)["documentos"] == []
+    monkeypatch.setattr(own_key, "identidad_de", works)
+    _facturar(client, venta)
+    monkeypatch.setattr(own_key, "identidad_de", broken)
+    assert worker() == {"unanswered": 1}
+    monkeypatch.setattr(own_key, "identidad_de", works)
+    assert worker(5) == {"issued": 1}  # by itself
 
 
 def test_it_is_closed_with_the_key_of_who_closes_it(client, odoo, venta, worker, keys) -> None:

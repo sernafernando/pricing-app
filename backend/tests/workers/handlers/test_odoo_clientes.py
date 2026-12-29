@@ -26,7 +26,7 @@ from app.core.config import settings
 from app.services.odoo import clientes as partner
 from app.services.odoo import on_choice, own_key
 from app.services.odoo.credenciales import PERMISO_GESTIONAR, SinCredencialOdoo
-from app.services.odoo.rpc import Identidad
+from app.services.odoo.rpc import Identidad, OdooCredencialesInvalidas
 from app.workers.context import WorkerContext
 from app.workers.handlers import odoo_clientes
 from app.workers.handlers.odoo_clientes import MAX_INTENTOS, OdooClientesHandler
@@ -653,3 +653,24 @@ def test_without_anybodys_key_it_waits_and_never_gives_up(db, monkeypatch, activ
     assert fila.odoo_ultimo_error in on_choice._REASONS
     espera = fila.odoo_proximo_intento_el.replace(tzinfo=UTC) - datetime.now(UTC)
     assert timedelta(minutes=9) < espera <= partner.WITHOUT_KEY_WAIT
+
+
+def test_a_key_that_odoo_refuses_and_cannot_be_renewed_is_told_in_the_end(
+    db, monkeypatch, active_user, admin_odoo
+) -> None:
+    odoo = instalar(monkeypatch)
+    _con_claves(monkeypatch, {active_user.id: 31})
+
+    def refuse(*args, **kwargs) -> None:
+        raise OdooCredencialesInvalidas("res.partner.pricing_new_customer", "demo")
+
+    monkeypatch.setattr(odoo, "execute_kw", refuse)
+    monkeypatch.setattr(own_key, "renovar_clave", lambda db, usuario: False)
+    monkeypatch.setattr(partner, "get_background_db", _Sesiones(db))
+    fila = _pendiente(db, 427_990, intentos=MAX_INTENTOS - 1)
+    fila.creado_por_usuario_id = active_user.id
+
+    with patch(MODULO, _Sesiones(db)):
+        OdooClientesHandler().run(_ctx())
+
+    assert (fila.odoo_estado, fila.odoo_intentos, len(_avisos(db))) == (ODOO_PENDIENTE, MAX_INTENTOS, 1)

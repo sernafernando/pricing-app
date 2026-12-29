@@ -29,7 +29,7 @@ from app.models.auditoria import Auditoria, TipoAccion
 from app.models.odoo_credencial import OdooCredencial, OdooSyncPendiente
 from app.models.usuario import Usuario
 from app.services.odoo import credenciales, provision, rpc, sync
-from app.services.odoo.credenciales import PERMISO_USAR, guardar_credencial
+from app.services.odoo.credenciales import PERMISO_GESTIONAR, PERMISO_USAR, guardar_credencial
 from app.services.odoo.rpc import OdooCredencialesInvalidas, OdooNoConfigurado, OdooRpc
 
 PROV_UID = 2
@@ -343,6 +343,7 @@ class TestSincronizar:
         ("permiso", "grupo"),
         [
             ("ventas_fuera.issue_invoices", "pricing_bridge_invoice.group_invoices"),
+            (PERMISO_GESTIONAR, "pricing_bridge_invoice.group_invoices"),  # they close the ones without an answer
             ("clientes.crear", "pricing_bridge_links.group_new_customers"),
         ],
     )
@@ -362,6 +363,7 @@ class TestSincronizar:
             PERMISO_USAR,
             sync.PERMISO_PROYECTOS,
             sync.PERMISO_COMPRAS,
+            PERMISO_GESTIONAR,
             "ventas_fuera.issue_invoices",
             "clientes.crear",
         }
