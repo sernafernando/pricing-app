@@ -414,7 +414,7 @@ def test_one_on_account_is_sent_billed_and_paid_too(buy, call, odoo, db, active_
     assert order.status == "en_cuenta_corriente"
 
 
-def test_deposito_receives_it_once_it_is_paid(buy, call, odoo, rol_ventas, grant_permiso, monkeypatch):  # noqa: F811
+def test_deposito_receives_it_once_it_is_paid(buy, call, odoo, rol_ventas, grant_permiso):  # noqa: F811
     grant_permiso(rol_ventas, "deposito.recibir_mercaderia")
     order, other = buy(), buy()
     path = f"/{order['id']}"
@@ -432,8 +432,13 @@ def test_deposito_receives_it_once_it_is_paid(buy, call, odoo, rol_ventas, grant
     assert (seen, odoo.calls) == ({order["id"]: "por_recibir", other["id"]: None}, ["pricing_read"])
     odoo.fails = OdooNoResponde("x", "timeout")
     assert {o["payment_unknown"] for o in call("GET", "")["items"]} == {service.UNREAD}
-    monkeypatch.setattr(service, "_asleep_until", 0.0)
+    odoo.calls.clear()
+    call("GET", "?process=por_recibir", 503)
+    assert odoo.calls == []  # the lists wait, but receiving one always asks
+    odoo.fails = OdooNoResponde("x", "timeout")
+    call("POST", f"{path}/recepcion/recibido", 503)
     assert call("POST", f"{path}/recepcion/recibido")["process"] == "recibido"
+    assert odoo.calls == ["pricing_read", "pricing_read"]
     call("POST", f"{path}/cancelar", 409, reason="x")
 
 

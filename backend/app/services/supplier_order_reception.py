@@ -61,12 +61,10 @@ def _conflict(detail: str) -> HTTPException:
 # ------------------------------------------------------------------------------------------------------ what is read
 
 
-def receivable(db: Session, user: Usuario, orders: Iterable[SupplierOrder]) -> set[int]:
-    """The ids of the ones that can arrive: paid, or on account."""
-    orders = list(orders)
-    approved = [o for o in orders if o.status == APPROVED]
-    return {o.id for o in orders if o.status == ON_ACCOUNT} | (
-        supplier_order_odoo.paid(db, user, approved) if approved else set()
+def _can_arrive(db: Session, user: Usuario, order: SupplierOrder) -> bool:
+    """Paid, or on account. Odoo is always asked, even while the lists wait for it."""
+    return order.status == ON_ACCOUNT or (
+        order.status == APPROVED and order.id in supplier_order_odoo.paid(db, user, [order], now=True)
     )
 
 
@@ -205,7 +203,7 @@ def _to_arrive(db: Session, order_id: int, user: Usuario) -> SupplierOrder:
     order = supplier_orders.take(db, order_id)
     if order.reception:
         raise _conflict("El pedido ya está recibido")
-    if order.id not in receivable(db, user, [order]):
+    if not _can_arrive(db, user, order):
         raise _conflict("Solo se recibe un pedido pagado o en cuenta corriente")
     return order
 
