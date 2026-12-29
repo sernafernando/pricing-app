@@ -428,6 +428,10 @@ def test_a_character_the_database_refuses_is_said(draft, call, company):
 
 ROUTES = [
     ("GET", "", SEE),
+    ("GET", "/1/adjuntos", SEE),
+    ("POST", "/1/adjuntos", MANAGE),
+    ("GET", "/../adjuntos/1/descargar", SEE),
+    ("DELETE", "/../adjuntos/1", MANAGE),
     ("GET", "/opciones", SEE),
     ("GET", "/productos?q=x", MANAGE),
     ("PUT", "/1/tipo-cambio", RATE),
@@ -485,7 +489,13 @@ def test_the_new_module_uses_nothing_of_todays_compras():
         "pedido_compra",
     }
     app_dir = Path(__file__).parents[2] / "app"
-    for file in ("services/supplier_orders.py", "routers/supplier_orders.py", "models/supplier_order.py"):
+    for file in (
+        "services/supplier_orders.py",
+        "services/supplier_order_attachments.py",
+        "routers/supplier_orders.py",
+        "routers/supplier_order_attachments.py",
+        "models/supplier_order.py",
+    ):
         used = set()
         for node in ast.walk(ast.parse((app_dir / file).read_text())):
             if isinstance(node, ast.ImportFrom):
