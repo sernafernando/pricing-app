@@ -26,11 +26,13 @@ from app.models.producto import ProductoERP, ProductoPricing
 from app.models.rma_caso import RmaCaso
 from app.models.rma_caso_historial import RmaCasoHistorial
 from app.models.rma_caso_item import RmaCasoItem
+from app.models.rma_control_deposito_item import ControlDepoItem
 from app.models.rma_proveedor import RmaProveedor
 from app.models.rma_seguimiento_opcion import RmaSeguimientoOpcion
 from app.models.tb_customer import TBCustomer
 from app.models.tb_storage import TbStorage
 from app.models.usuario import Usuario
+from app.services import sale_units
 from app.services.permisos_service import PermisosService
 from app.services.rma_operaciones import resolver_operaciones
 
@@ -1131,6 +1133,13 @@ def actualizar_item(
         if caso:
             svc = ControlDepositoService(db)
             svc.crear_entrada(item, caso, user_id=current_user.id)
+
+    # Marked fit for sale after the depot scanned it back: a unit sold in Pricing is free from now on.
+    if "apto_venta_id" in update_data:
+        db.flush()
+        entry = db.query(ControlDepoItem).filter(ControlDepoItem.rma_caso_item_id == item.id).first()
+        if entry:
+            sale_units.give_back(db, entry, current_user.id)
 
     db.commit()
 

@@ -178,6 +178,9 @@ export function salesPage(rows, changes = {}) {
 
 export const LISTA = salesPage([row(PEDIDO, 'draft'), row(PEDIDO_CONFIRMADO, 'invoiced')]);
 
+/** The units of a sale while scanning them is off (`GET /sale-units/{id}`). */
+export const UNITS_OFF = { enabled: false, can_change: false, needed: 0, done: 0, missing: '', lines: [], left_over: [], problem: null };
+
 /** `api.get` over the data above; `cambios` replaces an answer by its path. */
 export function responder(cambios = {}) {
   const respuestas = {
@@ -198,6 +201,7 @@ export function responder(cambios = {}) {
   const chat = answerChat();
   return (url) => {
     if (url.startsWith('/document-messages/')) return chat(url);
+    if (url.startsWith('/sale-units/')) return Promise.resolve({ data: cambios.units ?? UNITS_OFF });
     const data = respuestas[url.replace('/ventas-fuera-pedidos', '')] ?? (url.endsWith('/documentos') ? INVOICES.ready : undefined);
     return data instanceof Error ? Promise.reject(data) : Promise.resolve({ data });
   };

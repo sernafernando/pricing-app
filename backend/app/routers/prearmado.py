@@ -19,14 +19,17 @@ from typing import List, Optional, Set
 
 import requests
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import func, text
+from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
 from app.api.deps import require_permiso
 from app.core.database import get_background_db, get_db
 from app.models.prearmado import Prearmado, PrearmadoSerial
+from app.models.sale_unit import SaleUnit
+from app.models.serial_unit import SerialUnit
 from app.models.tb_item import TBItem
 from app.models.tb_item_serials import TbItemSerial
+from app.models.trial_product import FIRST_TRIAL_ITEM
 from app.models.usuario import Usuario
 from app.schemas.prearmado import (
     ComboSearchResult,
@@ -158,7 +161,8 @@ def _validar_serial_core(serial: str, item_id_esperado: int) -> ValidateSerialRe
     Orden de checks (corta al primer fallo):
     1. SerialNotFound — no existe en tb_item_serials
     2. ItemMismatch — el is_serial existe pero pertenece a otro item_id
-    3. AlreadyInSaleOrder — asignado a un sale order pendiente. Si la fila local
+    3. InPricingSale — pistoleado en una venta de Pricing (`sale_units`).
+       AlreadyInSaleOrder — asignado a un sale order pendiente. Si la fila local
        existe, se verifica contra el ERP en vivo antes de bloquear, porque la
        tabla local puede tener fantasmas (el sync no refleja borrados).
     4. Disponibilidad — gate por `tb_item_serials.is_available`. El ERP pone ese
@@ -211,6 +215,28 @@ def _validar_serial_core(serial: str, item_id_esperado: int) -> ValidateSerialRe
                 item_id_real=item_id_real,
                 item_code_real=item_code_real,
                 item_desc_real=item_desc_real,
+            )
+
+        # One unit, one sale: scanned in a sale of Pricing, it can't go in a Prearmado too. A trial product's unit is
+        # another one, even with the number of a real box.
+        en_venta = db.execute(
+            select(SaleUnit.sale_id)
+            .join(SerialUnit, SerialUnit.id == SaleUnit.serial_unit_id)
+            .where(
+                func.upper(SerialUnit.serial) == serial.strip().upper(),
+                SerialUnit.item_id < FIRST_TRIAL_ITEM,
+                SaleUnit.removed_at.is_(None),
+            )
+        ).first()
+        if en_venta is not None:
+            return ValidateSerialResponse(
+                valid=False,
+                motivo="InPricingSale",
+                is_id=is_id,
+                item_id_real=item_id_real,
+                item_code_real=item_code_real,
+                item_desc_real=item_desc_real,
+                usado_en_venta_id=en_venta.sale_id,
             )
 
         # ¿Ya está asignado a un sales order pendiente (no facturado todavía)?
