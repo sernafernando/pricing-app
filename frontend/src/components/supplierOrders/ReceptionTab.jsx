@@ -59,7 +59,7 @@ export default function ReceptionTab() {
         setList({ ...data, process });
         setError(null);
       })
-      .catch((err) => live && setError(apiErrorMessage(err, 'No se pudieron leer los pedidos.')));
+      .catch((err) => live && setError(apiErrorMessage(err, 'Probá de nuevo en un rato.')));
     return () => {
       live = false;
     };
@@ -100,7 +100,7 @@ export default function ReceptionTab() {
         </label>
         {TEXTS.slice(3).map(field)}
       </div>
-      {error && <div className={styles.errorBanner} role="alert">{error}</div>}
+      {error && <div className={styles.errorBanner} role="alert">No se pueden mostrar estos pedidos. {error}</div>}
       {!shown && !error && <LoadingBlock text="Cargando pedidos…" />}
       {shown && !error && shown.items.length === 0 && <div className={styles.emptyState}>No hay pedidos en esta etapa con los filtros aplicados.</div>}
       {shown && !error && (

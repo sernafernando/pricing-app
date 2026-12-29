@@ -42,10 +42,10 @@ it('without an Odoo key it says so, never an empty list, and the other steps are
     return { data: answer(url, ORDERS, config?.params) };
   });
   render(<ReceptionTab />);
-  expect(await screen.findByText(why)).toBeInTheDocument();
+  expect(await screen.findByText(`No se pueden mostrar estos pedidos. ${why}`)).toBeInTheDocument();
   expect(screen.queryByText(/no hay pedidos/i)).toBeNull();
   await userEvent.click(screen.getByRole('tab', { name: 'Sin controlar' }));
-  await waitFor(() => expect(screen.queryByText(why)).toBeNull());
+  await waitFor(() => expect(screen.queryByText(/clave de Odoo/)).toBeNull());
 });
 
 it('each tab asks for its step, and cuenta corriente can be left out', async () => {
