@@ -82,7 +82,7 @@ from __future__ import annotations
 import logging
 
 import json
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta, timezone
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any, Dict, FrozenSet, List, Optional, Sequence, Set, Tuple, Union
@@ -266,6 +266,8 @@ LISTING_TYPES = {"gold_special": "clasica", "gold_pro": "premium"}
 # behind, success or failure), and a commit in between is refused loudly.
 PAIRS_TABLE = "board_pair_agg"
 LINES_TABLE = "board_lines"
+# The por fuera documents' lines, read once per request (canal=fuera|todo only).
+FUERA_TABLE = "board_fuera_docs"
 # The optional MLA restriction (`BoardFilter.mla_source`): one column of
 # distinct MLAs, materialized in the same savepoint as the two tables above.
 MLA_SET_TABLE = "board_mla_set"
@@ -303,7 +305,7 @@ ACCOUNT_SOURCES = ("display", "brand_ads")
 # ones whose VALUE DISTRIBUTION decides a plan: the day range of the lines, the
 # equality filters on the pairs (store, status, listing type) and the row
 # filters on the rows (units, stock bucket, ageing bucket). Join keys (`product`, `mla`, `rk`) are left to the
-# planner's defaults: the row counts, which every ANALYZE updates, are what
+# planner's defaults, except in `FUERA_MEMBER_STATS`: the row counts, which every ANALYZE updates, are what
 # kept it from nesting loops over these tables, and analyzing the keys made
 # the whole request slower in the measurements.
 LINES_STATS = ("day",)
@@ -324,6 +326,10 @@ MEMBER_COLUMNS = (
     "subcategoria_id",
 )
 MEMBER_STATS = ("store_id",)
+# With a por fuera channel the kept pairs are joined with the documents: without statistics of those keys the planner
+# takes `mla = 'fuera'` for ONE row and reads every document again for each product sold (prod 29/12: 9.7 s of the
+# 12.4 s of canal=fuera, 0.1 s with them). The ML view has no such join and does not pay for them (0.1 to 0.2 s).
+FUERA_MEMBER_STATS = MEMBER_STATS + ("product", "mla")
 # The cursors whose completed passes keep the sales fresh (same as Ventas ML's
 # sync-status): the windowed sweep and the event-driven activity drain.
 FRESHNESS_CURSORS = ("sweep", "ml_activity")
@@ -2110,6 +2116,11 @@ class Board:
             # First: the lines and the pairs read it. Same savepoint, so it is
             # rolled back with them and never reaches another pooled client.
             self.mla_set = self._materialize(MLA_SET_TABLE, mla_set_query(self.f.mla_source), analyze=("mla",))
+        if self.canal != "ml":
+            source = fuera.documents()
+            types = {c.name: c.type for c in source.selected_columns}
+            documents = self._materialize(FUERA_TABLE, source, types, analyze=("fecha", "product"))
+            self.fuera_scope = replace(self.fuera_scope, documentos=documents)
         # The persisted lines are independent rows: the pair filters bound the read, no lookups needed.
         predicates = None if self.use_lines else self._line_predicates()
         if predicates is not None:
@@ -3949,7 +3960,9 @@ class Board:
             carried = MEMBER_COLUMNS + (ADS_PAIR_COLUMNS if self.ads else ())
             source = select(fp.c.rk, *(fp.c[name] for name in carried)).where(fp.c.rk.in_(select(rows.c.rk)))
             self._member_tables[key] = self._materialize(
-                self._next_table("board_members"), source, analyze=MEMBER_STATS
+                self._next_table("board_members"),
+                source,
+                analyze=MEMBER_STATS if self.canal == "ml" else FUERA_MEMBER_STATS,
             )
         return self._member_tables[key]
 

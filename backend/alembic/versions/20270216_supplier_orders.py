@@ -1,7 +1,7 @@
 """Purchase orders made in Pricing: test suppliers, orders, their lines and what happened to them
 
 Revision ID: 20270216_supplier_orders
-Revises: 20270211_logistics_zones
+Revises: 20270213_serials_from_gbp
 Create Date: 2026-12-29
 
 odoo-roadmap N. Four new tables; today's Compras is not touched. No permission is added: the screens ask for today's of
@@ -21,7 +21,7 @@ from alembic import op
 from sqlalchemy.dialects import postgresql
 
 revision: str = "20270216_supplier_orders"
-down_revision: Union[str, None] = "20270211_logistics_zones"
+down_revision: Union[str, None] = "20270213_serials_from_gbp"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

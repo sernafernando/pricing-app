@@ -48,6 +48,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user, require_permiso
+from app.core.abandoned_requests import stop_when_client_leaves
 from app.core.exceptions import api_error
 from app.core.database import get_background_db, get_db
 from app.models.tb_customer import TBCustomer
@@ -1318,6 +1319,9 @@ def fuera_body(response: BaseModel) -> dict:
 
 # ── Endpoints ────────────────────────────────────────────────────
 
+# The reads the page asks again on every filter change: an abandoned one stops in the database.
+_ABANDONABLE = [Depends(stop_when_client_leaves)]
+
 
 # The most rows one board request answers: a page (25 to 200), or a part of "Todos", which has no cap -- the page asks
 # parts of this size until the total (filas-sin-limite S3). Measured on 26k publications: ~3 s and ~3 MB a part, the
@@ -1325,7 +1329,7 @@ def fuera_body(response: BaseModel) -> dict:
 BOARD_PART = 2000
 
 
-@router.get("/board", response_model=BoardResponse)
+@router.get("/board", response_model=BoardResponse, dependencies=_ABANDONABLE)
 def get_board(
     f: board.BoardFilter = Depends(board_filter_tp),
     limit: int = Query(default=50, ge=1, le=BOARD_PART),
@@ -1388,24 +1392,52 @@ def _ranking_sin_tp_solo(
         raise HTTPException(status_code=422, detail=f"Tu acceso sólo agrupa por {TP_SOLO_DIMENSION}")
 
 
-@router.get("/board/ranking-marcas", response_model=BoardResponse)
+def _ranking_rows(db: Session, user: Usuario, f: board.BoardFilter) -> JSONResponse:
+    """The ranking's rows as `get_board` answers them, and nothing else (never a `tplink.solo` user's: 422 before)."""
+    can_see_margin, scope_pairs = _viewer(db, user, False, f.canal)
+    f = _margin_gate(f, can_see_margin)
+    with board.Board(db, f, scope_pairs=scope_pairs) as b:
+        rows = b.group_page(RANKING_MARCAS, 0)
+    costos_si = _costos_si(db, rows, can_see_margin, group_view=True)
+    margen_base = _margen_base(db, user, False, f.canal, can_see_margin)
+    items = []
+    for row in rows:
+        out = _row_out(row, can_see_margin, group_view=True, costos_si=costos_si, margen_base=margen_base)
+        item = out.model_dump(mode="json")
+        if f.canal != "ml":
+            _fuera_row(item, row, can_see_margin, group_view=True)
+        items.append(item)
+    if f.canal == "ml":
+        return JSONResponse({"rows": items})
+    return _visible({"rows": items}, _ocultas(db, user, f.canal))
+
+
+@router.get("/board/ranking-marcas", response_model=BoardResponse, dependencies=_ABANDONABLE)
 def get_ranking_marcas(
     _sin_tp_solo: None = Depends(_ranking_sin_tp_solo),
     f: board.BoardFilter = Depends(board_filter_tp),
     current_user: Usuario = Depends(require_ver),
     db: Session = Depends(get_db),
     tp_solo: TpSolo = None,
+    only_rows: bool = Query(
+        default=False, description="Solo `rows`, las mismas filas: sin KPIs ni conteos de filtros, que cuestan más"
+    ),
 ) -> Union[BoardResponse, JSONResponse]:
     """The period's top brands by `sort` (gross, units, total_gauss, markup, or their c/ SO and sin IVA keys): the
     board grouped by brand, first page of five, over EXACTLY the board's filters and the viewer's scope (S10). The
     same permissions and answers as `/board` (a margin sort without the profit view is 403). The filter is checked
     for the product view, so the brand view's own rules are checked here: a `tplink.solo` user only groups by tienda
     (422), and only the ranking's sorts are taken (422). Whatever the sort, each brand carries every figure, its
-    operations included: the page shows them all and `sort` is only the order (owner 28/12)."""
+    operations included: the page shows them all and `sort` is only the order (owner 28/12). `only_rows` answers
+    `{"rows": [...]}`, the same rows without the KPIs and the chip counts: the page already has them from `/board`,
+    asked at the same time, and they were most of the ranking's time (owner 29/12)."""
     if f.sort not in RANKING_SORTS:
         raise HTTPException(status_code=422, detail=f"El ranking no se ordena por {f.sort}")
+    f = replace(f, group_by="group", dimension="marca", count_operations=True)
+    if only_rows:
+        return _ranking_rows(db, current_user, f)
     return get_board(
-        replace(f, group_by="group", dimension="marca", count_operations=True),
+        f,
         limit=RANKING_MARCAS,
         offset=0,
         current_user=current_user,
@@ -1428,7 +1460,7 @@ class FindResponse(BaseModel):
     matches: List[FindMatch]
 
 
-@router.get("/board/find", response_model=FindResponse)
+@router.get("/board/find", response_model=FindResponse, dependencies=_ABANDONABLE)
 def find_in_board(
     f: board.BoardFilter = Depends(board_filter_tp),
     find: str = Query(min_length=1, max_length=200),
@@ -1473,7 +1505,11 @@ def find_in_board(
     return FindResponse(total=len(positions), matches=positions[:FIND_MAX_MATCHES])
 
 
-@router.get("/board/products/{product_item_id}/publications", response_model=PublicationsResponse)
+@router.get(
+    "/board/products/{product_item_id}/publications",
+    response_model=PublicationsResponse,
+    dependencies=_ABANDONABLE,
+)
 def get_product_publications(
     product_item_id: int,
     f: board.BoardFilter = Depends(board_filter_tp),
@@ -1533,7 +1569,7 @@ def get_product_publications(
 MAX_PATH_KEY_LENGTH = 300
 
 
-@router.get("/board/envios", response_model=ShippingTypesResponse)
+@router.get("/board/envios", response_model=ShippingTypesResponse, dependencies=_ABANDONABLE)
 def get_board_shipping_types(
     f: board.BoardFilter = Depends(board_filter_tp),
     current_user: Usuario = Depends(require_ver),
@@ -1572,7 +1608,7 @@ def _vendedor_row(r: board.VendedorResumen, can_see_margin: bool) -> VendedorRes
     )
 
 
-@router.get("/board/vendedores", response_model=VendedoresResumenResponse)
+@router.get("/board/vendedores", response_model=VendedoresResumenResponse, dependencies=_ABANDONABLE)
 def get_board_vendedores(
     f: board.BoardFilter = Depends(board_filter_tp),
     current_user: Usuario = Depends(require_ver),
@@ -1687,7 +1723,12 @@ def _cliente_row(
     return row
 
 
-@router.get("/board/clientes", response_model=ClientesResponse, response_model_exclude_unset=True)
+@router.get(
+    "/board/clientes",
+    response_model=ClientesResponse,
+    response_model_exclude_unset=True,
+    dependencies=_ABANDONABLE,
+)
 def get_board_clientes(
     f: board.BoardFilter = Depends(board_filter_tp),
     current_user: Usuario = Depends(require_ver),
@@ -1933,7 +1974,7 @@ def _parse_path(raw: str, dimension: str) -> Tuple[str, ...]:
     return tuple(keys)
 
 
-@router.get("/board/group-nodes", response_model=GroupNodesResponse)
+@router.get("/board/group-nodes", response_model=GroupNodesResponse, dependencies=_ABANDONABLE)
 def get_group_nodes(
     path: str = Query(..., min_length=2, description="JSON list: the keys of the node's ancestors and its own"),
     limit: int = Query(default=100, ge=1, le=500),

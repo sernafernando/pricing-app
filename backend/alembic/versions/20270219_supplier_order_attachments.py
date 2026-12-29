@@ -1,7 +1,7 @@
 """Files of the purchase orders made in Pricing
 
 Revision ID: 20270219_supplier_order_attachments
-Revises: 20270216_supplier_orders
+Revises: 20270220_sell_in_invoice_item_amounts
 Create Date: 2026-12-29
 
 odoo-roadmap N. One new table; `compras_adjuntos`, today's, is not touched. The files are on disk, so an order with
@@ -15,7 +15,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "20270219_supplier_order_attachments"
-down_revision: Union[str, None] = "20270216_supplier_orders"
+down_revision: Union[str, None] = "20270220_sell_in_invoice_item_amounts"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

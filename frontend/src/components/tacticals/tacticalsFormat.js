@@ -28,6 +28,8 @@ export const formatUnidades = (value) => (vacio(value) ? '—' : NUMERO.format(N
  * a sell in total loaded in USD: `USD 1.200,01 → ARS 1.200.610,01 (TC 1.000,5)`. */
 export function valorDeLinea({ modo_monto: modo, valor, moneda, valor_usd: valorUsd }, tipoCambio) {
   if (modo === 'porcentaje') return `${PORCENTAJE.format(Number(valor))} %`;
+  // A per-unit invoice line whose products carry their own amounts.
+  if (modo === 'por_unidad' && vacio(valor)) return 'Por producto';
   const monto = formatMontoTactical(valor, moneda);
   // A sell in total loaded in USD: its bonus keeps the ARS total at the tactical's fixed rate; both are shown.
   if (!vacio(valorUsd)) {

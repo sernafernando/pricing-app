@@ -5,14 +5,13 @@ official product or its stock.
 - Numbered from `FIRST_TRIAL_ITEM`, far from GBP's `item_id`: `services/trial_products.is_trial` tells them by number.
 - A PC is a product with parts, and what can be built comes from them: it has no units of its own.
 - The rows are created by the migration 20270204; there is no screen to edit them.
-
-`ProductSerial`: the units that have a number of their own, of a trial product today. GBP's stay in `tb_item_serials`.
+- The serials of the ones that need one are in `serial_units`, with everybody's.
 """
 
 from __future__ import annotations
 
-from sqlalchemy import Boolean, CheckConstraint, Column, DateTime, ForeignKey, Index, Integer, Numeric, String, text
-from sqlalchemy.sql import false, func, true
+from sqlalchemy import Boolean, CheckConstraint, Column, ForeignKey, Index, Integer, Numeric, String
+from sqlalchemy.sql import false, true
 
 from app.core.database import Base
 
@@ -54,22 +53,4 @@ class TrialProductPart(Base):
         CheckConstraint("quantity > 0", name="ck_trial_product_parts_quantity"),
         CheckConstraint("part_item_id <> item_id", name="ck_trial_product_parts_not_itself"),
         Index("ix_trial_product_parts_part_item_id", "part_item_id"),
-    )
-
-
-class ProductSerial(Base):
-    __tablename__ = "product_serials"
-
-    id = Column(Integer, primary_key=True)
-    # No foreign key: a real product's is GBP's `item_id`, and its table is a mirror.
-    item_id = Column(Integer, nullable=False)
-    serial = Column(String(100), nullable=False)
-    # It already left in a sale.
-    sold = Column(Boolean, nullable=False, default=False, server_default=false())
-    created_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
-
-    __table_args__ = (
-        CheckConstraint("serial = trim(serial) AND serial <> ''", name="ck_product_serials_serial"),
-        Index("uq_product_serials_serial", text("upper(serial)"), unique=True),
-        Index("ix_product_serials_item_id", "item_id"),
     )

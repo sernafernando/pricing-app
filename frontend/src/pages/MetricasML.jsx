@@ -125,6 +125,7 @@ import { PhoneFiltersButton } from '../components/kit/PhoneFilters';
 import FilterSheet, { SheetFold, SheetSection } from '../components/metricasMl/mobile/FilterSheet';
 import { activeFilterChips, phoneSortOptions } from '../components/metricasMl/mobile/phoneBoard';
 import RankingMarcas from '../components/metricasMl/RankingMarcas';
+import useSettledParams from '../components/metricasMl/useSettledParams';
 import usePanelLayout from '../components/metricasPaneles/usePanelLayout';
 import PanelStack, { PanelesPicker } from '../components/metricasPaneles/PanelStack';
 import MetricasTopBar from '../components/metricasPaneles/MetricasTopBar';
@@ -333,6 +334,8 @@ export default function MetricasML({ vistaFija = null }) {
   // The old dashboard's pair sees only the base margin (`margenBasePermitido`), never these.
   const puedeVerGanancia = tpSolo || tienePermiso('ml_metricas.ver_ganancia');
   const latestRequestRef = useRef(0);
+  // The board request in flight: a newer one, or leaving the page, aborts it, and the server stops its queries.
+  const boardAborterRef = useRef(null);
   // Bounded table scroller (sticky headers + "Todos" virtualization), same role as TableShell's scroller.
   const tableScrollerRef = useRef(null);
   const [searchParams, setSearchParams] = useSearchParams();
@@ -561,6 +564,11 @@ export default function MetricasML({ vistaFija = null }) {
     ],
   );
 
+  // What the page asks with: `filterParams` once the user stopped ticking. The requests started by a click on the rows
+  // (open one, find, export) use `filterParams` itself.
+  const askedParams = useSettledParams(filterParams);
+  const settling = askedParams !== filterParams;
+
   // The URL follows the view (replacing the entry: the filters are no navigation history), and a link to this page
   // followed while it is open (same route, another query) sets the view instead of being written over.
   useEffect(() => {
@@ -724,9 +732,13 @@ export default function MetricasML({ vistaFija = null }) {
   const sinIva = ivaAplica(canal) && !conIva;
   const requestSortKey = ivaSortKey(sortKey, sinIva);
 
+  const pideTablero = puedeVer && verKpis && !auditoriaLink;
   const cargar = useCallback(async () => {
-    if (!puedeVer || !verKpis || auditoriaLink) return;
+    if (!pideTablero) return;
     const requestId = ++latestRequestRef.current;
+    boardAborterRef.current?.abort();
+    const controller = new AbortController();
+    boardAborterRef.current = controller;
     setLoading(true);
     setErrorKind(null);
     // The audit view shows the board's KPIs and none of its rows: the fewest it answers.
@@ -738,13 +750,16 @@ export default function MetricasML({ vistaFija = null }) {
           limit: isPhone ? PHONE_PAGE : allRows ? BOARD_PART : pageSize,
           offset: allRows || isPhone ? 0 : offset,
         };
-    const params = { ...filterParams, ...page };
+    const params = { ...askedParams, ...page };
     partsRef.current = null;
     setMoreError(false);
     setLoadingMore(false);
     try {
       // The audit counts its Stock chips over its own rows (`auditFacets`).
-      const { data } = await api.get('/ml-metricas/board', { params: esAuditoria ? params : { ...params, stock_anywhere_count: true } });
+      const { data } = await api.get('/ml-metricas/board', {
+        params: esAuditoria ? params : { ...params, stock_anywhere_count: true },
+        signal: controller.signal,
+      });
       if (requestId !== latestRequestRef.current) return;
       if (!esAuditoria && (allRows || isPhone)) {
         const step = isPhone ? PHONE_PAGE : BOARD_PART;
@@ -770,7 +785,7 @@ export default function MetricasML({ vistaFija = null }) {
     } finally {
       if (requestId === latestRequestRef.current) setLoading(false);
     }
-  }, [puedeVer, verKpis, auditoriaLink, esAuditoria, filterParams, requestSortKey, sort.desc, pageSize, allRows, isPhone, offset, rejectTp]);
+  }, [pideTablero, esAuditoria, askedParams, requestSortKey, sort.desc, pageSize, allRows, isPhone, offset, rejectTp]);
 
   // The next part of "Todos": the same params from the next offset, its rows appended (once each, by key). The KPIs,
   // the chips and the total stay the first part's, and so do the open rows. A part of a board that is no longer the
@@ -803,9 +818,17 @@ export default function MetricasML({ vistaFija = null }) {
   // never goes out sorted without VAT and flashes; a failed load counts as loaded (sin IVA). Other canals never wait.
   const esperaIva = ivaAplica(canal) && !ivaStore.loaded;
   useEffect(() => {
-    if (presetEntry.pending || esperaIva) return;
+    if (presetEntry.pending || esperaIva || !pideTablero) return;
+    if (settling) {
+      // The board of the old filters is no longer wanted: drop it now, ask when the ticking stops.
+      latestRequestRef.current += 1;
+      boardAborterRef.current?.abort();
+      setLoading(true);
+      return;
+    }
     cargar();
-  }, [cargar, presetEntry.pending, esperaIva]);
+  }, [cargar, presetEntry.pending, esperaIva, pideTablero, settling]);
+  useEffect(() => () => boardAborterRef.current?.abort(), []);
 
   // Opens or closes a row and loads what it opens into: a product's
   // publications, or the level below a node of the "Agrupado" tree. `path` is
@@ -1131,10 +1154,10 @@ export default function MetricasML({ vistaFija = null }) {
     setResumen(RESUMEN_CLIENTES);
   };
   const resumenVendedores =
-    (porVendedor && <VendedoresResumen params={filterParams} costo={costo} conIva={conIva} onVendedor={verClientes} ocultas={ocultas} />) ||
+    (porVendedor && <VendedoresResumen params={askedParams} costo={costo} conIva={conIva} onVendedor={verClientes} ocultas={ocultas} />) ||
     (vista === RESUMEN_CLIENTES && (
       <ClientesResumen
-        params={filterParams}
+        params={askedParams}
         costo={costo}
         conIva={conIva}
         ocultas={ocultas}
@@ -1724,7 +1747,7 @@ export default function MetricasML({ vistaFija = null }) {
       // A `tplink.solo` user only groups by tienda: no brand ranking for them.
       node: tpSolo ? null : (
         <RankingMarcas
-          params={filterParams}
+          params={askedParams}
           canSeeMargin={margenCompleto}
           ocultas={ocultas}
           conSellOut={Boolean(canSeeMargin && shownBoard?.kpis?.sell_in_out)}
@@ -1750,7 +1773,7 @@ export default function MetricasML({ vistaFija = null }) {
     {
       id: 'envios',
       label: 'Envíos',
-      node: esFuera ? null : <MetricasEnviosPanel params={filterParams} note={esMl ? null : '· solo ventas ML'} />,
+      node: esFuera ? null : <MetricasEnviosPanel params={askedParams} note={esMl ? null : '· solo ventas ML'} />,
     },
   ];
 

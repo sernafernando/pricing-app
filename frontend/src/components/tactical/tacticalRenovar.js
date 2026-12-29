@@ -60,7 +60,10 @@ function lineaDe(hijos, conservar, tipo) {
   };
   // An edit of a stored sell in lump sum may keep it while its scope stays (T5 PR A, L25); a renewal is a new one.
   const guardado = conservar && tipo === 'sell_in' && primero.modo_monto === 'monto_total' && primero.alcance !== 'factura';
-  return { ...linea, totalGuardado: guardado ? alcanceDeLinea(linea) : null };
+  // A stored per-unit invoice line with an amount of its own keeps it, in sight; a renewal is a new line, asks for none.
+  const montoGuardado =
+    conservar && primero.alcance === 'factura' && primero.modo_monto === 'por_unidad' && primero.valor != null;
+  return { ...linea, totalGuardado: guardado ? alcanceDeLinea(linea) : null, montoGuardado };
 }
 
 function valoresDe(tactical, gruposTiendas, conservar) {

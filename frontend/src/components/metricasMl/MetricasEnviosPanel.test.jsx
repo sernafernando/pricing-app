@@ -30,7 +30,7 @@ describe('MetricasEnviosPanel (audit B8)', () => {
     render(<MetricasEnviosPanel params={PARAMS} />);
     await open();
 
-    expect(api.get).toHaveBeenCalledWith('/ml-metricas/board/envios', { params: PARAMS });
+    expect(api.get).toHaveBeenCalledWith('/ml-metricas/board/envios', { params: PARAMS, signal: expect.anything() });
     const flex = within(await screen.findByRole('row', { name: /Flex/ }));
     expect(flex.getByText('$ 3.000.000,00')).toBeInTheDocument();
     expect(flex.getByText('75,0%')).toBeInTheDocument();
@@ -53,7 +53,7 @@ describe('MetricasEnviosPanel (audit B8)', () => {
 
     rerender(<MetricasEnviosPanel params={{ ...PARAMS, marcas: 'Lenovo' }} />);
 
-    await vi.waitFor(() => expect(api.get).toHaveBeenLastCalledWith('/ml-metricas/board/envios', { params: { ...PARAMS, marcas: 'Lenovo' } }));
+    await vi.waitFor(() => expect(api.get).toHaveBeenLastCalledWith('/ml-metricas/board/envios', { params: { ...PARAMS, marcas: 'Lenovo' }, signal: expect.anything() }));
   });
 
   it('an equal filter object does not read again', async () => {

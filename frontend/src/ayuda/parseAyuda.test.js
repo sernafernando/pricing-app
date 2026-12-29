@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { parseAyuda, filtrarAyuda } from './loadAyuda';
+import { loadAyuda, parseAyuda, filtrarAyuda } from './loadAyuda';
 
 const TICKETS = `# Tickets
 
@@ -105,4 +105,11 @@ describe('filtrarAyuda', () => {
 
     expect(filtrarAyuda(grupos, 'no existe en ningún lado')).toEqual([]);
   });
+});
+
+it('the help of a screen in trial is written, and nobody sees it', () => {
+  const visibles = loadAyuda().flatMap((grupo) => grupo.secciones.map((s) => s.slug));
+  expect(visibles).toContain('compras');
+  expect(visibles).not.toContain('compras-nuevas');
+  expect(Object.keys(import.meta.glob('./*.md'))).toContain('./compras-nuevas.md');
 });

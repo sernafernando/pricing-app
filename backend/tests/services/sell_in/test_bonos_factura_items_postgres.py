@@ -507,3 +507,80 @@ class TestModelos:
         _reconciliar(engine, bono_ids=[bono])
 
         assert b.items_de(engine, bono, pedido) == [(950, 4, Decimal("14.00")), (2964, 10, Decimal("20.00"))]
+
+
+@pytest.mark.postgres
+class TestNoLineAmount:
+    """Owner 2026-12-29: a per-unit invoice line asks for no amount; each product has its own and "el producto que quede
+    vacío no recibe descuento"."""
+
+    def _bonus(self, engine: Engine, pedido: int, **cambios) -> int:
+        bono = _bono(engine, pedido, "por_unidad", "1", **cambios)
+        _item(engine, bono, 2964, monto_unit="3.00")
+        b.update_bono(engine, bono, monto_unit=None)
+        return bono
+
+    def _reached(self, engine: Engine, item_id: int) -> list[int]:
+        with sessionmaker(bind=engine)() as db:
+            return [bono.id for bono in bonos.bonos_que_alcanzan(db, item_id)]
+
+    def test_only_the_items_with_an_amount_or_in_a_group_are_paid(self, engine: Engine) -> None:
+        pedido = _operacion(engine)
+        bono = self._bonus(engine, pedido)
+        _item(engine, bono, 950, grupo_id=_grupo(engine, bono, "Fijo", "por_unidad", "0.50"))
+        _item(engine, bono, 2270)  # left empty
+
+        result = _reconciliar(engine, bono_ids=[bono])
+
+        assert not result.fallidas
+        assert b.items_de(engine, bono, pedido) == [(950, 4, Decimal("2.00")), (2964, 10, Decimal("30.00"))]
+        assert _cabecera(engine, bono)[:2] == ("USD", Decimal("32.00"))
+        assert _costo_si(engine, 2270) == []
+        assert (self._reached(engine, 2964), self._reached(engine, 950), self._reached(engine, 2270)) == (
+            [bono],
+            [bono],
+            [],
+        )
+
+    def test_an_empty_item_uses_none_of_the_cap(self, engine: Engine) -> None:
+        """Cap 9 units in item order: 950, left empty, would have taken 4 and left 5 for 2964."""
+        pedido = _operacion(engine)
+        bono = self._bonus(engine, pedido, tope_unidades=9)
+        _item(engine, bono, 950)
+
+        _reconciliar(engine, bono_ids=[bono])
+
+        assert b.items_de(engine, bono, pedido) == [(2964, 9, Decimal("27.00"))]
+
+    def test_an_empty_item_is_loaded_and_one_of_a_later_invoice_is_not(self, engine: Engine) -> None:
+        pedido = _operacion(engine)
+        bono = self._bonus(engine, pedido)
+        _item(engine, bono, 2270)
+
+        with sessionmaker(bind=engine)() as db:
+            assert bonos.items_sin_cargar(db, [bono]) == {bono: [950]}
+
+    def test_a_bonus_without_amount_nor_items_gives_nothing(self, engine: Engine) -> None:
+        pedido = _operacion(engine)
+        bono = _bono(engine, pedido, "por_unidad", "1", monto_unit=None)
+
+        result = _reconciliar(engine, bono_ids=[bono])
+
+        assert not result.fallidas
+        assert b.generadas(engine) == []
+        assert self._reached(engine, 2964) == []
+
+    def test_removing_the_line_amount_takes_the_discount_off_the_items_that_used_it(self, engine: Engine) -> None:
+        pedido = _operacion(engine)
+        bono = _bono(engine, pedido, "por_unidad", "1")
+        _item(engine, bono, 2964, monto_unit="3.00")
+        _item(engine, bono, 2270)
+        _reconciliar(engine, bono_ids=[bono])
+        assert b.items_de(engine, bono, pedido) == [(2270, 5, Decimal("5.00")), (2964, 10, Decimal("30.00"))]
+        b.clear_queue(engine)
+
+        b.update_bono(engine, bono, monto_unit=None)
+
+        assert ("bono", bono) in b.queued(engine)
+        _reconciliar(engine, bono_ids=[bono])
+        assert b.items_de(engine, bono, pedido) == [(2964, 10, Decimal("30.00"))]

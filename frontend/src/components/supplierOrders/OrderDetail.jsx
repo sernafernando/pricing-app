@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
-import { AlertTriangle, Ban, Check, Edit3, FileText, History, Landmark, Loader2, PackageCheck, Pencil, Printer, RotateCcw, Send, Sliders, Undo2, X, XCircle } from 'lucide-react';
+import {
+  AlertTriangle, Ban, Check, Edit3, FileText, History, Landmark, Loader2, PackageCheck, Pencil, Printer, RotateCcw, Send, Sliders, Undo2, Wallet, X, XCircle,
+} from 'lucide-react';
 import { usePermisos } from '../../contexts/PermisosContext';
 import api from '../../services/api';
 import { apiErrorMessage } from '../../utils/apiErrorMessage';
@@ -8,10 +10,12 @@ import { ejeProcesalLabel } from '../compras/_shared/ejeProcesalLabel';
 import EstadoBadge from '../compras/_shared/EstadoBadge';
 import { equivalenteEnArs, formatMoneda, formatTC } from '../compras/_shared/formatMoneda';
 import styles from '../compras/ModalPedidoDetalle.module.css';
+import InPlace from './InPlace';
 import OrderCorrect from './OrderCorrect';
 import OrderLines from './OrderLines';
+import OrderMoney from './OrderMoney';
 import PrintedOrder from './PrintedOrder';
-import { day, rateOf, URL } from './orderFields';
+import { day, whyNotSent, rateOf, URL } from './orderFields';
 import own from './OrderLines.module.css';
 
 const EVENTS = {
@@ -34,51 +38,17 @@ const EVENTS = {
   recepcion_undo_control: ['Control revertido', Undo2],
   faltantes_resuelto: ['Faltantes resueltos', Check],
   tc_manual_actualizado: ['Tipo de cambio cargado', Sliders],
+  enviado_a_odoo: ['Enviado a Odoo', Send],
+  factura_cargada: ['Factura cargada', FileText],
+  factura_anulada: ['Factura anulada', Ban],
+  pagado: ['Pago registrado', Wallet],
+  pago_anulado: ['Pago anulado', Ban],
+  no_enviado_a_odoo: ['No se envió a Odoo', AlertTriangle],
+  sin_respuesta_de_odoo: ['Odoo no contestó', AlertTriangle],
 };
+/** With "Cuenta corriente" it is paid later, but it is billed and paid the same. */
+const PAYABLE = ['aprobado', 'en_cuenta_corriente'];
 const WHEN = new Intl.DateTimeFormat('es-AR', { dateStyle: 'short', timeStyle: 'short', timeZone: 'America/Argentina/Buenos_Aires' });
-
-/** One value changed in place: `fields` are `[name, label, input props]`. `onSave(values)` answers a promise. */
-function InPlace({ fields, initial, submit, onSave, onClose }) {
-  const [values, setValues] = useState(initial);
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState(null);
-  const save = async (e) => {
-    e.preventDefault();
-    setSaving(true);
-    setError(null);
-    try {
-      await onSave(values);
-    } catch (err) {
-      setError(apiErrorMessage(err, 'No se pudo guardar.'));
-      setSaving(false);
-    }
-  };
-  return (
-    <form onSubmit={save} className={styles.tcEditorForm}>
-      <div className={styles.tcEditorRow}>
-        {fields.map(([name, label, props]) => (
-          <div className={styles.tcEditorField} key={name}>
-            <label className={styles.tcEditorLabel} htmlFor={`in-place-${name}`}>{label}</label>
-            <input
-              id={`in-place-${name}`}
-              className={styles.tcEditorInput}
-              value={values[name]}
-              onChange={(e) => setValues((now) => ({ ...now, [name]: e.target.value }))}
-              disabled={saving}
-              required
-              {...props}
-            />
-          </div>
-        ))}
-      </div>
-      {error && <div className={styles.tcEditorError} role="alert">{error}</div>}
-      <div className={styles.tcEditorActions}>
-        <button type="submit" className={styles.btnPrimaryInline} disabled={saving}>{submit}</button>
-        <button type="button" className={styles.btnGhost} onClick={onClose} disabled={saving}>Cancelar</button>
-      </div>
-    </form>
-  );
-}
 
 function Fact({ label, children }) {
   return (
@@ -164,6 +134,7 @@ export default function OrderDetail({ orderId, options, onOpen, onChanged, onClo
   const [open, setOpen] = useState(null); // 'rate' | 'date' | 'correct' | 'print'
   const closePrint = useCallback(() => setOpen(null), []);
 
+  const [reads, setReads] = useState(0);
   useEffect(() => {
     let live = true;
     api
@@ -173,8 +144,12 @@ export default function OrderDetail({ orderId, options, onOpen, onChanged, onClo
     return () => {
       live = false;
     };
-  }, [orderId]);
+  }, [orderId, reads]);
 
+  const changedInOdoo = () => {
+    setReads((n) => n + 1);
+    onChanged();
+  };
   const put = async (path, body) => {
     const { data } = await api.put(`${URL}/${orderId}${path}`, body);
     setOrder(data);
@@ -203,7 +178,7 @@ export default function OrderDetail({ orderId, options, onOpen, onChanged, onClo
           {order && (
             <>
               <div className={styles.infoGrid}>
-                <Fact label="Estado"><EstadoBadge variant="pedido" ejePago estado={order.status} size="md" /></Fact>
+                <Fact label="Estado"><EstadoBadge variant="new_order" estado={order.status} size="md" /></Fact>
                 <Fact label="Proceso">{processOf(order)}</Fact>
                 <Fact label="Empresa">{order.company_name}</Fact>
                 <Fact label="Proveedor">{order.supplier_name}</Fact>
@@ -307,8 +282,12 @@ export default function OrderDetail({ orderId, options, onOpen, onChanged, onClo
               <h3 className={styles.sectionTitle}>Adjuntos</h3>
               <AdjuntosPanel key={order.id} entidadTipo="supplier_order" entidadId={order.id} canManage={canManage} />
 
-              <h3 className={styles.sectionTitle}>Pago</h3>
-              <div className={styles.emptySection}>Viene de Odoo.</div>
+              <h3 className={styles.sectionTitle}>Factura y pagos</h3>
+              {PAYABLE.includes(order.status) ? (
+                <OrderMoney orderId={order.id} number={order.number} notSent={whyNotSent(order)} onChanged={changedInOdoo} />
+              ) : (
+                <div className={styles.emptySection}>La factura y los pagos se cargan con el pedido aprobado.</div>
+              )}
 
               <Timeline events={order.events} />
             </>
@@ -340,6 +319,8 @@ export default function OrderDetail({ orderId, options, onOpen, onChanged, onClo
             if (made) {
               onChanged();
               onOpen(made.id);
+            } else {
+              changedInOdoo(); // it may have been done without its answer arriving
             }
           }}
         />

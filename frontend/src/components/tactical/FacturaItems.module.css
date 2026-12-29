@@ -227,3 +227,14 @@
 .titulo .help {
   padding: 0;
 }
+
+/* On a phone the product column is scrolled away when its amount is in sight: the amount says whose it is. */
+@media (width <= 760px) {
+  .conCodigo::before {
+    flex-basis: 100%;
+    font-family: var(--font-mono);
+    font-size: var(--font-xs);
+    color: var(--cf-text-secondary);
+    content: attr(data-codigo);
+  }
+}

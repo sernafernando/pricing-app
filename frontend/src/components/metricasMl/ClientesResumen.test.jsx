@@ -144,7 +144,7 @@ describe('ClientesResumen', () => {
   it("asks the customers with the page's filters, shows the default columns and the totals without VAT", async () => {
     render(<ClientesResumen params={PARAMS} costo="costo_d" />, { wrapper: MemoryRouter });
     expect(await screen.findByRole('table', { name: 'Clientes' })).toBeInTheDocument();
-    expect(api.get).toHaveBeenCalledWith('/ml-metricas/board/clientes', { params: PARAMS });
+    expect(api.get).toHaveBeenCalledWith('/ml-metricas/board/clientes', { params: PARAMS, signal: expect.anything() });
     // Sorted by Venta, highest first.
     // Each with its position in the ranking.
     expect(firstCells()).toEqual(['1CLIENTE A', '2CLIENTE B']);
@@ -332,14 +332,14 @@ describe('ClientesResumen', () => {
     await screen.findByRole('table', { name: 'Clientes' });
     api.get.mockResolvedValueOnce({ data: { rows: [], datos_desde: null, consumidor_final_operaciones: 0 } });
     await user.click(screen.getByRole('checkbox', { name: 'Mis clientes' }));
-    expect(api.get).toHaveBeenLastCalledWith('/ml-metricas/board/clientes', { params: { ...PARAMS, mios: true } });
+    expect(api.get).toHaveBeenLastCalledWith('/ml-metricas/board/clientes', { params: { ...PARAMS, mios: true }, signal: expect.anything() });
     expect(
       await screen.findByText(
         'No tenés clientes en el período. Tus clientes son los del vendedor de GBP vinculado a tu usuario (Admin > Usuarios).',
       ),
     ).toBeInTheDocument();
     await user.click(screen.getByRole('checkbox', { name: 'Mis clientes' }));
-    expect(api.get).toHaveBeenLastCalledWith('/ml-metricas/board/clientes', { params: PARAMS });
+    expect(api.get).toHaveBeenLastCalledWith('/ml-metricas/board/clientes', { params: PARAMS, signal: expect.anything() });
   });
 
   // metricas-fuera-ranking-clientes L1: "falta el ranking de clientes como parte de las métricas por fuera."
@@ -514,7 +514,7 @@ describe('ClientesResumen: the ranking by brand (L4)', () => {
       { wrapper: MemoryRouter },
     );
     await screen.findByRole('table', { name: 'Clientes' });
-    expect(api.get).toHaveBeenCalledWith('/ml-metricas/board/clientes', { params: { ...PARAMS, marcas: 'MarcaUno,MarcaDos' } });
+    expect(api.get).toHaveBeenCalledWith('/ml-metricas/board/clientes', { params: { ...PARAMS, marcas: 'MarcaUno,MarcaDos' }, signal: expect.anything() });
     expect(screen.getByText('Solo compras de MarcaUno, MarcaDos')).toBeInTheDocument();
     // The button counts the chosen brands, like the page's.
     expect(within(screen.getByRole('group', { name: 'Filtrar el ranking por marca' })).getByRole('button', { name: /^Marca/ })).toHaveTextContent('Marca2');
