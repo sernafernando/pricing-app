@@ -415,6 +415,21 @@ def test_one_on_account_is_sent_billed_and_paid_too(buy, call, odoo, db, active_
     assert order.status == "en_cuenta_corriente"
 
 
+def test_only_a_read_without_answer_makes_the_lists_wait_and_any_answer_ends_it(buy, call, odoo, db, active_user):  # noqa: F811
+    order = buy()
+    orders = [db.get(SupplierOrder, order["id"])]
+    odoo.loses = True
+    call("POST", f"/{order['id']}/factura", 503, **BILL)
+    assert service.paid(db, active_user, orders) == set()  # a slow step: the list still asks
+    odoo.fails = OdooNoResponde("x", "timeout")
+    call("GET", f"/{order['id']}/odoo", 503)
+    with pytest.raises(HTTPException, match="No se pudo leer Odoo"):
+        service.paid(db, active_user, orders)
+    odoo.fails = OdooValidacion("x", "No.")
+    call("POST", f"/{order['id']}/factura", 422, **BILL)
+    assert service.paid(db, active_user, orders) == set()
+
+
 def _without_key(db, user) -> None:
     credenciales.revocar_credencial(db, user.id)
     db.commit()

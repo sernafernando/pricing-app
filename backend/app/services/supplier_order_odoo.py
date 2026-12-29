@@ -89,7 +89,12 @@ def _call(db: Session, user: Usuario, method: str, *args: Any, seconds: float = 
     if not is_on():
         raise _unavailable(OFF)
     try:
-        answer = ejecutar(db, user, "purchase.order", method, args, timeout=seconds)
+        try:
+            answer = ejecutar(db, user, "purchase.order", method, args, timeout=seconds)
+            _asleep_until = 0.0
+        except (OdooCredencialesInvalidas, OdooPermiso, OdooValidacion):
+            _asleep_until = 0.0  # a refusal is an answer too
+            raise
     except OdooSinAcceso as error:
         raise HTTPException(status.HTTP_403_FORBIDDEN, NO_KEY) from error
     except OdooCredencialesInvalidas as error:
@@ -98,7 +103,6 @@ def _call(db: Session, user: Usuario, method: str, *args: Any, seconds: float = 
     except OdooValidacion as error:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, error.mensaje_odoo) from error
     except OdooNoResponde as error:
-        _asleep_until = monotonic() + ASLEEP_SECONDS
         raise _NoAnswer(status.HTTP_503_SERVICE_UNAVAILABLE, NO_ANSWER) from error
     except OdooPermiso as error:
         raise _unavailable(NO_PERMISSION) from error
@@ -106,15 +110,17 @@ def _call(db: Session, user: Usuario, method: str, *args: Any, seconds: float = 
         raise _unavailable(OFF) from error
     except OdooError as error:
         raise _unavailable(FAILED) from error
-    _asleep_until = 0.0
     return answer
 
 
 def _ask(db: Session, user: Usuario, method: str, *args: Any) -> Any:
-    """A call that changes nothing: without an answer there is nothing that may have been done."""
+    """A call that changes nothing: without an answer there is nothing that may have been done. Only these
+    put the lists to wait: one slow order being made does not mean Odoo is not answering."""
+    global _asleep_until
     try:
         return _call(db, user, method, *args, seconds=READ_SECONDS)
     except _NoAnswer as error:
+        _asleep_until = monotonic() + ASLEEP_SECONDS
         raise _unavailable(UNREAD) from error
 
 
