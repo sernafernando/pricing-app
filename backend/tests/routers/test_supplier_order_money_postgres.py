@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 from fastapi import HTTPException
+from sqlalchemy import text
 
 from app.core.config import settings
 from app.models.supplier_order import SupplierOrder
@@ -61,6 +62,7 @@ class Odoo:
         assert (who.uid, who.key, model) == (77, KEY, "purchase.order")
         assert len(args) == len(self.methods[method]), f"{method} does not take that"
         self.calls.append(method)
+        self.waits = timeout
         if self.fails:
             error, self.fails = self.fails, None
             raise error
@@ -363,9 +365,29 @@ def test_the_paid_ones_are_asked_all_at_once(buy, draft, approved, call, odoo, d
     odoo.fails = OdooNoResponde("x", "timeout")
     with pytest.raises(HTTPException) as error:
         service.paid(orders)
-    assert error.value.status_code == 503
+    assert (error.value.status_code, error.value.detail) == (503, service.UNREAD)
+    assert odoo.waits == 5  # the list of orders waits for it
     monkeypatch.setattr(settings, "ODOO_PURCHASES_KEY", None)
     assert service.paid(orders) == set()
+
+
+def test_one_on_account_is_sent_billed_and_paid_too(buy, call, odoo, db):  # noqa: F811
+    """ "Cuenta corriente", that comes with the reception, is an approved order to be paid later."""
+    db.execute(text("ALTER TABLE supplier_orders DROP CONSTRAINT ck_supplier_orders_status"))  # undone with the test
+    odoo.fails = OdooNoResponde("x", "timeout")
+    path = f"/{buy()['id']}"
+    order = db.get(SupplierOrder, int(path[1:]))
+    order.status = "en_cuenta_corriente"
+    db.commit()
+    assert call("GET", f"{path}/odoo")["status"] == "absent"
+    service.send_if_on(db, order, order.created_by_id)
+    assert call("GET", f"{path}/odoo")["status"] == "present"
+    assert len(call("POST", f"{path}/factura", **BILL)["bills"]) == 1
+    assert service.paid([order]) == set()
+    assert call("POST", f"{path}/pagos", position=1, source_id=46, amount="121", date=DAY)["paid"] is True
+    assert service.paid([order]) == {order.id}
+    assert call("POST", f"{path}/pagos/1/anular", reason="Mal cargado")["paid"] is False
+    assert order.status == "en_cuenta_corriente"
 
 
 def test_the_sources_are_those_of_odoo(buy, client, auth_headers):

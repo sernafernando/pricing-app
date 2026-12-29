@@ -46,9 +46,13 @@ LOST, SENT, BILLED, BILL_UNDONE, PAID, PAYMENT_UNDONE = (
     "pagado",
     "pago_anulado",
 )
+# Both can be billed and paid. "Cuenta corriente" (approved, to be paid later) comes with the reception.
+PAYABLE = (APPROVED, "en_cuenta_corriente")
 SECONDS = 30.0  # confirming an order also makes its reception
+READ_SECONDS = 5.0  # a list waits for it
 OFF = "La conexión de compras con Odoo no está configurada."
 NO_ANSWER = "Odoo no contestó y no se sabe si quedó hecho. Actualizá la página antes de repetirlo."
+UNREAD = "No se pudo leer Odoo. Probá de nuevo en un rato."
 OFF_BUT_SENT = "La compra ya se mandó a Odoo y la conexión está apagada: no se puede cancelar ni corregir."
 NO_PERMISSION = "Odoo no le da permiso al usuario de compras de Pricing."
 FAILED = "Odoo no pudo hacerlo. Probá de nuevo en un rato."
@@ -67,13 +71,13 @@ def _unavailable(detail: str) -> HTTPException:
     return HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, detail)
 
 
-def _call(method: str, *args: Any) -> Any:
+def _call(method: str, *args: Any, seconds: float = SECONDS) -> Any:
     """Only Odoo's own validation text reaches the person."""
     if not is_on():
         raise _unavailable(OFF)
     who = Identidad(int(settings.ODOO_PURCHASES_UID), settings.ODOO_PURCHASES_KEY)
     try:
-        return cliente().execute_kw(who, "purchase.order", method, args, timeout=SECONDS)
+        return cliente().execute_kw(who, "purchase.order", method, args, timeout=seconds)
     except OdooValidacion as error:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, error.mensaje_odoo) from error
     except OdooNoResponde as error:
@@ -86,9 +90,17 @@ def _call(method: str, *args: Any) -> Any:
         raise _unavailable(FAILED) from error
 
 
+def _ask(method: str, *args: Any) -> Any:
+    """A call that changes nothing: without an answer there is nothing that may have been done."""
+    try:
+        return _call(method, *args, seconds=READ_SECONDS)
+    except _NoAnswer as error:
+        raise _unavailable(UNREAD) from error
+
+
 def _take(db: Session, order_id: int) -> SupplierOrder:
     order = supplier_orders.take(db, order_id)
-    if order.status != APPROVED:
+    if order.status not in PAYABLE:
         raise HTTPException(status.HTTP_409_CONFLICT, f"El pedido está en estado '{order.status}' y no aprobado")
     if order.currency != "ARS":
         raise HTTPException(status.HTTP_409_CONFLICT, DOLLARS)
@@ -160,7 +172,7 @@ def send(db: Session, order_id: int, user_id: int) -> OrderMoney:
 def send_if_on(db: Session, order: SupplierOrder, user_id: int) -> None:
     """Right after the approval was saved. If Odoo can't, the order stays approved, and its screen lets send it again.
     Commits."""
-    if not is_on() or order.status != APPROVED or order.currency != "ARS":
+    if not is_on() or order.status not in PAYABLE or order.currency != "ARS":
         return
     order_id = order.id
     try:
@@ -188,22 +200,22 @@ def read(order: SupplierOrder) -> OrderMoney:
         return OrderMoney(status="off")
     if order.currency != "ARS":
         return OrderMoney(status="dollars")
-    state = _call("pricing_read", [order.number]).get(order.number)
+    state = _ask("pricing_read", [order.number]).get(order.number)
     return _money(state) if state else OrderMoney(status="absent")
 
 
 def paid(orders: Iterable[SupplierOrder]) -> set[int]:
     """The ids of those with nothing left to pay, asking Odoo once for all of them. If it does not answer, the same
     error as any other call: never an empty set. Empty without the connection: nothing can have been paid."""
-    ids = {order.number: order.id for order in orders if order.status == APPROVED and order.currency == "ARS"}
+    ids = {order.number: order.id for order in orders if order.status in PAYABLE and order.currency == "ARS"}
     if not ids or not is_on():
         return set()
-    return {ids[number] for number, state in _call("pricing_read", list(ids)).items() if _money(state).paid}
+    return {ids[number] for number, state in _ask("pricing_read", list(ids)).items() if _money(state).paid}
 
 
 def sources() -> list[Source]:
     """The cajas and banks it can be paid from."""
-    return [Source(**row) for row in _call("pricing_sources")]
+    return [Source(**row) for row in _ask("pricing_sources")]
 
 
 def bill(db: Session, order_id: int, number: str, day: str, user_id: int) -> OrderMoney:
