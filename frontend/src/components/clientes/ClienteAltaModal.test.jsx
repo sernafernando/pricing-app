@@ -301,7 +301,7 @@ describe('ClienteAltaModal', () => {
     const message = 'Para crear clientes necesitás tu clave de Odoo. Ahora no tenés una activa.';
 
     it('says it when it opens and does not go on to the form', async () => {
-      opciones = { ...OPCIONES, odoo_key: { problem: 'no_key', message } };
+      opciones = { ...OPCIONES, access_problem: { problem: 'no_key', message } };
       const user = userEvent.setup();
       renderModal();
       expect(await screen.findByText(message)).toBeInTheDocument();
@@ -311,7 +311,7 @@ describe('ClienteAltaModal', () => {
     });
 
     it('gets the key there and goes on', async () => {
-      opciones = { ...OPCIONES, odoo_key: { problem: 'no_key', message } };
+      opciones = { ...OPCIONES, access_problem: { problem: 'no_key', message } };
       const user = userEvent.setup();
       renderModal();
       await user.click(await screen.findByRole('button', { name: 'Activar mi clave' }));
@@ -322,7 +322,7 @@ describe('ClienteAltaModal', () => {
     });
 
     it('says why when the key could not be issued', async () => {
-      opciones = { ...OPCIONES, odoo_key: { problem: 'no_key', message } };
+      opciones = { ...OPCIONES, access_problem: { problem: 'no_key', message } };
       api.post.mockRejectedValue(errorHttp(503, { codigo: 'clave_odoo_no_emitida', detail: 'Probá en unos minutos.' }));
       const user = userEvent.setup();
       renderModal();
@@ -332,7 +332,7 @@ describe('ClienteAltaModal', () => {
     });
 
     it('offers no button to who lacks the permission', async () => {
-      opciones = { ...OPCIONES, odoo_key: { problem: 'no_permission', message: 'Pedile el permiso.' } };
+      opciones = { ...OPCIONES, access_problem: { problem: 'no_permission', message: 'Pedile el permiso.' } };
       renderModal();
       expect(await screen.findByText('Pedile el permiso.')).toBeInTheDocument();
       expect(screen.queryByRole('button', { name: 'Activar mi clave' })).not.toBeInTheDocument();

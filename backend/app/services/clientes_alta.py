@@ -222,7 +222,7 @@ def opciones(db: Session, usuario: Usuario) -> dict[str, Any]:
         "condicion_fiscal_dni": CONSUMIDOR_FINAL,
         "habilitada": bool(settings.GBP_ALTA_CLIENTES_HABILITADA),
         "largos": {"nombre": NOMBRE_MAX, **LARGOS},
-        "odoo_key": _odoo_key(db, usuario),
+        "access_problem": _access_problem(db, usuario),
         **opciones_vendedor(db, usuario),
     }
 
@@ -237,14 +237,14 @@ _KEY_PROBLEMS = {
 }
 
 
-def _odoo_key(db: Session, usuario: Usuario) -> Optional[dict[str, str]]:
+def _access_problem(db: Session, usuario: Usuario) -> Optional[dict[str, str]]:
     """What stops this person from creating customers with their own Odoo key, or None."""
     problem = own_key.problem(db, usuario)
     return {"problem": problem, "message": _KEY_PROBLEMS[problem]} if problem else None
 
 
 def require_odoo_key(db: Session, usuario: Usuario) -> None:
-    if missing := _odoo_key(db, usuario):
+    if missing := _access_problem(db, usuario):
         status = 503 if missing["problem"] == "not_configured" else 403
         raise AltaError(status, "sin_clave_odoo", missing["message"], problem=missing["problem"])
 

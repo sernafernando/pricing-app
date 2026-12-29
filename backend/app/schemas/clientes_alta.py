@@ -22,7 +22,7 @@ class VendedorOut(BaseModel):
     nombre: Optional[str] = None
 
 
-class OdooKeyProblemOut(BaseModel):
+class AccessProblemOut(BaseModel):
     problem: Literal["no_key", "no_permission", "not_configured"]
     message: str
 
@@ -34,7 +34,7 @@ class OpcionesAltaOut(BaseModel):
     condicion_fiscal_dni: int
     habilitada: bool
     # Why this person cannot create one: with each one's own key in Odoo, it takes a valid one. None: they can.
-    odoo_key: Optional[OdooKeyProblemOut] = None
+    access_problem: Optional[AccessProblemOut] = None
     # The most characters each free text takes (Pricing's columns).
     largos: dict[str, int]
     # gbp-ws-vendedores S1: the sellers with an active GBP WS user, the creator's default and whether they may change it.

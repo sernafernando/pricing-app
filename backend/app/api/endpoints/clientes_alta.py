@@ -54,7 +54,7 @@ def opciones(
 
 @router.post("/odoo-key", status_code=204)
 def get_odoo_key(user: Usuario = Depends(require_permiso(PERMISO)), db: Session = Depends(get_db)) -> None:
-    """Issue the caller's own Odoo key, when `opciones.odoo_key` says `no_key`; nothing if they have one that works. 403
+    """Issue the caller's own Odoo key, when `opciones.access_problem` says `no_key`; nothing if they have one that works. 403
     `sin_clave_odoo` (they lack the permission that gives it), 503 `clave_odoo_no_emitida` (Odoo did not give it now)."""
     try:
         servicio.get_odoo_key(db, user)

@@ -179,7 +179,7 @@ function Sugeridos({ texto, opciones, onUsar }) {
  * A create GBP may have made but Pricing could not confirm or save shows `AltaPendiente`, right after the create or when
  * its document is searched later: it is linked or released there, never created again.
  *
- * Without a valid Odoo key of their own (`opciones.odoo_key`, only while each one uses theirs) the person is told on
+ * Without a valid Odoo key of their own (`opciones.access_problem`, only while each one uses theirs) the person is told on
  * opening and can only search; `POST /clientes/alta/odoo-key` gets the key there.
  *
  * A DNI (owner 21/12) is always Consumidor Final and a CUIT's tax condition is picked by the person: it is never looked
@@ -239,7 +239,7 @@ export default function ClienteAltaModal({
       .then(({ data }) => {
         if (!vigente) return;
         setOpciones(data);
-        setSinClave(data.odoo_key ?? null);
+        setSinClave(data.access_problem ?? null);
         const delChat = data.vendedor_editable && data.vendedores.find((v) => v.sm_id === vendedorInicial.current);
         const elegido = delChat || data.vendedor;
         if (elegido) setForm((prev) => ({ ...prev, vendedor: String(elegido.sm_id) }));

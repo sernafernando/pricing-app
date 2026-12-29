@@ -260,7 +260,7 @@ class TestOpciones:
             ],
             "condicion_fiscal_dni": 2,
             "habilitada": False,
-            "odoo_key": None,
+            "access_problem": None,
             "largos": {"nombre": 100, "direccion": 500, "localidad": 255, "codigo_postal": 20, "telefono": 100},
             # Every enabled person, by name; this creator has no seller and picks one.
             "vendedores": [
@@ -1311,12 +1311,13 @@ def test_without_a_valid_key_nothing_is_written_and_the_form_says_it_first(
     client, db, auth_headers, con_permiso, catalogos, habilitada, gbp, odoo, own_keys, error, problem, status, chat
 ) -> None:
     own_keys(error)
-    told = client.get(f"{URL}/opciones", headers=auth_headers).json()["odoo_key"]
+    told = client.get(f"{URL}/opciones", headers=auth_headers).json()["access_problem"]
     assert told["problem"] == problem and "clave de Odoo" in told["message"]
 
     r = client.post(URL, json=_cuerpo(whatsapp_chat_id=chat), headers=auth_headers)
 
     assert (r.status_code, r.json()["codigo"], r.json()["detail"]) == (status, "sin_clave_odoo", told["message"])
+    assert r.json()["problem"] == problem  # the form offers the button with it
     assert (gbp.altas, odoo.llamadas) == ([], [])
     _nada_escrito(db)
 
@@ -1325,10 +1326,10 @@ def test_with_a_key_or_with_the_switch_off_the_form_asks_for_nothing(
     client, auth_headers, con_permiso, own_keys, monkeypatch
 ) -> None:
     own_keys(Identidad(31, "clave-de-prueba-no-real"))
-    assert client.get(f"{URL}/opciones", headers=auth_headers).json()["odoo_key"] is None
+    assert client.get(f"{URL}/opciones", headers=auth_headers).json()["access_problem"] is None
     own_keys(SinCredencialOdoo("no Odoo key"))
     monkeypatch.setattr(settings, "ODOO_SALES_OWN_KEYS_ON", False)
-    assert client.get(f"{URL}/opciones", headers=auth_headers).json()["odoo_key"] is None
+    assert client.get(f"{URL}/opciones", headers=auth_headers).json()["access_problem"] is None
 
 
 @pytest.mark.parametrize(("issued", "status"), [(True, 204), (False, 503)])
