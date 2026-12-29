@@ -394,6 +394,7 @@ from app.models.venta_fuera_envio import VentaFueraEnvio
 # Sales Pricing invoices in Odoo, and their documents (odoo-migracion-plan P4)
 from app.models.trial_product import TrialProduct, TrialProductPart
 from app.models.serial_unit import SerialUnit
+from app.models.sale_unit import SaleUnit
 from app.models.venta_pedido import VentaDocumento, VentaDocumentoLinea, VentaPedido, VentaPedidoLinea
 
 __all__ = [
@@ -434,6 +435,7 @@ __all__ = [
     "TbItemSerial",
     "TbItemTransactionSerial",
     "SerialUnit",
+    "SaleUnit",
     "Notificacion",
     "NotificacionSuscripcion",
     "TBCustomer",
