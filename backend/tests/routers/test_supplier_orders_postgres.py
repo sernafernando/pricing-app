@@ -6,6 +6,7 @@ import ast
 from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
+from urllib.parse import urlencode
 
 import pytest
 from sqlalchemy import event
@@ -28,6 +29,7 @@ TRIAL = "ventas_fuera.use_trial_products"
 SEE, MANAGE, APPROVE = (
     f"administracion.{p}" for p in ("ver_ordenes_compra", "gestionar_ordenes_compra", "aprobar_ordenes_compra")
 )
+RATE = "administracion.ajustar_cc_proveedor_manual"
 YEAR = datetime.now(TZ_ARGENTINA).year
 
 
@@ -63,7 +65,7 @@ def company(db) -> int:
 @pytest.fixture()
 def call(client, auth_headers, rol_ventas, grant_permiso, company):
     """`call(method, path, **json)` as somebody with every permission; the answer has to be `status`."""
-    for permission in (TRIAL, SEE, MANAGE, APPROVE):
+    for permission in (TRIAL, SEE, MANAGE, APPROVE, RATE):
         grant_permiso(rol_ventas, permission)
 
     def _call(method: str, path: str = "", status: int = 200, **json):
@@ -345,8 +347,90 @@ def test_the_list_by_state_company_and_supplier(draft, approved, call, company):
     call("POST", "/999999/aprobar", 404)
 
 
+def test_the_lists_filters(draft, approved, call, db, company, active_user):
+    one = draft(invoice_number="0001-00000077", lines=[line(MOUSE)])
+    two = approved(invoice_documents="0002-00000088")
+    call("POST", f"/{one['id']}/cancelar")
+    db.get(SupplierOrder, one["id"]).created_at = datetime(2026, 12, 28, 23, 30, tzinfo=TZ_ARGENTINA)
+    db.get(SupplierOrder, two["id"]).created_at = datetime(2026, 12, 29, 0, 30, tzinfo=TZ_ARGENTINA)
+    db.flush()
+
+    def found(**params) -> list[int]:
+        return [o["id"] for o in call("GET", f"?{urlencode(params)}")["items"]]
+
+    assert found(exclude_status="cancelado") == [two["id"]]
+    assert found(number=one["number"][-3:]) == [one["id"]]
+    assert found(product="mouse") == [two["id"], one["id"]]
+    assert found(product="PRUEBA-MON") == [two["id"]]
+    assert found(product="%") == []  # typed as it is, not a pattern
+    assert found(invoice="0077") == [one["id"]]
+    assert found(invoice="0088") == [two["id"]]
+    assert found(date_to="2026-12-28") == [one["id"]]  # the day of here, not UTC's
+    assert found(date_from="2026-12-29") == [two["id"]]
+    assert found(created_by_id=active_user.id) == [two["id"], one["id"]]
+    assert found(created_by_id=active_user.id + 1000) == []
+
+
+def test_what_the_form_offers(draft, call, company, active_user):
+    assert call("GET", "/opciones")["creators"] == []
+    draft()
+    options = call("GET", "/opciones")
+    assert options["creators"] == [{"id": active_user.id, "name": active_user.nombre}]
+    assert options["companies"] == [{"id": company, "name": "Empresa Demo"}]
+    assert options["suppliers"] == [
+        {"id": SUPPLIER, "name": "Proveedor de Prueba 1"},
+        {"id": OTHER, "name": "Proveedor de Prueba 2"},
+    ]
+    assert options["warehouses"] == [{"id": CENTRAL, "name": "Central"}]
+    assert call("GET", "/productos?q=monitor") == [
+        {"item_id": SCREEN, "code": "PRUEBA-MON", "name": "Monitor de prueba", "vat_rate": "10.50"}
+    ]
+
+
+def test_what_is_printed_names_the_company(draft, db, company):
+    row = db.get(Empresa, company)
+    row.razon_social, row.cuit, row.direccion = "Demo SA", "30-00000000-7", "Calle Demo 123"
+    db.flush()
+    order = draft()
+    names = ("company_legal_name", "company_tax_id", "company_address")
+    assert [order[name] for name in names] == ["Demo SA", "30-00000000-7", "Calle Demo 123"]
+
+
+def test_the_rate_of_an_approved_order_is_set_with_a_reason(draft, approved, call):
+    order = approved(exchange_rate=None)
+    path = f"/{order['id']}/tipo-cambio"
+    assert order["exchange_rate"] is None
+    call("PUT", path, 422, exchange_rate="1450", reason="  ")
+    call("PUT", path, 422, exchange_rate="0", reason="Faltaba")
+    set_ = call("PUT", path, exchange_rate="1450.5", reason="Faltaba")
+    assert (Decimal(set_["exchange_rate"]), set_["status"]) == (Decimal("1450.5"), "aprobado")
+    assert (set_["total"], set_["events"][0]["kind"]) == (order["total"], "tc_manual_actualizado")
+    assert set_["events"][0]["data"] == {
+        "reason": "Faltaba",
+        "changes": {"exchange_rate": {"before": None, "after": "1450.5"}},
+    }
+    call(
+        "PUT", f"/{approved(currency='ARS', exchange_rate=None)['id']}/tipo-cambio", 400, exchange_rate="1", reason="x"
+    )
+    call("PUT", f"/{draft()['id']}/tipo-cambio", 409, exchange_rate="1", reason="x")  # a draft is just edited
+
+
+def test_a_character_the_database_refuses_is_said(draft, call, company):
+    body = {"company_id": company, "supplier_id": SUPPLIER, "currency": "ARS", "lines": THREE}
+    call("POST", status=422, notes="a\x00b", **body)
+    call("POST", f"/{draft()['id']}/cancelar", 422, reason="a\x00b")
+    call("POST", status=422, invoice_number="1" * 51, **body)  # nor what doesn't fit
+    call("GET", f"?number={'1' * 101}", 422)
+    call("GET", "?number=%00", 422)
+    call("GET", "?date_to=9999-12-31", 422)
+    call("GET", "/productos?q=%00", 422)
+
+
 ROUTES = [
     ("GET", "", SEE),
+    ("GET", "/opciones", SEE),
+    ("GET", "/productos?q=x", MANAGE),
+    ("PUT", "/1/tipo-cambio", RATE),
     ("GET", "/1", SEE),
     ("POST", "", MANAGE),
     ("PUT", "/1", MANAGE),
@@ -367,7 +451,7 @@ def test_each_action_asks_for_its_permission_and_the_trial_one(
         return client.request(method, f"{URL}{path}", headers=auth_headers).status_code
 
     assert client.request(method, f"{URL}{path}").status_code in (401, 403)
-    for other in {SEE, MANAGE, APPROVE} - {permission}:
+    for other in {SEE, MANAGE, APPROVE, RATE} - {permission}:
         grant_permiso(rol_ventas, other)
     grant_permiso(rol_ventas, TRIAL)
     assert status() == 403  # without its own
@@ -377,7 +461,7 @@ def test_each_action_asks_for_its_permission_and_the_trial_one(
 def test_todays_permission_alone_does_not_open_it(
     client, auth_headers, rol_ventas, grant_permiso, method, path, permission
 ):
-    for one in (SEE, MANAGE, APPROVE):
+    for one in (SEE, MANAGE, APPROVE, RATE):
         grant_permiso(rol_ventas, one)
     r = client.request(method, f"{URL}{path}", headers=auth_headers)
     assert r.status_code == 403 and TRIAL in r.text

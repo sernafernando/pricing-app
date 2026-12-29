@@ -55,6 +55,7 @@ const MENU_CLAVES = {
   '/rrhh/sueldos': ['liquidación', 'recibos', 'haberes'],
   '/administracion/proveedores': ['pagos', 'facturas'],
   '/administracion/compras': ['facturas', 'órdenes de compra'],
+  '/administracion/compras-nuevas': ['pedidos de prueba', 'orden de compra'],
   '/administracion/bancos': ['cuentas', 'extractos'],
   '/administracion/caja': ['efectivo', 'movimientos'],
   '/tickets': ['soporte', 'pedidos internos'],

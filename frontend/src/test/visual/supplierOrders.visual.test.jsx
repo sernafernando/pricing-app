@@ -1,0 +1,94 @@
+/** The new purchases, with invented data. Screenshots with `VITE_ORDERS_SHOTS_DIR`. */
+import { beforeEach, expect, it, vi } from 'vitest';
+import { render } from 'vitest-browser-react';
+import { cdp, page, userEvent } from 'vitest/browser';
+import { MemoryRouter } from 'react-router-dom';
+import { setTheme } from './visualHelpers';
+import ComprasNuevas from '../../pages/ComprasNuevas';
+import { answer, ORDERS } from '../supplierOrdersFixtures';
+import api from '../../services/api';
+
+vi.mock('../../contexts/PermisosContext', () => ({ usePermisos: () => ({ tienePermiso: () => true }) }));
+vi.mock('../../services/api', async (original) => ({
+  ...(await original()),
+  default: { get: vi.fn(), post: vi.fn(), put: vi.fn() },
+}));
+
+const DIR = import.meta.env.VITE_ORDERS_SHOTS_DIR;
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+const press = (name) => userEvent.click(page.getByRole('button', { name, exact: true }));
+
+beforeEach(() => {
+  api.get.mockImplementation(async (url) => ({ data: answer(url) }));
+  document.head.append(Object.assign(document.createElement('style'), { textContent: '*{box-sizing:border-box}' })); // the app's own reset
+  Object.assign(document.body.style, { background: 'var(--cf-bg-app)', margin: '0' });
+});
+
+const SCREENS = [
+  ['1-pedidos', '/', async () => {}],
+  ['2-nuevo-pedido', '/', async () => {
+    await press('Nuevo pedido');
+    await userEvent.selectOptions(page.getByLabelText('Moneda *'), 'USD');
+    await userEvent.fill(page.getByLabelText('Agregar producto'), 'teclado');
+    await userEvent.click(page.getByRole('button', { name: /Teclado de prueba/ }));
+    await userEvent.fill(page.getByLabelText('Costo de Teclado de prueba'), '12.5');
+  }],
+  ['3-detalle-aprobado', '/?pedido=12', async () => {}],
+  ['4-cargar-tc', '/?pedido=11', async () => press('Editar TC')],
+  ['5-corregir', '/?pedido=12', async () => {
+    await press('Corregir');
+    await userEvent.fill(page.getByLabelText('Cantidad de Monitor de prueba 24"'), '8');
+  }],
+];
+
+const overlap = (a, b) => a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1;
+
+it.each([1440, 390].flatMap((width) => ['light', 'dark'].flatMap((theme) => SCREENS.map((one) => [width, theme, ...one]))))(
+  '%i %s %s',
+  async (width, theme, name, path, open) => {
+    await page.viewport(1440, 1000);
+    setTheme(theme);
+    await render(<MemoryRouter initialEntries={[path]}><ComprasNuevas /></MemoryRouter>);
+    await wait(400);
+    await open();
+    await page.viewport(width, 1000);
+    await wait(300);
+    const box = [...document.querySelectorAll('[role=dialog]')].at(-1);
+    const inner = box?.querySelector('[class*=modalBody]');
+    const height = box
+      ? Math.ceil((box.scrollHeight + (inner ? inner.scrollHeight - inner.clientHeight : 0)) / 0.88) + 40
+      : document.body.scrollHeight;
+    await page.viewport(width, Math.max(height, 700));
+    await wait(200);
+    if (DIR) await page.screenshot({ path: `${DIR}/${name}-${width}-${theme}.png` });
+    expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(window.innerWidth);
+    const buttons = [...(box?.querySelectorAll('[class*=formActions] button') ?? [])].map((b) => b.getBoundingClientRect());
+    buttons.forEach((a, i) => buttons.slice(i + 1).forEach((b) => expect(overlap(a, b)).toBe(false)));
+  },
+);
+
+it('on paper there is only the sheet, black on white in the dark theme too', async () => {
+  vi.spyOn(window, 'print').mockImplementation(() => {});
+  await page.viewport(794, 900);
+  setTheme('dark');
+  await render(<MemoryRouter initialEntries={['/?pedido=12']}><ComprasNuevas /></MemoryRouter>);
+  await press('Imprimir');
+  const sheet = document.querySelector('[data-print-sheet]');
+  expect(getComputedStyle(sheet).display).toBe('none');
+  const shown = () => [...document.body.children].filter((e) => e !== sheet && !['SCRIPT', 'STYLE'].includes(e.tagName) && getComputedStyle(e).display !== 'none');
+  await cdp().send('Emulation.setEmulatedMedia', { media: 'print' });
+  try {
+    expect(getComputedStyle(sheet).color).toBe('rgb(0, 0, 0)');
+    expect(getComputedStyle(sheet.querySelector('td')).color).toBe('rgb(0, 0, 0)');
+    expect(getComputedStyle(document.body).backgroundColor).toBe('rgb(255, 255, 255)');
+    expect(shown()).toEqual([]);
+    expect(sheet.textContent).toContain(ORDERS[2].number);
+    if (DIR) await page.screenshot({ path: `${DIR}/6-imprimir.png` });
+    // Once it closes, any other screen prints as always.
+    window.dispatchEvent(new Event('afterprint'));
+    await expect.poll(() => sheet.isConnected).toBe(false);
+    expect(shown().length).toBeGreaterThan(0);
+  } finally {
+    await cdp().send('Emulation.setEmulatedMedia', { media: '' });
+  }
+});

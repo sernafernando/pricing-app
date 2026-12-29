@@ -6,13 +6,25 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import Annotated, Any, Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 Currency = Literal["ARS", "USD"]
 Status = Literal["borrador", "pendiente_aprobacion", "aprobado", "rechazado", "cancelado"]
 Id = Annotated[int, Field(gt=0, le=2_147_483_647)]
 Rate = Annotated[Decimal, Field(gt=0, max_digits=18, decimal_places=6)]
-Reason = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1000)]
+
+
+def _storable(value: str) -> str:
+    if "\x00" in value:
+        raise ValueError("Tiene un carácter que no se puede guardar")
+    return value
+
+
+Text = Annotated[str, AfterValidator(_storable)]
+# The constraints go before the check: after it, pydantic does not strip.
+Reason = Annotated[
+    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1000), AfterValidator(_storable)
+]
 # Bounds that keep the biggest order inside its columns.
 Lines = Annotated[list["LineIn"], Field(min_length=1, max_length=200)]
 
@@ -31,13 +43,13 @@ class LineIn(_In):
 
 
 class _Papers(_In):
-    payment_terms: str | None = Field(None, max_length=200)
+    payment_terms: Text | None = Field(None, max_length=200)
     payment_date: date | None = None
     needs_pickup: bool = False
-    invoice_number: str | None = Field(None, max_length=50)
-    invoice_documents: str | None = Field(None, max_length=500)
-    order_documents: str | None = Field(None, max_length=500)
-    notes: str | None = Field(None, max_length=5000)
+    invoice_number: Text | None = Field(None, max_length=50)
+    invoice_documents: Text | None = Field(None, max_length=500)
+    order_documents: Text | None = Field(None, max_length=500)
+    notes: Text | None = Field(None, max_length=5000)
 
 
 class OrderCreate(_Papers):
@@ -70,7 +82,12 @@ class OrderUpdate(_Changes):
 
 
 class OrderCorrect(_Changes):
-    reason: Annotated[str, StringConstraints(strip_whitespace=True, min_length=5, max_length=1000)]
+    reason: Annotated[Reason, Field(min_length=5)]
+
+
+class RateChange(_In):
+    exchange_rate: Rate
+    reason: Reason
 
 
 class OrderApprove(_In):
@@ -84,6 +101,27 @@ class OrderReject(_In):
 
 class OrderCancel(_In):
     reason: Reason | None = None
+
+
+class Named(BaseModel):
+    id: int
+    name: str
+
+
+class Options(BaseModel):
+    """What the form and the filters let choose."""
+
+    companies: list[Named]
+    suppliers: list[Named]
+    warehouses: list[Named]
+    creators: list[Named]
+
+
+class ProductOut(BaseModel):
+    item_id: int
+    code: str
+    name: str
+    vat_rate: Decimal
 
 
 class LineOut(BaseModel):
@@ -136,6 +174,9 @@ class OrderPage(BaseModel):
 
 
 class OrderDetail(OrderSummary):
+    company_legal_name: str | None
+    company_tax_id: str | None
+    company_address: str | None
     net: Decimal
     vat: Decimal
     vat_by_rate: list[VatOut]

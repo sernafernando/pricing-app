@@ -1,0 +1,49 @@
+.wrapper {
+  position: relative;
+  margin-bottom: var(--spacing-sm);
+}
+
+.list {
+  position: absolute;
+  z-index: 1;
+  inset-inline: 0;
+  max-height: 260px;
+  overflow-y: auto;
+  margin: var(--spacing-xs) 0 0;
+  padding: 0;
+  list-style: none;
+  border: 1px solid var(--cf-border-default);
+  border-radius: var(--radius-md);
+  background: var(--cf-bg-card);
+  box-shadow: var(--shadow-md);
+}
+
+.option {
+  width: 100%;
+  padding: var(--spacing-sm) var(--spacing-md);
+  border: 0;
+  background: none;
+  color: var(--cf-text-primary);
+  font-size: var(--font-sm);
+  text-align: left;
+  cursor: pointer;
+}
+
+.option:hover,
+.option:focus-visible {
+  background: var(--cf-bg-hover);
+}
+
+.code,
+.empty {
+  color: var(--cf-text-tertiary);
+  font-size: var(--font-xs);
+}
+
+.empty {
+  margin: var(--spacing-xs) 0 0;
+}
+
+.again {
+  composes: btn-tesla outline-subtle-primary xs from '../../styles/buttons-tesla.css';
+}

@@ -53,6 +53,8 @@ NEW_PURCHASES_OFF = "the purchases made in Pricing are only test ones until the 
 
 EXCLUDED_ROUTES: dict[str, str] = {
     "/api/administracion/compras-nuevas/pedidos": NEW_PURCHASES_OFF,
+    "/api/administracion/compras-nuevas/pedidos/opciones": NEW_PURCHASES_OFF,
+    "/api/administracion/compras-nuevas/pedidos/productos": NEW_PURCHASES_OFF,
     "/api/administracion/compras-nuevas/pedidos/{order_id}": NEW_PURCHASES_OFF,
     "/api/serial-units/purchases": SERIALS_OFF,
     "/api/serial-units/products": SERIALS_OFF,

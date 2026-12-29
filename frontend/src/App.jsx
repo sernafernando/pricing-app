@@ -111,6 +111,7 @@ const AdministracionBancos = lazy(() => import('./pages/AdministracionBancos'));
 const AdministracionImpuestos = lazy(() => import('./pages/AdministracionImpuestos'));
 const AdministracionCaja = lazy(() => import('./pages/AdministracionCaja'));
 const AdministracionCompras = lazy(() => import('./pages/AdministracionCompras'));
+const ComprasNuevas = lazy(() => import('./pages/ComprasNuevas'));
 const AdministracionPerfilesMedidas = lazy(() => import('./pages/AdministracionPerfilesMedidas'));
 const DocumentDesigner = lazy(() => import('./pages/DocumentDesigner'));
 
@@ -275,6 +276,8 @@ const protectedRoutes = [
       'administracion.eliminar_compras_basura',
     ],
   },
+  // Only test purchases until the migration: each action asks for today's permission too.
+  { path: '/administracion/compras-nuevas', component: ComprasNuevas, permiso: 'ventas_fuera.use_trial_products' },
   { path: '/tickets', component: Tickets, permiso: 'tickets.ver' },
   { path: '/etiquetas/reescribir-lh', component: ReescribirLH, permiso: 'etiquetas.reescribir_lh' },
   { path: '/tickets/admin', component: TicketsAdmin, permiso: 'tickets.admin' },

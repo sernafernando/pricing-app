@@ -67,6 +67,7 @@ Este índice lista todas las pantallas de la aplicación, en el mismo orden en q
 | 43 | Reportes | `reportes.md` | `/rrhh/reportes` | RRHH → Reportes | Acceso a RRHH |
 | 44 | Proveedores | `proveedores.md` | `/administracion/proveedores` | Administración → Proveedores | Acceso a Proveedores |
 | 45 | Compras | `compras.md` | `/administracion/compras` | Administración → Compras | Cualquiera de los permisos de Compras abre la página; cada pestaña pide el suyo |
+| 45b | Compras nuevas | `compras-nuevas.md` (en pruebas: no se muestra en Ayuda) | `/administracion/compras-nuevas` | Administración → Compras nuevas | Usar productos de prueba, y el permiso de Compras de cada paso |
 | 46 | Bancos | `bancos.md` | `/administracion/bancos` | Administración → Bancos | Acceso a Caja |
 | 47 | Impuestos | `impuestos.md` | `/administracion/impuestos` | Administración → Impuestos | Acceso a Proveedores |
 | 48 | Caja | `caja.md` | `/administracion/caja` | Administración → Caja | Acceso a Caja |
