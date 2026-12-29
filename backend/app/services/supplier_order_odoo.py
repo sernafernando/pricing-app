@@ -101,6 +101,7 @@ def _call(db: Session, user: Usuario, method: str, *args: Any, seconds: float = 
     except OdooCredencialesInvalidas as error:
         db.rollback()  # what this step had changed: a new key is saved now, and nothing else
         if renovar_clave(db, user):
+            _refused_until.pop(user.id, None)
             raise _unavailable(KEY_RENEWED) from error
         _refused_until[user.id] = monotonic() + ASLEEP_SECONDS
         raise _unavailable(KEY_REFUSED) from error

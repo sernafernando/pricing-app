@@ -527,6 +527,13 @@ def test_a_key_that_could_not_be_renewed_is_not_tried_by_every_list(buy, odoo, d
     odoo.key = KEY
     assert service.paid(db, active_user, orders, now=True) == set()  # a step always asks, and it ends the pause
     assert active_user.id not in service._refused_until
+    odoo.key = "another-key"
+    with pytest.raises(HTTPException):
+        service.paid(db, active_user, orders)
+    monkeypatch.setattr(service, "renovar_clave", lambda *_args: True)
+    with pytest.raises(HTTPException, match="ya se generó una nueva"):
+        service.paid(db, active_user, orders, now=True)
+    assert active_user.id not in service._refused_until  # nor after getting a new one
 
 
 def _refuses(odoo, real):
