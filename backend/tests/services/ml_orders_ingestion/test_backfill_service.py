@@ -361,7 +361,7 @@ class TestOrdersCreatedBeforeTheDayBeingWalked:
         created = updated - timedelta(days=40)
 
         async def one_old_order(seller_id, date_from, date_to, offset=0):
-            if date_from <= updated < date_to:
+            if date_from <= updated <= date_to:  # ML includes the whole hour of both
                 return {"results": [_order(1, 999, updated, created)], "paging": {"total": 1}}
             return {"results": [], "paging": {"total": 0}}
 
@@ -382,12 +382,12 @@ class TestDryRunPredictsTheRealRun:
 
         monkeypatch.setattr(settings, "ML_ORDERS_OPS_ENABLED", True)
 
-        updated = datetime.now(timezone.utc) - timedelta(days=2)
+        updated = sweep_service.floor_hour(datetime.now(timezone.utc) - timedelta(days=2, hours=12))
         inside = _order(1, 999, updated, updated - timedelta(days=10))
         outside = _order(2, 999, updated, updated - timedelta(days=300))
 
         async def two_orders(seller_id, date_from, date_to, offset=0):
-            if date_from <= updated < date_to:
+            if date_from <= updated <= date_to:  # ML includes the whole hour of both
                 return {"results": [inside, outside], "paging": {"total": 2}}
             return {"results": [], "paging": {"total": 0}}
 
@@ -404,10 +404,10 @@ class TestDryRunPredictsTheRealRun:
         from app.services.ml_orders_ingestion import backfill_service
 
         monkeypatch.setattr(settings, "ML_ORDERS_OPS_ENABLED", True)
-        updated = datetime.now(timezone.utc) - timedelta(days=2)
+        updated = sweep_service.floor_hour(datetime.now(timezone.utc) - timedelta(days=2, hours=12))
 
         async def unmappable(seller_id, date_from, date_to, offset=0):
-            if date_from <= updated < date_to:
+            if date_from <= updated <= date_to:  # ML includes the whole hour of both
                 return {"results": [{"id": None}], "paging": {"total": 1}}
             return {"results": [], "paging": {"total": 0}}
 
@@ -426,7 +426,7 @@ class TestUnenumerableWindowIsCounted:
     alarm row."""
 
     def test_unenumerable_day_is_counted_on_the_result(self, db, monkeypatch):
-        async def always_over_cap(seller_id, date_from, date_to, offset=0):
+        async def always_over_cap(seller_id, date_from, date_to, offset=0, **created):
             return {"results": [], "paging": {"total": 5000}}
 
         monkeypatch.setattr(ml_webhook_client, "search_orders", always_over_cap)
@@ -577,7 +577,7 @@ class TestDryRunStopsWhereTheRealRunStops:
         monkeypatch.setattr(settings, "ML_ORDERS_OPS_ENABLED", True)
         monkeypatch.setattr(sweep_service, "MAX_WINDOW_FETCHES_PER_PASS", 2)
 
-        async def always_over_cap(seller_id, date_from, date_to, offset=0):
+        async def always_over_cap(seller_id, date_from, date_to, offset=0, **created):
             return {"results": [], "paging": {"total": 99999}}
 
         monkeypatch.setattr(ml_webhook_client, "search_orders", always_over_cap)
@@ -608,7 +608,7 @@ class TestBackfillRangeIsAboutUpdatesNotAge:
         created = updated - timedelta(days=45)
 
         async def one_old_order(seller_id, date_from, date_to, offset=0):
-            if date_from <= updated < date_to:
+            if date_from <= updated <= date_to:  # ML includes the whole hour of both
                 return _page([_order(1, 999, updated, created)])
             return _page([])
 
@@ -629,7 +629,7 @@ class TestBackfillRangeIsAboutUpdatesNotAge:
         created = updated - timedelta(days=200)
 
         async def one_ancient_order(seller_id, date_from, date_to, offset=0):
-            if date_from <= updated < date_to:
+            if date_from <= updated <= date_to:  # ML includes the whole hour of both
                 return _page([_order(2, 999, updated, created)])
             return _page([])
 

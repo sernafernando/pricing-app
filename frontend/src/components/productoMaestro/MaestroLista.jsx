@@ -4,6 +4,7 @@ import { productoMaestroAPI, productoMarcasAPI } from '../../services/api';
 import { useDebounce } from '../../hooks/useDebounce';
 import { numero } from './formato';
 import { flechasTabs } from './tabs';
+import { plural } from './variantes';
 import m from './maestro.module.css';
 import styles from './MaestroLista.module.css';
 
@@ -15,16 +16,30 @@ const TABS = [
   { key: 'pc', label: 'PCs', tipo: 'pc' },
 ];
 
+const FAMILIAS = [
+  { key: 'bases', label: 'Solo bases' },
+  { key: 'variantes', label: 'Solo variantes' },
+  { key: 'sin_seguir', label: 'Con variantes que no siguen a la base' },
+];
+
+/** "Base de 5 variantes, 2 no la siguen"; null in a product that is not a base. */
+function deBase({ variantes, variantes_sin_seguir: sueltas }) {
+  if (!variantes) return null;
+  return `Base de ${plural(variantes)}${sueltas ? `, ${numero(sueltas)} no la ${sueltas === 1 ? 'sigue' : 'siguen'}` : ''}`;
+}
+
 function Fila({ item, on, onSelect }) {
   const conSpecs = item.specs_total != null;
   const completo = conSpecs && item.specs_completos === item.specs_total;
   const barCls = !conSpecs ? `${m.bar} ${m.barNone}` : completo ? `${m.bar} ${m.barFull}` : m.bar;
+  const base = deBase(item);
   const ancho = conSpecs ? `${Math.round((item.specs_completos / item.specs_total) * 100)}%` : '0';
   return (
     <button type="button" className={on ? `${styles.row} ${styles.rowOn}` : styles.row} aria-current={on || undefined} onClick={() => onSelect(item.item_id)}>
       <span className={styles.rowMain}>
         <span className={styles.rowName}>{item.nombre ?? '—'}</span>
         <span className={`${m.mono} ${styles.rowMeta}`}>{`item ${item.item_id} · ${item.ean ?? 'sin EAN'}`}</span>
+        {base && <span className={styles.rowBase}>{base}</span>}
       </span>
       <span className={`${m.mono} ${styles.rowStock}`}>{numero(item.stock)}</span>
       <span className={styles.rowSpecs}>
@@ -39,7 +54,7 @@ function Fila({ item, on, onSelect }) {
 
 /**
  * The product master's list (abm-productos S5, the approved mock's left card): every ERP product ordered by stock,
- * Todos / Notebooks / PCs with their totals, "Specs incompletas", a search by name, EAN or code and the brand.
+ * Todos / Notebooks / PCs with their totals, "Specs incompletas", bases and variants, a search by name, EAN or code and the brand.
  *
  * @param {object} props
  * @param {number | null} props.selectedId The product open in the ficha.
@@ -51,6 +66,7 @@ export default function MaestroLista({ selectedId, onSelect, onFirst, reloadKey 
   const baseId = useId();
   const [tab, setTab] = useState('todos');
   const [incompletos, setIncompletos] = useState(false);
+  const [familia, setFamilia] = useState('');
   const [q, setQ] = useState('');
   const [marca, setMarca] = useState('');
   const [marcas, setMarcas] = useState([]);
@@ -75,7 +91,7 @@ export default function MaestroLista({ selectedId, onSelect, onFirst, reloadKey 
   }, [reloadKey]);
 
   // A new filter, or a reload after a save, starts again from the first page.
-  const filtros = `${tab}|${incompletos}|${qDebounced}|${marca}|${reloadKey}`;
+  const filtros = `${tab}|${incompletos}|${familia}|${qDebounced}|${marca}|${reloadKey}`;
   const [filtrosPrevios, setFiltrosPrevios] = useState(filtros);
   if (filtros !== filtrosPrevios) {
     setFiltrosPrevios(filtros);
@@ -85,7 +101,7 @@ export default function MaestroLista({ selectedId, onSelect, onFirst, reloadKey 
   useEffect(() => {
     let vigente = true;
     setEstado((prev) => ({ ...prev, loading: true, error: null }));
-    const params = { tipo, incompletos: incompletos || undefined, q: qDebounced || undefined, marca: marca || undefined, limit: PAGE, offset };
+    const params = { tipo, incompletos: incompletos || undefined, familia: familia || undefined, q: qDebounced || undefined, marca: marca || undefined, limit: PAGE, offset };
     productoMaestroAPI
       .listar(params)
       .then(({ data }) => {
@@ -99,7 +115,7 @@ export default function MaestroLista({ selectedId, onSelect, onFirst, reloadKey 
     };
     // onFirst is read once per load; a new callback identity is no reason to load again.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tipo, incompletos, qDebounced, marca, offset, reloadKey]);
+  }, [tipo, incompletos, familia, qDebounced, marca, offset, reloadKey]);
 
   return (
     <section aria-label="Listado" className={`${m.card} ${styles.lista}`}>
@@ -148,6 +164,15 @@ export default function MaestroLista({ selectedId, onSelect, onFirst, reloadKey 
             </option>
           ))}
         </select>
+        <select className={`${m.inp} ${styles.familia}`} aria-label="Bases y variantes" value={familia} onChange={(e) => setFamilia(e.target.value)}>
+          <option value="">Bases, variantes y el resto</option>
+          {FAMILIAS.map((f) => (
+            <option key={f.key} value={f.key}>
+              {f.label}
+            </option>
+          ))}
+        </select>
+        {familia === 'bases' && <p className={`${styles.familia} ${styles.pieTxt}`}>Una notebook sin variantes no es una base.</p>}
       </div>
 
       <div className={styles.head} aria-hidden="true">

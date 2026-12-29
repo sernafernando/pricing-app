@@ -7,7 +7,8 @@ this script adds no logic on top of that gate, so it stays a no-op too.
 
 The cron runs it once a night. A pass that stops on its own limits leaves the
 rest of the window unread, so it is followed by one more (`MAX_PASSES_PER_RUN`)
-instead of waiting for the next night.
+instead of waiting for the next night. A run that still leaves something unread ends as failed, and the worker runs it
+again: it goes on from the last complete hour.
 
 Run:
     python -m app.scripts.sync_ml_orders_ops
@@ -50,7 +51,11 @@ def main() -> None:
             "barrido de órdenes de ML", result.orders_mapping_error + result.orders_write_error, result.orders_seen
         )
         if not result.ran or result.error or not result.budget_exhausted:
-            return
+            break
+    if result.budget_exhausted and not result.error:
+        record_failure(f"barrido de órdenes de ML: no llegó al final, leído hasta {result.window_to}")
+    if result.windows_pending:
+        record_failure(f"barrido de órdenes de ML: {result.windows_pending} hora(s) sin leer completas")
 
 
 def _log_result(result: SweepResult) -> None:
@@ -65,10 +70,15 @@ def _log_result(result: SweepResult) -> None:
         return
     # A pass that ran out of fetch budget covered only part of the window;
     # calling that "complete" is how a partial sweep passes for a finished one.
-    outcome = "sweep stopped early (fetch budget)" if result.budget_exhausted else "sweep complete"
+    if result.budget_exhausted:
+        outcome = "sweep stopped early (fetch budget)"
+    elif result.windows_pending:
+        outcome = "sweep reached the end with hours not listed"
+    else:
+        outcome = "sweep complete"
     logger.info(
         "sync_ml_orders_ops: %s — seen=%s upserted=%s skipped_stale=%s "
-        "mapping_error=%s out_of_window=%s unenumerable=%s truncated=%s window=[%s, %s]",
+        "mapping_error=%s out_of_window=%s unenumerable=%s pending=%s truncated=%s window=[%s, %s]",
         outcome,
         result.orders_seen,
         result.orders_upserted,
@@ -76,6 +86,7 @@ def _log_result(result: SweepResult) -> None:
         result.orders_mapping_error,
         result.orders_out_of_window,
         result.windows_unenumerable,
+        result.windows_pending,
         result.budget_exhausted,
         result.window_from,
         result.window_to,

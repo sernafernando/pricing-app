@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 from app.core.config import settings
 from app.scripts import sync_ml_orders_ops
+from app.scripts._single_run import collect_failures
 from app.services.ml_orders_ingestion import sweep_service
 
 
@@ -97,3 +98,31 @@ class TestSecondPassWhenBehind:
 
     def test_a_pass_that_did_not_run_is_not_repeated(self) -> None:
         assert self._run(sweep_service.SweepResult(ran=False, error="already running")).call_count == 1
+
+
+class TestARunThatLeftSomethingUnreadFails:
+    """29/12/2026: both passes stopped early, 29 windows were skipped, and `worker_job_state` said it ended well."""
+
+    @staticmethod
+    def _failures(*results: sweep_service.SweepResult) -> list[str]:
+        with patch.object(sync_ml_orders_ops, "run_sweep", side_effect=results), collect_failures() as failures:
+            sync_ml_orders_ops.main()
+        return failures
+
+    def test_both_passes_stopping_early_is_a_failure(self) -> None:
+        behind = sweep_service.SweepResult(ran=True, budget_exhausted=True)
+        [failure] = self._failures(behind, behind)
+        assert "no llegó al final" in failure
+
+    def test_a_second_pass_that_finishes_is_a_good_run(self) -> None:
+        behind = sweep_service.SweepResult(ran=True, budget_exhausted=True)
+        assert self._failures(behind, sweep_service.SweepResult(ran=True)) == []
+
+    def test_an_hour_left_pending_is_a_failure(self, caplog) -> None:
+        with caplog.at_level("INFO"):
+            [failure] = self._failures(sweep_service.SweepResult(ran=True, windows_pending=2))
+        assert "2" in failure and "sin leer" in failure
+        assert "sweep complete" not in caplog.text
+
+    def test_a_complete_pass_is_not_a_failure(self) -> None:
+        assert self._failures(sweep_service.SweepResult(ran=True)) == []

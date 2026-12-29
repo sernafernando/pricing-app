@@ -35,6 +35,7 @@ from app.models.tienda_nube_producto import TiendaNubeProducto
 from app.models.tienda_nube_producto_texto import TiendaNubeProductoTexto
 from app.models.tipo_cambio import TipoCambio
 from app.routers import productos_propios
+from app.services.producto_specs import seguir
 from tests.routers.test_ml_publications_links import grant
 from tests.services.ml_publications.conftest import mlpub_pg  # noqa: F401
 from tests.services.ml_publications.view import seed
@@ -654,6 +655,76 @@ class TestListado:
         assert ids(q="adaptador") == [455]  # the overridden name is searched
         assert ids(q="4874") == [4874]
         assert ids(incompletos=True) == [4874]
+
+    def test_finds_the_bases_the_variants_and_the_bases_with_variants_left_to_pass(self, client, pg, editor):
+        """Base = the notebook the Variantes table hangs from: by its code or by a combo, never by the "-" alone."""
+        codigos = {
+            100: ("111", True),  # base of 101, which follows it, and 102, which does not
+            101: ("111-32", True),
+            102: ("111-WH", False),
+            200: ("222", True),  # base of 201 by the combo; everything follows it
+            201: ("999-WP", True),
+            300: ("333-WH", True),  # a "-", but no base in the ERP: not a variant
+            400: ("444", True),  # alone: not a base
+        }
+        with pg.begin() as conn:
+            product(conn)
+            for n, (item_id, (codigo, hereda)) in enumerate(codigos.items()):
+                marca = "ASUS" if item_id < 200 else "HP"
+                product(conn, item_id, f"NB {item_id}", cat_id=46, subcat_id=460, marca=marca, stock=100 - n)
+                conn.execute(
+                    text("UPDATE productos_erp SET codigo = :c WHERE item_id = :i"), {"c": codigo, "i": item_id}
+                )
+                conn.execute(
+                    text("INSERT INTO producto_specs (item_id, tipo, hereda) VALUES (:i, 'notebook', :h)"),
+                    {"i": item_id, "h": hereda},
+                )
+            conn.execute(
+                text("INSERT INTO combo_componentes (combo_item_id, componente_item_id, cantidad) VALUES (201, 200, 1)")
+            )
+
+        def listado(**params):
+            response = client.get(f"{BASE}/maestro", headers=editor, params=params)
+            assert response.status_code == 200, response.text
+            return response.json()
+
+        def ids(**params):
+            body = listado(**params)
+            assert body["total"] == len(body["items"])
+            return [r["item_id"] for r in body["items"]]
+
+        assert ids(familia="bases") == [100, 200]
+        assert ids(familia="variantes") == [101, 102, 201]
+        assert ids(familia="sin_seguir") == [100]
+        # With the other filters, and the total of the whole answer on every page.
+        assert ids(familia="variantes", q="222") == []
+        assert ids(familia="bases", tipo="pc") == []
+        assert ids(familia="variantes", q="NB 20") == [201]
+        pagina = listado(familia="variantes", limit=1, offset=1)
+        assert (pagina["total"], [r["item_id"] for r in pagina["items"]]) == (3, [102])
+        # Each base says how many variants it has, and how many do not follow it, with any filter.
+        cuantas = {r["item_id"]: (r["variantes"], r["variantes_sin_seguir"]) for r in listado()["items"]}
+        assert cuantas == {
+            455: (None, None),
+            100: (2, 1),
+            200: (1, 0),
+            **{i: (None, None) for i in (101, 102, 201, 300, 400)},
+        }
+        assert client.get(f"{BASE}/maestro", headers=editor, params={"familia": "otra"}).status_code == 422
+
+    def test_a_leftover_is_not_left_to_pass(self, client, pg, editor, monkeypatch):
+        """The FreeDOS leftovers never follow their base (owner, 28/12): that base has nothing pending."""
+        monkeypatch.setattr(seguir, "SOBRANTES_DE", ("111",))
+        with pg.begin() as conn:
+            for item_id, codigo in ((100, "111"), (101, "111-24")):
+                product(conn, item_id, f"NB {item_id} FREEDOS", cat_id=46, subcat_id=460)
+                conn.execute(
+                    text("UPDATE productos_erp SET codigo = :c WHERE item_id = :i"), {"c": codigo, "i": item_id}
+                )
+            conn.execute(text("INSERT INTO producto_specs (item_id, tipo, hereda) VALUES (101, 'notebook', false)"))
+
+        assert client.get(f"{BASE}/maestro", headers=editor, params={"familia": "sin_seguir"}).json()["total"] == 0
+        assert client.get(f"{BASE}/maestro", headers=editor, params={"familia": "bases"}).json()["total"] == 1
 
     def test_listing_needs_productos_ver(self, client, pg, admin_auth_headers):
         assert client.get(f"{BASE}/maestro", headers=admin_auth_headers).status_code == 403

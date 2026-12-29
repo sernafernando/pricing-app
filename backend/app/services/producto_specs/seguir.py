@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections import Counter
 from dataclasses import astuple, dataclass
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -90,6 +91,25 @@ def cambios_de(c: store.Calculo, notebooks: Mapping[int, store.Producto]) -> lis
 def es_sobrante(prod: store.Producto) -> bool:
     propio = (prod.codigo or "").partition("-")[0]
     return propio in SOBRANTES_DE and normalize.titulo_freedos(prod.descripcion)
+
+
+@dataclass(frozen=True)
+class Resumen:
+    """The families of notebooks, as the ABM's list filters them."""
+
+    bases: dict[int, int]  # base -> how many variants its table shows
+    variantes: set[int]
+    sin_seguir: dict[int, int]  # base -> how many of them could follow it and do not (a leftover never does)
+
+
+def resumen(db: Session) -> Resumen:
+    """A base is a notebook with variants that is not itself a variant; without variants it is not a base."""
+    notebooks = {p.item_id: p for p in store.productos(db) if p.tipo == NOTEBOOK}
+    raices = store.familias_de(db, notebooks.values()).raices()
+    tabla = ProductoSpec.__table__
+    sueltas = set(db.execute(select(tabla.c.item_id).where(tabla.c.hereda.is_(False))).scalars())
+    pendientes = (base for v, base in raices.items() if v in sueltas and not es_sobrante(notebooks[v]))
+    return Resumen(dict(Counter(raices.values())), set(raices), dict(Counter(pendientes)))
 
 
 @dataclass(frozen=True)
@@ -172,11 +192,11 @@ def _json(fila: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
-def _guardar(db: Session, item_id: int, usuario_id: int, **valores: Any) -> None:
+def _guardar(db: Session, item_ids: Sequence[int], usuario_id: int, **valores: Any) -> None:
     tabla = ProductoSpec.__table__
     db.execute(
         tabla.update()
-        .where(tabla.c.item_id == item_id)
+        .where(tabla.c.item_id.in_(item_ids))
         .values(**valores, updated_by=usuario_id, updated_at=datetime.now(UTC))
     )
 
@@ -189,7 +209,7 @@ def _soltar(db: Session, fila: Mapping[str, Any], usuario_id: int) -> None:
         if origen not in ORIGENES_A_MANO:  # what came from its own ML publication or title too
             no_aplica = origen == ORIGEN_BASE and fila[campo.nombre] is None
             origenes[campo.nombre] = ORIGEN_NO_APLICA if no_aplica else ORIGEN_MANUAL
-    _guardar(db, fila["item_id"], usuario_id, origenes=origenes, hereda=False)
+    _guardar(db, [fila["item_id"]], usuario_id, origenes=origenes, hereda=False)
 
 
 def _anotar(
@@ -243,8 +263,8 @@ def aplicar(
     for item_id in dejar:
         _soltar(db, filas[item_id], usuario_id)
     store.activar_herencia(db, seguir)
-    for item_id in seguir:
-        _guardar(db, item_id, usuario_id)
+    if seguir:
+        _guardar(db, seguir, usuario_id)
     codigos = {p.item_id: p.codigo or str(p.item_id) for p in store.productos(db, pedidas)}
     despues = store.filas(db, pedidas)
     _anotar(
@@ -310,6 +330,14 @@ def historial(db: Session, base_id: int) -> list[Evento]:
     return out
 
 
+def soltadas_a_mano(db: Session) -> set[int]:
+    """The variants whose last word is a person's stop, or undo, of following their base (one never changed is not)."""
+    filas = Auditoria.__table__.c.valores_anteriores
+    rows = db.execute(select(filas["filas"]).where(Auditoria.entidad_tipo == ENTIDAD_SPECS_BASE)).scalars()
+    cambiadas = {int(i) for antes in rows for i in antes}
+    return {i for i, fila in store.filas(db, cambiadas).items() if not fila["hereda"]}
+
+
 def deshacer(db: Session, base_id: int, evento_id: int, usuario_id: int) -> None:
     """Put the variants of that confirmation back as they were before it. The caller commits."""
     descendientes = _de_la_familia(db, base_id, ())
@@ -321,7 +349,7 @@ def deshacer(db: Session, base_id: int, evento_id: int, usuario_id: int) -> None
         raise YaCambio(base_id)
     for item_id, fila in evento.filas.items():
         valores = {c: Decimal(str(v)) if isinstance(v, float) else v for c, v in fila.items()}
-        _guardar(db, item_id, usuario_id, **valores)
+        _guardar(db, [item_id], usuario_id, **valores)
     # One that follows its base again takes what the base says today, and so does whatever hangs from the ones put back.
     familias = store.familias_de(db)
     resto = {v for i in evento.filas for v in familias.descendientes(i)} - set(evento.filas)
