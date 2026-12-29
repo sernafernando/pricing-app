@@ -49,7 +49,7 @@ from app.models.numeracion_contador import NumeracionContador
 logger = get_logger("services.numeracion_service")
 
 
-TipoDocumento = Literal["pedido", "orden_pago", "nota_credito", "nota_debito"]
+TipoDocumento = Literal["pedido", "orden_pago", "nota_credito", "nota_debito", "compra_nueva"]
 
 
 TZ_ARGENTINA: Final[ZoneInfo] = ZoneInfo("America/Argentina/Buenos_Aires")
@@ -63,6 +63,8 @@ PREFIX: Final[dict[str, str]] = {
     # independiente de las NC, para no compartir correlativo.
     "nota_credito": "NC",
     "nota_debito": "ND",
+    # Purchase orders made in Pricing (`supplier_orders`), apart from the ones of `pedidos_compra`.
+    "compra_nueva": "N",
 }
 
 # Alias por compatibilidad con el prompt (`PREFIJOS`) y el design (`PREFIX`).

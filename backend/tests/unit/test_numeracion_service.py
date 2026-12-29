@@ -77,6 +77,7 @@ class TestConstantes:
             "orden_pago": "OP",
             "nota_credito": "NC",
             "nota_debito": "ND",
+            "compra_nueva": "N",
         }
 
     def test_tz_argentina_es_utc_minus_3(self) -> None:
