@@ -79,14 +79,16 @@ export default function VendedoresResumen({ params, costo, conIva = false, onVen
   }, [conIva]);
 
   useEffect(() => {
+    const controller = new AbortController();
     let vigente = true;
     setError(false);
     api
-      .get(URL, { params })
+      .get(URL, { params, signal: controller.signal })
       .then(({ data: body }) => vigente && setData(body))
       .catch(() => vigente && setError(true));
     return () => {
       vigente = false;
+      controller.abort();
     };
   }, [params]);
 

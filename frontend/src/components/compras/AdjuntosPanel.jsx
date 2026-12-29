@@ -86,7 +86,7 @@ const preValidarArchivo = (file) => {
  * para pedidos de compra y OPs.
  *
  * Props:
- *   - entidadTipo: 'pedido_compra' | 'orden_pago'
+ *   - entidadTipo: 'pedido_compra' | 'orden_pago' | 'nota_credito_local' | 'supplier_order'
  *   - entidadId: number
  *   - canManage: boolean — si true, permite subir y eliminar
  *   - tipo: optional adjunto hint sent as Form `tipo` (factura|presupuesto|comprobante|otro)
@@ -110,8 +110,11 @@ export default function AdjuntosPanel({ entidadTipo, entidadId, canManage = fals
     pedido_compra: 'pedidos',
     orden_pago: 'ordenes-pago',
     nota_credito_local: 'ncs-locales',
+    supplier_order: 'pedidos',
   };
   const basePath = BASE_PATH_MAP[entidadTipo] ?? 'pedidos';
+  // The orders made in Pricing answer the same, under their own prefix.
+  const root = entidadTipo === 'supplier_order' ? '/administracion/compras-nuevas' : '/administracion/compras';
 
   const fetchAdjuntos = useCallback(async () => {
     if (!entidadId) return;
@@ -119,7 +122,7 @@ export default function AdjuntosPanel({ entidadTipo, entidadId, canManage = fals
     setError(null);
     try {
       const { data } = await api.get(
-        `/administracion/compras/${basePath}/${entidadId}/adjuntos`,
+        `${root}/${basePath}/${entidadId}/adjuntos`,
       );
       setAdjuntos(Array.isArray(data) ? data : []);
     } catch (err) {
@@ -127,7 +130,7 @@ export default function AdjuntosPanel({ entidadTipo, entidadId, canManage = fals
     } finally {
       setLoading(false);
     }
-  }, [basePath, entidadId]);
+  }, [root, basePath, entidadId]);
 
   useEffect(() => {
     fetchAdjuntos();
@@ -143,7 +146,7 @@ export default function AdjuntosPanel({ entidadTipo, entidadId, canManage = fals
           prev.map((u) => (u.id === uploadId ? { ...u, status: 'uploading' } : u)),
         );
         await api.post(
-          `/administracion/compras/${basePath}/${entidadId}/adjuntos`,
+          `${root}/${basePath}/${entidadId}/adjuntos`,
           formData,
           { headers: { 'Content-Type': 'multipart/form-data' } },
         );
@@ -161,7 +164,7 @@ export default function AdjuntosPanel({ entidadTipo, entidadId, canManage = fals
         return { ok: false };
       }
     },
-    [basePath, entidadId, tipo],
+    [root, basePath, entidadId, tipo],
   );
 
   const handleFiles = useCallback(
@@ -226,7 +229,7 @@ export default function AdjuntosPanel({ entidadTipo, entidadId, canManage = fals
   const handleEliminar = async (adjuntoId) => {
     try {
       setError(null);
-      await api.delete(`/administracion/compras/adjuntos/${adjuntoId}`);
+      await api.delete(`${root}/adjuntos/${adjuntoId}`);
       await fetchAdjuntos();
     } catch (err) {
       setError(err.response?.data?.detail || 'Error al eliminar adjunto.');
@@ -248,7 +251,7 @@ export default function AdjuntosPanel({ entidadTipo, entidadId, canManage = fals
   const handleDescargar = async (adjunto) => {
     try {
       const response = await api.get(
-        `/administracion/compras/adjuntos/${adjunto.id}/descargar`,
+        `${root}/adjuntos/${adjunto.id}/descargar`,
         { responseType: 'blob' },
       );
       const blobUrl = URL.createObjectURL(response.data);
@@ -271,7 +274,7 @@ export default function AdjuntosPanel({ entidadTipo, entidadId, canManage = fals
   const handleVerInline = async (adjunto) => {
     try {
       const response = await api.get(
-        `/administracion/compras/adjuntos/${adjunto.id}/descargar?inline=true`,
+        `${root}/adjuntos/${adjunto.id}/descargar?inline=true`,
         { responseType: 'blob' },
       );
       const blobUrl = URL.createObjectURL(response.data);

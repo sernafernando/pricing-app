@@ -150,3 +150,32 @@ class SupplierOrderEvent(Base):
         Index("ix_supplier_order_events_order_id", "order_id"),
         Index("ix_supplier_order_events_user_id", "user_id"),
     )
+
+
+class SupplierOrderAttachment(Base):
+    """A file of an order. A correction has rows of its own that name the same file on disk."""
+
+    __tablename__ = "supplier_order_attachments"
+
+    id = Column(BigInteger, primary_key=True)
+    # RESTRICT: whoever deletes an order deletes its files from disk first.
+    order_id = Column(BigInteger, ForeignKey("supplier_orders.id", ondelete="RESTRICT"), nullable=False)
+    name = Column(String(255), nullable=False)
+    # Inside COMPRAS_UPLOADS_DIR, never shown.
+    path = Column(String(500), nullable=False)
+    mime_type = Column(String(100), nullable=False)
+    size = Column(Integer, nullable=False)
+    kind = Column(String(20), nullable=True)
+    uploaded_by_id = Column(Integer, ForeignKey("usuarios.id", ondelete="SET NULL"), nullable=True)
+    created_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+    uploaded_by = relationship("Usuario")
+
+    __table_args__ = (
+        CheckConstraint(
+            "kind IN ('factura', 'presupuesto', 'comprobante', 'otro')", name="ck_supplier_order_attachments_kind"
+        ),
+        Index("ix_supplier_order_attachments_order_id", "order_id"),
+        Index("ix_supplier_order_attachments_path", "path"),
+        Index("ix_supplier_order_attachments_uploaded_by_id", "uploaded_by_id"),
+    )

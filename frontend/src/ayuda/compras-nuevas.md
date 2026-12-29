@@ -19,7 +19,7 @@ Sirve para armar en Pricing el pedido a un proveedor, con sus productos y costos
 
 ## El pedido aprobado
 
-Tocá **Ver detalle** para ver los productos, los datos del pago y el historial.
+Tocá **Ver detalle** para ver los productos, los archivos, los datos del pago y el historial.
 
 - **Imprimir** abre el pedido para el proveedor.
 - **Corregir** cancela el pedido y crea otro con los cambios. Si cambian los productos, las cantidades, los costos o el total, hay que aprobarlo de nuevo.
@@ -44,3 +44,10 @@ Los pedidos en dólares todavía no se mandan a Odoo.
 - **Quedó aprobado, pero hubo un problema con Odoo:** el pedido sigue aprobado. En su detalle está el motivo y el botón **Enviar a Odoo** para probar de nuevo.
 - **No llegó la respuesta y no se sabe si quedó hecho:** mirá el detalle antes de repetir. Si el paso no figura, hacelo de nuevo.
 - **En Odoo ya está cancelado, pero acá sigue aprobado:** la cancelación quedó por la mitad. Tocá **Cancelar pedido** en el detalle para terminarla.
+
+## Los archivos del pedido
+
+En **Adjuntos**, dentro del detalle, se guardan el presupuesto, la factura o el comprobante, en cualquier estado del pedido. Acepta PDF, imágenes, Word y Excel.
+
+- Quien puede ver el pedido puede verlos y descargarlos. Para subir o eliminar hace falta el permiso de gestionar.
+- Al **Corregir** un pedido, el nuevo queda con los mismos archivos.

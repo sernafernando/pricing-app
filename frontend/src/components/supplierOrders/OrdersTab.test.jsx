@@ -10,7 +10,7 @@ const permissions = vi.hoisted(() => ({ all: new Set() }));
 vi.mock('../../contexts/PermisosContext', () => ({
   usePermisos: () => ({ tienePermiso: (code) => permissions.all.has(code) }),
 }));
-vi.mock('../../services/api', () => ({ default: { get: vi.fn(), post: vi.fn(), put: vi.fn() } }));
+vi.mock('../../services/api', () => ({ default: { get: vi.fn(), post: vi.fn(), put: vi.fn(), delete: vi.fn() } }));
 
 const URL = '/administracion/compras-nuevas/pedidos';
 const MANAGE = 'administracion.gestionar_ordenes_compra';
@@ -205,6 +205,25 @@ it.each([
   await userEvent.type(within(dialog).getByLabelText('Motivo de la corrección *'), 'Me equivoqué');
   await press('Crear versión corregida', within(dialog));
   expect(api.post.mock.calls[0][1].lines[2]).toMatchObject(expected);
+});
+
+it('the files of an order are its own, not of today\'s Compras', async () => {
+  await open('/?pedido=12');
+  expect(await screen.findByText('Presupuesto demo.pdf')).toBeInTheDocument();
+  const file = new File(['%PDF-1.4'], 'Factura demo.pdf', { type: 'application/pdf' });
+  await userEvent.upload(screen.getByLabelText('Subir adjuntos').querySelector('input'), file);
+  await waitFor(() => expect(api.post).toHaveBeenCalledWith(`${URL}/12/adjuntos`, expect.any(FormData), expect.anything()));
+  await press('Eliminar adjunto');
+  expect(api.delete).toHaveBeenCalledWith('/administracion/compras-nuevas/adjuntos/1');
+  expect(api.get.mock.calls.filter(([url]) => url.startsWith('/administracion/compras/'))).toEqual([]);
+});
+
+it('who only sees the orders can open their files, not add nor delete them', async () => {
+  permissions.all = new Set();
+  await open('/?pedido=12');
+  expect(await screen.findByRole('button', { name: 'Descargar archivo' })).toBeInTheDocument();
+  expect(screen.queryByLabelText('Subir adjuntos')).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Eliminar adjunto' })).toBeNull();
 });
 
 it('a list that fails says so and is not shown as empty', async () => {

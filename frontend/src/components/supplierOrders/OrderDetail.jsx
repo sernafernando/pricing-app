@@ -5,6 +5,7 @@ import {
 import { usePermisos } from '../../contexts/PermisosContext';
 import api from '../../services/api';
 import { apiErrorMessage } from '../../utils/apiErrorMessage';
+import AdjuntosPanel from '../compras/AdjuntosPanel';
 import EstadoBadge from '../compras/_shared/EstadoBadge';
 import { equivalenteEnArs, formatMoneda, formatTC } from '../compras/_shared/formatMoneda';
 import styles from '../compras/ModalPedidoDetalle.module.css';
@@ -220,6 +221,9 @@ export default function OrderDetail({ orderId, options, onOpen, onChanged, onClo
                 amounts={{ nets: order.lines.map((l) => l.net), net: order.net, vat: order.vat_by_rate, total: order.total }}
                 currency={order.currency}
               />
+
+              <h3 className={styles.sectionTitle}>Adjuntos</h3>
+              <AdjuntosPanel key={order.id} entidadTipo="supplier_order" entidadId={order.id} canManage={canManage} />
 
               <h3 className={styles.sectionTitle}>Factura y pagos</h3>
               {PAYABLE.includes(order.status) ? (

@@ -58,6 +58,8 @@ EXCLUDED_ROUTES: dict[str, str] = {
     "/api/administracion/compras-nuevas/pedidos/{order_id}": NEW_PURCHASES_OFF,
     "/api/administracion/compras-nuevas/pedidos/{order_id}/odoo": NEW_PURCHASES_OFF,
     "/api/administracion/compras-nuevas/fuentes-de-fondos": NEW_PURCHASES_OFF,
+    "/api/administracion/compras-nuevas/pedidos/{order_id}/adjuntos": NEW_PURCHASES_OFF,
+    "/api/administracion/compras-nuevas/adjuntos/{attachment_id}/descargar": NEW_PURCHASES_OFF,
     "/api/serial-units/purchases": SERIALS_OFF,
     "/api/serial-units/products": SERIALS_OFF,
     "/api/serial-units/file-example": SERIALS_OFF,

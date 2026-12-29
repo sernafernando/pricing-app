@@ -37,7 +37,7 @@ from app.models.tb_storage import TbStorage
 from app.models.tipo_cambio import TipoCambio
 from app.models.usuario import Usuario
 from app.schemas.supplier_order import LineIn, OrderCorrect, OrderCreate, OrderUpdate
-from app.services import trial_products
+from app.services import supplier_order_attachments, trial_products
 from app.services.numeracion_service import TZ_ARGENTINA, generar_siguiente_numero
 
 CENT = Decimal("0.01")
@@ -319,6 +319,7 @@ def correct(db: Session, order_id: int, data: OrderCorrect, user_id: int) -> Sup
     old.status = CANCELLED
     db.add(new)
     db.flush()
+    supplier_order_attachments.copy(db, old, new)
     note(db, old, "cancelado_por_correccion", user_id, reason=data.reason, number=new.number)
     note(db, new, "creado_por_correccion_de", user_id, reason=data.reason, number=old.number, changes=changes)
     db.flush()

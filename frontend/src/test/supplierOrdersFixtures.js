@@ -110,12 +110,17 @@ export const detailOf = (summary, more = {}) => ({
   ...more,
 });
 
+const FILES = [
+  { id: 1, nombre_archivo: 'Presupuesto demo.pdf', mime_type: 'application/pdf', tamano_bytes: 184320, tipo: null, subido_por_nombre: 'Ana Demo', created_at: '2026-12-29T13:10:00Z' },
+];
+
 /** What a GET answers. */
 export function answer(url, orders = ORDERS) {
   if (url.endsWith('/opciones')) return OPTIONS;
   if (url.endsWith('/productos')) return [PRODUCT];
   if (url.endsWith('/fuentes-de-fondos')) return SOURCES;
   if (url.endsWith('/odoo')) return url.includes(`/${PESOS_ORDER.id}/`) ? IN_ODOO : { status: 'dollars', bills: [], payments: [] };
+  if (url.endsWith('/adjuntos')) return FILES;
   const id = Number(url.match(/\/pedidos\/(\d+)$/)?.[1]);
   if (id) return detailOf([...orders, PESOS_ORDER].find((o) => o.id === id));
   return { items: orders, total: orders.length };

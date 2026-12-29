@@ -448,14 +448,16 @@ export default function ClientesResumen({ params, costo, conIva = false, ocultas
   const custIds = data ? [...new Set(data.rows.map((row) => custId(row.codigo)).filter(Boolean))].join(',') : '';
 
   useEffect(() => {
+    const controller = new AbortController();
     let vigente = true;
     setError(false);
     api
-      .get(URL, { params: mios ? { ...params, mios: true } : params })
+      .get(URL, { params: mios ? { ...params, mios: true } : params, signal: controller.signal })
       .then(({ data: body }) => vigente && setData(body))
       .catch(() => vigente && setError(true));
     return () => {
       vigente = false;
+      controller.abort();
     };
   }, [params, mios]);
 
