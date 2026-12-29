@@ -311,8 +311,8 @@ def _propios(
             de(ORIGEN_NOMBRE_ERP, nombre),
             de(ORIGEN_COMBO, {c: v for c, v in combo.items() if c not in ajenos}),
             (resto, {**{c: fila[c] for c in resto}, **{c: fila[c] for c in a_mano}}),
-            de(ORIGEN_ML, ml),
         ),
+        de(ORIGEN_ML, ml),
         [c.nombre for c in campos_de(prod.tipo)],
     )
     for campo, value in values.items():
@@ -437,9 +437,10 @@ def calcular(
                 hereda = False
         _pulgadas(values, values)
         winner = normalize.ganador(ads)
-        fuente_mla = None
-        if ORIGEN_ML in origenes.values():  # without ads any more, the one it was read from
-            fuente_mla = winner.mla if winner else (actual or {}).get("fuente_mla")
+        de_ml = [c for c, o in origenes.items() if o == ORIGEN_ML]
+        fuente_mla = (actual or {}).get("fuente_mla") if de_ml else None  # what stayed was read from that ad
+        if winner and any(winner.specs.get(c) is not None for c in de_ml):
+            fuente_mla = winner.mla
         hechos[prod.item_id] = Calculo(prod, vinculo, actual, values, origenes, fuente_mla, hereda)
     return list(hechos.values())
 

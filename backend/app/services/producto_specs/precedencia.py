@@ -96,21 +96,25 @@ def sin_contradecir_el_titulo(specs: Valores, titulo: Valores) -> dict:
     return sin_contradecir(specs, titulo)
 
 
-def elegir(fuentes: Iterable[Fuente], aplicables: Iterable[str]) -> tuple[dict[str, Any], dict[str, str]]:
+def elegir(
+    fuentes: Iterable[Fuente], si_falta: Fuente, aplicables: Iterable[str]
+) -> tuple[dict[str, Any], dict[str, str]]:
     """(values, origins) of the first source that says each field. A source says a field when it gives its origin: an
-    empty value a person left is a value too."""
+    empty value a person left is a value too, and stays though the product's type changes. `si_falta`: the last source,
+    only for the fields nobody says."""
     aplicables = set(aplicables)
     values: dict[str, Any] = {}
     origenes: dict[str, str] = {}
-    for origen, dice in fuentes:
+    for fuente in (*fuentes, si_falta):
+        origen, dice = fuente
         for grupo, campos in _CAMPOS_DEL_GRUPO.items():
             if otro_componente(grupo, values, dice):
                 continue
             for campo in campos:
-                if campo not in aplicables or campo not in origen:
+                if campo not in origen or (campo not in aplicables and origen[campo] not in ORIGENES_A_MANO):
                     continue
-                a_mano = origenes.get(campo) in ORIGENES_A_MANO
-                if campo not in values or (not a_mano and mas_preciso(campo, dice.get(campo), values[campo])):
+                fijo = fuente is si_falta or origenes.get(campo) in ORIGENES_A_MANO
+                if campo not in values or (not fijo and mas_preciso(campo, dice.get(campo), values[campo])):
                     values[campo], origenes[campo] = dice.get(campo), origen[campo]
     freedos_sin_edicion(values, origenes)
     return values, origenes

@@ -10,6 +10,9 @@ from itertools import count
 
 import pytest
 from sqlalchemy import text
+from sqlalchemy.orm import Session
+
+from app.services.producto_specs import store
 
 from tests.routers.test_producto_specs import (  # noqa: F401
     a,
@@ -282,3 +285,54 @@ class TestSystemAndEdition:
         preload_all(pg)
         v = specs(client, editor, 100)
         assert (v["so_nombre"], v["so_edicion"]) == (("FreeDOS", "manual"), (None, None))
+
+
+class TestReviewFindings:
+    def test_a_category_change_keeps_what_a_person_loaded(self, client, pg, editor):
+        with pg.begin() as conn:
+            notebook(conn, 100, COD, "NB LENOVO")
+        preload_all(pg)
+        assert put(client, editor, 100, {"pantalla_hz": 144}).status_code == 200
+        for categoria in (47, 46):
+            with pg.begin() as conn:
+                conn.execute(text("UPDATE tb_item SET cat_id = :c WHERE item_id = 100"), {"c": categoria})
+            preload_all(pg)
+        assert specs(client, editor, 100)["pantalla_hz"] == (144, "manual")
+
+    def test_the_ad_shown_as_the_source_is_one_that_gave_a_value(self, client, pg, editor):
+        with pg.begin() as conn:
+            notebook(conn, 100, COD, "NB LENOVO")
+            ads(conn, SCREEN)
+        preload_all(pg)
+        antes = read(client, editor, 100)["fuente_mla"]
+        with pg.begin() as conn:
+            ads(conn, [])  # another ad, which says nothing
+        preload_all(pg)
+        assert read(client, editor, 100)["fuente_mla"] == antes
+        with pg.begin() as conn:
+            ads(conn, SCREEN)
+        preload_all(pg)
+        assert read(client, editor, 100)["fuente_mla"] != antes
+
+    def test_ads_that_contradict_each_other_do_not_make_the_stored_value_more_precise(self, client, pg, editor):
+        with pg.begin() as conn:
+            notebook(conn, 100, COD, "NB LENOVO")
+            ads(conn, [a("DISPLAY_TYPE", "LED")])
+        preload_all(pg)
+        with pg.begin() as conn:
+            ads(conn, [a("DISPLAY_TYPE", "IPS")], [a("DISPLAY_TYPE", "TN")])
+        preload_all(pg)
+        assert specs(client, editor, 100)["pantalla_panel"] == ("LED", "ml")
+
+    def test_a_variant_loaded_alone_brings_its_base(self, client, pg, editor):
+        with pg.begin() as conn:
+            notebook(conn, 100, COD, 'NB LENOVO 14"')
+            notebook(conn, 101, f"{COD}-16", "NB LENOVO")
+        preload_all(pg)
+        with pg.begin() as conn:
+            conn.execute(text("UPDATE producto_specs SET hereda = false, pantalla_pulgadas = NULL, origenes = '{}'"))
+            conn.execute(text("DELETE FROM producto_specs WHERE item_id = 100"))
+        with Session(pg) as session:
+            store.precargar(session, [101])
+            session.commit()
+        assert specs(client, editor, 101)["pantalla_pulgadas"] == (14, "base")
