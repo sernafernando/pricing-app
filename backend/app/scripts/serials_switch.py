@@ -1,12 +1,12 @@
 """Turn on or off "Seriar productos" (`services/serial_loading`).
 
     python -m app.scripts.serials_switch                          # how it is; changes nothing
-    python -m app.scripts.serials_switch --encender               # the purchases counted from today on
+    python -m app.scripts.serials_switch --encender               # the purchases not controlled yet today
     python -m app.scripts.serials_switch --encender --desde 2027-01-10
     python -m app.scripts.serials_switch --apagar
 
-Turned on, the purchases that Depósito starts to count from that day on wait for their serials in Pricing. The older
-ones have theirs in GBP. Turned off, the serials loaded stay. It writes nothing in GBP and needs no restart."""
+Turned on, the purchases that were not controlled yet that day wait for their serials in Pricing, with everything that
+came in them. The ones already controlled have theirs in GBP. Turned off, the serials loaded stay. It writes nothing in GBP and needs no restart."""
 
 from __future__ import annotations
 

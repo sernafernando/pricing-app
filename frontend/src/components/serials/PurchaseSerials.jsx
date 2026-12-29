@@ -1,23 +1,14 @@
 import { useRef, useState } from 'react';
-import { Check, CircleAlert, CircleCheck, ScanLine, X } from 'lucide-react';
+import { Check, ScanLine, X } from 'lucide-react';
 import useSerialLoading from '../../hooks/useSerialLoading';
 import page from '../../pages/VentaFueraPedidos.module.css';
 import StatusPill from '../kit/StatusPill';
+import Message from './Message';
 import { dayOf, progressText, purchaseState, units } from './format';
 import styles from './Serials.module.css';
 
 // A purchase can bring hundreds: the empty places are only a hint of how many are left.
 const MAX_EMPTY = 12;
-
-function Message({ tone, title, text }) {
-  const Icon = tone === 'success' ? CircleCheck : CircleAlert;
-  return (
-    <p className={`${styles.msg} ${styles[tone]}`}>
-      <Icon size={18} aria-hidden="true" />
-      <span><strong>{title}</strong>{text}</span>
-    </p>
-  );
-}
 
 function ScanBox({ active, messages, onScan, inputRef }) {
   const [code, setCode] = useState('');

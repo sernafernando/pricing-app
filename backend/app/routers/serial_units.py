@@ -4,6 +4,9 @@
 - GET    /serial-units/purchases/{pedido_id}   one of them, line by line
 - POST   /serial-units/purchases/{pedido_id}   one scan: one serial on one line
 - DELETE /serial-units/{unit_id}               a serial loaded by mistake
+- GET    /serial-units/products                the products with units without serial
+- POST   /serial-units/file                    a TXT or an Excel: how it would be, or loading it (`save`)
+- GET    /serial-units/file-example            an Excel to fill in
 
 Nothing here writes in GBP. Off until `scripts/serials_switch` turns it on.
 """
@@ -14,20 +17,32 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import Optional
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, File, Form, Query, Response, UploadFile
+from pydantic import TypeAdapter, ValidationError
 from sqlalchemy.orm import Session
 
 from app.api.deps import require_permiso
 from app.core.database import get_db
 from app.core.exceptions import ErrorCode, api_error
 from app.models.usuario import Usuario
-from app.schemas.serial_units import PurchaseOut, PurchasesOut, RejectedOut, ScanIn, ScanOut
-from app.services import serial_loading, serial_units
+from app.schemas.serial_units import (
+    Choice,
+    FileOut,
+    PurchaseOut,
+    PurchasesOut,
+    RejectedOut,
+    ScanIn,
+    ScanOut,
+    WaitingProduct,
+)
+from app.services import serial_files, serial_loading, serial_units
 from app.services.combos.componentes import MENSAJE_COMBOS_NO_SINCRONIZADOS, CombosNoSincronizados
 from app.services.serial_units import PurchaseLine, SerialsRefused
 
 router = APIRouter(prefix="/serial-units", tags=["Seriar productos"])
 _may = require_permiso(serial_loading.PERMISSION)
+_CHOICES = TypeAdapter(dict[int, Choice])
+_XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
 
 @contextmanager
@@ -81,8 +96,62 @@ def scan(pedido_id: int, data: ScanIn, db: Session = Depends(get_db), user: Usua
             rejected=RejectedOut(serial=rejected.serial, code=rejected.code, reason=rejected.reason)
             if rejected
             else None,
-            notice=f"GBP ya tiene esta serie, en {in_gbp}" if in_gbp else None,
+            notice=in_gbp,
         )
+
+
+@router.get("/products", response_model=list[WaitingProduct])
+def list_products(
+    q: str = Query("", max_length=100, description="Name or EAN"),
+    db: Session = Depends(get_db),
+    _user: Usuario = Depends(_may),
+) -> list[WaitingProduct]:
+    """The products with units without serial, to choose the one of a file."""
+    with _answers(db):
+        return serial_loading.products(db, q.strip())
+
+
+@router.post("/file", response_model=FileOut)
+def load_file(
+    file: UploadFile = File(..., description=".txt or .xlsx"),
+    item_id: Optional[int] = Form(None, description="The product of the whole file; empty: a product per column"),
+    pedido_id: Optional[int] = Form(None, description="The purchase the screen was opened from"),
+    choices: str = Form("{}", description='What was answered, by column from 0: {"4": {"item_id": 1, "pedido_id": 2}}'),
+    operador_id: Optional[int] = Form(None),
+    save: bool = Form(False, description="Without it, it only says how it would be"),
+    db: Session = Depends(get_db),
+    user: Usuario = Depends(_may),
+) -> FileOut:
+    """What goes in and what doesn't, with its reason, product by product."""
+    try:
+        answered = _CHOICES.validate_json(choices)
+    except ValidationError as exc:
+        raise api_error(422, ErrorCode.VALIDATION_ERROR, "No se entendió lo elegido") from exc
+    content = file.file.read(serial_files.MAX_BYTES + 1)
+    with _answers(db):
+        serial_loading.check_operator(db, operador_id)
+        return serial_files.load_file(
+            db,
+            file.filename or "",
+            content,
+            user,
+            item_id=item_id,
+            pedido_id=pedido_id,
+            choices=answered,
+            operador_id=operador_id,
+            save=save,
+        )
+
+
+@router.get("/file-example")
+def file_example(multiple: bool = False, _user: Usuario = Depends(_may)) -> Response:
+    """Its cells are already text, so Excel changes no serial."""
+    name = "ejemplo-series-varios-productos.xlsx" if multiple else "ejemplo-series.xlsx"
+    return Response(
+        serial_files.example(multiple),
+        media_type=_XLSX,
+        headers={"Content-Disposition": f'attachment; filename="{name}"'},
+    )
 
 
 @router.delete("/{unit_id}", response_model=PurchaseOut)

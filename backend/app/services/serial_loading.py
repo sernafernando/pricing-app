@@ -1,7 +1,8 @@
 """The screen "Seriar productos" (odoo-roadmap I, capture 1): which purchases wait for serials, and one of them.
 
-OFF until `serials.since` holds a date (`scripts/serials_switch`). From then on it takes the purchases Depósito starts
-to count on that day or later: the units of the older ones have their serial in GBP, and nobody scans them again.
+OFF until `serials.since` holds a date (`scripts/serials_switch`). It takes the purchases that were not controlled yet
+that day: the units of the others have their serial in GBP, and nobody scans them again. A purchase without an order of
+GBP has no lines, so nobody knows how many units of each product came: it can't be serialised.
 """
 
 from __future__ import annotations
@@ -12,7 +13,7 @@ from datetime import date, datetime, time
 from typing import Optional
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import Subquery, func, or_, select
+from sqlalchemy import ColumnElement, Subquery, exists, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.core.constants import BUSINESS_TIMEZONE
@@ -25,7 +26,7 @@ from app.models.proveedor import Proveedor
 from app.models.serial_unit import SerialUnit
 from app.models.tb_item import TBItem
 from app.models.usuario import Usuario
-from app.schemas.serial_units import PurchaseOut, PurchasesOut, PurchaseSummary, SerialLineOut, UnitOut
+from app.schemas.serial_units import PurchaseOut, PurchasesOut, PurchaseSummary, SerialLineOut, UnitOut, WaitingProduct
 from app.services import serial_units
 from app.services.combos.componentes import exigir_combos_disponibles
 from app.services.serial_units import LineUnits, PurchaseLine, SerialsRefused
@@ -34,6 +35,10 @@ PERMISSION = "deposito.load_serials"
 SINCE = "serials.since"
 PIN_TAB = ("scan", "/seriar-productos")
 MAX_PURCHASES = 100
+_OFF = "La carga de series todavía no está encendida"
+_NO_ORDER = (
+    "Esta compra no tiene orden en GBP: no se sabe cuántas unidades llegaron de cada producto, y no se puede seriar"
+)
 
 
 class SerialsOff(Exception):
@@ -47,19 +52,20 @@ def since(db: Session) -> Optional[date]:
 
 
 def purchases(db: Session, query: str = "") -> PurchasesOut:
-    """The purchases with some unit without its serial, the last to arrive first."""
+    """The purchases with some unit without its serial, the last to arrive first. Searching also finds the finished ones,
+    to correct a serial."""
     start = since(db)
     if start is None:
         return PurchasesOut(enabled=False, purchases=[])
     exigir_combos_disponibles(db)
-    pending, counted = serial_units.pending_by_purchase(), _counted()
+    pending, counted = serial_units.pending_by_purchase(finished=bool(query)), _counted()
     rows = select(PedidoCompra, Proveedor.nombre, counted.c.first, pending.c.products, pending.c.missing).join(
         Proveedor, Proveedor.id == PedidoCompra.proveedor_id
     )
     rows = rows.join(pending, pending.c.pedido_id == PedidoCompra.id).join(
         counted, counted.c.pedido_id == PedidoCompra.id
     )
-    rows = rows.where(counted.c.first >= _midnight(start))
+    rows = rows.where(_of_this_screen(start, counted))
     if query:
         rows = rows.where(
             or_(
@@ -78,20 +84,54 @@ def purchases(db: Session, query: str = "") -> PurchasesOut:
     )
 
 
+def waiting(db: Session, item_ids: Optional[Sequence[int]] = None) -> list[LineUnits]:
+    """The lines of this screen's purchases with units without serial."""
+    start, counted = since(db), _counted()
+    if start is None:
+        raise SerialsOff(_OFF)
+    ours = select(PedidoCompra.id).join(counted, counted.c.pedido_id == PedidoCompra.id)
+    return serial_units.waiting(db, ours.where(_of_this_screen(start, counted)), item_ids)
+
+
+def products(db: Session, query: str = "") -> list[WaitingProduct]:
+    """The products with units without serial, by name; `query` is a piece of the name or the EAN."""
+    missing: dict[int, int] = defaultdict(int)
+    for units in waiting(db):
+        missing[units.line.item_id] += units.pending
+    rows = select(TBItem.item_id, TBItem.item_code, TBItem.item_desc).where(
+        TBItem.item_id.in_(missing), TBItem.comp_id == 1
+    )
+    if query:
+        rows = rows.where(
+            or_(TBItem.item_code.icontains(query, autoescape=True), TBItem.item_desc.icontains(query, autoescape=True))
+        )
+    return [
+        WaitingProduct(item_id=item_id, code=code or str(item_id), name=name or str(item_id), missing=missing[item_id])
+        for item_id, code, name in db.execute(rows.order_by(TBItem.item_desc, TBItem.item_id).limit(MAX_PURCHASES))
+    ]
+
+
 def purchase(db: Session, pedido_id: int) -> PurchaseOut:
     """Its lines that need a serial, each with the ones it has. `SerialsOff` when it is not of this screen."""
     counted, start = _counted(), since(db)
+    if start is None:
+        raise SerialsOff(_OFF)
     row = db.execute(
-        select(PedidoCompra, Proveedor.nombre, counted.c.first)
+        select(PedidoCompra, Proveedor.nombre, counted.c.first, _of_this_screen(start, counted))
         .join(Proveedor, Proveedor.id == PedidoCompra.proveedor_id)
-        .join(counted, counted.c.pedido_id == PedidoCompra.id)
+        .outerjoin(counted, counted.c.pedido_id == PedidoCompra.id)
         .where(PedidoCompra.id == pedido_id)
     ).first()
-    if start is None or row is None or row.first < _midnight(start):
-        raise SerialsOff("Esta compra no se seria acá")
+    if row is None:
+        raise SerialsOff("Esa compra no existe")
+    *head, ours = row
+    if row.first is None:
+        raise SerialsOff(_NO_ORDER if row.PedidoCompra.oc_poh_id is None else "Depósito todavía no contó esta compra")
+    if not ours:
+        raise SerialsOff("Esta compra ya estaba controlada cuando se encendió la carga: sus series están en GBP")
     lines = _lines(db, serial_units.of_purchase(db, pedido_id, only_with_serial=True))
     return PurchaseOut(
-        **_head(*row), products=len(lines), missing=sum(max(line.pending, 0) for line in lines), lines=lines
+        **_head(*head), products=len(lines), missing=sum(max(line.pending, 0) for line in lines), lines=lines
     )
 
 
@@ -122,11 +162,23 @@ def _midnight(day: date) -> datetime:
     return datetime.combine(day, time.min, ZoneInfo(BUSINESS_TIMEZONE))
 
 
+def _of_this_screen(start: date, counted: Subquery) -> ColumnElement[bool]:
+    """It was not controlled when this was turned on: it isn't yet, something was counted since, or it already had
+    serials loaded here."""
+    return or_(
+        PedidoCompra.estado != "controlado",
+        counted.c.last >= _midnight(start),
+        exists().where(SerialUnit.pedido_id == PedidoCompra.id),
+    )
+
+
 def _counted() -> Subquery:
-    """When Depósito first counted each purchase."""
+    """When Depósito counted each purchase by product: the first time and the last."""
     ingreso = PedidoCompraIngreso
     return (
-        select(ingreso.pedido_id, func.min(ingreso.created_at).label("first"))
+        select(
+            ingreso.pedido_id, func.min(ingreso.created_at).label("first"), func.max(ingreso.created_at).label("last")
+        )
         .where(ingreso.pod_id.is_not(None))
         .group_by(ingreso.pedido_id)
         .subquery()

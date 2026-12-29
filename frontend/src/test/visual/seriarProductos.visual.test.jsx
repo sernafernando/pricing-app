@@ -6,7 +6,7 @@ import { render } from 'vitest-browser-react';
 import { page, userEvent } from 'vitest/browser';
 import SeriarProductos from '../../pages/SeriarProductos';
 import api from '../../services/api';
-import { purchase, purchases } from '../serialsFixtures';
+import { products, purchase, purchases, severalProducts } from '../serialsFixtures';
 import { setTheme } from './visualHelpers';
 
 vi.mock('../../services/api', () => ({ default: { get: vi.fn(), post: vi.fn(), delete: vi.fn() } }));
@@ -14,7 +14,7 @@ const DIR = import.meta.env.VITE_SERIAR_SHOTS_DIR;
 
 beforeEach(() => {
   api.get.mockImplementation(async (url) => ({
-    data: url.endsWith('/tabs') ? [] : url.endsWith('/7') ? purchase() : purchases,
+    data: { '/config-operaciones/tabs': [], '/serial-units/products': products, '/serial-units/purchases/7': purchase() }[url] || purchases,
   }));
   api.post.mockResolvedValue({
     data: { purchase: purchase(), rejected: { serial: 'SN-1', code: 'taken', reason: 'Es de Monitor demo 24" IPS: la cargó Operador Demo el 28/12/2026 10:42' } },
@@ -46,5 +46,30 @@ describe.each([[1440, 'light'], [1440, 'dark'], [390, 'light'], [390, 'dark']])(
     await userEvent.keyboard('{Enter}');
     await expect.element(page.getByText('Esa serie ya está cargada')).toBeVisible();
     await shoot('2-una-compra');
+  });
+
+  const upload = async () => {
+    api.post.mockImplementation(async (_url, form) => ({ data: { saved: form.get('save') === 'true', columns: severalProducts() } }));
+    await show('/seriar-productos?modo=excel&multiple=1');
+    await userEvent.upload(page.getByLabelText('Archivo con las series'), new File(['x'], 'series-compra-1210.xlsx'));
+    await expect.element(page.getByText('Así quedaría. Todavía no se guardó nada')).toBeVisible();
+  };
+
+  it('choosing the product of a TXT', async () => {
+    await show('/seriar-productos?modo=txt');
+    await expect.element(page.getByText('Memoria demo 8 GB')).toBeVisible();
+    await shoot('3-txt');
+  });
+
+  it('several products from an Excel', async () => {
+    await upload();
+    await shoot('4-varios-productos');
+  });
+
+  it('what went in and what did not', async () => {
+    await upload();
+    await userEvent.click(page.getByRole('button', { name: 'Cargar 145 series' }));
+    await expect.element(page.getByText('Quedaron 50 series afuera')).toBeVisible();
+    await shoot('5-resultado');
   });
 });

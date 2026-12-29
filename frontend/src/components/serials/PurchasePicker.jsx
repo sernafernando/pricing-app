@@ -7,7 +7,7 @@ import { mensajeError } from '../ventasFueraPdf/formato';
 import { dayOf, purchaseState, units } from './format';
 import styles from './Serials.module.css';
 
-/** The purchases with units without serial, the last to arrive first. */
+/** The purchases with units without serial, the last to arrive first. Searching also finds the finished ones. */
 export default function PurchasePicker({ onPick }) {
   const [text, setText] = useState('');
   const [answer, setAnswer] = useState({ data: null, error: null });
@@ -32,10 +32,11 @@ export default function PurchasePicker({ onPick }) {
     <section className={page.tarjeta}>
       <h2>Compras con unidades sin serie</h2>
       <SearchInput value={text} onChange={setText} placeholder="Número de compra o proveedor" />
+      <p className={page.nota}>Las que ya tienen todas sus series también se encuentran buscándolas.</p>
       {error && <p role="alert" className={styles.error}>{error}</p>}
       {!data && !error && <p className={page.nota}>Cargando…</p>}
       {data?.purchases.length === 0 && (
-        <p className={page.nota}>{query ? 'Ninguna compra coincide.' : 'No hay unidades esperando su serie.'}</p>
+        <p className={page.nota}>{query ? 'Ninguna compra coincide. Las que no tienen orden en GBP no se pueden seriar.' : 'No hay unidades esperando su serie.'}</p>
       )}
       <ul className={styles.purchases}>
         {data?.purchases.map((purchase) => (
@@ -48,7 +49,7 @@ export default function PurchasePicker({ onPick }) {
               </small>
             </span>
             <button type="button" className="btn-tesla outline-subtle-primary sm" onClick={() => onPick(purchase.id)}>
-              Seriar {purchase.missing}
+              {purchase.missing > 0 ? `Seriar ${purchase.missing}` : 'Ver series'}
             </button>
           </li>
         ))}

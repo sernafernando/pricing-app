@@ -20,6 +20,7 @@ from app.main import app
 from app.models.configuracion import Configuracion
 from app.models.operador import Operador
 from app.models.operador_config_tab import OperadorConfigTab
+from app.models.pedido_compra import PedidoCompra
 from app.models.pedido_compra_ingresos import PedidoCompraIngreso
 from app.models.producto import ProductoERP
 from app.models.serial_unit import SerialUnit
@@ -59,9 +60,18 @@ def http(world: Session, client: TestClient) -> Iterator[TestClient]:  # noqa: F
     return client
 
 
-def _counted(db: Session, number: int, *units: tuple[int, int], day: str = "2027-01-10T03:00:00+00:00") -> int:
+BEFORE = "2027-01-10T02:59:00+00:00"  # the day before it was turned on, 23:59
+
+
+def _counted(
+    db: Session,
+    number: int,
+    *units: tuple[int, int],
+    day: str = "2027-01-10T03:00:00+00:00",
+    state: str = "controlado",
+) -> int:
     """A purchase counted at that moment (by default, the first minute of the day it was turned on)."""
-    pedido_id = _purchase(db, number, "recibido")
+    pedido_id = _purchase(db, number, state)
     for pod_id, (item_id, arrived) in enumerate(units, start=1):
         _arrive(db, pedido_id, arrived, item_id, pod_id)
     db.query(PedidoCompraIngreso).filter_by(pedido_id=pedido_id).update({"created_at": datetime.fromisoformat(day)})
@@ -88,7 +98,7 @@ def _message(r) -> tuple[int, str]:
 def test_the_purchases_that_wait_for_serials(http: TestClient, world: Session) -> None:  # noqa: F811
     _counted(world, 1, (MONITOR, 6), (MOUSE, 50), (COMBO, 1), (NOTEBOOK, 2))
     _counted(world, 2, (MOUSE, 5))  # nothing with serial
-    _counted(world, 3, (MONITOR, 1), day="2027-01-10T02:59:00+00:00")  # the day before, 23:59
+    _counted(world, 3, (MONITOR, 1), day=BEFORE)  # already controlled: its serials are in GBP
     _counted(world, 4, (MONITOR, 1), day="2027-01-12T12:00:00+00:00")
     assert _list(http) == [("P-4", 1, 1), ("P-1", 2, 8)]
     assert _list(http, q="p-1") == [("P-1", 2, 8)]
@@ -107,7 +117,7 @@ def test_one_scan_one_unit_until_the_purchase_is_done(http: TestClient, world: S
         "number": "P-1",
         "supplier": "Demo",
         "arrived_on": "2027-01-10",
-        "state": "recibido",
+        "state": "controlado",
         "products": 1,
         "missing": 1,
     }
@@ -136,12 +146,52 @@ def test_a_wrong_scan_says_why_and_loads_nothing(http: TestClient, world: Sessio
     assert world.query(SerialUnit).count() == 1
 
 
+@pytest.mark.parametrize("state", ["recibido", "con_faltantes"])
+def test_a_purchase_not_controlled_yet_when_it_was_turned_on_comes_in(
+    http: TestClient,  # noqa: F811
+    world: Session,  # noqa: F811
+    state: str,
+) -> None:
+    pedido_id = _counted(world, 1, (MONITOR, 2), day=BEFORE, state=state)
+    assert _list(http) == [("P-1", 1, 2)]
+    # The rest arrives and it ends controlled: it stays, with what was counted before too.
+    line = _arrive(world, pedido_id, 1, MONITOR, 1)
+    world.query(PedidoCompraIngreso).filter_by(pedido_id=pedido_id, cantidad_recibida=1).update(
+        {"created_at": datetime.fromisoformat("2027-01-15T12:00:00+00:00")}
+    )
+    world.get(PedidoCompra, pedido_id).estado = "controlado"
+    world.commit()
+    assert _list(http) == [("P-1", 1, 3)]
+    assert _scan(http, pedido_id, line.item_id, "A").status_code == 200
+
+
+def test_a_finished_purchase_is_found_by_searching_and_can_be_corrected(http: TestClient, world: Session) -> None:  # noqa: F811
+    pedido_id = _counted(world, 1, (MONITOR, 1))
+    _counted(world, 2, (MOUSE, 5))  # nothing with serial: there is nothing to correct
+    _counted(world, 3, (MONITOR, 1), day=BEFORE)
+    unit = _scan(http, pedido_id, MONITOR, "WRONG").json()["purchase"]["lines"][0]["units"][0]["id"]
+    assert _list(http) == []
+    assert _list(http, q="demo") == [("P-1", 1, 0)]
+    assert http.delete(f"{URL}/{unit}", params={"operador_id": 1}).json()["missing"] == 1
+    assert _list(http) == [("P-1", 1, 1)]
+
+
+def test_a_purchase_that_cannot_be_serialised_says_why(http: TestClient, world: Session) -> None:  # noqa: F811
+    no_order, not_counted = _purchase(world, 1), _purchase(world, 2)
+    order = world.get(PedidoCompra, no_order)
+    order.oc_comp_id = order.oc_bra_id = order.oc_poh_id = None
+    world.commit()
+    for pedido_id, why in ((no_order, "no tiene orden en GBP"), (not_counted, "todavía no contó"), (999, "no existe")):
+        status, message = _message(http.get(f"{URL}/purchases/{pedido_id}"))
+        assert (status, why in message) == (404, True), message
+
+
 def test_a_serial_gbp_has_comes_with_a_notice(http: TestClient, world: Session) -> None:  # noqa: F811
     pedido_id = _counted(world, 1, (MONITOR, 2))
     world.add(TbItemSerial(comp_id=1, bra_id=1, is_id=1, item_id=NOTEBOOK, is_serial="G-1"))
     world.commit()
     first, second = (_scan(http, pedido_id, MONITOR, serial).json() for serial in ("G-1", "NEW"))
-    assert (first["rejected"], first["notice"]) == (None, "GBP ya tiene esta serie, en NOT-1")
+    assert (first["rejected"], first["notice"]) == (None, "En GBP esta serie es de otro producto: NOT-1")
     assert (second["notice"], second["purchase"]["missing"]) == (None, 0)
 
 
@@ -156,14 +206,15 @@ def test_a_cross_takes_the_unit_out(http: TestClient, world: Session) -> None:  
     assert http.delete(f"{URL}/{unit_id}", params={"operador_id": 1}).status_code == 409
 
 
-def test_a_serial_of_a_purchase_from_before_stays(http: TestClient, world: Session) -> None:  # noqa: F811
-    pedido_id = _counted(world, 1, (MONITOR, 1))
+def test_a_purchase_with_serials_loaded_here_stays_here(http: TestClient, world: Session) -> None:  # noqa: F811
+    """Counted before it was turned on, and controlled after without counting anything else."""
+    pedido_id = _counted(world, 1, (MONITOR, 2), day=BEFORE, state="con_faltantes")
     unit = _scan(http, pedido_id, MONITOR, "A").json()["purchase"]["lines"][0]["units"][0]["id"]
-    world.query(Configuracion).filter_by(clave=serial_loading.SINCE).update({"valor": "2027-02-01"})
+    world.get(PedidoCompra, pedido_id).estado = "controlado"
     world.commit()
-    assert http.delete(f"{URL}/{unit}", params={"operador_id": 1}).status_code == 404
-    world.expire_all()
-    assert world.get(SerialUnit, unit).removed_at is None
+    assert _list(http) == [("P-1", 1, 1)]
+    assert http.delete(f"{URL}/{unit}", params={"operador_id": 1}).json()["missing"] == 2
+    assert _scan(http, pedido_id, MONITOR, "B").status_code == 200
 
 
 def test_the_list_says_when_there_are_more(  # noqa: F811
@@ -214,8 +265,9 @@ def test_nothing_while_it_is_off(http: TestClient, world: Session, value: str | 
 
 
 def test_a_purchase_from_before_is_not_of_this_screen(http: TestClient, world: Session) -> None:  # noqa: F811
-    pedido_id = _counted(world, 1, (MONITOR, 1), day="2027-01-09T12:00:00+00:00")
-    assert _message(http.get(f"{URL}/purchases/{pedido_id}")) == (404, "Esta compra no se seria acá")
+    pedido_id = _counted(world, 1, (MONITOR, 1), day=BEFORE)
+    status, message = _message(http.get(f"{URL}/purchases/{pedido_id}"))
+    assert (status, "ya estaba controlada" in message) == (404, True)
     assert _scan(http, pedido_id, MONITOR, "A").status_code == 404
     assert http.get(f"{URL}/purchases/999").status_code == 404
 

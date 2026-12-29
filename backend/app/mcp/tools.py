@@ -49,6 +49,8 @@ ARCHIVO_ZPL = "label file (ZPL) for the printer, not data"
 IMAGEN_NOTEBOOK = "image file (photo, drawn image or zip), not data; what is ready is read through producto_imagenes"
 EXCLUDED_ROUTES: dict[str, str] = {
     "/api/serial-units/purchases": SERIALS_OFF,
+    "/api/serial-units/products": SERIALS_OFF,
+    "/api/serial-units/file-example": SERIALS_OFF,
     "/api/serial-units/purchases/{pedido_id}": SERIALS_OFF,
     "/api/ventas-fuera-pedidos": VENTA_EN_PRUEBAS,
     "/api/ventas-fuera-pedidos/{pedido_id}": VENTA_EN_PRUEBAS,
