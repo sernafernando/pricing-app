@@ -72,7 +72,7 @@ def take(db: Session, order_id: int) -> SupplierOrder:
     return order
 
 
-def _note(db: Session, order: SupplierOrder, kind: str, user_id: int, **data: Any) -> None:
+def note(db: Session, order: SupplierOrder, kind: str, user_id: int, **data: Any) -> None:
     db.add(SupplierOrderEvent(order_id=order.id, kind=kind, user_id=user_id, data=data))
 
 
@@ -199,7 +199,7 @@ def create(db: Session, data: OrderCreate, user_id: int) -> SupplierOrder:
     order.number = _number(db, data.company_id)
     db.add(order)
     db.flush()
-    _note(db, order, "creado", user_id, total=str(order.total), currency=order.currency)
+    note(db, order, "creado", user_id, total=str(order.total), currency=order.currency)
     return order
 
 
@@ -233,7 +233,7 @@ def edit(db: Session, order_id: int, data: OrderUpdate, user_id: int) -> Supplie
             changes[name] = _changed(before, value)
             setattr(order, name, value)
     if changes:
-        _note(db, order, "editado", user_id, changes=changes)
+        note(db, order, "editado", user_id, changes=changes)
     db.flush()
     return order
 
@@ -253,7 +253,7 @@ def move(
         if payment_date is not None:
             order.payment_date = payment_date
             data["payment_date"] = payment_date.isoformat()
-    _note(db, order, kind, user_id, **data)
+    note(db, order, kind, user_id, **data)
     db.flush()
     return order
 
@@ -267,7 +267,7 @@ def set_rate(db: Session, order_id: int, rate: Decimal, reason: str, user_id: in
         raise _conflict(f"No se puede cambiar el tipo de cambio de un pedido en estado '{order.status}'")
     if order.exchange_rate != rate:
         changes = {"exchange_rate": _changed(order.exchange_rate, rate)}
-        _note(db, order, "tc_manual_actualizado", user_id, reason=reason, changes=changes)
+        note(db, order, "tc_manual_actualizado", user_id, reason=reason, changes=changes)
         order.exchange_rate = rate
     db.flush()
     return order
@@ -280,7 +280,7 @@ def cancel(db: Session, order_id: int, reason: str | None, user_id: int) -> Supp
     if order.status == APPROVED and not reason:
         raise _bad("Para cancelar un pedido aprobado hay que decir el motivo")
     order.status = CANCELLED
-    _note(db, order, "cancelado", user_id, **({"reason": reason} if reason else {}))
+    note(db, order, "cancelado", user_id, **({"reason": reason} if reason else {}))
     db.flush()
     return order
 
@@ -320,8 +320,8 @@ def correct(db: Session, order_id: int, data: OrderCorrect, user_id: int) -> Sup
     db.add(new)
     db.flush()
     supplier_order_attachments.copy(db, old, new)
-    _note(db, old, "cancelado_por_correccion", user_id, reason=data.reason, number=new.number)
-    _note(db, new, "creado_por_correccion_de", user_id, reason=data.reason, number=old.number, changes=changes)
+    note(db, old, "cancelado_por_correccion", user_id, reason=data.reason, number=new.number)
+    note(db, new, "creado_por_correccion_de", user_id, reason=data.reason, number=old.number, changes=changes)
     db.flush()
     return new
 

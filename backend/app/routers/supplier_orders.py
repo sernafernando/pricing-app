@@ -36,7 +36,7 @@ from app.schemas.supplier_order import (
     Text,
     VatOut,
 )
-from app.services import supplier_orders, trial_products
+from app.services import supplier_order_odoo, supplier_orders, trial_products
 
 router = APIRouter(
     prefix="/administracion/compras-nuevas/pedidos",
@@ -97,6 +97,12 @@ def _saved(db: Session, order: SupplierOrder) -> OrderDetail:
     db.commit()
     db.expire(order)  # its lines and history as they were saved
     return _detail(db, order)
+
+
+def _approved(db: Session, order: SupplierOrder, user: Usuario) -> OrderDetail:
+    db.commit()
+    supplier_order_odoo.send_if_on(db, order, user)
+    return _saved(db, order)
 
 
 @router.get("", response_model=OrderPage)
@@ -194,8 +200,8 @@ def approve_order(
     db: Session = Depends(get_db),
     user: Usuario = Depends(_approve),
 ) -> OrderDetail:
-    """Approves it, and optionally sets the day it is expected to be paid."""
-    return _saved(db, supplier_orders.move(db, order_id, "approve", user.id, payment_date=data.payment_date))
+    """Approves it, and optionally sets the day it is expected to be paid. Then it goes to Odoo, if it is connected."""
+    return _approved(db, supplier_orders.move(db, order_id, "approve", user.id, payment_date=data.payment_date), user)
 
 
 @router.post("/{order_id}/rechazar", response_model=OrderDetail)
@@ -221,7 +227,9 @@ def cancel_order(
     user: Usuario = Depends(_manage),
 ) -> OrderDetail:
     """Cancels a draft, a rejected one or an approved one (this one with a reason)."""
-    return _saved(db, supplier_orders.cancel(db, order_id, data.reason, user.id))
+    order = supplier_orders.cancel(db, order_id, data.reason, user.id)
+    supplier_order_odoo.cancel_if_sent(db, order, user)
+    return _saved(db, order)
 
 
 @router.post("/{order_id}/corregir", response_model=OrderDetail, status_code=status.HTTP_201_CREATED)
@@ -229,4 +237,6 @@ def correct_order(
     order_id: int, data: OrderCorrect, db: Session = Depends(get_db), user: Usuario = Depends(_manage)
 ) -> OrderDetail:
     """Cancels an approved order and answers the one that takes its place."""
-    return _saved(db, supplier_orders.correct(db, order_id, data, user.id))
+    order = supplier_orders.correct(db, order_id, data, user.id)
+    supplier_order_odoo.cancel_if_sent(db, order.corrects, user)
+    return _approved(db, order, user)
