@@ -492,8 +492,11 @@ def test_the_new_module_uses_nothing_of_todays_compras():
     for file in (
         "services/supplier_orders.py",
         "services/supplier_order_attachments.py",
+        "services/supplier_order_reception.py",
+        "services/supplier_order_trash.py",
         "routers/supplier_orders.py",
         "routers/supplier_order_attachments.py",
+        "routers/supplier_order_reception.py",
         "models/supplier_order.py",
     ):
         used = set()

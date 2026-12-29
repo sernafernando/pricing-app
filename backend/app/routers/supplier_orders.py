@@ -12,11 +12,14 @@ from typing import Annotated
 from fastapi import APIRouter, Body, Depends, Query, status
 from sqlalchemy.orm import Session
 
-from app.api.deps import require_permiso
+from app.api.deps import require_algun_permiso, require_permiso
 from app.core.database import get_db
 from app.models.supplier_order import SupplierOrder
 from app.models.usuario import Usuario
 from app.schemas.supplier_order import (
+    Id,
+    OrderId,
+    Process,
     EventOut,
     LineOut,
     Named,
@@ -35,17 +38,23 @@ from app.schemas.supplier_order import (
     Status,
     Text,
     VatOut,
+    WithReason,
 )
-from app.services import supplier_orders, trial_products
+from app.services import supplier_order_reception, supplier_order_trash, supplier_orders, trial_products
+from app.services.permisos_service import PermisosService
 
 router = APIRouter(
     prefix="/administracion/compras-nuevas/pedidos",
     dependencies=[Depends(require_permiso(trial_products.PERMISSION))],
 )
-_see = require_permiso("administracion.ver_ordenes_compra")
+SEE = "administracion.ver_ordenes_compra"
+_see = require_permiso(SEE)
+# Depósito has its own list, as today.
+_see_list = require_algun_permiso([SEE, supplier_order_reception.RECEIVE])
 _manage = require_permiso("administracion.gestionar_ordenes_compra")
 _approve = require_permiso("administracion.aprobar_ordenes_compra")
 _set_rate = require_permiso("administracion.ajustar_cc_proveedor_manual")
+OneOf = Annotated[Id | None, Query()]
 Typed = Annotated[Text | None, Query(max_length=100)]
 Day = Annotated[date | None, Query(ge=date(2000, 1, 1), le=date(2999, 12, 31))]
 
@@ -54,24 +63,37 @@ def _name(user: Usuario | None) -> str | None:
     return (user.nombre or user.username) if user else None
 
 
-def _summary(order: SupplierOrder) -> dict:
+def _summaries(db: Session, orders: list[SupplierOrder]) -> list[dict]:
     same = ("id", "number", "status", "company_id", "supplier_id", "currency", "exchange_rate", "total")
-    same += ("payment_terms", "payment_date", "created_at")
-    return {
-        **{name: getattr(order, name) for name in same},
-        "company_name": order.company.nombre,
-        "supplier_name": order.supplier.name,
-        "created_by_name": _name(order.created_by),
-    }
+    same += ("payment_terms", "payment_date", "created_at", "reception", "needs_pickup")
+    processes = supplier_order_reception.processes(db, orders)
+    sizes = supplier_order_reception.sizes(db, {o.id for o in orders})
+    days = supplier_order_trash.days_to_wait(db)
+
+    def _one(order: SupplierOrder) -> dict:
+        lines, units, started = sizes[order.id]
+        return {
+            **{name: getattr(order, name) for name in same},
+            "company_name": order.company.nombre,
+            "supplier_name": order.supplier.name,
+            "created_by_name": _name(order.created_by),
+            "process": processes[order.id],
+            "receiving": started and order.reception is None,
+            "line_count": lines,
+            "units": units,
+            "can_delete": supplier_order_trash.why_not(order, days) is None,
+        }
+
+    return [_one(order) for order in orders]
 
 
-def _detail(db: Session, order: SupplierOrder) -> OrderDetail:
+def detail(db: Session, order: SupplierOrder) -> OrderDetail:
     warehouses = supplier_orders.warehouse_names(db, {ln.warehouse_id for ln in order.lines})
-    same = ("net", "vat", "needs_pickup", "invoice_number", "invoice_documents", "order_documents", "notes")
+    same = ("net", "vat", "invoice_number", "invoice_documents", "order_documents", "notes")
     of_line = ("id", "item_id", "code", "name", "warehouse_id", "quantity", "unit_cost", "discount", "vat_rate", "net")
     old, new = order.corrects, order.corrected_by
     return OrderDetail(
-        **_summary(order),
+        **_summaries(db, [order])[0],
         **{name: getattr(order, name) for name in same},
         company_legal_name=order.company.razon_social,
         company_tax_id=order.company.cuit,
@@ -93,30 +115,36 @@ def _detail(db: Session, order: SupplierOrder) -> OrderDetail:
     )
 
 
-def _saved(db: Session, order: SupplierOrder) -> OrderDetail:
+def saved(db: Session, order: SupplierOrder) -> OrderDetail:
     db.commit()
     db.expire(order)  # its lines and history as they were saved
-    return _detail(db, order)
+    return detail(db, order)
 
 
 @router.get("", response_model=OrderPage)
 def list_orders(
     state: Status | None = Query(None, alias="status"),
     exclude_status: Status | None = None,
-    company_id: int | None = None,
-    supplier_id: int | None = None,
-    created_by_id: int | None = None,
+    company_id: OneOf = None,
+    supplier_id: OneOf = None,
+    created_by_id: OneOf = None,
     date_from: Day = None,
     date_to: Day = None,
     number: Typed = None,
     product: Typed = None,
     invoice: Typed = None,
-    page: int = Query(1, ge=1),
+    supplier: Typed = None,
+    company: Typed = None,
+    process: Process | None = None,
+    page: int = Query(1, ge=1, le=1_000_000),
     page_size: int = Query(50, ge=1, le=200),
     db: Session = Depends(get_db),
-    _user: Usuario = Depends(_see),
+    user: Usuario = Depends(_see_list),
 ) -> OrderPage:
-    """The orders, the newest first."""
+    """The orders, the newest first. Who only receives sees the ones that can arrive, or already did."""
+    also = [supplier_order_reception.in_process(db, process)] if process else []
+    if not PermisosService(db).tiene_permiso(user, SEE):
+        also.append(supplier_order_reception.in_deposito(db))
     rows, total = supplier_orders.search(
         db,
         state=state,
@@ -129,14 +157,17 @@ def list_orders(
         number=number,
         product=product,
         invoice=invoice,
+        supplier=supplier,
+        company=company,
+        also=also,
         page=page,
         page_size=page_size,
     )
-    return OrderPage(items=[OrderSummary(**_summary(o)) for o in rows], total=total)
+    return OrderPage(items=[OrderSummary(**one) for one in _summaries(db, rows)], total=total)
 
 
 @router.get("/opciones", response_model=Options)
-def get_options(db: Session = Depends(get_db), _user: Usuario = Depends(_see)) -> Options:
+def get_options(db: Session = Depends(get_db), _user: Usuario = Depends(_see_list)) -> Options:
     """What the form and the filters offer."""
     found = supplier_orders.options(db)
     return Options(**{name: [Named(id=i, name=text) for i, text in rows] for name, rows in found.items()})
@@ -154,79 +185,95 @@ def search_products(
 
 
 @router.get("/{order_id}", response_model=OrderDetail)
-def get_order(order_id: int, db: Session = Depends(get_db), _user: Usuario = Depends(_see)) -> OrderDetail:
+def get_order(order_id: OrderId, db: Session = Depends(get_db), _user: Usuario = Depends(_see)) -> OrderDetail:
     """One order with its lines and its history. It is also what "Imprimir" prints."""
-    return _detail(db, supplier_orders.read(db, order_id))
+    return detail(db, supplier_orders.read(db, order_id))
 
 
 @router.post("", response_model=OrderDetail, status_code=status.HTTP_201_CREATED)
 def create_order(data: OrderCreate, db: Session = Depends(get_db), user: Usuario = Depends(_manage)) -> OrderDetail:
     """Makes a draft. The total is worked out from its lines."""
-    return _saved(db, supplier_orders.create(db, data, user.id))
+    return saved(db, supplier_orders.create(db, data, user.id))
 
 
 @router.put("/{order_id}", response_model=OrderDetail)
 def edit_order(
-    order_id: int, data: OrderUpdate, db: Session = Depends(get_db), user: Usuario = Depends(_manage)
+    order_id: OrderId, data: OrderUpdate, db: Session = Depends(get_db), user: Usuario = Depends(_manage)
 ) -> OrderDetail:
     """Changes what is sent: anything in a draft, only the papers in an approved one."""
-    return _saved(db, supplier_orders.edit(db, order_id, data, user.id))
+    return saved(db, supplier_orders.edit(db, order_id, data, user.id))
 
 
 @router.put("/{order_id}/tipo-cambio", response_model=OrderDetail)
 def set_order_rate(
-    order_id: int, data: RateChange, db: Session = Depends(get_db), user: Usuario = Depends(_set_rate)
+    order_id: OrderId, data: RateChange, db: Session = Depends(get_db), user: Usuario = Depends(_set_rate)
 ) -> OrderDetail:
     """Sets the exchange rate of an approved order in dollars, with a reason."""
-    return _saved(db, supplier_orders.set_rate(db, order_id, data.exchange_rate, data.reason, user.id))
+    return saved(db, supplier_orders.set_rate(db, order_id, data.exchange_rate, data.reason, user.id))
 
 
 @router.post("/{order_id}/enviar-aprobacion", response_model=OrderDetail)
-def send_order(order_id: int, db: Session = Depends(get_db), user: Usuario = Depends(_manage)) -> OrderDetail:
+def send_order(order_id: OrderId, db: Session = Depends(get_db), user: Usuario = Depends(_manage)) -> OrderDetail:
     """Draft to waiting for approval."""
-    return _saved(db, supplier_orders.move(db, order_id, "send", user.id))
+    return saved(db, supplier_orders.move(db, order_id, "send", user.id))
 
 
 @router.post("/{order_id}/aprobar", response_model=OrderDetail)
 def approve_order(
-    order_id: int,
+    order_id: OrderId,
     data: OrderApprove = Body(default_factory=OrderApprove),
     db: Session = Depends(get_db),
     user: Usuario = Depends(_approve),
 ) -> OrderDetail:
     """Approves it, and optionally sets the day it is expected to be paid."""
-    return _saved(db, supplier_orders.move(db, order_id, "approve", user.id, payment_date=data.payment_date))
+    return saved(db, supplier_orders.move(db, order_id, "approve", user.id, payment_date=data.payment_date))
 
 
 @router.post("/{order_id}/rechazar", response_model=OrderDetail)
 def reject_order(
-    order_id: int, data: OrderReject, db: Session = Depends(get_db), user: Usuario = Depends(_approve)
+    order_id: OrderId, data: OrderReject, db: Session = Depends(get_db), user: Usuario = Depends(_approve)
 ) -> OrderDetail:
     """Sends it back to be changed, or cancels it for good. Always with a reason."""
     step = "send_back" if data.action == "devolver_a_borrador" else "reject"
-    return _saved(db, supplier_orders.move(db, order_id, step, user.id, reason=data.reason))
+    return saved(db, supplier_orders.move(db, order_id, step, user.id, reason=data.reason))
 
 
 @router.post("/{order_id}/reabrir", response_model=OrderDetail)
-def reopen_order(order_id: int, db: Session = Depends(get_db), user: Usuario = Depends(_manage)) -> OrderDetail:
+def reopen_order(order_id: OrderId, db: Session = Depends(get_db), user: Usuario = Depends(_manage)) -> OrderDetail:
     """A rejected one, back to draft."""
-    return _saved(db, supplier_orders.move(db, order_id, "reopen", user.id))
+    return saved(db, supplier_orders.move(db, order_id, "reopen", user.id))
 
 
 @router.post("/{order_id}/cancelar", response_model=OrderDetail)
 def cancel_order(
-    order_id: int,
+    order_id: OrderId,
     data: OrderCancel = Body(default_factory=OrderCancel),
     db: Session = Depends(get_db),
     user: Usuario = Depends(_manage),
 ) -> OrderDetail:
     """Cancels a draft, a rejected one or an approved one (this one with a reason)."""
-    return _saved(db, supplier_orders.cancel(db, order_id, data.reason, user.id))
+    return saved(db, supplier_orders.cancel(db, order_id, data.reason, user.id))
 
 
 @router.post("/{order_id}/corregir", response_model=OrderDetail, status_code=status.HTTP_201_CREATED)
 def correct_order(
-    order_id: int, data: OrderCorrect, db: Session = Depends(get_db), user: Usuario = Depends(_manage)
+    order_id: OrderId, data: OrderCorrect, db: Session = Depends(get_db), user: Usuario = Depends(_manage)
 ) -> OrderDetail:
     """Cancels an approved order and answers the one that takes its place."""
-    return _saved(db, supplier_orders.correct(db, order_id, data, user.id))
+    return saved(db, supplier_orders.correct(db, order_id, data, user.id))
+
+
+@router.post("/{order_id}/cuenta-corriente", response_model=OrderDetail)
+def put_order_on_account(
+    order_id: OrderId, db: Session = Depends(get_db), user: Usuario = Depends(_manage)
+) -> OrderDetail:
+    """An approved order that is paid later: it can be received now."""
+    return saved(db, supplier_orders.put_on_account(db, order_id, user.id))
+
+
+@router.post("/{order_id}/cuenta-corriente/revertir", response_model=OrderDetail)
+def take_order_off_account(
+    order_id: OrderId, data: WithReason, db: Session = Depends(get_db), user: Usuario = Depends(_manage)
+) -> OrderDetail:
+    """Back to approved, only while nothing arrived."""
+    return saved(db, supplier_orders.take_off_account(db, order_id, data.reason, user.id))

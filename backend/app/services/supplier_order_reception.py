@@ -1,0 +1,342 @@
+"""Receiving the orders made in Pricing (odoo-roadmap N, PR 4). The steps are those of today's Depósito, copied and not
+shared:
+
+1. It arrives, in parts or whole ("Marcar pedido como recibido completo"), only once it is paid or on account.
+2. It is counted: all of it is "controlado"; if something is missing, somebody says what and follows it.
+
+It moves no money: with units missing, the order and what is owed stay as they were. Every step takes the order's row
+first, and then its lines. The caller commits.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable
+from datetime import UTC, datetime
+from typing import Any
+
+from fastapi import HTTPException, status
+from sqlalchemy import and_, delete, func, or_, select, update
+from sqlalchemy.orm import Session
+
+from app.models.notificacion import EstadoNotificacion, Notificacion, SeveridadNotificacion
+from app.models.supplier_order import (
+    APPROVED,
+    ARRIVAL,
+    CONTROLLED,
+    COUNT,
+    MISSING,
+    ON_ACCOUNT,
+    RECEIVED,
+    SupplierOrder,
+    SupplierOrderLine,
+    SupplierOrderReceipt,
+)
+from app.models.usuario import Usuario
+from app.schemas.supplier_order import CountIn, UnitsIn
+from app.services import supplier_orders, trial_products
+from app.services.notificacion_service import resolver_usuarios_con_algun_permiso
+from app.services.notificacion_suscripciones import esta_silenciada
+from app.services.permisos_service import PermisosService
+
+RECEIVE = "deposito.recibir_mercaderia"
+MANAGE = "administracion.gestionar_ordenes_compra"
+# Kinds of their own: today's `compras.faltantes` looks for its order among today's.
+NOTICE = "compras.nuevas_faltantes"
+NOTICE_RESOLVED = "compras.nuevas_faltantes_resuelto"
+MUTED_WITH = "compras.faltantes"
+
+WAITING = "por_recibir"
+UNRESOLVED = "faltantes_sin_res"
+RESOLVED = "faltantes_con_res"
+
+
+def paid(db: Session, orders: Iterable[SupplierOrder]) -> set[int]:
+    """The ids of the ones with nothing left to pay. Odoo has to say it, and that function is not made yet
+    (odoo-roadmap N, section B, "Pagado"): until then only the ones on account can be received."""
+    return set()
+
+
+def _bad(detail: str) -> HTTPException:
+    return HTTPException(status.HTTP_400_BAD_REQUEST, detail)
+
+
+def _conflict(detail: str) -> HTTPException:
+    return HTTPException(status.HTTP_409_CONFLICT, detail)
+
+
+# ------------------------------------------------------------------------------------------------------ what is read
+
+
+def receivable(db: Session, orders: Iterable[SupplierOrder]) -> set[int]:
+    """The ids of the ones that can arrive: paid, or on account."""
+    orders = list(orders)
+    approved = [o for o in orders if o.status == APPROVED]
+    return {o.id for o in orders if o.status == ON_ACCOUNT} | (paid(db, approved) if approved else set())
+
+
+def processes(db: Session, orders: Iterable[SupplierOrder]) -> dict[int, str | None]:
+    """The column "Proceso" of each one."""
+    orders = list(orders)
+    waiting = receivable(db, [o for o in orders if o.reception is None])
+
+    def _one(order: SupplierOrder) -> str | None:
+        if order.reception == MISSING:
+            return RESOLVED if order.missing_resolved_at else UNRESOLVED
+        return order.reception or (WAITING if order.id in waiting else None)
+
+    return {order.id: _one(order) for order in orders}
+
+
+def in_deposito(db: Session) -> Any:
+    """The condition of the orders Depósito works with: the ones that can arrive, or already did."""
+    return or_(SupplierOrder.reception.is_not(None), in_process(db, WAITING))
+
+
+def in_process(db: Session, process: str) -> Any:
+    """The condition of the orders in that step."""
+    if process == WAITING:
+        maybe = db.scalars(
+            select(SupplierOrder).where(SupplierOrder.status == APPROVED, SupplierOrder.reception.is_(None))
+        )
+        return and_(
+            SupplierOrder.reception.is_(None),
+            or_(SupplierOrder.status == ON_ACCOUNT, SupplierOrder.id.in_(paid(db, maybe.all()))),
+        )
+    if process in (UNRESOLVED, RESOLVED):
+        resolved = SupplierOrder.missing_resolved_at
+        return and_(
+            SupplierOrder.reception == MISSING, resolved.is_(None) if process == UNRESOLVED else resolved.is_not(None)
+        )
+    return SupplierOrder.reception == process
+
+
+def sizes(db: Session, ids: set[int]) -> dict[int, tuple[int, int, bool]]:
+    """Of each order: lines, units, and whether some of it already arrived."""
+    line, receipt = SupplierOrderLine, SupplierOrderReceipt
+    ordered = db.execute(
+        select(line.order_id, func.count(), func.sum(line.quantity))
+        .where(line.order_id.in_(ids))
+        .group_by(line.order_id)
+    ).all()
+    started = set(
+        db.scalars(
+            select(line.order_id).join(receipt, receipt.line_id == line.id).where(line.order_id.in_(ids)).distinct()
+        )
+    )
+    return {order_id: (lines, int(units), order_id in started) for order_id, lines, units in ordered}
+
+
+def quantities(db: Session, order: SupplierOrder, step: str) -> dict[int, int]:
+    """Units of each line that arrived, or that were counted."""
+    receipt = SupplierOrderReceipt
+    rows = db.execute(
+        select(receipt.line_id, func.sum(receipt.quantity))
+        .where(receipt.step == step, receipt.line_id.in_([ln.id for ln in order.lines]))
+        .group_by(receipt.line_id)
+    )
+    return {line_id: int(quantity) for line_id, quantity in rows}
+
+
+def said(order: SupplierOrder) -> tuple[str | None, str | None]:
+    """What is missing now, and what was answered about it."""
+    if order.reception != MISSING:
+        return None, None
+    last = {e.kind: e.data for e in reversed(order.events)}
+    answer = last.get("faltantes_resuelto", {}).get("text") if order.missing_resolved_at else None
+    return last.get("recepcion_con_faltantes", {}).get("missing"), answer
+
+
+def responsibles(db: Session) -> list[Usuario]:
+    """Who can follow the missing units: who manages purchases and sees the new ones."""
+    managers = resolver_usuarios_con_algun_permiso(db, permisos_requeridos=[MANAGE])
+    see_them = {u.id for u in resolver_usuarios_con_algun_permiso(db, permisos_requeridos=[trial_products.PERMISSION])}
+    return [u for u in managers if u.id in see_them]
+
+
+# --------------------------------------------------------------------------------------------------------- the steps
+
+
+def _with(db: Session, order: SupplierOrder, step: str, units: list[UnitsIn]) -> dict[int, int]:
+    """How many each line would have with these units: never more than what was ordered. It writes nothing."""
+    done = quantities(db, order, step)
+    lines = {ln.id: ln for ln in order.lines}
+    for one in units:
+        line = lines.get(one.line_id)
+        if line is None:
+            raise _bad("Uno de los productos no es de este pedido")
+        already = done.get(line.id, 0)
+        if already + one.quantity > line.quantity:
+            raise _conflict(
+                f"{line.name}: se pidieron {line.quantity}, ya hay {already} y se quieren sumar {one.quantity}"
+            )
+        done[line.id] = already + one.quantity
+    return done
+
+
+def _add(db: Session, step: str, units: list[UnitsIn], user_id: int) -> None:
+    db.add_all(
+        SupplierOrderReceipt(line_id=one.line_id, step=step, quantity=one.quantity, user_id=user_id) for one in units
+    )
+
+
+def _delete(db: Session, order: SupplierOrder, step: str) -> int:
+    receipt = SupplierOrderReceipt
+    lines = [ln.id for ln in order.lines]
+    return db.execute(delete(receipt).where(receipt.step == step, receipt.line_id.in_(lines))).rowcount
+
+
+def _said(order: SupplierOrder, units: list[UnitsIn]) -> list[dict[str, Any]]:
+    codes = {ln.id: ln.code for ln in order.lines}
+    return [{"code": codes[one.line_id], "quantity": one.quantity} for one in units]
+
+
+def _to_arrive(db: Session, order_id: int) -> SupplierOrder:
+    order = supplier_orders.take(db, order_id)
+    if order.reception:
+        raise _conflict("El pedido ya está recibido")
+    if order.id not in receivable(db, [order]):
+        raise _conflict("Solo se recibe un pedido pagado o en cuenta corriente")
+    return order
+
+
+def arrive_in_part(db: Session, order_id: int, units: list[UnitsIn], user_id: int) -> SupplierOrder:
+    """ "Guardar esta recepción". It never closes the arrival by itself."""
+    order = _to_arrive(db, order_id)
+    _with(db, order, ARRIVAL, units)
+    _add(db, ARRIVAL, units, user_id)
+    supplier_orders.note(db, order, "recepcion_arribo_parcial", user_id, lines=_said(order, units))
+    db.flush()
+    return order
+
+
+def arrive(db: Session, order_id: int, user_id: int) -> SupplierOrder:
+    """ "Marcar pedido como recibido completo". Once it began to arrive in parts, all of them have to be there."""
+    order = _to_arrive(db, order_id)
+    arrived = quantities(db, order, ARRIVAL)
+    if arrived and any(arrived.get(ln.id, 0) < ln.quantity for ln in order.lines):
+        raise _conflict("Todavía faltan unidades por recibir: guardá lo que llegó hasta cubrir el total")
+    order.reception = RECEIVED
+    supplier_orders.note(db, order, "recepcion_arribo", user_id)
+    db.flush()
+    return order
+
+
+def undo_arrival(db: Session, order_id: int, user_id: int) -> SupplierOrder:
+    order = supplier_orders.take(db, order_id)
+    if order.reception != RECEIVED:
+        raise _conflict("Solo se deshace un pedido recibido y sin controlar")
+    if quantities(db, order, COUNT):
+        raise _conflict("Ya se contaron unidades de este pedido: primero hay que revertir el control")
+    _delete(db, order, ARRIVAL)
+    order.reception = None
+    supplier_orders.note(db, order, "recepcion_undo_recibido", user_id)
+    db.flush()
+    return order
+
+
+def count(db: Session, order_id: int, data: CountIn, user_id: int) -> SupplierOrder:
+    """Adds what was counted. With all of it here it is "controlado"; if not, either it goes on later (`keep_open`) or
+    somebody says what is missing."""
+    order = supplier_orders.take(db, order_id)
+    if order.reception not in (RECEIVED, MISSING):
+        raise _conflict("Ya está controlado" if order.reception else "Primero hay que marcar el pedido como recibido")
+    # That nothing arrived can only be said the first time.
+    nothing_arrived = data.missing_text and not data.keep_open and order.reception == RECEIVED
+    if not data.lines and not nothing_arrived:
+        raise _bad("No hay unidades para guardar")
+
+    counted = _with(db, order, COUNT, data.lines)
+    said: dict[str, Any] = {"lines": _said(order, data.lines)}
+    if data.notes:
+        said["notes"] = data.notes
+    if all(counted.get(ln.id, 0) == ln.quantity for ln in order.lines):
+        order.reception = CONTROLLED
+        _close_notices(db, order)
+    elif not data.keep_open:
+        if not data.missing_text:
+            raise _bad("Hay que decir qué falta")
+        _follow(db, order, data.responsible_id)
+        order.reception, order.missing_resolved_at = MISSING, None
+        said["missing"] = data.missing_text
+        _tell_missing(db, order, data.missing_text)
+    _add(db, COUNT, data.lines, user_id)
+    kind = "recepcion_con_faltantes" if "missing" in said else "recepcion_registrada"
+    supplier_orders.note(db, order, kind, user_id, **said)
+    db.flush()
+    return order
+
+
+def undo_count(db: Session, order_id: int, user_id: int) -> SupplierOrder:
+    """ "Revertir control": deletes all that was counted, and it is received again."""
+    order = supplier_orders.take(db, order_id)
+    counted = bool(order.reception) and bool(quantities(db, order, COUNT))
+    if order.reception not in (CONTROLLED, MISSING) and not counted:
+        raise _conflict("Este pedido no tiene un control para revertir")
+    before, deleted = order.reception, _delete(db, order, COUNT)
+    order.reception, order.missing_resolved_at = RECEIVED, None
+    _close_notices(db, order)
+    supplier_orders.note(db, order, "recepcion_undo_control", user_id, before=before, deleted=deleted)
+    db.flush()
+    return order
+
+
+def resolve_missing(db: Session, order_id: int, text: str, user: Usuario) -> SupplierOrder:
+    """Says what happens with the missing units. They stay missing until somebody counts them."""
+    order = supplier_orders.take(db, order_id)
+    if user.id != order.responsible_id and not PermisosService(db).tiene_permiso(user, MANAGE):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "No tenés permiso para resolver faltantes")
+    if order.reception != MISSING:
+        raise _conflict("Este pedido no tiene faltantes")
+    if order.missing_resolved_at:
+        raise _conflict("Los faltantes ya fueron resueltos")
+    order.missing_resolved_at = datetime.now(UTC)
+    supplier_orders.note(db, order, "faltantes_resuelto", user.id, text=text)
+    _close_notices(db, order)
+    _tell_resolved(db, order, text)
+    db.flush()
+    return order
+
+
+# ------------------------------------------------------------------------------------------------- who is told of it
+
+
+def _follow(db: Session, order: SupplierOrder, responsible_id: int | None) -> None:
+    if responsible_id is None or responsible_id == order.responsible_id:
+        return
+    if responsible_id not in {u.id for u in responsibles(db)}:
+        raise _bad("Esa persona no puede seguir los faltantes")
+    order.responsible_id = responsible_id
+
+
+def _notice(
+    user_id: int, order: SupplierOrder, kind: str, message: str, severity: SeveridadNotificacion
+) -> Notificacion:
+    return Notificacion(user_id=user_id, tipo=kind, item_id=order.id, mensaje=message, severidad=severity)
+
+
+def _tell_missing(db: Session, order: SupplierOrder, text: str) -> None:
+    user_id = order.responsible_id or order.created_by_id
+    if not esta_silenciada(db, user_id, MUTED_WITH):
+        message = f"Faltantes en {order.number} ({order.supplier.name}): {text}"
+        db.add(_notice(user_id, order, NOTICE, message, SeveridadNotificacion.WARNING))
+
+
+def _tell_resolved(db: Session, order: SupplierOrder, text: str) -> None:
+    """Depósito, but only who sees the new purchases: until the migration they are test ones."""
+    see_them = {u.id for u in resolver_usuarios_con_algun_permiso(db, permisos_requeridos=[trial_products.PERMISSION])}
+    message = f"Faltantes resueltos en {order.number} ({order.supplier.name}): {text}"
+    for user in resolver_usuarios_con_algun_permiso(db, permisos_requeridos=[RECEIVE]):
+        if user.id in see_them and not esta_silenciada(db, user.id, f"{MUTED_WITH}_resuelto"):
+            db.add(_notice(user.id, order, NOTICE_RESOLVED, message, SeveridadNotificacion.INFO))
+
+
+def _close_notices(db: Session, order: SupplierOrder) -> None:
+    db.execute(
+        update(Notificacion)
+        .where(
+            Notificacion.tipo == NOTICE,
+            Notificacion.item_id == order.id,
+            Notificacion.estado != EstadoNotificacion.DESCARTADA,
+        )
+        .values(estado=EstadoNotificacion.DESCARTADA, fecha_descarte=datetime.now(UTC), leida=True)
+    )
