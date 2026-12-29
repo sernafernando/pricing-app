@@ -59,6 +59,7 @@ SECONDS = 30.0  # confirming an order also makes its reception
 READ_SECONDS = 5.0  # a list waits for it
 ASLEEP_SECONDS = 30.0  # after Odoo failed to answer, lists say so at once instead of waiting for it again
 _asleep_until = 0.0  # in this process
+_refused_until: dict[int, float] = {}  # the same for who has a key that Odoo refused and could not be renewed
 OFF = "La conexión de compras con Odoo no está configurada."
 NO_ANSWER = "Odoo no contestó y no se sabe si quedó hecho. Actualizá la página antes de repetirlo."
 UNREAD = "No se pudo leer Odoo. Probá de nuevo en un rato."
@@ -99,7 +100,10 @@ def _call(db: Session, user: Usuario, method: str, *args: Any, seconds: float = 
         raise HTTPException(status.HTTP_403_FORBIDDEN, NO_KEY) from error
     except OdooCredencialesInvalidas as error:
         db.rollback()  # what this step had changed: a new key is saved now, and nothing else
-        raise _unavailable(KEY_RENEWED if renovar_clave(db, user) else KEY_REFUSED) from error
+        if renovar_clave(db, user):
+            raise _unavailable(KEY_RENEWED) from error
+        _refused_until[user.id] = monotonic() + ASLEEP_SECONDS
+        raise _unavailable(KEY_REFUSED) from error
     except OdooValidacion as error:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, error.mensaje_odoo) from error
     except OdooNoResponde as error:
@@ -110,6 +114,7 @@ def _call(db: Session, user: Usuario, method: str, *args: Any, seconds: float = 
         raise _unavailable(OFF) from error
     except OdooError as error:
         raise _unavailable(FAILED) from error
+    _refused_until.pop(user.id, None)
     return answer
 
 
@@ -233,15 +238,20 @@ def read(db: Session, order: SupplierOrder, user: Usuario) -> OrderMoney:
     return _money(state) if state else OrderMoney(status="absent")
 
 
-def paid(db: Session, user: Usuario, orders: Iterable[SupplierOrder]) -> set[int]:
+def paid(db: Session, user: Usuario, orders: Iterable[SupplierOrder], *, now: bool = False) -> set[int]:
     """The ids of those with nothing left to pay, asking Odoo once for all of them. If it can't be known, an
     error with the reason for the person (503; 403 if `user` has no key), never an empty set. Empty with the connection
-    off: nothing can have been paid."""
+    off: nothing can have been paid.
+
+    A list does not ask again for a while after Odoo did not answer, or refused this person's key. `now`: a step of the
+    person that depends on it, that always asks."""
     ids = {order.number: order.id for order in orders if order.status in PAYABLE and order.currency == "ARS"}
     if not ids or not is_on():
         return set()
-    if monotonic() < _asleep_until:
+    if not now and monotonic() < _asleep_until:
         raise _unavailable(UNREAD)
+    if not now and monotonic() < _refused_until.get(user.id, 0.0):
+        raise _unavailable(KEY_REFUSED)
     return {ids[number] for number, state in _ask(db, user, "pricing_read", list(ids)).items() if _money(state).paid}
 
 

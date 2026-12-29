@@ -148,6 +148,7 @@ def odoo(monkeypatch, db, active_user, rol_ventas, grant_permiso) -> Odoo:
     monkeypatch.setattr(settings, "ODOO_PURCHASES_ON", True)
     monkeypatch.setattr(settings, "ODOO_CREDENTIALS_KEYS", SECRET)
     monkeypatch.setattr(service, "_asleep_until", 0.0)
+    monkeypatch.setattr(service, "_refused_until", {})
     grant_permiso(rol_ventas, credenciales.PERMISO_USAR)
     credenciales.guardar_credencial(db, active_user.id, 77, KEY, None)
     db.commit()
@@ -425,6 +426,9 @@ def test_only_a_read_without_answer_makes_the_lists_wait_and_any_answer_ends_it(
     call("GET", f"/{order['id']}/odoo", 503)
     with pytest.raises(HTTPException, match="No se pudo leer Odoo"):
         service.paid(db, active_user, orders)
+    assert service.paid(db, active_user, orders, now=True) == set()  # receiving one always asks
+    odoo.fails = OdooNoResponde("x", "timeout")
+    call("GET", f"/{order['id']}/odoo", 503)
     odoo.fails = OdooValidacion("x", "No.")
     call("POST", f"/{order['id']}/factura", 422, **BILL)
     assert service.paid(db, active_user, orders) == set()
@@ -501,6 +505,37 @@ def test_a_refused_key_is_renewed_and_nothing_is_left_half_done(
     assert (left["status"], _kinds(left)[0]) == ("aprobado", "enviado_a_odoo")  # the new key was saved, and only that
     if renewed:
         assert call("POST", f"{path}/cancelar", reason="No va")["status"] == "cancelado"
+
+
+def test_a_key_that_could_not_be_renewed_is_not_tried_by_every_list(buy, odoo, db, active_user, monkeypatch):  # noqa: F811
+    orders = [db.get(SupplierOrder, buy()["id"])]
+    tries = []
+    monkeypatch.setattr(service, "renovar_clave", lambda _db, user: tries.append(user.id))
+    odoo.key = "another-key"  # Odoo refuses the one the person has
+    monkeypatch.setattr(odoo, "execute_kw", _refuses(odoo, odoo.execute_kw))
+    for _again in range(3):
+        with pytest.raises(HTTPException) as error:
+            service.paid(db, active_user, orders)
+        assert error.value.detail == service.KEY_REFUSED
+    assert tries == [active_user.id]
+    service._refused_until[active_user.id + 1] = service._refused_until.pop(active_user.id)
+    odoo.key = KEY  # the pause of somebody else is not mine
+    assert service.paid(db, active_user, orders) == set()
+    odoo.key = "another-key"
+    with pytest.raises(HTTPException):
+        service.paid(db, active_user, orders)
+    odoo.key = KEY
+    assert service.paid(db, active_user, orders, now=True) == set()  # a step always asks, and it ends the pause
+    assert active_user.id not in service._refused_until
+
+
+def _refuses(odoo, real):
+    def execute_kw(who, *args, **kwargs):
+        if who.key != odoo.key:
+            raise OdooCredencialesInvalidas("x", "internal detail")
+        return real(who, *args, **kwargs)
+
+    return execute_kw
 
 
 def test_the_sources_are_those_of_odoo(buy, client, auth_headers):
