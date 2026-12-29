@@ -137,8 +137,9 @@ def _lines(db: Session, wanted: list[LineIn], already: Iterable[int] = ()) -> li
                 vat_rate=product.vat,
                 warehouse_id=ln.warehouse_id,
                 quantity=ln.quantity,
-                unit_cost=ln.unit_cost,
-                discount=ln.discount,
+                # With the decimals of their columns, so the same line sent again is the same.
+                unit_cost=ln.unit_cost.quantize(Decimal("0.0001")),
+                discount=ln.discount.quantize(CENT),
                 net=net.quantize(CENT, ROUND_HALF_UP),
             )
         )

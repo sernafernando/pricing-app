@@ -141,7 +141,8 @@ def test_a_draft_changes_whole_and_its_total_with_it(draft, call):
     assert (again["notes"], again["total"]) == (None, "121.00")
     assert [e["kind"] for e in again["events"]] == ["editado", "editado", "creado"]
     # The same again changes nothing, and says nothing.
-    assert len(call("PUT", f"/{order['id']}", notes=None)["events"]) == 3
+    same = call("PUT", f"/{order['id']}", notes=None, lines=[line(MOUSE, 1, "100")])
+    assert (len(same["events"]), same["lines"]) == (3, again["lines"])
 
 
 def test_a_draft_passed_to_another_company_takes_a_number_of_it(draft, call, db):
@@ -291,6 +292,7 @@ def test_a_correction_is_approved_again_when_the_products_change(approved, call,
     assert new["approved_by_name"] == (order["approved_by_name"] if status == "aprobado" else None)
     assert (new["supplier_id"], new["exchange_rate"], new["needs_pickup"]) == (SUPPLIER, order["exchange_rate"], True)
     assert new["notes"] == changes.get("notes", "Nota")
+    assert set(new["events"][0]["data"]["changes"]) == (set() if changes == {"lines": THREE} else set(changes))
     old = call("GET", f"/{order['id']}")
     assert (old["status"], old["corrected_by_number"], old["lines"]) == ("cancelado", new["number"], order["lines"])
     assert {e["data"]["reason"] for e in (old["events"][0], new["events"][0])} == {"Me equivoqué"}
