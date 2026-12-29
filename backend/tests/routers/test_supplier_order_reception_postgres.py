@@ -90,30 +90,36 @@ def test_cuenta_corriente_opens_the_reception_and_is_undone_with_a_reason(approv
 def test_a_paid_order_can_be_received_too(approved, receive, monkeypatch):  # noqa: F811
     """What is paid is Odoo's to say: there is one place that asks."""
     order = approved()
-    monkeypatch.setattr(supplier_order_odoo, "paid", lambda orders: {o.id for o in orders})
+    monkeypatch.setattr(supplier_order_odoo, "paid", lambda _db, _user, orders: {o.id for o in orders})
     assert receive("GET", f"/{order['id']}")["process"] == "por_recibir"
     assert [o["id"] for o in receive("GET", "?process=por_recibir")["items"]] == [order["id"]]
     assert receive("POST", f"/{order['id']}/recepcion/recibido")["reception"] == "recibido"
 
 
-def test_with_odoo_down_the_orders_are_still_seen(approved, on_account, received, receive, monkeypatch):  # noqa: F811
+@pytest.mark.parametrize(
+    ("code", "why"), [(503, "Odoo no contestó"), (403, "No tenés una clave de Odoo"), (422, "Falta la sucursal")]
+)
+def test_when_it_is_not_known_if_they_are_paid_the_orders_are_still_seen_and_it_says_why(
+    approved, on_account, received, receive, monkeypatch, code, why  # noqa: F811
+):  # fmt: skip
     unknown, account, done = approved(), on_account(), received()
 
-    def _down(_orders):
-        raise HTTPException(503, "Odoo no contestó")
+    def _down(_db, _user, _orders):
+        raise HTTPException(code, why)
 
     monkeypatch.setattr(supplier_order_odoo, "paid", _down)
     seen = {o["id"]: (o["process"], o["payment_unknown"]) for o in receive("GET", "")["items"]}
     assert seen == {
-        unknown["id"]: (None, True),
-        account["id"]: ("por_recibir", False),
-        done["id"]: ("recibido", False),
+        unknown["id"]: (None, why),
+        account["id"]: ("por_recibir", None),
+        done["id"]: ("recibido", None),
     }
-    assert receive("GET", f"/{unknown['id']}")["payment_unknown"] is True
+    assert receive("GET", f"/{unknown['id']}")["payment_unknown"] == why
     receive("GET", "?process=recibido")
     # What depends on it is not guessed.
-    receive("GET", "?process=por_recibir", 503)
-    receive("POST", f"/{unknown['id']}/recepcion/recibido", 503)
+    for method, path in (("GET", "?process=por_recibir"), ("POST", f"/{unknown['id']}/recepcion/recibido")):
+        assert receive(method, path, code)["error"]["message"] == why
+    assert receive("POST", f"/{account['id']}/recepcion/recibido")["reception"] == "recibido"
 
 
 def test_it_arrives_in_parts_and_only_whole_is_received(on_account, receive):
@@ -303,7 +309,7 @@ def test_with_something_received_it_is_not_changed_nor_undone(on_account, approv
     receive("POST", f"{path}/cuenta-corriente/revertir", 409, reason="x")
     receive("POST", f"{path}/cancelar", 409, reason="x")
     paid = approved()
-    monkeypatch.setattr(supplier_order_odoo, "paid", lambda orders: {o.id for o in orders})
+    monkeypatch.setattr(supplier_order_odoo, "paid", lambda _db, _user, orders: {o.id for o in orders})
     receive("POST", f"/{paid['id']}/recepcion/arribos", lines=units(paid, 1))
     receive("POST", f"/{paid['id']}/cancelar", 409, reason="x")
     receive("POST", f"/{paid['id']}/corregir", 409, reason="Me equivoqué")

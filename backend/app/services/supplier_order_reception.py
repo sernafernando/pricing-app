@@ -61,29 +61,29 @@ def _conflict(detail: str) -> HTTPException:
 # ------------------------------------------------------------------------------------------------------ what is read
 
 
-def receivable(orders: Iterable[SupplierOrder]) -> set[int]:
+def receivable(db: Session, user: Usuario, orders: Iterable[SupplierOrder]) -> set[int]:
     """The ids of the ones that can arrive: paid, or on account."""
     orders = list(orders)
     approved = [o for o in orders if o.status == APPROVED]
     return {o.id for o in orders if o.status == ON_ACCOUNT} | (
-        supplier_order_odoo.paid(approved) if approved else set()
+        supplier_order_odoo.paid(db, user, approved) if approved else set()
     )
 
 
-def processes(orders: Iterable[SupplierOrder]) -> tuple[dict[int, str | None], set[int]]:
-    """The column "Proceso" of each one, and the ids of the ones nobody could say if they are paid: with Odoo down the
-    orders are still seen."""
+def processes(
+    db: Session, user: Usuario, orders: Iterable[SupplierOrder]
+) -> tuple[dict[int, str | None], dict[int, str]]:
+    """The column "Proceso" of each one, and why it is not known if some are paid: without Odoo, or without a key of
+    one's own there, the orders are still seen. Call it with nothing pending in `db`: a refused key rolls it back."""
     orders = list(orders)
     waiting = {o.id for o in orders if o.status == ON_ACCOUNT}
     approved = [o for o in orders if o.status == APPROVED and o.reception is None]
-    unknown: set[int] = set()
+    unknown: dict[int, str] = {}
     if approved:
         try:
-            waiting |= supplier_order_odoo.paid(approved)
+            waiting |= supplier_order_odoo.paid(db, user, approved)
         except HTTPException as error:
-            if error.status_code != status.HTTP_503_SERVICE_UNAVAILABLE:
-                raise
-            unknown = {o.id for o in approved}
+            unknown = {o.id: error.detail for o in approved}
 
     def _one(order: SupplierOrder) -> str | None:
         if order.reception == MISSING:
@@ -93,12 +93,12 @@ def processes(orders: Iterable[SupplierOrder]) -> tuple[dict[int, str | None], s
     return {order.id: _one(order) for order in orders}, unknown
 
 
-def in_deposito(db: Session) -> Any:
+def in_deposito(db: Session, user: Usuario) -> Any:
     """The condition of the orders Depósito works with: the ones that can arrive, or already did."""
-    return or_(SupplierOrder.reception.is_not(None), in_process(db, WAITING))
+    return or_(SupplierOrder.reception.is_not(None), in_process(db, user, WAITING))
 
 
-def in_process(db: Session, process: str) -> Any:
+def in_process(db: Session, user: Usuario, process: str) -> Any:
     """The condition of the orders in that step."""
     if process == WAITING:
         maybe = db.scalars(
@@ -106,7 +106,10 @@ def in_process(db: Session, process: str) -> Any:
         )
         return and_(
             SupplierOrder.reception.is_(None),
-            or_(SupplierOrder.status == ON_ACCOUNT, SupplierOrder.id.in_(supplier_order_odoo.paid(maybe.all()))),
+            or_(
+                SupplierOrder.status == ON_ACCOUNT,
+                SupplierOrder.id.in_(supplier_order_odoo.paid(db, user, maybe.all())),
+            ),
         )
     if process in (UNRESOLVED, RESOLVED):
         resolved = SupplierOrder.missing_resolved_at
@@ -198,33 +201,33 @@ def _said(order: SupplierOrder, units: list[UnitsIn]) -> list[dict[str, Any]]:
     return [{"code": codes[one.line_id], "quantity": one.quantity} for one in units]
 
 
-def _to_arrive(db: Session, order_id: int) -> SupplierOrder:
+def _to_arrive(db: Session, order_id: int, user: Usuario) -> SupplierOrder:
     order = supplier_orders.take(db, order_id)
     if order.reception:
         raise _conflict("El pedido ya está recibido")
-    if order.id not in receivable([order]):
+    if order.id not in receivable(db, user, [order]):
         raise _conflict("Solo se recibe un pedido pagado o en cuenta corriente")
     return order
 
 
-def arrive_in_part(db: Session, order_id: int, units: list[UnitsIn], user_id: int) -> SupplierOrder:
+def arrive_in_part(db: Session, order_id: int, units: list[UnitsIn], user: Usuario) -> SupplierOrder:
     """ "Guardar esta recepción". It never closes the arrival by itself."""
-    order = _to_arrive(db, order_id)
+    order = _to_arrive(db, order_id, user)
     _with(db, order, ARRIVAL, units)
-    _add(db, ARRIVAL, units, user_id)
-    supplier_orders.note(db, order, "recepcion_arribo_parcial", user_id, lines=_said(order, units))
+    _add(db, ARRIVAL, units, user.id)
+    supplier_orders.note(db, order, "recepcion_arribo_parcial", user.id, lines=_said(order, units))
     db.flush()
     return order
 
 
-def arrive(db: Session, order_id: int, user_id: int) -> SupplierOrder:
+def arrive(db: Session, order_id: int, user: Usuario) -> SupplierOrder:
     """ "Marcar pedido como recibido completo". Once it began to arrive in parts, all of them have to be there."""
-    order = _to_arrive(db, order_id)
+    order = _to_arrive(db, order_id, user)
     arrived = quantities(db, order, ARRIVAL)
     if arrived and any(arrived.get(ln.id, 0) < ln.quantity for ln in order.lines):
         raise _conflict("Todavía faltan unidades por recibir: guardá lo que llegó hasta cubrir el total")
     order.reception = RECEIVED
-    supplier_orders.note(db, order, "recepcion_arribo", user_id)
+    supplier_orders.note(db, order, "recepcion_arribo", user.id)
     db.flush()
     return order
 

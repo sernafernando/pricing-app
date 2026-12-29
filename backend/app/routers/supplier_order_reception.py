@@ -42,7 +42,7 @@ def _name(user: Usuario) -> str:
     return user.nombre or user.username
 
 
-def _out(db: Session, order: SupplierOrder) -> ReceptionOut:
+def _out(db: Session, user: Usuario, order: SupplierOrder) -> ReceptionOut:
     warehouses = supplier_orders.warehouse_names(db, {ln.warehouse_id for ln in order.lines})
     items = {ln.item_id for ln in order.lines}
     eans = dict(db.execute(select(TrialProduct.item_id, TrialProduct.ean).where(TrialProduct.item_id.in_(items))).all())
@@ -53,7 +53,7 @@ def _out(db: Session, order: SupplierOrder) -> ReceptionOut:
         number=order.number,
         status=order.status,
         reception=order.reception,
-        process=reception.processes([order])[0][order.id],
+        process=reception.processes(db, user, [order])[0][order.id],
         needs_pickup=order.needs_pickup,
         responsible_id=order.responsible_id or order.created_by_id,
         missing_text=missing,
@@ -74,10 +74,10 @@ def _out(db: Session, order: SupplierOrder) -> ReceptionOut:
     )
 
 
-def _saved(db: Session, order: SupplierOrder) -> ReceptionOut:
+def _saved(db: Session, user: Usuario, order: SupplierOrder) -> ReceptionOut:
     db.commit()
     db.expire(order)  # its history as it was saved
-    return _out(db, order)
+    return _out(db, user, order)
 
 
 @router.get("/pedidos/responsables", response_model=list[Named])
@@ -87,9 +87,9 @@ def list_responsibles(db: Session = Depends(get_db), _user: Usuario = Depends(_r
 
 
 @router.get(ORDER, response_model=ReceptionOut)
-def get_reception(order_id: OrderId, db: Session = Depends(get_db), _user: Usuario = Depends(_receive)) -> ReceptionOut:
+def get_reception(order_id: OrderId, db: Session = Depends(get_db), user: Usuario = Depends(_receive)) -> ReceptionOut:
     """Each product of the order, with what arrived and what was counted. No costs."""
-    return _out(db, supplier_orders.read(db, order_id))
+    return _out(db, user, supplier_orders.read(db, order_id))
 
 
 @router.post(f"{ORDER}/arribos", response_model=ReceptionOut)
@@ -97,19 +97,19 @@ def arrive_in_part(
     order_id: OrderId, data: ArrivalIn, db: Session = Depends(get_db), user: Usuario = Depends(_receive)
 ) -> ReceptionOut:
     """Saves the units that came now. The rest can come later."""
-    return _saved(db, reception.arrive_in_part(db, order_id, data.lines, user.id))
+    return _saved(db, user, reception.arrive_in_part(db, order_id, data.lines, user))
 
 
 @router.post(f"{ORDER}/recibido", response_model=ReceptionOut)
 def arrive(order_id: OrderId, db: Session = Depends(get_db), user: Usuario = Depends(_receive)) -> ReceptionOut:
     """All of it is here. It still has to be counted."""
-    return _saved(db, reception.arrive(db, order_id, user.id))
+    return _saved(db, user, reception.arrive(db, order_id, user))
 
 
 @router.post(f"{ORDER}/deshacer-recibido", response_model=ReceptionOut)
 def undo_arrival(order_id: OrderId, db: Session = Depends(get_db), user: Usuario = Depends(_receive)) -> ReceptionOut:
     """Waiting to be received again, with nothing arrived."""
-    return _saved(db, reception.undo_arrival(db, order_id, user.id))
+    return _saved(db, user, reception.undo_arrival(db, order_id, user.id))
 
 
 @router.post(f"{ORDER}/conteos", response_model=ReceptionOut)
@@ -117,13 +117,13 @@ def count(
     order_id: OrderId, data: CountIn, db: Session = Depends(get_db), user: Usuario = Depends(_receive)
 ) -> ReceptionOut:
     """Adds counted units: it ends controlled, with units missing, or goes on later."""
-    return _saved(db, reception.count(db, order_id, data, user.id))
+    return _saved(db, user, reception.count(db, order_id, data, user.id))
 
 
 @router.post(f"{ORDER}/revertir-control", response_model=ReceptionOut)
 def undo_count(order_id: OrderId, db: Session = Depends(get_db), user: Usuario = Depends(_receive)) -> ReceptionOut:
     """Deletes the whole count of the order."""
-    return _saved(db, reception.undo_count(db, order_id, user.id))
+    return _saved(db, user, reception.undo_count(db, order_id, user.id))
 
 
 @router.post(f"{ORDER}/resolver-faltantes", response_model=ReceptionOut)
@@ -131,7 +131,7 @@ def resolve_missing(
     order_id: OrderId, data: ResolveIn, db: Session = Depends(get_db), user: Usuario = Depends(get_current_user)
 ) -> ReceptionOut:
     """Says what happens with the missing units. For who manages purchases, or follows these."""
-    return _saved(db, reception.resolve_missing(db, order_id, data.text, user))
+    return _saved(db, user, reception.resolve_missing(db, order_id, data.text, user))
 
 
 # ---------------------------------------------------------------------------------------------------------- the trash
@@ -152,7 +152,7 @@ def delete_order(
 ) -> TrashOut:
     """Deletes for good a draft, or an old cancelled one that was never approved. What it was stays in the trash."""
     order = supplier_orders.take(db, order_id)
-    kept, files = trash.delete(db, order, detail(db, order).model_dump(mode="json"), data.reason, user.id)
+    kept, files = trash.delete(db, order, detail(db, user, order).model_dump(mode="json"), data.reason, user.id)
     db.commit()
     for path in files:
         supplier_order_attachments.remove_from_disk(path)

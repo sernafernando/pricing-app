@@ -158,9 +158,16 @@ def ejecutar(
     method: str,
     args: Sequence[Any] = (),
     kwargs: Optional[dict] = None,
+    timeout: Optional[float] = None,
 ) -> Any:
     """`model.method(*args, **kwargs)` in Odoo AS `usuario` (the session's user), with his own key."""
-    return cliente().execute_kw(_identidad(db, usuario), model, method, args, kwargs)
+    return cliente().execute_kw(_identidad(db, usuario), model, method, args, kwargs, timeout=timeout)
+
+
+def renovar_clave(db: Session, usuario: Usuario) -> bool:
+    """After Odoo refused this user's key: issue another one now. Whether it was done. Commits: call it with nothing
+    of the caller's pending in `db`."""
+    return OdooCliente(db, usuario, 0, None)._reemitir_clave()
 
 
 class OdooCliente:

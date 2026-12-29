@@ -28,6 +28,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
 
+from app.core.config import settings
 from app.core.constants import SYSTEM_USERNAME, get_system_user_id
 from app.core.secretos import SecretoIlegible, cifrador_odoo
 from app.models.auditoria import Auditoria, TipoAccion, de_entidad
@@ -62,9 +63,14 @@ GRUPOS_POR_PERMISO: dict[str, tuple[str, ...]] = {
     PERMISO_USAR: ("project.group_project_user",),
     PERMISO_PROYECTOS: ("project.group_project_manager",),
 }
+# Pricing's purchases (`services/supplier_order_odoo`): this group only lets the person call our addon, and gives no right
+# over purchases or invoices. While they are in trial, it goes with the trial's permission, and only with the switch on:
+# until the addon is ready there, Odoo would refuse the group, and with it the whole sync of that person.
+PERMISO_COMPRAS = "ventas_fuera.use_trial_products"
+GRUPO_COMPRAS = "pricing_bridge_purchases.group_purchases"
 # Every permission that changes what a user's twin must be (whether it exists, or its groups): granting or removing
 # one of them must enqueue a re-sync (the permission and role hooks).
-PERMISOS_DEL_GEMELO: frozenset[str] = frozenset({PERMISO_USAR, *GRUPOS_POR_PERMISO})
+PERMISOS_DEL_GEMELO: frozenset[str] = frozenset({PERMISO_USAR, PERMISO_COMPRAS, *GRUPOS_POR_PERMISO})
 
 
 def _permisos(db: Session, usuario: Usuario) -> set[str]:
@@ -82,7 +88,10 @@ def debe_tener_odoo(db: Session, usuario: Optional[Usuario]) -> bool:
 def grupos_odoo(db: Session, usuario: Usuario) -> list[str]:
     """The Odoo group xmlids the user's twin must have now (sorted, no repeats), from `GRUPOS_POR_PERMISO`."""
     permisos = _permisos(db, usuario)
-    return sorted({g for permiso, grupos in GRUPOS_POR_PERMISO.items() if permiso in permisos for g in grupos})
+    grupos = {g for permiso, suyos in GRUPOS_POR_PERMISO.items() if permiso in permisos for g in suyos}
+    if settings.ODOO_PURCHASES_ON and PERMISO_COMPRAS in permisos:
+        grupos.add(GRUPO_COMPRAS)
+    return sorted(grupos)
 
 
 def _utc(valor: Optional[datetime]) -> Optional[datetime]:

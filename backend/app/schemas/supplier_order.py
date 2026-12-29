@@ -217,7 +217,9 @@ class OrderSummary(BaseModel):
     created_at: datetime
     reception: Reception | None
     process: Process | None
-    payment_unknown: bool = Field(description="Odoo did not say if it is paid, so its process is not known")
+    payment_unknown: str | None = Field(
+        description="Why it is not known if it is paid, nor its process, for the person"
+    )
     receiving: bool
     line_count: int
     units: int
