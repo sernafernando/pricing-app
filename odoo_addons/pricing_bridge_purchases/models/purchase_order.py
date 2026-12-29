@@ -95,8 +95,10 @@ class PurchaseOrder(models.Model):
                 raise UserError("La compra está cancelada en Odoo.")
             return order._pricing_state()
         keys = orders.env["pricing.purchase.key"]
-        if keys.search([("key", "=", key)]).cancelled:
-            raise UserError("Esa compra ya se canceló.")
+        known = keys.search([("key", "=", key)])
+        if known:
+            why = "Esa compra ya se canceló." if known.cancelled else "Esa compra estaba en Odoo y alguien la borró."
+            raise UserError(why)
         keys.create({"key": key})
         supplier = orders._pricing_only(
             "res.partner", [("pricing_supp_id", "=", content["supplier_id"])], "El proveedor"
