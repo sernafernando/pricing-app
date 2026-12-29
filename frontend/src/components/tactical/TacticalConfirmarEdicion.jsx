@@ -6,11 +6,12 @@
  */
 import { useFocoAtrapado } from '../sellOut/useFocoAtrapado';
 import { dinero } from './tacticalLineas';
+import ProductosSinMonto from './ProductosSinMonto';
 import styles from './TacticalDescartar.module.css';
 
 const plural = (n, uno, varios) => (n === 1 ? uno : varios);
 
-export default function TacticalConfirmarEdicion({ impacto, enviando, onSeguir, onGuardar }) {
+export default function TacticalConfirmarEdicion({ impacto, sinMonto = [], enviando, onSeguir, onGuardar }) {
   const foco = useFocoAtrapado();
   const montos = Object.entries(impacto.aplicado).map(([moneda, monto]) => dinero(moneda, monto));
   const aplico = montos.length > 0 || impacto.unidades > 0;
@@ -43,6 +44,7 @@ export default function TacticalConfirmarEdicion({ impacto, enviando, onSeguir, 
             </b>
           </p>
         )}
+        <ProductosSinMonto codigos={sinMonto} />
         <div className={styles.dlgRow}>
           <button type="button" className={styles.ghost} data-foco-inicial onClick={onSeguir}>
             Seguir editando

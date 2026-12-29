@@ -83,6 +83,7 @@ RUTAS_SIDEBAR: frozenset[str] = frozenset(
         "/rrhh/reportes",
         "/administracion/proveedores",
         "/administracion/compras",
+        "/administracion/compras-nuevas",
         "/administracion/bancos",
         "/administracion/impuestos",
         "/administracion/caja",

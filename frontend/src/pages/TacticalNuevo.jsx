@@ -11,6 +11,8 @@
  * (`PUT /tacticals/{id}`), as if it were loaded again from scratch. A collected tactical opens the same full form
  * (owner 18/12): it saves only the name, the note, the end date and the caps (`PATCH`), and asks to undo the
  * collection first for any other change.
+ * A per-unit invoice line with products left without an amount names them in a dialog before saving (owner 2026-12-29);
+ * the user may go on.
  */
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
@@ -20,6 +22,7 @@ import { tacticalsAPI } from '../services/tacticalsAPI';
 import { apiErrorMessage } from '../utils/apiErrorMessage';
 import TacticalDatos from '../components/tactical/TacticalDatos';
 import TacticalConfirmarEdicion from '../components/tactical/TacticalConfirmarEdicion';
+import TacticalConfirmarSinMonto from '../components/tactical/TacticalConfirmarSinMonto';
 import AvisoAprobacion from '../components/tacticals/AvisoAprobacion';
 import { cambiosSeguros } from '../components/tacticals/tacticalEditar';
 import TacticalDescartar from '../components/tactical/TacticalDescartar';
@@ -37,6 +40,7 @@ import {
   faltantesDeLinea,
   porFactura,
   problemaDe,
+  productosSinMonto,
   topesDeLineas,
   unidadesDelTope,
 } from '../components/tactical/tacticalLineas';
@@ -167,6 +171,7 @@ export default function TacticalNuevo() {
     };
   });
   const [lineas, setLineas] = useState(() => [nuevaLinea()]);
+  const [grillas, setGrillas] = useState({}); // the rows each invoice grid shows, for the notice of the empty ones
   const [abierta, setAbierta] = useState(null);
   const [marcas, setMarcas] = useState([]);
   const [categorias, setCategorias] = useState([]);
@@ -258,6 +263,7 @@ export default function TacticalNuevo() {
 
   const tipo = TIPOS[form.tipo];
   const revisar = aRevisar(original);
+  const sinMonto = form.tipo === 'sell_in' ? productosSinMonto(lineas, grillas) : [];
   const marcasDelSelect = useMemo(() => marcas.map((m) => (typeof m === 'string' ? m : m.marca ?? m.nombre)), [marcas]);
 
   const cambiarTipo = (nuevo) => {
@@ -279,7 +285,7 @@ export default function TacticalNuevo() {
     setAbierta(linea.id);
   };
 
-  const crear = async () => {
+  const crear = () => {
     const problema = problemaDe(form, lineas);
     if (problema) {
       setError(problema);
@@ -296,6 +302,14 @@ export default function TacticalNuevo() {
       setConfirmar(true);
       return;
     }
+    if (sinMonto.length) {
+      setConfirmar(true);
+      return;
+    }
+    crearTactical();
+  };
+
+  const crearTactical = async () => {
     const { body, origen } = cuerpoDe(form, lineas, gruposTiendas, alcancePorTienda);
     setEnviando(true);
     try {
@@ -307,6 +321,7 @@ export default function TacticalNuevo() {
       // A new tactical applies nothing until it is approved (tacticals approval S2).
       navigate(tipo.volver, { state: { aviso: `${aviso} Queda pendiente de aprobación.` } });
     } catch (err) {
+      setConfirmar(false);
       setError(conLineaDeLaPantalla(apiErrorMessage(err, 'No se pudo crear el tactical.'), origen));
       setEnviando(false);
     }
@@ -449,6 +464,7 @@ export default function TacticalNuevo() {
                     onAbrir={() => setAbierta(linea.id)}
                     onCerrar={() => setAbierta(null)}
                     onCambiar={cambiarLinea}
+                    onGrillas={setGrillas}
                     onDuplicar={() => duplicar(index)}
                     onEliminar={() => eliminar(linea.id)}
                     contadores={contadores}
@@ -482,9 +498,18 @@ export default function TacticalNuevo() {
           onDescartar={() => navigate(tipo.volver)}
         />
       )}
+      {confirmar && !editar && (
+        <TacticalConfirmarSinMonto
+          codigos={sinMonto}
+          enviando={enviando}
+          onSeguir={() => setConfirmar(false)}
+          onCrear={crearTactical}
+        />
+      )}
       {confirmar && original && (
         <TacticalConfirmarEdicion
           impacto={impactoDe(original, form)}
+          sinMonto={sinMonto}
           enviando={enviando}
           onSeguir={() => setConfirmar(false)}
           onGuardar={guardar}

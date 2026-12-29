@@ -56,6 +56,7 @@ _MIGRATIONS = [
         "20261122_tacticals_aprobacion",  # the 'pendiente' state of the lines (tacticals approval)
         "20261125_sell_in_bono_usd_anulado",  # a voided USD cost bonus may be detached from its tactical
         "20261202_sell_in_factura_items",  # an invoice bonus's groups and item list, a purchase line's own %
+        "20270220_sell_in_invoice_item_amounts",  # a per-unit invoice bonus may have no amount of its own
     )
 ]
 TABLES = {"sell_in_compras", "sell_in_compra_items", "sell_in_consumos", "sell_in_modos_producto"}

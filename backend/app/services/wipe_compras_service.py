@@ -23,6 +23,8 @@ Las tablas se borran en orden FK-safe (hijos antes que padres):
     pedidos_compra.id (RESTRICT). Debe ir ANTES de pedidos_compra.
   - serial_units → las series de las unidades que llegaron en esas compras; pedido_id es SET NULL, pero sin su compra
     seguirían contando como stock. Las unidades sueltas, que no llegaron en ninguna compra, quedan.
+  - sale_units → las unidades pistoleadas en una venta que llegaron en esas compras; serial_unit_id → serial_units.id
+    (RESTRICT). Debe ir ANTES de serial_units.
   - pedidos_compra → tabla cabecera; va al final del bloque compras.
   - caja_documentos, caja_movimientos, banco_movimientos → últimas, ya sin hijos.
 
@@ -77,12 +79,16 @@ TABLAS_COMPRAS_SIEMPRE = [
     "notas_credito_local",
     "pedido_compra_ingresos",
     "pedido_compra_arribo_progreso",
+    "sale_units",
     "serial_units",
     "pedidos_compra",
 ]
 
 # Tables that also hold rows of nobody's purchase: only these go.
-SOLO_DE_COMPRAS = {"serial_units": "pod_id IS NOT NULL"}
+SOLO_DE_COMPRAS = {
+    "sale_units": "serial_unit_id IN (SELECT id FROM serial_units WHERE pod_id IS NOT NULL)",
+    "serial_units": "pod_id IS NOT NULL",
+}
 
 TABLAS_CAJA_BANCO = [
     "caja_documentos",

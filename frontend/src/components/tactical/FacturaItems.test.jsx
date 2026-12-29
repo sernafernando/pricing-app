@@ -398,6 +398,101 @@ describe('FacturaItems — the items of an invoice line', () => {
     expect(within(pie()).getByText('Se calcula cuando ingrese la factura')).toBeInTheDocument();
   });
 
+  describe('a per-unit line (owner 2026-12-29: it asks for no amount, each product has its own)', () => {
+    const PRODUCTO = 'Monto por unidad de ';
+    const vacia = { modo: 'por_unidad', monto: '' };
+
+    it('has an amount to type on each product, none on the line, and an empty product gets nothing', async () => {
+      const user = userEvent.setup();
+      render(<Holder inicial={vacia} />);
+      const region = await grilla();
+
+      expect(screen.queryByLabelText('Monto de la línea 1')).not.toBeInTheDocument();
+      expect(screen.queryByText('Resto de la factura')).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Usar el de la línea' })).not.toBeInTheDocument();
+      expect(within(region).getByText('Ítems de la factura · 6 · 6 sin monto')).toBeInTheDocument();
+      expect(within(region).getByText(/Ningún producto tiene monto todavía/)).toBeInTheDocument();
+
+      await user.type(screen.getByLabelText(`${PRODUCTO}L3350`), '2,50');
+
+      expect(screen.getByLabelText(`${PRODUCTO}L3350`)).toHaveValue('2,50');
+      expect(screen.getByLabelText(`${PRODUCTO}L3350`)).toHaveFocus();
+      expect(within(filaDe('L3350')).getByText('100,00')).toBeInTheDocument();
+      expect(within(pie()).getByText(/^USD 100,00/)).toBeInTheDocument();
+      expect(within(region).getByText('Ítems de la factura · 6 · 1 propio, 5 sin monto')).toBeInTheDocument();
+      expect(within(region).getByText('Un producto sin monto no recibe descuento.')).toBeInTheDocument();
+      expect(cuerpoDe(FORM, [ultima]).body.lineas[0]).toMatchObject({ valor: null, modo_monto: 'por_unidad' });
+
+      await user.clear(screen.getByLabelText(`${PRODUCTO}L3350`));
+      expect(within(region).getByText('Ítems de la factura · 6 · 6 sin monto')).toBeInTheDocument();
+    });
+
+    it('a group is offered per unit, and its products are not left without an amount', async () => {
+      const user = userEvent.setup();
+      render(<Holder inicial={vacia} />);
+      await grilla();
+
+      await tildar(user, 'L3350', 'L5590');
+      await agruparComo(user, 'Premium', '5', 'por unidad');
+
+      expect(within(filaDe('L3350')).getByText('USD 5,00 por unidad del grupo')).toBeInTheDocument();
+      expect(screen.getByText('Ítems de la factura · 6 · 1 grupo, 4 sin monto')).toBeInTheDocument();
+      await tildar(user, 'USB');
+      await user.click(screen.getByRole('button', { name: 'Poner valor…' }));
+      expect(within(screen.getByRole('group', { name: 'Poner valor' })).getByRole('button', { name: 'por unidad' })).toHaveAttribute(
+        'aria-pressed',
+        'true',
+      );
+    });
+
+    it('changing from % leaves its products without an amount, and back to % they take the line value again', async () => {
+      const user = userEvent.setup();
+      render(<Holder />);
+      await grilla();
+      const unidad = screen.getByRole('group', { name: 'Unidad del monto, línea 1' });
+
+      await user.click(within(unidad).getByRole('button', { name: 'por unidad' }));
+      expect(screen.getByLabelText(`${PRODUCTO}L3350`)).toHaveValue('');
+      expect(within(pie()).queryByText(/2\.462/)).not.toBeInTheDocument();
+
+      await user.click(within(unidad).getByRole('button', { name: '%' }));
+      expect(screen.getByLabelText('Monto de la línea 1')).toHaveValue('7');
+      expect(within(filaDe('L3350')).getByText('7,00 % (línea)')).toBeInTheDocument();
+    });
+
+    it('a stored line keeps its amount in sight and editable, for the products without one', async () => {
+      const user = userEvent.setup();
+      render(<Holder inicial={{ modo: 'por_unidad', monto: '1', montoGuardado: true }} />);
+      await grilla();
+
+      expect(screen.getByLabelText('Monto de la línea 1')).toHaveValue('1');
+      expect(screen.getByText('Para los productos sin monto')).toBeInTheDocument();
+      expect(within(filaDe('L3350')).getByText('USD 1,00 por unidad (línea)')).toBeInTheDocument();
+      expect(screen.getByText('Ítems de la factura · 6')).toBeInTheDocument();
+
+      await user.clear(screen.getByLabelText('Monto de la línea 1'));
+      expect(screen.getByLabelText('Monto de la línea 1')).toBeInTheDocument();
+      expect(screen.getByLabelText(`${PRODUCTO}L3350`)).toHaveValue('');
+    });
+
+    it('a product of a later invoice keeps its flag until someone writes its amount', async () => {
+      const user = userEvent.setup();
+      const guardada = listaDeGuardada(
+        [],
+        FACTURADO.items.filter((i) => i.item_id !== 4700).map((i) => ({ item_id: i.item_id, codigo: i.codigo, monto_unit: '1.00' })),
+      );
+      render(<Holder inicial={{ ...vacia, facturas: [{ ...OPERACION, lista: guardada }] }} />);
+      await grilla();
+      expect(within(filaDe('USB')).getByText('Ítem nuevo sin cargar')).toBeInTheDocument();
+
+      await user.type(screen.getByLabelText(`${PRODUCTO}USB`), '0,25');
+
+      expect(within(filaDe('USB')).queryByText('Ítem nuevo sin cargar')).not.toBeInTheDocument();
+      expect(screen.getByLabelText(`${PRODUCTO}USB`)).toHaveValue('0,25');
+      expect(cuerpoDe(FORM, [ultima]).body.lineas[0].items).toContainEqual({ item_id: 4700, monto_unit: 0.25 });
+    });
+  });
+
   it('a whole-invoice total line has no grid, nor does a line on products', async () => {
     const { unmount } = render(<Holder inicial={{ modo: 'monto_total', monto: '15000' }} />);
     expect(screen.queryByRole('region', { name: 'Ítems de la factura' })).not.toBeInTheDocument();

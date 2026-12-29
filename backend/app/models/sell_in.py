@@ -67,7 +67,8 @@ class SellInBonoMarca(Base):
         ),
         CheckConstraint("tipo IN ('por_unidad', 'porcentaje', 'monto_total')", name="ck_sell_in_bonos_marca_tipo"),
         CheckConstraint(
-            "(tipo = 'por_unidad' AND monto_unit IS NOT NULL AND monto_unit > 0 AND porcentaje IS NULL) "
+            "(tipo = 'por_unidad' AND porcentaje IS NULL "
+            "AND ((monto_unit IS NOT NULL AND monto_unit > 0) OR (monto_unit IS NULL AND alcance = 'factura'))) "
             "OR (tipo = 'porcentaje' AND porcentaje IS NOT NULL AND porcentaje > 0 AND porcentaje <= 100 "
             "AND monto_unit IS NULL) OR (tipo = 'monto_total' AND monto_unit IS NULL AND porcentaje IS NULL)",
             name="ck_sell_in_bonos_marca_monto_segun_tipo",
@@ -108,7 +109,9 @@ class SellInBonoMarca(Base):
     )
     # 'por_unidad' (`monto_unit` per invoiced unit) or 'porcentaje' (`porcentaje` of the invoiced net).
     tipo = Column(String(16), nullable=False, default="por_unidad", server_default="por_unidad")
-    monto_unit = Column(Numeric(18, 2), nullable=True)  # per invoiced unit, in `moneda`
+    # Per invoiced unit, in `moneda`. NULL on a per-unit invoice bonus: each listed item has its own, and one with none
+    # gets nothing (owner 2026-12-29).
+    monto_unit = Column(Numeric(18, 2), nullable=True)
     porcentaje = Column(Numeric(7, 4), nullable=True)
     # Tactical monto total (S4): 'monto_total', a cost bonus whose ARS total is split across its products by
     # `reparto_criterio` (sell out's 'iguales' | 'unidades' | 'costo'); 'iguales' / 'costo' keep their fixed shares in
@@ -200,7 +203,7 @@ class SellInBonoItem(Base):
     On an invoice bonus (sell in factura items) the rows ARE its item list: an invoiced item with no row gets nothing
     (Q4: "Ítem nuevo sin cargar"); a bonus with no rows reaches its whole invoice, as before. Each row is at most one
     of: its own `porcentaje` or `monto_unit` (either kind, whatever the bonus's), a member of a group (`grupo_id`), or
-    `sin_descuento`; none of them takes the bonus's value."""
+    `sin_descuento`; none of them takes the bonus's value, or nothing when the bonus has none."""
 
     __tablename__ = "sell_in_bono_items"
     __table_args__ = (

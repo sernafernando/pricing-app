@@ -9,6 +9,7 @@ import api from '../../services/api';
 import { products, purchase, purchases, severalProducts } from '../serialsFixtures';
 import { setTheme } from './visualHelpers';
 
+vi.mock('../../contexts/PermisosContext', () => ({ usePermisos: () => ({ tienePermiso: () => true }) }));
 vi.mock('../../services/api', () => ({ default: { get: vi.fn(), post: vi.fn(), delete: vi.fn() } }));
 const DIR = import.meta.env.VITE_SERIAR_SHOTS_DIR;
 

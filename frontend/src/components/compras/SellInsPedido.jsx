@@ -20,7 +20,7 @@ const REVISION = [
 /** What a sell in gives on this order; an invoice bonus with nothing generated yet reads as it was loaded. */
 function montoDeSellIn({ amount, value, mode, currency }) {
   if (amount != null) return formatMoneda(amount, currency);
-  if (value == null) return 'sin monto todavía';
+  if (value == null) return mode === 'por_unidad' ? 'monto por producto' : 'sin monto todavía';
   if (mode === 'porcentaje') return `${Number(value).toLocaleString('es-AR')} %`;
   return mode === 'por_unidad' ? `${formatMoneda(value, currency)} por unidad` : formatMoneda(value, currency);
 }
