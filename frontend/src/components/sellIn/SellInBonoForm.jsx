@@ -13,6 +13,7 @@ import {
   conBase,
   conMoneda,
   esBonoCosto,
+  esPorProducto,
   nombreDeCriterio,
 } from './sellInBonoValores';
 import styles from './SellInPanel.module.css';
@@ -280,6 +281,12 @@ export default function SellInBonoForm({ valores, onChange, marcas, disabled = f
               onChange={(e) => set({ porcentaje: e.target.value })}
             />
           </label>
+        ) : esPorProducto(valores) ? (
+          <div className={styles.field}>
+            <span className={styles.label}>Monto por unidad</span>
+            <span>Por producto</span>
+            <span className={styles.hint}>Cada producto de la factura tiene el suyo: se ven y se cambian en su tactical.</span>
+          </div>
         ) : (
           <label className={styles.field} htmlFor={`${id}-monto`}>
             <span className={styles.label}>Monto por unidad</span>
