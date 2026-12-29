@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { AlertTriangle, Wallet, X } from 'lucide-react';
+import { AlertTriangle, RefreshCw, Wallet, X } from 'lucide-react';
 import api from '../../services/api';
 import { apiErrorMessage } from '../../utils/apiErrorMessage';
 import { formatMoneda } from '../compras/_shared/formatMoneda';
@@ -13,6 +13,8 @@ const GROUPS = [['cash', 'Cajas'], ['bank', 'Cuentas bancarias']];
 export default function PaymentDialog({ number, owed, position, onPay, onClose }) {
   const [asked] = useState(position);
   const [sources, setSources] = useState(null);
+  const [unread, setUnread] = useState(null); // why the sources could not be read
+  const [reads, setReads] = useState(0);
   const [form, setForm] = useState({ source_id: '', amount: owed, date: today() });
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState(null);
@@ -23,14 +25,16 @@ export default function PaymentDialog({ number, owed, position, onPay, onClose }
       .get('/administracion/compras-nuevas/fuentes-de-fondos')
       .then(({ data }) => live && setSources(data))
       .catch((err) => {
-        if (!live) return;
-        setSources([]);
-        setError(apiErrorMessage(err, 'No se pudieron leer las cajas y los bancos.'));
+        if (live) setUnread(apiErrorMessage(err, 'No se pudieron leer las cajas y los bancos.'));
       });
     return () => {
       live = false;
     };
-  }, []);
+  }, [reads]);
+  const readAgain = () => {
+    setUnread(null);
+    setReads((n) => n + 1);
+  };
 
   const field = (name) => ({
     id: `payment-${name}`,
@@ -68,8 +72,14 @@ export default function PaymentDialog({ number, owed, position, onPay, onClose }
         <form onSubmit={pay}>
           <div className={styles.formGroup}>
             <label className={styles.formLabel} htmlFor="payment-source_id">Fuente de fondos *</label>
-            {!sources && <div className={styles.loading}>Cargando fuentes de fondos...</div>}
-            {sources?.length === 0 && !error && (
+            {!sources && !unread && <div className={styles.loading}>Cargando fuentes de fondos...</div>}
+            {unread && (
+              <div className={styles.warning} role="alert">
+                <AlertTriangle size={14} /> {unread}{' '}
+                <button type="button" className={styles.btnSecondary} onClick={readAgain}><RefreshCw size={12} /> Leer de nuevo</button>
+              </div>
+            )}
+            {sources?.length === 0 && (
               <div className={styles.warning}><AlertTriangle size={14} /> No hay cajas ni bancos en Odoo para pagar.</div>
             )}
             {sources?.length > 0 && (

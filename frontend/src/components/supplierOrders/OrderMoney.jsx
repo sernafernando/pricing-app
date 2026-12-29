@@ -38,21 +38,23 @@ export default function OrderMoney({ orderId, number, onChanged }) {
     api
       .get(`${URL}/${orderId}/odoo`)
       .then(({ data }) => {
-        if (!live) return;
-        setMoney(data);
-        setError(null);
+        if (live) setMoney(data);
       })
       .catch((err) => {
-        if (!live) return;
-        setMoney(null); // what it said before may not be so any more
-        setError(apiErrorMessage(err, 'No se pudo leer Odoo.'));
+        if (live) setError(apiErrorMessage(err, 'No se pudo leer Odoo.'));
       });
     return () => {
       live = false;
     };
   }, [orderId, reads]);
 
-  const readAgain = () => setReads((n) => n + 1);
+  // What it said before may not be so any more: until the answer comes there is nothing to press, so no change can be
+  // made while a reading that began before it is on its way.
+  const readAgain = () => {
+    setMoney(null);
+    setError(null);
+    setReads((n) => n + 1);
+  };
   const post = async (to, body) => {
     const { data } = await api.post(`${path}${to}`, body);
     setMoney(data);

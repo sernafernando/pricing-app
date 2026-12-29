@@ -127,6 +127,37 @@ it('one that did not get to Odoo can be sent', async () => {
   expect(await screen.findByText('P00015')).toBeInTheDocument();
 });
 
+it('if the sending fails it says why, and reading again finds it', async () => {
+  inOdoo = { status: 'absent', bills: [], payments: [] };
+  await open('Todavía no está en Odoo.');
+  api.post.mockRejectedValueOnce(fails(503, 'Odoo no contestó'));
+  inOdoo = NEW_IN_ODOO;
+  await press('Enviar a Odoo');
+  expect(await screen.findByRole('alert')).toHaveTextContent('Odoo no contestó');
+  expect(onChanged).toHaveBeenCalledTimes(1);
+  await press('Leer de nuevo');
+  expect(await screen.findByText('P00015')).toBeInTheDocument();
+});
+
+it('while Odoo is read again there is nothing to press', async () => {
+  await open('P00015');
+  await press('Registrar pago');
+  api.get.mockReturnValue(new Promise(() => {}));
+  await press('Cancelar');
+  expect(buttons()).toEqual([]);
+});
+
+it('the cajas and banks that could not be read are read again, without losing what was typed', async () => {
+  await open('P00015');
+  api.get.mockRejectedValueOnce(fails(503, 'No se pudo leer Odoo.'));
+  await press('Registrar pago');
+  await userEvent.clear(screen.getByLabelText('Monto *'));
+  await userEvent.type(screen.getByLabelText('Monto *'), '100');
+  await press('Leer de nuevo');
+  expect(await screen.findByLabelText('Fuente de fondos *')).toBeEnabled();
+  expect(screen.getByLabelText('Monto *')).toHaveValue(100);
+});
+
 it.each([
   ['off', 'La conexión con Odoo no está configurada.'],
   ['dollars', 'En dólares todavía no se manda a Odoo.'],
