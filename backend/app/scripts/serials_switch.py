@@ -21,7 +21,8 @@ from datetime import date
 from typing import Optional
 
 from app.core.database import get_background_db
-from app.services import recepcion_service, sale_units, serial_loading
+from app.services import recepcion_service, sale_units, serial_loading, supplier_order_reception
+from app.services.serial_units import NewOrder
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
@@ -43,7 +44,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             except serial_loading.OtherWay:
                 parser.error("ya está encendido de la otra manera: primero --apagar")
         elif args.apagar:
-            recepcion_service.settle_without_serials(db, serial_loading.turn_off(db))
+            waiting = serial_loading.turn_off(db)
+            recepcion_service.settle_without_serials(db, [one for one in waiting if not isinstance(one, NewOrder)])
+            for one in waiting:
+                if isinstance(one, NewOrder):
+                    supplier_order_reception.settle_without_serials(db, one.id)
             if freed := sale_units.release_not_invoiced(db):
                 print(f"Ventas sin facturar que tenían unidades pistoleadas, ahora libres: {freed}.")
         on = serial_loading.switch(db)

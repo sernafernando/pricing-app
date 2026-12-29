@@ -36,7 +36,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         for row in over:
             line = row.line
             print(
-                f"  compra {line.pedido_id or 'borrada'}, producto {line.item_id}: llegaron {row.arrived}, "
+                f"  compra {line.purchase and serial_units.name_of(line.purchase) or 'borrada'}, producto {line.item_id}: llegaron {row.arrived}, "
                 f"series {row.serials}"
             )
         try:

@@ -3,13 +3,17 @@
 from __future__ import annotations
 
 from datetime import date
-from typing import Literal, Optional
+from typing import Annotated, Literal, Optional, Union
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
+
+
+# Today's purchases go by their number; the orders made in Pricing, as "N12".
+PurchaseId = Union[int, Annotated[str, Field(pattern=r"^N[1-9][0-9]{0,17}$")]]
 
 
 class PurchaseSummary(BaseModel):
-    id: int
+    id: PurchaseId
     number: str
     supplier: str
     arrived_on: date
@@ -30,8 +34,17 @@ class LineIn(BaseModel):
     oc_comp_id: Optional[int] = None
     oc_bra_id: Optional[int] = None
     oc_poh_id: Optional[int] = None
-    pod_id: int
+    pod_id: Optional[int] = None
+    supplier_order_line_id: Optional[int] = Field(
+        None, description="In an order made in Pricing, instead of the others"
+    )
     item_id: int
+
+    @model_validator(mode="after")
+    def _of_one_purchase(self) -> LineIn:
+        if (self.pod_id is None) == (self.supplier_order_line_id is None):
+            raise ValueError("Falta el renglón de la compra")
+        return self
 
 
 class UnitOut(BaseModel):
@@ -40,7 +53,8 @@ class UnitOut(BaseModel):
 
 
 class SerialLineOut(LineIn):
-    pedido_id: int
+    pedido_id: Optional[int] = None
+    supplier_order_id: Optional[int] = None
     code: str = Field(description="GBP's code of the product: its EAN")
     name: str
     arrived: int
@@ -83,7 +97,7 @@ class Choice(BaseModel):
     """What the person answered for one column."""
 
     item_id: Optional[int] = None
-    pedido_id: Optional[int] = None
+    pedido_id: Optional[PurchaseId] = None
 
 
 class ProductOption(BaseModel):
@@ -92,7 +106,7 @@ class ProductOption(BaseModel):
 
 
 class PurchaseOption(BaseModel):
-    pedido_id: int
+    pedido_id: PurchaseId
     number: str
     supplier: str
     missing: int

@@ -32,8 +32,10 @@ from app.models.proveedor import Proveedor
 from app.models.sale_unit import SaleUnit
 from app.models.serial_unit import SerialUnit
 from app.models.stock_por_deposito import StockPorDeposito
+from app.models.supplier_order import COUNT, SupplierOrder, SupplierOrderLine, SupplierOrderReceipt, TrialSupplier
 from app.models.tb_item import TBItem
 from app.models.tb_item_serials import TbItemSerial
+from app.models.trial_product import FIRST_TRIAL_ITEM, TrialProduct
 from app.models.usuario import Usuario
 from app.models.venta_pedido import FACTURA, VentaDocumento, VentaDocumentoLinea, VentaPedido, VentaPedidoLinea
 from app.scripts import serials_check
@@ -48,6 +50,7 @@ pytestmark = pytest.mark.postgres
 
 MONITOR, MOUSE, COMBO, UNMARKED, SERVICE, NOTEBOOK = 501, 502, 503, 504, 505, 506
 MIGRATION = Path(__file__).parents[2] / "alembic" / "versions" / "20270207_serial_units.py"
+OF_NEW_ORDERS = MIGRATION.with_name("20270218_serials_of_supplier_orders.py")
 
 
 @pytest.fixture()
@@ -112,6 +115,30 @@ def _arrive(db: Session, pedido_id: int, units: int, item_id: int = MONITOR, pod
     )
     db.flush()
     return PurchaseLine(pedido_id, 1, 1, 1, pod_id, item_id)
+
+
+def _new_order(db: Session, units: int) -> PurchaseLine:
+    """An order made in Pricing, with those units of a trial product counted."""
+    item_id = FIRST_TRIAL_ITEM
+    db.add_all(
+        [
+            TrialSupplier(id=item_id, name="Proveedor de Prueba"),
+            TrialProduct(item_id=item_id, code="T", name="T", ean="2900000000018", vat=21, cost=1, price=2, needs_serial=True),
+        ]
+    )  # fmt: skip
+    db.flush()
+    line = SupplierOrderLine(
+        item_id=item_id, code="T", name="T", vat_rate=21, warehouse_id=1, quantity=units, unit_cost=1, net=units
+    )
+    order = SupplierOrder(
+        number="N-1", company_id=1, supplier_id=item_id, status="en_cuenta_corriente", currency="ARS", net=1, vat=0,
+        total=1, created_by_id=1, reception="recibido", lines=[line],
+    )  # fmt: skip
+    db.add(order)
+    db.flush()
+    db.add(SupplierOrderReceipt(line_id=line.id, step=COUNT, quantity=units, user_id=1))
+    db.flush()
+    return PurchaseLine(None, None, None, None, None, item_id, order.id, line.id)
 
 
 def _user(db: Session) -> Usuario:
@@ -368,7 +395,8 @@ def committed(engine: Engine) -> Iterator[sessionmaker]:  # noqa: F811 - the fix
     maker = sessionmaker(bind=engine, autoflush=False)
     tables = (
         "serial_units, pedido_compra_ingresos, pedidos_compra, combo_componentes, tb_item, operadores, proveedores, "
-        "empresas, configuracion, ventas_pedidos, productos_erp, stock_por_deposito, tb_item_serials, usuarios"
+        "empresas, configuracion, ventas_pedidos, productos_erp, stock_por_deposito, tb_item_serials, usuarios, "
+        "trial_products, trial_suppliers"
     )
     try:
         with maker() as db:
@@ -386,6 +414,25 @@ def test_two_people_never_load_more_than_what_arrived(committed: sessionmaker) -
         db.commit()
     results = _both(committed, (line, "A"), (line, "B"))
     assert sorted(results) == ["1 in, 0 out", "Sobra 1: llegaron 1 y ya tienen serie 1"]
+
+
+def test_two_people_never_load_more_than_what_arrived_in_a_new_order(committed: sessionmaker) -> None:
+    with committed() as db:
+        line = _new_order(db, 1)
+        db.commit()
+    results = _both(committed, (line, "A"), (line, "B"))
+    assert sorted(results) == ["1 in, 0 out", "Sobra 1: llegaron 1 y ya tienen serie 1"]
+
+
+def test_the_wipe_of_compras_leaves_the_serials_of_new_orders(world: Session) -> None:
+    new, todays = _new_order(world, 1), _arrive(world, _purchase(world), 1)
+    load(world, new, ["NEW"], _user(world))
+    load(world, todays, ["TODAY"], _user(world))
+    wipe_compras(world, incluir_caja_banco=False)
+    assert [u.serial for u in world.query(SerialUnit)] == ["NEW"]
+    assert serial_units.lines_over(world) == []
+    world.query(SupplierOrderReceipt).delete()  # what the rules never do
+    assert [(u.line, u.arrived, u.serials) for u in serial_units.lines_over(world)] == [(new, 0, 1)]
 
 
 def test_the_same_serial_on_two_purchases_at_once_goes_in_one(committed: sessionmaker) -> None:
@@ -594,8 +641,8 @@ def test_the_script_only_fails_for_pricing(
     assert "GBP: no se pudo leer" in capsys.readouterr().out
 
 
-def _migrate(eng: Engine, step: str) -> None:
-    spec = importlib.util.spec_from_file_location("serial_units_migration", MIGRATION)
+def _migrate(eng: Engine, step: str, migration: Path = MIGRATION) -> None:
+    spec = importlib.util.spec_from_file_location("serial_units_migration", migration)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     with eng.connect() as conn:
@@ -623,12 +670,15 @@ def test_migration(engine: Engine) -> None:  # noqa: F811 - the fixture above
         "CREATE TABLE usuarios (id INTEGER PRIMARY KEY)",
         "CREATE TABLE operadores (id INTEGER PRIMARY KEY)",
         "CREATE TABLE pedidos_compra (id BIGINT PRIMARY KEY)",
+        "CREATE TABLE supplier_orders (id BIGINT PRIMARY KEY)",
+        "CREATE TABLE supplier_order_lines (id BIGINT PRIMARY KEY)",
         "INSERT INTO usuarios VALUES (1)",
         "INSERT INTO pedidos_compra VALUES (1)",
     ]
     insert = "INSERT INTO serial_units (item_id, serial, usuario_id, pedido_id) VALUES (1, 'a', 1, 1)"
     with throwaway_schema("serial_units", [], parents) as eng:
         _migrate(eng, "upgrade")
+        _migrate(eng, "upgrade", OF_NEW_ORDERS)
         built = _shape(eng)
         built["columns"]["usuario_id"] = ("INTEGER", True)  # 20270208 lets it be empty
         built["columns"]["gbp_is_id"] = ("BIGINT", True)  # 20270213 adds it
@@ -641,5 +691,6 @@ def test_migration(engine: Engine) -> None:  # noqa: F811 - the fixture above
         with eng.begin() as conn:  # deleting a purchase keeps the history
             conn.execute(text("DELETE FROM pedidos_compra"))
             assert conn.execute(text("SELECT serial, pedido_id FROM serial_units")).all() == [("a", None)]
+        _migrate(eng, "downgrade", OF_NEW_ORDERS)
         _migrate(eng, "downgrade")
         assert not inspect(eng).has_table("serial_units")

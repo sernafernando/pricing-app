@@ -1,8 +1,9 @@
 """Units with serial: the stock is the count of serials, always (odoo-roadmap I, section 4).
 
 - Loading a serial adds one unit, taking it out removes one. Nobody types a quantity.
-- A purchase line never has more serials than the units Depósito counted on it (`pedido_compra_ingresos`). When a load
-  brings more, none of it goes in: nobody can guess which ones are left over.
+- A purchase line never has more serials than the units Depósito counted on it (`pedido_compra_ingresos`, or
+  `supplier_order_receipts` in an order made in Pricing, a `NewOrder`: the rules are the same). When a load brings more, none
+  of it goes in: nobody can guess which ones are left over.
 - A number belongs to one unit among all the products. A repeated one is refused, saying who has it.
 - Only the maker's number: Pricing makes none up.
 - A unit ticked on a sale (`services/sale_units`) is not in stock any more, and cannot be taken out from here; one that a
@@ -18,10 +19,11 @@ import unicodedata
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from typing import Literal, NamedTuple, Optional
+from typing import Any, Literal, NamedTuple, Optional, Union
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import (
+    BigInteger,
     ColumnElement,
     Integer,
     Select,
@@ -30,10 +32,12 @@ from sqlalchemy import (
     and_,
     cast,
     func,
+    null,
     or_,
     select,
     text,
     true,
+    union_all,
 )
 from sqlalchemy.dialects.postgresql import array, insert
 from sqlalchemy.orm import Session
@@ -46,6 +50,7 @@ from app.models.pedido_compra_ingresos import PedidoCompraIngreso
 from app.models.producto import ProductoERP
 from app.models.sale_unit import SaleUnit
 from app.models.serial_unit import SerialUnit
+from app.models.supplier_order import COUNT, SupplierOrder, SupplierOrderLine, SupplierOrderReceipt
 from app.models.tb_item import TBItem
 from app.models.tb_item_serials import TbItemSerial
 from app.models.trial_product import FIRST_TRIAL_ITEM, TrialProduct
@@ -74,16 +79,47 @@ class TooManySerials(SerialsRefused):
         )
 
 
+class NewOrder(NamedTuple):
+    """An order made in Pricing (`supplier_orders`), where a purchase of today's is its plain id."""
+
+    id: int
+
+
+Purchase = Union[int, NewOrder]
+
+
+def purchase_of(text: Union[int, str]) -> Purchase:
+    """The purchase as the screens name it: today's by its number, a new one as "N12"."""
+    named = str(text)
+    return NewOrder(int(named[1:])) if named.startswith("N") else int(named)
+
+
+def name_of(purchase: Purchase) -> Union[int, str]:
+    return f"N{purchase.id}" if isinstance(purchase, NewOrder) else purchase
+
+
+def in_turn(purchases: Iterable[Purchase]) -> list[Purchase]:
+    """In the same order for everyone who takes the turn of several, so nobody waits for the other for ever."""
+    return sorted(purchases, key=lambda one: (1, one.id) if isinstance(one, NewOrder) else (0, one))
+
+
 class PurchaseLine(NamedTuple):
     """The line of a purchase, named as `pedido_compra_ingresos` names it. With its product: GBP can change the one of a
-    line already counted. `pedido_id` is empty only when the purchase was deleted."""
+    line already counted. `pedido_id` is empty when the purchase was deleted, and in a new order, that has only the last
+    two."""
 
     pedido_id: Optional[int]
     oc_comp_id: Optional[int]
     oc_bra_id: Optional[int]
     oc_poh_id: Optional[int]
-    pod_id: int
+    pod_id: Optional[int]
     item_id: int
+    supplier_order_id: Optional[int] = None
+    supplier_order_line_id: Optional[int] = None
+
+    @property
+    def purchase(self) -> Optional[Purchase]:
+        return self.pedido_id if self.supplier_order_id is None else NewOrder(self.supplier_order_id)
 
 
 @dataclass(frozen=True)
@@ -177,15 +213,32 @@ def _sold() -> Select:
 
 
 def _arrived() -> Subquery:
-    """Units Depósito counted, by purchase line."""
-    ingreso = PedidoCompraIngreso
-    key = [getattr(ingreso, name) for name in PurchaseLine._fields]
-    return (
-        select(*key, func.sum(ingreso.cantidad_recibida).label("units"))
+    """Units Depósito counted, by purchase line, today's and the new ones."""
+    ingreso, line, receipt = PedidoCompraIngreso, SupplierOrderLine, SupplierOrderReceipt
+    key = [getattr(ingreso, name) for name in PurchaseLine._fields[:6]]
+    todays = (
+        select(
+            *key,
+            cast(null(), BigInteger).label("supplier_order_id"),
+            cast(null(), BigInteger).label("supplier_order_line_id"),
+            func.sum(ingreso.cantidad_recibida).label("units"),
+        )
         .where(ingreso.pod_id.is_not(None), ingreso.item_id.is_not(None))
         .group_by(*key)
-        .subquery()
     )
+    new = (
+        select(
+            *(cast(null(), column.type).label(column.key) for column in key[:5]),
+            line.item_id,
+            line.order_id,
+            line.id,
+            func.sum(receipt.quantity),
+        )
+        .join(receipt, receipt.line_id == line.id)
+        .where(receipt.step == COUNT)
+        .group_by(line.id)
+    )
+    return union_all(todays, new).subquery()
 
 
 def _loaded() -> Subquery:
@@ -195,13 +248,30 @@ def _loaded() -> Subquery:
 
 
 def _same_line(one: Subquery, other: Subquery) -> ColumnElement[bool]:
+    # The purchase by "=", which the database can join by; the rest can be empty on both sides.
     return and_(
-        one.c.pedido_id == other.c.pedido_id,
+        _purchase(one) == _purchase(other),
         *(one.c[name].is_not_distinct_from(other.c[name]) for name in PurchaseLine._fields[1:]),
     )
 
 
-def of_purchase(db: Session, pedido_id: int, only_with_serial: bool = False) -> list[LineUnits]:
+def _purchase(units: Subquery) -> ColumnElement[int]:
+    """One number for each purchase: the new orders' are negative."""
+    return func.coalesce(units.c.pedido_id, -units.c.supplier_order_id)
+
+
+def _of(columns: Any, purchase: Purchase) -> ColumnElement[bool]:
+    if isinstance(purchase, NewOrder):
+        return columns.supplier_order_id == purchase.id
+    return columns.pedido_id == purchase
+
+
+def came_on(purchase: Purchase) -> ColumnElement[bool]:
+    """The units of that purchase."""
+    return _of(SerialUnit, purchase)
+
+
+def of_purchase(db: Session, purchase: Purchase, only_with_serial: bool = False) -> list[LineUnits]:
     """Each line of a purchase that Depósito counted, with its units and its serials; also the products that don't need
     one, unless `only_with_serial`."""
     if only_with_serial:
@@ -210,8 +280,8 @@ def of_purchase(db: Session, pedido_id: int, only_with_serial: bool = False) -> 
     rows = db.execute(
         select(*(arrived.c[name] for name in PurchaseLine._fields), arrived.c.units, func.coalesce(loaded.c.units, 0))
         .outerjoin_from(arrived, loaded, _same_line(arrived, loaded))
-        .where(arrived.c.pedido_id == pedido_id, *([_needs_serial(arrived.c.item_id)] if only_with_serial else ()))
-        .order_by(arrived.c.oc_poh_id, arrived.c.pod_id, arrived.c.item_id)
+        .where(_of(arrived.c, purchase), *([_needs_serial(arrived.c.item_id)] if only_with_serial else ()))
+        .order_by(arrived.c.oc_poh_id, arrived.c.pod_id, arrived.c.supplier_order_line_id, arrived.c.item_id)
     )
     return [LineUnits(PurchaseLine(*line), int(units), serials) for *line, units, serials in rows]
 
@@ -222,27 +292,46 @@ def pending_by_purchase(finished: bool = False) -> Subquery:
     arrived, loaded = _arrived(), _loaded()
     missing = func.sum(func.greatest(arrived.c.units - func.coalesce(loaded.c.units, 0), 0))
     return (
-        select(arrived.c.pedido_id, func.count().label("products"), cast(missing, Integer).label("missing"))
+        select(
+            arrived.c.pedido_id,
+            arrived.c.supplier_order_id,
+            func.count().label("products"),
+            cast(missing, Integer).label("missing"),
+        )
         .outerjoin_from(arrived, loaded, _same_line(arrived, loaded))
         .where(_needs_serial(arrived.c.item_id))
-        .group_by(arrived.c.pedido_id)
+        .group_by(arrived.c.pedido_id, arrived.c.supplier_order_id)
         .having(true() if finished else missing > 0)
         .subquery()
     )
 
 
-def waiting(db: Session, purchases: Select, item_ids: Optional[Iterable[int]] = None) -> list[LineUnits]:
-    """The lines with units without serial of those purchases, of those products or of any."""
+def waiting(
+    db: Session, purchases: Select, orders: Optional[Select] = None, item_ids: Optional[Iterable[int]] = None
+) -> list[LineUnits]:
+    """The lines with units without serial of those purchases of today's and those new orders, of those products or of
+    any."""
     exigir_combos_disponibles(db)
     arrived, loaded = _arrived(), _loaded()
     done = func.coalesce(loaded.c.units, 0)
     rows = select(*(arrived.c[name] for name in PurchaseLine._fields), arrived.c.units, done)
     rows = rows.outerjoin_from(arrived, loaded, _same_line(arrived, loaded)).where(
-        arrived.c.pedido_id.in_(purchases), arrived.c.units > done, _needs_serial(arrived.c.item_id)
+        or_(
+            arrived.c.pedido_id.in_(purchases),
+            *([] if orders is None else [arrived.c.supplier_order_id.in_(orders)]),
+        ),
+        arrived.c.units > done,
+        _needs_serial(arrived.c.item_id),
     )
     if item_ids is not None:
         rows = rows.where(arrived.c.item_id.in_(set(item_ids)))
-    rows = rows.order_by(arrived.c.pedido_id, arrived.c.oc_poh_id, arrived.c.pod_id)
+    rows = rows.order_by(
+        arrived.c.pedido_id,
+        arrived.c.oc_poh_id,
+        arrived.c.pod_id,
+        arrived.c.supplier_order_id,
+        arrived.c.supplier_order_line_id,
+    )
     return [LineUnits(PurchaseLine(*line), int(units), serials) for *line, units, serials in db.execute(rows)]
 
 
@@ -250,11 +339,11 @@ def line_of(unit: SerialUnit) -> PurchaseLine:
     return PurchaseLine(*(getattr(unit, name) for name in PurchaseLine._fields))
 
 
-def loaded_in(db: Session, pedido_id: int) -> tuple[int, int]:
+def loaded_in(db: Session, purchase: Purchase) -> tuple[int, int]:
     """How many serials the purchase has, and of how many products."""
     serials, products = db.execute(
         select(func.count(), func.count(SerialUnit.item_id.distinct())).where(
-            SerialUnit.pedido_id == pedido_id, SerialUnit.removed_at.is_(None)
+            came_on(purchase), SerialUnit.removed_at.is_(None)
         )
     ).one()
     return serials, products
@@ -272,9 +361,9 @@ def load_lines(
     db: Session, lines: Sequence[PurchaseLine], serials: Sequence[str], user: Usuario, operador_id: Optional[int] = None
 ) -> Loaded:
     """`load` over the lines a purchase has of one product: they fill in order."""
-    pedido_id, item_id = lines[0].pedido_id, lines[0].item_id
-    lock_purchase(db, pedido_id)
-    units = [u for u in of_purchase(db, pedido_id) if u.line in lines]
+    purchase, item_id = lines[0].purchase, lines[0].item_id
+    lock_purchase(db, purchase)
+    units = [u for u in of_purchase(db, purchase) if u.line in lines]
     if len(units) < len(lines):
         raise SerialsRefused("Ese producto todavía no se contó en la compra")
     if not needs_serial(db, item_id):
@@ -332,8 +421,8 @@ def load_lines(
 def take_out(db: Session, unit_id: int, user: Usuario, operador_id: Optional[int] = None) -> SerialUnit:
     """The serial was a mistake: one unit less in stock, back to "falta seriar". It stays in the history."""
     # The purchase first, as whoever loads one or undoes the whole control: nobody waits for the other for ever.
-    purchase = db.scalar(select(SerialUnit.pedido_id).where(SerialUnit.id == unit_id))
-    if purchase is not None:
+    first = db.get(SerialUnit, unit_id)
+    if first is not None and (purchase := line_of(first).purchase) is not None:
         lock_purchase(db, purchase)
     unit = db.scalar(
         select(SerialUnit).where(SerialUnit.id == unit_id).with_for_update().execution_options(populate_existing=True)
@@ -350,13 +439,13 @@ def take_out(db: Session, unit_id: int, user: Usuario, operador_id: Optional[int
     return unit
 
 
-def take_out_all(db: Session, pedido_id: int, user: Usuario) -> list[SerialUnit]:
+def take_out_all(db: Session, purchase: Purchase, user: Usuario) -> list[SerialUnit]:
     """Every serial of the purchase, whose turn the caller already has (`lock_purchase`). They stay in the history. If
     some unit is in a sale, sold, delivered or returned, none comes out: `SerialsRefused` says which ones and where."""
     units = list(
         db.scalars(
             select(SerialUnit)
-            .where(SerialUnit.pedido_id == pedido_id, SerialUnit.removed_at.is_(None))
+            .where(came_on(purchase), SerialUnit.removed_at.is_(None))
             .order_by(SerialUnit.id)
             .with_for_update()
             .execution_options(populate_existing=True)
@@ -426,8 +515,8 @@ def lines_over(db: Session) -> list[LineUnits]:
     rows = db.execute(
         select(*(loaded.c[name] for name in PurchaseLine._fields), units, loaded.c.units)
         .outerjoin_from(loaded, arrived, _same_line(loaded, arrived))
-        .where(loaded.c.units > units, loaded.c.pod_id.is_not(None))
-        .order_by(loaded.c.pedido_id, loaded.c.pod_id, loaded.c.item_id)
+        .where(loaded.c.units > units, func.coalesce(loaded.c.pod_id, loaded.c.supplier_order_line_id).is_not(None))
+        .order_by(loaded.c.pedido_id, loaded.c.pod_id, loaded.c.supplier_order_line_id, loaded.c.item_id)
     )
     return [LineUnits(PurchaseLine(*line), int(came), serials) for *line, came, serials in rows]
 
@@ -460,10 +549,13 @@ def gbp_differences(db: Session) -> list[Difference]:
     return [Difference(*row) for row in rows]
 
 
-def lock_purchase(db: Session, pedido_id: int) -> None:
-    """The same turn as counting the purchase and undoing that count (`recepcion_service`)."""
-    order_sell_ins.lock(db, pedido_id)
-    db.execute(select(PedidoCompra.id).where(PedidoCompra.id == pedido_id).with_for_update())
+def lock_purchase(db: Session, purchase: Purchase) -> None:
+    """The same turn as counting the purchase and undoing that count (`recepcion_service`, `supplier_order_reception`)."""
+    if isinstance(purchase, NewOrder):
+        db.execute(select(SupplierOrder.id).where(SupplierOrder.id == purchase.id).with_for_update())
+        return
+    order_sell_ins.lock(db, purchase)
+    db.execute(select(PedidoCompra.id).where(PedidoCompra.id == purchase).with_for_update())
 
 
 def _clean(serials: Sequence[str], result: Loaded) -> dict[str, str]:

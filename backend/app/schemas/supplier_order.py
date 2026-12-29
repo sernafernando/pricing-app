@@ -266,6 +266,16 @@ class AttachmentOut(BaseModel):
     created_at: datetime
 
 
+class UndoWithSerials(_In):
+    serials: int = Field(ge=0, le=1_000_000, description="How many the person was told that come out")
+
+
+class SerialsOut(BaseModel):
+    on: bool = Field(description="They are loaded in Seriar productos: the reception asks for them")
+    loaded: int
+    products: int
+
+
 class ReceptionLine(BaseModel):
     line_id: int
     code: str
@@ -275,6 +285,7 @@ class ReceptionLine(BaseModel):
     ordered: int
     arrived: int
     counted: int
+    serials: int | None = Field(description="The ones it has; empty when it needs none, or they are not loaded here")
 
 
 class ReceptionOut(BaseModel):
@@ -288,6 +299,7 @@ class ReceptionOut(BaseModel):
     responsible_id: int
     missing_text: str | None
     resolution: str | None
+    serials: SerialsOut | None
     lines: list[ReceptionLine]
 
 
