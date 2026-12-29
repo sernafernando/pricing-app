@@ -26,6 +26,7 @@ class Payment:
     amount: Decimal
     date: str
     undone: bool = False
+    draft: bool = False  # somebody took it back to draft in Odoo
     loose: Decimal = Decimal(0)  # what is not matched with an invoice yet
 
 
@@ -48,6 +49,8 @@ def check_payment(asked: Payment, made: Sequence[Payment], left: Decimal) -> str
 
     The caller says which payment of the order it is, as it saw them. So a repeated call, after an answer that was lost,
     finds its own payment instead of making another one."""
+    if any(p.draft for p in made):
+        raise Refused("Un pago de esta compra está en borrador en Odoo. Primero hay que anularlo.")
     same = next((p for p in made if p.position == asked.position), None)
     if same is not None:
         if same.undone:
@@ -55,7 +58,7 @@ def check_payment(asked: Payment, made: Sequence[Payment], left: Decimal) -> str
         if (same.journal_id, same.amount, same.date) != (asked.journal_id, asked.amount, asked.date):
             raise Refused("Esta compra ya tiene otro pago cargado. Actualizá la página y revisalo.")
         return DONE
-    if asked.position != len(made) + 1:
+    if asked.position != max((p.position for p in made), default=0) + 1:
         raise Refused("Los pagos de esta compra cambiaron. Actualizá la página y revisalos.")
     if asked.amount <= 0:
         raise Refused("El importe tiene que ser mayor que cero.")

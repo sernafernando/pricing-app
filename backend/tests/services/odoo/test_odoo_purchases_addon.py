@@ -23,8 +23,8 @@ def bill(total: str, residual: str) -> rules.Bill:
     return rules.Bill(Decimal(total), Decimal(residual))
 
 
-def payment(position: int = 1, amount: str = "100", loose: str = "0", undone: bool = False, journal: int = 7, day="d1"):
-    return rules.Payment(position, journal, Decimal(amount), day, undone, Decimal(loose))
+def payment(position: int = 1, amount: str = "100", loose: str = "0", journal: int = 7, day: str = "d1", **state):
+    return rules.Payment(position, journal, Decimal(amount), day, loose=Decimal(loose), **state)
 
 
 @pytest.mark.parametrize(
@@ -48,6 +48,8 @@ def test_a_payment_can_be_new_or_already_made() -> None:
     # Its answer was lost and it is asked again: nothing is owed any more, and it is not a second payment.
     assert rules.check_payment(payment(), [payment()], Decimal(0)) == rules.DONE
     assert rules.check_payment(payment(2, "21"), [payment()], Decimal(21)) == rules.NEW
+    # The first one was deleted by hand in Odoo.
+    assert rules.check_payment(payment(3, "21"), [payment(2)], Decimal(21)) == rules.NEW
 
 
 @pytest.mark.parametrize(
@@ -60,6 +62,8 @@ def test_a_payment_can_be_new_or_already_made() -> None:
         (payment(1, journal=8), [payment()], "otro pago"),
         (payment(1, day="d2"), [payment()], "otro pago"),
         (payment(), [payment(undone=True)], "anuló"),
+        (payment(), [payment(draft=True)], "borrador"),  # by hand in Odoo: it can be posted again
+        (payment(2), [payment(draft=True)], "borrador"),
     ],
 )
 def test_a_payment_that_is_refused(asked, made, why) -> None:

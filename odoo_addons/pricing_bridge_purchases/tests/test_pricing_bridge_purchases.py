@@ -142,7 +142,28 @@ class TestPricingBridgePurchases(TestArCommon):
         self.orders.pricing_undo_bill(KEY, "00001-00000027")
         self.assertEqual(self.orders.pricing_cancel(KEY)["state"], "cancel")
         self.assertEqual(set(self._order().picking_ids.mapped("state")), {"cancel"})
-        self.assertEqual(self.orders.pricing_cancel("TEST-NONE"), {"state": "absent"})
+
+    def test_an_order_cancelled_before_it_arrived_never_enters(self):
+        for _again in range(2):
+            self.assertEqual(self.orders.pricing_cancel("TEST-LATE"), {"state": "absent"})
+        with self.assertRaises(UserError), self.env.cr.savepoint():
+            self._send(key="TEST-LATE")
+        self.assertFalse(self._order("TEST-LATE"))
+
+    def test_what_is_touched_by_hand_in_odoo(self):
+        self._send()
+        self._pay(amount="100")
+        order = self._order()
+        order.pricing_payment_ids.action_draft()
+        for position in (1, 2):  # it could be posted again, and be paid twice
+            with self.assertRaises(UserError), self.env.cr.savepoint():
+                self._pay(position=position, amount="100")
+        order.pricing_payment_ids.action_post()
+        order.button_cancel()
+        with self.assertRaises(UserError), self.env.cr.savepoint():
+            self.orders.pricing_cancel(KEY)  # it has a payment
+        self.assertTrue(self.orders.pricing_undo_payment(KEY, 1)["payments"][0]["undone"])
+        self.assertEqual((self.orders.pricing_cancel(KEY)["state"], self._caja()), ("cancel", "0.00"))
 
     def test_only_its_own_user_in_its_own_branch(self):
         self._send()
