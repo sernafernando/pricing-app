@@ -4,8 +4,10 @@ the contract of `pricing_bridge_invoice`; every customer, product and number is 
 from __future__ import annotations
 
 import base64
+import hashlib
+import json
 from collections.abc import Callable
-from dataclasses import replace
+from dataclasses import asdict, replace
 from datetime import date
 from decimal import Decimal
 from typing import Any, Optional
@@ -144,7 +146,12 @@ class FakeOdoo:
         if m is None:
             return {"estado": "inexistente", "ambiente": self.ambiente}
         lineas = [linea[2] for linea in m["invoice_line_ids"]]
-        netos = [Decimal(str(li["quantity"])) * Decimal(str(li["price_unit"])) for li in lineas]
+        netos = [
+            Decimal(str(li["quantity"]))
+            * Decimal(str(li["price_unit"]))
+            * (1 - Decimal(str(li.get("discount", 0))) / 100)
+            for li in lineas
+        ]
         total = sum(n * (1 + IVA[li["tax_ids"][0][2][0]] / 100) for n, li in zip(netos, lineas, strict=True))
         emitida = m["estado"] == "emitida"
         return {
@@ -525,3 +532,27 @@ def test_no_pdf_before_it_is_issued(odoo) -> None:
         facturas.emitir(FACTURA)
     with pytest.raises(FacturaNoEmitida, match="PDF"):
         facturas.pdf("PED-1")
+
+
+def test_one_given_for_free_goes_with_its_price_and_100_off(odoo) -> None:
+    free = Renglon(2, "Gastos de envío", Decimal(1), Decimal(0), Decimal(21), Decimal("7024.79"))
+    factura = replace(FACTURA, renglones=(FACTURA.renglones[0], free), total=Decimal("242.00"))
+    assert facturas.emitir(factura).total == Decimal("242.00")
+    lines = [ln for _, _, ln in odoo.movimientos[factura.clave]["invoice_line_ids"]]
+    assert [(ln["price_unit"], ln.get("discount")) for ln in lines] == [(100.0, None), (7024.79, 100.0)]
+    charged = replace(free, precio_neto=Decimal(1))
+    with pytest.raises(ValueError):
+        replace(factura, renglones=(charged,))
+
+
+def test_what_was_already_sent_keeps_its_fingerprint() -> None:
+    """The invoices in Odoo were marked before `waived_price` existed: another one would refuse to go on with them."""
+    content = asdict(FACTURA)
+    for line in content["renglones"]:
+        assert line.pop("waived_price") is None
+
+    def simple(value: object) -> str:
+        return f"{value.normalize():f}" if isinstance(value, Decimal) else str(value)
+
+    before = hashlib.sha256(json.dumps(content, sort_keys=True, default=simple).encode()).hexdigest()
+    assert FACTURA.huella() == before

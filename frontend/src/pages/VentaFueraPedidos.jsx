@@ -12,6 +12,7 @@ import SalesList from '../components/salesList/SalesList';
 import SaleShipments from '../components/shipments/SaleShipments';
 import AvisoOdoo from '../components/ventaFueraPedido/AvisoOdoo';
 import BuscadorOpciones from '../components/ventaFueraPedido/BuscadorOpciones';
+import LineaEnvio from '../components/ventaFueraPedido/LineaEnvio';
 import LineaVenta from '../components/ventaFueraPedido/LineaVenta';
 import TotalesVenta from '../components/ventaFueraPedido/TotalesVenta';
 import { mensajeError } from '../components/ventasFueraPdf/formato';
@@ -28,7 +29,9 @@ import {
   MARKUP,
   VISTAS,
   comoTexto,
+  conProducto,
   cuerpoDeLinea,
+  envioDeLinea,
   nuevaLinea,
   porcentaje,
   problemaDe,
@@ -79,6 +82,7 @@ function aFormulario(pedido, productos) {
     vendedor: pedido.vendedor?.sm_id ?? null,
     nombreVendedor: pedido.vendedor?.nombre ?? null,
     lineas: pedido.lineas.map((l) => {
+      if (l.shipping) return nuevaLinea(l, { lineaId: l.id, fijo: true, envio: envioDeLinea(l.shipping) });
       const producto = actuales.get(l.item_id) ?? {
         item_id: l.item_id,
         codigo: l.codigo,
@@ -277,7 +281,7 @@ export default function VentaFueraPedidos() {
 
   const agregarProducto = (producto) => {
     paseOdoo.elegir({ cust_id: null, item_ids: [producto.item_id] });
-    cambiar({ lineas: [...venta.lineas, nuevaLinea(producto)] });
+    cambiar({ lineas: conProducto(venta.lineas, nuevaLinea(producto)) });
   };
 
   const volver = () => {
@@ -296,7 +300,7 @@ export default function VentaFueraPedidos() {
     setOcupado(true);
     try {
       const { data } = await api.get(`${BASE_URL}/productos/elegidos`, {
-        params: { item_id: [...new Set(pedido.lineas.map((l) => l.item_id))] },
+        params: { item_id: [...new Set(pedido.lineas.filter((l) => !l.shipping).map((l) => l.item_id))] },
         paramsSerializer: { indexes: null },
       });
       mostrar(aFormulario(pedido, data));
@@ -381,7 +385,7 @@ export default function VentaFueraPedidos() {
   const faltantes = [
     !venta.cliente && 'el cliente',
     vendedor === null && 'el vendedor',
-    venta.lineas.length === 0 && 'un producto',
+    !venta.lineas.some((l) => !l.envio) && 'un producto',
   ].filter(Boolean);
 
   const guardar = async () => {
@@ -415,7 +419,11 @@ export default function VentaFueraPedidos() {
         ...v,
         id: data.id,
         actualizadoEl: data.actualizado_el,
-        lineas: v.lineas.map((l, i) => ({ ...l, lineaId: data.lineas[i].id })),
+        lineas: v.lineas.map((l, i) => ({
+          ...l,
+          lineaId: data.lineas[i].id,
+          envio: data.lineas[i].shipping ? envioDeLinea(data.lineas[i].shipping) : null,
+        })),
       }));
       setSinGuardar(false);
       setIntento(false);
@@ -548,7 +556,14 @@ export default function VentaFueraPedidos() {
                     <p className={styles.nota}>Buscá un producto para agregarlo a la venta.</p>
                   ) : (
                     <ul className={styles.lineas}>
-                      {venta.lineas.map((linea, i) => (
+                      {venta.lineas.map((linea, i) => linea.envio ? (
+                        <LineaEnvio
+                          key={linea.clave}
+                          linea={linea}
+                          calculada={calculo.lineaDe(linea)}
+                          onCambiar={(cambio) => cambiarLinea(linea.clave, cambio)}
+                        />
+                      ) : (
                         <LineaVenta
                           key={linea.clave}
                           linea={linea}
@@ -627,6 +642,7 @@ export default function VentaFueraPedidos() {
                   version={venta.actualizadoEl}
                   cancelled={venta.leida?.estado === 'anulado'}
                   unsaved={sinGuardar}
+                  onChange={() => releer(venta.id)}
                 />
               )}
               {venta.id && <DocumentMessages kind="sales_order" documentId={venta.id} version={venta.actualizadoEl} />}

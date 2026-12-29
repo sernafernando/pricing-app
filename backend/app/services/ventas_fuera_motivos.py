@@ -24,6 +24,7 @@ from app.services.clientes_condicion_iva import condicion_iva_efectiva
 from app.services.gbp.clientes import TIPO_DOCUMENTO_GBP
 from app.services.odoo import clientes, clientes_reglas, on_choice
 from app.services.odoo.clientes_carga import read_customers
+from app.services import sale_shipping_charge as shipping
 
 # Those of ARCA that Odoo's invoices were tried with (`odoo/facturas.CODIGOS_IVA`).
 TASAS_IVA = {Decimal(t) for t in ("10.5", "21", "27")}
@@ -63,6 +64,8 @@ def motivos(db: Session, pedido: VentaPedido, cliente: Optional[clientes_reglas.
         if motivo and linea.item_id not in vistos:
             vistos.add(linea.item_id)
             encontrados.append(MotivoOut(texto=f"{linea.descripcion}: {motivo}", item_id=linea.item_id))
+    if shipping.of_no_shipment(db, pedido):
+        encontrados.append(MotivoOut(texto="Cobra un envío que ya no va: corregí la venta para sacarlo"))
     return encontrados + [MotivoOut(texto=texto) for texto in sale_units.reasons(db, pedido)]
 
 
@@ -124,7 +127,10 @@ def _motivos_productos(db: Session, item_ids: Iterable[int]) -> dict[int, Option
     filas = db.execute(
         select(ProductoERP.item_id, ProductoERP.activo, ProductoERP.iva).where(ProductoERP.item_id.in_(item_ids))
     )
-    return de_prueba | {
+    motivos = de_prueba | {
         item_id: motivo_producto(activo, None if iva is None else round(Decimal(str(iva)), 2))
         for item_id, activo, iva in filas
     }
+    if shipping.ITEM in item_ids:  # a service: it is not among the products of GBP that Pricing has
+        motivos[shipping.ITEM] = None
+    return motivos

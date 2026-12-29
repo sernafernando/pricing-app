@@ -19,6 +19,7 @@ let ultimaClave = 0;
 /**
  * A line of the form. Its price is `texto`, as typed in the way `modo` says, or one that came from the server: exact in
  * `valor` (the order's price or markup spread over the lines), or the saved line's (`lineaId`), with its cost of then.
+ * `envio`: only of the shipping's line (`LineaEnvio`).
  */
 export function nuevaLinea(producto, datos = {}) {
   ultimaClave += 1;
@@ -32,6 +33,7 @@ export function nuevaLinea(producto, datos = {}) {
     lineaId: null,
     fijo: false,
     delPedido: null,
+    envio: null,
     ...datos,
   };
 }
@@ -66,6 +68,10 @@ export const tienePrecio = (linea) => linea.lineaId !== null || valorDe(linea) !
 
 /** What is wrong with a line, or null. */
 export function problemaDe(linea) {
+  if (linea.envio) {
+    const { precio, bonificado } = linea.envio;
+    return !bonificado && precio !== null && aValor(CON_IVA, precio) === null ? ejemploDe(CON_IVA) : null;
+  }
   if (linea.producto.motivo) return linea.producto.motivo;
   if (cantidadDe(linea) === null) return 'Cantidad: un número entero desde 1';
   if (!tienePrecio(linea)) return linea.texto.trim() ? ejemploDe(linea.modo) : 'Falta el precio';
@@ -75,6 +81,7 @@ export function problemaDe(linea) {
 /** The line as the API takes it, or null while it cannot be sent. Without a price it is sent too: what the product has
  * (whether its markup can be used) does not depend on it. */
 export function cuerpoDeLinea(linea) {
+  if (linea.envio) return problemaDe(linea) ? null : cuerpoDelEnvio(linea);
   const cantidad = cantidadDe(linea);
   if (linea.producto.motivo || cantidad === null) return null;
   const comun = { item_id: linea.producto.item_id, cantidad, fijo: linea.fijo };
@@ -82,6 +89,23 @@ export function cuerpoDeLinea(linea) {
   const valor = valorDe(linea);
   return valor === null ? comun : { ...comun, modo: linea.modo, valor };
 }
+
+const cuerpoDelEnvio = ({ producto, lineaId, envio: { precio, bonificado } }) => ({
+  item_id: producto.item_id,
+  cantidad: 1,
+  linea_id: lineaId,
+  shipping: { price: precio === null ? null : aValor(CON_IVA, precio), waived: bonificado },
+});
+
+/** The shipping's part of a saved line, as the form holds it. */
+export const envioDeLinea = (shipping) => ({
+  precio: shipping.price_by_hand ? comoTexto(CON_IVA, shipping.price) : null,
+  bonificado: shipping.waived,
+  guardado: shipping,
+});
+
+/** With one more product. The shipping stays at the end, as the server saves it. */
+export const conProducto = (lineas, linea) => [...lineas.filter((l) => !l.envio), linea, ...lineas.filter((l) => l.envio)];
 
 /**
  * The change for a new quantity. An amount given by the order's price was for the quantity of then: the line stays with

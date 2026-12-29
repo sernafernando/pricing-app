@@ -40,6 +40,9 @@ const esVerdadero = (valor) => valor === true || valor === 'true' || valor === '
 function resumenFiltros(filtros = {}) {
   const partes = [];
   if (filtros.buscar) partes.push(`N° de envío: ${filtros.buscar}`);
+  if (filtros.fecha_despacho) {
+    partes.push(`Despacho ${filtros.fecha_despacho.slice(8, 10)}/${filtros.fecha_despacho.slice(5, 7)}`);
+  }
   if (filtros.preset) partes.push(`Preset: ${filtros.preset}`);
   const tamano = TAMANOS.find((t) => t.key === filtros.tamano)?.label;
   if (tamano) partes.push(tamano);
