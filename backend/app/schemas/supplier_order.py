@@ -6,12 +6,15 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import Annotated, Any, Literal, Self
 
+from fastapi import Path
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 Currency = Literal["ARS", "USD"]
 Status = Literal["borrador", "pendiente_aprobacion", "aprobado", "rechazado", "cancelado"]
 AttachmentKind = Literal["factura", "presupuesto", "comprobante", "otro"]
 Id = Annotated[int, Field(gt=0, le=2_147_483_647)]
+# In the address: a number the column can't hold is a 422.
+OrderId = Annotated[int, Path(gt=0, le=9_223_372_036_854_775_807)]
 Rate = Annotated[Decimal, Field(gt=0, max_digits=18, decimal_places=6)]
 
 
