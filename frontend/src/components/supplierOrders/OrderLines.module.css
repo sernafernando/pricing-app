@@ -32,6 +32,14 @@
   color: var(--cf-text-primary);
 }
 
+.actions {
+  margin-top: var(--spacing-sm);
+}
+
+.icon {
+  flex-shrink: 0;
+}
+
 /* Wider than today's forms: the table of products goes inside. */
 .dialog.dialog {
   max-width: 860px;

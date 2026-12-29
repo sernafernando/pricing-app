@@ -5,7 +5,7 @@ import { cdp, page, userEvent } from 'vitest/browser';
 import { MemoryRouter } from 'react-router-dom';
 import { setTheme } from './visualHelpers';
 import ComprasNuevas from '../../pages/ComprasNuevas';
-import { answer, ORDERS } from '../supplierOrdersFixtures';
+import { answer, detailOf, NEW_IN_ODOO, ORDERS, PESOS_ORDER } from '../supplierOrdersFixtures';
 import api from '../../services/api';
 
 vi.mock('../../contexts/PermisosContext', () => ({ usePermisos: () => ({ tienePermiso: () => true }) }));
@@ -20,9 +20,16 @@ const press = (name) => userEvent.click(page.getByRole('button', { name, exact: 
 
 beforeEach(() => {
   api.get.mockImplementation(async (url) => ({ data: answer(url) }));
+  api.post.mockReset();
   document.head.append(Object.assign(document.createElement('style'), { textContent: '*{box-sizing:border-box}' })); // the app's own reset
   Object.assign(document.body.style, { background: 'var(--cf-bg-app)', margin: '0' });
 });
+
+const approved = detailOf(PESOS_ORDER);
+const NOT_SENT = {
+  ...approved,
+  events: [{ ...approved.events[0], id: 4, kind: 'no_enviado_a_odoo', data: { reason: 'El proveedor: no está en Odoo.' } }, ...approved.events],
+};
 
 const SCREENS = [
   ['1-pedidos', '/', async () => {}],
@@ -39,6 +46,22 @@ const SCREENS = [
     await press('Corregir');
     await userEvent.fill(page.getByLabelText('Cantidad de Monitor de prueba 24"'), '8');
   }],
+  ['7-factura-y-pagos', '/?pedido=15', async () => {}],
+  ['9-cancelacion-por-la-mitad', '/?pedido=15', async () => {}],
+  ['10-aprobacion-lenta', '/', async () => {
+    api.post.mockReturnValue(new Promise(() => {}));
+    await press('Aprobar');
+    await wait(2200);
+  }],
+  ['11-aprobado-sin-llegar-a-odoo', '/', async () => {
+    api.post.mockResolvedValue({ data: NOT_SENT });
+    await press('Aprobar');
+  }],
+  ['12-detalle-sin-llegar-a-odoo', '/?pedido=15', async () => {}],
+  ['8-registrar-pago', '/?pedido=15', async () => {
+    await press('Registrar pago');
+    await userEvent.selectOptions(page.getByLabelText('Fuente de fondos *'), '46');
+  }],
 ];
 
 const overlap = (a, b) => a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1;
@@ -48,6 +71,13 @@ it.each([1440, 390].flatMap((width) => ['light', 'dark'].flatMap((theme) => SCRE
   async (width, theme, name, path, open) => {
     await page.viewport(1440, 1000);
     setTheme(theme);
+    if (name.startsWith('9-')) {
+      api.get.mockImplementation(async (url) => ({ data: url.endsWith('/odoo') ? { ...NEW_IN_ODOO, status: 'cancelled' } : answer(url) }));
+    }
+    if (name.startsWith('12-')) {
+      const absent = { ...NEW_IN_ODOO, status: 'absent' };
+      api.get.mockImplementation(async (url) => ({ data: url.endsWith('/odoo') ? absent : url.endsWith('/15') ? NOT_SENT : answer(url) }));
+    }
     await render(<MemoryRouter initialEntries={[path]}><ComprasNuevas /></MemoryRouter>);
     await wait(400);
     await open();

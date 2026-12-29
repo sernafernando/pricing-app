@@ -43,5 +43,17 @@ export const rateOf = (order) => plain(order?.exchange_rate);
 export const withCurrent = (options, id, name) =>
   !id || options.some((o) => o.id === Number(id)) ? options : [...options, { id: Number(id), name: name || `#${id}` }];
 
+const SENDING = ['enviado_a_odoo', 'no_enviado_a_odoo', 'sin_respuesta_de_odoo'];
+/** Why the last time an order was sent to Odoo it did not get there; null if it did, or if it was never sent. */
+export const whyNotSent = (order) => {
+  // The newest comes first. Without an answer, an invoice or a payment is written with the same kind.
+  const last = order?.events?.find(({ kind, data }) => SENDING.includes(kind) && (data.tried ?? 'enviado_a_odoo') === 'enviado_a_odoo');
+  if (last?.kind === 'no_enviado_a_odoo') return last.data.reason;
+  return last?.kind === 'sin_respuesta_de_odoo' ? 'Odoo no contestó y no se sabe si llegó.' : null;
+};
+
 /** "2027-01-28" as it is read here. By its parts: as a date it would be the day before. */
 export const day = (iso) => (iso ? iso.split('-').reverse().join('/') : '—');
+
+/** Today in Argentina, as a date field holds it: in UTC it is already tomorrow at night. */
+export const today = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Argentina/Buenos_Aires' }).format(new Date());

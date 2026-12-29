@@ -15,7 +15,9 @@ import styles from '../compras/TabPedidosCompra.module.css';
 import OrderDetail from './OrderDetail';
 import OrderForm from './OrderForm';
 import ReasonDialog from './ReasonDialog';
-import { day, URL } from './orderFields';
+import SlowApproval from './SlowApproval';
+import { day, whyNotSent, URL } from './orderFields';
+import { postStep } from './postStep';
 
 const PAGE_SIZE = 50;
 const STATES = [
@@ -74,7 +76,7 @@ const CELLS = {
   total: (o) => <Total order={o} />,
   terms: (o) => <span className={styles.tdSecondary}>{o.payment_terms || '—'}</span>,
   date: (o) => <PaymentDate order={o} />,
-  status: (o) => <EstadoBadge variant="pedido" ejePago estado={o.status} />,
+  status: (o) => <EstadoBadge variant="new_order" estado={o.status} />,
 };
 
 /** The orders made in Pricing: list, filters and the steps of each one. The detail opens with `?pedido=<id>`. */
@@ -92,7 +94,7 @@ export default function OrdersTab() {
   const [list, setList] = useState(null);
   const [error, setError] = useState(null);
   const [stepError, setStepError] = useState(null);
-  const [running, setRunning] = useState(null); // the id of the order whose step is running
+  const [running, setRunning] = useState([]); // {id, number, path} of each step that is running: approving may take
   const [form, setForm] = useState(null); // {order}
   const [asking, setAsking] = useState(null); // {order, step, title, reject}
 
@@ -149,14 +151,16 @@ export default function OrdersTab() {
     );
 
   const step = async (order, path) => {
-    setRunning(order.id);
+    setRunning((now) => [...now, { id: order.id, number: order.number, path }]);
     setStepError(null);
     try {
-      await api.post(`${URL}/${order.id}/${path}`, {});
+      const { data } = await postStep(`${URL}/${order.id}/${path}`, {});
+      const why = path === 'aprobar' && whyNotSent(data);
+      if (why) setStepError(`${order.number} quedó aprobado, pero hubo un problema con Odoo: ${why} Se puede enviar desde su detalle.`);
     } catch (err) {
-      setStepError(apiErrorMessage(err, `No se pudo cambiar el pedido ${order.number}.`));
+      setStepError(`${order.number}: ${apiErrorMessage(err, 'no se pudo cambiar el pedido.')}`);
     }
-    setRunning(null);
+    setRunning((now) => now.filter((one) => one.id !== order.id));
     readAgain(); // after a refusal too: somebody else may have moved it
   };
 
@@ -190,7 +194,7 @@ export default function OrdersTab() {
         {[[Eye, 'Ver detalle', styles.iconBtn, () => show(order.id)], ...(steps[order.status] || [])].map((action) => {
           const [Icon, label, look, run] = action;
           return (
-            <button key={label} type="button" className={look} onClick={run} disabled={running === order.id} aria-label={label} title={label}>
+            <button key={label} type="button" className={look} onClick={run} disabled={running.some((one) => one.id === order.id)} aria-label={label} title={label}>
               <Icon size={14} />
             </button>
           );
@@ -211,6 +215,7 @@ export default function OrdersTab() {
   const search = (name, placeholder) => (
     <SearchInput value={filters[name]} onChange={(text) => filter(name, text)} placeholder={placeholder} size="sm" className={styles.searchWrapper} />
   );
+  const approving = running.filter((one) => one.path === 'aprobar').map((one) => one.number);
   const pages = Math.ceil((list?.total ?? 0) / PAGE_SIZE);
   const { companies, suppliers, creators } = options ?? NO_OPTIONS;
 
@@ -237,6 +242,7 @@ export default function OrdersTab() {
       </FiltersBar>
 
       {(error || stepError) && <div className={styles.errorBanner} role="alert">{error || stepError}</div>}
+      {approving.length > 0 && <SlowApproval numbers={approving} />}
       {!list && !error && <LoadingBlock text="Cargando pedidos…" />}
       {list && !error && (
         <>
@@ -280,9 +286,12 @@ export default function OrdersTab() {
         <ReasonDialog
           title={asking.title}
           reject={asking.reject}
-          onClose={() => setAsking(null)}
+          onClose={() => {
+            setAsking(null);
+            readAgain(); // it may have been done without its answer arriving
+          }}
           onConfirm={async (body) => {
-            await api.post(`${URL}/${asking.order.id}/${asking.step}`, body);
+            await postStep(`${URL}/${asking.order.id}/${asking.step}`, body);
             setAsking(null);
             readAgain();
           }}
