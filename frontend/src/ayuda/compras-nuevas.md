@@ -19,9 +19,16 @@ Sirve para armar en Pricing el pedido a un proveedor, con sus productos y costos
 
 ## El pedido aprobado
 
-Tocá **Ver detalle** para ver los productos, los datos del pago y el historial.
+Tocá **Ver detalle** para ver los productos, los archivos, los datos del pago y el historial.
 
 - **Imprimir** abre el pedido para el proveedor.
 - **Corregir** cancela el pedido y crea otro con los cambios. Si cambian los productos, las cantidades, los costos o el total, hay que aprobarlo de nuevo.
 - **Editar TC** cambia el tipo de cambio de un pedido en dólares y pide el motivo.
 - Para **Cancelar** un pedido aprobado hay que decir el motivo.
+
+## Los archivos del pedido
+
+En **Adjuntos**, dentro del detalle, se guardan el presupuesto, la factura o el comprobante, en cualquier estado del pedido. Acepta PDF, imágenes, Word y Excel.
+
+- Quien puede ver el pedido puede verlos y descargarlos. Para subir o eliminar hace falta el permiso de gestionar.
+- Al **Corregir** un pedido, el nuevo queda con los mismos archivos.
