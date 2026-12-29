@@ -288,7 +288,12 @@ UI_FILTERS: dict[str, ToolFilters] = {
         has_tienda=True,
     ),
     "metricas_board_envios": ToolFilters("Métricas ML › Envíos", METRICAS_COMMON, has_tienda=True),
-    "metricas_board_ranking_marcas": ToolFilters("Métricas ML › Ranking de marcas", METRICAS_COMMON, has_tienda=True),
+    "metricas_board_ranking_marcas": ToolFilters(
+        "Métricas ML › Ranking de marcas",
+        METRICAS_COMMON,
+        has_tienda=True,
+        other={"only_rows": "the same rows without the KPIs and counts: shorter answer, never fewer brands"},
+    ),
     "metricas_board_vendedores": ToolFilters(
         "Métricas › Por fuera › Vista Por vendedor", METRICAS_COMMON, has_tienda=True
     ),
