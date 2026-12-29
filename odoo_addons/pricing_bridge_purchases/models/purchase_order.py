@@ -157,6 +157,11 @@ class PurchaseOrder(models.Model):
 
     # --- The supplier's invoice ------------------------------------------------------------------------------------
 
+    def _pricing_invoice_a(self):
+        return self._pricing_only(
+            "l10n_latam.document.type", [("code", "=", INVOICE_A), ("country_id.code", "=", "AR")], "La factura A"
+        )
+
     def _pricing_bills(self):
         return self.order_line.invoice_lines.move_id.filtered(
             lambda move: move.state == "posted" and move.move_type == "in_invoice"
@@ -169,9 +174,7 @@ class PurchaseOrder(models.Model):
     def pricing_bill(self, key, number, date):
         """Enters and posts the supplier's invoice A for the whole order, and matches what was already paid."""
         order = self._pricing_take(key)
-        document = order._pricing_only(
-            "l10n_latam.document.type", [("code", "=", INVOICE_A), ("country_id.code", "=", "AR")], "La factura A"
-        )
+        document = order._pricing_invoice_a()
         number = document._format_document_number(number)
         bills = order._pricing_bills()
         if bills:
@@ -216,9 +219,13 @@ class PurchaseOrder(models.Model):
     def pricing_undo_bill(self, key, number):
         """Cancels that invoice. What was paid of it stays paid, without an invoice."""
         order = self._pricing_take(key)
-        bills = order._pricing_bills().filtered(lambda move: move.l10n_latam_document_number == number)
-        if bills:
-            bills.button_cancel()
+        number = order._pricing_invoice_a()._format_document_number(number)
+        entered = order.order_line.invoice_lines.move_id.filtered(
+            lambda move: move.move_type == "in_invoice" and move.l10n_latam_document_number == number
+        )
+        if not entered:
+            raise UserError(f"La compra no tiene la factura {number} en Odoo.")
+        (entered & order._pricing_bills()).button_cancel()  # nothing, if it was already cancelled
         return order._pricing_state()
 
     # --- Payments --------------------------------------------------------------------------------------------------

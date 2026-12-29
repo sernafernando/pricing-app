@@ -134,7 +134,10 @@ class TestPricingBridgePurchases(TestArCommon):
         self.assertEqual((state["owed"], state["payments"][0]["undone"], self._caja()), ("121.00", True, "0.00"))
         self.assertEqual(self._pay(position=2)["owed"], "0.00")
         self.orders.pricing_undo_payment(KEY, 2)
-        self.assertEqual(self.orders.pricing_undo_bill(KEY, "00001-00000027")["bills"], [])
+        with self.assertRaises(UserError), self.env.cr.savepoint():
+            self.orders.pricing_undo_bill(KEY, "1-72")  # not one of its invoices
+        for number in ("1-27", "00001-00000027"):  # as it was typed, and again
+            self.assertEqual(self.orders.pricing_undo_bill(KEY, number)["bills"], [])
         self.assertEqual(self.orders.pricing_bill(KEY, "1-27", DAY)["owed"], "121.00")  # the same number again
         self.orders.pricing_undo_bill(KEY, "00001-00000027")
         self.assertEqual(self.orders.pricing_cancel(KEY)["state"], "cancel")
