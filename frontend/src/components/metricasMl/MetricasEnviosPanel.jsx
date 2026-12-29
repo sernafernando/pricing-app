@@ -23,14 +23,16 @@ export default function MetricasEnviosPanel({ params, note = null }) {
 
   useEffect(() => {
     if (!open) return undefined;
+    const controller = new AbortController();
     let current = true;
     setState({ rows: null, error: false });
     api
-      .get(URL, { params: request })
+      .get(URL, { params: request, signal: controller.signal })
       .then(({ data }) => current && setState({ rows: data.rows, error: false }))
       .catch(() => current && setState({ rows: null, error: true }));
     return () => {
       current = false;
+      controller.abort();
     };
   }, [open, request]);
 

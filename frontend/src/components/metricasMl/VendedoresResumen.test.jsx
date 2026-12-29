@@ -48,7 +48,7 @@ describe('VendedoresResumen', () => {
   it("asks the summary with the page's filters and shows one row per salesperson, the total last", async () => {
     render(<VendedoresResumen params={PARAMS} costo="costo_d" />);
     expect(await screen.findByRole('cell', { name: 'Vendedora Uno' })).toBeInTheDocument();
-    expect(api.get).toHaveBeenCalledWith('/ml-metricas/board/vendedores', { params: PARAMS });
+    expect(api.get).toHaveBeenCalledWith('/ml-metricas/board/vendedores', { params: PARAMS, signal: expect.anything() });
     expect(rowsText()).toEqual(['Vendedora Uno', 'Vendedor Dos', 'Total']);
     const total = screen.getAllByRole('row').at(-1);
     expect(within(total).getByText('$ 7.500,00')).toBeInTheDocument();

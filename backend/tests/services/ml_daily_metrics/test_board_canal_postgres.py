@@ -1077,3 +1077,31 @@ class TestEnvioVinculado:
         assert [(r.total_gauss, r.operaciones, r.unidades) for r in [*filas, total]] == [(176, 1, 2)] * 2
         assert [(c.total_gauss, c.compras) for c in clientes] == [(176, 1)]
         assert [linea.articulo for linea in compra.lineas] == ["MONITOR EJEMPLO 24"]
+
+
+@pytest.mark.parametrize("canal", ["ml", "fuera", "todo"])
+@pytest.mark.parametrize("sort", ["operations", "gross", "units", "total_gauss", "markup"])
+def test_the_ranking_alone_answers_the_same_rows(client, db, canal, sort):
+    """`only_rows` (owner 29/12, Métricas slow) leaves out the KPIs and the chip counts, never a figure of a brand."""
+    _products(db)
+    _doc(db, date(2026, 9, 10), "2420", [_monitor("2000", "1600", cantidad="2")])
+    _doc(db, date(2026, 9, 12), "2210", [_libro("2000", "1500")])
+    _ml_sale(db, MONITOR, "MLA1", date(2026, 9, 11))
+    _pub(db, 1, "MLA1", MONITOR, 57997)
+    params = {"canal": canal, "sort": sort, "sort_dir": "desc"}
+
+    whole = _get(client, f"{URL}/ranking-marcas", **params)
+    alone = _get(client, f"{URL}/ranking-marcas", only_rows="true", **params)
+
+    assert whole["rows"]
+    assert alone == {"rows": whole["rows"]}
+
+
+def test_the_ranking_alone_hides_the_same_figures(conn, db, monkeypatch):
+    _products(db)
+    _doc(db, date(2026, 9, 10), "2420", [_monitor("2000", "1600", cantidad="2")])
+    for hidden in ("ventas_fuera.ver_ganancia", "ventas_fuera.ver_costo", "ventas_fuera.ver_markup"):
+        client = _client(conn, monkeypatch, PERMISOS - {hidden})
+        params = {"canal": "fuera", "sort": "gross", "sort_dir": "desc"}
+        whole = _get(client, f"{URL}/ranking-marcas", **params)
+        assert _get(client, f"{URL}/ranking-marcas", only_rows="true", **params) == {"rows": whole["rows"]}

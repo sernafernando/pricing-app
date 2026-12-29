@@ -10,6 +10,7 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstra
 
 Currency = Literal["ARS", "USD"]
 Status = Literal["borrador", "pendiente_aprobacion", "aprobado", "rechazado", "cancelado"]
+AttachmentKind = Literal["factura", "presupuesto", "comprobante", "otro"]
 Id = Annotated[int, Field(gt=0, le=2_147_483_647)]
 Rate = Annotated[Decimal, Field(gt=0, max_digits=18, decimal_places=6)]
 
@@ -192,3 +193,15 @@ class OrderDetail(OrderSummary):
     corrected_by_number: str | None
     lines: list[LineOut]
     events: list[EventOut]
+
+
+class AttachmentOut(BaseModel):
+    """With today's names: the screen that shows it is the same (`AdjuntosPanel`)."""
+
+    id: int
+    nombre_archivo: str
+    mime_type: str
+    tamano_bytes: int
+    tipo: AttachmentKind | None
+    subido_por_nombre: str | None
+    created_at: datetime

@@ -29,7 +29,7 @@ Rules (owner, vpf-metricas-canal S2-S12):
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import Any, List, Optional, Tuple
@@ -98,6 +98,8 @@ class FueraScope:
     # metricas-vendedor-scope S2: the stored seller names the user may see (None: every seller; empty: none), on
     # every line, option and count, unlike `vendedores` (the user's own filter).
     alcance: Optional[Tuple[str, ...]] = None
+    # `documents()` already read into a temporary table: every read of the request takes it (None: each builds its own).
+    documentos: Any = field(default=None, compare=False)
 
 
 def _en_alcance(query: Any, vendedor: Any, scope: FueraScope) -> Any:
@@ -224,6 +226,16 @@ def _documents() -> Any:
     return union_all(lineas, _envios_vinculados()).subquery("fuera_docs")
 
 
+def documents() -> Any:
+    """Every counted fuera line as a SELECT, for the request's table (`FueraScope.documentos`): building them is most of
+    each fuera read (window sums, sellers, combos, shipments), and a board request makes about ten."""
+    return select(_documents())
+
+
+def _read(scope: FueraScope) -> Any:
+    return _documents() if scope.documentos is None else scope.documentos
+
+
 def _envios_vinculados() -> Any:
     """The tied shipments with `_documents()`'s columns, in its order."""
     e = envios_vinculados.filas()
@@ -317,7 +329,7 @@ def fuera_lines(
     `order_id` (NULL: no ML order) and `group_key` (the document); `tp` adds
     the TP shares (NULL: never a TP-store sale); `net` adds `gross_net` LAST (the Venta without VAT: canal=fuera
     only, never in the UNION with the ML lines)."""
-    d = _documents()
+    d = _read(scope)
     group_date = _group_date(d.c.fecha, sqlite)
     ars = d.c.moneda == "ARS"
     cost = _cost(d, scope.costo)
@@ -362,7 +374,7 @@ def fuera_last_sales(scope: FueraScope, *, sqlite: bool, product: Optional[int] 
     """`product`, `mla`, `last_at` of every fuera pair over ALL history (like `sales.last_sales`), plus what names a
     row without a productos_erp product: `fuera_title` (the article text) and `fuera_codigo` (its code, NULL on manual
     lines)."""
-    d = _documents()
+    d = _read(scope)
     query = select(
         d.c.product.label("product"),
         literal(FUERA_MLA).label("mla"),
@@ -379,7 +391,7 @@ def fuera_last_sales(scope: FueraScope, *, sqlite: bool, product: Optional[int] 
 def fuera_options(scope: FueraScope, *, sqlite: bool, ranges: List[Range]) -> Tuple[Any, Any]:
     """The empresa and vendedor option lists of the fuera lines of `ranges` (S15): each narrowed by the OTHER one's
     filter, never by its own, like the board's chips. Two one-column SELECTs of distinct values."""
-    d = _documents()
+    d = _read(scope)
     in_period = _in_ranges(_group_date(d.c.fecha, sqlite), ranges)
 
     def options(column: Any, other: Any, values: Tuple[str, ...]) -> Any:
@@ -404,7 +416,7 @@ def fuera_kpi_lines(scope: FueraScope, *, sqlite: bool, ranges: List[Range]) -> 
     (`gross_net`), and its Total
     Gauss and cost on the OTHER cost basis (`otro_costo`): `otro_margin` / `otro_mcosto`, by the board's rule (ARS
     lines with a cost only)."""
-    d = _documents()
+    d = _read(scope)
     ars = d.c.moneda == "ARS"
     cost = _cost(d, otro_costo(scope.costo))
     counted = _counted(d)
@@ -427,7 +439,7 @@ def fuera_kpi_lines(scope: FueraScope, *, sqlite: bool, ranges: List[Range]) -> 
 def fuera_empresa_documentos(scope: FueraScope, *, sqlite: bool, ranges: List[Range]) -> Any:
     """`empresa`, `documentos`: the period's fuera documents per company, narrowed by the vendedor filter, never by
     the empresa one (like the empresa options, S15)."""
-    d = _documents()
+    d = _read(scope)
     query = (
         select(d.c.empresa, func.count(func.distinct(d.c.operacion_id)).label("documentos"))
         .where(_in_ranges(_group_date(d.c.fecha, sqlite), ranges))
@@ -441,7 +453,7 @@ def fuera_empresa_documentos(scope: FueraScope, *, sqlite: bool, ranges: List[Ra
 def fuera_vendedor_documentos(scope: FueraScope, *, sqlite: bool, ranges: List[Range]) -> Any:
     """`vendedor`, `documentos`: the period's fuera documents per salesperson, narrowed by the empresa filter, never by
     the vendedor one (like the vendedor options, S15)."""
-    d = _documents()
+    d = _read(scope)
     query = (
         select(d.c.vendedor, func.count(func.distinct(d.c.operacion_id)).label("documentos"))
         .where(_in_ranges(_group_date(d.c.fecha, sqlite), ranges))
@@ -526,7 +538,7 @@ def fuera_vendedor_lines(scope: FueraScope, *, sqlite: bool, ranges: List[Range]
     L4-L6, L9) reads the same lines plus the document's type (`Nc` = a return: negative units and amounts), the
     customer's printed name and GBP code, the document's business moment and the line's printed article (a customer's
     purchases, D1), and `envio_vinculado`, a row that is our shipping cost and nothing the customer bought."""
-    d = _documents()
+    d = _read(scope)
     group_date = _group_date(d.c.fecha, sqlite)
     ars = d.c.moneda == "ARS"
     cost = _cost(d, scope.costo)
@@ -582,6 +594,7 @@ __all__ = [
     "condicion_venta_label",
     "operacion_condicion",
     "FueraScope",
+    "documents",
     "cliente_key",
     "consumidor_final",
     "fuera_vendedor_lines",

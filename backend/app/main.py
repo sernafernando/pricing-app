@@ -92,6 +92,7 @@ from app.routers import (
     administracion_cheques,
     administracion_compras,
     supplier_order_money,
+    supplier_order_attachments,
     supplier_orders,
     administracion_impuestos,
     administracion_padron_arca,
@@ -580,6 +581,7 @@ app.include_router(administracion_caja.router, prefix="/api", tags=["Administrac
 app.include_router(administracion_compras.router, prefix="/api", tags=["Administración - Compras"])
 app.include_router(supplier_orders.router, prefix="/api", tags=["Administración - Compras nuevas"])
 app.include_router(supplier_order_money.router, prefix="/api", tags=["Administración - Compras nuevas"])
+app.include_router(supplier_order_attachments.router, prefix="/api", tags=["Administración - Compras nuevas"])
 app.include_router(administracion_cheques.router, prefix="/api", tags=["Administración - Cheques"])
 
 # ── Tickets module ────────────────────────────────────────────────
