@@ -52,6 +52,7 @@ export function buildMenuSections({ tienePermiso, tieneTitularidades = false }) 
       { label: 'Preparación', path: '/pedidos-preparacion', permiso: 'ordenes.ver_preparacion' },
       { label: 'Producción', path: '/produccion', permiso: 'produccion.ver_combos' },
       { label: 'Prearmado', path: '/prearmado', permiso: 'produccion.prearmar_combos' },
+      { label: 'Seriar productos', path: '/seriar-productos', permiso: 'deposito.load_serials', badge: 'Nuevo' },
       { label: 'Turbo', path: '/turbo-routing', permiso: 'ordenes.gestionar_turbo_routing' },
       { label: 'Configuración', path: '/config-operaciones', permiso: 'envios_flex.config' },
       { label: 'Reescribir ^LH', path: '/etiquetas/reescribir-lh', permiso: 'etiquetas.reescribir_lh' },

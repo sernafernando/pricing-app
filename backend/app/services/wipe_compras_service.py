@@ -21,6 +21,8 @@ Las tablas se borran en orden FK-safe (hijos antes que padres):
     (RESTRICT). Debe ir ANTES de pedidos_compra.
   - pedido_compra_arribo_progreso → tandas pre-control de arribo/retiro; pedido_id →
     pedidos_compra.id (RESTRICT). Debe ir ANTES de pedidos_compra.
+  - serial_units → las series de las unidades que llegaron en esas compras; pedido_id es SET NULL, pero sin su compra
+    seguirían contando como stock. Las unidades sueltas, que no llegaron en ninguna compra, quedan.
   - pedidos_compra → tabla cabecera; va al final del bloque compras.
   - caja_documentos, caja_movimientos, banco_movimientos → últimas, ya sin hijos.
 
@@ -75,8 +77,12 @@ TABLAS_COMPRAS_SIEMPRE = [
     "notas_credito_local",
     "pedido_compra_ingresos",
     "pedido_compra_arribo_progreso",
+    "serial_units",
     "pedidos_compra",
 ]
+
+# Tables that also hold rows of nobody's purchase: only these go.
+SOLO_DE_COMPRAS = {"serial_units": "pod_id IS NOT NULL"}
 
 TABLAS_CAJA_BANCO = [
     "caja_documentos",
@@ -129,7 +135,8 @@ def wipe_compras(session: Session, *, incluir_caja_banco: bool) -> dict[str, int
     )
 
     for tabla in tablas:
-        row = session.execute(text(f"DELETE FROM {tabla}"))  # noqa: S608
+        filtro = f" WHERE {SOLO_DE_COMPRAS[tabla]}" if tabla in SOLO_DE_COMPRAS else ""
+        row = session.execute(text(f"DELETE FROM {tabla}{filtro}"))  # noqa: S608
         filas = row.rowcount if row.rowcount is not None else 0
         resultado[tabla] = filas
         logger.warning("wipe_compras: DELETE FROM %s → %d filas", tabla, filas)

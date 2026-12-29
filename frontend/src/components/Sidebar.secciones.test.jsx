@@ -76,6 +76,7 @@ describe('Sidebar sections', () => {
       'Preparación',
       'Producción',
       'Prearmado',
+      'Seriar productos',
       'Configuración',
       'Reescribir ^LH',
       'Gestión Full',

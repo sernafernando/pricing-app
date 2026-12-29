@@ -1,0 +1,178 @@
+"""The screen "Seriar productos" (odoo-roadmap I, capture 1): which purchases wait for serials, and one of them.
+
+OFF until `serials.since` holds a date (`scripts/serials_switch`). From then on it takes the purchases Depósito starts
+to count on that day or later: the units of the older ones have their serial in GBP, and nobody scans them again.
+"""
+
+from __future__ import annotations
+
+from collections import defaultdict
+from collections.abc import Sequence
+from datetime import date, datetime, time
+from typing import Optional
+from zoneinfo import ZoneInfo
+
+from sqlalchemy import Subquery, func, or_, select
+from sqlalchemy.orm import Session
+
+from app.core.constants import BUSINESS_TIMEZONE
+from app.models.configuracion import Configuracion
+from app.models.operador import Operador
+from app.models.operador_config_tab import OperadorConfigTab
+from app.models.pedido_compra import PedidoCompra
+from app.models.pedido_compra_ingresos import PedidoCompraIngreso
+from app.models.proveedor import Proveedor
+from app.models.serial_unit import SerialUnit
+from app.models.tb_item import TBItem
+from app.models.usuario import Usuario
+from app.schemas.serial_units import PurchaseOut, PurchasesOut, PurchaseSummary, SerialLineOut, UnitOut
+from app.services import serial_units
+from app.services.combos.componentes import exigir_combos_disponibles
+from app.services.serial_units import LineUnits, PurchaseLine, SerialsRefused
+
+PERMISSION = "deposito.load_serials"
+SINCE = "serials.since"
+PIN_TAB = ("scan", "/seriar-productos")
+MAX_PURCHASES = 100
+
+
+class SerialsOff(Exception):
+    """Nobody has turned it on, or that purchase is from before."""
+
+
+def since(db: Session) -> Optional[date]:
+    """The day it was turned on; None while it is off."""
+    value = db.scalar(select(Configuracion.valor).where(Configuracion.clave == SINCE))
+    return date.fromisoformat(value) if value else None
+
+
+def purchases(db: Session, query: str = "") -> PurchasesOut:
+    """The purchases with some unit without its serial, the last to arrive first."""
+    start = since(db)
+    if start is None:
+        return PurchasesOut(enabled=False, purchases=[])
+    exigir_combos_disponibles(db)
+    pending, counted = serial_units.pending_by_purchase(), _counted()
+    rows = select(PedidoCompra, Proveedor.nombre, counted.c.first, pending.c.products, pending.c.missing).join(
+        Proveedor, Proveedor.id == PedidoCompra.proveedor_id
+    )
+    rows = rows.join(pending, pending.c.pedido_id == PedidoCompra.id).join(
+        counted, counted.c.pedido_id == PedidoCompra.id
+    )
+    rows = rows.where(counted.c.first >= _midnight(start))
+    if query:
+        rows = rows.where(
+            or_(
+                PedidoCompra.numero.icontains(query, autoescape=True),
+                Proveedor.nombre.icontains(query, autoescape=True),
+            )
+        )
+    found = db.execute(rows.order_by(counted.c.first.desc(), PedidoCompra.id.desc()).limit(MAX_PURCHASES + 1)).all()
+    return PurchasesOut(
+        enabled=True,
+        purchases=[
+            PurchaseSummary(**_head(order, supplier, first), products=products, missing=missing)
+            for order, supplier, first, products, missing in found[:MAX_PURCHASES]
+        ],
+        more=len(found) > MAX_PURCHASES,
+    )
+
+
+def purchase(db: Session, pedido_id: int) -> PurchaseOut:
+    """Its lines that need a serial, each with the ones it has. `SerialsOff` when it is not of this screen."""
+    counted, start = _counted(), since(db)
+    row = db.execute(
+        select(PedidoCompra, Proveedor.nombre, counted.c.first)
+        .join(Proveedor, Proveedor.id == PedidoCompra.proveedor_id)
+        .join(counted, counted.c.pedido_id == PedidoCompra.id)
+        .where(PedidoCompra.id == pedido_id)
+    ).first()
+    if start is None or row is None or row.first < _midnight(start):
+        raise SerialsOff("Esta compra no se seria acá")
+    lines = _lines(db, serial_units.of_purchase(db, pedido_id, only_with_serial=True))
+    return PurchaseOut(
+        **_head(*row), products=len(lines), missing=sum(max(line.pending, 0) for line in lines), lines=lines
+    )
+
+
+def check_operator(db: Session, operador_id: Optional[int]) -> None:
+    """Whoever scans says who they are with their PIN, while the screen asks for it (Operaciones, Configuración)."""
+    if operador_id is not None:
+        if not db.scalar(select(Operador.activo).where(Operador.id == operador_id)):
+            raise SerialsRefused("Ese operador no está activo. Ingresá el PIN de nuevo")
+        return
+    tab, path = PIN_TAB
+    if db.scalar(
+        select(OperadorConfigTab.activo).where(OperadorConfigTab.tab_key == tab, OperadorConfigTab.page_path == path)
+    ):
+        raise SerialsRefused("Falta el PIN del operador")
+
+
+def take_out(db: Session, unit_id: int, user: Usuario, operador_id: Optional[int]) -> int:
+    """Returns the purchase it goes back to "falta seriar" on."""
+    if since(db) is None:
+        raise SerialsOff("La carga de series está apagada")
+    unit = serial_units.take_out(db, unit_id, user, operador_id)
+    if unit.pedido_id is None:
+        raise SerialsRefused("La compra de esa serie ya no existe")
+    return unit.pedido_id
+
+
+def _midnight(day: date) -> datetime:
+    return datetime.combine(day, time.min, ZoneInfo(BUSINESS_TIMEZONE))
+
+
+def _counted() -> Subquery:
+    """When Depósito first counted each purchase."""
+    ingreso = PedidoCompraIngreso
+    return (
+        select(ingreso.pedido_id, func.min(ingreso.created_at).label("first"))
+        .where(ingreso.pod_id.is_not(None))
+        .group_by(ingreso.pedido_id)
+        .subquery()
+    )
+
+
+def _head(order: PedidoCompra, supplier: str, first: datetime) -> dict:
+    return {
+        "id": order.id,
+        "number": order.numero,
+        "supplier": supplier,
+        "arrived_on": first.astimezone(ZoneInfo(BUSINESS_TIMEZONE)).date(),
+        "state": order.estado,
+    }
+
+
+def _lines(db: Session, counted: Sequence[LineUnits]) -> list[SerialLineOut]:
+    if not counted:
+        return []
+    items = {units.line.item_id for units in counted}
+    names = {
+        item_id: (code, name)
+        for item_id, code, name in db.execute(
+            select(TBItem.item_id, TBItem.item_code, TBItem.item_desc).where(
+                TBItem.item_id.in_(items), TBItem.comp_id == 1
+            )
+        )
+    }
+    units: dict[PurchaseLine, list[UnitOut]] = defaultdict(list)
+    for unit in db.scalars(
+        select(SerialUnit)
+        .where(SerialUnit.pedido_id == counted[0].line.pedido_id, SerialUnit.removed_at.is_(None))
+        .order_by(SerialUnit.id)
+    ):
+        units[serial_units.line_of(unit)].append(UnitOut(id=unit.id, serial=unit.serial))
+    out = []
+    for line in counted:
+        code, name = names.get(line.line.item_id, (None, None))
+        out.append(
+            SerialLineOut(
+                **line.line._asdict(),
+                code=code or str(line.line.item_id),
+                name=name or str(line.line.item_id),
+                arrived=line.arrived,
+                pending=line.pending,
+                units=units[line.line],
+            )
+        )
+    return out

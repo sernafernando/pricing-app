@@ -26,8 +26,9 @@ class SerialUnit(Base):
     oc_poh_id = Column(BigInteger, nullable=True)
     pod_id = Column(BigInteger, nullable=True)
 
-    # The user is the session's; the operator, whoever typed the PIN on that shared computer.
-    usuario_id = Column(Integer, ForeignKey("usuarios.id", ondelete="RESTRICT"), nullable=False)
+    # The user is the session's; the operator, whoever typed the PIN on that shared computer. Nobody loaded the trial
+    # products' ones: they came with a migration.
+    usuario_id = Column(Integer, ForeignKey("usuarios.id", ondelete="RESTRICT"), nullable=True)
     operador_id = Column(Integer, ForeignKey("operadores.id", ondelete="RESTRICT"), nullable=True)
     created_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
 

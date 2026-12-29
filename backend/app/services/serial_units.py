@@ -11,24 +11,28 @@ Nothing here writes in GBP or changes the stock any other screen uses. The calle
 
 from __future__ import annotations
 
+import unicodedata
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from typing import NamedTuple, Optional
+from typing import Literal, NamedTuple, Optional
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import ColumnElement, Subquery, and_, func, select, text
+from sqlalchemy import ColumnElement, Integer, String, Subquery, and_, cast, func, literal, or_, select, text
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from app.core.constants import BUSINESS_TIMEZONE
+from app.models.combo_componente import ComboComponente
 from app.models.operador import Operador
 from app.models.pedido_compra import PedidoCompra
 from app.models.pedido_compra_ingresos import PedidoCompraIngreso
+from app.models.producto import ProductoERP
 from app.models.serial_unit import SerialUnit
 from app.models.tb_item import TBItem
+from app.models.tb_item_serials import TbItemSerial
 from app.models.usuario import Usuario
-from app.services.combos.componentes import es_combo, exigir_combos_disponibles
+from app.services.combos.componentes import exigir_combos_disponibles
 from app.services.costo_si.lote import CATEGORIA_SERVICIOS
 from app.services.sell_in import order_sell_ins
 
@@ -69,6 +73,7 @@ class LineUnits:
 @dataclass(frozen=True)
 class Rejected:
     serial: str
+    code: Literal["empty", "long", "invisible", "repeated", "ean", "taken"]
     reason: str
 
 
@@ -76,6 +81,8 @@ class Rejected:
 class Loaded:
     units: list[SerialUnit] = field(default_factory=list)
     rejected: list[Rejected] = field(default_factory=list)
+    # The ones that went in and GBP also has, with its product there. Our copy is late: it warns, it doesn't refuse.
+    in_gbp: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -88,16 +95,23 @@ class Difference:
     serials: int
 
 
-def needs_serial(db: Session, item_id: int) -> bool:
+def _needs_serial(item_id: ColumnElement[int]) -> ColumnElement[bool]:
     """GBP's mark decides (`item_expser`; empty counts as "needs one", as in Prearmado). Combos and services never do:
     a combo's parts carry theirs."""
+    combo = select(ComboComponente.combo_item_id).where(
+        ComboComponente.combo_item_id == item_id, ComboComponente.cantidad > 0
+    )
+    without = select(TBItem.item_id).where(
+        TBItem.item_id == item_id,
+        TBItem.comp_id == _GBP_COMPANY,
+        or_(TBItem.item_expser.is_(False), TBItem.cat_id == CATEGORIA_SERVICIOS),
+    )
+    return and_(~combo.exists(), ~without.exists())
+
+
+def needs_serial(db: Session, item_id: int) -> bool:
     exigir_combos_disponibles(db)
-    if es_combo(db, item_id):
-        return False
-    row = db.execute(
-        select(TBItem.item_expser, TBItem.cat_id).where(TBItem.item_id == item_id, TBItem.comp_id == _GBP_COMPANY)
-    ).first()
-    return row is None or (row.item_expser is not False and row.cat_id != CATEGORIA_SERVICIOS)
+    return bool(db.scalar(select(_needs_serial(literal(item_id)))))
 
 
 def stock(db: Session, item_ids: Iterable[int]) -> dict[int, int]:
@@ -136,16 +150,37 @@ def _same_line(one: Subquery, other: Subquery) -> ColumnElement[bool]:
     )
 
 
-def of_purchase(db: Session, pedido_id: int) -> list[LineUnits]:
-    """Each line of a purchase that Depósito counted, with its units and its serials (those that need one or not)."""
+def of_purchase(db: Session, pedido_id: int, only_with_serial: bool = False) -> list[LineUnits]:
+    """Each line of a purchase that Depósito counted, with its units and its serials; also the products that don't need
+    one, unless `only_with_serial`."""
+    if only_with_serial:
+        exigir_combos_disponibles(db)
     arrived, loaded = _arrived(), _loaded()
     rows = db.execute(
         select(*(arrived.c[name] for name in PurchaseLine._fields), arrived.c.units, func.coalesce(loaded.c.units, 0))
         .outerjoin_from(arrived, loaded, _same_line(arrived, loaded))
-        .where(arrived.c.pedido_id == pedido_id)
+        .where(arrived.c.pedido_id == pedido_id, *([_needs_serial(arrived.c.item_id)] if only_with_serial else ()))
         .order_by(arrived.c.oc_poh_id, arrived.c.pod_id, arrived.c.item_id)
     )
     return [LineUnits(PurchaseLine(*line), int(units), serials) for *line, units, serials in rows]
+
+
+def pending_by_purchase() -> Subquery:
+    """The purchases with units without serial: how many products need one (`products`) and how many units miss it."""
+    arrived, loaded = _arrived(), _loaded()
+    missing = func.sum(func.greatest(arrived.c.units - func.coalesce(loaded.c.units, 0), 0))
+    return (
+        select(arrived.c.pedido_id, func.count().label("products"), cast(missing, Integer).label("missing"))
+        .outerjoin_from(arrived, loaded, _same_line(arrived, loaded))
+        .where(_needs_serial(arrived.c.item_id))
+        .group_by(arrived.c.pedido_id)
+        .having(missing > 0)
+        .subquery()
+    )
+
+
+def line_of(unit: SerialUnit) -> PurchaseLine:
+    return PurchaseLine(*(getattr(unit, name) for name in PurchaseLine._fields))
 
 
 def has_serials(db: Session, pedido_id: int) -> bool:
@@ -171,6 +206,9 @@ def load(
 
     result = Loaded()
     clean = _clean(serials, result)
+    # The box has the EAN's bars next to the serial's: reading the wrong ones would load a serial that is nobody's.
+    for key, product in _products_by_ean(db, clean).items():
+        result.rejected.append(Rejected(clean.pop(key), "ean", f"Es el EAN de {product}, no una serie"))
     known = _who_has(db, clean)
     free = {key: serial for key, serial in clean.items() if key not in known}
     left_over = len(free) - units.pending
@@ -202,8 +240,9 @@ def load(
         # Somebody loaded the same number in another purchase meanwhile.
         known |= _who_has(db, {key: serial for key, serial in free.items() if key not in inserted})
     result.units = [inserted[key] for key in clean if key in inserted]
+    result.in_gbp = {clean[key]: product for key, product in _in_gbp(db, list(inserted)).items()}
     result.rejected += [
-        Rejected(serial, known.get(key, "Otra persona la estaba cargando, probá de nuevo"))
+        Rejected(serial, "taken", known.get(key, "Otra persona la estaba cargando, probá de nuevo"))
         for key, serial in clean.items()
         if key not in inserted
     ]
@@ -226,13 +265,13 @@ def take_out(db: Session, unit_id: int, user: Usuario, operador_id: Optional[int
 
 def lines_over(db: Session) -> list[LineUnits]:
     """Purchase lines with more serials than units arrived, also when none did or the purchase is gone. The rule keeps
-    it empty: a row here is an error."""
+    it empty: a row here is an error. A loose unit, which never came on a line, is not one."""
     arrived, loaded = _arrived(), _loaded()
     units = func.coalesce(arrived.c.units, 0)
     rows = db.execute(
         select(*(loaded.c[name] for name in PurchaseLine._fields), units, loaded.c.units)
         .outerjoin_from(loaded, arrived, _same_line(loaded, arrived))
-        .where(loaded.c.units > units)
+        .where(loaded.c.units > units, loaded.c.pod_id.is_not(None))
         .order_by(loaded.c.pedido_id, loaded.c.pod_id, loaded.c.item_id)
     )
     return [LineUnits(PurchaseLine(*line), int(came), serials) for *line, came, serials in rows]
@@ -276,16 +315,49 @@ def _clean(serials: Sequence[str], result: Loaded) -> dict[str, str]:
     """The serials as they are stored, by the key that tells two apart (capitals don't)."""
     clean: dict[str, str] = {}
     for raw in serials:
-        serial = raw.strip()
+        serial = raw.replace("\ufeff", "").strip()  # the mark many TXT files start with
         if not serial:
-            result.rejected.append(Rejected(raw, "Está vacía"))
+            result.rejected.append(Rejected(raw, "empty", "Está vacía"))
         elif len(serial) > MAX_LENGTH:
-            result.rejected.append(Rejected(serial, f"Tiene más de {MAX_LENGTH} caracteres"))
+            result.rejected.append(Rejected(serial, "long", f"Tiene más de {MAX_LENGTH} caracteres"))
+        elif any(_invisible(char) for char in serial):
+            result.rejected.append(
+                Rejected(serial, "invisible", "Tiene un carácter que no se ve. Leela de nuevo o escribila")
+            )
         elif serial.upper() in clean:
-            result.rejected.append(Rejected(serial, "Está repetida en esta carga"))
+            result.rejected.append(Rejected(serial, "repeated", "Está repetida en esta carga"))
         else:
             clean[serial.upper()] = serial
     return clean
+
+
+def _invisible(char: str) -> bool:
+    """Controls, format marks, odd spaces and loose accents: two serials that look the same would be two units."""
+    return char != " " and unicodedata.category(char)[0] in "CZM"
+
+
+def _in_gbp(db: Session, keys: Sequence[str]) -> dict[str, str]:
+    """The numbers GBP also has, by key, with the product they are there."""
+    if not keys:
+        return {}
+    key = func.upper(TbItemSerial.is_serial)
+    rows = db.execute(
+        select(key, func.min(func.coalesce(TBItem.item_desc, cast(TbItemSerial.item_id, String))))
+        .outerjoin(TBItem, (TBItem.item_id == TbItemSerial.item_id) & (TBItem.comp_id == TbItemSerial.comp_id))
+        .where(key.in_(keys), TbItemSerial.comp_id == _GBP_COMPANY)
+        .group_by(key)
+    )
+    return {serial: product for serial, product in rows}
+
+
+def _products_by_ean(db: Session, codes: dict[str, str]) -> dict[str, str]:
+    """The products whose code is one of these: GBP keeps the EAN there."""
+    rows = db.execute(
+        select(func.upper(ProductoERP.codigo), func.min(ProductoERP.descripcion))
+        .where(func.upper(ProductoERP.codigo).in_(list(codes)))
+        .group_by(func.upper(ProductoERP.codigo))
+    )
+    return {code: name for code, name in rows}
 
 
 def _who_has(db: Session, serials: dict[str, str]) -> dict[str, str]:
@@ -296,16 +368,17 @@ def _who_has(db: Session, serials: dict[str, str]) -> dict[str, str]:
         select(
             func.upper(SerialUnit.serial),
             SerialUnit.item_id,
-            TBItem.item_code,
+            TBItem.item_desc,
             func.coalesce(Operador.nombre, Usuario.nombre),
             SerialUnit.created_at,
         )
-        .join(Usuario, Usuario.id == SerialUnit.usuario_id)
+        .outerjoin(Usuario, Usuario.id == SerialUnit.usuario_id)
         .outerjoin(Operador, Operador.id == SerialUnit.operador_id)
         .outerjoin(TBItem, (TBItem.item_id == SerialUnit.item_id) & (TBItem.comp_id == _GBP_COMPANY))
         .where(func.upper(SerialUnit.serial).in_(list(serials)), SerialUnit.removed_at.is_(None))
     )
     return {
-        key: f"Ya la tiene {code or item_id}: la cargó {who} el {when.astimezone(ZoneInfo(BUSINESS_TIMEZONE)):%d/%m/%Y %H:%M}"
-        for key, item_id, code, who, when in rows
+        key: f"Es de {name or item_id}: {f'la cargó {who} el' if who else 'está desde el'} "
+        f"{when.astimezone(ZoneInfo(BUSINESS_TIMEZONE)):%d/%m/%Y %H:%M}"
+        for key, item_id, name, who, when in rows
     }

@@ -71,6 +71,14 @@ export const SCREENS = [
   { path: '/crm/oportunidades', label: 'Oportunidades', section: 'CRM', permisos: ['crm.oportunidades'], scope: 'permiso' },
   { path: '/crm/pipeline/metricas', label: 'Métricas del pipeline', section: 'CRM', permisos: ['crm.oportunidades'], scope: 'permiso' },
   { path: '/crm/etapas', label: 'Etapas del pipeline', section: 'CRM', permisos: ['crm.configurar_etapas'], scope: 'permiso' },
+  {
+    path: '/seriar-productos',
+    label: 'Seriar productos',
+    section: 'Operaciones',
+    permisos: ['deposito.load_serials'],
+    scope: 'permiso',
+    nota: 'Apagado: todavía no se cargan series. Pide además el PIN del operador.',
+  },
   { path: '/config-operaciones', label: 'Configuración', section: 'Operaciones', permisos: ['envios_flex.config'], scope: 'permiso' },
   { path: '/etiquetas/reescribir-lh', label: 'Reescribir ^LH', section: 'Operaciones', permisos: ['etiquetas.reescribir_lh'], scope: 'permiso' },
   { path: '/gestion-full', label: 'Gestión Full', section: 'Operaciones', permisos: ['gestion_full.ver'], scope: 'permiso' },
@@ -254,6 +262,8 @@ export const SCREENS = [
  */
 export const PERMISOS_ADICIONALES = {
   prefijos: {
+    // The reception's own; Seriar productos has only its access permission.
+    deposito: ['/administracion/compras'],
     // Prefixes that open several screens: the screen where most of its codes act.
     productos: ['/productos'],
     admin: ['/admin'],

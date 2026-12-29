@@ -34,5 +34,5 @@ PERMISOS_LISTA_PMS = [
     "ml_publicaciones.ver_auditoria_stock",
     "admin.gestionar_pms",
 ]
-# The operator PIN: the lock of /pedidos-preparacion and the depósito scan of /control-deposito.
-PERMISOS_PIN_OPERADOR = ["ordenes.ver_preparacion", "rma.control_deposito"]
+# The operator PIN: the lock of /pedidos-preparacion and /seriar-productos, and the depósito scan of /control-deposito.
+PERMISOS_PIN_OPERADOR = ["ordenes.ver_preparacion", "rma.control_deposito", "deposito.load_serials"]
