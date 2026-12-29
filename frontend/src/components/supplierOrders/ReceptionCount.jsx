@@ -4,6 +4,10 @@ import { usePermisos } from '../../contexts/PermisosContext';
 import api from '../../services/api';
 import PhoneTable from '../kit/PhoneTable';
 import AdjuntosPanel from '../compras/AdjuntosPanel';
+import PendingSerials from '../serials/PendingSerials';
+import { LineSerials } from '../serials/ReceptionLines';
+import UndoControl from '../serials/UndoControl';
+import { arrival } from '../serials/reception';
 import styles from '../compras/TabRecepcionDeposito.module.css';
 import { unitsToSend, useBatch } from './reception';
 import { URL } from './orderFields';
@@ -16,8 +20,20 @@ function Arrived({ line, now }) {
   return <span className={styles.badgeConFaltantes}>Faltan {line.ordered - total} de {line.ordered}</span>;
 }
 
-/** The count of what was received. Controlled, it is only read. `onStep(path, body)` sends it. */
-export default function ReceptionCount({ reception, busy, onStep }) {
+/** A line with the names of today's reception, that the parts of its serials read. */
+const asTodays = (line) => ({
+  pod_id: line.line_id,
+  item_nombre: line.name,
+  item_code: line.code,
+  pod_qty: line.ordered,
+  cantidad_recibida_total: line.counted,
+  saldo_pendiente: line.ordered - line.counted,
+  serials: line.serials,
+});
+
+/** The count of what was received. Controlled, it is only read. `onStep(path, body)` sends it. With "Seriar productos" on
+ * it waits for the serials: `onSerials(purchase)` goes to load them. */
+export default function ReceptionCount({ reception, busy, onStep, onSerials }) {
   const { tienePermiso } = usePermisos();
   const id = useId();
   const { lines } = reception;
@@ -50,11 +66,22 @@ export default function ReceptionCount({ reception, busy, onStep }) {
   const units = unitsToSend(batch, lines, 'counted');
   const wrong = lines.some(over);
   const whole = lines.every((l) => quantity(l) === left(l));
+  const { serials } = reception;
+  const todays = lines.map(asTodays);
+  const serialsPending = Boolean(serials?.on) && todays.some((l) => arrival(l, batch).pending > 0);
   // That nothing came can be said only of what was just received.
   const canBeMissing = missing.trim() && !whole && !wrong && (units.length > 0 || reception.reception === 'recibido');
 
   const send = async (more) => {
     if (await onStep('conteos', { lines: units, ...more, ...(notes.trim() && { notes: notes.trim() }) })) setNotes('');
+  };
+  /** What is being counted is saved first: a serial needs its unit to be here. */
+  const load = async () => {
+    if (!units.length || (await onStep('conteos', { lines: units, keep_open: true }))) onSerials(`N${reception.order_id}`);
+  };
+  const undoAll = async (loaded) => {
+    // It says by itself why not; here it only closes the question.
+    if (!(await onStep('undo-control-with-serials', { serials: loaded }))) throw new Error('not undone');
   };
   const scan = (e) => {
     e.preventDefault();
@@ -98,10 +125,11 @@ export default function ReceptionCount({ reception, busy, onStep }) {
               <th>Cant. pedida</th>
               {!closed && <th>Recibidas (tanda)</th>}
               <th>Llegada</th>
+              {serials?.on && <><th>Serie</th><th>En stock</th></>}
             </tr>
           </thead>
           <tbody>
-            {lines.map((line) => (
+            {lines.map((line, index) => (
               <tr key={line.line_id}>
                 <td>
                   <div className={own.name}>{line.name}</div>
@@ -128,11 +156,21 @@ export default function ReceptionCount({ reception, busy, onStep }) {
                   </td>
                 )}
                 <td><Arrived line={line} now={quantity(line)} /></td>
+                {serials?.on && (
+                  <>
+                    <td>
+                      <LineSerials line={arrival(todays[index], batch)} onSerials={onSerials && tienePermiso('deposito.load_serials') && !busy && !wrong ? load : null} />
+                    </td>
+                    <td className={styles.tdRight}>{arrival(todays[index], batch).inStock}</td>
+                  </>
+                )}
               </tr>
             ))}
           </tbody>
         </table>
       </PhoneTable>
+
+      {serials?.on && !closed && <PendingSerials lines={todays} counts={batch} />}
 
       {!closed && (
         <>
@@ -164,10 +202,10 @@ export default function ReceptionCount({ reception, busy, onStep }) {
               <button type="button" className={styles.btnSecondary} disabled={busy} onClick={() => setBatch(whole ? zero : Object.fromEntries(lines.map((l) => [l.line_id, String(left(l))])))}>
                 {whole ? 'Desmarcar todo' : 'Marcar todo'}
               </button>
-              <button type="button" className={styles.btnSecondary} disabled={busy || !units.length || wrong || whole} onClick={() => send({ keep_open: true })}>
+              <button type="button" className={styles.btnSecondary} disabled={busy || !units.length || wrong || (whole && !serialsPending)} onClick={() => send({ keep_open: true })}>
                 Guardar y seguir después
               </button>
-              {reception.reception === 'recibido' && lines.some((l) => l.counted > 0) && (
+              {reception.reception === 'recibido' && lines.some((l) => l.counted > 0) && !serials?.loaded && (
                 <button type="button" className={styles.btnSecondary} disabled={busy} onClick={() => onStep('revertir-control', {})}>
                   <Undo2 size={12} aria-hidden="true" /> Deshacer el control
                 </button>
@@ -177,12 +215,15 @@ export default function ReceptionCount({ reception, busy, onStep }) {
               <button type="button" className={styles.btnSecondary} disabled={busy || !canBeMissing} onClick={() => send({ missing_text: missing.trim(), responsible_id: Number(responsible) })}>
                 Marcar con faltantes
               </button>
-              <button type="button" className={styles.btnPrimary} disabled={busy || !whole || !units.length} onClick={() => send({})}>
+              <button type="button" className={styles.btnPrimary} disabled={busy || !whole || !units.length || serialsPending} onClick={() => send({})}>
                 Marcar como controlado
               </button>
             </div>
           </div>
         </>
+      )}
+      {serials?.loaded > 0 && (
+        <UndoControl state={reception.reception} serials={serials} undoAll={undoAll} onDone={() => {}} onFailed={() => {}} />
       )}
     </>
   );

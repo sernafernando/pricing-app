@@ -5,7 +5,7 @@ import { cdp, page, userEvent } from 'vitest/browser';
 import { MemoryRouter } from 'react-router-dom';
 import { setTheme } from './visualHelpers';
 import ComprasNuevas from '../../pages/ComprasNuevas';
-import { answer, ORDERS, RECEPTIONS } from '../supplierOrdersFixtures';
+import { answer, ORDERS, RECEPTIONS, withSerials } from '../supplierOrdersFixtures';
 import api from '../../services/api';
 
 vi.mock('../../contexts/PermisosContext', () => ({ usePermisos: () => ({ tienePermiso: () => true }) }));
@@ -57,6 +57,14 @@ const SCREENS = [
   ['14-sin-clave-detalle', '/?pedido=12', async () => {}],
   ['15-sin-clave-deposito', '/?tab=deposito', async () => {}],
   ['16-pago-anulado-deposito', '/?tab=deposito', async () => userEvent.click(page.getByRole('button', { name: new RegExp(`^#${RECEPTIONS[6].number}`) }))],
+  ['17-deposito-con-series', '/?tab=deposito', async () => {
+    api.get.mockImplementation(async (url, config) => ({
+      data: url.endsWith('/26/recepcion') ? withSerials([6, 0, 0], [2, 0, null]) : answer(url, ALL, config?.params),
+    }));
+    await tab('Sin controlar');
+    await userEvent.click(page.getByRole('button', { name: new RegExp(`^#${RECEPTIONS[2].number}`) }));
+    await userEvent.fill(page.getByLabelText('Recibidas de Memoria de prueba 8 GB'), '4');
+  }],
 ];
 
 const NO_KEY = 'No tenés una clave de Odoo activa. Pedile a sistemas que te la habilite: en Odoo todo se hace a tu nombre.';

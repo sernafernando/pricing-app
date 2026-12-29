@@ -151,6 +151,17 @@ export const receptionOf = (id, more = {}) => {
   };
 };
 
+/** The order 26 with "Seriar productos" on: the units counted of each product and its serials, null if it needs none. */
+export const withSerials = (counted, serials, more = {}) => {
+  const now = receptionOf(26, more);
+  const loaded = serials.filter((n) => n > 0);
+  return {
+    ...now,
+    serials: { on: true, loaded: loaded.reduce((sum, n) => sum + n, 0), products: loaded.length },
+    lines: now.lines.map((line, i) => ({ ...line, arrived: line.ordered, counted: counted[i], serials: serials[i] })),
+  };
+};
+
 const RESPONSIBLES = [{ id: 7, name: 'Ana Demo' }, { id: 8, name: 'Bruno Demo' }];
 const DELETED = {
   id: 3, number: 'N-01-2026-00009', status: 'borrador', reason: 'Cargado dos veces', supplier_name: 'Proveedor de Prueba 1',

@@ -5,8 +5,12 @@ import useScanQueue from './useScanQueue';
 
 const TITLES = { taken: 'Esa serie ya está cargada', ean: 'Leíste el EAN' };
 const same = (a, b) => a.toUpperCase() === b.toUpperCase();
-const keyOf = (line) => [line.oc_comp_id, line.oc_bra_id, line.oc_poh_id, line.pod_id, line.item_id].join('-');
-const lineIn = ({ oc_comp_id, oc_bra_id, oc_poh_id, pod_id, item_id }) => ({ oc_comp_id, oc_bra_id, oc_poh_id, pod_id, item_id });
+const keyOf = (line) => [line.oc_comp_id, line.oc_bra_id, line.oc_poh_id, line.pod_id, line.supplier_order_line_id, line.item_id].join('-');
+// A line of an order made in Pricing has its own id, and none of the others.
+const lineIn = ({ oc_comp_id, oc_bra_id, oc_poh_id, pod_id, item_id, supplier_order_line_id: id }) => ({
+  ...(id ? { supplier_order_line_id: id } : { oc_comp_id, oc_bra_id, oc_poh_id, pod_id }),
+  item_id,
+});
 const countOf = (line) => `${line.arrived - line.pending} de ${line.arrived}`;
 const firstPending = (lines) => lines.find((line) => line.pending > 0) || lines[0];
 

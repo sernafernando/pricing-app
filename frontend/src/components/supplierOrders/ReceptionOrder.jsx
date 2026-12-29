@@ -21,8 +21,9 @@ function State({ order }) {
   return <span className={styles.badgePagado}>{order.status === 'en_cuenta_corriente' ? 'En cuenta corriente' : 'Pagado'}</span>;
 }
 
-/** One order of Depósito: its row and, open, its step. `onChanged()` when it moved; `onCopied(text)` says it was copied. */
-export default function ReceptionOrder({ order, onChanged, onCopied }) {
+/** One order of Depósito: its row and, open, its step. `onChanged()` when it moved; `onCopied(text)` says it was copied;
+ * `onSerials(purchase)` goes to load its serials. */
+export default function ReceptionOrder({ order, onChanged, onCopied, onSerials }) {
   const { tienePermiso } = usePermisos();
   const [open, setOpen] = useState(false);
   const [reception, setReception] = useState(null);
@@ -122,7 +123,7 @@ export default function ReceptionOrder({ order, onChanged, onCopied }) {
       {open && (
         <div className={styles.accordionBody}>
           {!reception && !error && <div className={styles.centered}><Loader2 size={16} className={styles.spin} /> Cargando ítems…</div>}
-          {reception && <Step key={`${reception.reception} ${reception.missing_text}`} reception={reception} busy={busy} onStep={step} />}
+          {reception && <Step key={`${reception.reception} ${reception.missing_text}`} reception={reception} busy={busy} onStep={step} onSerials={onSerials} />}
         </div>
       )}
 

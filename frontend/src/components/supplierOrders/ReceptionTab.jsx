@@ -25,8 +25,9 @@ const TEXTS = [
 ];
 const NO_FILTERS = { supplier: '', number: '', product: '', created_by_id: '', invoice: '', company: '' };
 
-/** Depósito of the orders made in Pricing: what is to arrive, and the count of what arrived. */
-export default function ReceptionTab() {
+/** Depósito of the orders made in Pricing: what is to arrive, and the count of what arrived. `onSerials(purchase)`
+ * goes to load the serials of one. */
+export default function ReceptionTab({ onSerials }) {
   const [process, setProcess] = useState('por_recibir');
   const [onAccount, setOnAccount] = useState(true);
   const [filters, setFilters] = useState(NO_FILTERS);
@@ -106,7 +107,7 @@ export default function ReceptionTab() {
       {shown && !error && !shown.notice && shown.items.length === 0 && <div className={styles.emptyState}>No hay pedidos en esta etapa con los filtros aplicados.</div>}
       {shown && !error && (
         <div className={styles.accordionList}>
-          {shown.items.map((order) => <ReceptionOrder key={order.id} order={order} onChanged={() => setReads((n) => n + 1)} onCopied={setCopied} />)}
+          {shown.items.map((order) => <ReceptionOrder key={order.id} order={order} onChanged={() => setReads((n) => n + 1)} onCopied={setCopied} onSerials={onSerials} />)}
         </div>
       )}
       {shown?.total > PAGE_SIZE && <div className={styles.emptyState}>Se ven los {PAGE_SIZE} más nuevos de {shown.total}: usá los filtros para encontrar otro.</div>}

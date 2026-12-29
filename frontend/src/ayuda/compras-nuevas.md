@@ -25,3 +25,11 @@ Tocá **Ver detalle** para ver los productos, los datos del pago y el historial.
 - **Corregir** cancela el pedido y crea otro con los cambios. Si cambian los productos, las cantidades, los costos o el total, hay que aprobarlo de nuevo.
 - **Editar TC** cambia el tipo de cambio de un pedido en dólares y pide el motivo.
 - Para **Cancelar** un pedido aprobado hay que decir el motivo.
+
+## Las series, en Depósito
+
+Mientras la carga de series está encendida (ver **Seriar productos**), funciona como en Compras:
+
+- Cada producto muestra cuántas series tiene. **Seriar 6** guarda lo contado y abre la carga de series de ese pedido.
+- El pedido queda **Controlado** solo con la última serie. Hasta entonces sigue en *Sin controlar*.
+- **Deshacer el control y sacar las series** saca todas juntas, o ninguna si una ya pasó por una venta. Lo puede hacer un administrador, o quien tenga ese permiso.
