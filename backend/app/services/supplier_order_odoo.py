@@ -38,7 +38,8 @@ from app.services.odoo.rpc import (
 
 logger = logging.getLogger(__name__)
 
-SENT, BILLED, BILL_UNDONE, PAID, PAYMENT_UNDONE = (
+LOST, SENT, BILLED, BILL_UNDONE, PAID, PAYMENT_UNDONE = (
+    "sin_respuesta_de_odoo",
     "enviado_a_odoo",
     "factura_cargada",
     "factura_anulada",
@@ -48,9 +49,14 @@ SENT, BILLED, BILL_UNDONE, PAID, PAYMENT_UNDONE = (
 SECONDS = 30.0  # confirming an order also makes its reception
 OFF = "La conexión de compras con Odoo no está configurada."
 NO_ANSWER = "Odoo no contestó y no se sabe si quedó hecho. Actualizá la página antes de repetirlo."
+OFF_BUT_SENT = "La compra ya se mandó a Odoo y la conexión está apagada: no se puede cancelar ni corregir."
 NO_PERMISSION = "Odoo no le da permiso al usuario de compras de Pricing."
 FAILED = "Odoo no pudo hacerlo. Probá de nuevo en un rato."
 DOLLARS = "Las compras en dólares todavía no se mandan a Odoo."
+
+
+class _NoAnswer(HTTPException):
+    """It may have been done or not."""
 
 
 def is_on() -> bool:
@@ -71,7 +77,7 @@ def _call(method: str, *args: Any) -> Any:
     except OdooValidacion as error:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, error.mensaje_odoo) from error
     except OdooNoResponde as error:
-        raise _unavailable(NO_ANSWER) from error
+        raise _NoAnswer(status.HTTP_503_SERVICE_UNAVAILABLE, NO_ANSWER) from error
     except OdooPermiso as error:
         raise _unavailable(NO_PERMISSION) from error
     except OdooNoConfigurado as error:
@@ -107,6 +113,17 @@ def _note(db: Session, order: SupplierOrder, kind: str, user_id: int, **data: An
         db.flush()
 
 
+def _do(db: Session, order: SupplierOrder, user_id: int, kind: str, method: str, *args: Any, **about: Any) -> Any:
+    """A call that changes something. If its answer is lost, the history says who tried what: once the page is read
+    again it may be done, and nobody would repeat it. That note is saved here, as the call ends in an error."""
+    try:
+        return _call(method, order.number, *args)
+    except _NoAnswer:
+        supplier_orders.note(db, order, LOST, user_id, tried=kind, **about)
+        db.commit()
+        raise
+
+
 def _content(order: SupplierOrder) -> tuple[str, dict[str, Any]]:
     """What Odoo needs of it, and its fingerprint: the same order always gives the same one."""
     content = {
@@ -135,7 +152,7 @@ def _money(state: dict[str, Any]) -> OrderMoney:
 def send(db: Session, order_id: int, user_id: int) -> OrderMoney:
     """Makes it in Odoo, or finds it if it is there."""
     order = _take(db, order_id)
-    state = _call("pricing_send", order.number, *_content(order))
+    state = _do(db, order, user_id, SENT, "pricing_send", *_content(order))
     _note(db, order, SENT, user_id, name=state["name"])
     return _money(state)
 
@@ -156,9 +173,14 @@ def send_if_on(db: Session, order: SupplierOrder, user_id: int) -> None:
 
 def cancel_if_sent(order: SupplierOrder) -> None:
     """Before its cancellation is saved: if Odoo refuses, because it has an invoice or a payment, nothing changes here.
-    One that never got there is refused by Odoo if it arrives later."""
-    if is_on() and order.approved_by_id is not None and order.currency == "ARS":
+    One that never got there is refused by Odoo if it arrives later. With the connection turned off afterwards, one that
+    may be in Odoo can't be cancelled: it would stay alive there."""
+    if order.approved_by_id is None or order.currency != "ARS":
+        return
+    if is_on():
         _call("pricing_cancel", order.number)
+    elif any(event.kind in (SENT, LOST) for event in order.events):
+        raise _unavailable(OFF_BUT_SENT)
 
 
 def read(order: SupplierOrder) -> OrderMoney:
@@ -186,14 +208,14 @@ def sources() -> list[Source]:
 
 def bill(db: Session, order_id: int, number: str, day: str, user_id: int) -> OrderMoney:
     order = _take(db, order_id)
-    state = _call("pricing_bill", order.number, number, day)
+    state = _do(db, order, user_id, BILLED, "pricing_bill", number, day, number=number, date=day)
     _note(db, order, BILLED, user_id, number=number, date=day)
     return _money(state)
 
 
 def undo_bill(db: Session, order_id: int, number: str, reason: str, user_id: int) -> OrderMoney:
     order = _take(db, order_id)
-    state = _call("pricing_undo_bill", order.number, number)
+    state = _do(db, order, user_id, BILL_UNDONE, "pricing_undo_bill", number, number=number, reason=reason)
     _note(db, order, BILL_UNDONE, user_id, number=number, reason=reason)
     return _money(state)
 
@@ -202,15 +224,17 @@ def pay(
     db: Session, order_id: int, *, position: int, source_id: int, amount: Decimal, day: str, user_id: int
 ) -> OrderMoney:
     order = _take(db, order_id)
-    money = _money(_call("pricing_pay", order.number, position, source_id, str(amount), day))
+    about = {"position": position, "amount": str(amount), "date": day}
+    money = _money(_do(db, order, user_id, PAID, "pricing_pay", position, source_id, str(amount), day, **about))
     source = next(p.source for p in money.payments if p.position == position)
-    _note(db, order, PAID, user_id, position=position, amount=str(amount), source=source, date=day)
+    _note(db, order, PAID, user_id, **about, source=source)
     return money
 
 
 def undo_payment(db: Session, order_id: int, position: int, reason: str, user_id: int) -> OrderMoney:
     order = _take(db, order_id)
-    money = _money(_call("pricing_undo_payment", order.number, position))
+    about = {"position": position, "reason": reason}
+    money = _money(_do(db, order, user_id, PAYMENT_UNDONE, "pricing_undo_payment", position, **about))
     amount = next(str(p.amount) for p in money.payments if p.position == position)
-    _note(db, order, PAYMENT_UNDONE, user_id, position=position, amount=amount, reason=reason)
+    _note(db, order, PAYMENT_UNDONE, user_id, **about, amount=amount)
     return money

@@ -179,7 +179,7 @@ def test_an_approved_order_goes_to_odoo_by_itself(buy, call, odoo):  # noqa: F81
 def test_if_odoo_does_not_answer_the_order_stays_approved_and_can_be_sent_again(buy, call, odoo, failure):  # noqa: F811
     setattr(odoo, failure, OdooNoResponde("x", "timeout") if failure == "fails" else True)
     order = buy()
-    assert (order["status"], _kinds(order)[0]) == ("aprobado", "aprobado")
+    assert (order["status"], _kinds(order)[:2]) == ("aprobado", ["sin_respuesta_de_odoo", "aprobado"])
     if failure == "fails":
         assert call("GET", f"/{order['id']}/odoo")["status"] == "absent"
     for _again in range(2):
@@ -206,6 +206,11 @@ def test_a_payment_whose_answer_was_lost_is_made_once(buy, call, odoo):  # noqa:
     body = {"position": 1, "source_id": 46, "amount": "121", "date": DAY}
     odoo.loses = True
     assert "no se sabe" in call("POST", f"/{order['id']}/pagos", 503, **body)["error"]["message"]
+    lost = call("GET", f"/{order['id']}")["events"][0]  # who tried it, even if nobody repeats it
+    assert (lost["kind"], lost["data"]) == (
+        "sin_respuesta_de_odoo",
+        {"tried": "pagado", "position": 1, "amount": "121", "date": DAY},
+    )
     for _again in range(2):
         assert call("POST", f"/{order['id']}/pagos", **body)["paid"] is True
     assert len(odoo.orders[order["number"]]["payments"]) == 1
@@ -266,6 +271,16 @@ def test_dollars_are_not_sent(approved, call, odoo):  # noqa: F811
     assert "dólares" in call("POST", f"/{order['id']}/odoo", 409)["error"]["message"]
     call("POST", f"/{order['id']}/cancelar", reason="No va")
     assert odoo.calls == []
+
+
+@pytest.mark.parametrize("loses", [False, True])
+def test_one_that_may_be_in_odoo_is_not_cancelled_with_the_connection_off(buy, call, refused, odoo, monkeypatch, loses):  # noqa: F811
+    odoo.loses = loses
+    order = buy()
+    monkeypatch.setattr(settings, "ODOO_PURCHASES_KEY", None)
+    for step in ("cancelar", "corregir"):
+        assert refused(f"/{order['id']}/{step}", 503, reason="Me equivoqué") == service.OFF_BUT_SENT
+    assert call("GET", f"/{order['id']}")["status"] == "aprobado"
 
 
 def test_without_its_settings_everything_works_as_before(buy, call, odoo, monkeypatch):  # noqa: F811
