@@ -180,6 +180,11 @@ class Settings(BaseSettings):
     # other event.
     ODOO_SISTEMA_UID: Optional[int] = None
     ODOO_SISTEMA_KEY: Optional[str] = None
+    # Pricing's user of purchases in Odoo (odoo-roadmap N): of one branch only, for the purchase orders made in Pricing,
+    # their invoice and their payments (`services/supplier_order_odoo`). Never printed or logged. Unset: those orders
+    # work without Odoo.
+    ODOO_PURCHASES_UID: Optional[int] = None
+    ODOO_PURCHASES_KEY: Optional[str] = None
 
     # ML Webhook Database (para consultar ml_previews directamente)
     ML_WEBHOOK_DB_URL: Optional[str] = None

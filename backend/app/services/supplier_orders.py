@@ -6,7 +6,7 @@ The rules are those of today's Compras, copied and not shared, so a change here 
 - A correction is approved again if the total or the products change; today's looks only at the total.
 - Nothing of money: what was paid and what is owed live in Odoo.
 
-Every change takes the order's row first (`_take`). The caller commits.
+Every change takes the order's row first (`take`). The caller commits.
 """
 
 from __future__ import annotations
@@ -63,7 +63,7 @@ def _conflict(detail: str) -> HTTPException:
     return HTTPException(status.HTTP_409_CONFLICT, detail)
 
 
-def _take(db: Session, order_id: int) -> SupplierOrder:
+def take(db: Session, order_id: int) -> SupplierOrder:
     """The order, with nobody else changing it until this transaction ends."""
     query = select(SupplierOrder).where(SupplierOrder.id == order_id).with_for_update()
     order = db.scalar(query.execution_options(populate_existing=True))
@@ -72,7 +72,7 @@ def _take(db: Session, order_id: int) -> SupplierOrder:
     return order
 
 
-def _note(db: Session, order: SupplierOrder, kind: str, user_id: int, **data: Any) -> None:
+def note(db: Session, order: SupplierOrder, kind: str, user_id: int, **data: Any) -> None:
     db.add(SupplierOrderEvent(order_id=order.id, kind=kind, user_id=user_id, data=data))
 
 
@@ -199,13 +199,13 @@ def create(db: Session, data: OrderCreate, user_id: int) -> SupplierOrder:
     order.number = _number(db, data.company_id)
     db.add(order)
     db.flush()
-    _note(db, order, "creado", user_id, total=str(order.total), currency=order.currency)
+    note(db, order, "creado", user_id, total=str(order.total), currency=order.currency)
     return order
 
 
 def edit(db: Session, order_id: int, data: OrderUpdate, user_id: int) -> SupplierOrder:
     """A draft changes whole; an approved one, only its papers."""
-    order = _take(db, order_id)
+    order = take(db, order_id)
     sent = {name: getattr(data, name) for name in data.model_fields_set}
     if order.status not in (DRAFT, APPROVED):
         raise _conflict(f"No se puede editar un pedido en estado '{order.status}'")
@@ -233,7 +233,7 @@ def edit(db: Session, order_id: int, data: OrderUpdate, user_id: int) -> Supplie
             changes[name] = _changed(before, value)
             setattr(order, name, value)
     if changes:
-        _note(db, order, "editado", user_id, changes=changes)
+        note(db, order, "editado", user_id, changes=changes)
     db.flush()
     return order
 
@@ -242,7 +242,7 @@ def move(
     db: Session, order_id: int, step: str, user_id: int, *, reason: str | None = None, payment_date: date | None = None
 ) -> SupplierOrder:
     """One of `STEPS`."""
-    order = _take(db, order_id)
+    order = take(db, order_id)
     before, after, kind = STEPS[step]
     if order.status != before:
         raise _conflict(f"El pedido está en estado '{order.status}' y tendría que estar en '{before}'")
@@ -253,34 +253,34 @@ def move(
         if payment_date is not None:
             order.payment_date = payment_date
             data["payment_date"] = payment_date.isoformat()
-    _note(db, order, kind, user_id, **data)
+    note(db, order, kind, user_id, **data)
     db.flush()
     return order
 
 
 def set_rate(db: Session, order_id: int, rate: Decimal, reason: str, user_id: int) -> SupplierOrder:
     """Today's "Editar TC": the rate of an approved order in dollars, that may have been approved without one."""
-    order = _take(db, order_id)
+    order = take(db, order_id)
     if order.currency != "USD":
         raise _bad("El tipo de cambio es solo para pedidos en dólares")
     if order.status != APPROVED:
         raise _conflict(f"No se puede cambiar el tipo de cambio de un pedido en estado '{order.status}'")
     if order.exchange_rate != rate:
         changes = {"exchange_rate": _changed(order.exchange_rate, rate)}
-        _note(db, order, "tc_manual_actualizado", user_id, reason=reason, changes=changes)
+        note(db, order, "tc_manual_actualizado", user_id, reason=reason, changes=changes)
         order.exchange_rate = rate
     db.flush()
     return order
 
 
 def cancel(db: Session, order_id: int, reason: str | None, user_id: int) -> SupplierOrder:
-    order = _take(db, order_id)
+    order = take(db, order_id)
     if order.status not in CANCELLABLE:
         raise _conflict(f"No se puede cancelar un pedido en estado '{order.status}'")
     if order.status == APPROVED and not reason:
         raise _bad("Para cancelar un pedido aprobado hay que decir el motivo")
     order.status = CANCELLED
-    _note(db, order, "cancelado", user_id, **({"reason": reason} if reason else {}))
+    note(db, order, "cancelado", user_id, **({"reason": reason} if reason else {}))
     db.flush()
     return order
 
@@ -288,7 +288,7 @@ def cancel(db: Session, order_id: int, reason: str | None, user_id: int) -> Supp
 def correct(db: Session, order_id: int, data: OrderCorrect, user_id: int) -> SupplierOrder:
     """Cancels an approved order and makes another one with the changes. It is born approved only if what is bought and
     the total stay the same."""
-    old = _take(db, order_id)
+    old = take(db, order_id)
     if old.status != APPROVED:
         raise _conflict(f"No se puede corregir un pedido en estado '{old.status}'")
     sent = {name: getattr(data, name) for name in data.model_fields_set - {"reason", "lines"}}
@@ -319,8 +319,8 @@ def correct(db: Session, order_id: int, data: OrderCorrect, user_id: int) -> Sup
     old.status = CANCELLED
     db.add(new)
     db.flush()
-    _note(db, old, "cancelado_por_correccion", user_id, reason=data.reason, number=new.number)
-    _note(db, new, "creado_por_correccion_de", user_id, reason=data.reason, number=old.number, changes=changes)
+    note(db, old, "cancelado_por_correccion", user_id, reason=data.reason, number=new.number)
+    note(db, new, "creado_por_correccion_de", user_id, reason=data.reason, number=old.number, changes=changes)
     db.flush()
     return new
 

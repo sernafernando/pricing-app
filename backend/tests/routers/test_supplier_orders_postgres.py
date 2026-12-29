@@ -485,7 +485,9 @@ def test_the_new_module_uses_nothing_of_todays_compras():
         "pedido_compra",
     }
     app_dir = Path(__file__).parents[2] / "app"
-    for file in ("services/supplier_orders.py", "routers/supplier_orders.py", "models/supplier_order.py"):
+    files = ("services/supplier_orders.py", "routers/supplier_orders.py", "models/supplier_order.py")
+    files += ("services/supplier_order_odoo.py", "routers/supplier_order_money.py", "schemas/supplier_order_money.py")
+    for file in files:
         used = set()
         for node in ast.walk(ast.parse((app_dir / file).read_text())):
             if isinstance(node, ast.ImportFrom):
