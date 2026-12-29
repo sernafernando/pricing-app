@@ -9,11 +9,13 @@ from contextlib import nullcontext
 from decimal import Decimal
 
 import pytest
+from sqlalchemy import select
 
 from app.models.combo_componente import ComboComponente
 from app.models.configuracion import Configuracion
 from app.models.pedido_compra import PedidoCompra
 from app.models.pedido_compra_ingresos import PedidoCompraIngreso
+from app.models.permiso import Permiso, RolPermisoBase
 from app.models.proveedor import Proveedor
 from app.models.sale_unit import SaleUnit
 from app.models.serial_unit import SerialUnit
@@ -40,6 +42,7 @@ from tests.routers.test_supplier_orders_postgres import (  # noqa: F401 - the fi
     company,
     draft,
 )
+from tests.routers.test_supplier_orders_postgres import line as product_line
 
 pytestmark = pytest.mark.postgres
 SERIALS = "/api/serial-units"
@@ -294,14 +297,28 @@ def test_undoing_with_serials_asks_for_its_own_permission(
     assert r.status_code == 403 and UNDO in r.text
 
 
+def test_the_same_product_on_two_lines_counts_each_with_its_serials(approved, receive, scan, count) -> None:
+    order = approved(lines=[product_line(quantity=2), product_line(quantity=1)])
+    receive("POST", f"/{order['id']}/cuenta-corriente")
+    receive("POST", f"/{order['id']}/recepcion/recibido")
+    count(order, 2, 1)
+    scan(order, 1, "A")
+    assert _reception(receive, order)[2] == [0, 1]
+    assert "Sobra 1" in scan(order, 1, "B", 409)["error"]["message"]
+    scan(order, 0, "B")
+    assert _reception(receive, order)[2] == [1, 1]
+
+
 def test_who_does_not_use_trial_products_does_not_see_them(
-    received, receive, seriar, scan, count, db, company, active_user, monkeypatch
+    received, seriar, scan, count, db, company, active_user
 ) -> None:
     order = received()
     count(order, 6, 4, 5)
     scan(order, 0, "A")
     todays = _todays(db, company, active_user.id, SCREEN, 3)
-    monkeypatch.setattr(serial_loading, "sees_new", lambda _db, _user: False)
+    trial = select(Permiso.id).where(Permiso.codigo == TRIAL)
+    db.query(RolPermisoBase).filter(RolPermisoBase.permiso_id.in_(trial)).delete()
+    db.commit()
     assert [p["id"] for p in seriar("GET", "/purchases")["purchases"]] == [todays]
     assert seriar("GET", f"/purchases?q={order['number']}")["purchases"] == []
     assert {p["item_id"]: p["missing"] for p in seriar("GET", "/products")} == {SCREEN: 3}

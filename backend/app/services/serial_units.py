@@ -279,7 +279,8 @@ def of_purchase(db: Session, purchase: Purchase, only_with_serial: bool = False)
     arrived, loaded = _arrived(), _loaded()
     rows = db.execute(
         select(*(arrived.c[name] for name in PurchaseLine._fields), arrived.c.units, func.coalesce(loaded.c.units, 0))
-        .outerjoin_from(arrived, loaded, _same_line(arrived, loaded))
+        # Said of both sides: it reads the serials of this purchase only, by its index.
+        .outerjoin_from(arrived, loaded, and_(_of(loaded.c, purchase), _same_line(arrived, loaded)))
         .where(_of(arrived.c, purchase), *([_needs_serial(arrived.c.item_id)] if only_with_serial else ()))
         .order_by(arrived.c.oc_poh_id, arrived.c.pod_id, arrived.c.supplier_order_line_id, arrived.c.item_id)
     )
