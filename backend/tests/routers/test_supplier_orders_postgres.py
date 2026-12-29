@@ -422,6 +422,7 @@ def test_a_character_the_database_refuses_is_said(draft, call, company):
     call("POST", status=422, invoice_number="1" * 51, **body)  # nor what doesn't fit
     call("GET", f"?number={'1' * 101}", 422)
     call("GET", "?number=%00", 422)
+    call("GET", "?date_to=9999-12-31", 422)
     call("GET", "/productos?q=%00", 422)
 
 

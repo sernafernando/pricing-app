@@ -43,3 +43,7 @@
 .empty {
   margin: var(--spacing-xs) 0 0;
 }
+
+.again {
+  composes: btn-tesla outline-subtle-primary xs from '../../styles/buttons-tesla.css';
+}

@@ -118,6 +118,11 @@ export default function OrdersTab() {
       .get(URL, { params: { ...params, page_size: PAGE_SIZE } })
       .then(({ data }) => {
         if (!live) return;
+        const last = Math.max(1, Math.ceil(data.total / PAGE_SIZE));
+        if (params.page > last) {
+          setPage(last); // the only one of the last page is not there any more
+          return;
+        }
         setList(data);
         setError(null);
       })

@@ -47,6 +47,7 @@ _manage = require_permiso("administracion.gestionar_ordenes_compra")
 _approve = require_permiso("administracion.aprobar_ordenes_compra")
 _set_rate = require_permiso("administracion.ajustar_cc_proveedor_manual")
 Typed = Annotated[Text | None, Query(max_length=100)]
+Day = Annotated[date | None, Query(ge=date(2000, 1, 1), le=date(2999, 12, 31))]
 
 
 def _name(user: Usuario | None) -> str | None:
@@ -105,8 +106,8 @@ def list_orders(
     company_id: int | None = None,
     supplier_id: int | None = None,
     created_by_id: int | None = None,
-    date_from: date | None = None,
-    date_to: date | None = None,
+    date_from: Day = None,
+    date_to: Day = None,
     number: Typed = None,
     product: Typed = None,
     invoice: Typed = None,

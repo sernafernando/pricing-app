@@ -49,11 +49,69 @@ it('who only sees has no actions', async () => {
   expect(screen.queryByRole('button', { name: 'Nuevo pedido' })).toBeNull();
 });
 
-it('the cancelled ones are left out until they are asked for, and a filter goes back to the first page', async () => {
+it('the cancelled ones are left out until they are asked for', async () => {
   await open();
   expect(lists()).toEqual([{ exclude_status: 'cancelado', page: 1, page_size: 50 }]);
   await userEvent.selectOptions(screen.getByLabelText('Filtrar por estado'), 'cancelado');
   await waitFor(() => expect(lists().at(-1)).toEqual({ status: 'cancelado', page: 1, page_size: 50 }));
+});
+
+const manyPages = (count) =>
+  api.get.mockImplementation(async (url, config) => {
+    if (url !== URL) return { data: answer(url) };
+    const items = config.params.page > Math.ceil(count.total / 50) ? [] : ORDERS;
+    return { data: { items, total: count.total } };
+  });
+
+it('a filter goes back to the first page from another one', async () => {
+  manyPages({ total: 120 });
+  await open();
+  await press('Página siguiente');
+  await waitFor(() => expect(lists().at(-1).page).toBe(2));
+  await userEvent.selectOptions(screen.getByLabelText('Filtrar por estado'), 'borrador');
+  await waitFor(() => expect(lists().at(-1)).toMatchObject({ status: 'borrador', page: 1 }));
+});
+
+it('when the last page is left empty it goes to the one before, not to "no orders"', async () => {
+  const count = { total: 51 };
+  manyPages(count);
+  await open();
+  await press('Página siguiente');
+  await waitFor(() => expect(lists().at(-1).page).toBe(2));
+  count.total = 50;
+  await press('Aprobar', within(row(13)));
+  await waitFor(() => expect(lists().at(-1).page).toBe(1));
+  expect(await screen.findByText(ORDERS[0].number)).toBeInTheDocument();
+});
+
+it('a product search that fails can be repeated', async () => {
+  await open();
+  await press('Nuevo pedido');
+  const works = api.get.getMockImplementation();
+  api.get.mockRejectedValue(new Error('down'));
+  await userEvent.type(screen.getByLabelText('Agregar producto'), 'teclado');
+  const again = await screen.findByRole('button', { name: 'Reintentar' });
+  api.get.mockImplementation(works);
+  await userEvent.click(again);
+  expect(await screen.findByRole('button', { name: /Teclado de prueba/ })).toBeInTheDocument();
+});
+
+it.each([
+  ['Cantidad de Mouse de prueba', '8', { quantity: 8, warehouse_id: 1 }],
+  ['Depósito de Mouse de prueba', '2', { quantity: 5, warehouse_id: 2 }],
+])('a correction sends the products when it changes %s', async (label, value, expected) => {
+  await open('/?pedido=12');
+  await userEvent.click(await screen.findByRole('button', { name: 'Corregir' }));
+  const dialog = screen.getByRole('dialog', { name: `Corregir pedido ${ORDERS[2].number}` });
+  const field = within(dialog).getByLabelText(label);
+  if (field.tagName === 'SELECT') await userEvent.selectOptions(field, value);
+  else {
+    await userEvent.clear(field);
+    await userEvent.type(field, value);
+  }
+  await userEvent.type(within(dialog).getByLabelText('Motivo de la corrección *'), 'Me equivoqué');
+  await press('Crear versión corregida', within(dialog));
+  expect(api.post.mock.calls[0][1].lines[2]).toMatchObject(expected);
 });
 
 it('a list that fails says so and is not shown as empty', async () => {

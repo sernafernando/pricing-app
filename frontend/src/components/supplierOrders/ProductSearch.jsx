@@ -11,6 +11,7 @@ const MIN_CHARS = 2;
 export default function ProductSearch({ onAdd }) {
   const [text, setText] = useState('');
   const [found, setFound] = useState({ q: '', items: [], failed: false });
+  const [tries, setTries] = useState(0);
   const q = useDebounce(text.trim(), 300);
 
   useEffect(() => {
@@ -23,7 +24,7 @@ export default function ProductSearch({ onAdd }) {
     return () => {
       live = false;
     };
-  }, [q]);
+  }, [q, tries]);
 
   // An answer is shown only for what is written now.
   const open = found.q !== '' && found.q === text.trim();
@@ -39,7 +40,8 @@ export default function ProductSearch({ onAdd }) {
       />
       {open && found.items.length === 0 && (
         <p className={styles.empty} role="status">
-          {found.failed ? 'No se pudo buscar. Probá de nuevo.' : 'Sin resultados'}
+          {found.failed ? 'No se pudo buscar. ' : 'Sin resultados'}
+          {found.failed && <button type="button" className={styles.again} onClick={() => setTries((n) => n + 1)}>Reintentar</button>}
         </p>
       )}
       {open && found.items.length > 0 && (
