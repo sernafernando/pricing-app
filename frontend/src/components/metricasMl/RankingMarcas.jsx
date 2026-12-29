@@ -40,16 +40,19 @@ export default function RankingMarcas({ params, canSeeMargin = false, ocultas = 
   const key = JSON.stringify(params);
 
   useEffect(() => {
+    const controller = new AbortController();
     let alive = true;
     setState((current) => ({ ...current, loading: true, error: false }));
     const { group_by: _g, dimension: _d, ...filters } = JSON.parse(key);
-    const query = { ...filters, sort, sort_dir: 'desc' };
+    // `/board` already brings the KPIs and the chip counts: the rows alone take the server half the time.
+    const query = { ...filters, sort, sort_dir: 'desc', only_rows: true };
     Promise.resolve()
-      .then(() => api.get(RANKING_URL, { params: query }))
+      .then(() => api.get(RANKING_URL, { params: query, signal: controller.signal }))
       .then(({ data }) => alive && setState({ rows: (data?.rows ?? []).slice(0, RANKING_SIZE), loading: false, error: false }))
       .catch(() => alive && setState({ rows: [], loading: false, error: true }));
     return () => {
       alive = false;
+      controller.abort();
     };
   }, [key, sort]);
 

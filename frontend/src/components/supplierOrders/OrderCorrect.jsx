@@ -1,6 +1,5 @@
 import { useState } from 'react';
 import { AlertTriangle, History, Info, X } from 'lucide-react';
-import api from '../../services/api';
 import { apiErrorMessage } from '../../utils/apiErrorMessage';
 import styles from '../compras/ModalCorregirPedido.module.css';
 import { sameProducts, totals } from './amounts';
@@ -8,6 +7,7 @@ import OrderLines from './OrderLines';
 import Papers from './Papers';
 import ProductSearch from './ProductSearch';
 import { linesToSend, papersOf, papersToSend, URL } from './orderFields';
+import { postStep } from './postStep';
 import own from './OrderLines.module.css';
 import useLines from './useLines';
 
@@ -38,7 +38,7 @@ export default function OrderCorrect({ order, options, onClose }) {
     // Sent only if they changed: the server takes today's VAT of each product it is given.
     if (again || moved) sent.lines = linesToSend(lines);
     try {
-      const { data } = await api.post(`${URL}/${order.id}/corregir`, sent);
+      const { data } = await postStep(`${URL}/${order.id}/corregir`, sent);
       onClose(data);
     } catch (err) {
       setError(apiErrorMessage(err, 'Error al corregir el pedido.'));

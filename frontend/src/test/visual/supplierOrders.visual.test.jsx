@@ -5,7 +5,7 @@ import { cdp, page, userEvent } from 'vitest/browser';
 import { MemoryRouter } from 'react-router-dom';
 import { setTheme } from './visualHelpers';
 import ComprasNuevas from '../../pages/ComprasNuevas';
-import { answer, ORDERS, RECEPTIONS, withSerials } from '../supplierOrdersFixtures';
+import { answer, detailOf, NEW_IN_ODOO, ORDERS, PESOS_ORDER, RECEPTIONS, withSerials } from '../supplierOrdersFixtures';
 import api from '../../services/api';
 
 vi.mock('../../contexts/PermisosContext', () => ({ usePermisos: () => ({ tienePermiso: () => true }) }));
@@ -22,9 +22,16 @@ const press = (name) => userEvent.click(page.getByRole('button', { name, exact: 
 
 beforeEach(() => {
   api.get.mockImplementation(async (url, config) => ({ data: answer(url, ALL, config?.params) }));
+  api.post.mockReset();
   document.head.append(Object.assign(document.createElement('style'), { textContent: '*{box-sizing:border-box}' })); // the app's own reset
   Object.assign(document.body.style, { background: 'var(--cf-bg-app)', margin: '0' });
 });
+
+const approved = detailOf(PESOS_ORDER);
+const NOT_SENT = {
+  ...approved,
+  events: [{ ...approved.events[0], id: 4, kind: 'no_enviado_a_odoo', data: { reason: 'El proveedor: no está en Odoo.' } }, ...approved.events],
+};
 
 const SCREENS = [
   ['1-pedidos', '/', async () => {}],
@@ -57,7 +64,23 @@ const SCREENS = [
   ['14-sin-clave-detalle', '/?pedido=12', async () => {}],
   ['15-sin-clave-deposito', '/?tab=deposito', async () => {}],
   ['16-pago-anulado-deposito', '/?tab=deposito', async () => userEvent.click(page.getByRole('button', { name: new RegExp(`^#${RECEPTIONS[6].number}`) }))],
-  ['17-deposito-con-series', '/?tab=deposito', async () => {
+  ['17-factura-y-pagos', '/?pedido=15', async () => {}],
+  ['18-cancelacion-por-la-mitad', '/?pedido=15', async () => {}],
+  ['19-aprobacion-lenta', '/', async () => {
+    api.post.mockReturnValue(new Promise(() => {}));
+    await press('Aprobar');
+    await wait(2200);
+  }],
+  ['20-aprobado-sin-llegar-a-odoo', '/', async () => {
+    api.post.mockResolvedValue({ data: NOT_SENT });
+    await press('Aprobar');
+  }],
+  ['21-detalle-sin-llegar-a-odoo', '/?pedido=15', async () => {}],
+  ['22-registrar-pago', '/?pedido=15', async () => {
+    await press('Registrar pago');
+    await userEvent.selectOptions(page.getByLabelText('Fuente de fondos *'), '46');
+  }],
+  ['23-deposito-con-series', '/?tab=deposito', async () => {
     api.get.mockImplementation(async (url, config) => ({
       data: url.endsWith('/26/recepcion') ? withSerials([6, 0, 0], [2, 0, null]) : answer(url, ALL, config?.params),
     }));
@@ -69,7 +92,11 @@ const SCREENS = [
 
 const NO_KEY = 'No tenés una clave de Odoo activa. Pedile a sistemas que te la habilite: en Odoo todo se hace a tu nombre.';
 const withoutKey = async (url, config) => {
-  if (config?.params?.process === 'por_recibir') return { data: { ...answer(url, ALL, config.params), notice: NO_KEY } };
+  if (config?.params?.process === 'por_recibir') {
+    const list = answer(url, ALL, config.params);
+    const items = list.items.map((o) => (o.arrival_stopped ? { ...o, arrival_stopped: null, payment_unknown: NO_KEY } : o));
+    return { data: { ...list, items, notice: NO_KEY } };
+  }
   return { data: answer(url, ALL.map((o) => (o.status === 'aprobado' && !o.reception ? { ...o, process: null, payment_unknown: NO_KEY } : o)), config?.params) };
 };
 
@@ -81,6 +108,13 @@ it.each([1440, 390].flatMap((width) => ['light', 'dark'].flatMap((theme) => SCRE
     await page.viewport(1440, 1000);
     setTheme(theme);
     if (name.includes('sin-clave')) api.get.mockImplementation(withoutKey);
+    if (name.startsWith('18-')) {
+      api.get.mockImplementation(async (url) => ({ data: url.endsWith('/odoo') ? { ...NEW_IN_ODOO, status: 'cancelled' } : answer(url) }));
+    }
+    if (name.startsWith('21-')) {
+      const absent = { ...NEW_IN_ODOO, status: 'absent' };
+      api.get.mockImplementation(async (url) => ({ data: url.endsWith('/odoo') ? absent : url.endsWith('/15') ? NOT_SENT : answer(url) }));
+    }
     await render(<MemoryRouter initialEntries={[path]}><ComprasNuevas /></MemoryRouter>);
     await wait(400);
     await open();

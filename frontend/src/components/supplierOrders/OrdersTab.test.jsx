@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import OrdersTab from './OrdersTab';
 import api from '../../services/api';
-import { answer, detailOf, ORDERS, PAYMENT_GONE, RECEPTIONS } from '../../test/supplierOrdersFixtures';
+import { answer, detailOf, ORDERS, PAYMENT_GONE, PESOS_ORDER, RECEPTIONS } from '../../test/supplierOrdersFixtures';
 
 const permissions = vi.hoisted(() => ({ all: new Set() }));
 vi.mock('../../contexts/PermisosContext', () => ({
@@ -43,11 +43,104 @@ it('each state offers its steps', async () => {
   expect(actions(10)).toEqual(['Ver detalle', 'Reabrir']);
 });
 
+it('an approved one says so, and never that it is pending: its payment is in Odoo', async () => {
+  await open('/?pedido=12');
+  expect(within(row(12)).getByText('Aprobado')).toBeInTheDocument();
+  expect(await within(await screen.findByRole('dialog')).findAllByText('Aprobado')).not.toHaveLength(0);
+  expect(screen.queryByText('Pendiente')).toBeNull();
+});
+
 it('who only sees has no actions', async () => {
   permissions.all = new Set();
   await open();
   for (const { id } of ORDERS) expect(actions(id)).toEqual(['Ver detalle']);
   expect(screen.queryByRole('button', { name: 'Nuevo pedido' })).toBeNull();
+});
+
+it.each([
+  ['no_enviado_a_odoo', { reason: 'El proveedor: no está en Odoo.' }, 'un problema con Odoo: El proveedor: no está en Odoo.'],
+  ['sin_respuesta_de_odoo', { tried: 'enviado_a_odoo' }, 'no se sabe si llegó'],
+])('who approves is told that it did not get to Odoo (%s)', async (kind, data, text) => {
+  const approved = detailOf(ORDERS[1]);
+  api.post.mockResolvedValue({ data: { ...approved, events: [{ ...approved.events[0], id: 999, kind, data }, ...approved.events] } });
+  await open();
+  await press('Aprobar', within(row(13)));
+  const alert = await screen.findByRole('alert');
+  expect(alert).toHaveTextContent(`${ORDERS[1].number} quedó aprobado, pero`);
+  expect(alert).toHaveTextContent(text);
+});
+
+it('the detail says why it did not get to Odoo, whatever was done after', async () => {
+  const order = detailOf(PESOS_ORDER);
+  const event = (id, kind, data = {}) => ({ ...order.events[0], id, kind, data });
+  const events = [event(9, 'sin_respuesta_de_odoo', { tried: 'pagado' }), event(8, 'editado'), event(7, 'no_enviado_a_odoo', { reason: 'Falta el proveedor.' })];
+  api.get.mockImplementation(async (url) => {
+    if (url.endsWith('/odoo')) return { data: { status: 'absent', bills: [], payments: [] } };
+    return { data: url.endsWith('/15') ? { ...order, events: [...events, ...order.events] } : answer(url) };
+  });
+  await open('/?pedido=15');
+  expect(await screen.findByText(/La última vez: Falta el proveedor/)).toBeInTheDocument();
+});
+
+it('an approval that got to Odoo says nothing', async () => {
+  const approved = detailOf(ORDERS[1]);
+  api.post.mockResolvedValue({ data: { ...approved, events: [{ ...approved.events[0], id: 999, kind: 'enviado_a_odoo', data: {} }, ...approved.events] } });
+  await open();
+  await press('Aprobar', within(row(13)));
+  await waitFor(() => expect(lists().length).toBeGreaterThan(1));
+  expect(screen.queryByRole('alert')).toBeNull();
+});
+
+it('an approval that takes says why, and can not be pressed again even after another step', async () => {
+  let answered;
+  api.post.mockImplementation((url) => (url.endsWith('/aprobar') ? new Promise((done) => { answered = done; }) : Promise.resolve({ data: {} })));
+  await open();
+  await press('Aprobar', within(row(13)));
+  await press('Reabrir', within(row(10)));
+  const notice = await screen.findByRole('status', {}, { timeout: 4000 });
+  expect(notice).toHaveTextContent(`Aprobando ${ORDERS[1].number} y mandándolo a Odoo`);
+  expect(within(row(13)).getByRole('button', { name: 'Aprobar' })).toBeDisabled();
+  expect(within(row(10)).getByRole('button', { name: 'Reabrir' })).toBeEnabled();
+  answered({ data: {} });
+  await waitFor(() => expect(screen.queryByRole('status')).toBeNull());
+  expect(within(row(13)).getByRole('button', { name: 'Aprobar' })).toBeEnabled();
+});
+
+it.each([
+  ['the connection was lost', new Error('Network Error')],
+  ['the proxy gave up waiting', { response: { status: 504, data: '<html>' } }],
+])('an approval without an answer, because %s, is not told as refused', async (_, failure) => {
+  await open();
+  api.post.mockRejectedValueOnce(failure);
+  const before = lists().length;
+  await press('Aprobar', within(row(13)));
+  expect(await screen.findByRole('alert')).toHaveTextContent('no se sabe si quedó hecho');
+  await waitFor(() => expect(lists().length).toBeGreaterThan(before));
+});
+
+it('after a cancellation or a correction without an answer, closing reads how it was left', async () => {
+  await open('/?pedido=12');
+  const lost = new Error('Network Error');
+  const reads = (url) => api.get.mock.calls.filter(([one]) => one === url).length;
+  await press('Corregir');
+  const correct = within((await screen.findAllByRole('dialog')).at(-1));
+  await userEvent.type(correct.getByLabelText(/Motivo/), 'Precio');
+  api.post.mockRejectedValueOnce(lost);
+  await press('Crear versión corregida', correct);
+  expect(await correct.findByRole('alert')).toHaveTextContent('no se sabe si quedó hecho');
+  const details = reads(`${URL}/12`);
+  await press('Cancelar', correct);
+  await waitFor(() => expect(reads(`${URL}/12`)).toBe(details + 1));
+
+  await press('Cancelar', within(row(12)));
+  const cancel = within(screen.getByRole('dialog', { name: 'Cancelar pedido aprobado' }));
+  await userEvent.type(cancel.getByLabelText('Motivo'), 'No va');
+  api.post.mockRejectedValueOnce(lost);
+  await press('Confirmar', cancel);
+  expect(await cancel.findByRole('alert')).toHaveTextContent('no se sabe si quedó hecho');
+  const before = reads(URL);
+  await press('Volver', cancel);
+  await waitFor(() => expect(reads(URL)).toBe(before + 1));
 });
 
 it('the cancelled ones are left out until they are asked for', async () => {
@@ -218,10 +311,23 @@ it('the detail of an approved one: products, the payment from Odoo, printing and
   await open('/?pedido=12');
   const dialog = await screen.findByRole('dialog', { name: `Pedido ${ORDERS[2].number}` });
   expect(await within(dialog).findByText('Productos (3)')).toBeInTheDocument();
-  expect(within(dialog).getByText('Viene de Odoo.')).toBeInTheDocument();
+  expect(await within(dialog).findByText('En dólares todavía no se manda a Odoo.')).toBeInTheDocument();
   expect(within(dialog).getByText('US$763,05')).toBeInTheDocument();
   expect(within(dialog).getByRole('button', { name: 'Imprimir' })).toBeInTheDocument();
   expect(within(dialog).getByRole('button', { name: 'Corregir' })).toBeInTheDocument();
+});
+
+it.each(['aprobado', 'en_cuenta_corriente'])('in %s the invoice and the payments are there', async (status) => {
+  const works = api.get.getMockImplementation();
+  api.get.mockImplementation(async (url) => (url === `${URL}/15` ? { data: detailOf({ ...PESOS_ORDER, status }) } : works(url)));
+  await open('/?pedido=15');
+  expect(await screen.findByText('Factura A 00001-00000023')).toBeInTheDocument();
+});
+
+it('one not approved never asks Odoo', async () => {
+  await open('/?pedido=14');
+  expect(await screen.findByText('La factura y los pagos se cargan con el pedido aprobado.')).toBeInTheDocument();
+  expect(api.get.mock.calls.filter(([url]) => url.endsWith('/odoo'))).toEqual([]);
 });
 
 it('only an approved one is printed or corrected', async () => {
