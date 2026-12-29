@@ -5,7 +5,7 @@ import page from '../../pages/VentaFueraPedidos.module.css';
 import FilePreview from './FilePreview';
 import Message from './Message';
 import ProductPicker from './ProductPicker';
-import { units } from './format';
+import { joined, units } from './format';
 import { downloadLeftOut } from './leftOut';
 import styles from './Serials.module.css';
 
@@ -13,11 +13,7 @@ const total = (columns, of) => columns.reduce((sum, column) => sum + of(column),
 const left = (column) => column.waiting - column.enters;
 const out = (column) => column.left_out.length;
 
-/** "47 de Monitor, 2 de Memoria y 15 de Disco". */
-function byProduct(columns, count) {
-  const parts = columns.filter((column) => count(column) > 0).map((column) => `${count(column)} de ${column.name}`);
-  return parts.length > 1 ? `${parts.slice(0, -1).join(', ')} y ${parts.at(-1)}` : parts[0];
-}
+const byProduct = (columns, count) => joined(columns.filter((column) => count(column) > 0).map((column) => `${count(column)} de ${column.name}`));
 
 /** A product can be in two columns: what is left of it is what the last one says. */
 const lastOfEach = (columns) => [

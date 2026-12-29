@@ -19,7 +19,7 @@ La cantidad en stock no se escribe: es la cantidad de series cargadas. Una unida
 3. Pistoleá la serie de la caja. Cada una suma una unidad al producto que dice arriba.
 4. Para pasar a otro producto de la compra, pistoleá su EAN o tocá su nombre.
 
-Podés dejarla por la mitad: lo cargado queda guardado, y la compra sigue en la lista hasta que no falte ninguna.
+Podés dejarla por la mitad: lo cargado queda guardado, y la compra sigue en la lista hasta que no falte ninguna. Con la última serie, si no faltan unidades, la compra queda **Controlada** sola.
 
 ## Cargar muchas de un archivo
 
@@ -29,9 +29,9 @@ Podés dejarla por la mitad: lo cargado queda guardado, y la compra sigue en la 
 4. Si pregunta **¿De qué compra son?**, el producto espera series en más de una compra: elegí la que corresponde. Hasta entonces no entra ninguna de esa columna.
 5. Tocá **Cargar**. Las que quedaron afuera se bajan con su motivo: corregí el archivo y volvé a subirlo, las que ya entraron no se cargan dos veces.
 
-Se lee solo la primera hoja del Excel. Las celdas tienen que ser **texto**: si son números, Excel le saca los ceros de adelante y cambia los números largos. **Bajar un ejemplo** ya viene preparado.
+Se lee solo la primera hoja del Excel. Para un producto tiene que haber **una sola columna**, sin números de fila al lado. Las celdas tienen que ser **texto**: si son números, Excel le saca los ceros de adelante y cambia los números largos. **Bajar un ejemplo** ya viene preparado.
 
-Si un producto trae más series que unidades sin serie, no entra ninguna de ese producto hasta que saques las que sobran.
+Si un producto trae más series que unidades sin serie, no entra ninguna de ese producto hasta que saques las que sobran, aunque estén repartidas en varias columnas.
 
 ## Qué dice cada producto
 
@@ -46,6 +46,8 @@ Si un producto trae más series que unidades sin serie, no entra ninguna de ese 
 - **Tiene un carácter que no se ve**: el lector agregó algo que no es de la serie. Leela de nuevo o escribila a mano.
 - **Sobra 1**: ya tienen serie todas las unidades que llegaron de ese producto.
 - Si cargaste una por error, tocá la cruz de la serie: la unidad sale del stock y vuelve a faltar.
+
+- Para sacar **todas** las series de una compra juntas: en Compras → Depósito, abrí la compra y tocá **Deshacer el control y sacar las series**. Lo puede hacer un administrador, o quien tenga ese permiso.
 
 Si la serie se carga y además avisa que **en GBP es de otro producto** o **ya salió**, revisá que sea la de esa caja. El aviso no la frena.
 

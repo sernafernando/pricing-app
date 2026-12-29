@@ -14,7 +14,7 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
 # ──────────────────────────────────────────────────────────────────────────
@@ -39,8 +39,19 @@ class SaldoLineaResponse(BaseModel):
     oc_comp_id: int | None = None
     oc_bra_id: int | None = None
     oc_poh_id: int | None = None
+    # Its units with serial, all of them in stock; None: the product needs none, or its serials aren't loaded here.
+    serials: int | None = None
 
     model_config = ConfigDict(from_attributes=True)
+
+
+class SerialsSummary(BaseModel):
+    """The serials of a purchase (`services/serial_loading`)."""
+
+    # Its serials are loaded here: the reception asks for them.
+    on: bool
+    loaded: int
+    products: int
 
 
 class SaldosResponse(BaseModel):
@@ -51,6 +62,8 @@ class SaldosResponse(BaseModel):
     estado: str
     requiere_envio: bool
     lineas: list[SaldoLineaResponse]
+    # None: it is off and the purchase has none.
+    serials: SerialsSummary | None = None
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -84,6 +97,8 @@ class RegistrarIngresosRequest(BaseModel):
     observaciones: str | None = None
     faltantes_texto: str | None = None
     responsable_id: int | None = None
+    # "Guardar y seguir después": what was counted stays, and nothing is said to be missing.
+    keep_open: bool = False
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -162,12 +177,19 @@ class DeshacerRecibidoResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
+class UndoWithSerialsRequest(BaseModel):
+    """How many serials the person was told would come out: if there are others by now, nothing is touched."""
+
+    serials: int = Field(ge=1)
+
+
 class RevertirControlResponse(BaseModel):
     """Response for POST /pedidos/{id}/recepcion/revertir-control."""
 
     pedido_id: int
     estado_nuevo: str
     ingresos_eliminados: int
+    serials_taken_out: int = 0
 
     model_config = ConfigDict(from_attributes=True)
 

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   ShoppingCart,
   FileText,
@@ -78,6 +78,7 @@ const TABS = [
     icon: Package,
     permiso: 'deposito.recibir_mercaderia',
     Component: TabRecepcionDeposito,
+    props: (navigate) => ({ onSerials: (pedidoId) => navigate(`/seriar-productos?compra=${pedidoId}`) }),
   },
   {
     id: 'cheques',
@@ -114,6 +115,7 @@ export default function AdministracionCompras() {
   const initialTab =
     (tabFromQuery && visibleTabs.find((t) => t.id === tabFromQuery)?.id) || visibleTabs[0]?.id || null;
 
+  const navigate = useNavigate();
   const [activeTabId, setActiveTabId] = useState(initialTab);
 
   // Si el query param cambia mientras la página está abierta (ej: usuario
@@ -173,7 +175,7 @@ export default function AdministracionCompras() {
 
           {/* Tab content — cada tab tiene su propio permission gate */}
           <div className={styles.tabContent}>
-            {ActiveComponent && tienePermiso(activeTab.permiso) && <ActiveComponent />}
+            {ActiveComponent && tienePermiso(activeTab.permiso) && <ActiveComponent {...activeTab.props?.(navigate)} />}
           </div>
         </>
       ) : (

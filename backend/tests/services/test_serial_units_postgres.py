@@ -286,7 +286,7 @@ def test_undoing_the_control_waits_for_the_serials_to_be_taken_out(world: Sessio
     with pytest.raises(HTTPException) as refused:
         recepcion_service.revertir_control(world, order, user)
     assert (refused.value.status_code, order.estado) == (409, "controlado")
-    assert "series cargadas" in refused.value.detail
+    assert "1 serie cargada" in refused.value.detail
     assert _state(world, line) == (1, 1, 0)
 
     take_out(world, unit.id, user)

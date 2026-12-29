@@ -165,6 +165,7 @@ from app.services import (
     pedidos_service,
     recepcion_service,
 )
+from app.services.combos.componentes import CombosNoSincronizados
 from app.services.oc_recibido import PERMISO_ACTUALIZAR_OC_CONTROLADA
 from app.models.nota_credito_local import NotaCreditoLocal
 from app.services.oc_match.enqueue import (
@@ -6331,6 +6332,7 @@ from app.schemas.recepcion import (  # noqa: E402
     ResolverFaltantesRequest,
     ResolverFaltantesResponse,
     RevertirControlResponse,
+    UndoWithSerialsRequest,
     SaldosResponse,
     UsuarioResponsableFaltantesItem,
 )
@@ -6432,7 +6434,7 @@ def get_recepcion_saldos(
             status_code=status.HTTP_409_CONFLICT,
             detail="Pedido not in a receivable state",
         )
-    return recepcion_service.computar_saldos(db, pedido)
+    return recepcion_service.saldos_with_serials(db, pedido)
 
 
 @router.post(
@@ -6457,7 +6459,7 @@ def post_recepcion_ingresos(
     pedido = _obtener_pedido_recepcion_o_404(db, pedido_id)
     try:
         result = recepcion_service.registrar_ingresos(db, pedido, user, request)
-    except HTTPException:
+    except (HTTPException, CombosNoSincronizados):
         db.rollback()
         raise
     except Exception as exc:
@@ -6615,6 +6617,35 @@ def post_revertir_control(
         raise HTTPException(status_code=500, detail="Error al revertir el control.") from exc
 
     _commit_or_rollback(db, operacion="revertir_control")
+    return result
+
+
+@router.post(
+    "/pedidos/{pedido_id}/recepcion/undo-control-with-serials",
+    response_model=RevertirControlResponse,
+    summary="Deshacer el control de una compra y sacar todas sus series",
+)
+def post_undo_control_with_serials(
+    pedido_id: int,
+    request: UndoWithSerialsRequest,
+    db: Session = Depends(get_db),
+    user: Usuario = Depends(require_permiso(recepcion_service.PERMISSION_UNDO_WITH_SERIALS)),
+) -> RevertirControlResponse:
+    """All or nothing. Permission: deposito.undo_control_with_serials."""
+    pedido = _obtener_pedido_recepcion_o_404(db, pedido_id)
+    try:
+        result = recepcion_service.undo_control_with_serials(db, pedido, user, request.serials)
+    except HTTPException:
+        db.rollback()
+        raise
+    except Exception as exc:
+        db.rollback()
+        if es_deadlock(exc):
+            raise HTTPException(status_code=409, detail=SELL_IN_OCUPADO) from exc
+        logger.exception("undo_control_with_serials falló: %s", exc)
+        raise HTTPException(status_code=500, detail="Error al deshacer el control.") from exc
+
+    _commit_or_rollback(db, operacion="undo_control_with_serials")
     return result
 
 

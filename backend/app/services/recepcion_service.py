@@ -30,6 +30,7 @@ from app.models.pedido_compra import PedidoCompra
 from app.models.pedido_compra_arribo_progreso import PedidoCompraArriboProgreso
 from app.models.pedido_compra_ingresos import PedidoCompraIngreso
 from app.models.pedido_compra_oc import triples_for_pedido
+from app.models.serial_unit import SerialUnit
 from app.models.usuario import Usuario
 from app.schemas.recepcion import (
     ArriboProgresoCreadoResponse,
@@ -51,8 +52,10 @@ from app.schemas.recepcion import (
     SaldoLineaResponse,
     SaldoPostIngreso,
     SaldosResponse,
+    SerialsSummary,
 )
-from app.services import serial_units
+from app.services import serial_loading, serial_units
+from app.services.combos.componentes import CombosNoSincronizados
 from app.services.oc_recibido import sobrantes_por_pod
 from app.services.sell_in import order_sell_ins
 
@@ -60,6 +63,7 @@ logger = get_logger("services.recepcion_service")
 
 # Permission constant — used by the router to avoid hardcoded strings.
 PERMISO_RECEPCION: str = "deposito.recibir_mercaderia"
+PERMISSION_UNDO_WITH_SERIALS: str = "deposito.undo_control_with_serials"
 PERMISO_GESTIONAR_OC: str = "administracion.gestionar_ordenes_compra"
 
 # States from which the ARRIVAL step is valid — the entry gate of both reception
@@ -323,6 +327,59 @@ def computar_saldos(session: Session, pedido: PedidoCompra) -> SaldosResponse:
     )
 
 
+def saldos_with_serials(session: Session, pedido: PedidoCompra) -> SaldosResponse:
+    """`computar_saldos` and, when the purchase's serials are loaded here, the ones each line has."""
+    saldos = computar_saldos(session, pedido)
+    on = serial_loading.takes(session, int(pedido.id))
+    loaded, products = serial_units.loaded_in(session, int(pedido.id))
+    if on or loaded:
+        saldos.serials = SerialsSummary(on=on, loaded=loaded, products=products)
+    if on:
+        try:
+            need = serial_units.which_need(session, [l.item_id for l in saldos.lineas if l.item_id is not None])
+        except CombosNoSincronizados:  # nobody knows which ones need a serial: the units can still be looked at
+            return saldos.model_copy(update={"serials": None})
+        counted = {
+            (u.line.oc_poh_id, u.line.pod_id): u.serials for u in serial_units.of_purchase(session, int(pedido.id))
+        }
+        for linea in saldos.lineas:
+            if linea.item_id in need:
+                linea.serials = counted.get((linea.oc_poh_id, linea.pod_id), 0)
+    return saldos
+
+
+def _for_estado(saldos: SaldosResponse) -> list[dict[str, Any]]:
+    return [
+        {
+            "pod_id": l.pod_id,
+            "saldo": l.saldo_pendiente,
+            "oc_comp_id": l.oc_comp_id,
+            "oc_bra_id": l.oc_bra_id,
+            "oc_poh_id": l.oc_poh_id,
+        }
+        for l in saldos.lineas
+    ]
+
+
+def settle_serials(session: Session, pedido_id: int, user: Usuario) -> None:
+    """After loading or taking out serials: "Controlado" is having everything, serials included. The caller has the
+    purchase's turn (`serial_units.lock_purchase`)."""
+    pedido = session.get(PedidoCompra, pedido_id, populate_existing=True)
+    before = pedido.estado
+    if before not in {"recibido", "con_faltantes", "controlado"}:
+        return
+    after = recalcular_estado(session, pedido, _for_estado(computar_saldos(session, pedido)))
+    if "controlado" not in {before, after}:
+        pedido.estado = before  # only the serials changed: what Depósito said about the units stays
+        return
+    if after == before:
+        return
+    _retractar_faltantes_si_ya_no_admite(session, pedido)
+    tipo = "recepcion_registrada" if after == "controlado" else "recepcion_serials_missing"
+    _emit_evento(session, pedido=pedido, user=user, tipo=tipo, payload={"modo": "serials", "estado_nuevo": after})
+    session.flush()
+
+
 def recalcular_estado(
     session: Session,
     pedido: PedidoCompra,
@@ -337,14 +394,26 @@ def recalcular_estado(
         touched_triples: OC identities controlled in this batch (D-MULTI).
 
     Returns:
-        The new estado string ('controlado', 'recibido', or 'con_faltantes').
+        The new estado string ('controlado', 'recibido', or 'con_faltantes'). With everything here but serials to load
+        it is still 'recibido'.
     """
+    nuevo_estado = _estado_by_saldos(session, pedido, oc_lineas_saldos, touched_triples)
+    if nuevo_estado == "controlado" and serial_loading.pending(session, int(pedido.id)):
+        nuevo_estado = "recibido"
+    pedido.estado = nuevo_estado
+    return nuevo_estado
+
+
+def _estado_by_saldos(
+    session: Session,
+    pedido: PedidoCompra,
+    oc_lineas_saldos: list[dict[str, Any]],
+    touched_triples: set[tuple[int, int, int]] | None,
+) -> str:
     triples = triples_for_pedido(session, pedido)
     all_zero = all(Decimal(str(l["saldo"])) <= Decimal("0") for l in oc_lineas_saldos)
     if len(triples) <= 1:
-        nuevo_estado = "controlado" if all_zero else "con_faltantes"
-        pedido.estado = nuevo_estado
-        return nuevo_estado
+        return "controlado" if all_zero else "con_faltantes"
 
     grouped: dict[tuple[int, int, int], list[dict[str, Any]]] = {}
     untagged: list[dict[str, Any]] = []
@@ -365,13 +434,10 @@ def recalcular_estado(
         return all(Decimal(str(l["saldo"])) <= Decimal("0") for l in lines)
 
     if all(_complete(t) for t in triples):
-        nuevo_estado = "controlado"
-    elif touched_triples and all(_complete(t) for t in touched_triples):
-        nuevo_estado = "recibido"
-    else:
-        nuevo_estado = "con_faltantes"
-    pedido.estado = nuevo_estado
-    return nuevo_estado
+        return "controlado"
+    if touched_triples and all(_complete(t) for t in touched_triples):
+        return "recibido"
+    return "con_faltantes"
 
 
 # ──────────────────────────────────────────────────────────────────────────
@@ -416,7 +482,15 @@ def registrar_ingresos(
 
     # Step 3 — filter non-zero lines
     lineas_validas: list[IngresoLinea] = [l for l in request.lineas if l.cantidad_recibida > Decimal("0")]
-    if not lineas_validas:
+    # With serials the count is saved half way ("Guardar y seguir después"): what is missing can be said afterwards.
+    with_serials = serial_loading.since(session) is not None
+    says_missing = (
+        with_serials
+        and pedido.estado == "recibido"
+        and not request.keep_open
+        and bool((request.faltantes_texto or "").strip())
+    )
+    if not lineas_validas and not says_missing:
         # All zeros: treat as a no-op returning current saldos without state change.
         saldos_resp = computar_saldos(session, pedido)
         return RegistrarIngresosResponse(
@@ -513,26 +587,25 @@ def registrar_ingresos(
 
     # Step 7 — recompute saldos AFTER inserts to determine transition
     post_saldos_resp = computar_saldos(session, pedido)
-    saldos_lista = [
-        {
-            "pod_id": l.pod_id,
-            "saldo": l.saldo_pendiente,
-            "oc_comp_id": l.oc_comp_id,
-            "oc_bra_id": l.oc_bra_id,
-            "oc_poh_id": l.oc_poh_id,
-        }
-        for l in post_saldos_resp.lineas
-    ]
     touched = {
         (int(ing.oc_comp_id), int(ing.oc_bra_id), int(ing.oc_poh_id))
         for ing in ingresos_creados
         if ing.oc_poh_id is not None
     }
-    nuevo_estado = recalcular_estado(session, pedido, saldos_lista, touched_triples=touched)
+    estado_anterior = pedido.estado
+    nuevo_estado = recalcular_estado(session, pedido, _for_estado(post_saldos_resp), touched_triples=touched)
+    serials_pending = serial_loading.pending(session, int(pedido.id))
+    # Still open, with nothing said to be missing: all arrived and there are serials to load, or it goes on later.
+    left_open = (nuevo_estado == "recibido" and serials_pending > 0) or (
+        nuevo_estado == "con_faltantes" and request.keep_open and with_serials
+    )
+    if left_open:
+        already_missing = nuevo_estado == "con_faltantes" and estado_anterior == "con_faltantes"
+        nuevo_estado = pedido.estado = "con_faltantes" if already_missing else "recibido"
     session.flush()  # persist estado update so callers see the new value
 
     # Step 8 — emit event
-    if nuevo_estado == "controlado":
+    if nuevo_estado == "controlado" or left_open:
         tipo_evento = "recepcion_registrada"
         lineas_payload = [
             {
@@ -573,10 +646,11 @@ def registrar_ingresos(
             "requiere_envio": bool(pedido.requiere_envio),
             "retiro_generado": False,
             "faltantes_texto": request.faltantes_texto,
+            **({"estado_nuevo": nuevo_estado, "serials_pending": serials_pending} if left_open else {}),
         },
     )
 
-    if nuevo_estado == "con_faltantes":
+    if nuevo_estado == "con_faltantes" and not left_open:
         texto = _texto_faltantes(request.faltantes_texto, request.observaciones)
         if not texto:
             raise HTTPException(
@@ -910,6 +984,13 @@ def deshacer_recibido(
             detail=f"Undo recibido only from estado='recibido' (estado='{pedido.estado}')",
         )
 
+    _refuse_with_serials(session, pedido)
+    if serial_loading.since(session) is not None and serial_units.of_purchase(session, int(pedido.id)):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Depósito ya contó unidades de esta compra. Abrila y tocá «Revertir control» antes de deshacerla.",
+        )
+
     if pedido.op_cuenta_corriente_id is not None and pedido.pagado_en is None:
         nuevo_estado = "en_cuenta_corriente"
     else:
@@ -937,6 +1018,37 @@ def deshacer_recibido(
     return DeshacerRecibidoResponse(pedido_id=pedido.id, estado_nuevo=nuevo_estado)
 
 
+def _refuse_with_serials(session: Session, pedido: PedidoCompra) -> None:
+    """The units with serial are in stock because they were counted: undoing the count would leave serials without
+    units."""
+    loaded, _ = serial_units.loaded_in(session, int(pedido.id))
+    if loaded:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                f"Esta compra tiene {loaded} {'serie cargada' if loaded == 1 else 'series cargadas'}. Para deshacer el "
+                "control hay que sacarlas todas juntas: abrí la compra y tocá «Deshacer el control y sacar las series». "
+                "Lo puede hacer un administrador, o quien tenga ese permiso."
+            ),
+        )
+
+
+def undo_control_with_serials(
+    session: Session, pedido: PedidoCompra, user: Usuario, expected: int
+) -> RevertirControlResponse:
+    """Undo the control and take out every serial of the purchase, all or nothing. `expected`: how many the person was
+    told. The serials stay in the history, with who took them out, and can be loaded again.
+    Permission: deposito.undo_control_with_serials (router)."""
+    pedido = _lock_pedido_recepcion(session, pedido)
+    loaded, _ = serial_units.loaded_in(session, int(pedido.id))
+    if loaded != expected:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Las series de esta compra cambiaron: ahora son {loaded}. No se tocó nada. Mirala de nuevo.",
+        )
+    return _undo_control(session, pedido, user, serial_units.take_out_all(session, int(pedido.id), user))
+
+
 def revertir_control(
     session: Session,
     pedido: PedidoCompra,
@@ -951,24 +1063,28 @@ def revertir_control(
     Clears `faltantes_resuelto_en` and retracts `compras.faltantes` banners.
     Locks the pedido row first so it cannot interleave with registrar_ingresos
     or a second revert; estado is re-read under the lock.
-    Refused while the purchase has serials loaded (`serial_units`).
+    Refused while the purchase has serials loaded (`undo_control_with_serials` takes them out too).
     Permission: deposito.recibir_mercaderia (router).
     """
     pedido = _lock_pedido_recepcion(session, pedido)
+    _refuse_with_serials(session, pedido)
+    return _undo_control(session, pedido, user, [])
+
+
+def _undo_control(
+    session: Session, pedido: PedidoCompra, user: Usuario, taken_out: list[SerialUnit]
+) -> RevertirControlResponse:
+    """With the purchase's turn. A counted one that waits for its serials is still `recibido`, and can be undone too."""
     _validar_no_servicio(pedido)
-    if pedido.estado not in {"controlado", "con_faltantes"}:
+    waits_for_serials = pedido.estado == "recibido" and (
+        bool(taken_out)
+        or (serial_loading.since(session) is not None and bool(serial_units.of_purchase(session, int(pedido.id))))
+    )
+    if pedido.estado not in {"controlado", "con_faltantes"} and not waits_for_serials:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail=(f"Revertir control solo desde estado='controlado' o 'con_faltantes' (estado='{pedido.estado}')"),
         )
-    # The units with serial are in stock because they were counted here: undoing the count would leave serials without
-    # units.
-    if serial_units.has_serials(session, int(pedido.id)):
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="Esta compra tiene series cargadas. Hay que sacarlas antes de deshacer el control.",
-        )
-
     estado_anterior = pedido.estado
     linked = triples_for_pedido(session, pedido)
     tiene_oc = bool(linked) or pedido.oc_poh_id is not None
@@ -1008,6 +1124,7 @@ def revertir_control(
             "estado_anterior": estado_anterior,
             "estado_nuevo": "recibido",
             "ingresos_eliminados": int(deleted or 0),
+            **({"serials": [{"item_id": u.item_id, "serial": u.serial} for u in taken_out]} if taken_out else {}),
         },
     )
     session.flush()
@@ -1015,6 +1132,7 @@ def revertir_control(
         pedido_id=pedido.id,
         estado_nuevo="recibido",
         ingresos_eliminados=int(deleted or 0),
+        serials_taken_out=len(taken_out),
     )
 
 

@@ -112,6 +112,23 @@ def test_a_column_per_product_and_one_that_is_wrong_does_not_stop_the_rest(http:
     assert _loaded(eans) == dict.fromkeys("ABC", (pedido_id, MONITOR))
 
 
+def test_the_columns_of_one_product_count_together(http: TestClient, eans: Session) -> None:  # noqa: F811
+    """More serials than units, and none of that product goes in, whichever column brings them."""
+    pedido_id = _counted(eans, 1, (MONITOR, 6), (NOTEBOOK, 1))
+    rows = [["A1", "X", "B1", "C1"], ["A2", None, "B2"], ["A3", None, "B3"], ["A4", None, "B4"]]
+    columns = _send(http, xlsx(["779-MON", "779-NOT", "779-mon", "779-MON"], *rows), save=True)
+    assert [(c["enters"], c["waiting"], len(c["left_out"])) for c in columns] == [
+        (0, 6, 4),
+        (1, 1, 0),
+        (0, 6, 4),
+        (0, 6, 1),
+    ]
+    for column in (columns[0], columns[2], columns[3]):
+        assert column["blocked"].startswith("Sobran 3: las columnas A, C y D traen 9 series nuevas y hay 6 unidades")
+        assert {left["reason"] for left in column["left_out"]} == {column["blocked"]}
+    assert _loaded(eans) == {"X": (pedido_id, NOTEBOOK)}
+
+
 def test_two_purchases_waiting_ask_which_one_and_none_is_guessed(http: TestClient, eans: Session) -> None:  # noqa: F811
     first, second = _counted(eans, 1, (MONITOR, 2)), _counted(eans, 2, (MONITOR, 5))
     _counted(eans, 3, (MONITOR, 1), day=BEFORE)  # controlled before it was turned on: GBP has those

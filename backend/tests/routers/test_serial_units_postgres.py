@@ -117,7 +117,7 @@ def test_one_scan_one_unit_until_the_purchase_is_done(http: TestClient, world: S
         "number": "P-1",
         "supplier": "Demo",
         "arrived_on": "2027-01-10",
-        "state": "controlado",
+        "state": "recibido",  # it is controlled again with the last serial
         "products": 1,
         "missing": 1,
     }
@@ -127,7 +127,7 @@ def test_one_scan_one_unit_until_the_purchase_is_done(http: TestClient, world: S
     unit = world.query(SerialUnit).one()
     assert (unit.usuario_id, unit.operador_id) == (1, 1)
 
-    assert _scan(http, pedido_id, MONITOR, "SN-2").json()["purchase"]["missing"] == 0
+    assert _scan(http, pedido_id, MONITOR, "SN-2").json()["purchase"]["state"] == "controlado"
     assert _list(http) == []
     assert http.get(f"{URL}/purchases/{pedido_id}").json()["lines"][0]["pending"] == 0
     assert _message(_scan(http, pedido_id, MONITOR, "SN-3")) == (409, "Sobra 1: llegaron 2 y ya tienen serie 2")

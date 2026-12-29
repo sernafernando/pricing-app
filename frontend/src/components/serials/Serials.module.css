@@ -78,3 +78,18 @@
 
 /* Only to turn off everything inside at once. */
 .whole { display: contents; }
+
+/* The reception in Compras (capture 2). */
+.before { display: block; color: var(--cf-text-tertiary); font-size: var(--font-xs); }
+.undo { display: flex; flex-wrap: wrap; align-items: center; gap: var(--spacing-sm); margin-top: var(--spacing-md); }
+.undoNote { margin: var(--spacing-md) 0 0; color: var(--cf-text-secondary); font-size: 13px; }
+@media (max-width: 768px) {
+  .arrivals.arrivals table,
+  .arrivals.arrivals tbody { display: block; width: 100%; min-width: 0; }
+  .arrivals.arrivals thead { display: none; }
+  .arrivals.arrivals tr { display: flex; flex-wrap: wrap; align-items: center; gap: var(--spacing-sm); padding: var(--spacing-md); border-bottom: 1px solid var(--cf-border-subtle); }
+  .arrivals.arrivals td { display: flex; flex-wrap: wrap; align-items: center; gap: var(--spacing-xs); padding: 0; border: 0; background: none; }
+  .arrivals.arrivals td:first-child { display: block; flex: 1 0 100%; }
+  .arrivals.arrivals td[data-label]::before { content: attr(data-label); color: var(--cf-text-secondary); font-size: var(--font-xs); }
+  .arrivals.arrivals input { width: 80px; }
+}

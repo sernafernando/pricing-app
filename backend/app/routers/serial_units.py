@@ -35,7 +35,7 @@ from app.schemas.serial_units import (
     ScanOut,
     WaitingProduct,
 )
-from app.services import serial_files, serial_loading, serial_units
+from app.services import recepcion_service, serial_files, serial_loading, serial_units
 from app.services.combos.componentes import MENSAJE_COMBOS_NO_SINCRONIZADOS, CombosNoSincronizados
 from app.services.serial_units import PurchaseLine, SerialsRefused
 
@@ -87,6 +87,8 @@ def scan(pedido_id: int, data: ScanIn, db: Session = Depends(get_db), user: Usua
         serial_loading.check_operator(db, data.operador_id)
         line = PurchaseLine(pedido_id=pedido_id, **data.line.model_dump())
         loaded = serial_units.load(db, line, [data.serial], user, data.operador_id)
+        if loaded.units:
+            recepcion_service.settle_serials(db, pedido_id, user)
         after = serial_loading.purchase(db, pedido_id)
         db.commit()
         rejected = loaded.rejected[0] if loaded.rejected else None
@@ -165,6 +167,7 @@ def take_out(
     with _answers(db):
         serial_loading.check_operator(db, operador_id)
         pedido_id = serial_loading.take_out(db, unit_id, user, operador_id)
+        recepcion_service.settle_serials(db, pedido_id, user)
         after = serial_loading.purchase(
             db, pedido_id
         )  # before saving: it refuses a purchase that is not of this screen

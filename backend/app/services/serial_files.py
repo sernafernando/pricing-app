@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from io import BytesIO
@@ -28,10 +28,11 @@ from sqlalchemy.orm import Session
 from app.models.pedido_compra import PedidoCompra
 from app.models.producto import ProductoERP
 from app.models.proveedor import Proveedor
+from app.models.serial_unit import SerialUnit
 from app.models.tb_item import TBItem
 from app.models.usuario import Usuario
 from app.schemas.serial_units import Choice, FileColumn, FileOut, LeftOut, ProductOption, PurchaseOption
-from app.services import serial_loading, serial_units
+from app.services import recepcion_service, serial_loading, serial_units
 from app.services.serial_units import LineUnits, SerialsRefused, TooManySerials
 
 MAX_BYTES = 5 * 1024 * 1024
@@ -73,6 +74,9 @@ class _Target:
     column: Column
     out: FileColumn
     lines: list[LineUnits] = field(default_factory=list)
+    units: list[SerialUnit] = field(default_factory=list)
+    # The new serials it brought when they were more than the units.
+    excess: int = 0
 
 
 def load_file(
@@ -87,7 +91,7 @@ def load_file(
     operador_id: Optional[int] = None,
     save: bool = False,
 ) -> FileOut:
-    """With `item_id`, the first column is all of that product; without it, each column brings its EAN. Nothing stays
+    """With `item_id`, the only column is all of that product; without it, each column brings its EAN. Nothing stays
     unless `save`."""
     columns = read(name, content, multiple=item_id is None)
     db.execute(_TURN)
@@ -104,7 +108,14 @@ def load_file(
         _load(db, target, seen, user, operador_id)
         if target.lines:
             gone[line.pedido_id, line.item_id] += target.out.enters
+    for pedido, item in gone:
+        same = [
+            t for t in targets if t.lines and (t.lines[0].line.pedido_id, t.lines[0].line.item_id) == (pedido, item)
+        ]
+        _refuse_together(db, same)
     if save:
+        for purchase in sorted({target.lines[0].line.pedido_id for target in targets if target.out.enters}):
+            recepcion_service.settle_serials(db, purchase, user)
         db.commit()
     else:
         db.rollback()
@@ -128,7 +139,19 @@ def read(name: str, content: bytes, multiple: bool) -> list[Column]:
         )
     if not any(column.cells for column in columns):
         raise SerialsRefused("El archivo no tiene ninguna serie")
+    for column in columns:
+        if _numbers_the_rows(column.cells):
+            where = f"La columna {column.letter} tiene" if column.letter else "El archivo tiene"
+            raise SerialsRefused(f"{where} 1, 2, 3…: es el número de fila, no las series. Sacalo y volvé a subirlo")
     return columns
+
+
+def _numbers_the_rows(cells: Sequence[Cell]) -> bool:
+    """1, 2, 3… under a title or not."""
+    serials = [cell.serial for cell in cells]
+    if serials and not serials[0].isdigit():
+        serials = serials[1:]
+    return len(serials) > 1 and serials == [str(n) for n in range(1, len(serials) + 1)]
 
 
 def _read_txt(content: bytes) -> list[Cell]:
@@ -154,7 +177,7 @@ def _read_xlsx(content: bytes, multiple: bool) -> list[Column]:
         book = load_workbook(BytesIO(content), read_only=True, data_only=True)
         sheet = book.worksheets[0]
         sheet.reset_dimensions()  # what the file says about its size can be wrong
-        rows = list(sheet.iter_rows(max_row=MAX_ROWS + 2, max_col=MAX_COLUMNS + 1 if multiple else 1, values_only=True))
+        rows = list(sheet.iter_rows(max_row=MAX_ROWS + 2, max_col=MAX_COLUMNS + 1, values_only=True))
     except (
         *(BadZipFile, InvalidFileException, ZlibError, KeyError, ValueError, IndexError, OSError),
         *(SyntaxError, TypeError),  # a broken XML inside, or another program's styles
@@ -169,6 +192,11 @@ def _read_xlsx(content: bytes, multiple: bool) -> list[Column]:
     width = max((index + 1 for _, index in filled), default=0)
     if width > MAX_COLUMNS:
         raise SerialsRefused(f"El archivo tiene más de {MAX_COLUMNS} columnas")
+    if not multiple and width > 1:
+        raise SerialsRefused(
+            "El Excel tiene más de una columna. Dejá solo la de las series, en la primera, o marcá «Subida múltiple» si "
+            "son varios productos"
+        )
     columns = []
     for index in range(width):
         values = [row[index] if index < len(row) else None for row in rows]
@@ -321,16 +349,12 @@ def _load(db: Session, target: _Target, seen: dict[str, str], user: Usuario, ope
             db, [units.line for units in target.lines], [cell.serial for cell in good], user, operador_id
         )
     except TooManySerials as exc:
-        many = exc.left_over > 1
         # Somebody may have loaded some since the count above.
-        out.waiting = exc.pending
-        out.blocked = (
-            f"{'Sobran' if many else 'Sobra'} {exc.left_over}: trae {exc.serials} series nuevas y hay {exc.pending} "
-            f"unidades sin serie. No puede haber más series que unidades. Sacá del archivo "
-            f"{f'las {exc.left_over} que no son' if many else 'la que no es'}."
-        )
+        out.waiting, target.excess = exc.pending, exc.serials
+        out.blocked = _too_many(exc.left_over, "trae", exc.serials, exc.pending)
         _leave_out(out, good)
         return
+    target.units = loaded.units
     out.enters, out.in_gbp = len(loaded.units), len(loaded.in_gbp)
     entered = {unit.serial.upper() for unit in loaded.units}
     out.numbers = len({cell.serial for cell in good if cell.number} & entered)
@@ -338,6 +362,45 @@ def _load(db: Session, target: _Target, seen: dict[str, str], user: Usuario, ope
         LeftOut(serial=one.serial, code=one.code, reason=one.reason, other_product=one.other_product)
         for one in loaded.rejected
     ]
+
+
+def _too_many(over: int, brings: str, serials: int, pending: int) -> str:
+    many = over > 1
+    return (
+        f"{'Sobran' if many else 'Sobra'} {over}: {brings} {serials} series nuevas y hay {pending} unidades sin serie. No "
+        f"puede haber más series que unidades. Sacá del archivo {f'las {over} que no son' if many else 'la que no es'}."
+    )
+
+
+def _refuse_together(db: Session, same: list[_Target]) -> None:
+    """The columns of one product in one purchase count together: with more serials than units, none of them goes in."""
+    if len(same) == 1 or not any(target.excess for target in same):
+        return
+    serials = sum(len(target.units) + target.excess for target in same)
+    pending = same[0].out.waiting
+    letters = [target.out.column or "" for target in same]
+    brings = f"las columnas {', '.join(letters[:-1])} y {letters[-1]} traen"
+    for target in same:
+        out = target.out
+        out.blocked, out.waiting = _too_many(serials - pending, brings, serials, pending), pending
+        out.left_out = [left for left in out.left_out if left.code != "column"]
+        out.left_out += [LeftOut(serial=cell.serial, code="column", reason=out.blocked) for cell in _new(target)]
+        out.enters = out.numbers = out.in_gbp = 0
+        for unit in target.units:  # loaded a moment ago, by this same file
+            db.delete(unit)
+    db.flush()
+
+
+def _new(target: _Target) -> list[Cell]:
+    """The cells of the column that weren't left out for a reason of their own."""
+    left = Counter(one.serial for one in target.out.left_out)
+    new = []
+    for cell in target.column.cells:
+        if left[cell.serial]:
+            left[cell.serial] -= 1
+        else:
+            new.append(cell)
+    return new
 
 
 def _leave_out(out: FileColumn, cells: Sequence[Cell]) -> None:
