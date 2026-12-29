@@ -13,7 +13,7 @@ import OrderCorrect from './OrderCorrect';
 import OrderLines from './OrderLines';
 import OrderMoney from './OrderMoney';
 import PrintedOrder from './PrintedOrder';
-import { day, notInOdoo, rateOf, URL } from './orderFields';
+import { day, whyNotSent, rateOf, URL } from './orderFields';
 import own from './OrderLines.module.css';
 
 const EVENTS = {
@@ -223,7 +223,7 @@ export default function OrderDetail({ orderId, options, onOpen, onChanged, onClo
 
               <h3 className={styles.sectionTitle}>Factura y pagos</h3>
               {PAYABLE.includes(order.status) ? (
-                <OrderMoney orderId={order.id} number={order.number} notSent={notInOdoo(order)} onChanged={changedInOdoo} />
+                <OrderMoney orderId={order.id} number={order.number} notSent={whyNotSent(order)} onChanged={changedInOdoo} />
               ) : (
                 <div className={styles.emptySection}>La factura y los pagos se cargan con el pedido aprobado.</div>
               )}

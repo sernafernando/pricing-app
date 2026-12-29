@@ -127,10 +127,10 @@ it('one that did not get to Odoo can be sent', async () => {
   expect(await screen.findByText('P00015')).toBeInTheDocument();
 });
 
-it('one that did not get there when it was approved says why, and can be sent', async () => {
+it('one that did not get there says why, and can be sent', async () => {
   inOdoo = { status: 'absent', bills: [], payments: [] };
   render(<OrderMoney orderId={15} number="N-DEMO" notSent="No tenés una clave de Odoo activa." onChanged={onChanged} />);
-  expect(await screen.findByText(/Qué pasó al aprobarlo: No tenés una clave de Odoo activa/)).toBeInTheDocument();
+  expect(await screen.findByText(/La última vez: No tenés una clave de Odoo activa/)).toBeInTheDocument();
   expect(buttons()).toEqual(['Enviar a Odoo']);
 });
 

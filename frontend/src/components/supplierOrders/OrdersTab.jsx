@@ -16,7 +16,7 @@ import OrderDetail from './OrderDetail';
 import OrderForm from './OrderForm';
 import ReasonDialog from './ReasonDialog';
 import SlowApproval from './SlowApproval';
-import { day, notInOdoo, URL } from './orderFields';
+import { day, whyNotSent, URL } from './orderFields';
 import { postStep } from './postStep';
 
 const PAGE_SIZE = 50;
@@ -155,7 +155,7 @@ export default function OrdersTab() {
     setStepError(null);
     try {
       const { data } = await postStep(`${URL}/${order.id}/${path}`, {});
-      const why = path === 'aprobar' && notInOdoo(data);
+      const why = path === 'aprobar' && whyNotSent(data);
       if (why) setStepError(`${order.number} quedó aprobado, pero hubo un problema con Odoo: ${why} Se puede enviar desde su detalle.`);
     } catch (err) {
       setStepError(`${order.number}: ${apiErrorMessage(err, 'no se pudo cambiar el pedido.')}`);

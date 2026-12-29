@@ -43,12 +43,13 @@ export const rateOf = (order) => plain(order?.exchange_rate);
 export const withCurrent = (options, id, name) =>
   !id || options.some((o) => o.id === Number(id)) ? options : [...options, { id: Number(id), name: name || `#${id}` }];
 
-/** Why an order that was just approved did not get to Odoo, or null. Its history comes with the newest first. */
-export const notInOdoo = (order) => {
-  const last = order?.events?.[0];
+const SENDING = ['enviado_a_odoo', 'no_enviado_a_odoo', 'sin_respuesta_de_odoo'];
+/** Why the last time an order was sent to Odoo it did not get there; null if it did, or if it was never sent. */
+export const whyNotSent = (order) => {
+  // The newest comes first. Without an answer, an invoice or a payment is written with the same kind.
+  const last = order?.events?.find(({ kind, data }) => SENDING.includes(kind) && (data.tried ?? 'enviado_a_odoo') === 'enviado_a_odoo');
   if (last?.kind === 'no_enviado_a_odoo') return last.data.reason;
-  if (last?.kind === 'sin_respuesta_de_odoo' && last.data.tried === 'enviado_a_odoo') return 'Odoo no contestó y no se sabe si llegó.';
-  return null;
+  return last?.kind === 'sin_respuesta_de_odoo' ? 'Odoo no contestó y no se sabe si llegó.' : null;
 };
 
 /** "2027-01-28" as it is read here. By its parts: as a date it would be the day before. */

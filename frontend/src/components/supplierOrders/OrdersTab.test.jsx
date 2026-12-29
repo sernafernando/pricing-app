@@ -62,7 +62,21 @@ it.each([
   expect(alert).toHaveTextContent(text);
 });
 
+it('the detail says why it did not get to Odoo, whatever was done after', async () => {
+  const order = detailOf(PESOS_ORDER);
+  const event = (id, kind, data = {}) => ({ ...order.events[0], id, kind, data });
+  const events = [event(9, 'sin_respuesta_de_odoo', { tried: 'pagado' }), event(8, 'editado'), event(7, 'no_enviado_a_odoo', { reason: 'Falta el proveedor.' })];
+  api.get.mockImplementation(async (url) => {
+    if (url.endsWith('/odoo')) return { data: { status: 'absent', bills: [], payments: [] } };
+    return { data: url.endsWith('/15') ? { ...order, events: [...events, ...order.events] } : answer(url) };
+  });
+  await open('/?pedido=15');
+  expect(await screen.findByText(/La última vez: Falta el proveedor/)).toBeInTheDocument();
+});
+
 it('an approval that got to Odoo says nothing', async () => {
+  const approved = detailOf(ORDERS[1]);
+  api.post.mockResolvedValue({ data: { ...approved, events: [{ ...approved.events[0], id: 999, kind: 'enviado_a_odoo', data: {} }, ...approved.events] } });
   await open();
   await press('Aprobar', within(row(13)));
   await waitFor(() => expect(lists().length).toBeGreaterThan(1));
