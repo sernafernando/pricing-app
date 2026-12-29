@@ -358,7 +358,8 @@ class MlOpsSyncCursor(Base):
         ),
     )
 
-    name = Column(String(50), primary_key=True)  # 'sweep' | 'backfill'
+    # 'sweep' | 'backfill' | ... | 'sweep_skipped:<hour>': an hour the sweep could not list, until it does
+    name = Column(String(50), primary_key=True)
 
     window_from = Column(DateTime(timezone=True), nullable=True)
     window_to = Column(DateTime(timezone=True), nullable=True)
