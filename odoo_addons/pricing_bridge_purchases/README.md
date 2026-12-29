@@ -24,7 +24,12 @@ did not see the others is refused, and so is one bigger than what is owed, or an
 
 **Each person with their own user.** Pricing calls with the key of whoever is acting, so Odoo has them as the author of
 the order, the invoice and the payment. The group gives no right over them, nor over the branch, that is not added to the
-person's companies: only these methods can be called. Who may do which step is decided in Pricing.
+person's companies: only these methods can be called. Who may do which step is decided in Pricing,
+not here: Pricing's users have no password in Odoo and their key never leaves Pricing, so nobody calls these methods
+by another way. **Don't give the group to a user who signs in to Odoo or holds a key of their own**: it could do every
+step.
+
+**Coming from 18.0.1.0.0**, where the branch was the user's: write the parameter of step 2, or every call is refused.
 
 **What is owed** = what is left of its invoices + what is not invoiced yet - payments without an invoice. It does not use
 Odoo's own "paid" label: with a payment method that has no account, Odoo gives the invoice as paid without moving the

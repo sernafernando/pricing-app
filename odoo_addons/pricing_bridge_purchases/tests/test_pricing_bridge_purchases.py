@@ -288,6 +288,11 @@ class TestPricingBridgePurchases(TestArCommon):
             {"name": "Demo sister", "parent_id": self.main.id, "country_id": self.main.country_id.id}
         )
         parameters.set_param(BRANCH, str(sister.id))
+        sister.active = False
+        # No savepoint: it would save what Odoo has pending of a company this test's user can't touch once archived.
+        with self.assertRaisesRegex(UserError, "sucursal"):
+            self.orders.pricing_sources()
+        sister.active = True
         self.assertEqual(self.orders.pricing_read([KEY]), {})
         with self.assertRaises(AccessError), self.env.cr.savepoint():
             self._pay()
