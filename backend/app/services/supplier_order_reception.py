@@ -33,7 +33,7 @@ from app.models.supplier_order import (
 )
 from app.models.usuario import Usuario
 from app.schemas.supplier_order import CountIn, UnitsIn
-from app.services import supplier_orders, trial_products
+from app.services import supplier_order_odoo, supplier_orders, trial_products
 from app.services.notificacion_service import resolver_usuarios_con_algun_permiso
 from app.services.notificacion_suscripciones import esta_silenciada
 from app.services.permisos_service import PermisosService
@@ -50,12 +50,6 @@ UNRESOLVED = "faltantes_sin_res"
 RESOLVED = "faltantes_con_res"
 
 
-def paid(db: Session, orders: Iterable[SupplierOrder]) -> set[int]:
-    """The ids of the ones with nothing left to pay. Odoo has to say it, and that function is not made yet
-    (odoo-roadmap N, section B, "Pagado"): until then only the ones on account can be received."""
-    return set()
-
-
 def _bad(detail: str) -> HTTPException:
     return HTTPException(status.HTTP_400_BAD_REQUEST, detail)
 
@@ -67,14 +61,16 @@ def _conflict(detail: str) -> HTTPException:
 # ------------------------------------------------------------------------------------------------------ what is read
 
 
-def receivable(db: Session, orders: Iterable[SupplierOrder]) -> set[int]:
+def receivable(orders: Iterable[SupplierOrder]) -> set[int]:
     """The ids of the ones that can arrive: paid, or on account."""
     orders = list(orders)
     approved = [o for o in orders if o.status == APPROVED]
-    return {o.id for o in orders if o.status == ON_ACCOUNT} | (paid(db, approved) if approved else set())
+    return {o.id for o in orders if o.status == ON_ACCOUNT} | (
+        supplier_order_odoo.paid(approved) if approved else set()
+    )
 
 
-def processes(db: Session, orders: Iterable[SupplierOrder]) -> tuple[dict[int, str | None], set[int]]:
+def processes(orders: Iterable[SupplierOrder]) -> tuple[dict[int, str | None], set[int]]:
     """The column "Proceso" of each one, and the ids of the ones nobody could say if they are paid: with Odoo down the
     orders are still seen."""
     orders = list(orders)
@@ -83,7 +79,7 @@ def processes(db: Session, orders: Iterable[SupplierOrder]) -> tuple[dict[int, s
     unknown: set[int] = set()
     if approved:
         try:
-            waiting |= paid(db, approved)
+            waiting |= supplier_order_odoo.paid(approved)
         except HTTPException as error:
             if error.status_code != status.HTTP_503_SERVICE_UNAVAILABLE:
                 raise
@@ -110,7 +106,7 @@ def in_process(db: Session, process: str) -> Any:
         )
         return and_(
             SupplierOrder.reception.is_(None),
-            or_(SupplierOrder.status == ON_ACCOUNT, SupplierOrder.id.in_(paid(db, maybe.all()))),
+            or_(SupplierOrder.status == ON_ACCOUNT, SupplierOrder.id.in_(supplier_order_odoo.paid(maybe.all()))),
         )
     if process in (UNRESOLVED, RESOLVED):
         resolved = SupplierOrder.missing_resolved_at
@@ -206,7 +202,7 @@ def _to_arrive(db: Session, order_id: int) -> SupplierOrder:
     order = supplier_orders.take(db, order_id)
     if order.reception:
         raise _conflict("El pedido ya está recibido")
-    if order.id not in receivable(db, [order]):
+    if order.id not in receivable([order]):
         raise _conflict("Solo se recibe un pedido pagado o en cuenta corriente")
     return order
 

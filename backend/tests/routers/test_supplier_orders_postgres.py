@@ -498,6 +498,9 @@ def test_the_new_module_uses_nothing_of_todays_compras():
         "routers/supplier_order_attachments.py",
         "routers/supplier_order_reception.py",
         "models/supplier_order.py",
+        "services/supplier_order_odoo.py",
+        "routers/supplier_order_money.py",
+        "schemas/supplier_order_money.py",
     ):
         used = set()
         for node in ast.walk(ast.parse((app_dir / file).read_text())):

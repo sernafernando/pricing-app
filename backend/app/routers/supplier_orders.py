@@ -40,7 +40,13 @@ from app.schemas.supplier_order import (
     VatOut,
     WithReason,
 )
-from app.services import supplier_order_reception, supplier_order_trash, supplier_orders, trial_products
+from app.services import (
+    supplier_order_odoo,
+    supplier_order_reception,
+    supplier_order_trash,
+    supplier_orders,
+    trial_products,
+)
 from app.services.permisos_service import PermisosService
 
 router = APIRouter(
@@ -66,7 +72,7 @@ def _name(user: Usuario | None) -> str | None:
 def _summaries(db: Session, orders: list[SupplierOrder]) -> list[dict]:
     same = ("id", "number", "status", "company_id", "supplier_id", "currency", "exchange_rate", "total")
     same += ("payment_terms", "payment_date", "created_at", "reception", "needs_pickup")
-    processes, unknown = supplier_order_reception.processes(db, orders)
+    processes, unknown = supplier_order_reception.processes(orders)
     sizes = supplier_order_reception.sizes(db, {o.id for o in orders})
     days = supplier_order_trash.days_to_wait(db)
 
@@ -120,6 +126,12 @@ def saved(db: Session, order: SupplierOrder) -> OrderDetail:
     db.commit()
     db.expire(order)  # its lines and history as they were saved
     return detail(db, order)
+
+
+def _approved(db: Session, order: SupplierOrder, user: Usuario) -> OrderDetail:
+    db.commit()
+    supplier_order_odoo.send_if_on(db, order, user.id)
+    return saved(db, order)
 
 
 @router.get("", response_model=OrderPage)
@@ -226,8 +238,8 @@ def approve_order(
     db: Session = Depends(get_db),
     user: Usuario = Depends(_approve),
 ) -> OrderDetail:
-    """Approves it, and optionally sets the day it is expected to be paid."""
-    return saved(db, supplier_orders.move(db, order_id, "approve", user.id, payment_date=data.payment_date))
+    """Approves it, and optionally sets the day it is expected to be paid. Then it goes to Odoo, if it is connected."""
+    return _approved(db, supplier_orders.move(db, order_id, "approve", user.id, payment_date=data.payment_date), user)
 
 
 @router.post("/{order_id}/rechazar", response_model=OrderDetail)
@@ -253,7 +265,9 @@ def cancel_order(
     user: Usuario = Depends(_manage),
 ) -> OrderDetail:
     """Cancels a draft, a rejected one or an approved one (this one with a reason)."""
-    return saved(db, supplier_orders.cancel(db, order_id, data.reason, user.id))
+    order = supplier_orders.cancel(db, order_id, data.reason, user.id)
+    supplier_order_odoo.cancel_if_sent(order)
+    return saved(db, order)
 
 
 @router.post("/{order_id}/corregir", response_model=OrderDetail, status_code=status.HTTP_201_CREATED)
@@ -261,7 +275,9 @@ def correct_order(
     order_id: OrderId, data: OrderCorrect, db: Session = Depends(get_db), user: Usuario = Depends(_manage)
 ) -> OrderDetail:
     """Cancels an approved order and answers the one that takes its place."""
-    return saved(db, supplier_orders.correct(db, order_id, data, user.id))
+    order = supplier_orders.correct(db, order_id, data, user.id)
+    supplier_order_odoo.cancel_if_sent(order.corrects)
+    return _approved(db, order, user)
 
 
 @router.post("/{order_id}/cuenta-corriente", response_model=OrderDetail)

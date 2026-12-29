@@ -1,0 +1,252 @@
+"""A purchase order made in Pricing, in Odoo: its supplier's invoice and its payments (odoo-roadmap N).
+
+Pricing decides who may do what and writes the history; the money lives only in Odoo, so nothing of it is kept here. The
+addon `pricing_bridge_purchases` does each thing once: every call can be repeated, and a payment says which one of its
+order it is (the 1st, the 2nd...).
+
+Off until `ODOO_PURCHASES_UID` and `ODOO_PURCHASES_KEY` are set: then the orders work as they did, without Odoo.
+
+Every change takes the order's row first, so it can't be cancelled while it is paid. The caller commits.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import logging
+from collections.abc import Iterable
+from decimal import Decimal
+from typing import Any
+
+from fastapi import HTTPException, status
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.core.config import settings
+from app.models.supplier_order import APPROVED, ON_ACCOUNT, SupplierOrder, SupplierOrderEvent
+from app.schemas.supplier_order_money import OrderMoney, Source
+from app.services import supplier_orders
+from app.services.odoo.rpc import (
+    Identidad,
+    OdooError,
+    OdooNoConfigurado,
+    OdooNoResponde,
+    OdooPermiso,
+    OdooValidacion,
+    cliente,
+)
+
+logger = logging.getLogger(__name__)
+
+LOST, SENT, BILLED, BILL_UNDONE, PAID, PAYMENT_UNDONE = (
+    "sin_respuesta_de_odoo",
+    "enviado_a_odoo",
+    "factura_cargada",
+    "factura_anulada",
+    "pagado",
+    "pago_anulado",
+)
+# Both can be billed and paid. "Cuenta corriente" is an approved order to be paid later.
+PAYABLE = (APPROVED, ON_ACCOUNT)
+SECONDS = 30.0  # confirming an order also makes its reception
+READ_SECONDS = 5.0  # a list waits for it
+OFF = "La conexión de compras con Odoo no está configurada."
+NO_ANSWER = "Odoo no contestó y no se sabe si quedó hecho. Actualizá la página antes de repetirlo."
+UNREAD = "No se pudo leer Odoo. Probá de nuevo en un rato."
+OFF_BUT_SENT = "La compra ya se mandó a Odoo y la conexión está apagada: no se puede cancelar ni corregir."
+NO_PERMISSION = "Odoo no le da permiso al usuario de compras de Pricing."
+FAILED = "Odoo no pudo hacerlo. Probá de nuevo en un rato."
+DOLLARS = "Las compras en dólares todavía no se mandan a Odoo."
+
+
+class _NoAnswer(HTTPException):
+    """It may have been done or not."""
+
+
+def is_on() -> bool:
+    return bool(settings.ODOO_PURCHASES_UID and settings.ODOO_PURCHASES_KEY)
+
+
+def _unavailable(detail: str) -> HTTPException:
+    return HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, detail)
+
+
+def _call(method: str, *args: Any, seconds: float = SECONDS) -> Any:
+    """Only Odoo's own validation text reaches the person."""
+    if not is_on():
+        raise _unavailable(OFF)
+    who = Identidad(int(settings.ODOO_PURCHASES_UID), settings.ODOO_PURCHASES_KEY)
+    try:
+        return cliente().execute_kw(who, "purchase.order", method, args, timeout=seconds)
+    except OdooValidacion as error:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, error.mensaje_odoo) from error
+    except OdooNoResponde as error:
+        raise _NoAnswer(status.HTTP_503_SERVICE_UNAVAILABLE, NO_ANSWER) from error
+    except OdooPermiso as error:
+        raise _unavailable(NO_PERMISSION) from error
+    except OdooNoConfigurado as error:
+        raise _unavailable(OFF) from error
+    except OdooError as error:
+        raise _unavailable(FAILED) from error
+
+
+def _ask(method: str, *args: Any) -> Any:
+    """A call that changes nothing: without an answer there is nothing that may have been done."""
+    try:
+        return _call(method, *args, seconds=READ_SECONDS)
+    except _NoAnswer as error:
+        raise _unavailable(UNREAD) from error
+
+
+def _take(db: Session, order_id: int) -> SupplierOrder:
+    order = supplier_orders.take(db, order_id)
+    if order.status not in PAYABLE:
+        raise HTTPException(status.HTTP_409_CONFLICT, f"El pedido está en estado '{order.status}' y no aprobado")
+    if order.currency != "ARS":
+        raise HTTPException(status.HTTP_409_CONFLICT, DOLLARS)
+    return order
+
+
+def _note(db: Session, order: SupplierOrder, kind: str, user_id: int, **data: Any) -> None:
+    """Once: a repeated call, that did nothing new in Odoo, is not written again. `data` starts with what it is about."""
+    about = next(iter(data))
+    last = db.scalar(
+        select(SupplierOrderEvent.kind)
+        .where(
+            SupplierOrderEvent.order_id == order.id,
+            SupplierOrderEvent.kind.in_((SENT, BILLED, BILL_UNDONE, PAID, PAYMENT_UNDONE)),
+            SupplierOrderEvent.data[about].astext == str(data[about]),
+        )
+        .order_by(SupplierOrderEvent.id.desc())
+        .limit(1)
+    )
+    if last != kind:
+        supplier_orders.note(db, order, kind, user_id, **data)
+        db.flush()
+
+
+def _do(db: Session, order: SupplierOrder, user_id: int, kind: str, method: str, *args: Any, **about: Any) -> Any:
+    """A call that changes something. If its answer is lost, the history says who tried what: once the page is read
+    again it may be done, and nobody would repeat it. That note is saved here, as the call ends in an error."""
+    try:
+        return _call(method, order.number, *args)
+    except _NoAnswer:
+        supplier_orders.note(db, order, LOST, user_id, tried=kind, **about)
+        db.commit()
+        raise
+
+
+def _content(order: SupplierOrder) -> tuple[str, dict[str, Any]]:
+    """What Odoo needs of it, and its fingerprint: the same order always gives the same one."""
+    content = {
+        "supplier_id": order.supplier_id,
+        "currency": order.currency,
+        "total": str(order.total),
+        "lines": [
+            {
+                "item_id": ln.item_id,
+                "name": f"[{ln.code}] {ln.name}",
+                "quantity": ln.quantity,
+                "unit_cost": str(ln.unit_cost),
+                "discount": str(ln.discount),
+                "vat": str(ln.vat_rate),
+            }
+            for ln in order.lines
+        ],
+    }
+    return hashlib.sha256(json.dumps(content, sort_keys=True).encode()).hexdigest(), content
+
+
+def _money(state: dict[str, Any]) -> OrderMoney:
+    return OrderMoney(status="cancelled" if state["state"] == "cancel" else "present", **state)
+
+
+def send(db: Session, order_id: int, user_id: int) -> OrderMoney:
+    """Makes it in Odoo, or finds it if it is there."""
+    order = _take(db, order_id)
+    state = _do(db, order, user_id, SENT, "pricing_send", *_content(order))
+    _note(db, order, SENT, user_id, name=state["name"])
+    return _money(state)
+
+
+def send_if_on(db: Session, order: SupplierOrder, user_id: int) -> None:
+    """Right after the approval was saved. If Odoo can't, the order stays approved, and its screen lets send it again.
+    Commits."""
+    if not is_on() or order.status not in PAYABLE or order.currency != "ARS":
+        return
+    order_id = order.id
+    try:
+        send(db, order_id, user_id)
+        db.commit()
+    except HTTPException as error:
+        db.rollback()
+        logger.warning("Supplier order %s approved but not in Odoo: %s", order_id, error.detail)
+
+
+def cancel_if_sent(order: SupplierOrder) -> None:
+    """Before its cancellation is saved: if Odoo refuses, because it has an invoice or a payment, nothing changes here.
+    One that never got there is refused by Odoo if it arrives later. With the connection turned off afterwards, one that
+    may be in Odoo can't be cancelled: it would stay alive there."""
+    if order.approved_by_id is None or order.currency != "ARS":
+        return
+    if is_on():
+        _call("pricing_cancel", order.number)
+    elif any(event.kind in (SENT, LOST) for event in order.events):
+        raise _unavailable(OFF_BUT_SENT)
+
+
+def read(order: SupplierOrder) -> OrderMoney:
+    if not is_on():
+        return OrderMoney(status="off")
+    if order.currency != "ARS":
+        return OrderMoney(status="dollars")
+    state = _ask("pricing_read", [order.number]).get(order.number)
+    return _money(state) if state else OrderMoney(status="absent")
+
+
+def paid(orders: Iterable[SupplierOrder]) -> set[int]:
+    """The ids of those with nothing left to pay, asking Odoo once for all of them. If it does not answer, the same
+    error as any other call: never an empty set. Empty without the connection: nothing can have been paid."""
+    ids = {order.number: order.id for order in orders if order.status in PAYABLE and order.currency == "ARS"}
+    if not ids or not is_on():
+        return set()
+    return {ids[number] for number, state in _ask("pricing_read", list(ids)).items() if _money(state).paid}
+
+
+def sources() -> list[Source]:
+    """The cajas and banks it can be paid from."""
+    return [Source(**row) for row in _ask("pricing_sources")]
+
+
+def bill(db: Session, order_id: int, number: str, day: str, user_id: int) -> OrderMoney:
+    order = _take(db, order_id)
+    state = _do(db, order, user_id, BILLED, "pricing_bill", number, day, number=number, date=day)
+    _note(db, order, BILLED, user_id, number=number, date=day)
+    return _money(state)
+
+
+def undo_bill(db: Session, order_id: int, number: str, reason: str, user_id: int) -> OrderMoney:
+    order = _take(db, order_id)
+    state = _do(db, order, user_id, BILL_UNDONE, "pricing_undo_bill", number, number=number, reason=reason)
+    _note(db, order, BILL_UNDONE, user_id, number=number, reason=reason)
+    return _money(state)
+
+
+def pay(
+    db: Session, order_id: int, *, position: int, source_id: int, amount: Decimal, day: str, user_id: int
+) -> OrderMoney:
+    order = _take(db, order_id)
+    about = {"position": position, "amount": str(amount), "date": day}
+    money = _money(_do(db, order, user_id, PAID, "pricing_pay", position, source_id, str(amount), day, **about))
+    source = next(p.source for p in money.payments if p.position == position)
+    _note(db, order, PAID, user_id, **about, source=source)
+    return money
+
+
+def undo_payment(db: Session, order_id: int, position: int, reason: str, user_id: int) -> OrderMoney:
+    order = _take(db, order_id)
+    about = {"position": position, "reason": reason}
+    money = _money(_do(db, order, user_id, PAYMENT_UNDONE, "pricing_undo_payment", position, **about))
+    amount = next(str(p.amount) for p in money.payments if p.position == position)
+    _note(db, order, PAYMENT_UNDONE, user_id, **about, amount=amount)
+    return money

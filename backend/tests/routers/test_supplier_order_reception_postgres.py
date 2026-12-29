@@ -14,7 +14,7 @@ from app.models.notificacion import EstadoNotificacion, Notificacion
 from app.models.pedido_compra_ingresos import PedidoCompraIngreso
 from app.models.supplier_order import SupplierOrder, SupplierOrderReceipt
 from app.models.trial_product import FIRST_TRIAL_ITEM
-from app.services import supplier_order_reception, supplier_orders
+from app.services import supplier_order_odoo, supplier_order_reception, supplier_orders
 from app.services.permisos_service import PermisosService
 from tests.routers._pg_app import engine  # noqa: F401 - the fixture, by name
 from tests.routers.test_supplier_orders_postgres import (  # noqa: F401 - the fixtures, by name
@@ -90,7 +90,7 @@ def test_cuenta_corriente_opens_the_reception_and_is_undone_with_a_reason(approv
 def test_a_paid_order_can_be_received_too(approved, receive, monkeypatch):  # noqa: F811
     """What is paid is Odoo's to say: there is one place that asks."""
     order = approved()
-    monkeypatch.setattr(supplier_order_reception, "paid", lambda _db, orders: {o.id for o in orders})
+    monkeypatch.setattr(supplier_order_odoo, "paid", lambda orders: {o.id for o in orders})
     assert receive("GET", f"/{order['id']}")["process"] == "por_recibir"
     assert [o["id"] for o in receive("GET", "?process=por_recibir")["items"]] == [order["id"]]
     assert receive("POST", f"/{order['id']}/recepcion/recibido")["reception"] == "recibido"
@@ -99,10 +99,10 @@ def test_a_paid_order_can_be_received_too(approved, receive, monkeypatch):  # no
 def test_with_odoo_down_the_orders_are_still_seen(approved, on_account, received, receive, monkeypatch):  # noqa: F811
     unknown, account, done = approved(), on_account(), received()
 
-    def _down(_db, _orders):
+    def _down(_orders):
         raise HTTPException(503, "Odoo no contestó")
 
-    monkeypatch.setattr(supplier_order_reception, "paid", _down)
+    monkeypatch.setattr(supplier_order_odoo, "paid", _down)
     seen = {o["id"]: (o["process"], o["payment_unknown"]) for o in receive("GET", "")["items"]}
     assert seen == {
         unknown["id"]: (None, True),
@@ -292,7 +292,7 @@ def test_with_something_received_it_is_not_changed_nor_undone(on_account, approv
     receive("POST", f"{path}/cuenta-corriente/revertir", 409, reason="x")
     receive("POST", f"{path}/cancelar", 409, reason="x")
     paid = approved()
-    monkeypatch.setattr(supplier_order_reception, "paid", lambda _db, orders: {o.id for o in orders})
+    monkeypatch.setattr(supplier_order_odoo, "paid", lambda orders: {o.id for o in orders})
     receive("POST", f"/{paid['id']}/recepcion/arribos", lines=units(paid, 1))
     receive("POST", f"/{paid['id']}/cancelar", 409, reason="x")
     receive("POST", f"/{paid['id']}/corregir", 409, reason="Me equivoqué")
