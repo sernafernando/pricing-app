@@ -42,7 +42,7 @@ describe('RankingMarcas', () => {
     expect(api.get).toHaveBeenCalledWith(RANKING_URL, expect.anything());
     const { group_by, dimension, ...rest } = FILTROS;
     void group_by, dimension;
-    expect(lastQuery()).toEqual({ ...rest, sort: 'operations', sort_dir: 'desc' });
+    expect(lastQuery()).toEqual({ ...rest, sort: 'operations', sort_dir: 'desc', only_rows: true });
     expect(screen.getByRole('button', { name: 'Ventas' })).toHaveAttribute('aria-pressed', 'true');
   });
 

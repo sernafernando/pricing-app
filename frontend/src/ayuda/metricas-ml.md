@@ -58,6 +58,8 @@ Arriba de todo, siempre a la vista, está la barra del **rango de fechas** (máx
 
 ### Operadores de búsqueda
 
+Al elegir un filtro, la pantalla se actualiza enseguida. Si tildás varios seguidos (por ejemplo, tres vendedores), espera a que termines y se actualiza una sola vez.
+
 La búsqueda funciona igual que la de **Publicaciones ML**, en la computadora y en el celular. Se aplica a las filas, a las tarjetas KPI y a las opciones de los filtros, y queda en el link de la pantalla.
 
 | Escribís | Encuentra |
