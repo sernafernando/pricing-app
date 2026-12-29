@@ -109,7 +109,7 @@
 
 .kpis {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
   gap: var(--spacing-sm);
   margin-bottom: var(--spacing-md);
 }
@@ -140,7 +140,12 @@
   font-size: 20px;
   font-weight: var(--font-semibold);
   font-variant-numeric: tabular-nums;
-  white-space: nowrap;
+}
+
+/* Like the kit's mobile KPI strip, wrap even an unbroken value instead of clipping it. */
+.kpiValor,
+.kpiSub {
+  overflow-wrap: anywhere;
 }
 
 .kpiSub {
