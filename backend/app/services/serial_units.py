@@ -5,6 +5,9 @@
   brings more, none of it goes in: nobody can guess which ones are left over.
 - A number belongs to one unit among all the products. A repeated one is refused, saying who has it.
 - Only the maker's number: Pricing makes none up.
+- A unit ticked on a sale (`services/sale_units`) is not in stock any more, and cannot be taken out from here; one that a
+  customer returned is in stock again, and still cannot.
+- A unit of GBP scanned in a sale (`gbp_is_id`) is not in this stock: it is in GBP's.
 
 Nothing here writes in GBP or changes the stock any other screen uses. The callers commit.
 """
@@ -27,7 +30,6 @@ from sqlalchemy import (
     and_,
     cast,
     func,
-    literal,
     or_,
     select,
     text,
@@ -42,10 +44,13 @@ from app.models.operador import Operador
 from app.models.pedido_compra import PedidoCompra
 from app.models.pedido_compra_ingresos import PedidoCompraIngreso
 from app.models.producto import ProductoERP
+from app.models.sale_unit import SaleUnit
 from app.models.serial_unit import SerialUnit
 from app.models.tb_item import TBItem
 from app.models.tb_item_serials import TbItemSerial
+from app.models.trial_product import FIRST_TRIAL_ITEM, TrialProduct
 from app.models.usuario import Usuario
+from app.services import trial_products
 from app.services.combos.componentes import exigir_combos_disponibles
 from app.services.costo_si.lote import CATEGORIA_SERVICIOS
 from app.services.sell_in import order_sell_ins
@@ -122,7 +127,8 @@ class Difference:
 
 def _needs_serial(item_id: ColumnElement[int]) -> ColumnElement[bool]:
     """GBP's mark decides (`item_expser`; empty counts as "needs one", as in Prearmado). Combos and services never do:
-    a combo's parts carry theirs."""
+    a combo's parts carry theirs. A trial product says it itself: GBP doesn't have it."""
+    trial = select(TrialProduct.item_id).where(TrialProduct.item_id == item_id, TrialProduct.needs_serial)
     combo = select(ComboComponente.combo_item_id).where(
         ComboComponente.combo_item_id == item_id, ComboComponente.cantidad > 0
     )
@@ -131,32 +137,43 @@ def _needs_serial(item_id: ColumnElement[int]) -> ColumnElement[bool]:
         TBItem.comp_id == _GBP_COMPANY,
         or_(TBItem.item_expser.is_(False), TBItem.cat_id == CATEGORIA_SERVICIOS),
     )
-    return and_(~combo.exists(), ~without.exists())
+    return or_(and_(item_id < FIRST_TRIAL_ITEM, ~combo.exists(), ~without.exists()), trial.exists())
 
 
 def needs_serial(db: Session, item_id: int) -> bool:
-    exigir_combos_disponibles(db)
-    return bool(db.scalar(select(_needs_serial(literal(item_id)))))
+    return item_id in which_need(db, [item_id])
 
 
-def which_need(db: Session, item_ids: Sequence[int]) -> set[int]:
-    """The products of those that need a serial."""
+def which_need(db: Session, item_ids: Iterable[int]) -> set[int]:
+    """The products of those that need a serial. A trial one says it itself: GBP doesn't have it."""
+    ids = set(item_ids)
+    trial = {item_id for item_id, product in trial_products.read(db, ids).items() if product.needs_serial}
+    real = sorted(i for i in ids if not trial_products.is_trial(i))
+    if not real:
+        return trial
     exigir_combos_disponibles(db)
-    if not item_ids:
-        return set()
-    asked = select(func.unnest(array(sorted(set(item_ids)), type_=Integer)).label("item_id")).subquery()
-    return set(db.scalars(select(asked.c.item_id).where(_needs_serial(asked.c.item_id))))
+    asked = select(func.unnest(array(real, type_=Integer)).label("item_id")).subquery()
+    return trial | set(db.scalars(select(asked.c.item_id).where(_needs_serial(asked.c.item_id))))
 
 
 def stock(db: Session, item_ids: Iterable[int]) -> dict[int, int]:
-    """Units in stock per product: its serials. The only place that says it."""
+    """Units in stock per product: its serials that are in no sale. The only place that says it."""
     ids = set(item_ids)
     counted = db.execute(
         select(SerialUnit.item_id, func.count())
-        .where(SerialUnit.item_id.in_(ids), SerialUnit.removed_at.is_(None))
+        .where(
+            SerialUnit.item_id.in_(ids),
+            SerialUnit.removed_at.is_(None),
+            SerialUnit.gbp_is_id.is_(None),
+            ~_sold().exists(),
+        )
         .group_by(SerialUnit.item_id)
     )
     return {**dict.fromkeys(ids, 0), **{item_id: units for item_id, units in counted}}
+
+
+def _sold() -> Select:
+    return select(SaleUnit.id).where(SaleUnit.serial_unit_id == SerialUnit.id, SaleUnit.removed_at.is_(None))
 
 
 def _arrived() -> Subquery:
@@ -172,7 +189,7 @@ def _arrived() -> Subquery:
 
 
 def _loaded() -> Subquery:
-    """Serials in stock, by purchase line."""
+    """Serials loaded, by purchase line, the units already sold too: they came on it."""
     key = [getattr(SerialUnit, name) for name in PurchaseLine._fields]
     return select(*key, func.count().label("units")).where(SerialUnit.removed_at.is_(None)).group_by(*key).subquery()
 
@@ -269,13 +286,20 @@ def load_lines(
     for key, product in _products_by_ean(db, clean).items():
         result.rejected.append(Rejected(clean.pop(key), "ean", f"Es el EAN de {product}, no una serie"))
     places = [u.line for u in units for _ in range(u.pending)]
-    known = _who_has(db, clean)
+    adopted = _of_gbp(db, item_id, clean)
+    known = {key: has for key, has in _who_has(db, clean).items() if key not in adopted}
     free = {key: serial for key, serial in clean.items() if key not in known}
     if len(free) > len(places):
         raise TooManySerials(len(free), sum(u.arrived for u in units), sum(u.serials for u in units), len(places))
     place = dict(zip(free, places))
     inserted: dict[str, SerialUnit] = {}
-    if free:
+    for key, unit in adopted.items():
+        unit.gbp_is_id, unit.usuario_id, unit.operador_id = None, user.id, operador_id
+        for name, value in place[key]._asdict().items():
+            setattr(unit, name, value)
+        inserted[key] = unit
+    db.flush()
+    if new := [key for key in free if key not in adopted]:
         # In the same order for everyone: two loads that share numbers wait for each other instead of deadlocking.
         rows = db.scalars(
             insert(SerialUnit)
@@ -287,13 +311,13 @@ def load_lines(
                         "operador_id": operador_id,
                         **place[key]._asdict(),
                     }
-                    for key in sorted(free)
+                    for key in sorted(new)
                 ]
             )
             .on_conflict_do_nothing()
             .returning(SerialUnit)
         )
-        inserted = {row.serial.upper(): row for row in rows}
+        inserted |= {row.serial.upper(): row for row in rows}
         # Somebody loaded the same number in another purchase meanwhile.
         known |= _who_has(db, {key: serial for key, serial in free.items() if key not in inserted})
     result.units = [inserted[key] for key in clean if key in inserted]
@@ -316,6 +340,9 @@ def take_out(db: Session, unit_id: int, user: Usuario, operador_id: Optional[int
     )
     if unit is None or unit.removed_at is not None:
         raise SerialsRefused("Esa serie ya no está cargada")
+    if sold := _in_sales(db, [unit]):
+        first = "" if any(back for _, back in sold) else ". Primero sacala de la venta"
+        raise SerialsRefused(f"No se puede sacar: {_say(sold)}{first}")
     unit.removed_at = datetime.now(UTC)
     unit.removed_by_id = user.id
     unit.removed_operador_id = operador_id
@@ -324,7 +351,8 @@ def take_out(db: Session, unit_id: int, user: Usuario, operador_id: Optional[int
 
 
 def take_out_all(db: Session, pedido_id: int, user: Usuario) -> list[SerialUnit]:
-    """Every serial of the purchase, whose turn the caller already has (`lock_purchase`). They stay in the history."""
+    """Every serial of the purchase, whose turn the caller already has (`lock_purchase`). They stay in the history. If
+    some unit is in a sale, sold, delivered or returned, none comes out: `SerialsRefused` says which ones and where."""
     units = list(
         db.scalars(
             select(SerialUnit)
@@ -334,11 +362,60 @@ def take_out_all(db: Session, pedido_id: int, user: Usuario) -> list[SerialUnit]
             .execution_options(populate_existing=True)
         )
     )
+    if sold := _in_sales(db, units):
+        raise SerialsRefused(
+            f"No se tocó nada: {_say(sold)}. Las series que ya pasaron por una venta no se pueden sacar"
+        )
     now = datetime.now(UTC)
     for unit in units:
         unit.removed_at, unit.removed_by_id = now, user.id
     db.flush()
     return units
+
+
+def _in_sales(db: Session, units: Sequence[SerialUnit]) -> dict[tuple[Optional[int], bool], list[str]]:
+    """The serials of those units that are in a sale or came back from one, by sale and whether they came back. With the
+    units locked: nobody is ticking one meanwhile."""
+    by_id = {unit.id: unit.serial for unit in units}
+    sold: dict[tuple[Optional[int], bool], list[str]] = {}
+    for sale_id, returned, unit_id in db.execute(
+        select(SaleUnit.sale_id, SaleUnit.returned, SaleUnit.serial_unit_id)
+        .where(SaleUnit.serial_unit_id.in_(by_id), or_(SaleUnit.removed_at.is_(None), SaleUnit.returned))
+        .order_by(SaleUnit.sale_id, SaleUnit.returned, SaleUnit.serial_unit_id)
+        .distinct()
+    ):
+        sold.setdefault((sale_id, returned), []).append(by_id[unit_id])
+    return sold
+
+
+def _say(sold: dict[tuple[Optional[int], bool], list[str]]) -> str:
+    said = []
+    for (sale_id, returned), serials in sold.items():
+        one = len(serials) == 1
+        verb = ("volvió de" if one else "volvieron de") if returned else ("está en" if one else "están en")
+        said.append(f"{', '.join(serials)} {verb} {f'la venta N° {sale_id}' if sale_id else 'una venta anterior'}")
+    return "; ".join(said)
+
+
+def from_gbp(db: Session, serial: str, item_id: int, is_id: int, user: Usuario) -> Optional[SerialUnit]:
+    """The unit of that number, that GBP has free, with its turn. None: meanwhile somebody loaded it in Pricing, and
+    what GBP says is not what decides any more."""
+    db.execute(
+        insert(SerialUnit)
+        .values(serial=serial, item_id=item_id, gbp_is_id=is_id, usuario_id=user.id)
+        .on_conflict_do_nothing()
+    )
+    unit = db.scalars(
+        select(SerialUnit)
+        .where(func.upper(SerialUnit.serial) == serial.upper(), SerialUnit.removed_at.is_(None))
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    ).one_or_none()
+    if unit is None or unit.gbp_is_id is None:
+        return None
+    unit.item_id, unit.gbp_is_id = item_id, is_id
+    db.flush()
+    return unit
 
 
 def lines_over(db: Session) -> list[LineUnits]:
@@ -445,7 +522,26 @@ def _products_by_ean(db: Session, codes: dict[str, str]) -> dict[str, str]:
         .where(func.upper(ProductoERP.codigo).in_(list(codes)))
         .group_by(func.upper(ProductoERP.codigo))
     )
-    return {code: name for code, name in rows}
+    trial = {code: name for code, (_, name) in trial_products.by_ean(db, codes).items()}
+    return trial | {code: name for code, name in rows}
+
+
+def _of_gbp(db: Session, item_id: int, serials: dict[str, str]) -> dict[str, SerialUnit]:
+    """The units of this product that were scanned in a sale before anybody loaded them: loading makes them Pricing's,
+    in the sale or out of it. With their turn."""
+    rows = db.scalars(
+        select(SerialUnit)
+        .where(
+            func.upper(SerialUnit.serial).in_(list(serials)),
+            SerialUnit.item_id == item_id,
+            SerialUnit.gbp_is_id.is_not(None),
+            SerialUnit.removed_at.is_(None),
+        )
+        .order_by(SerialUnit.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    return {unit.serial.upper(): unit for unit in rows}
 
 
 def _who_has(db: Session, serials: dict[str, str]) -> dict[str, tuple[int, str, str]]:
@@ -456,13 +552,14 @@ def _who_has(db: Session, serials: dict[str, str]) -> dict[str, tuple[int, str, 
         select(
             func.upper(SerialUnit.serial),
             SerialUnit.item_id,
-            TBItem.item_desc,
+            func.coalesce(TBItem.item_desc, TrialProduct.name),
             func.coalesce(Operador.nombre, Usuario.nombre),
             SerialUnit.created_at,
         )
         .outerjoin(Usuario, Usuario.id == SerialUnit.usuario_id)
         .outerjoin(Operador, Operador.id == SerialUnit.operador_id)
         .outerjoin(TBItem, (TBItem.item_id == SerialUnit.item_id) & (TBItem.comp_id == _GBP_COMPANY))
+        .outerjoin(TrialProduct, TrialProduct.item_id == SerialUnit.item_id)
         .where(func.upper(SerialUnit.serial).in_(list(serials)), SerialUnit.removed_at.is_(None))
     )
     return {

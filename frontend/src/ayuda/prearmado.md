@@ -42,4 +42,4 @@ Columnas: Código, Combo, Estado, Seriales, Windows, Consumido en, Creado, Accio
 Pendiente, En proceso, Armado, Consumido y Anulado.
 
 **¿Qué pasa si un serial no valida?**
-Podés marcar **Forzar** para guardarlo igual, indicando el motivo (no existe en ERP, otro item, ya en pedido, ya facturado, no disponible).
+Podés marcar **Forzar** para guardarlo igual, indicando el motivo (no existe en ERP, otro item, ya en pedido, ya facturado, ya en una venta de Pricing, no disponible).

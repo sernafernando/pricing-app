@@ -38,7 +38,7 @@ from typing import Optional
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Response, status
 from sqlalchemy.orm import Session
 
-from app.api.deps import require_permiso
+from app.api.deps import require_algun_permiso, require_permiso
 from app.api.endpoints.etiquetas_shared import _geocode_envio_manual
 from app.core.database import get_db
 from app.core.exceptions import ErrorCode, api_error
@@ -62,7 +62,7 @@ from app.schemas.ventas_fuera_pedidos import (
     ProductoOut,
     SaleState,
 )
-from app.services import clientes_alta, document_history, sale_shipments, sales_list
+from app.services import clientes_alta, document_history, sale_shipments, sales_list, serial_loading
 from app.services import ventas_fuera_facturas as facturas
 from app.services import ventas_fuera_pedidos as servicio
 from app.services.etiquetas.zonas_apagadas import FueraDeZona
@@ -75,6 +75,8 @@ router = APIRouter(prefix="/ventas-fuera-pedidos", tags=["Ventas por fuera (carg
 _puede = require_permiso(PERMISO)
 _puede_facturar = require_permiso(facturas.PERMISO_FACTURAR)
 _puede_cargar_envio = require_permiso(sale_shipments.PERMISO_CARGAR)
+# Who scans the units of a sale sees where it goes (`routers/sale_units`).
+_puede_ver_envio = require_algun_permiso([PERMISO, serial_loading.PERMISSION])
 _puede_resolver = require_permiso(PERMISO_GESTIONAR)
 _Busqueda = Query(min_length=2, max_length=100, description="At least two characters")
 
@@ -278,8 +280,8 @@ def anular(
 
 
 @router.get("/{pedido_id}/envios", response_model=ShipmentsOut)
-def envios(pedido_id: Id, db: Session = Depends(get_db), usuario: Usuario = Depends(_puede)) -> ShipmentsOut:
-    """The sale's shipments, and what the window that loads one needs."""
+def envios(pedido_id: Id, db: Session = Depends(get_db), usuario: Usuario = Depends(_puede_ver_envio)) -> ShipmentsOut:
+    """The sale's shipments, and what the window that loads one needs. The depot, which scans the sale, reads them too."""
     with _errores():
         return sale_shipments.view(db, usuario, pedido_id)
 

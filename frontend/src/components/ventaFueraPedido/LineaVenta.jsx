@@ -33,8 +33,9 @@ function precioDeLista(producto, campo, vista) {
 /**
  * One product of the sale. No price is put by default: one of Tienda's is tapped, or it is typed in the way chosen for
  * the screen (`vista`); the others are shown. `avisoOdoo`: it is not in Odoo yet. `calculada`: its figures from the server, null while they are coming.
+ * `children`: what goes below it.
  */
-export default function LineaVenta({ linea, avisoOdoo, vista, verMarkup, calculada, mostrarProblema, onCambiar, onQuitar }) {
+export default function LineaVenta({ linea, avisoOdoo, vista, verMarkup, calculada, mostrarProblema, onCambiar, onQuitar, children }) {
   const { producto } = linea;
   const nombre = producto.descripcion || producto.codigo;
   const actual = VISTAS.find((v) => v.value === vista);
@@ -152,6 +153,7 @@ export default function LineaVenta({ linea, avisoOdoo, vista, verMarkup, calcula
           {problema}
         </p>
       )}
+      {children}
     </li>
   );
 }

@@ -4,6 +4,7 @@ import { FileText, Loader2 } from 'lucide-react';
 import { usePermisos } from '../../contexts/PermisosContext';
 import { openBlob } from '../../utils/openBlob';
 import StatusPill from '../kit/StatusPill';
+import Message from '../serials/Message';
 import { dinero, fecha } from '../ventasFueraPdf/formato';
 import { CloseDialog, CreditDialog, IssueDialog } from './InvoiceDialogs';
 import TestMark from './TestMark';
@@ -106,9 +107,10 @@ function Document({ document, environment, children }) {
  * The Factura box of a sale (odoo-roadmap P6): what will be invoiced, how it is going, and its documents.
  *
  * `version`: the saved sale on the screen (`actualizado_el`). `editable`: it is a draft. `unsaved`: it has changes that
- * are not saved. `missingInOdoo`: text that changes with what of it is not in Odoo. `onChange`: the sale has to be read again. `onCancel`: asks to annul it.
+ * are not saved. `missingInOdoo`: text that changes with what of it is not in Odoo or not scanned. `scanned`: how many units were
+ * scanned, when it asks for that and none is missing. `onChange`: the sale has to be read again. `onCancel`: asks to annul it.
  */
-export default function SaleInvoices({ saleId, version, editable, unsaved, missingInOdoo, onChange, onCancel }) {
+export default function SaleInvoices({ saleId, version, editable, unsaved, missingInOdoo, scanned = null, onChange, onCancel }) {
   const { tienePermiso } = usePermisos();
   const invoices = useSaleInvoices(saleId, { version, editable, missingInOdoo, onChange });
   // `{ issue: version }`, the sale it was opened for, `{ credit: id }`, the invoice, or `{ close: id }`, the document.
@@ -305,6 +307,13 @@ export default function SaleInvoices({ saleId, version, editable, unsaved, missi
             </dl>
           )}
           <Reasons reasons={data.motivos} linkCustomers={tienePermiso('clientes.ver')} />
+          {scanned !== null && mayPress && (
+            <Message
+              tone="success"
+              title="Lista para facturar"
+              text={scanned === 1 ? 'La unidad está pistoleada.' : `Las ${scanned} unidades están pistoleadas.`}
+            />
+          )}
         </>
       )}
 
