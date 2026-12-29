@@ -51,6 +51,7 @@ from app.schemas.ventas_fuera_pedidos import PedidoOut
 from app.services import (
     document_history,
     sale_shipping_charge,
+    sale_units,
     ventas_documentos_envio,
     ventas_fuera_motivos,
     sale_shipments,
@@ -278,8 +279,8 @@ def abrir(db: Session, usuario: Usuario, pedido_id: int) -> PedidoOut:
 
 
 def anular(db: Session, usuario: Usuario, pedido_id: int, motivo: str) -> PedidoOut:
-    """There is no sale any more, so its shipment is cancelled too, unless it is already on its way. Asked again, it is
-    the same."""
+    """There is no sale any more, so its shipment is cancelled too, unless it is already on its way, and the units
+    ticked on it are free again. Asked again, it is the same."""
     pedido = _tomar(db, usuario, pedido_id)
     if pedido.estado != ANULADO:
         if ventas_pedidos.en_vigor(db, pedido.id):
@@ -291,6 +292,7 @@ def anular(db: Session, usuario: Usuario, pedido_id: int, motivo: str) -> Pedido
         except CambioInvalido as error:
             raise CambioAjeno("El stock de esta venta ya se movió en GBP: avisale a Sistemas para anularla.") from error
         cancelados = sale_shipments.cancel_for_sale(db, pedido.id, motivo, usuario.id)
+        sale_units.release(db, pedido.id, usuario.id)
         db.commit()
         document_history.publish(SALES_ORDER, pedido.id)
         if cancelados:

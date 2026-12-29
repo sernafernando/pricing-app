@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import importlib.util
 import threading
+from collections.abc import Callable
 from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
@@ -21,19 +22,22 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.models.combo_componente import ComboComponente
+from app.models.configuracion import Configuracion
 from app.models.empresa import Empresa
 from app.models.operador import Operador
 from app.models.pedido_compra import PedidoCompra
 from app.models.pedido_compra_ingresos import PedidoCompraIngreso
 from app.models.producto import ProductoERP
 from app.models.proveedor import Proveedor
+from app.models.sale_unit import SaleUnit
 from app.models.serial_unit import SerialUnit
 from app.models.stock_por_deposito import StockPorDeposito
 from app.models.tb_item import TBItem
 from app.models.tb_item_serials import TbItemSerial
 from app.models.usuario import Usuario
+from app.models.venta_pedido import FACTURA, VentaDocumento, VentaDocumentoLinea, VentaPedido, VentaPedidoLinea
 from app.scripts import serials_check
-from app.services import recepcion_service, serial_units
+from app.services import recepcion_service, sale_units, serial_loading, serial_units
 from app.services.combos.componentes import CombosNoSincronizados
 from app.services.serial_units import Difference, PurchaseLine, SerialsRefused, load, stock, take_out
 from app.services.wipe_compras_service import wipe_compras
@@ -219,9 +223,15 @@ def test_a_serial_gbp_has_in_another_product_or_sold_goes_in_and_says_so(world: 
 def test_the_wipe_of_compras_takes_its_serials_and_leaves_the_loose_ones(world: Session) -> None:
     user = _user(world)
     load(world, _arrive(world, _purchase(world), 2), ["A", "B"], user)
-    world.add(SerialUnit(item_id=NOTEBOOK, serial="LOOSE", usuario_id=1))
+    loose = SerialUnit(item_id=NOTEBOOK, serial="LOOSE", usuario_id=1)
+    world.add_all([loose, SerialUnit(item_id=NOTEBOOK, serial="LOOSE-SOLD", usuario_id=1)])
+    world.flush()
+    sale_id = _sale(world)
+    for unit in world.query(SerialUnit).filter(SerialUnit.serial.in_(["A", "LOOSE-SOLD"])):
+        world.add(SaleUnit(sale_id=sale_id, item_id=unit.item_id, serial_unit_id=unit.id))
     world.flush()
     assert wipe_compras(world, incluir_caja_banco=False)["serial_units"] == 2
+    assert world.query(SaleUnit.item_id).all() == [(NOTEBOOK,)]
     assert stock(world, [MONITOR, NOTEBOOK]) == {MONITOR: 0, NOTEBOOK: 1}
     assert load(world, _arrive(world, _purchase(world, 2), 1), ["A"], user).units  # the number is free again
 
@@ -358,7 +368,7 @@ def committed(engine: Engine) -> Iterator[sessionmaker]:  # noqa: F811 - the fix
     maker = sessionmaker(bind=engine, autoflush=False)
     tables = (
         "serial_units, pedido_compra_ingresos, pedidos_compra, combo_componentes, tb_item, operadores, proveedores, "
-        "empresas, productos_erp, stock_por_deposito, tb_item_serials, usuarios"
+        "empresas, configuracion, ventas_pedidos, productos_erp, stock_por_deposito, tb_item_serials, usuarios"
     )
     try:
         with maker() as db:
@@ -413,6 +423,96 @@ def _both(maker: sessionmaker, first: tuple[PurchaseLine, str], second: tuple[Pu
     thread.join(timeout=20)
     assert not thread.is_alive()
     return results
+
+
+def _sale(db: Session) -> int:
+    line = VentaPedidoLinea(renglon=1, item_id=MONITOR, descripcion="Monitor", cantidad=1, precio_neto=1, iva=21)
+    sale = VentaPedido(canal="fuera", estado="borrador", lineas=[line])
+    db.add(sale)
+    db.flush()
+    return sale.id
+
+
+def test_turning_it_off_waits_for_the_invoice_being_asked(committed: sessionmaker) -> None:
+    """The units of a sale that is invoiced at that moment stay with it."""
+    with committed() as db:
+        db.add(Configuracion(clave=serial_loading.SINCE, valor="2026-12-01"))
+        load(db, _arrive(db, _purchase(db), 1), ["A"], _user(db))
+        sale_id = _sale(db)
+        sale_units.scan(db, sale_id, "A", _user(db))
+        db.commit()
+    freed: list[int] = []
+
+    def turn_off() -> None:
+        with committed() as db:
+            freed.append(sale_units.release_not_invoiced(db))
+            db.commit()
+
+    with committed() as db:
+        db.get(VentaPedido, sale_id, with_for_update=True)
+        line = VentaDocumentoLinea(renglon=1, item_id=MONITOR, descripcion="Monitor", cantidad=1, precio_neto=1, iva=21)
+        receiver = {"receptor_cust_id": 1, "receptor_documento_tipo": "CUIT", "receptor_documento": "30000000007"}
+        db.add(
+            VentaDocumento(
+                pedido_id=sale_id,
+                clase=FACTURA,
+                **receiver,
+                receptor_condicion_iva="Responsable Inscripto",
+                moneda="ARS",
+                cotizacion=1,
+                lineas=[line],
+            )
+        )
+        db.flush()
+        thread = threading.Thread(target=turn_off)
+        thread.start()
+        thread.join(timeout=1)
+        assert thread.is_alive(), "it did not wait"
+        db.commit()
+    thread.join(timeout=20)
+    assert freed == [0]
+
+
+def _while_it_is_scanned(maker: sessionmaker, sale_id: int, other: Callable[[Session], str]) -> str:
+    """What the other person gets, who starts before the scan of A in that sale is saved, and has to wait for it."""
+    results: list[str] = []
+
+    def run() -> None:
+        with maker() as db:
+            try:
+                results.append(other(db))
+                db.commit()
+            except SerialsRefused as exc:
+                results.append(str(exc))
+
+    with maker() as db:
+        assert sale_units.scan(db, sale_id, "A", _user(db)).tone == "success"
+        thread = threading.Thread(target=run)
+        thread.start()
+        thread.join(timeout=1)
+        assert thread.is_alive(), "the other one did not wait"
+        db.commit()
+    thread.join(timeout=20)
+    assert not thread.is_alive()
+    return results[0]
+
+
+def test_two_people_never_sell_the_same_unit_nor_take_out_one_being_sold(committed: sessionmaker) -> None:
+    with committed() as db:
+        db.add(Configuracion(clave=serial_loading.SINCE, valor="2026-12-01"))
+        load(db, _arrive(db, _purchase(db), 1), ["A"], _user(db))
+        one, other = _sale(db), _sale(db)
+        db.commit()
+    title = _while_it_is_scanned(committed, one, lambda db: sale_units.scan(db, other, "a", _user(db)).title)
+    assert title == f"Esa unidad ya está en la venta N° {one}"
+    with committed() as db:
+        sale_units.release(db, one, 1)
+        db.commit()
+        unit = db.query(SerialUnit).one()
+    refused = _while_it_is_scanned(committed, other, lambda db: str(take_out(db, unit.id, _user(db))))
+    assert refused.startswith(f"No se puede sacar: A está en la venta N° {other}")
+    with committed() as db:
+        assert stock(db, [MONITOR]) == {MONITOR: 0}
 
 
 def test_the_script_only_fails_for_pricing(

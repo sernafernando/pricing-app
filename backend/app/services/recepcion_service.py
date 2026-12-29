@@ -337,8 +337,11 @@ def saldos_with_serials(session: Session, pedido: PedidoCompra) -> SaldosRespons
     if on:
         try:
             need = serial_units.which_need(session, [l.item_id for l in saldos.lineas if l.item_id is not None])
-        except CombosNoSincronizados:  # nobody knows which ones need a serial: the units can still be looked at
-            return saldos.model_copy(update={"serials": None})
+        except (
+            CombosNoSincronizados
+        ):  # nobody knows which ones need a serial: the units, and how many serials there are
+            known = SerialsSummary(on=False, loaded=loaded, products=products) if loaded else None
+            return saldos.model_copy(update={"serials": known})
         counted = {
             (u.line.oc_poh_id, u.line.pod_id): u.serials for u in serial_units.of_purchase(session, int(pedido.id))
         }
@@ -378,6 +381,32 @@ def settle_serials(session: Session, pedido_id: int, user: Usuario) -> None:
     tipo = "recepcion_registrada" if after == "controlado" else "recepcion_serials_missing"
     _emit_evento(session, pedido=pedido, user=user, tipo=tipo, payload={"modo": "serials", "estado_nuevo": after})
     session.flush()
+
+
+def settle_without_serials(session: Session, pedido_ids: list[int]) -> None:
+    """The serials were turned off: the purchases that were left open for them take the state their count gives, as if it
+    had never been on. Nobody pressed anything, so it goes in the history as of the last one who counted."""
+    for pedido_id in pedido_ids:
+        serial_units.lock_purchase(session, pedido_id)
+        pedido = session.get(PedidoCompra, pedido_id, populate_existing=True)
+        if pedido.estado != "recibido":
+            continue
+        counted = (
+            session.query(PedidoCompraIngreso)
+            .filter(PedidoCompraIngreso.pedido_id == pedido_id, PedidoCompraIngreso.pod_id.is_not(None))
+            .order_by(PedidoCompraIngreso.id)
+            .all()
+        )
+        touched = {(int(i.oc_comp_id), int(i.oc_bra_id), int(i.oc_poh_id)) for i in counted if i.oc_poh_id is not None}
+        after = recalcular_estado(session, pedido, _for_estado(computar_saldos(session, pedido)), touched)
+        if after == "recibido":
+            continue
+        tipo = "recepcion_registrada" if after == "controlado" else "recepcion_con_faltantes"
+        payload = {"modo": "serials_off", "estado_nuevo": after}
+        _emit_evento(
+            session, pedido=pedido, user=session.get(Usuario, counted[-1].usuario_id), tipo=tipo, payload=payload
+        )
+        session.flush()
 
 
 def recalcular_estado(
@@ -1037,7 +1066,8 @@ def undo_control_with_serials(
     session: Session, pedido: PedidoCompra, user: Usuario, expected: int
 ) -> RevertirControlResponse:
     """Undo the control and take out every serial of the purchase, all or nothing. `expected`: how many the person was
-    told. The serials stay in the history, with who took them out, and can be loaded again.
+    told. The serials stay in the history, with who took them out, and can be loaded again. One that is in a sale can't
+    come out: then nothing is touched, and it says which ones and in which sale.
     Permission: deposito.undo_control_with_serials (router)."""
     pedido = _lock_pedido_recepcion(session, pedido)
     loaded, _ = serial_units.loaded_in(session, int(pedido.id))
@@ -1046,7 +1076,11 @@ def undo_control_with_serials(
             status_code=status.HTTP_409_CONFLICT,
             detail=f"Las series de esta compra cambiaron: ahora son {loaded}. No se tocó nada. Mirala de nuevo.",
         )
-    return _undo_control(session, pedido, user, serial_units.take_out_all(session, int(pedido.id), user))
+    try:
+        taken_out = serial_units.take_out_all(session, int(pedido.id), user)
+    except serial_units.SerialsRefused as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=f"{exc}.") from exc
+    return _undo_control(session, pedido, user, taken_out)
 
 
 def revertir_control(
