@@ -1,16 +1,16 @@
 # ruff: noqa: F811 -- the imported pytest fixtures are test parameters
-"""Each statement that joins the rows the board keeps with the por fuera documents reads those documents ONCE (owner
-29/12: "cada vez que elegís un filtro tarda largos segundos").
+"""A board request builds the por fuera documents ONCE, whatever the products sold and the figures asked (owner 29/12:
+"cada vez que elegís un filtro tarda largos segundos").
 
-The kept rows live in a temporary table: without statistics of its join keys (`board.MEMBER_STATS`) the planner took
-`mla = 'fuera'` for one row and built the documents again for every product sold (prod: 9.7 of the 12.4 seconds of
-canal=fuera). The count of real executions is pinned, never a time.
+Building them (window sums, sellers, combos, shipments) is most of each por fuera read. The planner used to do it again
+for every product sold (prod: 9.7 of the 12.4 seconds of canal=fuera), and about ten statements of a request each did
+it once more. They are now a table of the request (`board.FUERA_TABLE`). Real reads are counted, never a time.
 
 Every document, product and amount is INVENTED."""
 
 from __future__ import annotations
 
-from typing import Any, Dict, Iterator, List
+from typing import Iterator, List
 
 import pytest
 from sqlalchemy import event, text
@@ -65,33 +65,17 @@ def _seed(db) -> None:
         db.execute(text(f"ANALYZE {table}"))
 
 
-def _nodes(plan: Dict[str, Any]) -> Iterator[Dict[str, Any]]:
-    yield plan
-    for child in plan.get("Plans", ()):
-        yield from _nodes(child)
-
-
 @pytest.fixture()
-def document_reads(conn) -> Iterator[List[int]]:
-    """How many times each statement that joins the kept rows with the documents built those documents."""
-    reads: List[int] = []
+def builds(conn) -> Iterator[List[str]]:
+    """The statements that build the documents from their tables."""
+    found: List[str] = []
 
-    def after(_conn, cursor, statement, parameters, _context, _many) -> None:
-        if (
-            "board_members" not in statement
-            or "fuera_docs" not in statement
-            or not statement.startswith(("SELECT", "WITH"))
-        ):
-            return
-        explain = cursor.connection.cursor()
-        explain.execute("EXPLAIN (ANALYZE, FORMAT JSON) " + statement, parameters)
-        plan = explain.fetchone()[0][0]["Plan"]
-        explain.close()
-        # The documents' VAT sums are window functions: their node runs once per read of the documents.
-        reads.append(max(node["Actual Loops"] for node in _nodes(plan) if node["Node Type"] == "WindowAgg"))
+    def after(_conn, _cursor, statement, _parameters, _context, _many) -> None:
+        if "fuera_todas" in statement:
+            found.append(statement)
 
     event.listen(conn, "after_cursor_execute", after)
-    yield reads
+    yield found
     event.remove(conn, "after_cursor_execute", after)
 
 
@@ -104,10 +88,17 @@ def document_reads(conn) -> Iterator[List[int]]:
         (f"{URL}/ranking-marcas", {"canal": "fuera", "sort": "operations", "sort_dir": "desc"}, 3),
     ],
 )
-def test_the_documents_are_read_once_whatever_the_products_kept(client, db, document_reads, url, filters, unknown):
+def test_the_documents_are_built_once_per_request(client, db, builds, url, filters, unknown):
     _seed(db)
 
     body = _get(client, url, **filters)
 
     assert body["kpis"]["venta_desconocida_lineas"] == unknown
-    assert document_reads and set(document_reads) == {1}
+    assert len(builds) == 1
+    assert builds[0].startswith("CREATE TEMPORARY TABLE board_fuera_docs")
+
+
+def test_the_ml_view_never_reads_them(client, db, builds):
+    _seed(db)
+    _get(client, URL, canal="ml")
+    assert builds == []
