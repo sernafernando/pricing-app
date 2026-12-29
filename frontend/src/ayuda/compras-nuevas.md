@@ -49,7 +49,7 @@ En la pestaña **Depósito** se recibe y se controla lo que llega. Un pedido apa
 
 1. Abrí el pedido y cargá cuánto llegó de cada producto con **Guardar esta recepción**. Puede llegar en partes.
 2. Cuando está todo, tocá **Marcar pedido como recibido completo**. Pasa a **Sin controlar**.
-3. Contá las unidades, a mano o con el lector, y tocá **Marcar como controlado**. Si falta algo, escribí qué falta, elegí el responsable y tocá **Marcar con faltantes**.
+3. Contá las unidades y escribí cuántas llegaron de cada producto. Con el lector, el EAN te lleva a su línea. Después tocá **Marcar como controlado**. Si falta algo, escribí qué falta, elegí el responsable y tocá **Marcar con faltantes**.
 4. Quien gestiona pedidos resuelve los faltantes desde el detalle, con **Resolver faltantes**.
 
 - **Deshacer recibido** y **Revertir control** vuelven un paso atrás.
@@ -67,7 +67,7 @@ Mientras la carga de series está encendida (ver **Seriar productos**), funciona
 
 ## Papelera
 
-**Eliminar definitivamente** saca un pedido cargado por error y pide el motivo. Sirve solo para los que nunca se aprobaron: borradores, o cancelados después de unos días. En la pestaña **Papelera** queda cómo era, quién lo eliminó y por qué.
+**Eliminar definitivamente** saca un pedido cargado por error y pide el motivo. Sirve solo para los que nunca se aprobaron: borradores, o cancelados después de unos días. En la pestaña **Papelera** queda cómo era, quién lo eliminó y por qué. No se puede recuperar, y sus archivos se borran.
 
 ## Si algo falla con Odoo
 
