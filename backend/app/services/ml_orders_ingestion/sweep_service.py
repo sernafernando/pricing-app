@@ -32,22 +32,24 @@ from there instead of redoing the whole window. The fail-closed guarantee
 still holds: a failed leaf's own writes/checkpoint never happen, so the
 cursor never jumps past a leaf that failed.
 
-Unenumerable windows (post-review fix): a leaf that still reports more
-than `SEARCH_PAGE_SIZE_CAP` (950) orders even at `MIN_BISECT_SPAN` (one
-minute) cannot be enumerated through `search_orders` at all. Previously
-this raised and wedged the sweep on that exact leaf forever (retried
-identically every run, no operational way out short of editing the
-database). Holding the cursor at that leaf instead would only clear if
-ML re-updated enough of its orders to move them out of that minute; the
-ones never updated again keep it over the cap forever, so it would be
-the same permanent stall. The leaf is therefore counted
-(`windows_unenumerable`), logged at ERROR with its exact bounds
-(`log_unenumerable_window`), and the sweep moves past it. The backfill
-walks the same search with the same one-minute floor, so it cannot list
-that leaf either; its orders reach `ml_orders_ops` through the
-`orders_v2` activity drain, or through the sweep once ML updates each of
-them again (that moves `date_last_updated` into a later, listable
-window).
+Whole hours: `/orders/search` filters by the hour. Measured live on
+2026-12-29: `from` goes down to its hour, `to` goes UP to the next one and
+INCLUDES it, so 19:00 to 19:59 brings the 19 h and the 20 h. One hour alone is
+from = to = HH:00. Windows start and split on the hour, are never narrower
+than one, and `to` is sent as the last hour wanted (`_last_hour`).
+
+A busy hour (more than `SEARCH_PAGE_SIZE_CAP` orders updated in it) is listed
+in parts by hour of CREATION (`_list_by_creation`). The parts do not overlap,
+and every listing is checked against ML's own total (`_list_pages`): an order
+updated meanwhile leaves the hour and moves the pages one place, which used to
+lose another one unseen.
+
+Unenumerable hours: one that still cannot be listed whole is counted
+(`windows_unenumerable`), logged at ERROR, and written as its own row of
+`ml_ops_sync_cursor` (`SKIPPED_PREFIX`). The cursor goes on, so it does not
+hold back the later ones; every pass retries those rows first and deletes each
+once its hour is complete, and no pass counts as a success while one is left.
+The backfill walks the same windows but only logs what it skips.
 
 Concurrency (post-review fix): `ml_ops_sync_cursor.state` is 'running' for
 the ENTIRE duration of a pass (not just at checkpoint time), so an
@@ -149,15 +151,20 @@ RECHECK_AFTER = timedelta(minutes=60)
 # bounded, so attempts are what is counted.
 MAX_RECHECK_ATTEMPTS = 5
 
-# Below this window width, further bisection is pointless (and would loop
-# forever against a window that genuinely never drops below the cap). A
-# leaf this narrow that still overflows is recorded as unenumerable
-# instead (see module docstring).
-MIN_BISECT_SPAN = timedelta(minutes=1)
+# ML filters by the whole hour: splitting below one brings the same orders
+# again (see module docstring).
+MIN_BISECT_SPAN = timedelta(hours=1)
+
+# ML keeps orders for 12 months. One created before this makes the listing of
+# its busy hour come up short, which is noticed, never lost.
+CREATION_LOOKBACK = timedelta(days=730)
+
+# Reads of one listing before giving it up as short of ML's total.
+LISTING_ATTEMPTS = 3
 
 # Bisection is recursive, so an inflated or bogus `paging.total` would
-# recurse to the 1-minute floor: 180 days is 259,200 leaves, each one an
-# HTTP call to the ML proxy. A pass spends at most this many fetches and
+# recurse to the 1-hour floor: 180 days is 4,320 leaves, each one several
+# HTTP calls to the ML proxy. A pass spends at most this many fetches and
 # then stops; the cursor keeps whatever leaves it did complete, so the
 # next pass resumes instead of starting over.
 MAX_WINDOW_FETCHES_PER_PASS = 2000
@@ -217,6 +224,8 @@ def _pass_deadline_reached(started_at: Optional[datetime]) -> bool:
 
 
 CURSOR_NAME = "sweep"
+# One row of `ml_ops_sync_cursor` per hour the sweep could not list, until a later pass lists it.
+SKIPPED_PREFIX = "sweep_skipped:"
 
 
 class WindowFetchError(Exception):
@@ -243,7 +252,8 @@ class SweepResult:
     orders_write_error: int = 0
     orders_quarantine_recovered: int = 0
     orders_quarantine_still_failed: int = 0
-    windows_unenumerable: int = 0
+    windows_unenumerable: int = 0  # new ones, in this pass
+    windows_pending: int = 0  # every hour still to be listed when the pass ended, older ones included
     # Without this there is no way to see from outside whether the cost
     # backlog is draining or spending its budget every pass without moving.
     shipment_costs_synced: int = 0
@@ -254,22 +264,177 @@ class SweepResult:
 
 # ── Streaming window walk ──────────────────────────────────────────────
 #
-# `iter_window_events` recursively bisects [date_from, date_to) and
-# yields events AS SOON AS each one is known, so the caller never has to
-# hold more than one page (bounded by BATCH_SIZE) in memory:
-#   ("page", [raw_order, ...])       -- one fetched page, chronological
-#   ("unenumerable", leaf_from, leaf_to)  -- a leaf that could not be
-#                                            bisected further and still
-#                                            overflows the offset cap
+# `iter_window_events` recursively bisects [date_from, date_to), always on
+# the hour, and yields events AS SOON AS each one is known, so the caller
+# never has to hold more than one page (bounded by BATCH_SIZE) in memory:
+#   ("page", [raw_order, ...])       -- orders not handed over before in
+#                                       this leaf
+#   ("unenumerable", leaf_from, leaf_to)  -- an hour that could not be
+#                                            listed whole
 #   ("checkpoint", leaf_to)          -- a leaf sub-window is FULLY
-#                                        accounted for (every page fetched,
+#                                        accounted for (every order listed,
 #                                        or recorded unenumerable); safe to
 #                                        advance the cursor's window_to to
 #                                        leaf_to
+#   ("budget_exhausted", from, to)   -- calls or time spent; always the last
 # Raises WindowFetchError for a leaf whose HTTP fetch fails outright
-# (proxy down/5xx/timeout/unparseable paging) -- NOT for an unbisectable
-# overflow, which is recorded and swept past instead (see module
-# docstring).
+# (proxy down/5xx/timeout/unparseable paging) -- NOT for an hour that cannot
+# be listed whole, which is recorded and swept past (see module docstring).
+
+
+class _BudgetSpent(Exception):
+    """The pass has no calls or no time left."""
+
+
+Page = Tuple[List[Dict[str, Any]], int]  # the orders, and ML's total for the whole search
+
+
+def floor_hour(value: datetime) -> datetime:
+    return value.replace(minute=0, second=0, microsecond=0)
+
+
+def _last_hour(end: datetime) -> datetime:
+    """What ML needs as `to` for a range that ends before `end`: its last hour, which ML includes whole."""
+    return floor_hour(end - timedelta(microseconds=1))
+
+
+def _middle_hour(date_from: datetime, date_to: datetime) -> Optional[datetime]:
+    """The hour to split at, or None if there is only one. `date_from` is on the hour."""
+    if date_to - date_from <= MIN_BISECT_SPAN:
+        return None
+    return max(floor_hour(date_from + (date_to - date_from) / 2), date_from + MIN_BISECT_SPAN)
+
+
+@dataclass
+class _WindowSearch:
+    """The searches of one leaf window. `created` narrows them to the orders created in [from, to)."""
+
+    seller_id: int
+    date_from: datetime
+    date_to: datetime
+    budget: List[int]
+    started_at: Optional[datetime]
+
+    def page(self, offset: int = 0, created: Optional[Tuple[datetime, datetime]] = None) -> Page:
+        # The clock counts here too, not only in the cost sync. A slow proxy
+        # blows the deadline on the page walk alone -- 2000 pages at 1.2s is
+        # 40 minutes against a lock reclaimed at 30. Every page is charged,
+        # not only the first of each window.
+        if self.budget[0] <= 0 or _pass_deadline_reached(self.started_at):
+            raise _BudgetSpent
+        self.budget[0] -= 1
+        filters = {} if created is None else {"created_from": created[0], "created_to": _last_hour(created[1])}
+        response = resolve_maybe_async(
+            ml_webhook_client.search_orders(
+                self.seller_id, self.date_from, _last_hour(self.date_to), offset=offset, **filters
+            )
+        )
+        where = f"window [{self.date_from.isoformat()}, {self.date_to.isoformat()}) at offset={offset}"
+        if response is None:
+            raise WindowFetchError(f"search_orders returned no response for {where}")
+        total = (response.get("paging") or {}).get("total")
+        if not isinstance(total, int):
+            raise WindowFetchError(f"search_orders returned no usable paging.total for {where}")
+        return list(response.get("results") or []), total
+
+
+def _list_pages(
+    search: _WindowSearch,
+    first: Page,
+    seen: Set[Any],
+    handed_over: Set[Any],
+    created: Optional[Tuple[datetime, datetime]] = None,
+) -> Iterator[Tuple[str, Any]]:
+    """Every page of a search that fits under the cap. Returns whether as many different orders arrived as ML said
+    there were; if not, it reads again from the start. `seen` gets their ids."""
+    for attempt in range(LISTING_ATTEMPTS):
+        orders, total = first if attempt == 0 else search.page(created=created)
+        if total > SEARCH_PAGE_SIZE_CAP:
+            return False
+        ids: Set[Any] = set()
+        offset = 0
+        while orders:
+            fresh = []
+            for position, order in enumerate(orders, start=offset):
+                order_id = order.get("id") or f"no id at {position}"
+                ids.add(order_id)
+                version = (order_id, order.get("date_last_updated"))
+                if version not in handed_over:
+                    handed_over.add(version)
+                    fresh.append(order)
+            if fresh:
+                yield ("page", fresh)
+            offset += len(orders)
+            if offset >= total:
+                break
+            orders, _ = search.page(offset, created)
+        seen |= ids
+        if len(ids) >= total:
+            return True
+    return False
+
+
+def _list_by_creation(
+    search: _WindowSearch, created: Tuple[datetime, datetime], total: int, seen: Set[Any], handed_over: Set[Any]
+) -> Iterator[Tuple[str, Any]]:
+    """A search over the cap, in halves by hour of creation until each part fits. Returns whether every part was
+    listed whole; the parts that were are handed over in any case."""
+    middle = _middle_hour(*created)
+    if middle is None:
+        return False
+    parts = [(created[0], middle), (middle, created[1])]
+    firsts = [search.page(created=part) for part in parts]
+    if all(part_total >= total for _, part_total in firsts):
+        return False  # ML is not applying the filter: splitting further would never end
+    complete = True
+    for part, first in zip(parts, firsts):
+        if first[1] > SEARCH_PAGE_SIZE_CAP:
+            listed = yield from _list_by_creation(search, part, first[1], seen, handed_over)
+        else:
+            listed = yield from _list_pages(search, first, seen, handed_over, created=part)
+        complete = complete and listed
+    return complete
+
+
+def _list_busy_hour(search: _WindowSearch, total: int) -> Iterator[Tuple[str, Any]]:
+    created_to = _last_hour(search.date_to) + MIN_BISECT_SPAN
+    created = (created_to - CREATION_LOOKBACK, created_to)
+    handed_over: Set[Any] = set()
+    for attempt in range(LISTING_ATTEMPTS):
+        if attempt:
+            _, total = search.page()
+        seen: Set[Any] = set()
+        listed = yield from _list_by_creation(search, created, total, seen, handed_over)
+        if not listed:
+            return False
+        if len(seen) >= total:
+            return True
+    return False
+
+
+def _walk_window(
+    seller_id: int, date_from: datetime, date_to: datetime, budget: List[int], started_at: Optional[datetime]
+) -> Iterator[Tuple[str, Any]]:
+    search = _WindowSearch(seller_id, date_from, date_to, budget, started_at)
+    middle = _middle_hour(date_from, date_to)
+    try:
+        first = search.page()
+        if first[1] <= SEARCH_PAGE_SIZE_CAP:
+            listed = yield from _list_pages(search, first, set(), set())
+        elif middle is None:
+            listed = yield from _list_busy_hour(search, first[1])
+        else:
+            listed = False
+    except _BudgetSpent:
+        yield ("budget_exhausted", date_from, date_to)
+        return
+    if not listed and middle is not None:
+        yield from _walk_window(seller_id, date_from, middle, budget, started_at)
+        yield from _walk_window(seller_id, middle, date_to, budget, started_at)
+        return
+    if not listed:
+        yield ("unenumerable", date_from, date_to)
+    yield ("checkpoint", date_to)
 
 
 def iter_window_events(
@@ -281,87 +446,45 @@ def iter_window_events(
 ) -> Iterator[Tuple[str, Any]]:
     if budget is None:
         budget = [MAX_WINDOW_FETCHES_PER_PASS]
-    # The clock counts here too, not only in the cost sync. A slow proxy
-    # blows the deadline on the page walk alone -- 2000 pages at 1.2s is 40
-    # minutes against a lock reclaimed at 30 -- long before the cost
-    # section is ever reached. Same signal as an exhausted budget, so the
-    # cursor does not advance past what was actually read.
-    if budget[0] <= 0 or _pass_deadline_reached(started_at):
-        yield ("budget_exhausted", date_from, date_to)
-        return
-    budget[0] -= 1
-    response = resolve_maybe_async(ml_webhook_client.search_orders(seller_id, date_from, date_to, offset=0))
-    if response is None:
-        raise WindowFetchError(
-            f"search_orders returned no response for window [{date_from.isoformat()}, {date_to.isoformat()})"
-        )
-
-    paging = response.get("paging") or {}
-    total = paging.get("total")
-    if not isinstance(total, int):
-        raise WindowFetchError(
-            f"search_orders returned no usable paging.total for window [{date_from.isoformat()}, {date_to.isoformat()})"
-        )
-
-    if total > SEARCH_PAGE_SIZE_CAP:
-        span = date_to - date_from
-        if span <= MIN_BISECT_SPAN:
-            # Escape hatch (finding 3): cannot bisect further but still
-            # over cap -- record it and move on instead of raising, which
-            # would retry this EXACT leaf forever with no way out.
-            yield ("unenumerable", date_from, date_to)
-            yield ("checkpoint", date_to)
+    for event in _walk_window(seller_id, floor_hour(date_from), date_to, budget, started_at):
+        yield event
+        if event[0] == "budget_exhausted":
             return
-        midpoint = date_from + span / 2
-        yield from iter_window_events(seller_id, date_from, midpoint, budget, started_at)
-        yield from iter_window_events(seller_id, midpoint, date_to, budget, started_at)
-        return
-
-    # Leaf window within cap -- page through it, yielding each page as
-    # soon as it is fetched.
-    page_results: List[Dict[str, Any]] = list(response.get("results") or [])
-    yield ("page", page_results)
-    offset = len(page_results)
-    while offset < total:
-        # Pages are charged too. Spending the budget only at offset=0 let a
-        # single leaf issue ~19 requests for one unit, which made the
-        # documented ceiling wrong by more than an order of magnitude.
-        if budget[0] <= 0:
-            yield ("budget_exhausted", date_from, date_to)
-            return
-        budget[0] -= 1
-        page = resolve_maybe_async(ml_webhook_client.search_orders(seller_id, date_from, date_to, offset=offset))
-        if page is None:
-            raise WindowFetchError(
-                f"search_orders failed at offset={offset} for window [{date_from.isoformat()}, {date_to.isoformat()})"
-            )
-        page_results = list(page.get("results") or [])
-        if not page_results:
-            break
-        yield ("page", page_results)
-        offset += len(page_results)
-
-    yield ("checkpoint", date_to)
 
 
 def log_unenumerable_window(date_from: datetime, date_to: datetime, *, source: str) -> None:
-    """Logs a leaf window that cannot be enumerated at all and is skipped
-    (see the module docstring). Nothing else records it -- the cursor
-    moves past it -- so it is an ERROR with the exact bounds. `source`
-    names who skipped it (`sweep`, `backfill`, `backfill(dry-run)`).
-
-    No backfill command can recover it: the backfill hits the same
-    one-minute floor. The message says what does."""
+    """Logs an hour that could not be listed whole (see the module
+    docstring), at ERROR with its exact bounds. `source` names who skipped
+    it (`sweep`, `backfill`, `backfill(dry-run)`); only the sweep keeps it to
+    retry."""
     logger.error(
-        "%s: [%s, %s) has more than %d orders updated in it even at the %s minimum bisect span; "
-        "search_orders cannot list it and it was skipped. A backfill hits the same limit: its orders "
-        "land only through the orders_v2 activity drain or the sweep after ML updates each one again",
+        "%s: the orders updated in [%s, %s) could not be listed whole, not even by hour of creation "
+        "(limit %d per search); what was read is stored. The nightly sweep retries the hours it skips itself",
         source,
         date_from.isoformat(),
         date_to.isoformat(),
         SEARCH_PAGE_SIZE_CAP,
-        MIN_BISECT_SPAN,
     )
+
+
+def _skipped_windows(db) -> List[MlOpsSyncCursor]:
+    return (
+        db.query(MlOpsSyncCursor)
+        .filter(MlOpsSyncCursor.name.startswith(SKIPPED_PREFIX, autoescape=True))
+        .order_by(MlOpsSyncCursor.window_from)
+        .all()
+    )
+
+
+def _remember_skipped_hour(hour: datetime) -> None:
+    hour = floor_hour(hour.astimezone(timezone.utc))
+    name = f"{SKIPPED_PREFIX}{hour:%Y-%m-%dT%HZ}"
+    with get_background_db() as db:
+        ensure_cursor_row(db, cursor_name=name)
+        row = load_cursor(db, cursor_name=name)
+        row.window_from, row.window_to = hour, hour + MIN_BISECT_SPAN
+        row.state = "error"
+        row.detail = "could not be listed whole; every pass retries it"
 
 
 def _fetch_shipments(
@@ -1526,11 +1649,16 @@ def ensure_cursor_row(db, cursor_name: str = CURSOR_NAME) -> None:
         pass
 
 
-def release_lock_as_idle(now: datetime, complete: bool = True, cursor_name: str = CURSOR_NAME) -> None:
+def release_lock_as_idle(
+    now: datetime,
+    complete: bool = True,
+    cursor_name: str = CURSOR_NAME,
+    incomplete_detail: str = "stopped early: fetch budget exhausted",
+) -> None:
     """Clears the run lock after a pass that did not raise. `complete` is
-    False when the pass stopped early on its fetch budget: it covered only
-    part of the window, so stamping `last_success_at` would record partial
-    work as a finished sweep. Swallows its own failures for the same
+    False when the pass covered only part of its work (`incomplete_detail`
+    says why): stamping `last_success_at` would record partial work as a
+    finished sweep. Swallows its own failures for the same
     reason as `release_lock_as_error`."""
     try:
         with get_background_db() as db:
@@ -1543,7 +1671,7 @@ def release_lock_as_idle(now: datetime, complete: bool = True, cursor_name: str 
                 cursor.last_success_at = now
                 cursor.detail = None
             else:
-                cursor.detail = "stopped early: fetch budget exhausted"
+                cursor.detail = incomplete_detail
     except Exception:
         logger.exception("%s: could not clear the run lock; the stale timeout will reclaim it", cursor_name)
 
@@ -1690,6 +1818,73 @@ def run_sweep(seller_id: Optional[int] = None, window_days: Optional[int] = None
             )
             pending = []
 
+    def _walk(date_from: datetime, date_to: datetime, retrying: bool = False) -> bool:
+        """Reads and stores one window; whether every order of it was listed. `retrying` an hour skipped before does
+        not move the cursor."""
+        nonlocal pending, last_checkpoint_to
+        listed = True
+        for event in iter_window_events(int(resolved_seller_id), date_from, date_to, fetch_budget, pass_started_at):
+            kind = event[0]
+            if kind == "page":
+                pending.extend(event[1])
+                while len(pending) >= BATCH_SIZE:
+                    process_batch(
+                        pending[:BATCH_SIZE],
+                        window_from_floor,
+                        result,
+                        fetch_budget,
+                        cost_budget,
+                        pass_started_at,
+                        payment_budget,
+                    )
+                    pending = pending[BATCH_SIZE:]
+            elif kind == "budget_exhausted":
+                # Stop this pass without advancing past the unfinished
+                # region. Whatever leaves already checkpointed are kept, so
+                # the next pass resumes there instead of starting over.
+                _, leaf_from, leaf_to = event
+                result.budget_exhausted = True
+                listed = False
+                logger.warning(
+                    "sync_ml_orders_ops: calls (%s) or time of the pass spent before finishing [%s, %s); "
+                    "stopping this pass, next run resumes from the last checkpoint",
+                    MAX_WINDOW_FETCHES_PER_PASS,
+                    leaf_from.isoformat(),
+                    leaf_to.isoformat(),
+                )
+                break
+            elif kind == "unenumerable":
+                _, leaf_from, leaf_to = event
+                listed = False
+                log_unenumerable_window(leaf_from, leaf_to, source="sweep")
+                if not retrying:
+                    result.windows_unenumerable += 1
+                    # Before the checkpoint that moves the cursor past it.
+                    _remember_skipped_hour(leaf_from)
+            elif kind == "checkpoint" and not retrying:
+                _, leaf_to = event
+                _flush_pending()
+                with get_background_db() as db:
+                    cursor = load_cursor(db)
+                    if cursor is None:
+                        cursor = MlOpsSyncCursor(name=CURSOR_NAME, state="running")
+                        db.add(cursor)
+                    cursor.window_from = window_start
+                    cursor.window_to = leaf_to
+                    # `window_to` is this pass's PROGRESS. `last_success_at`
+                    # is not written here: it means "a whole pass finished",
+                    # and stamping it per leaf let a sweep that dies on a
+                    # later leaf keep refreshing its own freshness signal
+                    # forever -- an alert on "no success in N minutes" would
+                    # never fire while the sweep was broken.
+                    # state intentionally left as 'running' here -- it only
+                    # flips to idle/error once the WHOLE pass finishes.
+                last_checkpoint_to = leaf_to
+        # `budget_exhausted` breaks out with up to BATCH_SIZE-1 orders still
+        # buffered, and a retried hour has no checkpoint: this writes them.
+        _flush_pending()
+        return listed
+
     failure: Optional[BaseException] = None
 
     try:
@@ -1734,63 +1929,24 @@ def run_sweep(seller_id: Optional[int] = None, window_days: Optional[int] = None
         except Exception:  # noqa: BLE001
             logger.exception("sync_ml_orders_ops: deferred payments recheck failed; continuing with the pass")
 
-        for event in iter_window_events(
-            int(resolved_seller_id), window_start, window_end, fetch_budget, pass_started_at
-        ):
-            kind = event[0]
-            if kind == "page":
-                pending.extend(event[1])
-                while len(pending) >= BATCH_SIZE:
-                    process_batch(
-                        pending[:BATCH_SIZE],
-                        window_from_floor,
-                        result,
-                        fetch_budget,
-                        cost_budget,
-                        pass_started_at,
-                        payment_budget,
-                    )
-                    pending = pending[BATCH_SIZE:]
-            elif kind == "budget_exhausted":
-                # Stop this pass without advancing past the unfinished
-                # region. Whatever leaves already checkpointed are kept, so
-                # the next pass resumes there instead of starting over.
-                _, leaf_from, leaf_to = event
-                result.budget_exhausted = True
-                logger.warning(
-                    "sync_ml_orders_ops: fetch budget of %s spent before reaching [%s, %s); "
-                    "stopping this pass, next run resumes from the last checkpoint",
-                    MAX_WINDOW_FETCHES_PER_PASS,
-                    leaf_from.isoformat(),
-                    leaf_to.isoformat(),
-                )
-                break
-            elif kind == "unenumerable":
-                _, leaf_from, leaf_to = event
-                log_unenumerable_window(leaf_from, leaf_to, source="sweep")
-                result.windows_unenumerable += 1
-            elif kind == "checkpoint":
-                _, leaf_to = event
+        # The hours earlier passes could not list, before anything new.
+        with get_background_db() as db:
+            skipped = [(row.name, tz_aware(row.window_from), tz_aware(row.window_to)) for row in _skipped_windows(db)]
+        for name, skipped_from, skipped_to in skipped:
+            try:
+                listed = _walk(skipped_from, skipped_to, retrying=True)
+            except WindowFetchError as e:
+                logger.error("sync_ml_orders_ops: retry of %s failed, it stays pending: %s", name, e)
                 _flush_pending()
+                continue
+            if result.budget_exhausted:
+                break
+            if listed:
                 with get_background_db() as db:
-                    cursor = load_cursor(db)
-                    if cursor is None:
-                        cursor = MlOpsSyncCursor(name=CURSOR_NAME, state="running")
-                        db.add(cursor)
-                    cursor.window_from = window_start
-                    cursor.window_to = leaf_to
-                    # `window_to` is this pass's PROGRESS. `last_success_at`
-                    # is not written here: it means "a whole pass finished",
-                    # and stamping it per leaf let a sweep that dies on a
-                    # later leaf keep refreshing its own freshness signal
-                    # forever -- an alert on "no success in N minutes" would
-                    # never fire while the sweep was broken.
-                    # state intentionally left as 'running' here -- it only
-                    # flips to idle/error once the WHOLE pass finishes.
-                last_checkpoint_to = leaf_to
-        # Inside the try on purpose: `budget_exhausted` breaks out with up
-        # to BATCH_SIZE-1 orders still buffered, and this flush writes them.
-        _flush_pending()
+                    db.query(MlOpsSyncCursor).filter_by(name=name).delete(synchronize_session=False)
+
+        if not result.budget_exhausted:
+            _walk(window_start, window_end)
 
         # Settle any `activity_unresolved` debt whose order this pass (or
         # an earlier one) has since upserted into `ml_orders_ops` --
@@ -1827,6 +1983,9 @@ def run_sweep(seller_id: Optional[int] = None, window_days: Optional[int] = None
                 _clear_shipment_id_unresolved_debts(debt_db)
         except Exception:  # noqa: BLE001
             logger.exception("sync_ml_orders_ops: clearing resolved activity_unresolved debts failed; continuing")
+
+        with get_background_db() as db:
+            result.windows_pending = len(_skipped_windows(db))
     except WindowFetchError as e:
         logger.error("sync_ml_orders_ops: window fetch failed, cursor NOT advanced past the last completed leaf: %s", e)
         failure = e
@@ -1843,7 +2002,12 @@ def run_sweep(seller_id: Optional[int] = None, window_days: Optional[int] = None
         if failure is not None:
             release_lock_as_error(failure)
         else:
-            release_lock_as_idle(now, complete=not result.budget_exhausted)
+            reasons = []
+            if result.budget_exhausted:
+                reasons.append("stopped early: fetch budget exhausted")
+            if result.windows_pending:
+                reasons.append(f"{result.windows_pending} hour(s) not listed yet, see {SKIPPED_PREFIX}*")
+            release_lock_as_idle(now, complete=not reasons, incomplete_detail="; ".join(reasons))
 
     result.window_to = last_checkpoint_to
     return result

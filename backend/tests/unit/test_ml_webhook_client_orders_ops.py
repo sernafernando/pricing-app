@@ -415,3 +415,41 @@ class TestSearchOrdersDateFormat:
         # 123456 microseconds -> 123 milliseconds, not truncated to .000
         assert "order.date_last_updated.from=2026-08-31T12:00:00.123Z" in resource, resource
         assert "order.date_last_updated.to=2026-09-02T12:00:00.000Z" in resource, resource
+
+
+class TestSearchOrdersByCreation:
+    @staticmethod
+    def _resource(monkeypatch: pytest.MonkeyPatch, **created) -> str:
+        from datetime import datetime, timezone
+
+        seen: list[str] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            seen.append(request.url.params["resource"])
+            return httpx.Response(200, json=SEARCH_PAYLOAD)
+
+        _patch_client(monkeypatch, httpx.MockTransport(handler))
+        day = datetime(2026, 12, 28, 19, tzinfo=timezone.utc)
+        asyncio.run(MLWebhookClient().search_orders(456, day, day, **created))
+        return seen[0]
+
+    def test_the_creation_range_goes_next_to_the_update_one(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        from datetime import datetime, timezone
+
+        resource = self._resource(
+            monkeypatch,
+            created_from=datetime(2026, 12, 1, tzinfo=timezone.utc),
+            created_to=datetime(2026, 12, 2, tzinfo=timezone.utc),
+        )
+        assert "&order.date_last_updated.from=2026-12-28T19:00:00.000Z" in resource
+        assert "&order.date_created.from=2026-12-01T00:00:00.000Z" in resource
+        assert "&order.date_created.to=2026-12-02T00:00:00.000Z" in resource
+
+    def test_without_it_the_search_is_the_same_as_before(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        assert "date_created" not in self._resource(monkeypatch)
+
+    def test_a_naive_creation_date_is_refused(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        from datetime import datetime
+
+        with pytest.raises(ValueError):
+            self._resource(monkeypatch, created_from=datetime(2026, 12, 1), created_to=datetime(2026, 12, 2))

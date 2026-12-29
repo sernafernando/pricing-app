@@ -348,7 +348,7 @@ class TestUnenumerableWindowEscape:
         over-cap); one day is ~1440, still exercises real bisection depth
         without a multi-minute test."""
 
-        async def fake_search(seller_id, date_from, date_to, offset=0):
+        async def fake_search(seller_id, date_from, date_to, offset=0, **created):
             # Every window, no matter how small, reports over-cap.
             return {"results": [], "paging": {"total": 5000}}
 
@@ -442,7 +442,7 @@ class TestBisectionIsBounded:
 
         calls = {"n": 0}
 
-        async def always_over_cap(seller_id, date_from, date_to, offset=0):
+        async def always_over_cap(seller_id, date_from, date_to, offset=0, **created):
             calls["n"] += 1
             return {"results": [], "paging": {"total": 99999}}
 
