@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import OrdersTab from './OrdersTab';
 import api from '../../services/api';
-import { answer, detailOf, ORDERS } from '../../test/supplierOrdersFixtures';
+import { answer, detailOf, ORDERS, PESOS_ORDER } from '../../test/supplierOrdersFixtures';
 
 const permissions = vi.hoisted(() => ({ all: new Set() }));
 vi.mock('../../contexts/PermisosContext', () => ({
@@ -198,10 +198,23 @@ it('the detail of an approved one: products, the payment from Odoo, printing and
   await open('/?pedido=12');
   const dialog = await screen.findByRole('dialog', { name: `Pedido ${ORDERS[2].number}` });
   expect(await within(dialog).findByText('Productos (3)')).toBeInTheDocument();
-  expect(within(dialog).getByText('Viene de Odoo.')).toBeInTheDocument();
+  expect(await within(dialog).findByText('En dólares todavía no se manda a Odoo.')).toBeInTheDocument();
   expect(within(dialog).getByText('US$763,05')).toBeInTheDocument();
   expect(within(dialog).getByRole('button', { name: 'Imprimir' })).toBeInTheDocument();
   expect(within(dialog).getByRole('button', { name: 'Corregir' })).toBeInTheDocument();
+});
+
+it.each(['aprobado', 'en_cuenta_corriente'])('in %s the invoice and the payments are there', async (status) => {
+  const works = api.get.getMockImplementation();
+  api.get.mockImplementation(async (url) => (url === `${URL}/15` ? { data: detailOf({ ...PESOS_ORDER, status }) } : works(url)));
+  await open('/?pedido=15');
+  expect(await screen.findByText('Factura A 00001-00000023')).toBeInTheDocument();
+});
+
+it('one not approved never asks Odoo', async () => {
+  await open('/?pedido=14');
+  expect(await screen.findByText('La factura y los pagos se cargan con el pedido aprobado.')).toBeInTheDocument();
+  expect(api.get.mock.calls.filter(([url]) => url.endsWith('/odoo'))).toEqual([]);
 });
 
 it('only an approved one is printed or corrected', async () => {

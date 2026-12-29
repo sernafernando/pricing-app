@@ -45,3 +45,6 @@ export const withCurrent = (options, id, name) =>
 
 /** "2027-01-28" as it is read here. By its parts: as a date it would be the day before. */
 export const day = (iso) => (iso ? iso.split('-').reverse().join('/') : '—');
+
+/** Today in Argentina, as a date field holds it: in UTC it is already tomorrow at night. */
+export const today = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Argentina/Buenos_Aires' }).format(new Date());

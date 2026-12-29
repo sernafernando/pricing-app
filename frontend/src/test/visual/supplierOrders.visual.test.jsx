@@ -39,6 +39,11 @@ const SCREENS = [
     await press('Corregir');
     await userEvent.fill(page.getByLabelText('Cantidad de Monitor de prueba 24"'), '8');
   }],
+  ['7-factura-y-pagos', '/?pedido=15', async () => {}],
+  ['8-registrar-pago', '/?pedido=15', async () => {
+    await press('Registrar pago');
+    await userEvent.selectOptions(page.getByLabelText('Fuente de fondos *'), '46');
+  }],
 ];
 
 const overlap = (a, b) => a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1;

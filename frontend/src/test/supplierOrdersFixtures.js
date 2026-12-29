@@ -56,6 +56,24 @@ export const ORDERS = [
   order(10, 'rechazado', PESOS),
 ];
 
+/** An approved one in pesos, and how Odoo has it: `IN_ODOO` with its invoice and a payment, `NEW_IN_ODOO` with nothing. */
+export const PESOS_ORDER = order(15, 'aprobado', PESOS);
+export const NEW_IN_ODOO = { status: 'present', name: 'P00015', total: '640200.00', owed: '640200.00', paid: false, bills: [], payments: [] };
+export const IN_ODOO = {
+  ...NEW_IN_ODOO,
+  owed: '440200.00',
+  bills: [{ number: '00001-00000023', date: '2026-12-28', total: '640200.00', owed: '440200.00' }],
+  payments: [
+    { position: 1, source: 'Banco Demo', amount: '640200.00', date: '2026-12-28', undone: true },
+    { position: 2, source: 'Caja Demo', amount: '200000.00', date: '2026-12-29', undone: false },
+  ],
+};
+export const SOURCES = [
+  { id: 46, name: 'Caja Demo', type: 'cash', currency: 'ARS', balance: '500000.00', ready: true },
+  { id: 47, name: 'Banco Demo', type: 'bank', currency: 'ARS', balance: '1250000.50', ready: true },
+  { id: 48, name: 'Banco sin cuenta', type: 'bank', currency: 'ARS', balance: '0.00', ready: false },
+];
+
 const event = (id, kind, user_name, hour, data = {}) => ({ id, kind, user_name, data, created_at: `2026-12-29T${hour}:00Z` });
 
 export const detailOf = (summary, more = {}) => ({
@@ -96,7 +114,9 @@ export const detailOf = (summary, more = {}) => ({
 export function answer(url, orders = ORDERS) {
   if (url.endsWith('/opciones')) return OPTIONS;
   if (url.endsWith('/productos')) return [PRODUCT];
+  if (url.endsWith('/fuentes-de-fondos')) return SOURCES;
+  if (url.endsWith('/odoo')) return url.includes(`/${PESOS_ORDER.id}/`) ? IN_ODOO : { status: 'dollars', bills: [], payments: [] };
   const id = Number(url.match(/\/pedidos\/(\d+)$/)?.[1]);
-  if (id) return detailOf(orders.find((o) => o.id === id));
+  if (id) return detailOf([...orders, PESOS_ORDER].find((o) => o.id === id));
   return { items: orders, total: orders.length };
 }
