@@ -6,6 +6,9 @@ import SegmentedControl from '../components/kit/SegmentedControl';
 import { CancelSaleDialog } from '../components/saleInvoices/InvoiceDialogs';
 import SaleInvoices from '../components/saleInvoices/SaleInvoices';
 import SaleSummary from '../components/saleInvoices/SaleSummary';
+import LineUnits from '../components/saleUnits/LineUnits';
+import { unitsOfLines } from '../components/saleUnits/unitsOfLines';
+import ScanPanel from '../components/saleUnits/ScanPanel';
 import SalesList from '../components/salesList/SalesList';
 import SaleShipments from '../components/shipments/SaleShipments';
 import AvisoOdoo from '../components/ventaFueraPedido/AvisoOdoo';
@@ -17,6 +20,7 @@ import { mensajeError } from '../components/ventasFueraPdf/formato';
 import { usePermisos } from '../contexts/PermisosContext';
 import useCalculoVenta from '../hooks/useCalculoVenta';
 import usePaseOdoo from '../hooks/usePaseOdoo';
+import useSaleUnits from '../hooks/useSaleUnits';
 import useSalesList from '../hooks/useSalesList';
 import useVentaDelAviso from '../hooks/useVentaDelAviso';
 import useVistaPrecio from '../hooks/useVistaPrecio';
@@ -182,6 +186,15 @@ export default function VentaFueraPedidos() {
     venta.cliente?.motivo ? null : venta.cliente?.cust_id,
     venta.lineas.filter((l) => !l.producto.motivo).map((l) => l.producto.item_id),
   );
+
+  // Its units, scanned before the invoice; nothing of this is on the screen while it is off.
+  const pistoleo = useSaleUnits(venta.id, venta.actualizadoEl);
+  const unidades = unitsOfLines(
+    pistoleo.data,
+    venta.leida ? venta.leida.lineas.map((l) => l.item_id) : venta.lineas.map((l) => l.producto.item_id),
+  ).map((line, i) => line && <LineUnits key={i} line={line} sale={pistoleo} />);
+  const { enabled: pideUnidades = false, needed: unidadesQueLleva, done: pistoleadas, left_over: sobran } = pistoleo.data ?? {};
+  const todoPistoleado = pideUnidades && unidadesQueLleva > 0 && pistoleadas >= unidadesQueLleva;
 
   const propio = vendedores.vendedor?.sm_id ?? null;
   const vendedor = venta.vendedor ?? propio;
@@ -490,7 +503,10 @@ export default function VentaFueraPedidos() {
 
               {/* What is typed while it is being saved would look saved. */}
               {venta.leida ? (
-                <SaleSummary sale={venta.leida} />
+                <>
+                  <ScanPanel key={venta.id} sale={pistoleo} />
+                  <SaleSummary sale={venta.leida} below={unidades} />
+                </>
               ) : (
                 <fieldset disabled={ocupado} className={styles.campos}>
                   <h3>Cliente</h3>
@@ -536,11 +552,12 @@ export default function VentaFueraPedidos() {
                     onElegir={agregarProducto}
                     vacio="No hay productos con ese código o descripción."
                   />
+                  {venta.id && <ScanPanel key={venta.id} sale={pistoleo} unsaved={sinGuardar} />}
                   {venta.lineas.length === 0 ? (
                     <p className={styles.nota}>Buscá un producto para agregarlo a la venta.</p>
                   ) : (
                     <ul className={styles.lineas}>
-                      {venta.lineas.map((linea) => linea.envio ? (
+                      {venta.lineas.map((linea, i) => linea.envio ? (
                         <LineaEnvio
                           key={linea.clave}
                           linea={linea}
@@ -558,7 +575,9 @@ export default function VentaFueraPedidos() {
                           mostrarProblema={intento}
                           onCambiar={(cambio) => cambiarLinea(linea.clave, cambio)}
                           onQuitar={() => cambiar({ lineas: venta.lineas.filter((l) => l.clave !== linea.clave) })}
-                        />
+                        >
+                          {unidades[i]}
+                        </LineaVenta>
                       ))}
                     </ul>
                   )}
@@ -611,7 +630,8 @@ export default function VentaFueraPedidos() {
                   version={venta.actualizadoEl}
                   editable={!venta.leida}
                   unsaved={sinGuardar}
-                  missingInOdoo={JSON.stringify([paseOdoo.cliente, paseOdoo.productos])}
+                  missingInOdoo={JSON.stringify([paseOdoo.cliente, paseOdoo.productos, pideUnidades && [pistoleadas, sobran]])}
+                  scanned={todoPistoleado ? unidadesQueLleva : null}
                   onChange={() => releer(venta.id)}
                   onCancel={() => setAnulando({ error: null })}
                 />

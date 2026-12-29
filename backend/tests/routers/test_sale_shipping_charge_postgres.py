@@ -32,7 +32,7 @@ from app.models.venta_pedido import VentaDocumento, VentaPedido
 from app.routers import ventas_fuera_pedidos as router
 from app.schemas.sale_shipments import NewShipmentIn
 from app.services.odoo import on_choice
-from app.services import sale_shipments, trial_products
+from app.services import sale_shipments, serial_loading, trial_products
 from tests.routers._pg_app import engine  # noqa: F401 - Postgres instead of the conftest's SQLite
 from tests.routers.test_sale_shipments_postgres import committed  # noqa: F401 - fixture
 from tests.routers.test_ventas_fuera_facturas_postgres import (  # noqa: F401 - fixtures
@@ -200,6 +200,21 @@ def test_the_shipment_brings_its_line_with_the_price_of_its_zone_and_size(client
     )
     assert not shipment["charge"]["price_by_hand"] and not shipment["charge"]["waived"]
     assert _history(db)[-1] == (f"Cargó el envío {shipment['shipping_id']}", [(None, "$ 4.000,00 con IVA")])
+
+
+def test_the_depot_does_not_see_what_the_customer_is_charged(client, venta, usuario) -> None:
+    usuario._permisos_cache = {PERMISO, LOAD}
+    _loaded(client, venta)
+    seller = client.get(f"{URL}/{venta['id']}/envios").json()
+    assert (seller["shows_charge"], seller["can_load"], seller["can_charge"]) == (True, True, True)
+    assert seller["shipments"][0]["charge"]["price"] == "8500.00"
+    usuario._permisos_cache = {serial_loading.PERMISSION, LOAD}  # who scans, and does not enter sales
+    r = client.get(f"{URL}/{venta['id']}/envios")
+    depot = r.json()
+    assert (r.status_code, depot["shows_charge"], depot["can_charge"]) == (200, False, False)
+    assert depot["shipments"][0]["charge"] is None and "8500" not in r.text
+    # Loading one asks for the permission of the sale: it is not offered.
+    assert (depot["can_load"], depot["shipments"][0]["can_correct"], depot["prefill"]) == (False, False, None)
 
 
 def test_the_whole_sale_makes_the_size(client) -> None:

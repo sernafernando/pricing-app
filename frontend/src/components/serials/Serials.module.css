@@ -43,7 +43,7 @@
 .name { padding: 0; border: 0; background: none; color: var(--cf-text-primary); font: inherit; font-size: var(--font-sm); font-weight: var(--font-semibold); text-align: left; cursor: pointer; }
 
 .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: var(--spacing-sm); }
-.chip { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; padding: 3px 8px; border: 1px solid var(--cf-border-default); border-radius: var(--radius-base); background: var(--cf-bg-card); font-size: var(--font-xs); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.chip { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; padding: 3px 8px; border: 1px solid var(--cf-border-default); border-radius: var(--radius-base); background: var(--cf-bg-card); color: var(--cf-text-primary); font-size: var(--font-xs); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .chip svg { flex-shrink: 0; color: var(--tone-success-fg); }
 .chip button { display: inline-flex; align-items: center; justify-content: center; padding: 0; border: 0; background: none; color: var(--cf-text-tertiary); cursor: pointer; }
 .chip button svg { color: inherit; }

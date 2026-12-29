@@ -281,6 +281,12 @@ describe('what the customer is charged', () => {
   };
   const charged = () => screen.getAllByText('Se le cobra al cliente').map((term) => term.nextSibling.textContent);
 
+  it('the depot sees the shipment and not a word of what is charged', async () => {
+    await show(SHIPMENTS.depot);
+    expect(within(box()).getByText('Comercio Demo SA')).toBeVisible();
+    expect(box()).not.toHaveTextContent(/cobra/i);
+  });
+
   it('the window says it before saving, and Pricing puts it', async () => {
     const user = userEvent.setup();
     await showCharging(withCharges());

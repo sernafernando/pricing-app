@@ -31,7 +31,7 @@ from app.models.compra_evento import CompraEvento
 from app.models.empresa import Empresa
 from app.models.imputacion import Imputacion
 from app.models.proveedor import OrigenProveedor, Proveedor
-from app.services import imputaciones_service, pedidos_service
+from app.services import cc_proveedor_service, imputaciones_service, pedidos_service
 
 
 # ──────────────────────────────────────────────────────────────────────────
@@ -618,3 +618,83 @@ class TestCorregirPedidoConImputaciones:
             .all()
         )
         assert nuevas_clon == []
+
+
+class TestDebtAfterCorrecting:
+    """What the supplier is owed once a corrected order is approved: only the new amount, less what was paid."""
+
+    @pytest.fixture
+    def debt(self, db, proveedor):
+        return lambda: cc_proveedor_service.calcular_saldo_por_moneda(db, proveedor_id=proveedor.id)
+
+    def _correct(self, db, user, order, **changes):
+        return pedidos_service.corregir_pedido(
+            db, pedido_original_id=order.id, cambios=changes, motivo_correccion="motivo de prueba", user_id=user.id
+        )
+
+    def _step(self, db, user, order, action) -> None:
+        pedidos_service.transicionar(db, pedido_id=order.id, accion=action, user_id=user.id, motivo="motivo de prueba")
+
+    def _pay(self, db, user, order, supplier, amount) -> None:
+        paid = _crear_imputacion_directa(db, pedido=order, monto=amount, proveedor=supplier, active_user=user)
+        cc_proveedor_service.aplicar_imputacion(db, imputacion_id=paid.id)
+
+    @pytest.mark.parametrize(
+        ("currency", "rate", "amount"),
+        [("ARS", None, "1200"), ("ARS", None, "800"), ("USD", "1450", "1200")],
+        ids=["up", "down", "dollars"],
+    )
+    def test_without_payments_only_the_new_amount(
+        self, db, empresa, proveedor, active_user, debt, currency, rate, amount
+    ) -> None:
+        rate = rate and Decimal(rate)
+        old = _crear_pedido_aprobado(db, empresa, proveedor, active_user, moneda=currency, tipo_cambio=rate)
+        new = self._correct(db, active_user, old, monto=Decimal(amount))
+        assert debt() == {currency: Decimal("1000")}  # nothing changes until it is approved
+        self._step(db, active_user, new, "aprobar")
+
+        assert debt() == {currency: Decimal(amount)}
+        (undone,) = (
+            db.query(CCProveedorMovimiento).filter_by(origen_tipo="cancelacion_pedido_por_correccion", origen_id=old.id)
+        ).all()
+        assert (undone.tipo, undone.signo_ajuste, undone.monto) == ("ajuste", -1, Decimal("1000"))
+        # Nothing was paid, so its history does not say that a payment moved.
+        assert not db.query(CompraEvento).filter_by(tipo="imputaciones_reaplicadas_por_correccion").count()
+
+    @pytest.mark.parametrize("amount", ["1200", "800"])
+    def test_with_a_partial_payment(self, db, empresa, proveedor, active_user, debt, amount) -> None:
+        old = _crear_pedido_aprobado(db, empresa, proveedor, active_user)
+        self._pay(db, active_user, old, proveedor, Decimal("300"))
+        new = self._correct(db, active_user, old, monto=Decimal(amount))
+        self._step(db, active_user, new, "aprobar")
+        assert debt() == {"ARS": Decimal(amount) - 300}
+
+    def test_corrected_twice(self, db, empresa, proveedor, active_user, debt) -> None:
+        order = _crear_pedido_aprobado(db, empresa, proveedor, active_user)
+        for amount in ("1200", "900"):
+            order = self._correct(db, active_user, order, monto=Decimal(amount))
+            self._step(db, active_user, order, "aprobar")
+            assert debt() == {"ARS": Decimal(amount)}
+
+    def test_sent_back_and_approved_later(self, db, empresa, proveedor, active_user, debt) -> None:
+        old = _crear_pedido_aprobado(db, empresa, proveedor, active_user)
+        new = self._correct(db, active_user, old, monto=Decimal("1200"))
+        for action in ("rechazar_devolver", "reabrir", "enviar_aprobacion"):
+            self._step(db, active_user, new, action)
+            assert debt() == {"ARS": Decimal("1000")}
+        self._step(db, active_user, new, "aprobar")
+        assert debt() == {"ARS": Decimal("1200")}
+
+    def test_a_rejected_correction_leaves_the_debt_as_it_was(self, db, empresa, proveedor, active_user, debt) -> None:
+        old = _crear_pedido_aprobado(db, empresa, proveedor, active_user)
+        new = self._correct(db, active_user, old, monto=Decimal("1200"))
+        self._step(db, active_user, new, "rechazar_cancelar")
+        assert debt() == {"ARS": Decimal("1000")}
+
+    @pytest.mark.parametrize("paid", ["0", "300"])
+    def test_a_correction_that_keeps_the_amount(self, db, empresa, proveedor, active_user, debt, paid) -> None:
+        old = _crear_pedido_aprobado(db, empresa, proveedor, active_user)
+        if Decimal(paid):
+            self._pay(db, active_user, old, proveedor, Decimal(paid))
+        self._correct(db, active_user, old, observaciones="otra nota")
+        assert debt() == {"ARS": 1000 - Decimal(paid)}

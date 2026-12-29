@@ -357,7 +357,9 @@ export default function PrearmadoForm({ onClose, onSaved }) {
                                         ? `ya asignado al pedido SOH ${validation.usado_en_soh_id}`
                                         : validation.motivo === 'AlreadyInvoiced'
                                           ? `ya facturado (pedido SOH ${validation.usado_en_factura_soh_id})`
-                                          : validation.motivo === 'NoDisponible'
+                                          : validation.motivo === 'InPricingSale'
+                                            ? `ya en ${validation.usado_en_venta_id ? `la venta N° ${validation.usado_en_venta_id}` : 'una venta anterior'} de Pricing`
+                                            : validation.motivo === 'NoDisponible'
                                             ? 'no disponible en el ERP'
                                             : 'inválido'}
                                   )

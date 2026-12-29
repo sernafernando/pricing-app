@@ -1,7 +1,8 @@
 """The screen "Seriar productos" (odoo-roadmap I, capture 1): which purchases wait for serials, and one of them.
 
 OFF until `serials.since` holds a date (`scripts/serials_switch`). It takes the purchases that were not controlled yet
-that day: the units of the others have their serial in GBP, and nobody scans them again. A purchase without an order of
+that day, which are written down then (`serials.open_purchases`), and the ones counted since: the units of the others
+have their serial in GBP, and nobody scans them again, even if GBP reopens one for a moment. A purchase without an order of
 GBP has no lines, so nobody knows how many units of each product came: it can't be serialised.
 """
 
@@ -13,7 +14,7 @@ from datetime import date, datetime, time
 from typing import Optional
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import ColumnElement, Subquery, exists, func, or_, select
+from sqlalchemy import ColumnElement, Select, Subquery, exists, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.core.constants import BUSINESS_TIMEZONE
@@ -33,8 +34,10 @@ from app.services.serial_units import LineUnits, PurchaseLine, SerialsRefused
 
 PERMISSION = "deposito.load_serials"
 SINCE = "serials.since"
+OPEN = "serials.open_purchases"
 PIN_TAB = ("scan", "/seriar-productos")
 MAX_PURCHASES = 100
+_SINCE_IS = "Seriar productos: desde qué día se cargan series en Pricing. Vacío = apagado."
 _OFF = "La carga de series todavía no está encendida"
 _NO_ORDER = (
     "Esta compra no tiene orden en GBP: no se sabe cuántas unidades llegaron de cada producto, y no se puede seriar"
@@ -47,8 +50,63 @@ class SerialsOff(Exception):
 
 def since(db: Session) -> Optional[date]:
     """The day it was turned on; None while it is off."""
-    value = db.scalar(select(Configuracion.valor).where(Configuracion.clave == SINCE))
+    return _day(db, select(Configuracion.valor).where(Configuracion.clave == SINCE))
+
+
+def since_until_saved(db: Session) -> Optional[date]:
+    """`since`, and nobody turns it off until the caller commits: `turn_off` waits, and then sees what was saved. The
+    first lock the caller takes. The ones that load or scan don't wait for each other."""
+    return _day(db, select(Configuracion.valor).where(Configuracion.clave == SINCE).with_for_update(read=True))
+
+
+def _day(db: Session, query: Select) -> Optional[date]:
+    value = db.scalar(query)
     return date.fromisoformat(value) if value else None
+
+
+def turn_on(db: Session, day: Optional[date] = None) -> None:
+    """From that day, or from today. Already on, it keeps its day and its purchases, or the ones being loaded would leave
+    the screen. The caller commits."""
+    started = since(db)
+    if started is None:
+        counted = _counted()
+        still_open = db.scalars(
+            select(PedidoCompra.id)
+            .join(counted, counted.c.pedido_id == PedidoCompra.id)
+            .where(PedidoCompra.estado != "controlado")
+            .order_by(PedidoCompra.id)
+        )
+        _write(
+            db,
+            OPEN,
+            ",".join(map(str, still_open)),
+            "Seriar productos: las compras contadas y sin controlar cuando se encendió.",
+        )
+    day = day or started or datetime.now(ZoneInfo(BUSINESS_TIMEZONE)).date()
+    _write(db, SINCE, day.isoformat(), _SINCE_IS)
+
+
+def turn_off(db: Session) -> list[int]:
+    """The serials loaded stay. Returns the purchases that were waiting for theirs, or half counted, for the caller to
+    settle them by the count alone (`recepcion_service.settle_without_serials`). The caller commits."""
+    waiting_ids: list[int] = []
+    if (start := since(db)) is not None:
+        counted = _counted()
+        waiting_ids = list(
+            db.scalars(
+                select(PedidoCompra.id)
+                .join(counted, counted.c.pedido_id == PedidoCompra.id)
+                .where(PedidoCompra.estado == "recibido", _of_this_screen(db, start, counted))
+                .order_by(PedidoCompra.id)
+            )
+        )
+    _write(db, SINCE, "", _SINCE_IS)
+    return waiting_ids
+
+
+def _write(db: Session, key: str, value: str, description: str) -> None:
+    db.merge(Configuracion(clave=key, valor=value, descripcion=description, tipo="string"))
+    db.flush()
 
 
 def purchases(db: Session, query: str = "") -> PurchasesOut:
@@ -65,7 +123,7 @@ def purchases(db: Session, query: str = "") -> PurchasesOut:
     rows = rows.join(pending, pending.c.pedido_id == PedidoCompra.id).join(
         counted, counted.c.pedido_id == PedidoCompra.id
     )
-    rows = rows.where(_of_this_screen(start, counted))
+    rows = rows.where(_of_this_screen(db, start, counted))
     if query:
         rows = rows.where(
             or_(
@@ -90,7 +148,7 @@ def waiting(db: Session, item_ids: Optional[Sequence[int]] = None) -> list[LineU
     if start is None:
         raise SerialsOff(_OFF)
     ours = select(PedidoCompra.id).join(counted, counted.c.pedido_id == PedidoCompra.id)
-    return serial_units.waiting(db, ours.where(_of_this_screen(start, counted)), item_ids)
+    return serial_units.waiting(db, ours.where(_of_this_screen(db, start, counted)), item_ids)
 
 
 def products(db: Session, query: str = "") -> list[WaitingProduct]:
@@ -117,7 +175,7 @@ def purchase(db: Session, pedido_id: int) -> PurchaseOut:
     if start is None:
         raise SerialsOff(_OFF)
     row = db.execute(
-        select(PedidoCompra, Proveedor.nombre, counted.c.first, _of_this_screen(start, counted))
+        select(PedidoCompra, Proveedor.nombre, counted.c.first, _of_this_screen(db, start, counted))
         .join(Proveedor, Proveedor.id == PedidoCompra.proveedor_id)
         .outerjoin(counted, counted.c.pedido_id == PedidoCompra.id)
         .where(PedidoCompra.id == pedido_id)
@@ -143,7 +201,7 @@ def takes(db: Session, pedido_id: int) -> bool:
     counted = _counted()
     return bool(
         db.scalar(
-            select(func.coalesce(_of_this_screen(start, counted), False))
+            select(func.coalesce(_of_this_screen(db, start, counted), False))
             .select_from(PedidoCompra)
             .outerjoin(counted, counted.c.pedido_id == PedidoCompra.id)
             .where(PedidoCompra.id == pedido_id)
@@ -185,11 +243,12 @@ def _midnight(day: date) -> datetime:
     return datetime.combine(day, time.min, ZoneInfo(BUSINESS_TIMEZONE))
 
 
-def _of_this_screen(start: date, counted: Subquery) -> ColumnElement[bool]:
-    """It was not controlled when this was turned on: it isn't yet, something was counted since, or it already had
-    serials loaded here."""
+def _of_this_screen(db: Session, start: date, counted: Subquery) -> ColumnElement[bool]:
+    """It was not controlled when this was turned on: it was written down then, something was counted since, or it
+    already had serials loaded here. Its state of now says nothing: GBP can reopen an old one."""
+    still_open = db.scalar(select(Configuracion.valor).where(Configuracion.clave == OPEN)) or ""
     return or_(
-        PedidoCompra.estado != "controlado",
+        PedidoCompra.id.in_([int(i) for i in still_open.split(",") if i]),
         counted.c.last >= _midnight(start),
         exists().where(SerialUnit.pedido_id == PedidoCompra.id),
     )

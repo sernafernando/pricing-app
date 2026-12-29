@@ -28,6 +28,7 @@
 
 .summary li {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   gap: var(--spacing-md);
   padding: var(--spacing-sm) 0;
@@ -36,6 +37,7 @@
 
 .product {
   display: flex;
+  flex: 1 1 0;
   flex-direction: column;
   gap: 2px;
   min-width: 0;
