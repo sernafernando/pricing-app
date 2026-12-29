@@ -1,8 +1,7 @@
-import { useState } from 'react';
 import { AlertTriangle } from 'lucide-react';
 import PhoneTable from '../kit/PhoneTable';
 import styles from '../compras/TabRecepcionDeposito.module.css';
-import { unitsToSend, wordsOf } from './reception';
+import { unitsToSend, useBatch, wordsOf } from './reception';
 import own from './ReceptionCount.module.css';
 
 /** What arrives, in parts or whole. `onStep(path, body)` sends it. */
@@ -11,12 +10,12 @@ export default function ReceptionArrival({ reception, busy, onStep }) {
   const { lines } = reception;
   const pending = (line) => line.ordered - line.arrived;
   // Offered as all that is pending, as today.
-  const [batch, setBatch] = useState(() => Object.fromEntries(lines.map((l) => [l.line_id, String(pending(l))])));
+  const [batch, setBatch] = useBatch(lines, 'arrived', (line) => String(pending(line)));
 
   const covered = lines.every((l) => pending(l) === 0);
   const started = lines.some((l) => l.arrived > 0);
   const over = (line) => Number(batch[line.line_id]) > pending(line);
-  const units = unitsToSend(batch);
+  const units = unitsToSend(batch, lines, 'arrived');
   const canSave = units.length > 0 && !lines.some(over) && !covered;
   const canClose = !started || covered;
 
@@ -67,7 +66,7 @@ export default function ReceptionArrival({ reception, busy, onStep }) {
                     disabled={busy || pending(line) === 0}
                     aria-invalid={over(line)}
                     aria-label={`${words.now} ${line.name}`}
-                    onChange={(e) => /^\d*$/.test(e.target.value) && setBatch((now) => ({ ...now, [line.line_id]: e.target.value }))}
+                    onChange={(e) => /^\d*$/.test(e.target.value) && setBatch({ ...batch, [line.line_id]: e.target.value })}
                   />
                 </td>
               </tr>

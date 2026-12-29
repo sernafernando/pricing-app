@@ -74,17 +74,27 @@ def receivable(db: Session, orders: Iterable[SupplierOrder]) -> set[int]:
     return {o.id for o in orders if o.status == ON_ACCOUNT} | (paid(db, approved) if approved else set())
 
 
-def processes(db: Session, orders: Iterable[SupplierOrder]) -> dict[int, str | None]:
-    """The column "Proceso" of each one."""
+def processes(db: Session, orders: Iterable[SupplierOrder]) -> tuple[dict[int, str | None], set[int]]:
+    """The column "Proceso" of each one, and the ids of the ones nobody could say if they are paid: with Odoo down the
+    orders are still seen."""
     orders = list(orders)
-    waiting = receivable(db, [o for o in orders if o.reception is None])
+    waiting = {o.id for o in orders if o.status == ON_ACCOUNT}
+    approved = [o for o in orders if o.status == APPROVED and o.reception is None]
+    unknown: set[int] = set()
+    if approved:
+        try:
+            waiting |= paid(db, approved)
+        except HTTPException as error:
+            if error.status_code != status.HTTP_503_SERVICE_UNAVAILABLE:
+                raise
+            unknown = {o.id for o in approved}
 
     def _one(order: SupplierOrder) -> str | None:
         if order.reception == MISSING:
             return RESOLVED if order.missing_resolved_at else UNRESOLVED
         return order.reception or (WAITING if order.id in waiting else None)
 
-    return {order.id: _one(order) for order in orders}
+    return {order.id: _one(order) for order in orders}, unknown
 
 
 def in_deposito(db: Session) -> Any:
@@ -165,6 +175,8 @@ def _with(db: Session, order: SupplierOrder, step: str, units: list[UnitsIn]) ->
         if line is None:
             raise _bad("Uno de los productos no es de este pedido")
         already = done.get(line.id, 0)
+        if one.already is not None and one.already != already:
+            raise _conflict(f"{line.name}: la cantidad cambió, ahora hay {already}. Revisala antes de guardar")
         if already + one.quantity > line.quantity:
             raise _conflict(
                 f"{line.name}: se pidieron {line.quantity}, ya hay {already} y se quieren sumar {one.quantity}"
@@ -222,12 +234,12 @@ def arrive(db: Session, order_id: int, user_id: int) -> SupplierOrder:
 
 
 def undo_arrival(db: Session, order_id: int, user_id: int) -> SupplierOrder:
+    """Also of an order that arrived in part: if not, one whose rest never comes could not be changed any more."""
     order = supplier_orders.take(db, order_id)
-    if order.reception != RECEIVED:
-        raise _conflict("Solo se deshace un pedido recibido y sin controlar")
     if quantities(db, order, COUNT):
         raise _conflict("Ya se contaron unidades de este pedido: primero hay que revertir el control")
-    _delete(db, order, ARRIVAL)
+    if not _delete(db, order, ARRIVAL) and order.reception != RECEIVED:
+        raise _conflict("Este pedido no tiene nada recibido para deshacer")
     order.reception = None
     supplier_orders.note(db, order, "recepcion_undo_recibido", user_id)
     db.flush()
@@ -301,7 +313,7 @@ def resolve_missing(db: Session, order_id: int, text: str, user: Usuario) -> Sup
 
 
 def _follow(db: Session, order: SupplierOrder, responsible_id: int | None) -> None:
-    if responsible_id is None or responsible_id == order.responsible_id:
+    if responsible_id is None or responsible_id == (order.responsible_id or order.created_by_id):
         return
     if responsible_id not in {u.id for u in responsibles(db)}:
         raise _bad("Esa persona no puede seguir los faltantes")

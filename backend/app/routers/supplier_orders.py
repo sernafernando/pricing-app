@@ -66,7 +66,7 @@ def _name(user: Usuario | None) -> str | None:
 def _summaries(db: Session, orders: list[SupplierOrder]) -> list[dict]:
     same = ("id", "number", "status", "company_id", "supplier_id", "currency", "exchange_rate", "total")
     same += ("payment_terms", "payment_date", "created_at", "reception", "needs_pickup")
-    processes = supplier_order_reception.processes(db, orders)
+    processes, unknown = supplier_order_reception.processes(db, orders)
     sizes = supplier_order_reception.sizes(db, {o.id for o in orders})
     days = supplier_order_trash.days_to_wait(db)
 
@@ -78,6 +78,7 @@ def _summaries(db: Session, orders: list[SupplierOrder]) -> list[dict]:
             "supplier_name": order.supplier.name,
             "created_by_name": _name(order.created_by),
             "process": processes[order.id],
+            "payment_unknown": order.id in unknown,
             "receiving": started and order.reception is None,
             "line_count": lines,
             "units": units,
@@ -143,7 +144,7 @@ def list_orders(
 ) -> OrderPage:
     """The orders, the newest first. Who only receives sees the ones that can arrive, or already did."""
     also = [supplier_order_reception.in_process(db, process)] if process else []
-    if not PermisosService(db).tiene_permiso(user, SEE):
+    if not process and not PermisosService(db).tiene_permiso(user, SEE):  # every process is of Depósito
         also.append(supplier_order_reception.in_deposito(db))
     rows, total = supplier_orders.search(
         db,

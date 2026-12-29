@@ -11,7 +11,7 @@ import styles from '../compras/ModalPedidoDetalle.module.css';
 import OrderCorrect from './OrderCorrect';
 import OrderLines from './OrderLines';
 import PrintedOrder from './PrintedOrder';
-import { day, rateOf, URL } from './orderFields';
+import { day, NO_ODOO, rateOf, URL } from './orderFields';
 import own from './OrderLines.module.css';
 
 const EVENTS = {
@@ -199,7 +199,7 @@ export default function OrderDetail({ orderId, options, onOpen, onChanged, onClo
             <>
               <div className={styles.infoGrid}>
                 <Fact label="Estado"><EstadoBadge variant="pedido" ejePago estado={order.status} size="md" /></Fact>
-                <Fact label="Proceso">{order.process && ejeProcesalLabel(order.process, order.needs_pickup, order.receiving)}</Fact>
+                <Fact label="Proceso">{order.payment_unknown ? NO_ODOO : order.process && ejeProcesalLabel(order.process, order.needs_pickup, order.receiving)}</Fact>
                 <Fact label="Empresa">{order.company_name}</Fact>
                 <Fact label="Proveedor">{order.supplier_name}</Fact>
                 <Fact label="Moneda">{order.currency}</Fact>
@@ -284,9 +284,10 @@ export default function OrderDetail({ orderId, options, onOpen, onChanged, onClo
                   missing={order.events.find((e) => e.kind === 'recepcion_con_faltantes')?.data.missing}
                   onSave={async (text) => {
                     await api.post(`${URL}/${orderId}/recepcion/resolver-faltantes`, { text });
-                    const { data } = await api.get(`${URL}/${orderId}`);
-                    setOrder(data);
+                    // Saved: if the order can't be read again, only that is left to do.
+                    setOrder((now) => ({ ...now, process: 'faltantes_con_res' }));
                     onChanged();
+                    await api.get(`${URL}/${orderId}`).then(({ data }) => setOrder(data)).catch(() => {});
                   }}
                 />
               )}

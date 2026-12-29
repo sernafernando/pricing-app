@@ -97,7 +97,9 @@ def downgrade() -> None:
     op.execute(
         "DO $$ BEGIN IF EXISTS (SELECT 1 FROM supplier_order_receipts) OR "
         "EXISTS (SELECT 1 FROM supplier_orders WHERE reception IS NOT NULL) THEN "
-        "RAISE EXCEPTION 'There are orders with something received'; END IF; END $$"
+        "RAISE EXCEPTION 'There are orders with something received'; END IF; "
+        "IF EXISTS (SELECT 1 FROM supplier_order_trash) THEN "
+        "RAISE EXCEPTION 'There are deleted orders in the trash'; END IF; END $$"
     )
     op.drop_table("supplier_order_trash")
     op.drop_table("supplier_order_receipts")

@@ -53,7 +53,7 @@ def _out(db: Session, order: SupplierOrder) -> ReceptionOut:
         number=order.number,
         status=order.status,
         reception=order.reception,
-        process=reception.processes(db, [order])[order.id],
+        process=reception.processes(db, [order])[0][order.id],
         needs_pickup=order.needs_pickup,
         responsible_id=order.responsible_id or order.created_by_id,
         missing_text=missing,

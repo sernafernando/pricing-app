@@ -6,6 +6,7 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 
 import pytest
+from fastapi import HTTPException
 from sqlalchemy import text
 
 from app.core.config import settings
@@ -95,6 +96,26 @@ def test_a_paid_order_can_be_received_too(approved, receive, monkeypatch):  # no
     assert receive("POST", f"/{order['id']}/recepcion/recibido")["reception"] == "recibido"
 
 
+def test_with_odoo_down_the_orders_are_still_seen(approved, on_account, received, receive, monkeypatch):  # noqa: F811
+    unknown, account, done = approved(), on_account(), received()
+
+    def _down(_db, _orders):
+        raise HTTPException(503, "Odoo no contestó")
+
+    monkeypatch.setattr(supplier_order_reception, "paid", _down)
+    seen = {o["id"]: (o["process"], o["payment_unknown"]) for o in receive("GET", "")["items"]}
+    assert seen == {
+        unknown["id"]: (None, True),
+        account["id"]: ("por_recibir", False),
+        done["id"]: ("recibido", False),
+    }
+    assert receive("GET", f"/{unknown['id']}")["payment_unknown"] is True
+    receive("GET", "?process=recibido")
+    # What depends on it is not guessed.
+    receive("GET", "?process=por_recibir", 503)
+    receive("POST", f"/{unknown['id']}/recepcion/recibido", 503)
+
+
 def test_it_arrives_in_parts_and_only_whole_is_received(on_account, receive):
     order = on_account()
     path = f"/{order['id']}/recepcion"
@@ -127,6 +148,47 @@ def test_undoing_the_arrival_starts_clean(on_account, receive):
         [0, 0, 0],
     )
     assert receive("GET", f"/{order['id']}")["status"] == "en_cuenta_corriente"
+
+
+def test_a_part_that_arrived_by_mistake_is_undone(on_account, receive):
+    """If not, an order that never ends arriving could not be cancelled nor corrected."""
+    order = on_account()
+    path = f"/{order['id']}"
+    receive("POST", f"{path}/recepcion/arribos", lines=units(order, 4))
+    receive("POST", f"{path}/cuenta-corriente/revertir", 409, reason="No llega")
+    undone = receive("POST", f"{path}/recepcion/deshacer-recibido")
+    assert [ln["arrived"] for ln in undone["lines"]] == [0, 0, 0]
+    assert receive("POST", f"{path}/cuenta-corriente/revertir", reason="No llega")["status"] == "aprobado"
+
+
+def test_the_same_units_sent_twice_are_saved_once(on_account, received, receive):
+    """The answer of the first one was lost, and the screen sends them again with what it had read."""
+    for order, step, side, more in (
+        (on_account(), "arribos", "arrived", {}),
+        (received(), "conteos", "counted", {"keep_open": True}),
+    ):
+        path = f"/{order['id']}/recepcion"
+        lines = [{**one, "already": 0} for one in units(order, 2)]
+        receive("POST", f"{path}/{step}", lines=lines, **more)
+        assert "cambió" in str(receive("POST", f"{path}/{step}", 409, lines=lines, **more))
+        assert receive("GET", path)["lines"][0][side] == 2
+        receive("POST", f"{path}/{step}", lines=[{**lines[0], "already": 2}], **more)
+        assert receive("GET", path)["lines"][0][side] == 4
+
+
+def test_to_go_on_later_and_missing_units_are_not_said_together(received, receive):
+    order = received()
+    path = f"/{order['id']}/recepcion/conteos"
+    receive("POST", path, 422, lines=units(order, 1), keep_open=True, missing_text="Faltan 2")
+
+
+def test_who_follows_them_already_can_go_on(received, receive, active_user, monkeypatch):
+    """Nobody else was chosen: who made the order stays, even without managing purchases any more."""
+    order = received()
+    monkeypatch.setattr(supplier_order_reception, "responsibles", lambda _db: [])
+    path = f"/{order['id']}/recepcion/conteos"
+    data = {"lines": units(order, 1), "missing_text": "Faltan 5", "responsible_id": active_user.id}
+    assert receive("POST", path, **data)["responsible_id"] == active_user.id
 
 
 def test_counting_everything_leaves_it_controlled(received, on_account, receive):

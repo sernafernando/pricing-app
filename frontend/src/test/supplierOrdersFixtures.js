@@ -45,6 +45,7 @@ const order = (id, status, more = {}) => ({
   created_at: '2026-12-29T13:05:00Z',
   reception: null,
   process: null,
+  payment_unknown: false,
   receiving: false,
   line_count: 3,
   units: 15,

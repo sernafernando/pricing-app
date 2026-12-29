@@ -1,5 +1,5 @@
 import { beforeEach, expect, it, vi } from 'vitest';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import OrdersTab from './OrdersTab';
@@ -341,8 +341,29 @@ it('who manages answers what is missing, in the order', async () => {
   expect(api.post).toHaveBeenCalledWith(`${URL}/25/recepcion/resolver-faltantes`, { text: 'Los manda el jueves' });
 });
 
+it('an answer that was saved is not reported as lost if the order cannot be read again', async () => {
+  await openReceptions('/?pedido=25');
+  await userEvent.type(await screen.findByLabelText(/Resolución de faltantes/), 'Los manda el jueves');
+  api.get.mockRejectedValue(new Error('timeout'));
+  await press('Resolver faltantes');
+  await waitFor(() => expect(screen.queryByRole('button', { name: 'Resolver faltantes' })).toBeNull());
+  expect(screen.queryByText('No se pudo guardar la resolución.')).toBeNull();
+});
+
 it('an order with something received is not corrected', async () => {
   await openReceptions('/?pedido=26');
   expect(await screen.findByRole('button', { name: 'Imprimir' })).toBeInTheDocument();
   for (const name of ['Corregir', 'Editar fecha de pago', 'Resolver faltantes']) expect(screen.queryByRole('button', { name })).toBeNull();
+});
+
+it('with Odoo down the orders are seen, and it says why the process is empty', async () => {
+  const notice = 'Odoo no contesta: no se sabe qué pedidos están pagados.';
+  await open();
+  expect(screen.queryByText(notice)).toBeNull();
+  cleanup();
+  const items = ORDERS.map((o) => ({ ...o, payment_unknown: o.id === 12 }));
+  api.get.mockImplementation(async (url) => ({ data: answer(url, items) }));
+  render(<MemoryRouter><OrdersTab /></MemoryRouter>);
+  expect(await screen.findByText(notice)).toBeInTheDocument();
+  expect(row(12)).toBeInTheDocument();
 });

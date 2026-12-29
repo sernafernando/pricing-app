@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { AlertCircle, Check, ChevronRight, Copy, Loader2, Paperclip, Truck, Undo2, X } from 'lucide-react';
 import { usePermisos } from '../../contexts/PermisosContext';
 import api from '../../services/api';
@@ -26,28 +26,22 @@ export default function ReceptionOrder({ order, onChanged, onCopied }) {
   const { tienePermiso } = usePermisos();
   const [open, setOpen] = useState(false);
   const [reception, setReception] = useState(null);
-  const [version, setVersion] = useState(0); // the fields begin again with each answer
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
   const [files, setFiles] = useState(false);
   const [copied, setCopied] = useState(null);
-
-  const show = useCallback((data) => {
-    setReception(data);
-    setVersion((n) => n + 1);
-  }, []);
 
   useEffect(() => {
     if (!open) return undefined;
     let live = true;
     api
       .get(`${URL}/${order.id}/recepcion`)
-      .then(({ data }) => live && show(data))
+      .then(({ data }) => live && setReception(data))
       .catch((err) => live && setError(apiErrorMessage(err, 'No se pudieron leer los productos.')));
     return () => {
       live = false;
     };
-  }, [open, order.id, show]);
+  }, [open, order.id]);
 
   useEffect(() => {
     if (!copied) return undefined;
@@ -55,20 +49,24 @@ export default function ReceptionOrder({ order, onChanged, onCopied }) {
     return () => clearTimeout(timer);
   }, [copied]);
 
+  /** Whether it was saved. */
   const step = async (path, body) => {
     const at = `${URL}/${order.id}/recepcion`;
     setBusy(true);
     setError(null);
+    let saved = false;
     try {
       const { data } = await api.post(`${at}/${path}`, body);
-      show(data);
+      setReception(data);
+      saved = true;
       onChanged();
     } catch (err) {
       setError(apiErrorMessage(err, 'No se pudo guardar.'));
-      // Somebody else may have counted meanwhile. What was typed stays.
+      // Somebody else may have saved units meanwhile, or this did and its answer was lost.
       if (open) await api.get(at).then(({ data }) => setReception(data)).catch(() => {});
     }
     setBusy(false);
+    return saved;
   };
 
   const copy = async () => {
@@ -88,7 +86,7 @@ export default function ReceptionOrder({ order, onChanged, onCopied }) {
     recibido: ['deshacer-recibido', wordsOf(order.needs_pickup).undo],
     con_faltantes: ['revertir-control', 'Revertir control'],
     controlado: ['revertir-control', 'Revertir control'],
-  }[order.reception];
+  }[order.receiving ? 'recibido' : order.reception];
   const CopyIcon = { yes: Check, no: X }[copied] ?? Copy;
   const Step = reception?.reception ? ReceptionCount : ReceptionArrival;
   return (
@@ -123,7 +121,7 @@ export default function ReceptionOrder({ order, onChanged, onCopied }) {
       {open && (
         <div className={styles.accordionBody}>
           {!reception && !error && <div className={styles.centered}><Loader2 size={16} className={styles.spin} /> Cargando ítems…</div>}
-          {reception && <Step key={version} reception={reception} busy={busy} onStep={step} />}
+          {reception && <Step key={`${reception.reception} ${reception.missing_text}`} reception={reception} busy={busy} onStep={step} />}
         </div>
       )}
 

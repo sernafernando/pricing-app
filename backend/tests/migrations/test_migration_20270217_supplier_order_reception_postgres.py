@@ -74,6 +74,13 @@ def test_upgrade_and_downgrade(engine, monkeypatch) -> None:  # noqa: F811
     with pytest.raises(exc.DBAPIError, match="something received"):
         step("20270217_supplier_order_reception", "downgrade")
     run("DELETE FROM supplier_order_receipts")
+    run(
+        "INSERT INTO supplier_order_trash (number, status, reason, snapshot, deleted_by_id) "
+        "VALUES ('N-01-2026-00009', 'borrador', 'Repetido', '{}', 1)"
+    )
+    with pytest.raises(exc.DBAPIError, match="in the trash"):
+        step("20270217_supplier_order_reception", "downgrade")  # it is all that is left of that order
+    run("DELETE FROM supplier_order_trash")
     step("20270217_supplier_order_reception", "downgrade")
     schema = inspect(engine)
     assert not {"supplier_order_receipts", "supplier_order_trash"} & set(schema.get_table_names())

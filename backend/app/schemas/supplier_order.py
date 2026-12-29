@@ -116,6 +116,9 @@ class WithReason(_In):
 class UnitsIn(_In):
     line_id: int = Field(gt=0, le=9_223_372_036_854_775_807)
     quantity: int = Field(gt=0, le=100_000)
+    already: int | None = Field(
+        None, ge=0, le=100_000, description="The units saved before, as the screen shows them. If they changed: 409"
+    )
 
 
 def _each_line_once(lines: list[UnitsIn]) -> list[UnitsIn]:
@@ -137,6 +140,12 @@ class CountIn(_In):
     responsible_id: Id | None = None
     notes: Reason | None = None
     keep_open: bool = Field(False, description="Guardar y seguir después")
+
+    @model_validator(mode="after")
+    def _one_or_the_other(self) -> CountIn:
+        if self.keep_open and (self.missing_text or self.responsible_id):
+            raise ValueError("Para marcar faltantes el conteo no puede quedar abierto")
+        return self
 
 
 class ResolveIn(_In):
@@ -208,6 +217,7 @@ class OrderSummary(BaseModel):
     created_at: datetime
     reception: Reception | None
     process: Process | None
+    payment_unknown: bool = Field(description="Odoo did not say if it is paid, so its process is not known")
     receiving: bool
     line_count: int
     units: int

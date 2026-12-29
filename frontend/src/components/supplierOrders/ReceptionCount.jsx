@@ -5,7 +5,7 @@ import api from '../../services/api';
 import PhoneTable from '../kit/PhoneTable';
 import AdjuntosPanel from '../compras/AdjuntosPanel';
 import styles from '../compras/TabRecepcionDeposito.module.css';
-import { unitsToSend } from './reception';
+import { unitsToSend, useBatch } from './reception';
 import { URL } from './orderFields';
 import own from './ReceptionCount.module.css';
 
@@ -23,7 +23,7 @@ export default function ReceptionCount({ reception, busy, onStep }) {
   const { lines } = reception;
   const closed = reception.reception === 'controlado';
   const zero = Object.fromEntries(lines.map((l) => [l.line_id, '0']));
-  const [batch, setBatch] = useState(zero);
+  const [batch, setBatch] = useBatch(lines, 'counted', () => '0');
   const [scanned, setScanned] = useState('');
   const [unknown, setUnknown] = useState(null);
   const [missing, setMissing] = useState('');
@@ -47,13 +47,15 @@ export default function ReceptionCount({ reception, busy, onStep }) {
   const left = (line) => line.ordered - line.counted;
   const quantity = (line) => Number(batch[line.line_id]);
   const over = (line) => quantity(line) > left(line);
-  const units = unitsToSend(batch);
+  const units = unitsToSend(batch, lines, 'counted');
   const wrong = lines.some(over);
   const whole = lines.every((l) => quantity(l) === left(l));
   // That nothing came can be said only of what was just received.
   const canBeMissing = missing.trim() && !whole && !wrong && (units.length > 0 || reception.reception === 'recibido');
 
-  const send = (more) => onStep('conteos', { lines: units, ...more, ...(notes.trim() && { notes: notes.trim() }) });
+  const send = async (more) => {
+    if (await onStep('conteos', { lines: units, ...more, ...(notes.trim() && { notes: notes.trim() }) })) setNotes('');
+  };
   const scan = (e) => {
     e.preventDefault();
     const code = scanned.trim();
@@ -119,7 +121,7 @@ export default function ReceptionCount({ reception, busy, onStep }) {
                       disabled={busy || left(line) === 0}
                       aria-invalid={over(line)}
                       aria-label={`Recibidas de ${line.name}`}
-                      onChange={(e) => /^\d*$/.test(e.target.value) && setBatch((now) => ({ ...now, [line.line_id]: e.target.value }))}
+                      onChange={(e) => /^\d*$/.test(e.target.value) && setBatch({ ...batch, [line.line_id]: e.target.value })}
                     />
                     {line.counted > 0 && <div className={own.hint}>Ya contadas: {line.counted}</div>}
                     {over(line) && <div className={styles.qtyErrorHint} role="alert">Excede saldo ({left(line)})</div>}

@@ -1,5 +1,6 @@
 /** What the form and the correction share: an order as its fields hold it, and as it is sent. */
 export const URL = '/administracion/compras-nuevas/pedidos';
+export const NO_ODOO = 'Odoo no contesta: no se sabe qué pedidos están pagados.';
 
 const TEXTS = ['payment_terms', 'payment_date', 'invoice_number', 'invoice_documents', 'order_documents', 'notes'];
 const plain = (number) => (number === null || number === undefined ? '' : String(Number(number)));

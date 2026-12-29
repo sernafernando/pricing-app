@@ -18,7 +18,7 @@ import OnAccountDialog from './OnAccountDialog';
 import OrderDetail from './OrderDetail';
 import OrderForm from './OrderForm';
 import ReasonDialog from './ReasonDialog';
-import { day, URL } from './orderFields';
+import { day, NO_ODOO, URL } from './orderFields';
 
 const PAGE_SIZE = 50;
 const STATES = [
@@ -277,6 +277,7 @@ export default function OrdersTab() {
 
       {(error || stepError) && <div className={styles.errorBanner} role="alert">{error || stepError}</div>}
       {!list && !error && <LoadingBlock text="Cargando pedidos…" />}
+      {list?.items.some((o) => o.payment_unknown) && !error && <div className={styles.errorBanner} role="status">{NO_ODOO}</div>}
       {list && !error && (
         <>
           <DataTable

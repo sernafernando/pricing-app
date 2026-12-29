@@ -58,7 +58,7 @@ it('saves what arrived now, offered as all that is pending', async () => {
   expect(screen.getByRole('button', { name: 'Guardar esta recepción' })).toBeDisabled(); // more than what is pending
   await type('A recibir ahora Monitor de prueba 24"', '1');
   await press('Guardar esta recepción');
-  expect(api.post).toHaveBeenCalledWith(`${URL}/27/recepcion/arribos`, { lines: [{ line_id: 1, quantity: 1 }] });
+  expect(api.post).toHaveBeenCalledWith(`${URL}/27/recepcion/arribos`, { lines: [{ line_id: 1, quantity: 1, already: 4 }] });
   await waitFor(() => expect(lists()).toHaveLength(2));
 });
 
@@ -79,7 +79,7 @@ it('counts: the EAN goes to its line, and it is controlled only with all of it',
   await press('Marcar todo');
   expect(screen.getByRole('button', { name: 'Marcar con faltantes' })).toBeDisabled();
   await press('Marcar como controlado');
-  const lines = [{ line_id: 1, quantity: 2 }, { line_id: 2, quantity: 4 }, { line_id: 3, quantity: 5 }];
+  const lines = [{ line_id: 1, quantity: 2, already: 4 }, { line_id: 2, quantity: 4, already: 0 }, { line_id: 3, quantity: 5, already: 0 }];
   expect(api.post).toHaveBeenCalledWith(`${URL}/26/recepcion/conteos`, { lines });
 });
 
@@ -92,15 +92,21 @@ it('with some missing it says what, and who follows it', async () => {
   await userEvent.type(screen.getByLabelText('Observaciones (opcional)'), 'Caja golpeada');
   await press('Marcar con faltantes');
   expect(api.post).toHaveBeenCalledWith(`${URL}/26/recepcion/conteos`, {
-    lines: [{ line_id: 2, quantity: 3 }], missing_text: 'Falta una memoria', responsible_id: 8, notes: 'Caja golpeada',
+    lines: [{ line_id: 2, quantity: 3, already: 0 }], missing_text: 'Falta una memoria', responsible_id: 8, notes: 'Caja golpeada',
   });
 });
 
 it('a count is saved to go on later', async () => {
   await open('Sin controlar', 26);
+  await userEvent.type(screen.getByLabelText(/Texto de faltantes/), 'Falta una caja');
   await type('Recibidas de Mouse de prueba', '2');
+  const now = receptionOf(26);
+  now.lines[2].counted = 2;
+  api.post.mockResolvedValueOnce({ data: now });
   await press('Guardar y seguir después');
-  expect(api.post).toHaveBeenCalledWith(`${URL}/26/recepcion/conteos`, { lines: [{ line_id: 3, quantity: 2 }], keep_open: true });
+  expect(api.post).toHaveBeenCalledWith(`${URL}/26/recepcion/conteos`, { lines: [{ line_id: 3, quantity: 2, already: 0 }], keep_open: true });
+  await waitFor(() => expect(screen.getByLabelText('Recibidas de Mouse de prueba')).toHaveValue('0'));
+  expect(screen.getByLabelText(/Texto de faltantes/)).toHaveValue('Falta una caja');
 });
 
 it('what the server refuses is said, and the units are read again', async () => {
@@ -112,6 +118,24 @@ it('what the server refuses is said, and the units are read again', async () => 
   await press('Guardar y seguir después');
   expect(await screen.findByText('Mouse de prueba: se pidieron 5, ya hay 5')).toBeInTheDocument();
   expect(reads()).toBe(2);
+});
+
+it('units whose answer was lost are not offered again', async () => {
+  await open(null, 27);
+  const now = receptionOf(27);
+  now.lines[0].arrived = 6;
+  api.post.mockRejectedValueOnce(new Error('timeout'));
+  api.get.mockResolvedValueOnce({ data: now });
+  await press('Guardar esta recepción');
+  await waitFor(() => expect(screen.getByLabelText('A recibir ahora Monitor de prueba 24"')).toHaveValue('0'));
+  expect(screen.getByRole('button', { name: 'Marcar pedido como recibido completo' })).toBeEnabled();
+});
+
+it('undoes a part that arrived by mistake', async () => {
+  render(<ReceptionTab />);
+  await userEvent.click(await screen.findByRole('button', { name: `Deshacer recibido del pedido #${numberOf(27)}` }));
+  expect(api.post).toHaveBeenLastCalledWith(`${URL}/27/recepcion/deshacer-recibido`, {});
+  expect(screen.queryByRole('button', { name: `Deshacer recibido del pedido #${numberOf(28)}` })).toBeNull();
 });
 
 it('undoes the arrival or the count, each in its step', async () => {
