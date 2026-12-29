@@ -11,6 +11,7 @@ import own from './OrderLines.module.css';
 import PaymentDialog from './PaymentDialog';
 import ReasonDialog from './ReasonDialog';
 import { day, today, URL } from './orderFields';
+import { postStep } from './postStep';
 
 const NOTHING_THERE = {
   off: 'La conexión con Odoo no está configurada.',
@@ -57,13 +58,13 @@ export default function OrderMoney({ orderId, number, onChanged }) {
     setReads((n) => n + 1);
   };
   const post = async (to, body) => {
-    const { data } = await api.post(`${path}${to}`, body);
+    const { data } = await postStep(`${path}${to}`, body);
     setMoney(data);
     setOpen(null);
     onChanged();
   };
   const cancel = async (body) => {
-    await api.post(`${path}/cancelar`, body);
+    await postStep(`${path}/cancelar`, body);
     setOpen(null);
     onChanged();
   };

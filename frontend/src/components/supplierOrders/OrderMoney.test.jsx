@@ -184,3 +184,12 @@ it('one whose cancellation was left halfway says so, and it is cancelled again',
   expect(api.post).toHaveBeenCalledWith(`${URL}/cancelar`, { reason: 'No va' });
   expect(onChanged).toHaveBeenCalledTimes(1);
 });
+
+it('a payment without an answer is not told as refused', async () => {
+  await open('P00015');
+  await press('Registrar pago');
+  await userEvent.selectOptions(await screen.findByLabelText('Fuente de fondos *'), '46');
+  api.post.mockRejectedValueOnce(new Error('Network Error'));
+  await press('Confirmar pago');
+  expect(await screen.findByRole('alert')).toHaveTextContent('no se sabe si quedó hecho');
+});

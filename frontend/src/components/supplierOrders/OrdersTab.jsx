@@ -17,6 +17,7 @@ import OrderForm from './OrderForm';
 import ReasonDialog from './ReasonDialog';
 import SlowApproval from './SlowApproval';
 import { day, URL } from './orderFields';
+import { postStep } from './postStep';
 
 const PAGE_SIZE = 50;
 const STATES = [
@@ -153,10 +154,9 @@ export default function OrdersTab() {
     setRunning((now) => [...now, { id: order.id, number: order.number, path }]);
     setStepError(null);
     try {
-      await api.post(`${URL}/${order.id}/${path}`, {});
+      await postStep(`${URL}/${order.id}/${path}`, {});
     } catch (err) {
-      const unknown = `No llegó la respuesta del pedido ${order.number}: mirá en la lista cómo quedó.`;
-      setStepError(apiErrorMessage(err, err.response ? `No se pudo cambiar el pedido ${order.number}.` : unknown));
+      setStepError(`${order.number}: ${apiErrorMessage(err, 'no se pudo cambiar el pedido.')}`);
     }
     setRunning((now) => now.filter((one) => one.id !== order.id));
     readAgain(); // after a refusal too: somebody else may have moved it
@@ -286,7 +286,7 @@ export default function OrdersTab() {
           reject={asking.reject}
           onClose={() => setAsking(null)}
           onConfirm={async (body) => {
-            await api.post(`${URL}/${asking.order.id}/${asking.step}`, body);
+            await postStep(`${URL}/${asking.order.id}/${asking.step}`, body);
             setAsking(null);
             readAgain();
           }}

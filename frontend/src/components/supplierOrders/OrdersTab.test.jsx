@@ -64,12 +64,15 @@ it('an approval that takes says why, and can not be pressed again even after ano
   expect(within(row(13)).getByRole('button', { name: 'Aprobar' })).toBeEnabled();
 });
 
-it('an approval whose answer never came is not told as refused', async () => {
+it.each([
+  ['the connection was lost', new Error('Network Error')],
+  ['the proxy gave up waiting', { response: { status: 504, data: '<html>' } }],
+])('an approval without an answer, because %s, is not told as refused', async (_, failure) => {
   await open();
-  api.post.mockRejectedValueOnce(new Error('Network Error'));
+  api.post.mockRejectedValueOnce(failure);
   const before = lists().length;
   await press('Aprobar', within(row(13)));
-  expect(await screen.findByRole('alert')).toHaveTextContent('mirá en la lista cómo quedó');
+  expect(await screen.findByRole('alert')).toHaveTextContent('no se sabe si quedó hecho');
   await waitFor(() => expect(lists().length).toBeGreaterThan(before));
 });
 
