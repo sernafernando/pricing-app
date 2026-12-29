@@ -13,12 +13,12 @@ from __future__ import annotations
 
 from collections import defaultdict
 from collections.abc import Iterable
-from datetime import date, datetime
+from datetime import date, datetime, time, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 
 from fastapi import HTTPException, status
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session, joinedload
 
 from app.models.empresa import Empresa
@@ -35,6 +35,7 @@ from app.models.supplier_order import (
 )
 from app.models.tb_storage import TbStorage
 from app.models.tipo_cambio import TipoCambio
+from app.models.usuario import Usuario
 from app.schemas.supplier_order import LineIn, OrderCorrect, OrderCreate, OrderUpdate
 from app.services import trial_products
 from app.services.numeracion_service import TZ_ARGENTINA, generar_siguiente_numero
@@ -257,6 +258,21 @@ def move(
     return order
 
 
+def set_rate(db: Session, order_id: int, rate: Decimal, reason: str, user_id: int) -> SupplierOrder:
+    """Today's "Editar TC": the rate of an approved order in dollars, that may have been approved without one."""
+    order = _take(db, order_id)
+    if order.currency != "USD":
+        raise _bad("El tipo de cambio es solo para pedidos en dólares")
+    if order.status != APPROVED:
+        raise _conflict(f"No se puede cambiar el tipo de cambio de un pedido en estado '{order.status}'")
+    if order.exchange_rate != rate:
+        changes = {"exchange_rate": _changed(order.exchange_rate, rate)}
+        _note(db, order, "tc_manual_actualizado", user_id, reason=reason, changes=changes)
+        order.exchange_rate = rate
+    db.flush()
+    return order
+
+
 def cancel(db: Session, order_id: int, reason: str | None, user_id: int) -> SupplierOrder:
     order = _take(db, order_id)
     if order.status not in CANCELLABLE:
@@ -316,25 +332,53 @@ def read(db: Session, order_id: int) -> SupplierOrder:
     return order
 
 
+def _day(day: date) -> datetime:
+    return datetime.combine(day, time.min, TZ_ARGENTINA)
+
+
 def search(
     db: Session,
     *,
     state: str | None = None,
+    exclude: str | None = None,
     company_id: int | None = None,
     supplier_id: int | None = None,
+    created_by_id: int | None = None,
+    date_from: date | None = None,
+    date_to: date | None = None,
+    number: str | None = None,
+    product: str | None = None,
+    invoice: str | None = None,
     page: int = 1,
     page_size: int = 50,
 ) -> tuple[list[SupplierOrder], int]:
-    """The newest first, and how many there are in all."""
+    """The newest first, and how many there are in all. The days are Argentina's, both included."""
     wanted = [
         column == value
         for column, value in (
             (SupplierOrder.status, state),
             (SupplierOrder.company_id, company_id),
             (SupplierOrder.supplier_id, supplier_id),
+            (SupplierOrder.created_by_id, created_by_id),
         )
         if value is not None
     ]
+    if exclude:
+        wanted.append(SupplierOrder.status != exclude)
+    if date_from:
+        wanted.append(SupplierOrder.created_at >= _day(date_from))
+    if date_to:
+        wanted.append(SupplierOrder.created_at < _day(date_to) + timedelta(days=1))
+
+    def has(text: str, *columns: Any) -> Any:
+        return or_(*(column.icontains(text.strip(), autoescape=True) for column in columns))
+
+    if number and number.strip():
+        wanted.append(has(number, SupplierOrder.number))
+    if invoice and invoice.strip():
+        wanted.append(has(invoice, SupplierOrder.invoice_number, SupplierOrder.invoice_documents))
+    if product and product.strip():
+        wanted.append(SupplierOrder.lines.any(has(product, SupplierOrderLine.code, SupplierOrderLine.name)))
     total = db.scalar(select(func.count()).select_from(SupplierOrder).where(*wanted))
     rows = db.scalars(
         select(SupplierOrder)
@@ -356,3 +400,21 @@ def warehouse_names(db: Session, ids: set[int]) -> dict[int, str | None]:
         )
     )
     return {stor_id: name for stor_id, name in rows}
+
+
+def options(db: Session) -> dict[str, list[tuple[int, str]]]:
+    """(id, name) of what can be chosen, and of who made some order."""
+    user = func.coalesce(func.nullif(Usuario.nombre, ""), Usuario.username)
+    queries = {
+        "companies": select(Empresa.id, Empresa.nombre)
+        .where(Empresa.activo.is_(True))
+        .order_by(Empresa.orden, Empresa.nombre),
+        "suppliers": select(TrialSupplier.id, TrialSupplier.name)
+        .where(TrialSupplier.active.is_(True))
+        .order_by(TrialSupplier.name),
+        "warehouses": select(TbStorage.stor_id, func.coalesce(TbStorage.stor_desc, ""))
+        .where(TbStorage.comp_id == COMPANY_IN_GBP, TbStorage.stor_disabled.isnot(True))
+        .order_by(TbStorage.stor_id),
+        "creators": select(Usuario.id, user).where(Usuario.id.in_(select(SupplierOrder.created_by_id))).order_by(user),
+    }
+    return {name: [tuple(row) for row in db.execute(query)] for name, query in queries.items()}

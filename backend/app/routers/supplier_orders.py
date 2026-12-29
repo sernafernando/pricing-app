@@ -6,6 +6,9 @@ only test purchases.
 
 from __future__ import annotations
 
+from datetime import date
+from typing import Annotated
+
 from fastapi import APIRouter, Body, Depends, Query, status
 from sqlalchemy.orm import Session
 
@@ -16,6 +19,8 @@ from app.models.usuario import Usuario
 from app.schemas.supplier_order import (
     EventOut,
     LineOut,
+    Named,
+    Options,
     OrderApprove,
     OrderCancel,
     OrderCorrect,
@@ -25,7 +30,10 @@ from app.schemas.supplier_order import (
     OrderReject,
     OrderSummary,
     OrderUpdate,
+    ProductOut,
+    RateChange,
     Status,
+    Text,
     VatOut,
 )
 from app.services import supplier_orders, trial_products
@@ -37,6 +45,8 @@ router = APIRouter(
 _see = require_permiso("administracion.ver_ordenes_compra")
 _manage = require_permiso("administracion.gestionar_ordenes_compra")
 _approve = require_permiso("administracion.aprobar_ordenes_compra")
+_set_rate = require_permiso("administracion.ajustar_cc_proveedor_manual")
+Typed = Annotated[Text | None, Query(max_length=100)]
 
 
 def _name(user: Usuario | None) -> str | None:
@@ -62,6 +72,9 @@ def _detail(db: Session, order: SupplierOrder) -> OrderDetail:
     return OrderDetail(
         **_summary(order),
         **{name: getattr(order, name) for name in same},
+        company_legal_name=order.company.razon_social,
+        company_tax_id=order.company.cuit,
+        company_address=order.company.direccion,
         vat_by_rate=[VatOut(rate=rate, amount=amount) for rate, amount in supplier_orders.vat_by_rate(order.lines)],
         approved_by_name=_name(order.approved_by),
         corrects_id=old and old.id,
@@ -88,8 +101,15 @@ def _saved(db: Session, order: SupplierOrder) -> OrderDetail:
 @router.get("", response_model=OrderPage)
 def list_orders(
     state: Status | None = Query(None, alias="status"),
+    exclude_status: Status | None = None,
     company_id: int | None = None,
     supplier_id: int | None = None,
+    created_by_id: int | None = None,
+    date_from: date | None = None,
+    date_to: date | None = None,
+    number: Typed = None,
+    product: Typed = None,
+    invoice: Typed = None,
     page: int = Query(1, ge=1),
     page_size: int = Query(50, ge=1, le=200),
     db: Session = Depends(get_db),
@@ -97,9 +117,39 @@ def list_orders(
 ) -> OrderPage:
     """The orders, the newest first."""
     rows, total = supplier_orders.search(
-        db, state=state, company_id=company_id, supplier_id=supplier_id, page=page, page_size=page_size
+        db,
+        state=state,
+        exclude=exclude_status,
+        company_id=company_id,
+        supplier_id=supplier_id,
+        created_by_id=created_by_id,
+        date_from=date_from,
+        date_to=date_to,
+        number=number,
+        product=product,
+        invoice=invoice,
+        page=page,
+        page_size=page_size,
     )
     return OrderPage(items=[OrderSummary(**_summary(o)) for o in rows], total=total)
+
+
+@router.get("/opciones", response_model=Options)
+def get_options(db: Session = Depends(get_db), _user: Usuario = Depends(_see)) -> Options:
+    """What the form and the filters offer."""
+    found = supplier_orders.options(db)
+    return Options(**{name: [Named(id=i, name=text) for i, text in rows] for name, rows in found.items()})
+
+
+@router.get("/productos", response_model=list[ProductOut])
+def search_products(
+    q: Annotated[Text, Query(max_length=100)], db: Session = Depends(get_db), _user: Usuario = Depends(_manage)
+) -> list[ProductOut]:
+    """The products that can be ordered, by name, code or EAN."""
+    return [
+        ProductOut(item_id=p.item_id, code=p.code, name=p.name, vat_rate=p.vat)
+        for p in trial_products.search(db, q, 20)
+    ]
 
 
 @router.get("/{order_id}", response_model=OrderDetail)
@@ -120,6 +170,14 @@ def edit_order(
 ) -> OrderDetail:
     """Changes what is sent: anything in a draft, only the papers in an approved one."""
     return _saved(db, supplier_orders.edit(db, order_id, data, user.id))
+
+
+@router.put("/{order_id}/tipo-cambio", response_model=OrderDetail)
+def set_order_rate(
+    order_id: int, data: RateChange, db: Session = Depends(get_db), user: Usuario = Depends(_set_rate)
+) -> OrderDetail:
+    """Sets the exchange rate of an approved order in dollars, with a reason."""
+    return _saved(db, supplier_orders.set_rate(db, order_id, data.exchange_rate, data.reason, user.id))
 
 
 @router.post("/{order_id}/enviar-aprobacion", response_model=OrderDetail)
