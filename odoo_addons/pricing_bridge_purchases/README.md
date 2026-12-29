@@ -1,0 +1,46 @@
+# Pricing bridge purchases
+
+Lets the Pricing app make a purchase order, enter its supplier's invoice and pay it, once each. No views. Nothing is
+sent to ARCA or by mail.
+
+## The calls (`purchase.order`)
+
+Each one happens whole or not at all, can be repeated, and answers how the order is left: total, invoices, payments and
+what is owed.
+
+| Method | What it does |
+|---|---|
+| `pricing_send(key, fingerprint, content)` | Makes and confirms the order. The same key with other content is refused |
+| `pricing_bill(key, number, date)` | Enters and posts the supplier's invoice A for the whole order |
+| `pricing_pay(key, position, journal_id, amount, date)` | Makes the 1st, 2nd... payment, posts it and matches it with the invoice |
+| `pricing_undo_payment(key, position)`, `pricing_undo_bill(key, number)` | Cancel them. They stay in Odoo as cancelled |
+| `pricing_cancel(key)` | Cancels an order without invoice or payments. One that never arrived is not an error |
+| `pricing_read(keys)`, `pricing_sources()` | Only read: orders, and cajas and banks with their balance |
+
+**Never paid twice.** Pricing says which payment of the order it is making. A repeated call finds that payment; one that
+did not see the others is refused, and so is one bigger than what is owed. Two unique indexes stand behind it.
+
+**The invoice may come before or after the payment.** They are matched when the second one arrives.
+
+**What is owed** = what is left of its invoices + what is not invoiced yet - payments without an invoice. It does not use
+Odoo's own "paid" label: with a payment method that has no account, Odoo gives the invoice as paid without moving the
+caja. Such a caja or bank is refused.
+
+## Setting it up, once
+
+1. Install it, with a backup. It needs `pricing_bridge_links`.
+2. Make the user: internal, of **one branch only**, with "Pricing: purchases" and no right to purchases or invoices. The
+   methods act by themselves, only in that branch, and refuse a user of a main company or of several ones.
+3. Turn on "Use Documents?" in the branch's purchase journal, the only one of its own.
+4. Give each caja and bank of the branch its own account in its payment methods.
+5. Write Pricing's number (`pricing_supp_id`) in the supplier's contact.
+
+## For now
+
+Only the company's currency, invoice A, and no perceptions: the invoice's total is the order's. Between Pricing's total
+and Odoo's, one cent per line is accepted, because Odoo rounds the VAT of the whole order.
+
+## Tests
+
+`tests/` runs inside Odoo (`--test-tags pricing_bridge_purchases`) and undoes everything. `rules.py` is also covered in
+Pricing's `backend/tests/services/odoo/test_odoo_purchases_addon.py`.
