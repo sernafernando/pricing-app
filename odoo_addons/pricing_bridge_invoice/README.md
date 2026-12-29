@@ -123,16 +123,31 @@ The QR carries the same rate and the customer document that were sent, and the a
 | Method | What it does |
 |---|---|
 | `pricing_estado(clave)` | `inexistente`, `borrador`, `incierta`, `rechazada`, `cerrada` or `emitida`, with number, CAE, QR and `ambiente` (which ARCA) |
+| `pricing_borrador(clave, contenido)` | Makes the draft, or puts the new content in the one that was not issued, and answers as `pricing_estado`. One issued, maybe issued or closed is not touched |
 | `pricing_emitir(clave, ambiente)` | Issues the draft with that key, or recovers it. An issued one is only returned |
 | `pricing_acreditar(clave, clave_origen, motivo)` | Draft credit note for the whole invoice, while nothing of it is credited |
 | `pricing_cerrar(clave, nota)` | Closes a key that was not issued, or says why not |
 | `pricing_pdf(clave)` | The issued document's PDF, base64 |
 
-The draft is created with Odoo's normal `create`, giving `pricing_clave` (unique), `pricing_huella` and, in foreign
-currency, `pricing_cotizacion` (pesos per unit) and `invoice_currency_rate` (its inverse).
+## Who calls
 
-The calling user needs `account.group_account_invoice`, and `base.group_partner_manager` to keep the customer's fiscal
-data up to date.
+**Each person, with their own user.** The group "Pricing: sales invoices" (`group_invoices`) gives no right over invoices,
+contacts or anything else: it only lets its people call these methods, which act by themselves, **in one company**, and
+what is made is theirs. To set it up:
+
+1. Write the company's id in the system parameter `pricing_bridge_invoice.company_id`. Empty, not a number, missing or
+   archived: every call of that group is refused.
+2. Add `pricing_bridge_invoice.group_invoices` to the parameter `pricing_bridge.allowed_groups`, so Pricing can give it.
+
+Give it only to the users Pricing makes: whoever has it can issue an invoice.
+
+**Pricing's own user**, without that group, goes by its own rights: `account.group_account_invoice`, and
+`base.group_partner_manager` to keep the customer's fiscal data up to date. It may also make the draft with Odoo's normal
+`create`, giving `pricing_clave` (unique), `pricing_huella` and, in foreign currency, `pricing_cotizacion` (pesos per
+unit) and `invoice_currency_rate` (its inverse).
+
+Nothing of "never twice" looks at who calls: the key, the request written down before asking ARCA and the locks are the
+same for everybody. What one person started, another one finishes.
 
 ## Install
 
@@ -144,6 +159,7 @@ tables.
 
 Odoo `TransactionCase`, tag `/pricing_bridge_invoice`; ARCA is a stand-in. Do not run them on the real database
 (one exception, below).
+They run whole in an empty Odoo with BCentral's public code, at the installed commit.
 `arca.py` and the foreign currency fix also run in Pricing's own CI
 (`backend/tests/services/odoo/test_odoo_arca_addon*.py`), and the credit limit and the
 closing of a key there on Postgres with two sessions.

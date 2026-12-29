@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <!-- Who may call the methods Pricing uses to invoice: each person who invoices in Pricing, given by Pricing. It brings
+         no right to invoices or contacts: the methods act by themselves, in one company and no other. -->
+    <record id="group_invoices" model="res.groups">
+        <field name="name">Pricing: sales invoices</field>
+        <field name="category_id" ref="base.module_category_hidden"/>
+    </record>
+</odoo>

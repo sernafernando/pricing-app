@@ -32,6 +32,16 @@ normal, editable Odoo field. Nothing in Odoo's behaviour changes.
 
 **Upgrade:** run `-u pricing_bridge_links` before deploying the Pricing backend that creates customers.
 
+## One new customer
+
+`pricing_new_customer(values)`, on `res.partner` (18.0.1.6.0): the id of the contact with that `pricing_cust_id`, archived
+too; if there is none, it is created with `name`, `ref`, `email`, `phone`, `street`, `city` and `zip`, and nothing else is
+accepted. Safe to repeat.
+
+It is called by each person who creates a customer in Pricing, with their own user. They need the group "Pricing: new
+customers" (`group_new_customers`), which gives no right over contacts, and has to be in the parameter
+`pricing_bridge.allowed_groups` so Pricing can give it. The contact is theirs.
+
 ## Loading all the customers
 
 Version 18.0.1.5.0 adds, on `res.partner`:

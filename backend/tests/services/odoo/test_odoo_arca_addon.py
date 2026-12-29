@@ -873,6 +873,7 @@ def test_only_a_free_key_is_written_down_as_closed_and_its_draft_cancelled(
 
     class Env(dict):
         cr = SimpleNamespace(execute=lambda *a: None, fetchone=lambda: (1,))
+        su = True  # who may call it: the addon's own tests
         flush_all = staticmethod(lambda: None)
 
     move = factura_odoo("ARS", 1.0)

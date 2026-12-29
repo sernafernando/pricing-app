@@ -3,7 +3,7 @@
 
 from datetime import datetime, timedelta
 
-from odoo.exceptions import AccessError
+from odoo.exceptions import AccessError, UserError
 from odoo.tests import new_test_user, tagged
 from odoo.tests.common import TransactionCase
 from odoo.tools import mute_logger
@@ -378,3 +378,51 @@ class TestProductNumber(TransactionCase):
         categories.create([{"name": "Demo A"}, {"name": "Demo B"}, {"name": "Demo C", "pricing_clave": "C900"}])
         with mute_logger("odoo.sql_db"), self.assertRaises(IntegrityError), self.cr.savepoint():
             categories.create({"name": "Demo D", "pricing_clave": "C900"})
+
+
+@tagged("post_install", "-at_install", "pricing_bridge_links")
+class TestNewCustomer(TransactionCase):
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        groups = "base.group_user,pricing_bridge_links.group_new_customers"
+        cls.person = new_test_user(cls.env, login="pbl_new", groups=groups)
+        cls.other = new_test_user(cls.env, login="pbl_new_2", groups=groups)
+        cls.outsider = new_test_user(cls.env, login="pbl_outsider", groups="base.group_user")
+
+    def _new(self, user=None, **values):
+        contacts = self.env["res.partner"].with_user(user or self.person)
+        return contacts.pricing_new_customer({"pricing_cust_id": 900101, "name": "Demo", "ref": "900101", **values})
+
+    def test_a_person_without_rights_over_contacts_adds_a_customer_once(self):
+        with self.assertRaises(AccessError):
+            self.env["res.partner"].with_user(self.person).create({"name": "Demo"})
+        contact = self.env["res.partner"].browse(self._new(email="demo@example.com"))
+        self.assertEqual((contact.pricing_cust_id, contact.ref, contact.email), (900101, "900101", "demo@example.com"))
+        self.assertEqual((contact.create_uid, contact.pricing_load_created), (self.person, False))
+        self.assertFalse(contact.message_ids)
+        self.assertFalse(contact.message_follower_ids)
+        # Repeated, by somebody else and once archived: the same one, as it was.
+        self.assertEqual(self._new(self.other, name="Another name"), contact.id)
+        contact.active = False
+        self.assertEqual((self._new(), contact.name), (contact.id, "Demo"))
+
+    def test_only_its_group(self):
+        with self.assertRaisesRegex(AccessError, "alta de clientes"):
+            self._new(self.outsider)
+
+    def test_only_the_data_of_a_new_customer(self):
+        for wrong in ({"pricing_block": "no_document"}, {"user_ids": []}, {"pricing_cust_id": 0}, {"vat": "1"}):
+            with self.subTest(wrong=wrong), self.assertRaises(UserError):
+                self._new(**wrong)
+
+    def test_what_comes_in_the_context_of_a_call_is_not_used(self):
+        """Odoo fills what is missing in a new record with the `default_...` of whoever calls."""
+        user = (0, 0, {"login": "pbl_injected", "name": "Demo"})
+        mine = {"default_user_ids": [user], "default_comment": "Demo", "default_pricing_block": "no_document"}
+        contacts = self.env(user=self.person, context=mine)["res.partner"]
+        contact = self.env["res.partner"].browse(
+            contacts.pricing_new_customer({"pricing_cust_id": 900101, "name": "Demo"})
+        )
+        self.assertEqual((contact.comment, contact.pricing_block), (False, False))
+        self.assertFalse(contact.user_ids | self.env["res.users"].search([("login", "=", "pbl_injected")]))

@@ -17,6 +17,10 @@ ARGENTINA = ZoneInfo("America/Argentina/Buenos_Aires")
 # What an invoice cannot change while ARCA may have approved it.
 FROZEN_FIELDS = ("journal_id", "pos", "doc_type", "partner_id", "currency", "untaxed", "total")
 REQUEST_FIELDS = ("number", "receiver_type", "receiver", "date", "currency", "total", "net", "vat")
+# A person of this group invoices with their own user.
+GROUP = "pricing_bridge_invoice.group_invoices"
+# The id of the only company they do it in. Not set, or not of an active one: everything is refused.
+COMPANY = "pricing_bridge_invoice.company_id"
 
 
 class AccountMove(models.Model):
@@ -473,6 +477,20 @@ class AccountMove(models.Model):
     # --- What Pricing calls ----------------------------------------------------------------------------------------
 
     @api.model
+    def _pricing_caller(self):
+        """This model as the caller may use it: a person of `GROUP`, with every right in the company of `COMPANY`, and
+        what is made is theirs; anybody else, as Pricing's own user, with the rights they have. With every right no rule
+        hides an invoice, so a key is found whoever made it."""
+        if self.env.su or not self.env.user.has_group(GROUP):
+            return self
+        number = self.env["ir.config_parameter"].sudo().get_param(COMPANY) or ""
+        company = self.env["res.company"].sudo().browse(int(number) if number.isdecimal() else []).exists()
+        if not company.active:
+            raise UserError("En Odoo falta indicar en qué empresa se hacen las facturas de Pricing.")
+        # Nothing of the caller's context goes on: here it says who is sending (`pricing_afip_move`).
+        return self.sudo().with_context({"allowed_company_ids": company.ids, "mail_create_nosubscribe": True})
+
+    @api.model
     def _pricing_find(self, clave):
         move = self.search([("pricing_clave", "=", clave)], limit=1) if clave else self.browse()
         if not move:
@@ -484,6 +502,7 @@ class AccountMove(models.Model):
         """inexistente | borrador | incierta (it may have been issued) | rechazada (by ARCA) | emitida, and its data;
         cerrada (`pricing_cerrar`), with or without a draft, and nothing else.
         `ambiente`: which ARCA issued it or was asked; before that, the one that would be, or None if it is not set."""
+        self = self._pricing_caller()
         try:
             ambiente = self.env.company._pricing_arca()
         except UserError:
@@ -521,10 +540,104 @@ class AccountMove(models.Model):
         }
 
     @api.model
+    def pricing_borrador(self, clave, contenido):
+        """Make the draft invoice with this key, or put this content in the one that was not issued. Returns
+        `pricing_estado`. One that was issued, may have been, or was closed is not touched: its state says so.
+
+        `contenido`: `huella`; the customer (`pricing_cust_id`, and `documento_tipo`, `documento` and `condicion` with
+        ARCA's codes, brought up to date in the contact); `punto_venta`, `moneda`, `cotizacion` (pesos per unit),
+        `referencia`; and `renglones`: `item_id`, `descripcion`, `cantidad`, `precio`, `descuento` and `iva` (the rate)."""
+        self = self._pricing_caller()
+        if not clave or not contenido.get("huella") or not contenido.get("renglones"):
+            raise UserError("Faltan datos de la factura.")
+        estado = self.pricing_estado(clave)
+        may_change = estado["estado"] in ("inexistente", "borrador", "rechazada")
+        if not may_change or estado.get("huella") == contenido["huella"]:
+            return estado
+        values = self._pricing_values(clave, contenido)
+        if estado["estado"] == "inexistente":
+            self.create(values)
+        else:
+            lines = [(5, 0, 0), *values.pop("invoice_line_ids")]
+            self.browse(estado["id"]).write({**values, "invoice_line_ids": lines})
+        return self.pricing_estado(clave)
+
+    def _pricing_values(self, clave, content):
+        rows = content["renglones"]
+        numbers = sorted({row["item_id"] for row in rows})
+        products = self.env["product.product"].with_context(active_test=False)
+        found = {p.pricing_item_id: p.id for p in products.search([("pricing_item_id", "in", numbers)])}
+        if missing := [str(number) for number in numbers if number not in found]:
+            raise UserError(f"Productos que no están en Odoo: {', '.join(missing)}")
+        taxes = {rate: self._pricing_sale_vat(rate) for rate in {row["iva"] for row in rows}}
+        pos = content["punto_venta"]
+        journal = [("type", "=", "sale"), ("afip_ws", "=", "wsfe"), ("l10n_ar_afip_pos_number", "=", pos)]
+        currency = content["moneda"]
+        return {
+            "move_type": "out_invoice",
+            "journal_id": self._pricing_only("account.journal", journal, f"El punto de venta {pos}").id,
+            "partner_id": self._pricing_receiver(content).id,
+            "currency_id": self._pricing_only("res.currency", [("name", "=", currency)], f"La moneda {currency}").id,
+            "invoice_currency_rate": 1 / content["cotizacion"],
+            "pricing_cotizacion": content["cotizacion"],
+            "pricing_clave": clave,
+            "pricing_huella": content["huella"],
+            "ref": content.get("referencia") or False,
+            "invoice_line_ids": [
+                (
+                    0,
+                    0,
+                    {
+                        "product_id": found[row["item_id"]],
+                        "name": row["descripcion"],
+                        "quantity": row["cantidad"],
+                        "price_unit": row["precio"],
+                        "discount": row.get("descuento") or 0.0,
+                        "tax_ids": [(6, 0, taxes[row["iva"]].ids)],
+                    },
+                )
+                for row in rows
+            ],
+        }
+
+    def _pricing_only(self, model, domain, what):
+        """The only record of the invoice's company, or of none, that matches."""
+        records = self.env[model]
+        if "company_id" in records._fields:
+            domain = [*domain, *records._check_company_domain(self.env.company)]
+        found = records.search(domain, limit=2)
+        if len(found) != 1:
+            raise UserError(f"{what}: {'está repetido' if found else 'no está'} en Odoo")
+        return found
+
+    def _pricing_sale_vat(self, rate):
+        vat = [("tax_group_id.l10n_ar_vat_afip_code", "in", arca.VAT_RATES), ("amount", "=", rate)]
+        sale = [("type_tax_use", "=", "sale"), ("amount_type", "=", "percent")]
+        return self._pricing_only("account.tax", [*sale, *vat], f"El IVA de ventas de {rate:g} %")
+
+    def _pricing_receiver(self, content):
+        """The customer's contact, with the fiscal data ARCA needs brought up to date."""
+        number, kind, condition = content["pricing_cust_id"], content["documento_tipo"], content["condicion"]
+        contact = self._pricing_only("res.partner", [("pricing_cust_id", "=", number)], f"El cliente {number}")
+        kinds, conditions = "l10n_latam.identification.type", "l10n_ar.afip.responsibility.type"
+        values = {
+            "l10n_latam_identification_type_id": self._pricing_only(
+                kinds, [("l10n_ar_afip_code", "=", kind)], f"El tipo de documento {kind}"
+            ).id,
+            "vat": content["documento"],
+            "l10n_ar_afip_responsibility_type_id": self._pricing_only(
+                conditions, [("code", "=", condition)], f"La condición de IVA {condition}"
+            ).id,
+        }
+        if {name: contact[name].id if name != "vat" else contact.vat for name in values} != values:
+            contact.write(values)
+        return contact
+
+    @api.model
     def pricing_emitir(self, clave, ambiente):
         """Send the draft with this key to ARCA, or recover it. Safe to repeat: an issued one is only returned.
         `ambiente`: the ARCA Pricing expects; with any other nothing is sent."""
-        move = self._pricing_find(clave)
+        move = self._pricing_caller()._pricing_find(clave)
         if not move.afip_auth_code:
             actual = move.company_id._pricing_arca()
             if ambiente != actual:
@@ -545,6 +658,7 @@ class AccountMove(models.Model):
         Returns `cerrada`, or why nothing was closed: `emitida`, `ocupada` (being created, posted or sent now),
         `incierta` (ARCA may have issued it: somebody has to `solve` its request here first) or `publicada` (posted
         without a CAE)."""
+        self = self._pricing_caller()
         self.check_access("write")
         if not clave or not (nota or "").strip():
             raise UserError(_("To close an invoice, say which one and what was found."))
@@ -567,6 +681,7 @@ class AccountMove(models.Model):
     @api.model
     def pricing_acreditar(self, clave, clave_origen, motivo):
         """The draft credit note, for the whole amount, of an issued invoice. One per invoice. Returns its id."""
+        self = self._pricing_caller()
         existing = self.search([("pricing_clave", "=", clave)], limit=1)
         origin = self._pricing_find(clave_origen)
         if existing:
@@ -605,6 +720,7 @@ class AccountMove(models.Model):
     @api.model
     def pricing_pdf(self, clave):
         """The issued document as a base64 PDF, with its CAE and QR."""
+        self = self._pricing_caller()
         move = self._pricing_find(clave)
         if not move.afip_auth_code:
             raise UserError(_("The invoice was not issued: it has no PDF."))
