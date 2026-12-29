@@ -42,6 +42,13 @@ it('each state offers its steps', async () => {
   expect(actions(10)).toEqual(['Ver detalle', 'Reabrir']);
 });
 
+it('an approved one says so, and never that it is pending: its payment is in Odoo', async () => {
+  await open('/?pedido=12');
+  expect(within(row(12)).getByText('Aprobado')).toBeInTheDocument();
+  expect(await within(await screen.findByRole('dialog')).findAllByText('Aprobado')).not.toHaveLength(0);
+  expect(screen.queryByText('Pendiente')).toBeNull();
+});
+
 it('who only sees has no actions', async () => {
   permissions.all = new Set();
   await open();

@@ -76,7 +76,7 @@ const CELLS = {
   total: (o) => <Total order={o} />,
   terms: (o) => <span className={styles.tdSecondary}>{o.payment_terms || '—'}</span>,
   date: (o) => <PaymentDate order={o} />,
-  status: (o) => <EstadoBadge variant="pedido" ejePago estado={o.status} />,
+  status: (o) => <EstadoBadge variant="new_order" estado={o.status} />,
 };
 
 /** The orders made in Pricing: list, filters and the steps of each one. The detail opens with `?pedido=<id>`. */

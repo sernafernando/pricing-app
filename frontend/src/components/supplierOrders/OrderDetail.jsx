@@ -133,7 +133,7 @@ export default function OrderDetail({ orderId, options, onOpen, onChanged, onClo
           {order && (
             <>
               <div className={styles.infoGrid}>
-                <Fact label="Estado"><EstadoBadge variant="pedido" ejePago estado={order.status} size="md" /></Fact>
+                <Fact label="Estado"><EstadoBadge variant="new_order" estado={order.status} size="md" /></Fact>
                 <Fact label="Empresa">{order.company_name}</Fact>
                 <Fact label="Proveedor">{order.supplier_name}</Fact>
                 <Fact label="Moneda">{order.currency}</Fact>

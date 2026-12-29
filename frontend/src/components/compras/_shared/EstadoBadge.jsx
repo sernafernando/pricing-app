@@ -57,6 +57,9 @@ const MAPPING_PEDIDO = {
   cancelado: { tone: 'cancelado', label: 'Cancelado' },
 };
 
+// The new purchases: their payments are in Odoo and don't change this state, so an approved one never says it is unpaid.
+const MAPPING_NEW_ORDER = { ...MAPPING_PEDIDO, aprobado: { tone: 'parcial', label: 'Aprobado' } };
+
 const LOGISTICS_ESTADOS = new Set([
   'en_cuenta_corriente',
   'recibido',
@@ -83,13 +86,14 @@ const MAPPING_NC = {
 
 const VARIANTS = {
   pedido: MAPPING_PEDIDO,
+  new_order: MAPPING_NEW_ORDER,
   op: MAPPING_OP,
   nc: MAPPING_NC,
 };
 
 /**
  * @param {Object} props
- * @param {'pedido'|'op'|'nc'} props.variant
+ * @param {'pedido'|'new_order'|'op'|'nc'} props.variant
  * @param {string} props.estado
  * @param {number} [props.saldo] - sólo aplica a variant='pedido'
  * @param {string|null} [props.pagadoEn] - ISO timestamp; payment signal for logistics axis
