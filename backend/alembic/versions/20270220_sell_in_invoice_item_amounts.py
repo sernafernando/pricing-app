@@ -1,7 +1,7 @@
 """sell_in_bonos_marca: a per-unit invoice bonus may have no amount of its own
 
 Revision ID: 20270220_sell_in_invoice_item_amounts
-Revises: 20270213_serials_from_gbp
+Revises: 20270216_supplier_orders
 Create Date: 2026-12-29
 
 Owner, 2026-12-29: a per-unit invoice line asks for no amount ("Resto de la factura"); each product, or group of
@@ -19,7 +19,7 @@ from typing import Sequence, Union
 from alembic import op
 
 revision: str = "20270220_sell_in_invoice_item_amounts"
-down_revision: Union[str, None] = "20270213_serials_from_gbp"
+down_revision: Union[str, None] = "20270216_supplier_orders"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
