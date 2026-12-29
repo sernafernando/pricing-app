@@ -394,6 +394,7 @@ from app.models.venta_fuera_envio import VentaFueraEnvio
 # Sales Pricing invoices in Odoo, and their documents (odoo-migracion-plan P4)
 from app.models.trial_product import TrialProduct, TrialProductPart
 from app.models.serial_unit import SerialUnit
+from app.models.supplier_order import SupplierOrder, SupplierOrderEvent, SupplierOrderLine, TrialSupplier
 from app.models.sale_unit import SaleUnit
 from app.models.venta_pedido import VentaDocumento, VentaDocumentoLinea, VentaPedido, VentaPedidoLinea
 
@@ -787,6 +788,10 @@ __all__ = [
     "OdooProducto",
     "TrialProduct",
     "TrialProductPart",
+    "TrialSupplier",
+    "SupplierOrder",
+    "SupplierOrderLine",
+    "SupplierOrderEvent",
     "DocumentMessage",
     "DocumentMessageAttachment",
     "VentaDocumento",

@@ -30,7 +30,7 @@ from app.models.tb_item import TBItem
 from app.models.tb_item_serials import TbItemSerial
 from app.models.tb_storage import TbStorage
 from app.models.venta_pedido import VentaPedido
-from app.services import gbp_serials, sale_units, serial_units
+from app.services import gbp_serials, sale_units, serial_loading, serial_units
 from app.services.control_deposito_service import ControlDepositoService
 from app.services.odoo import on_choice
 from sqlalchemy import Engine, inspect, text
@@ -501,6 +501,40 @@ def test_a_prearmado_does_not_take_a_unit_that_is_in_a_sale(client, db, gbp, inv
     said = prearmado._validar_serial_core("rat-1", MOUSE)
     assert (said.valid, said.motivo, said.usado_en_venta_id) == (False, "InPricingSale", invoiced["id"])
     assert db.get(VentaPedido, invoiced["id"]) and db.query(SaleUnit).count() == 1
+
+
+@pytest.mark.parametrize("value", ["", "2026-12-01 trial"], ids=["off", "only-trial"])
+def test_prearmado_and_the_returns_of_a_real_product_do_not_look_at_the_switch(
+    db, gbp, rma, monkeypatch, value
+) -> None:
+    from contextlib import nullcontext
+
+    from app.routers import prearmado
+
+    db.get(Configuracion, serial_loading.SINCE).valor = value
+    db.commit()
+    _copy(db, (100, "RAT-1", MOUSE))
+    monkeypatch.setattr(prearmado, "get_background_db", lambda: nullcontext(db))
+    assert prearmado._validar_serial_core("RAT-1", MOUSE).valid is True
+    _, said = rma("RAT-1", "Nuevo")
+    assert "vender" not in said
+    assert db.query(SerialUnit).filter_by(item_id=MOUSE).count() == 0
+
+
+def test_a_real_box_used_in_a_trial_sale_still_goes_in_a_prearmado(client, db, gbp, monkeypatch) -> None:
+    """The boxes at hand to try it are real ones: their number, loaded on a trial product, is another unit."""
+    from contextlib import nullcontext
+
+    from app.routers import prearmado
+
+    db.get(Configuracion, serial_loading.SINCE).valor = "2026-12-01 trial"
+    db.add(SerialUnit(item_id=SCREEN, serial="RAT-1"))
+    db.commit()
+    _copy(db, (100, "RAT-1", MOUSE))
+    assert _says(client, _sale(client, (SCREEN, 1)), "RAT-1")[0] == "success"
+    monkeypatch.setattr(prearmado, "get_background_db", lambda: nullcontext(db))
+    said = prearmado._validar_serial_core("RAT-1", MOUSE)
+    assert (said.valid, said.motivo) == (True, None)
 
 
 def test_a_returned_unit_is_not_part_of_the_next_invoice_of_that_sale(client, db, gbp, invoiced, rma, worker) -> None:

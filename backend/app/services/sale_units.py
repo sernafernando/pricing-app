@@ -12,7 +12,8 @@
   `ventas_fuera_motivos`). Once it is, its units are locked.
 - Whatever cannot be known is not guessed: without the list of parts nothing is ticked nor invoiced.
 
-Off with "Seriar productos" (`serial_loading.since`): nothing is scanned and nothing stops an invoice. Nothing here
+Off with "Seriar productos" (`serial_loading.switch`), or for the real products while it is on only for the trial
+ones: nothing is scanned and nothing stops an invoice. Nothing here
 writes in GBP. Only `scan` asks it, with no transaction open meanwhile. The callers commit. The main worker reads
 `reasons`: this stays clear of the products listing.
 """
@@ -41,9 +42,18 @@ from app.models.sale_unit import SaleUnit
 from app.models.serial_unit import SerialUnit
 from app.models.tb_item import TBItem
 from app.models.tb_storage import TbStorage
-from app.models.trial_product import TrialProduct, TrialProductPart
+from app.models.trial_product import FIRST_TRIAL_ITEM, TrialProduct, TrialProductPart
 from app.models.usuario import Usuario
-from app.models.venta_pedido import ANULADO, EMITIDO, FACTURA, FUERA, VIVOS, VentaDocumento, VentaPedido
+from app.models.venta_pedido import (
+    ANULADO,
+    EMITIDO,
+    FACTURA,
+    FUERA,
+    VIVOS,
+    VentaDocumento,
+    VentaPedido,
+    VentaPedidoLinea,
+)
 from app.schemas.sale_units import (
     AnswerOut,
     Choice,
@@ -69,6 +79,7 @@ from app.services.combos.componentes import CombosNoSincronizados, componentes_d
 from app.services.costo_si.lote import CATEGORIA_SERVICIOS
 from app.services.document_history import SALES_ORDER
 from app.services.gbp_serials import GbpSilent, GbpUnit
+from app.services.serial_loading import Switch
 from app.services.serial_units import SerialsRefused
 from app.services.ventas_fuera_pdf.ventas import DESCUENTOS_SIN_COSTO, ENVIOS
 
@@ -112,9 +123,14 @@ class _Ticked:
         return sum(part.done for part in mine), sum(part.needed for part in mine)
 
 
+def _on_for(on: Optional[Switch], sale: VentaPedido) -> bool:
+    """With it only for the trial products, a sale of real ones is as with it off. A sale never mixes them."""
+    return on is not None and (not on.only_trial or any(trial_products.is_trial(line.item_id) for line in sale.lineas))
+
+
 def read(db: Session, sale: VentaPedido) -> SaleUnitsOut:
     """The sale as whoever scans it sees it: no prices, and of the customer only the name."""
-    if serial_loading.since(db) is None:
+    if not _on_for(serial_loading.switch(db), sale):
         return SaleUnitsOut(id=sale.id, enabled=False)
     out = SaleUnitsOut(
         id=sale.id,
@@ -156,13 +172,15 @@ def _invoiced(*more: ColumnElement[bool], sale_id: InstrumentedAttribute[int] = 
 def waiting(db: Session, user: Usuario) -> WaitingSalesOut:
     """The sales with something to scan, the oldest first, among the last ones loaded; a user with a seller of their own
     sees only theirs. Raises `CombosNoSincronizados`."""
-    if serial_loading.since(db) is None:
+    on = serial_loading.switch(db)
+    if on is None:
         return WaitingSalesOut(enabled=False, sales=[])
     own = clientes_alta.vendedor_forzado(db, user)
     sales = db.scalars(
         select(VentaPedido)
         .where(VentaPedido.canal == FUERA, VentaPedido.estado != ANULADO, ~_invoiced())
         .where(*([] if own is None else [VentaPedido.sm_id == own]))
+        .where(*([VentaPedido.lineas.any(VentaPedidoLinea.item_id >= FIRST_TRIAL_ITEM)] if on.only_trial else []))
         .options(selectinload(VentaPedido.lineas))
         .order_by(VentaPedido.id.desc())
         .limit(MAX_SALES)
@@ -186,7 +204,7 @@ def waiting(db: Session, user: Usuario) -> WaitingSalesOut:
 
 def reasons(db: Session, sale: VentaPedido) -> list[str]:
     """Why its units don't let it be invoiced; none while this is off."""
-    if serial_loading.since(db) is None:
+    if not _on_for(serial_loading.switch(db), sale):
         return []
     try:
         ticked = _ticked(db, [sale])[sale.id]
@@ -625,9 +643,10 @@ def _tick_of(db: Session, unit: SerialUnit) -> Optional[SaleUnit]:
 
 def _take(db: Session, sale_id: int, *, whatever_it_needs: bool = False) -> tuple[VentaPedido, _Ticked]:
     """The sale with its turn, which comes before the one of any unit. `whatever_it_needs`: only to take out."""
-    if serial_loading.since_until_saved(db) is None:
+    on = serial_loading.switch_until_saved(db)
+    sale = ventas_pedidos.tomar(db, sale_id) if on else None
+    if sale is None or not _on_for(on, sale):
         raise serial_loading.SerialsOff("Pistolear las unidades de una venta todavía no está encendido")
-    sale = ventas_pedidos.tomar(db, sale_id)
     if why := _locked(db, sale):
         raise SerialsRefused(why)
     return sale, _Ticked([], []) if whatever_it_needs else _ticked(db, [sale])[sale.id]

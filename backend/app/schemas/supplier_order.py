@@ -1,0 +1,153 @@
+"""What the screens of the new purchases send and receive (`services/supplier_orders`)."""
+
+from __future__ import annotations
+
+from datetime import date, datetime
+from decimal import Decimal
+from typing import Annotated, Any, Literal, Self
+
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
+
+Currency = Literal["ARS", "USD"]
+Status = Literal["borrador", "pendiente_aprobacion", "aprobado", "rechazado", "cancelado"]
+Id = Annotated[int, Field(gt=0, le=2_147_483_647)]
+Rate = Annotated[Decimal, Field(gt=0, max_digits=18, decimal_places=6)]
+Reason = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1000)]
+# Bounds that keep the biggest order inside its columns.
+Lines = Annotated[list["LineIn"], Field(min_length=1, max_length=200)]
+
+
+class _In(BaseModel):
+    # A total, a status or a paid amount sent by hand is refused, not ignored.
+    model_config = ConfigDict(extra="forbid")
+
+
+class LineIn(_In):
+    item_id: Id
+    warehouse_id: Id
+    quantity: int = Field(gt=0, le=100_000)
+    unit_cost: Decimal = Field(ge=0, le=100_000_000, decimal_places=4)
+    discount: Decimal = Field(Decimal(0), ge=0, le=100, decimal_places=2)
+
+
+class _Papers(_In):
+    payment_terms: str | None = Field(None, max_length=200)
+    payment_date: date | None = None
+    needs_pickup: bool = False
+    invoice_number: str | None = Field(None, max_length=50)
+    invoice_documents: str | None = Field(None, max_length=500)
+    order_documents: str | None = Field(None, max_length=500)
+    notes: str | None = Field(None, max_length=5000)
+
+
+class OrderCreate(_Papers):
+    company_id: Id
+    supplier_id: Id
+    currency: Currency
+    exchange_rate: Rate | None = None
+    lines: Lines
+
+
+class _Changes(_Papers):
+    """Only what is sent changes; an optional one sent empty is cleared."""
+
+    company_id: Id | None = None
+    supplier_id: Id | None = None
+    currency: Currency | None = None
+    needs_pickup: bool | None = None
+    lines: Lines | None = None
+
+    @model_validator(mode="after")
+    def _never_empty(self) -> Self:
+        for field in ("company_id", "supplier_id", "currency", "needs_pickup", "lines"):
+            if field in self.model_fields_set and getattr(self, field) is None:
+                raise ValueError(f"{field} no puede quedar vacío")
+        return self
+
+
+class OrderUpdate(_Changes):
+    exchange_rate: Rate | None = None
+
+
+class OrderCorrect(_Changes):
+    reason: Annotated[str, StringConstraints(strip_whitespace=True, min_length=5, max_length=1000)]
+
+
+class OrderApprove(_In):
+    payment_date: date | None = None
+
+
+class OrderReject(_In):
+    action: Literal["devolver_a_borrador", "cancelar_definitivo"]
+    reason: Reason
+
+
+class OrderCancel(_In):
+    reason: Reason | None = None
+
+
+class LineOut(BaseModel):
+    id: int
+    item_id: int
+    code: str
+    name: str
+    warehouse_id: int
+    warehouse_name: str | None
+    quantity: int
+    unit_cost: Decimal
+    discount: Decimal
+    vat_rate: Decimal
+    net: Decimal
+
+
+class VatOut(BaseModel):
+    rate: Decimal
+    amount: Decimal
+
+
+class EventOut(BaseModel):
+    id: int
+    kind: str
+    user_name: str
+    data: dict[str, Any]
+    created_at: datetime
+
+
+class OrderSummary(BaseModel):
+    id: int
+    number: str
+    status: Status
+    company_id: int
+    company_name: str
+    supplier_id: int
+    supplier_name: str
+    currency: Currency
+    exchange_rate: Decimal | None
+    total: Decimal
+    payment_terms: str | None
+    payment_date: date | None
+    created_by_name: str
+    created_at: datetime
+
+
+class OrderPage(BaseModel):
+    items: list[OrderSummary]
+    total: int
+
+
+class OrderDetail(OrderSummary):
+    net: Decimal
+    vat: Decimal
+    vat_by_rate: list[VatOut]
+    needs_pickup: bool
+    invoice_number: str | None
+    invoice_documents: str | None
+    order_documents: str | None
+    notes: str | None
+    approved_by_name: str | None
+    corrects_id: int | None
+    corrects_number: str | None
+    corrected_by_id: int | None
+    corrected_by_number: str | None
+    lines: list[LineOut]
+    events: list[EventOut]
