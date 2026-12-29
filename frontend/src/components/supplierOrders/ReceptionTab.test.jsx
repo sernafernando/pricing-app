@@ -1,0 +1,146 @@
+import { beforeEach, expect, it, vi } from 'vitest';
+import { render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import ReceptionTab from './ReceptionTab';
+import TrashTab from './TrashTab';
+import api from '../../services/api';
+import { answer, ORDERS, receptionOf, RECEPTIONS } from '../../test/supplierOrdersFixtures';
+
+const permissions = vi.hoisted(() => ({ all: new Set() }));
+vi.mock('../../contexts/PermisosContext', () => ({
+  usePermisos: () => ({ tienePermiso: (code) => permissions.all.has(code) }),
+}));
+vi.mock('../../services/api', () => ({ default: { get: vi.fn(), post: vi.fn(), delete: vi.fn() } }));
+
+const URL = '/administracion/compras-nuevas/pedidos';
+const numberOf = (id) => RECEPTIONS.find((o) => o.id === id).number;
+const press = (name) => userEvent.click(screen.getByRole('button', { name }));
+const lists = () => api.get.mock.calls.filter(([url]) => url === URL).map(([, config]) => config.params);
+const type = async (label, text) => {
+  await userEvent.clear(screen.getByLabelText(label));
+  await userEvent.type(screen.getByLabelText(label), text);
+};
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  permissions.all = new Set(['administracion.ver_ordenes_compra', 'administracion.gestionar_ordenes_compra']);
+  api.get.mockImplementation(async (url, config) => ({ data: answer(url, ORDERS, config?.params) }));
+  api.post.mockImplementation(async (url) => ({ data: receptionOf(Number(url.match(/pedidos\/(\d+)/)[1])) }));
+});
+
+const open = async (tab, id) => {
+  render(<ReceptionTab />);
+  if (tab) await userEvent.click(screen.getByRole('tab', { name: tab }));
+  await userEvent.click(await screen.findByRole('button', { name: new RegExp(numberOf(id)) , expanded: false }));
+  await screen.findByText('Mouse de prueba');
+};
+
+it('each tab asks for its step, and cuenta corriente can be left out', async () => {
+  render(<ReceptionTab />);
+  await screen.findByText(`#${numberOf(28)}`);
+  expect(lists()).toEqual([{ process: 'por_recibir', page_size: 200 }]);
+  await userEvent.click(screen.getByLabelText('Incluir cuenta corriente'));
+  await waitFor(() => expect(lists().at(-1)).toEqual({ process: 'por_recibir', exclude_status: 'en_cuenta_corriente', page_size: 200 }));
+  for (const [tab, process] of [['Sin controlar', 'recibido'], ['Con faltantes', 'faltantes_sin_res'], ['Faltantes con resolución', 'faltantes_con_res'], ['Controlados', 'controlado']]) {
+    await userEvent.click(screen.getByRole('tab', { name: tab }));
+    await waitFor(() => expect(lists().at(-1)).toEqual({ process, page_size: 200 }));
+  }
+  await userEvent.type(screen.getByLabelText('Producto / EAN'), '2900900000001');
+  await waitFor(() => expect(lists().at(-1)).toMatchObject({ product: '2900900000001' }));
+});
+
+it('saves what arrived now, offered as all that is pending', async () => {
+  await open(null, 27);
+  expect(screen.getByLabelText('A recibir ahora Monitor de prueba 24"')).toHaveValue('2');
+  expect(screen.getByLabelText('A recibir ahora Mouse de prueba')).toBeDisabled();
+  expect(screen.getByRole('button', { name: 'Marcar pedido como recibido completo' })).toBeDisabled();
+  await type('A recibir ahora Monitor de prueba 24"', '3');
+  expect(screen.getByRole('button', { name: 'Guardar esta recepción' })).toBeDisabled(); // more than what is pending
+  await type('A recibir ahora Monitor de prueba 24"', '1');
+  await press('Guardar esta recepción');
+  expect(api.post).toHaveBeenCalledWith(`${URL}/27/recepcion/arribos`, { lines: [{ line_id: 1, quantity: 1 }] });
+  await waitFor(() => expect(lists()).toHaveLength(2));
+});
+
+it('one that did not begin to arrive is received whole in one step', async () => {
+  await open(null, 28);
+  await press('Marcar pedido como recibido completo');
+  expect(api.post).toHaveBeenCalledWith(`${URL}/28/recepcion/recibido`, {});
+});
+
+it('counts: the EAN goes to its line, and it is controlled only with all of it', async () => {
+  await open('Sin controlar', 26);
+  await userEvent.type(screen.getByLabelText('Contá lo que llegó'), '2900900000003{Enter}');
+  expect(screen.getByLabelText('Recibidas de Mouse de prueba')).toHaveFocus();
+  await userEvent.type(screen.getByLabelText('Contá lo que llegó'), '123{Enter}');
+  expect(screen.getByText('123 no es de este pedido')).toBeInTheDocument();
+  expect(screen.getByText('Ya contadas: 4')).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Marcar como controlado' })).toBeDisabled();
+  await press('Marcar todo');
+  expect(screen.getByRole('button', { name: 'Marcar con faltantes' })).toBeDisabled();
+  await press('Marcar como controlado');
+  const lines = [{ line_id: 1, quantity: 2 }, { line_id: 2, quantity: 4 }, { line_id: 3, quantity: 5 }];
+  expect(api.post).toHaveBeenCalledWith(`${URL}/26/recepcion/conteos`, { lines });
+});
+
+it('with some missing it says what, and who follows it', async () => {
+  await open('Sin controlar', 26);
+  await type('Recibidas de Memoria de prueba 8 GB', '3');
+  expect(screen.getByRole('button', { name: 'Marcar con faltantes' })).toBeDisabled();
+  await userEvent.type(screen.getByLabelText(/Texto de faltantes/), 'Falta una memoria');
+  await userEvent.selectOptions(screen.getByLabelText('Responsable de faltantes'), '8');
+  await userEvent.type(screen.getByLabelText('Observaciones (opcional)'), 'Caja golpeada');
+  await press('Marcar con faltantes');
+  expect(api.post).toHaveBeenCalledWith(`${URL}/26/recepcion/conteos`, {
+    lines: [{ line_id: 2, quantity: 3 }], missing_text: 'Falta una memoria', responsible_id: 8, notes: 'Caja golpeada',
+  });
+});
+
+it('a count is saved to go on later', async () => {
+  await open('Sin controlar', 26);
+  await type('Recibidas de Mouse de prueba', '2');
+  await press('Guardar y seguir después');
+  expect(api.post).toHaveBeenCalledWith(`${URL}/26/recepcion/conteos`, { lines: [{ line_id: 3, quantity: 2 }], keep_open: true });
+});
+
+it('what the server refuses is said, and the units are read again', async () => {
+  await open('Sin controlar', 26);
+  const reads = () => api.get.mock.calls.filter(([url]) => url === `${URL}/26/recepcion`).length;
+  expect(reads()).toBe(1);
+  api.post.mockRejectedValueOnce({ response: { data: { detail: 'Mouse de prueba: se pidieron 5, ya hay 5' } } });
+  await type('Recibidas de Mouse de prueba', '2');
+  await press('Guardar y seguir después');
+  expect(await screen.findByText('Mouse de prueba: se pidieron 5, ya hay 5')).toBeInTheDocument();
+  expect(reads()).toBe(2);
+});
+
+it('undoes the arrival or the count, each in its step', async () => {
+  render(<ReceptionTab />);
+  await userEvent.click(screen.getByRole('tab', { name: 'Sin controlar' }));
+  await userEvent.click(await screen.findByRole('button', { name: `Deshacer recibido del pedido #${numberOf(26)}` }));
+  expect(api.post).toHaveBeenLastCalledWith(`${URL}/26/recepcion/deshacer-recibido`, {});
+  await userEvent.click(screen.getByRole('tab', { name: 'Controlados' }));
+  await userEvent.click(await screen.findByRole('button', { name: `Revertir control del pedido #${numberOf(23)}` }));
+  expect(api.post).toHaveBeenLastCalledWith(`${URL}/23/recepcion/revertir-control`, {});
+});
+
+it('Depósito reads what is missing and what was answered', async () => {
+  await open('Faltantes con resolución', 24);
+  expect(screen.getByText(/Faltan 2 monitores/)).toBeInTheDocument();
+  expect(screen.getByText(/Los manda el jueves/)).toBeInTheDocument();
+});
+
+it('who only receives is not offered the files, that ask for the permission of purchases', async () => {
+  permissions.all = new Set();
+  await open('Sin controlar', 26);
+  expect(screen.queryByRole('button', { name: /Documentos/ })).toBeNull();
+  expect(screen.queryByText('Foto de control (opcional)')).toBeNull();
+});
+
+it('the trash shows what each order was', async () => {
+  render(<TrashTab />);
+  expect(await screen.findByText('Cargado dos veces')).toBeInTheDocument();
+  await userEvent.click(screen.getByRole('button', { name: 'Ver cómo era N-01-2026-00009' }));
+  const dialog = await screen.findByRole('dialog', { name: 'Pedido eliminado N-01-2026-00009' });
+  expect(await within(dialog).findByText(/Una nota/)).toBeInTheDocument();
+});

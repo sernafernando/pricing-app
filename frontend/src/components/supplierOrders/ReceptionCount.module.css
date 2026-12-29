@@ -1,0 +1,57 @@
+.scan {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: var(--spacing-sm);
+  margin-bottom: var(--spacing-md);
+  padding: var(--spacing-md);
+  border: 1px solid color-mix(in srgb, var(--cf-accent-blue) 30%, transparent);
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--cf-accent-blue) 10%, transparent);
+  color: var(--cf-text-primary);
+}
+
+.scan label {
+  font-weight: 600;
+}
+
+.hint {
+  font-size: var(--font-xs);
+  color: var(--cf-text-secondary);
+}
+
+.box {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-sm);
+  padding: 0 var(--spacing-sm);
+  border: 1px solid var(--cf-border-default);
+  border-radius: var(--radius-sm);
+  background: var(--cf-bg-card);
+}
+
+.box:focus-within {
+  border-color: var(--cf-accent-blue);
+}
+
+.box input {
+  flex: 1;
+  min-width: 0;
+  padding: var(--spacing-sm) 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--cf-text-primary);
+  font-size: var(--font-md);
+}
+
+.unknown {
+  grid-column: 1 / -1;
+  color: var(--cf-accent-red);
+}
+
+/* Today's name does not wrap, and on a phone it leaves its cell. */
+.name {
+  font-weight: var(--font-medium);
+  color: var(--cf-text-primary);
+}

@@ -5,7 +5,7 @@ import { cdp, page, userEvent } from 'vitest/browser';
 import { MemoryRouter } from 'react-router-dom';
 import { setTheme } from './visualHelpers';
 import ComprasNuevas from '../../pages/ComprasNuevas';
-import { answer, ORDERS } from '../supplierOrdersFixtures';
+import { answer, ORDERS, RECEPTIONS } from '../supplierOrdersFixtures';
 import api from '../../services/api';
 
 vi.mock('../../contexts/PermisosContext', () => ({ usePermisos: () => ({ tienePermiso: () => true }) }));
@@ -16,10 +16,12 @@ vi.mock('../../services/api', async (original) => ({
 
 const DIR = import.meta.env.VITE_ORDERS_SHOTS_DIR;
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+const ALL = [...RECEPTIONS, ...ORDERS];
+const tab = (name) => userEvent.click(page.getByRole('tab', { name, exact: true }));
 const press = (name) => userEvent.click(page.getByRole('button', { name, exact: true }));
 
 beforeEach(() => {
-  api.get.mockImplementation(async (url) => ({ data: answer(url) }));
+  api.get.mockImplementation(async (url, config) => ({ data: answer(url, ALL, config?.params) }));
   document.head.append(Object.assign(document.createElement('style'), { textContent: '*{box-sizing:border-box}' })); // the app's own reset
   Object.assign(document.body.style, { background: 'var(--cf-bg-app)', margin: '0' });
 });
@@ -39,6 +41,18 @@ const SCREENS = [
     await press('Corregir');
     await userEvent.fill(page.getByLabelText('Cantidad de Monitor de prueba 24"'), '8');
   }],
+  ['7-cuenta-corriente', '/', async () => userEvent.click(page.getByRole('button', { name: 'Cuenta corriente', exact: true }).first())],
+  ['8-resolver-faltantes', '/?pedido=25', async () => {}],
+  ['9-deposito-recibir', '/?tab=deposito', async () => userEvent.click(page.getByRole('button', { name: new RegExp(`^#${RECEPTIONS[1].number}`) }))],
+  ['10-deposito-controlar', '/?tab=deposito', async () => {
+    await tab('Sin controlar');
+    await userEvent.click(page.getByRole('button', { name: new RegExp(`^#${RECEPTIONS[2].number}`) }));
+  }],
+  ['11-faltantes-con-resolucion', '/?tab=deposito', async () => {
+    await tab('Faltantes con resolución');
+    await userEvent.click(page.getByRole('button', { name: new RegExp(`^#${RECEPTIONS[4].number}`) }));
+  }],
+  ['12-papelera', '/?tab=papelera', async () => {}],
 ];
 
 const overlap = (a, b) => a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1;
