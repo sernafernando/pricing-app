@@ -57,6 +57,7 @@ it('without an Odoo key the ones on account are received, and it says why the pa
 it('with its payment undone, what arrived is seen and can be undone, and the rest is not received', async () => {
   await open(null, 22);
   expect(screen.getByText(PAYMENT_GONE)).toBeInTheDocument();
+  expect(screen.queryByText(/Cargá y guardá/)).toBeNull();
   for (const name of ['Guardar esta recepción', 'Marcar pedido como recibido completo']) expect(screen.getByRole('button', { name })).toBeDisabled();
   screen.getAllByRole('textbox', { name: /de prueba/ }).forEach((input) => expect(input).toBeDisabled());
   await press(`Deshacer recibido del pedido #${numberOf(22)}`);

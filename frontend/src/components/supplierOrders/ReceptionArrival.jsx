@@ -21,10 +21,12 @@ export default function ReceptionArrival({ reception, busy, onStep }) {
 
   return (
     <>
-      <div className={styles.noOcBanner} role="status">
-        <AlertTriangle size={16} className={styles.noOcBannerIcon} />
-        <p className={styles.noOcBannerText}>{words.banner}</p>
-      </div>
+      {!stopped && (
+        <div className={styles.noOcBanner} role="status">
+          <AlertTriangle size={16} className={styles.noOcBannerIcon} />
+          <p className={styles.noOcBannerText}>{words.banner}</p>
+        </div>
+      )}
       <div className={styles.noOcActions}>
         <button type="button" className={covered ? styles.btnSecondary : styles.btnPrimary} disabled={busy || !canSave} onClick={() => onStep('arribos', { lines: units })}>
           {words.save}
