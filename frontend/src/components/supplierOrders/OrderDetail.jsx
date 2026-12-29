@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
-  AlertTriangle, Ban, Check, Edit3, FileText, History, Loader2, Pencil, Printer, RotateCcw, Send, Sliders, Wallet, X, XCircle,
+  AlertTriangle, Ban, Check, Edit3, FileText, History, Landmark, Loader2, PackageCheck, Pencil, Printer, RotateCcw, Send, Sliders, Undo2, Wallet, X, XCircle,
 } from 'lucide-react';
 import { usePermisos } from '../../contexts/PermisosContext';
 import api from '../../services/api';
 import { apiErrorMessage } from '../../utils/apiErrorMessage';
 import AdjuntosPanel from '../compras/AdjuntosPanel';
+import { ejeProcesalLabel } from '../compras/_shared/ejeProcesalLabel';
 import EstadoBadge from '../compras/_shared/EstadoBadge';
 import { equivalenteEnArs, formatMoneda, formatTC } from '../compras/_shared/formatMoneda';
 import styles from '../compras/ModalPedidoDetalle.module.css';
@@ -27,6 +28,15 @@ const EVENTS = {
   cancelado: ['Cancelado', Ban],
   cancelado_por_correccion: ['Cancelado por corrección', Ban],
   creado_por_correccion_de: ['Creado por corrección', History],
+  cuenta_corriente_marcada: ['Marcado en cuenta corriente', Landmark],
+  cuenta_corriente_revertida: ['Cuenta corriente revertida', RotateCcw],
+  recepcion_arribo_parcial: ['Llegó una parte', PackageCheck],
+  recepcion_arribo: ['Recibido completo', PackageCheck],
+  recepcion_undo_recibido: ['Recibido deshecho', Undo2],
+  recepcion_registrada: ['Unidades contadas', PackageCheck],
+  recepcion_con_faltantes: ['Recibido con faltantes', AlertTriangle],
+  recepcion_undo_control: ['Control revertido', Undo2],
+  faltantes_resuelto: ['Faltantes resueltos', Check],
   tc_manual_actualizado: ['Tipo de cambio cargado', Sliders],
   enviado_a_odoo: ['Enviado a Odoo', Send],
   factura_cargada: ['Factura cargada', FileText],
@@ -46,6 +56,33 @@ function Fact({ label, children }) {
       <span className={styles.infoLabel}>{label}</span>
       <div className={styles.infoValue}>{children || '—'}</div>
     </div>
+  );
+}
+
+/** What happens with the missing units, for Depósito. `onSave(text)` answers a promise. */
+function ResolveMissing({ missing, onSave }) {
+  const [text, setText] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState(null);
+  const save = async (e) => {
+    e.preventDefault();
+    setSaving(true);
+    setError(null);
+    try {
+      await onSave(text.trim());
+    } catch (err) {
+      setError(apiErrorMessage(err, 'No se pudo guardar la resolución.'));
+      setSaving(false);
+    }
+  };
+  return (
+    <form className={styles.resolveFaltantesBlock} onSubmit={save}>
+      {missing && <div><strong>Faltantes:</strong> {missing}</div>}
+      <label className={styles.resolveFaltantesLabel} htmlFor="resolve-missing">Resolución de faltantes <span className={styles.tcAsterisk}>*</span></label>
+      <textarea id="resolve-missing" className={styles.resolveFaltantesTextarea} value={text} onChange={(e) => setText(e.target.value)} placeholder="Describí la resolución para depósito…" rows={3} maxLength={1000} disabled={saving} />
+      {error && <div className={styles.resolveFaltantesError} role="alert">{error}</div>}
+      <button type="submit" className={styles.btnPrimaryInline} disabled={saving || !text.trim()}><Check size={12} /> Resolver faltantes</button>
+    </form>
   );
 }
 
@@ -80,6 +117,11 @@ function Timeline({ events }) {
     </details>
   );
 }
+
+const processOf = (order) =>
+  [order.process && ejeProcesalLabel(order.process, order.needs_pickup, order.receiving), order.arrival_stopped || order.payment_unknown]
+    .filter(Boolean)
+    .join('. ');
 
 /** One order. `onOpen(id)` goes to the one it corrects, or to the one that corrects it; `onChanged()` when it was
  * changed here. */
@@ -116,7 +158,9 @@ export default function OrderDetail({ orderId, options, onOpen, onChanged, onClo
   };
 
   const title = order ? `Pedido ${order.number}` : 'Detalle del pedido';
+  const untouched = order && !order.reception && !order.receiving;
   const approved = order?.status === 'aprobado';
+  const canPrint = approved || order?.status === 'en_cuenta_corriente';
   const inPesos = order && equivalenteEnArs(order.total, order.currency, order.exchange_rate);
   return (
     <div className={styles.modalOverlay}>
@@ -135,6 +179,7 @@ export default function OrderDetail({ orderId, options, onOpen, onChanged, onClo
             <>
               <div className={styles.infoGrid}>
                 <Fact label="Estado"><EstadoBadge variant="new_order" estado={order.status} size="md" /></Fact>
+                <Fact label="Proceso">{processOf(order)}</Fact>
                 <Fact label="Empresa">{order.company_name}</Fact>
                 <Fact label="Proveedor">{order.supplier_name}</Fact>
                 <Fact label="Moneda">{order.currency}</Fact>
@@ -183,7 +228,7 @@ export default function OrderDetail({ orderId, options, onOpen, onChanged, onClo
                   ) : (
                     <div className={styles.fechaPagoReadonly}>
                       {day(order.payment_date)}
-                      {canManage && (approved || order.status === 'borrador') && (
+                      {canManage && !order.reception && (approved || order.status === 'borrador') && (
                         <button type="button" className={styles.btnGhost} onClick={() => setOpen('date')} aria-label="Editar fecha de pago">
                           <Pencil size={12} /> Editar
                         </button>
@@ -214,6 +259,18 @@ export default function OrderDetail({ orderId, options, onOpen, onChanged, onClo
 
               <h3 className={styles.sectionTitle}>Observaciones</h3>
               <div className={styles.emptySection}>{order.notes || 'Sin observaciones.'}</div>
+              {canManage && order.process === 'faltantes_sin_res' && (
+                <ResolveMissing
+                  missing={order.events.find((e) => e.kind === 'recepcion_con_faltantes')?.data.missing}
+                  onSave={async (text) => {
+                    await api.post(`${URL}/${orderId}/recepcion/resolver-faltantes`, { text });
+                    // Saved: if the order can't be read again, only that is left to do.
+                    setOrder((now) => ({ ...now, process: 'faltantes_con_res' }));
+                    onChanged();
+                    await api.get(`${URL}/${orderId}`).then(({ data }) => setOrder(data)).catch(() => {});
+                  }}
+                />
+              )}
 
               <h3 className={styles.sectionTitle}>Productos ({order.lines.length})</h3>
               <OrderLines
@@ -238,12 +295,12 @@ export default function OrderDetail({ orderId, options, onOpen, onChanged, onClo
         </div>
 
         <div className={styles.formActions}>
-          {approved && (
+          {canPrint && (
             <button type="button" className={styles.btnSecondary} onClick={() => setOpen('print')}>
               <Printer size={14} /> Imprimir
             </button>
           )}
-          {approved && canManage && (
+          {approved && untouched && canManage && (
             <button type="button" className={styles.btnCorregir} onClick={() => setOpen('correct')}>
               <Edit3 size={14} /> Corregir
             </button>

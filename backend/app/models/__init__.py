@@ -399,6 +399,8 @@ from app.models.supplier_order import (
     SupplierOrderAttachment,
     SupplierOrderEvent,
     SupplierOrderLine,
+    SupplierOrderReceipt,
+    SupplierOrderTrash,
     TrialSupplier,
 )
 from app.models.sale_unit import SaleUnit
@@ -799,6 +801,8 @@ __all__ = [
     "SupplierOrderAttachment",
     "SupplierOrderLine",
     "SupplierOrderEvent",
+    "SupplierOrderReceipt",
+    "SupplierOrderTrash",
     "DocumentMessage",
     "DocumentMessageAttachment",
     "VentaDocumento",

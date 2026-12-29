@@ -43,17 +43,40 @@ const order = (id, status, more = {}) => ({
   payment_date: '2027-01-28',
   created_by_name: 'Ana Demo',
   created_at: '2026-12-29T13:05:00Z',
+  reception: null,
+  process: null,
+  payment_unknown: null,
+  receiving: false,
+  arrival_stopped: null,
+  line_count: 3,
+  units: 15,
+  can_delete: false,
+  needs_pickup: false,
   ...more,
 });
 
 const PESOS = { currency: 'ARS', exchange_rate: null, total: '640200.00', supplier_id: 900000002, supplier_name: 'Proveedor de Prueba 2' };
 
 export const ORDERS = [
-  order(14, 'borrador'),
+  order(14, 'borrador', { can_delete: true }),
   order(13, 'pendiente_aprobacion', PESOS),
   order(12, 'aprobado'),
   order(11, 'aprobado', { exchange_rate: null }),
   order(10, 'rechazado', PESOS),
+];
+
+const ON_ACCOUNT = 'en_cuenta_corriente';
+export const PAYMENT_GONE = 'Se anuló el pago: para recibir lo que falta tiene que estar pagado o en cuenta corriente.';
+
+/** One of each step of Depósito. */
+export const RECEPTIONS = [
+  order(28, ON_ACCOUNT, { process: 'por_recibir' }),
+  order(27, ON_ACCOUNT, { process: 'por_recibir', receiving: true }),
+  order(26, ON_ACCOUNT, { process: 'recibido', reception: 'recibido' }),
+  order(25, ON_ACCOUNT, { process: 'faltantes_sin_res', reception: 'con_faltantes' }),
+  order(24, ON_ACCOUNT, { process: 'faltantes_con_res', reception: 'con_faltantes' }),
+  order(23, ON_ACCOUNT, { process: 'controlado', reception: 'controlado' }),
+  order(22, 'aprobado', { ...PESOS, process: 'por_recibir', receiving: true, arrival_stopped: PAYMENT_GONE }),
 ];
 
 /** An approved one in pesos, and how Odoo has it: `IN_ODOO` with its invoice and a payment, `NEW_IN_ODOO` with nothing. */
@@ -87,7 +110,6 @@ export const detailOf = (summary, more = {}) => ({
   company_legal_name: 'Demo SA',
   company_tax_id: '30-00000000-7',
   company_address: 'Calle Demo 123, Ciudad Demo',
-  needs_pickup: false,
   invoice_number: null,
   invoice_documents: null,
   order_documents: null,
@@ -110,18 +132,70 @@ export const detailOf = (summary, more = {}) => ({
   ...more,
 });
 
+/** What arrived and what was counted of the 6, 4 and 5 units of each one. */
+const UNITS = {
+  28: [[0, 0, 0], [0, 0, 0]],
+  27: [[4, 4, 5], [0, 0, 0]],
+  26: [[6, 4, 5], [4, 0, 0]],
+  25: [[6, 4, 5], [4, 4, 5]],
+  24: [[6, 4, 5], [4, 4, 5]],
+  23: [[6, 4, 5], [6, 4, 5]],
+  22: [[4, 0, 0], [0, 0, 0]],
+};
+const PRODUCTS = [
+  ['PRUEBA-MON-24', 'Monitor de prueba 24"', '2900900000001', 6],
+  ['PRUEBA-MEM-8', 'Memoria de prueba 8 GB', '2900900000002', 4],
+  ['PRUEBA-MOUSE', 'Mouse de prueba', '2900900000003', 5],
+];
+
+export const receptionOf = (id, more = {}) => {
+  const { number, status, reception, process, arrival_stopped, needs_pickup } = RECEPTIONS.find((o) => o.id === id);
+  const missing = reception === 'con_faltantes';
+  return {
+    order_id: id,
+    number,
+    status,
+    reception,
+    process,
+    arrival_stopped,
+    needs_pickup,
+    responsible_id: 7,
+    missing_text: missing ? 'Faltan 2 monitores' : null,
+    resolution: process === 'faltantes_con_res' ? 'Los manda el jueves' : null,
+    lines: PRODUCTS.map(([code, name, ean, ordered], i) => ({
+      line_id: i + 1, code, name, ean, warehouse_name: 'Central', ordered, arrived: UNITS[id][0][i], counted: UNITS[id][1][i],
+    })),
+    ...more,
+  };
+};
+
+const RESPONSIBLES = [{ id: 7, name: 'Ana Demo' }, { id: 8, name: 'Bruno Demo' }];
+const DELETED = {
+  id: 3, number: 'N-01-2026-00009', status: 'borrador', reason: 'Cargado dos veces', supplier_name: 'Proveedor de Prueba 1',
+  company_name: 'Empresa Demo', currency: 'USD', total: '763.05', deleted_by_name: 'Ana Demo', created_at: '2026-12-29T15:00:00Z',
+};
+
 const FILES = [
   { id: 1, nombre_archivo: 'Presupuesto demo.pdf', mime_type: 'application/pdf', tamano_bytes: 184320, tipo: null, subido_por_nombre: 'Ana Demo', created_at: '2026-12-29T13:10:00Z' },
 ];
 
 /** What a GET answers. */
-export function answer(url, orders = ORDERS) {
+export function answer(url, orders = ORDERS, params = {}) {
+  if (url.endsWith('/papelera')) return { items: [DELETED], total: 1 };
+  if (url.endsWith('/papelera/3')) return { ...DELETED, snapshot: { number: DELETED.number, notes: 'Una nota' } };
+  if (url.endsWith('/responsables')) return RESPONSIBLES;
+  const received = Number(url.match(/\/pedidos\/(\d+)\/recepcion$/)?.[1]);
+  if (received) return receptionOf(received);
   if (url.endsWith('/opciones')) return OPTIONS;
   if (url.endsWith('/productos')) return [PRODUCT];
   if (url.endsWith('/fuentes-de-fondos')) return SOURCES;
   if (url.endsWith('/odoo')) return url.includes(`/${PESOS_ORDER.id}/`) ? IN_ODOO : { status: 'dollars', bills: [], payments: [] };
   if (url.endsWith('/adjuntos')) return FILES;
   const id = Number(url.match(/\/pedidos\/(\d+)$/)?.[1]);
-  if (id) return detailOf([...orders, PESOS_ORDER].find((o) => o.id === id));
-  return { items: orders, total: orders.length };
+  if (id) return detailOf([...orders, ...RECEPTIONS, PESOS_ORDER].find((o) => o.id === id));
+  if (params.process) {
+    const items = RECEPTIONS.filter((o) => o.process === params.process);
+    return { items, total: items.length, notice: null };
+  }
+  return { items: orders, total: orders.length, notice: null };
 }

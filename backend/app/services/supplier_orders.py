@@ -26,15 +26,18 @@ from app.models.supplier_order import (
     APPROVED,
     CANCELLED,
     DRAFT,
+    ON_ACCOUNT,
     PENDING,
     REJECTED,
     SupplierOrder,
     SupplierOrderEvent,
     SupplierOrderLine,
+    SupplierOrderReceipt,
     TrialSupplier,
 )
 from app.models.tb_storage import TbStorage
 from app.models.tipo_cambio import TipoCambio
+from app.models.trial_product import TrialProduct
 from app.models.usuario import Usuario
 from app.schemas.supplier_order import LineIn, OrderCorrect, OrderCreate, OrderUpdate
 from app.services import supplier_order_attachments, trial_products
@@ -74,6 +77,17 @@ def take(db: Session, order_id: int) -> SupplierOrder:
 
 def note(db: Session, order: SupplierOrder, kind: str, user_id: int, **data: Any) -> None:
     db.add(SupplierOrderEvent(order_id=order.id, kind=kind, user_id=user_id, data=data))
+
+
+ALREADY_HERE = "El pedido ya tiene mercadería recibida: primero hay que deshacer la recepción"
+
+
+def _nothing_received(db: Session, order: SupplierOrder) -> None:
+    """What arrived is in the warehouse: the order can't change under it."""
+    lines = select(SupplierOrderLine.id).where(SupplierOrderLine.order_id == order.id)
+    arrived = select(SupplierOrderReceipt.id).where(SupplierOrderReceipt.line_id.in_(lines)).limit(1)
+    if order.reception or db.scalar(arrived):
+        raise _conflict(ALREADY_HERE)
 
 
 def _check_company(db: Session, company_id: int) -> None:
@@ -207,7 +221,7 @@ def edit(db: Session, order_id: int, data: OrderUpdate, user_id: int) -> Supplie
     """A draft changes whole; an approved one, only its papers."""
     order = take(db, order_id)
     sent = {name: getattr(data, name) for name in data.model_fields_set}
-    if order.status not in (DRAFT, APPROVED):
+    if order.status not in (DRAFT, APPROVED) or order.reception:
         raise _conflict(f"No se puede editar un pedido en estado '{order.status}'")
     if order.status == APPROVED and sent.keys() - EDITABLE_APPROVED:
         raise _conflict("El pedido ya está aprobado: para cambiar eso hay que corregirlo")
@@ -279,6 +293,7 @@ def cancel(db: Session, order_id: int, reason: str | None, user_id: int) -> Supp
         raise _conflict(f"No se puede cancelar un pedido en estado '{order.status}'")
     if order.status == APPROVED and not reason:
         raise _bad("Para cancelar un pedido aprobado hay que decir el motivo")
+    _nothing_received(db, order)
     order.status = CANCELLED
     note(db, order, "cancelado", user_id, **({"reason": reason} if reason else {}))
     db.flush()
@@ -291,6 +306,7 @@ def correct(db: Session, order_id: int, data: OrderCorrect, user_id: int) -> Sup
     old = take(db, order_id)
     if old.status != APPROVED:
         raise _conflict(f"No se puede corregir un pedido en estado '{old.status}'")
+    _nothing_received(db, old)
     sent = {name: getattr(data, name) for name in data.model_fields_set - {"reason", "lines"}}
     for name, what in (("currency", "la moneda"), ("supplier_id", "el proveedor"), ("company_id", "la empresa")):
         if sent.get(name, getattr(old, name)) != getattr(old, name):
@@ -326,6 +342,30 @@ def correct(db: Session, order_id: int, data: OrderCorrect, user_id: int) -> Sup
     return new
 
 
+def put_on_account(db: Session, order: SupplierOrder, user_id: int) -> SupplierOrder:
+    """Today's "Cuenta corriente": it can be received before it is paid. It makes no payment nor debt here. `order` was taken
+    by `supplier_order_reception.put_on_account`, that also asks if one that arrived in part is paid."""
+    if order.status != APPROVED:
+        raise _conflict(f"Solo se puede marcar «cuenta corriente» un pedido aprobado, y está en '{order.status}'")
+    if order.reception:
+        raise _conflict(ALREADY_HERE)
+    order.status = ON_ACCOUNT
+    note(db, order, "cuenta_corriente_marcada", user_id)
+    db.flush()
+    return order
+
+
+def take_off_account(db: Session, order_id: int, reason: str, user_id: int) -> SupplierOrder:
+    order = take(db, order_id)
+    if order.status != ON_ACCOUNT:
+        raise _conflict(f"El pedido no está en cuenta corriente: está en '{order.status}'")
+    _nothing_received(db, order)
+    order.status = APPROVED
+    note(db, order, "cuenta_corriente_revertida", user_id, reason=reason)
+    db.flush()
+    return order
+
+
 def read(db: Session, order_id: int) -> SupplierOrder:
     order = db.get(SupplierOrder, order_id)
     if order is None:
@@ -350,10 +390,14 @@ def search(
     number: str | None = None,
     product: str | None = None,
     invoice: str | None = None,
+    supplier: str | None = None,
+    company: str | None = None,
+    also: Iterable[Any] = (),
     page: int = 1,
     page_size: int = 50,
 ) -> tuple[list[SupplierOrder], int]:
-    """The newest first, and how many there are in all. The days are Argentina's, both included."""
+    """The newest first, and how many there are in all. The days are Argentina's, both included. `also`: more
+    conditions, as `supplier_order_reception.in_process`."""
     wanted = [
         column == value
         for column, value in (
@@ -364,6 +408,7 @@ def search(
         )
         if value is not None
     ]
+    wanted.extend(also)
     if exclude:
         wanted.append(SupplierOrder.status != exclude)
     if date_from:
@@ -379,7 +424,13 @@ def search(
     if invoice and invoice.strip():
         wanted.append(has(invoice, SupplierOrder.invoice_number, SupplierOrder.invoice_documents))
     if product and product.strip():
-        wanted.append(SupplierOrder.lines.any(has(product, SupplierOrderLine.code, SupplierOrderLine.name)))
+        by_ean = select(TrialProduct.item_id).where(TrialProduct.ean == product.strip())
+        by_text = has(product, SupplierOrderLine.code, SupplierOrderLine.name)
+        wanted.append(SupplierOrder.lines.any(or_(by_text, SupplierOrderLine.item_id.in_(by_ean))))
+    if supplier and supplier.strip():
+        wanted.append(SupplierOrder.supplier.has(has(supplier, TrialSupplier.name)))
+    if company and company.strip():
+        wanted.append(SupplierOrder.company.has(has(company, Empresa.nombre)))
     total = db.scalar(select(func.count()).select_from(SupplierOrder).where(*wanted))
     rows = db.scalars(
         select(SupplierOrder)

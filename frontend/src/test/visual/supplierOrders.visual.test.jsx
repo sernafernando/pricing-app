@@ -5,7 +5,7 @@ import { cdp, page, userEvent } from 'vitest/browser';
 import { MemoryRouter } from 'react-router-dom';
 import { setTheme } from './visualHelpers';
 import ComprasNuevas from '../../pages/ComprasNuevas';
-import { answer, detailOf, NEW_IN_ODOO, ORDERS, PESOS_ORDER } from '../supplierOrdersFixtures';
+import { answer, detailOf, NEW_IN_ODOO, ORDERS, PESOS_ORDER, RECEPTIONS } from '../supplierOrdersFixtures';
 import api from '../../services/api';
 
 vi.mock('../../contexts/PermisosContext', () => ({ usePermisos: () => ({ tienePermiso: () => true }) }));
@@ -16,10 +16,12 @@ vi.mock('../../services/api', async (original) => ({
 
 const DIR = import.meta.env.VITE_ORDERS_SHOTS_DIR;
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+const ALL = [...RECEPTIONS, ...ORDERS];
+const tab = (name) => userEvent.click(page.getByRole('tab', { name, exact: true }));
 const press = (name) => userEvent.click(page.getByRole('button', { name, exact: true }));
 
 beforeEach(() => {
-  api.get.mockImplementation(async (url) => ({ data: answer(url) }));
+  api.get.mockImplementation(async (url, config) => ({ data: answer(url, ALL, config?.params) }));
   api.post.mockReset();
   document.head.append(Object.assign(document.createElement('style'), { textContent: '*{box-sizing:border-box}' })); // the app's own reset
   Object.assign(document.body.style, { background: 'var(--cf-bg-app)', margin: '0' });
@@ -46,23 +48,49 @@ const SCREENS = [
     await press('Corregir');
     await userEvent.fill(page.getByLabelText('Cantidad de Monitor de prueba 24"'), '8');
   }],
-  ['7-factura-y-pagos', '/?pedido=15', async () => {}],
-  ['9-cancelacion-por-la-mitad', '/?pedido=15', async () => {}],
-  ['10-aprobacion-lenta', '/', async () => {
+  ['7-cuenta-corriente', '/', async () => userEvent.click(page.getByRole('button', { name: 'Cuenta corriente', exact: true }).first())],
+  ['8-resolver-faltantes', '/?pedido=25', async () => {}],
+  ['9-deposito-recibir', '/?tab=deposito', async () => userEvent.click(page.getByRole('button', { name: new RegExp(`^#${RECEPTIONS[1].number}`) }))],
+  ['10-deposito-controlar', '/?tab=deposito', async () => {
+    await tab('Sin controlar');
+    await userEvent.click(page.getByRole('button', { name: new RegExp(`^#${RECEPTIONS[2].number}`) }));
+  }],
+  ['11-faltantes-con-resolucion', '/?tab=deposito', async () => {
+    await tab('Faltantes con resolución');
+    await userEvent.click(page.getByRole('button', { name: new RegExp(`^#${RECEPTIONS[4].number}`) }));
+  }],
+  ['12-papelera', '/?tab=papelera', async () => {}],
+  ['13-sin-clave-pedidos', '/', async () => {}],
+  ['14-sin-clave-detalle', '/?pedido=12', async () => {}],
+  ['15-sin-clave-deposito', '/?tab=deposito', async () => {}],
+  ['16-pago-anulado-deposito', '/?tab=deposito', async () => userEvent.click(page.getByRole('button', { name: new RegExp(`^#${RECEPTIONS[6].number}`) }))],
+  ['17-factura-y-pagos', '/?pedido=15', async () => {}],
+  ['18-cancelacion-por-la-mitad', '/?pedido=15', async () => {}],
+  ['19-aprobacion-lenta', '/', async () => {
     api.post.mockReturnValue(new Promise(() => {}));
     await press('Aprobar');
     await wait(2200);
   }],
-  ['11-aprobado-sin-llegar-a-odoo', '/', async () => {
+  ['20-aprobado-sin-llegar-a-odoo', '/', async () => {
     api.post.mockResolvedValue({ data: NOT_SENT });
     await press('Aprobar');
   }],
-  ['12-detalle-sin-llegar-a-odoo', '/?pedido=15', async () => {}],
-  ['8-registrar-pago', '/?pedido=15', async () => {
+  ['21-detalle-sin-llegar-a-odoo', '/?pedido=15', async () => {}],
+  ['22-registrar-pago', '/?pedido=15', async () => {
     await press('Registrar pago');
     await userEvent.selectOptions(page.getByLabelText('Fuente de fondos *'), '46');
   }],
 ];
+
+const NO_KEY = 'No tenés una clave de Odoo activa. Pedile a sistemas que te la habilite: en Odoo todo se hace a tu nombre.';
+const withoutKey = async (url, config) => {
+  if (config?.params?.process === 'por_recibir') {
+    const list = answer(url, ALL, config.params);
+    const items = list.items.map((o) => (o.arrival_stopped ? { ...o, arrival_stopped: null, payment_unknown: NO_KEY } : o));
+    return { data: { ...list, items, notice: NO_KEY } };
+  }
+  return { data: answer(url, ALL.map((o) => (o.status === 'aprobado' && !o.reception ? { ...o, process: null, payment_unknown: NO_KEY } : o)), config?.params) };
+};
 
 const overlap = (a, b) => a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1;
 
@@ -71,10 +99,11 @@ it.each([1440, 390].flatMap((width) => ['light', 'dark'].flatMap((theme) => SCRE
   async (width, theme, name, path, open) => {
     await page.viewport(1440, 1000);
     setTheme(theme);
-    if (name.startsWith('9-')) {
+    if (name.includes('sin-clave')) api.get.mockImplementation(withoutKey);
+    if (name.startsWith('18-')) {
       api.get.mockImplementation(async (url) => ({ data: url.endsWith('/odoo') ? { ...NEW_IN_ODOO, status: 'cancelled' } : answer(url) }));
     }
-    if (name.startsWith('12-')) {
+    if (name.startsWith('21-')) {
       const absent = { ...NEW_IN_ODOO, status: 'absent' };
       api.get.mockImplementation(async (url) => ({ data: url.endsWith('/odoo') ? absent : url.endsWith('/15') ? NOT_SENT : answer(url) }));
     }

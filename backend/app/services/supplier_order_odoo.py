@@ -28,7 +28,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.core.secretos import SecretosNoConfigurados
-from app.models.supplier_order import APPROVED, SupplierOrder, SupplierOrderEvent
+from app.models.supplier_order import APPROVED, ON_ACCOUNT, SupplierOrder, SupplierOrderEvent
 from app.models.usuario import Usuario
 from app.schemas.supplier_order_money import OrderMoney, Source
 from app.services import supplier_orders
@@ -53,8 +53,8 @@ LOST, NOT_SENT, SENT, BILLED, BILL_UNDONE, PAID, PAYMENT_UNDONE = (
     "pagado",
     "pago_anulado",
 )
-# Both can be billed and paid. "Cuenta corriente" (approved, to be paid later) comes with the reception.
-PAYABLE = (APPROVED, "en_cuenta_corriente")
+# Both can be billed and paid. "Cuenta corriente" is an approved order to be paid later.
+PAYABLE = (APPROVED, ON_ACCOUNT)
 SECONDS = 30.0  # confirming an order also makes its reception
 READ_SECONDS = 5.0  # a list waits for it
 ASLEEP_SECONDS = 30.0  # after Odoo failed to answer, lists say so at once instead of waiting for it again

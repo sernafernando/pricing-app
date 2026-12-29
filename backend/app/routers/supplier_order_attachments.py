@@ -11,7 +11,7 @@ from app.api.deps import require_permiso
 from app.core.database import get_db
 from app.models.supplier_order import SupplierOrderAttachment
 from app.models.usuario import Usuario
-from app.schemas.supplier_order import AttachmentKind, AttachmentOut
+from app.schemas.supplier_order import AttachmentKind, AttachmentOut, OrderId
 from app.services import supplier_order_attachments as attachments
 from app.services import supplier_orders, trial_products
 
@@ -37,7 +37,7 @@ def _out(one: SupplierOrderAttachment) -> AttachmentOut:
 
 @router.post("/pedidos/{order_id}/adjuntos", response_model=AttachmentOut, status_code=status.HTTP_201_CREATED)
 def add_attachment(
-    order_id: int,
+    order_id: OrderId,
     file: UploadFile = File(...),
     tipo: AttachmentKind | None = Form(None),
     db: Session = Depends(get_db),
@@ -56,7 +56,7 @@ def add_attachment(
 
 @router.get("/pedidos/{order_id}/adjuntos", response_model=list[AttachmentOut])
 def list_attachments(
-    order_id: int, db: Session = Depends(get_db), _user: Usuario = Depends(_see)
+    order_id: OrderId, db: Session = Depends(get_db), _user: Usuario = Depends(_see)
 ) -> list[AttachmentOut]:
     """The files of an order, the newest first."""
     supplier_orders.read(db, order_id)
@@ -65,7 +65,7 @@ def list_attachments(
 
 @router.get("/adjuntos/{attachment_id}/descargar")
 def download_attachment(
-    attachment_id: int, inline: bool = False, db: Session = Depends(get_db), _user: Usuario = Depends(_see)
+    attachment_id: OrderId, inline: bool = False, db: Session = Depends(get_db), _user: Usuario = Depends(_see)
 ) -> FileResponse:
     """The file, to download it or, with `inline`, to look at it."""
     one = attachments.read(db, attachment_id)
@@ -82,7 +82,9 @@ def download_attachment(
 
 
 @router.delete("/adjuntos/{attachment_id}", status_code=status.HTTP_204_NO_CONTENT, response_class=Response)
-def delete_attachment(attachment_id: int, db: Session = Depends(get_db), _user: Usuario = Depends(_manage)) -> Response:
+def delete_attachment(
+    attachment_id: OrderId, db: Session = Depends(get_db), _user: Usuario = Depends(_manage)
+) -> Response:
     """Deletes the file for good."""
     supplier_orders.take(db, attachments.read(db, attachment_id).order_id)
     path = attachments.delete(db, attachments.read(db, attachment_id))

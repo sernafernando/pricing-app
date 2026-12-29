@@ -34,7 +34,19 @@ PENDING = "pendiente_aprobacion"
 APPROVED = "aprobado"
 REJECTED = "rechazado"
 CANCELLED = "cancelado"
-STATES = (DRAFT, PENDING, APPROVED, REJECTED, CANCELLED)
+# Approved, to be paid later: it can be received before that.
+ON_ACCOUNT = "en_cuenta_corriente"
+STATES = (DRAFT, PENDING, APPROVED, REJECTED, CANCELLED, ON_ACCOUNT)
+
+# The reception is apart from the state, so it never hides how the order is paid.
+RECEIVED = "recibido"
+MISSING = "con_faltantes"
+CONTROLLED = "controlado"
+RECEPTION = (RECEIVED, MISSING, CONTROLLED)
+
+# Two steps, as today: what arrives, and then the count.
+ARRIVAL = "arrival"
+COUNT = "count"
 
 
 class TrialSupplier(Base):
@@ -73,6 +85,11 @@ class SupplierOrder(Base):
     notes = Column(Text, nullable=True)
     created_by_id = Column(Integer, ForeignKey("usuarios.id", ondelete="RESTRICT"), nullable=False)
     approved_by_id = Column(Integer, ForeignKey("usuarios.id", ondelete="RESTRICT"), nullable=True)
+    # NULL until all of it arrived.
+    reception = Column(String(16), nullable=True)
+    # Who follows the missing units; NULL is who made the order.
+    responsible_id = Column(Integer, ForeignKey("usuarios.id", ondelete="RESTRICT"), nullable=True)
+    missing_resolved_at = Column(DateTime(timezone=True), nullable=True)
     # The cancelled order this one corrects. Unique: an order is corrected once.
     corrects_id = Column(BigInteger, ForeignKey("supplier_orders.id", ondelete="RESTRICT"), nullable=True, unique=True)
     created_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
@@ -82,6 +99,7 @@ class SupplierOrder(Base):
     supplier = relationship("TrialSupplier")
     created_by = relationship("Usuario", foreign_keys=[created_by_id])
     approved_by = relationship("Usuario", foreign_keys=[approved_by_id])
+    responsible = relationship("Usuario", foreign_keys=[responsible_id])
     lines = relationship("SupplierOrderLine", order_by="SupplierOrderLine.id", cascade="all, delete-orphan")
     events = relationship("SupplierOrderEvent", order_by="SupplierOrderEvent.id.desc()")
     corrects = relationship("SupplierOrder", remote_side=[id], back_populates="corrected_by")
@@ -89,6 +107,11 @@ class SupplierOrder(Base):
 
     __table_args__ = (
         CheckConstraint(f"status IN ({', '.join(repr(s) for s in STATES)})", name="ck_supplier_orders_status"),
+        CheckConstraint(
+            f"reception IN ({', '.join(repr(s) for s in RECEPTION)}) AND status IN ('{APPROVED}', '{ON_ACCOUNT}')"
+            " OR reception IS NULL",
+            name="ck_supplier_orders_reception",
+        ),
         CheckConstraint("currency IN ('ARS', 'USD')", name="ck_supplier_orders_currency"),
         CheckConstraint(
             "exchange_rate IS NULL OR (currency = 'USD' AND exchange_rate > 0)", name="ck_supplier_orders_exchange_rate"
@@ -99,6 +122,7 @@ class SupplierOrder(Base):
         Index("ix_supplier_orders_status", "status"),
         Index("ix_supplier_orders_created_by_id", "created_by_id"),
         Index("ix_supplier_orders_approved_by_id", "approved_by_id"),
+        Index("ix_supplier_orders_responsible_id", "responsible_id"),
     )
 
 
@@ -179,3 +203,42 @@ class SupplierOrderAttachment(Base):
         Index("ix_supplier_order_attachments_path", "path"),
         Index("ix_supplier_order_attachments_uploaded_by_id", "uploaded_by_id"),
     )
+
+
+class SupplierOrderReceipt(Base):
+    """Units of a line that arrived, or that were counted. Undoing a step deletes its rows; the history keeps it."""
+
+    __tablename__ = "supplier_order_receipts"
+
+    id = Column(BigInteger, primary_key=True)
+    line_id = Column(BigInteger, ForeignKey("supplier_order_lines.id", ondelete="RESTRICT"), nullable=False)
+    step = Column(String(8), nullable=False)
+    quantity = Column(Integer, nullable=False)
+    user_id = Column(Integer, ForeignKey("usuarios.id", ondelete="RESTRICT"), nullable=False)
+    created_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+    __table_args__ = (
+        CheckConstraint(f"step IN ('{ARRIVAL}', '{COUNT}')", name="ck_supplier_order_receipts_step"),
+        CheckConstraint("quantity > 0", name="ck_supplier_order_receipts_quantity"),
+        Index("ix_supplier_order_receipts_line_id", "line_id"),
+        Index("ix_supplier_order_receipts_user_id", "user_id"),
+    )
+
+
+class SupplierOrderTrash(Base):
+    """An order deleted for good, as it was. It can't be brought back."""
+
+    __tablename__ = "supplier_order_trash"
+
+    id = Column(BigInteger, primary_key=True)
+    number = Column(String(32), nullable=False, unique=True)
+    status = Column(String(24), nullable=False)
+    reason = Column(Text, nullable=False)
+    # The whole detail, with its lines, its history and the names of its files.
+    snapshot = Column(JSONB, nullable=False)
+    deleted_by_id = Column(Integer, ForeignKey("usuarios.id", ondelete="RESTRICT"), nullable=False)
+    created_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+    deleted_by = relationship("Usuario")
+
+    __table_args__ = (Index("ix_supplier_order_trash_deleted_by_id", "deleted_by_id"),)

@@ -11,12 +11,12 @@ from pathlib import Path
 import pytest
 from cryptography.fernet import Fernet
 from fastapi import HTTPException
-from sqlalchemy import text
 
 from app.core.config import settings
 from app.models.odoo_credencial import OdooCredencial
 from app.models.supplier_order import SupplierOrder
 from app.services import supplier_order_odoo as service
+from app.services import supplier_order_reception as reception
 from app.services.odoo import credenciales, provision, sync
 from app.services.odoo.rpc import (
     OdooCredencialesInvalidas,
@@ -399,7 +399,6 @@ def test_the_paid_ones_are_asked_all_at_once(buy, draft, approved, call, odoo, d
 
 def test_one_on_account_is_sent_billed_and_paid_too(buy, call, odoo, db, active_user):  # noqa: F811
     """ "Cuenta corriente", that comes with the reception, is an approved order to be paid later."""
-    db.execute(text("ALTER TABLE supplier_orders DROP CONSTRAINT ck_supplier_orders_status"))  # undone with the test
     odoo.fails = OdooNoResponde("x", "timeout")
     path = f"/{buy()['id']}"
     order = db.get(SupplierOrder, int(path[1:]))
@@ -414,6 +413,34 @@ def test_one_on_account_is_sent_billed_and_paid_too(buy, call, odoo, db, active_
     assert service.paid(db, active_user, [order]) == {order.id}
     assert call("POST", f"{path}/pagos/1/anular", reason="Mal cargado")["paid"] is False
     assert order.status == "en_cuenta_corriente"
+
+
+def test_deposito_receives_it_once_it_is_paid(buy, call, odoo, rol_ventas, grant_permiso):  # noqa: F811
+    grant_permiso(rol_ventas, "deposito.recibir_mercaderia")
+    order, other = buy(), buy()
+    path = f"/{order['id']}"
+
+    def waiting() -> list[int]:
+        return [o["id"] for o in call("GET", "?process=por_recibir")["items"]]
+
+    call("POST", f"{path}/pagos", position=1, source_id=46, amount="100", date=DAY)
+    assert waiting() == []
+    call("POST", f"{path}/recepcion/recibido", 409)
+    call("POST", f"{path}/pagos", position=2, source_id=46, amount="21", date=DAY)
+    assert waiting() == [order["id"]]
+    odoo.calls.clear()
+    seen = {o["id"]: o["process"] for o in call("GET", "")["items"]}
+    assert (seen, odoo.calls) == ({order["id"]: "por_recibir", other["id"]: None}, ["pricing_read"])
+    odoo.fails = OdooNoResponde("x", "timeout")
+    assert {o["payment_unknown"] for o in call("GET", "")["items"]} == {service.UNREAD}
+    odoo.calls.clear()
+    assert call("GET", "?process=por_recibir")["notice"] == service.UNREAD
+    assert odoo.calls == []  # the lists wait, but receiving one always asks
+    odoo.fails = OdooNoResponde("x", "timeout")
+    call("POST", f"{path}/recepcion/recibido", 503)
+    assert call("POST", f"{path}/recepcion/recibido")["process"] == "recibido"
+    assert odoo.calls == ["pricing_read", "pricing_read"]
+    call("POST", f"{path}/cancelar", 409, reason="x")
 
 
 def test_only_a_read_without_answer_makes_the_lists_wait_and_any_answer_ends_it(buy, call, odoo, db, active_user):  # noqa: F811
@@ -463,6 +490,76 @@ def test_without_a_key_of_ones_own_nothing_is_done(buy, call, refused, odoo, db,
         service.paid(db, active_user, [db.get(SupplierOrder, order["id"])])
     left = call("GET", path)
     assert (left["status"], _kinds(left)[0], odoo.calls) == ("aprobado", "enviado_a_odoo", [])
+
+
+def test_what_arrived_stays_in_deposito_when_its_payment_is_undone(
+    buy, call, odoo, db, active_user, rol_ventas, grant_permiso, monkeypatch  # noqa: F811
+):  # fmt: skip
+    grant_permiso(rol_ventas, "deposito.recibir_mercaderia")
+    order = buy(lines=[line(MOUSE, 2, "50")])  # 121 with its VAT
+    path = f"/{order['id']}"
+    units = {"lines": [{"line_id": order["lines"][0]["id"], "quantity": 1}]}
+
+    def seen() -> list[tuple]:
+        """In each list that shows it: its step, whether it began to arrive, and why it can't go on."""
+        lists = [call("GET", query)["items"] for query in ("?process=por_recibir", "")]
+        return [(o["process"], o["receiving"], o["arrival_stopped"]) for one in lists for o in one]
+
+    call("POST", f"{path}/pagos", position=1, source_id=46, amount="121", date=DAY)
+    call("POST", f"{path}/recepcion/arribos", **units)
+    assert seen() == [("por_recibir", True, None)] * 2
+    call("POST", f"{path}/cuenta-corriente", 409)  # paid: what is missing can already come
+    call("POST", f"{path}/pagos/1/anular", reason="Caja equivocada")
+    assert seen() == [("por_recibir", True, reception.PAYMENT_GONE)] * 2
+    assert call("GET", f"{path}/recepcion")["arrival_stopped"] == reception.PAYMENT_GONE
+    for more, body in (("arribos", units), ("recibido", {})):
+        call("POST", f"{path}/recepcion/{more}", 409, **body)
+    # Without an answer it is still there: only why it can't go on is not known.
+    odoo.fails = OdooNoResponde("x", "timeout")
+    assert seen() == [("por_recibir", True, None)] * 2
+    odoo.fails = OdooNoResponde("x", "timeout")  # each one fails once
+    call("POST", f"{path}/cuenta-corriente", 503)
+    monkeypatch.setattr(service, "_asleep_until", 0.0)
+    monkeypatch.setattr(settings, "ODOO_PURCHASES_ON", False)
+    assert seen() == [("por_recibir", True, service.OFF)] * 2
+    monkeypatch.setattr(settings, "ODOO_PURCHASES_ON", True)
+    # On account it goes on, and that is not taken back with something received.
+    assert call("POST", f"{path}/cuenta-corriente")["arrival_stopped"] is None
+    call("POST", f"{path}/recepcion/arribos", **units)
+    call("POST", f"{path}/cuenta-corriente/revertir", 409, reason="x")
+
+
+def test_what_arrived_can_be_undone_after_its_payment(buy, call, odoo, rol_ventas, grant_permiso):  # noqa: F811
+    grant_permiso(rol_ventas, "deposito.recibir_mercaderia")
+    order = buy()
+    path = f"/{order['id']}"
+    call("POST", f"{path}/pagos", position=1, source_id=46, amount="121", date=DAY)
+    call("POST", f"{path}/recepcion/arribos", lines=[{"line_id": order["lines"][0]["id"], "quantity": 1}])
+    call("POST", f"{path}/pagos/1/anular", reason="Caja equivocada")
+    assert call("POST", f"{path}/recepcion/deshacer-recibido")["process"] is None
+    assert call("GET", "?process=por_recibir")["items"] == []
+    undone = call("GET", path)["events"][0]
+    assert (undone["kind"], undone["data"]) == ("recepcion_undo_recibido", {"units": 1})
+    assert call("POST", f"{path}/cancelar", reason="No va")["status"] == "cancelado"
+
+
+def test_who_has_no_key_sees_every_order_and_reads_why(
+    buy, call, odoo, db, active_user, rol_ventas, grant_permiso  # noqa: F811
+):  # fmt: skip
+    grant_permiso(rol_ventas, "deposito.recibir_mercaderia")
+    order, account = buy(), buy()
+    call("POST", f"/{account['id']}/cuenta-corriente")
+    call("POST", f"/{order['id']}/pagos", position=1, source_id=46, amount="121", date=DAY)
+    _without_key(db, active_user)
+    seen = {o["id"]: (o["process"], o["payment_unknown"]) for o in call("GET", "")["items"]}
+    assert seen == {order["id"]: (None, service.NO_KEY), account["id"]: ("por_recibir", None)}
+    receive = f"/{order['id']}/recepcion/recibido"
+    waiting = call("GET", "?process=por_recibir")
+    assert ([o["id"] for o in waiting["items"]], waiting["notice"]) == ([account["id"]], service.NO_KEY)
+    assert call("POST", receive, 403)["error"]["message"] == service.NO_KEY
+    assert call("POST", f"/{account['id']}/recepcion/recibido")["process"] == "recibido"
+    credenciales.guardar_credencial(db, active_user.id, 77, KEY, None)
+    assert call("POST", receive)["process"] == "recibido"
 
 
 def _told(order: dict) -> tuple[str, str]:

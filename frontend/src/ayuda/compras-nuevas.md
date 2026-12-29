@@ -2,11 +2,11 @@
 
 Área: Administración
 Ruta: Administración → Compras nuevas
-Permiso: Usar productos de prueba (ventas_fuera.use_trial_products) y, para cada paso, el mismo permiso que en Compras: ver, gestionar, aprobar, ejecutar pagos o ajustar el tipo de cambio.
+Permiso: Usar productos de prueba (ventas_fuera.use_trial_products) y, para cada paso, el mismo permiso que en Compras: ver, gestionar, aprobar, ejecutar pagos, ajustar el tipo de cambio, recibir mercadería o eliminar definitivamente.
 
 ## Para qué sirve
 
-Sirve para armar en Pricing el pedido a un proveedor, con sus productos y costos, y seguirlo hasta que se aprueba y se imprime. Va aparte de **Compras**, que sigue igual.
+Sirve para armar en Pricing el pedido a un proveedor, con sus productos y costos, y seguirlo hasta que llega al depósito y se controla. Va aparte de **Compras**, que sigue igual.
 
 > Está en pruebas: solo acepta **productos y proveedores de prueba**. La factura y los pagos se cargan en la sucursal de pruebas de Odoo: no mueven plata ni stock de verdad.
 
@@ -27,6 +27,10 @@ Tocá **Ver detalle** para ver los productos, los archivos, los datos del pago y
 - Para **Cancelar** un pedido aprobado hay que decir el motivo.
 - Con una factura o un pago cargados no se puede cancelar ni corregir: primero hay que anularlos.
 
+## Cuenta corriente
+
+**Cuenta corriente**, en la fila de un pedido aprobado, deja que el depósito lo reciba antes de pagarlo. No crea ningún pago ni deuda. Se puede **Revertir** mientras no haya llegado nada.
+
 ## Factura y pagos
 
 Al aprobarse, el pedido se manda a Odoo. En **Ver detalle**, la sección **Factura y pagos** muestra lo que Odoo tiene.
@@ -38,6 +42,24 @@ Al aprobarse, el pedido se manda a Odoo. En **Ver detalle**, la sección **Factu
 Todo se hace en Odoo a tu nombre, con tu propia clave. Si te avisa que no tenés una clave activa, pedile a sistemas que te la habilite.
 
 Los pedidos en dólares todavía no se mandan a Odoo.
+
+## Depósito
+
+En la pestaña **Depósito** se recibe y se controla lo que llega. Un pedido aparece en **Por recibir** cuando está pagado o en cuenta corriente.
+
+1. Abrí el pedido y cargá cuánto llegó de cada producto con **Guardar esta recepción**. Puede llegar en partes.
+2. Cuando está todo, tocá **Marcar pedido como recibido completo**. Pasa a **Sin controlar**.
+3. Contá las unidades y escribí cuántas llegaron de cada producto. Con el lector, el EAN te lleva a su línea. Después tocá **Marcar como controlado**. Si falta algo, escribí qué falta, elegí el responsable y tocá **Marcar con faltantes**.
+4. Quien gestiona pedidos resuelve los faltantes desde el detalle, con **Resolver faltantes**.
+
+- **Deshacer recibido** y **Revertir control** vuelven un paso atrás.
+- Con algo recibido, el pedido no se puede cancelar ni corregir: primero hay que deshacer la recepción.
+- Si se anula el pago de un pedido que ya empezó a llegar, sigue en **Por recibir** con el motivo. Para recibir lo que falta tiene que estar pagado o en cuenta corriente.
+- Para saber qué está pagado se consulta Odoo con tu clave. Si no tenés una, o si Odoo no contesta, los pedidos en cuenta corriente se reciben igual y un aviso explica por qué no se ven los pagados.
+
+## Papelera
+
+**Eliminar definitivamente** saca un pedido cargado por error y pide el motivo. Sirve solo para los que nunca se aprobaron: borradores, o cancelados después de unos días. En la pestaña **Papelera** queda cómo era, quién lo eliminó y por qué. No se puede recuperar, y sus archivos se borran.
 
 ## Si algo falla con Odoo
 

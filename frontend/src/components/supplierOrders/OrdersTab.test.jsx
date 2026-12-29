@@ -1,10 +1,10 @@
 import { beforeEach, expect, it, vi } from 'vitest';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import OrdersTab from './OrdersTab';
 import api from '../../services/api';
-import { answer, detailOf, ORDERS, PESOS_ORDER } from '../../test/supplierOrdersFixtures';
+import { answer, detailOf, ORDERS, PAYMENT_GONE, PESOS_ORDER, RECEPTIONS } from '../../test/supplierOrdersFixtures';
 
 const permissions = vi.hoisted(() => ({ all: new Set() }));
 vi.mock('../../contexts/PermisosContext', () => ({
@@ -16,10 +16,11 @@ const URL = '/administracion/compras-nuevas/pedidos';
 const MANAGE = 'administracion.gestionar_ordenes_compra';
 const APPROVE = 'administracion.aprobar_ordenes_compra';
 const RATE = 'administracion.ajustar_cc_proveedor_manual';
+const DELETE = 'administracion.eliminar_compras_basura';
 
 beforeEach(() => {
   vi.clearAllMocks();
-  permissions.all = new Set([MANAGE, APPROVE, RATE]);
+  permissions.all = new Set([MANAGE, APPROVE, RATE, DELETE]);
   api.get.mockImplementation(async (url) => ({ data: answer(url) }));
   api.post.mockResolvedValue({ data: detailOf(ORDERS[0]) });
   api.put.mockResolvedValue({ data: detailOf(ORDERS[0]) });
@@ -36,9 +37,9 @@ const lists = () => api.get.mock.calls.filter(([url]) => url === URL).map(([, co
 
 it('each state offers its steps', async () => {
   await open();
-  expect(actions(14)).toEqual(['Ver detalle', 'Editar', 'Enviar a aprobación', 'Cancelar']);
+  expect(actions(14)).toEqual(['Ver detalle', 'Editar', 'Enviar a aprobación', 'Cancelar', 'Eliminar definitivamente']);
   expect(actions(13)).toEqual(['Ver detalle', 'Aprobar', 'Rechazar']);
-  expect(actions(12)).toEqual(['Ver detalle', 'Cancelar']);
+  expect(actions(12)).toEqual(['Ver detalle', 'Cancelar', 'Cuenta corriente']);
   expect(actions(10)).toEqual(['Ver detalle', 'Reabrir']);
 });
 
@@ -395,4 +396,104 @@ it('correcting says when it has to be approved again, and sends the products onl
   expect(sent.reason).toBe('Me equivoqué');
   // The one that takes its place is opened.
   expect(await screen.findByRole('dialog', { name: `Pedido ${ORDERS[1].number}` })).toBeInTheDocument();
+});
+
+const openReceptions = async (path = '/') => {
+  api.get.mockImplementation(async (url) => ({ data: url === URL ? { items: RECEPTIONS, total: 6 } : answer(url) }));
+  render(<MemoryRouter initialEntries={[path]}><OrdersTab /></MemoryRouter>);
+  return (await screen.findByText(RECEPTIONS[0].number)).closest('table');
+};
+const receptionRow = (id) => screen.getByText(RECEPTIONS.find((o) => o.id === id).number).closest('tr');
+
+it('shows the process of each one, and undoes cuenta corriente only while nothing arrived', async () => {
+  await openReceptions();
+  const process = { 28: 'Por recibir', 27: 'Recibiendo', 26: 'Recibido', 25: 'Faltantes', 24: 'Faltantes con resolución', 23: 'Controlado' };
+  for (const [id, text] of Object.entries(process)) {
+    expect(within(receptionRow(Number(id))).getByText(text)).toBeInTheDocument();
+    expect(within(receptionRow(Number(id))).queryByRole('button', { name: 'Revertir cuenta corriente' }) !== null).toBe(id === '28');
+  }
+  await press('Revertir cuenta corriente');
+  await userEvent.type(screen.getByLabelText('Motivo'), 'Se paga antes');
+  await press('Confirmar');
+  expect(api.post).toHaveBeenCalledWith(`${URL}/28/cuenta-corriente/revertir`, { reason: 'Se paga antes' });
+});
+
+it('cuenta corriente is confirmed first', async () => {
+  await open();
+  await press('Cuenta corriente', within(row(12)));
+  const dialog = screen.getByRole('dialog', { name: `Marcar cuenta corriente — #${ORDERS[2].number}` });
+  expect(within(dialog).getByText('El pago quedará diferido. El pedido pasará a depósito como cuenta corriente.')).toBeInTheDocument();
+  expect(api.post).not.toHaveBeenCalled();
+  api.post.mockRejectedValueOnce({ response: { data: { detail: 'Ya no está aprobado' } } });
+  await press('Confirmar', within(dialog));
+  expect(await within(dialog).findByText('Ya no está aprobado')).toBeInTheDocument();
+  await press('Confirmar', within(dialog));
+  expect(api.post).toHaveBeenLastCalledWith(`${URL}/12/cuenta-corriente`, {});
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+});
+
+it('deleting for good asks for a reason and a word', async () => {
+  api.delete.mockResolvedValue({ data: {} });
+  await open();
+  await press('Eliminar definitivamente', within(row(14)));
+  const dialog = screen.getByRole('dialog');
+  const confirm = within(dialog).getByRole('button', { name: /Eliminar definitivamente/ });
+  expect(confirm).toBeDisabled();
+  const [reason, word] = within(dialog).getAllByRole('textbox');
+  await userEvent.type(reason, 'Cargado dos veces');
+  expect(confirm).toBeDisabled();
+  await userEvent.type(word, dialog.querySelector('code, [class*=challengeWord]').textContent.trim());
+  await userEvent.click(confirm);
+  expect(api.delete).toHaveBeenCalledWith(`${URL}/14`, { data: { reason: 'Cargado dos veces' } });
+});
+
+it('who manages answers what is missing, in the order', async () => {
+  await openReceptions('/?pedido=25');
+  await userEvent.type(await screen.findByLabelText(/Resolución de faltantes/), 'Los manda el jueves');
+  await press('Resolver faltantes');
+  expect(api.post).toHaveBeenCalledWith(`${URL}/25/recepcion/resolver-faltantes`, { text: 'Los manda el jueves' });
+});
+
+it('an answer that was saved is not reported as lost if the order cannot be read again', async () => {
+  await openReceptions('/?pedido=25');
+  await userEvent.type(await screen.findByLabelText(/Resolución de faltantes/), 'Los manda el jueves');
+  api.get.mockRejectedValue(new Error('timeout'));
+  await press('Resolver faltantes');
+  await waitFor(() => expect(screen.queryByRole('button', { name: 'Resolver faltantes' })).toBeNull());
+  expect(screen.queryByText('No se pudo guardar la resolución.')).toBeNull();
+});
+
+it('an order with something received is not corrected', async () => {
+  await openReceptions('/?pedido=26');
+  expect(await screen.findByRole('button', { name: 'Imprimir' })).toBeInTheDocument();
+  for (const name of ['Corregir', 'Editar fecha de pago', 'Resolver faltantes']) expect(screen.queryByRole('button', { name })).toBeNull();
+});
+
+it.each([
+  'No se pudo leer Odoo. Probá de nuevo en un rato.',
+  'No tenés una clave de Odoo activa. Pedile a sistemas que te la habilite: en Odoo todo se hace a tu nombre.',
+])('when it is not known what is paid the orders are seen, and it says why: %s', async (why) => {
+  const notice = `${why} Mientras tanto, no se sabe qué pedidos están pagados.`;
+  await open();
+  expect(screen.queryByText(notice)).toBeNull();
+  cleanup();
+  const items = ORDERS.map((o) => ({ ...o, payment_unknown: o.id === 12 ? why : null }));
+  api.get.mockImplementation(async (url) => ({ data: answer(url, items) }));
+  render(<MemoryRouter><OrdersTab /></MemoryRouter>);
+  expect(await screen.findByText(notice)).toBeInTheDocument();
+  expect(row(12)).toBeInTheDocument();
+});
+
+it('one that arrived in part and lost its payment says so, and can go on in cuenta corriente', async () => {
+  await openReceptions();
+  const stopped = receptionRow(22);
+  expect(within(stopped).getByText('Recibiendo')).toBeInTheDocument();
+  expect(within(stopped).getByText('Se anuló el pago')).toBeInTheDocument();
+  expect(within(stopped).queryByRole('button', { name: /Cancelar/ })).toBeNull();
+  await userEvent.click(within(stopped).getByRole('button', { name: /Cuenta corriente/ }));
+  await press('Confirmar');
+  expect(api.post).toHaveBeenCalledWith(`${URL}/22/cuenta-corriente`, {});
+  cleanup();
+  await openReceptions('/?pedido=22');
+  expect(await screen.findByText(`Recibiendo. ${PAYMENT_GONE}`)).toBeInTheDocument();
 });

@@ -19,6 +19,8 @@ const TITULOS_POR_TIPO = {
   'compras.pedido_monto_difiere_factura': 'Monto del pedido distinto a la factura',
   'compras.faltantes': 'Faltantes en recepción',
   'compras.faltantes_resuelto': 'Faltantes resueltos',
+  'compras.nuevas_faltantes': 'Faltantes en recepción',
+  'compras.nuevas_faltantes_resuelto': 'Faltantes resueltos',
   'ml_bot.llm_failover': 'Bot ML: falla de proveedor LLM',
   'tickets.vikunja_sync_error': 'Tickets: error de sincronización',
   'odoo.factura_sin_respuesta': 'Odoo: factura sin respuesta',
@@ -60,6 +62,8 @@ export function tituloDeTipo(tipo) {
 export function enlaceDeNotificacion({ tipo = '', item_id: id } = {}) {
   if (id == null) return null;
   if (['chat.sales_order', 'odoo.factura_sin_respuesta', 'odoo.factura_inesperada'].includes(tipo)) return `/ventas-fuera-pedidos?venta=${id}`;
+  if (tipo === 'compras.nuevas_faltantes') return `/administracion/compras-nuevas?pedido=${id}`;
+  if (tipo === 'compras.nuevas_faltantes_resuelto') return '/administracion/compras-nuevas?tab=deposito';
   return null;
 }
 

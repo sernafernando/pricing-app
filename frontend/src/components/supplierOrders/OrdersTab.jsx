@@ -1,17 +1,20 @@
 import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { Ban, Check, ChevronLeft, ChevronRight, Clock, Eye, Inbox, Pencil, Plus, RotateCcw, Send, X } from 'lucide-react';
+import { Ban, Check, ChevronLeft, ChevronRight, Clock, Eye, Inbox, Landmark, Pencil, Plus, RotateCcw, Send, Trash2, X } from 'lucide-react';
 import { usePermisos } from '../../contexts/PermisosContext';
 import { useDebounce } from '../../hooks/useDebounce';
 import api from '../../services/api';
 import { apiErrorMessage } from '../../utils/apiErrorMessage';
 import SearchInput from '../SearchInput';
 import DataTable from '../compras/_shared/DataTable';
+import ModalConfirmarEliminacion from '../compras/ModalConfirmarEliminacion';
+import { ejeProcesalLabel } from '../compras/_shared/ejeProcesalLabel';
 import EstadoBadge from '../compras/_shared/EstadoBadge';
 import FiltersBar from '../compras/_shared/FiltersBar';
 import LoadingBlock from '../compras/_shared/LoadingBlock';
 import { equivalenteEnArs, formatMoneda } from '../compras/_shared/formatMoneda';
 import styles from '../compras/TabPedidosCompra.module.css';
+import OnAccountDialog from './OnAccountDialog';
 import OrderDetail from './OrderDetail';
 import OrderForm from './OrderForm';
 import ReasonDialog from './ReasonDialog';
@@ -24,21 +27,23 @@ const STATES = [
   { id: 'borrador', name: 'Borrador' },
   { id: 'pendiente_aprobacion', name: 'Sin aprobar' },
   { id: 'aprobado', name: 'Aprobado' },
+  { id: 'en_cuenta_corriente', name: 'Cuenta corriente' },
   { id: 'rechazado', name: 'Rechazado' },
   { id: 'cancelado', name: 'Cancelado' },
 ];
 const NO_FILTERS = { status: '', company_id: '', supplier_id: '', date_from: '', date_to: '', number: '', product: '', invoice: '', created_by_id: '' };
 const NO_OPTIONS = { companies: [], suppliers: [], warehouses: [], creators: [] };
 const COLUMNS = [
-  { key: 'number', label: 'Número', width: '160px' },
-  { key: 'company', label: 'Empresa', width: '120px' },
+  { key: 'number', label: 'Número', width: '150px' },
+  { key: 'company', label: 'Empresa', width: '110px' },
   { key: 'supplier', label: 'Proveedor' },
   { key: 'currency', label: 'Mon.', align: 'center', width: '60px' },
-  { key: 'total', label: 'Monto', align: 'right', width: '180px' },
-  { key: 'terms', label: 'Plazo', width: '140px' },
-  { key: 'date', label: 'Fecha pago', width: '130px' },
-  { key: 'status', label: 'Estado', width: '150px' },
-  { key: 'actions', label: '', align: 'right', width: '180px' },
+  { key: 'total', label: 'Monto', align: 'right', width: '150px' },
+  { key: 'terms', label: 'Plazo', width: '100px' },
+  { key: 'date', label: 'Fecha pago', width: '125px' },
+  { key: 'status', label: 'Estado', width: '165px' },
+  { key: 'process', label: 'Proceso', width: '150px' },
+  { key: 'actions', label: '', align: 'right', width: '110px' },
 ];
 
 function Total({ order }) {
@@ -68,6 +73,21 @@ function PaymentDate({ order }) {
   );
 }
 
+const TONES = { por_recibir: 'procesalInfo', recibido: 'procesalSuccess', controlado: 'procesalSuccess', faltantes_sin_res: 'procesalWarning', faltantes_con_res: 'procesalWarning' };
+
+function Process({ order }) {
+  if (!order.process) return <span className={styles.tdSecondary}>—</span>;
+  return (
+    <>
+      <span className={`${styles.procesalBadge} ${styles[order.receiving ? 'procesalEnCurso' : TONES[order.process]]}`}>
+        {ejeProcesalLabel(order.process, order.needs_pickup, order.receiving)}
+      </span>
+      {/* What happened; its detail also says how it goes on. */}
+      {order.arrival_stopped && <div className={styles.tdSecondary}>{order.arrival_stopped.split(':')[0]}</div>}
+    </>
+  );
+}
+
 const CELLS = {
   number: (o) => <span className={styles.tdMono}>{o.number}</span>,
   company: (o) => o.company_name,
@@ -77,12 +97,14 @@ const CELLS = {
   terms: (o) => <span className={styles.tdSecondary}>{o.payment_terms || '—'}</span>,
   date: (o) => <PaymentDate order={o} />,
   status: (o) => <EstadoBadge variant="new_order" estado={o.status} />,
+  process: (o) => <Process order={o} />,
 };
 
 /** The orders made in Pricing: list, filters and the steps of each one. The detail opens with `?pedido=<id>`. */
 export default function OrdersTab() {
   const { tienePermiso } = usePermisos();
   const canManage = tienePermiso('administracion.gestionar_ordenes_compra');
+  const canDelete = tienePermiso('administracion.eliminar_compras_basura');
   const canApprove = tienePermiso('administracion.aprobar_ordenes_compra');
   const [searchParams, setSearchParams] = useSearchParams();
   const openId = Number(searchParams.get('pedido')) || null;
@@ -96,6 +118,8 @@ export default function OrdersTab() {
   const [stepError, setStepError] = useState(null);
   const [running, setRunning] = useState([]); // {id, number, path} of each step that is running: approving may take
   const [form, setForm] = useState(null); // {order}
+  const [onAccount, setOnAccount] = useState(null); // the order
+  const [deleting, setDeleting] = useState(null); // {order, error, saving}
   const [asking, setAsking] = useState(null); // {order, step, title, reject}
 
   // One request for what was typed, not one per key.
@@ -174,6 +198,17 @@ export default function OrdersTab() {
     }
   };
 
+  const remove = async ({ motivo }) => {
+    setDeleting((now) => ({ ...now, saving: true, error: null }));
+    try {
+      await api.delete(`${URL}/${deleting.order.id}`, { data: { reason: motivo } });
+      setDeleting(null);
+    } catch (err) {
+      setDeleting((now) => ({ ...now, saving: false, error: apiErrorMessage(err, 'No se pudo eliminar el pedido.') }));
+    }
+    readAgain();
+  };
+
   const renderActions = (order) => {
     const cancel = (title) => [Ban, 'Cancelar', styles.iconBtnDanger, () => setAsking({ order, step: 'cancelar', title })];
     const steps = {
@@ -186,12 +221,20 @@ export default function OrdersTab() {
         [Check, 'Aprobar', styles.iconBtnSuccess, () => step(order, 'aprobar')],
         [X, 'Rechazar', styles.iconBtnDanger, () => setAsking({ order, step: 'rechazar', title: 'Rechazar pedido', reject: true })],
       ],
-      aprobado: canManage && [cancel('Cancelar pedido aprobado')],
+      aprobado: canManage && !order.reception && (!order.receiving || order.arrival_stopped) && [
+        ...(order.receiving ? [] : [cancel('Cancelar pedido aprobado')]),
+        [Landmark, 'Cuenta corriente', styles.iconBtn, () => setOnAccount(order)],
+      ],
+      en_cuenta_corriente: canManage && !order.receiving && !order.reception && [
+        [RotateCcw, 'Revertir cuenta corriente', styles.iconBtn, () => setAsking({ order, step: 'cuenta-corriente/revertir', title: `Revertir cuenta corriente — #${order.number}` })],
+      ],
       rechazado: canManage && [[RotateCcw, 'Reabrir', styles.iconBtn, () => step(order, 'reabrir')]],
     };
+    const all = [[Eye, 'Ver detalle', styles.iconBtn, () => show(order.id)], ...(steps[order.status] || [])];
+    if (canDelete && order.can_delete) all.push([Trash2, 'Eliminar definitivamente', styles.iconBtnDanger, () => setDeleting({ order })]);
     return (
       <div className={styles.rowActions}>
-        {[[Eye, 'Ver detalle', styles.iconBtn, () => show(order.id)], ...(steps[order.status] || [])].map((action) => {
+        {all.map((action) => {
           const [Icon, label, look, run] = action;
           return (
             <button key={label} type="button" className={look} onClick={run} disabled={running.some((one) => one.id === order.id)} aria-label={label} title={label}>
@@ -219,6 +262,7 @@ export default function OrdersTab() {
   const pages = Math.ceil((list?.total ?? 0) / PAGE_SIZE);
   const { companies, suppliers, creators } = options ?? NO_OPTIONS;
 
+  const unknown = list?.items.find((o) => o.payment_unknown)?.payment_unknown; // the same reason for all of them
   return (
     <div className={styles.container}>
       <FiltersBar
@@ -236,7 +280,7 @@ export default function OrdersTab() {
         {date('date_from', 'Desde')}
         {date('date_to', 'Hasta')}
         {search('number', 'Nº pedido…')}
-        {search('product', 'Producto / código…')}
+        {search('product', 'Producto / EAN…')}
         {search('invoice', 'Nº factura…')}
         {select('created_by_id', 'Filtrar por usuario que creó el pedido', 'Creado por (todos)', creators)}
       </FiltersBar>
@@ -244,6 +288,7 @@ export default function OrdersTab() {
       {(error || stepError) && <div className={styles.errorBanner} role="alert">{error || stepError}</div>}
       {approving.length > 0 && <SlowApproval numbers={approving} />}
       {!list && !error && <LoadingBlock text="Cargando pedidos…" />}
+      {unknown && !error && <div className={styles.errorBanner} role="status">{unknown} Mientras tanto, no se sabe qué pedidos están pagados.</div>}
       {list && !error && (
         <>
           <DataTable
@@ -251,7 +296,7 @@ export default function OrdersTab() {
             rows={list.items}
             renderCell={(order, { key }) => (key === 'actions' ? renderActions(order) : CELLS[key](order))}
             empty={{ icon: <Inbox size={28} strokeWidth={1.5} />, title: 'No hay pedidos con los filtros aplicados.' }}
-            minWidth="1100px"
+            minWidth="1280px"
           />
           {pages > 1 && (
             <div className={styles.pagination}>
@@ -282,6 +327,28 @@ export default function OrdersTab() {
       {openId && options && (
         <OrderDetail key={openId} orderId={openId} options={options} onOpen={show} onChanged={readAgain} onClose={() => show(null)} />
       )}
+      {onAccount && (
+        <OnAccountDialog
+          number={onAccount.number}
+          onClose={() => setOnAccount(null)}
+          onConfirm={async () => {
+            await api.post(`${URL}/${onAccount.id}/cuenta-corriente`, {});
+            setOnAccount(null);
+            readAgain();
+          }}
+        />
+      )}
+      <ModalConfirmarEliminacion
+        open={deleting !== null}
+        titulo="Eliminar pedido definitivamente"
+        entidadTipo="pedido"
+        entidadNumero={deleting?.order.number}
+        sourceText={deleting ? [deleting.order.number, deleting.order.supplier_name, deleting.order.company_name] : ''}
+        loading={Boolean(deleting?.saving)}
+        error={deleting?.error}
+        onClose={() => setDeleting(null)}
+        onConfirm={remove}
+      />
       {asking && (
         <ReasonDialog
           title={asking.title}

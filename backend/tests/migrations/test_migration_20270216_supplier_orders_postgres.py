@@ -13,6 +13,9 @@ from tests.migrations import test_migration_20270187_mail_templates_postgres as 
 from tests.migrations.test_migration_20270187_mail_templates_postgres import engine  # noqa: F401 - the fixture
 
 MODELS = (TrialSupplier, SupplierOrder, SupplierOrderLine, SupplierOrderEvent)
+# Of `20270217_supplier_order_reception`, that has its own test.
+LATER = {"reception", "responsible_id", "missing_resolved_at"}
+LATER |= {"ix_supplier_orders_responsible_id", "ck_supplier_orders_reception"}
 ORDER = (
     "INSERT INTO supplier_orders (number, company_id, supplier_id, currency, exchange_rate, net, vat, total, "
     "created_by_id, corrects_id) VALUES "
@@ -41,13 +44,15 @@ def test_upgrade_and_downgrade(engine, monkeypatch) -> None:  # noqa: F811
             c["name"]: (c["type"].compile(engine.dialect), c["nullable"]) for c in schema.get_columns(table.name)
         }
         types = {c: _PRISTINE_PG_COLUMN_TYPES.get(c, c.type) for c in table.columns}  # conftest changes them for SQLite
-        assert columns == {c.name: (kind.compile(engine.dialect), c.nullable) for c, kind in types.items()}
+        assert columns == {
+            c.name: (kind.compile(engine.dialect), c.nullable) for c, kind in types.items() if c.name not in LATER
+        }
         assert {i["name"] for i in schema.get_indexes(table.name) if not i.get("duplicates_constraint")} == {
             i.name for i in table.indexes
-        }
+        } - LATER
         assert {c["name"] for c in schema.get_check_constraints(table.name)} == {
             c.name for c in table.constraints if c.name and str(c.name).startswith("ck_")
-        }
+        } - LATER
     with engine.begin() as conn:
         suppliers = conn.execute(text("SELECT id, name, active FROM trial_suppliers ORDER BY id")).all()
         assert [tuple(s) for s in suppliers] == [
