@@ -48,6 +48,7 @@ from app.models.sale_unit import SaleUnit
 from app.models.serial_unit import SerialUnit
 from app.models.tb_item import TBItem
 from app.models.tb_item_serials import TbItemSerial
+from app.models.trial_product import FIRST_TRIAL_ITEM, TrialProduct
 from app.models.usuario import Usuario
 from app.services import trial_products
 from app.services.combos.componentes import exigir_combos_disponibles
@@ -126,7 +127,8 @@ class Difference:
 
 def _needs_serial(item_id: ColumnElement[int]) -> ColumnElement[bool]:
     """GBP's mark decides (`item_expser`; empty counts as "needs one", as in Prearmado). Combos and services never do:
-    a combo's parts carry theirs."""
+    a combo's parts carry theirs. A trial product says it itself: GBP doesn't have it."""
+    trial = select(TrialProduct.item_id).where(TrialProduct.item_id == item_id, TrialProduct.needs_serial)
     combo = select(ComboComponente.combo_item_id).where(
         ComboComponente.combo_item_id == item_id, ComboComponente.cantidad > 0
     )
@@ -135,7 +137,7 @@ def _needs_serial(item_id: ColumnElement[int]) -> ColumnElement[bool]:
         TBItem.comp_id == _GBP_COMPANY,
         or_(TBItem.item_expser.is_(False), TBItem.cat_id == CATEGORIA_SERVICIOS),
     )
-    return and_(~combo.exists(), ~without.exists())
+    return or_(and_(item_id < FIRST_TRIAL_ITEM, ~combo.exists(), ~without.exists()), trial.exists())
 
 
 def needs_serial(db: Session, item_id: int) -> bool:
@@ -520,7 +522,8 @@ def _products_by_ean(db: Session, codes: dict[str, str]) -> dict[str, str]:
         .where(func.upper(ProductoERP.codigo).in_(list(codes)))
         .group_by(func.upper(ProductoERP.codigo))
     )
-    return {code: name for code, name in rows}
+    trial = {code: name for code, (_, name) in trial_products.by_ean(db, codes).items()}
+    return trial | {code: name for code, name in rows}
 
 
 def _of_gbp(db: Session, item_id: int, serials: dict[str, str]) -> dict[str, SerialUnit]:
@@ -549,13 +552,14 @@ def _who_has(db: Session, serials: dict[str, str]) -> dict[str, tuple[int, str, 
         select(
             func.upper(SerialUnit.serial),
             SerialUnit.item_id,
-            TBItem.item_desc,
+            func.coalesce(TBItem.item_desc, TrialProduct.name),
             func.coalesce(Operador.nombre, Usuario.nombre),
             SerialUnit.created_at,
         )
         .outerjoin(Usuario, Usuario.id == SerialUnit.usuario_id)
         .outerjoin(Operador, Operador.id == SerialUnit.operador_id)
         .outerjoin(TBItem, (TBItem.item_id == SerialUnit.item_id) & (TBItem.comp_id == _GBP_COMPANY))
+        .outerjoin(TrialProduct, TrialProduct.item_id == SerialUnit.item_id)
         .where(func.upper(SerialUnit.serial).in_(list(serials)), SerialUnit.removed_at.is_(None))
     )
     return {

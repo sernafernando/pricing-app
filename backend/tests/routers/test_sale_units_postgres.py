@@ -329,6 +329,32 @@ def test_off_nothing_is_scanned_and_nothing_stops_an_invoice(client, db) -> None
     assert _reasons(db, sale) == []
 
 
+@pytest.mark.parametrize("value", ["", "2026-12-01 trial"], ids=["off", "only-trial"])
+def test_a_sale_of_real_products_is_the_same_off_and_only_for_the_trial_ones(client, db, value) -> None:
+    sale = _sale(client, (CABLE, 1), (MOUSE, 2))
+    db.get(Configuracion, serial_loading.SINCE).valor = value
+    db.commit()
+    shown = _read(client, sale)
+    assert (shown["enabled"], shown["lines"], shown["needed"]) == (False, [], 0)
+    assert client.get(URL).json()["sales"] == []
+    off = (404, "Pistolear las unidades de una venta todavía no está encendido")
+    assert _refused(client.post(f"{URL}/{sale}", json={"code": f"C{CABLE}"})) == off
+    assert _refused(client.post(f"{URL}/{sale}/count", json={"item_id": CABLE, "quantity": 1, "by_hand": True})) == off
+    assert _reasons(db, sale) == []
+
+
+def test_only_for_the_trial_ones_their_sales_are_ticked(client, db) -> None:
+    db.get(Configuracion, serial_loading.SINCE).valor = "2026-12-01 trial"
+    db.commit()
+    _sale(client, (CABLE, 1))  # a real one
+    sale = _sale(client, (SCREEN, 1), (PC, 1))
+    assert [one["id"] for one in client.get(URL).json()["sales"]] == [sale]
+    assert _reasons(db, sale) == ["Monitor demo: falta 1 serie de 1", "PC demo: faltan 1 gabinete y 2 memoria"]
+    for code in ("MON-1", _ean(CASE), "MEM-1", "MEM-2"):
+        assert _says(client, sale, code)[0] == "success"
+    assert (_reasons(db, sale), _read(client, sale)["enabled"]) == ([], True)
+
+
 def test_turning_it_off_frees_what_was_ticked_on_sales_without_invoice(client, db, monkeypatch, capsys) -> None:
     draft, invoiced = _sale(client, (SCREEN, 1), (SMALL, 1)), _sale(client, (SCREEN, 1))
     for sale, code in ((draft, "MON-1"), (draft, _ean(SMALL)), (invoiced, "MON-2")):
