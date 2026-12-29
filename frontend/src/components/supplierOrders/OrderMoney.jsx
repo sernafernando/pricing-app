@@ -23,8 +23,8 @@ const NOTHING_THERE = {
 const pesos = (amount) => formatMoneda(amount, 'ARS');
 
 /** The supplier's invoice and the payments of an approved order, read from Odoo: nothing of it is kept in Pricing.
- * `onChanged()` when something was tried here, for the history. */
-export default function OrderMoney({ orderId, number, onChanged }) {
+ * `notSent`: why it did not get there when it was approved. `onChanged()` when something was tried here, for the history. */
+export default function OrderMoney({ orderId, number, notSent, onChanged }) {
   const { tienePermiso } = usePermisos();
   const canManage = tienePermiso('administracion.gestionar_ordenes_compra');
   const canPay = tienePermiso('administracion.ejecutar_pagos');
@@ -100,6 +100,7 @@ export default function OrderMoney({ orderId, number, onChanged }) {
     return (
       <div className={styles.emptySection}>
         {NOTHING_THERE[money.status]}{' '}
+        {money.status === 'absent' && notSent && `Qué pasó al aprobarlo: ${notSent} `}
         {money.status === 'absent' && canManage && (
           <button type="button" className={styles.btnGhost} onClick={send} disabled={sending}>
             <Send size={12} /> {sending ? 'Enviando...' : 'Enviar a Odoo'}

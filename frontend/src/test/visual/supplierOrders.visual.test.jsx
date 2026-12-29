@@ -5,7 +5,7 @@ import { cdp, page, userEvent } from 'vitest/browser';
 import { MemoryRouter } from 'react-router-dom';
 import { setTheme } from './visualHelpers';
 import ComprasNuevas from '../../pages/ComprasNuevas';
-import { answer, NEW_IN_ODOO, ORDERS } from '../supplierOrdersFixtures';
+import { answer, detailOf, NEW_IN_ODOO, ORDERS, PESOS_ORDER } from '../supplierOrdersFixtures';
 import api from '../../services/api';
 
 vi.mock('../../contexts/PermisosContext', () => ({ usePermisos: () => ({ tienePermiso: () => true }) }));
@@ -24,6 +24,12 @@ beforeEach(() => {
   document.head.append(Object.assign(document.createElement('style'), { textContent: '*{box-sizing:border-box}' })); // the app's own reset
   Object.assign(document.body.style, { background: 'var(--cf-bg-app)', margin: '0' });
 });
+
+const approved = detailOf(PESOS_ORDER);
+const NOT_SENT = {
+  ...approved,
+  events: [{ ...approved.events[0], id: 4, kind: 'no_enviado_a_odoo', data: { reason: 'El proveedor: no está en Odoo.' } }, ...approved.events],
+};
 
 const SCREENS = [
   ['1-pedidos', '/', async () => {}],
@@ -47,6 +53,11 @@ const SCREENS = [
     await press('Aprobar');
     await wait(2200);
   }],
+  ['11-aprobado-sin-llegar-a-odoo', '/', async () => {
+    api.post.mockResolvedValue({ data: NOT_SENT });
+    await press('Aprobar');
+  }],
+  ['12-detalle-sin-llegar-a-odoo', '/?pedido=15', async () => {}],
   ['8-registrar-pago', '/?pedido=15', async () => {
     await press('Registrar pago');
     await userEvent.selectOptions(page.getByLabelText('Fuente de fondos *'), '46');
@@ -62,6 +73,10 @@ it.each([1440, 390].flatMap((width) => ['light', 'dark'].flatMap((theme) => SCRE
     setTheme(theme);
     if (name.startsWith('9-')) {
       api.get.mockImplementation(async (url) => ({ data: url.endsWith('/odoo') ? { ...NEW_IN_ODOO, status: 'cancelled' } : answer(url) }));
+    }
+    if (name.startsWith('12-')) {
+      const absent = { ...NEW_IN_ODOO, status: 'absent' };
+      api.get.mockImplementation(async (url) => ({ data: url.endsWith('/odoo') ? absent : url.endsWith('/15') ? NOT_SENT : answer(url) }));
     }
     await render(<MemoryRouter initialEntries={[path]}><ComprasNuevas /></MemoryRouter>);
     await wait(400);

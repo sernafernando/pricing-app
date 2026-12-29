@@ -13,7 +13,7 @@ import OrderCorrect from './OrderCorrect';
 import OrderLines from './OrderLines';
 import OrderMoney from './OrderMoney';
 import PrintedOrder from './PrintedOrder';
-import { day, rateOf, URL } from './orderFields';
+import { day, notInOdoo, rateOf, URL } from './orderFields';
 import own from './OrderLines.module.css';
 
 const EVENTS = {
@@ -32,6 +32,7 @@ const EVENTS = {
   factura_anulada: ['Factura anulada', Ban],
   pagado: ['Pago registrado', Wallet],
   pago_anulado: ['Pago anulado', Ban],
+  no_enviado_a_odoo: ['No se envió a Odoo', AlertTriangle],
   sin_respuesta_de_odoo: ['Odoo no contestó', AlertTriangle],
 };
 /** With "Cuenta corriente" it is paid later, but it is billed and paid the same. */
@@ -222,7 +223,7 @@ export default function OrderDetail({ orderId, options, onOpen, onChanged, onClo
 
               <h3 className={styles.sectionTitle}>Factura y pagos</h3>
               {PAYABLE.includes(order.status) ? (
-                <OrderMoney orderId={order.id} number={order.number} onChanged={changedInOdoo} />
+                <OrderMoney orderId={order.id} number={order.number} notSent={notInOdoo(order)} onChanged={changedInOdoo} />
               ) : (
                 <div className={styles.emptySection}>La factura y los pagos se cargan con el pedido aprobado.</div>
               )}

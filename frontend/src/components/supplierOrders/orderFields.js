@@ -43,6 +43,14 @@ export const rateOf = (order) => plain(order?.exchange_rate);
 export const withCurrent = (options, id, name) =>
   !id || options.some((o) => o.id === Number(id)) ? options : [...options, { id: Number(id), name: name || `#${id}` }];
 
+/** Why an order that was just approved did not get to Odoo, or null. Its history comes with the newest first. */
+export const notInOdoo = (order) => {
+  const last = order?.events?.[0];
+  if (last?.kind === 'no_enviado_a_odoo') return last.data.reason;
+  if (last?.kind === 'sin_respuesta_de_odoo' && last.data.tried === 'enviado_a_odoo') return 'Odoo no contestó y no se sabe si llegó.';
+  return null;
+};
+
 /** "2027-01-28" as it is read here. By its parts: as a date it would be the day before. */
 export const day = (iso) => (iso ? iso.split('-').reverse().join('/') : '—');
 

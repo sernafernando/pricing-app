@@ -49,6 +49,26 @@ it('who only sees has no actions', async () => {
   expect(screen.queryByRole('button', { name: 'Nuevo pedido' })).toBeNull();
 });
 
+it.each([
+  ['no_enviado_a_odoo', { reason: 'El proveedor: no está en Odoo.' }, 'un problema con Odoo: El proveedor: no está en Odoo.'],
+  ['sin_respuesta_de_odoo', { tried: 'enviado_a_odoo' }, 'no se sabe si llegó'],
+])('who approves is told that it did not get to Odoo (%s)', async (kind, data, text) => {
+  const approved = detailOf(ORDERS[1]);
+  api.post.mockResolvedValue({ data: { ...approved, events: [{ ...approved.events[0], id: 999, kind, data }, ...approved.events] } });
+  await open();
+  await press('Aprobar', within(row(13)));
+  const alert = await screen.findByRole('alert');
+  expect(alert).toHaveTextContent(`${ORDERS[1].number} quedó aprobado, pero`);
+  expect(alert).toHaveTextContent(text);
+});
+
+it('an approval that got to Odoo says nothing', async () => {
+  await open();
+  await press('Aprobar', within(row(13)));
+  await waitFor(() => expect(lists().length).toBeGreaterThan(1));
+  expect(screen.queryByRole('alert')).toBeNull();
+});
+
 it('an approval that takes says why, and can not be pressed again even after another step', async () => {
   let answered;
   api.post.mockImplementation((url) => (url.endsWith('/aprobar') ? new Promise((done) => { answered = done; }) : Promise.resolve({ data: {} })));
