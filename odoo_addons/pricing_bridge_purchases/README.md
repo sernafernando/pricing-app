@@ -29,11 +29,24 @@ caja. Such a caja or bank is refused.
 ## Setting it up, once
 
 1. Install it, with a backup. It needs `pricing_bridge_links`.
-2. Make the user: internal, of **one branch only**, with "Pricing: purchases" and no right to purchases or invoices. The
-   methods act by themselves, only in that branch, and refuse a user of a main company or of several ones.
+2. Make the user: internal, of **one branch only**, with its groups **written explicitly**: internal user and "Pricing:
+   purchases", nothing else. Left out, Odoo gives it those of its template user, which can include manager of purchases
+   and invoicing: look at the list afterwards. The methods act by themselves, only in that branch, and refuse a user of
+   a main company or of several ones. Like any internal user, it can read the shared contacts.
 3. Turn on "Use Documents?" in the branch's purchase journal, the only one of its own.
 4. Give each caja and bank of the branch its own account in its payment methods.
 5. Write Pricing's number (`pricing_supp_id`) in the supplier's contact.
+
+## What it does not see
+
+- **A payment made by hand in Odoo and not matched with the invoice.** Pricing would let the same be paid again.
+- An invoice in draft stops loading another one and cancelling the order, until somebody cancels it in Odoo.
+
+## Uninstalling it
+
+The orders, invoices and payments stay, but without their number of Pricing. **Take the key out of Pricing's settings
+first.** Installed again, it recognises its old orders by their origin and refuses to make, pay or cancel them until
+somebody writes their number back. It does not if that origin was changed by hand.
 
 ## For now
 

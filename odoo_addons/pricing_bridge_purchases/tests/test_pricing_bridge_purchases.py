@@ -15,6 +15,8 @@ class TestPricingBridgePurchases(TestArCommon):
     def setUpClass(cls):
         super().setUpClass()
         cls.main = cls.company_ri
+        # Odoo's preparation copies the 21 % of purchases, and the real companies have one.
+        cls.tax_purchase_b.active = False
         cls.branch = cls.env["res.company"].create(
             {
                 "name": "Demo branch",
@@ -23,8 +25,14 @@ class TestPricingBridgePurchases(TestArCommon):
                 "l10n_ar_afip_responsibility_type_id": cls.main.l10n_ar_afip_responsibility_type_id.id,
             }
         )
+        cls.env.cr.precommit.run()  # its accounts by default, that Odoo loads when a company is saved
         if not cls.env["stock.warehouse"].search([("company_id", "=", cls.branch.id)]):
             cls.env["stock.warehouse"].create({"name": "Demo", "code": "DEMO9", "company_id": cls.branch.id})
+        # Numbers of its own: those of Odoo's orders are one series for all the companies, and a test undone doesn't give
+        # them back.
+        cls.env["ir.sequence"].create(
+            {"name": "Demo orders", "code": "purchase.order", "prefix": "DEMO", "company_id": cls.branch.id}
+        )
         cls.env["account.journal"].create(
             {
                 "name": "Demo purchases",
@@ -53,9 +61,10 @@ class TestPricingBridgePurchases(TestArCommon):
         )
         cls.orders = cls.env["purchase.order"].with_user(cls.user).with_context(allowed_company_ids=cls.branch.ids)
 
-    def _send(self, key=KEY, fingerprint="a", total="121.00"):
+    def _send(self, key=KEY, fingerprint="a", total="121.00", currency="ARS"):
         line = {"item_id": PRODUCT, "name": "Demo", "quantity": 2, "unit_cost": "50", "discount": "0", "vat": "21"}
-        return self.orders.pricing_send(key, fingerprint, {"supplier_id": SUPPLIER, "total": total, "lines": [line]})
+        content = {"supplier_id": SUPPLIER, "currency": currency, "total": total, "lines": [line]}
+        return self.orders.pricing_send(key, fingerprint, content)
 
     def _pay(self, position=1, amount="121.00", journal=None):
         return self.orders.pricing_pay(KEY, position, (journal or self.caja).id, amount, DAY)
@@ -71,6 +80,7 @@ class TestPricingBridgePurchases(TestArCommon):
         self.assertEqual((state["state"], state["owed"], state["paid"]), ("purchase", "121.00", False))
         order = self._order()
         self.assertEqual((order.company_id, order.picking_type_id.company_id), (self.branch, self.branch))
+        self.assertTrue(order.name.startswith("DEMO"))
         state = self.orders.pricing_bill(KEY, "1-23", DAY)
         self.assertEqual([b["number"] for b in state["bills"]], ["00001-00000023"])
         self.assertEqual((state["owed"], state["paid"]), ("121.00", False))
@@ -100,6 +110,7 @@ class TestPricingBridgePurchases(TestArCommon):
         for call in (
             lambda: self._send(fingerprint="b"),
             lambda: self._send(key="TEST-02", total="150"),
+            lambda: self._send(key="TEST-02", currency="USD"),
             lambda: self._pay(amount="121.01"),
             lambda: self._pay(position=2),
             lambda: self._pay(journal=self.company_data["default_journal_cash"]),  # the main company's
@@ -156,6 +167,30 @@ class TestPricingBridgePurchases(TestArCommon):
         self._order().unlink()
         with self.assertRaisesRegex(UserError, "borró"), self.env.cr.savepoint():
             self._send()
+
+    def test_an_order_forgotten_by_a_reinstall_is_not_made_again(self):
+        self._send()
+        self._pay()
+        order = self._order()
+        # What is left after uninstalling and installing again.
+        self.env["pricing.purchase.key"].sudo().search([]).unlink()
+        order.pricing_payment_ids.write({"pricing_order_id": False, "pricing_position": 0})
+        order.write({"pricing_key": False, "pricing_fingerprint": False})
+        for call in (self._send, self._pay, lambda: self.orders.pricing_cancel(KEY)):
+            with self.assertRaisesRegex(UserError, order.name), self.env.cr.savepoint():
+                call()
+        self.assertEqual(self.env["purchase.order"].search_count([("origin", "=", KEY)]), 1)
+
+    def test_an_invoice_in_draft_stops_another_one(self):
+        self._send()
+        self.orders.pricing_bill(KEY, "1-29", DAY)
+        self._order()._pricing_bills().button_draft()
+        for call in (
+            lambda: self.orders.pricing_bill(KEY, "1-30", DAY),
+            lambda: self.orders.pricing_cancel(KEY),
+        ):
+            with self.assertRaisesRegex(UserError, "borrador"), self.env.cr.savepoint():
+                call()
 
     def test_a_balance_is_in_the_currency_of_its_caja(self):
         usd = self.env.ref("base.USD")

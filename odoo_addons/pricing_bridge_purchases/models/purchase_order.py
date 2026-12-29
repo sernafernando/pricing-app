@@ -4,7 +4,8 @@ from odoo.exceptions import AccessError, UserError
 from .. import rules
 
 GROUP = "pricing_bridge_purchases.group_purchases"
-# No mail, no followers and no history of each field: nobody is told of what Pricing makes.
+# No mail and no history of each field: nobody is told of what Pricing makes. Confirming an order still adds its supplier
+# as a follower, as Odoo always does.
 QUIET = {
     "tracking_disable": True,
     "mail_create_nolog": True,
@@ -51,9 +52,16 @@ class PurchaseOrder(models.Model):
         return self.sudo().with_context(**QUIET, allowed_company_ids=company.ids)
 
     def _pricing_find(self, key):
-        order = self._pricing_branch().search([("pricing_key", "=", key)]) if key else self.browse()
+        if not key:
+            raise UserError("Falta el número de la compra.")
+        orders = self._pricing_branch()
+        order = orders.search([("pricing_key", "=", key)])
         if order and order.company_id != order.env.company:
             raise AccessError("Esa compra es de otra empresa.")
+        # Uninstalling this module deletes `pricing_key`, but not what Odoo keeps of it.
+        forgotten = orders.search([("origin", "=", key), ("pricing_key", "=", False)], limit=1)
+        if not order and forgotten:
+            raise UserError(f"Esa compra ya está en Odoo como {forgotten.name}, sin su número de Pricing.")
         return order
 
     def _pricing_take(self, key, cancelled=False):
@@ -82,11 +90,11 @@ class PurchaseOrder(models.Model):
 
     @api.model
     def pricing_send(self, key, fingerprint, content):
-        """Makes and confirms the order. `content`: `supplier_id` (Pricing's), `total`, and `lines`, each one with
-        `item_id`, `name`, `quantity`, `unit_cost`, `discount` and `vat`. In the branch's currency."""
+        """Makes and confirms the order. `content`: `supplier_id` (Pricing's), `currency` (the branch's), `total`, and
+        `lines`, each one with `item_id`, `name`, `quantity`, `unit_cost`, `discount` and `vat`."""
         orders = self._pricing_branch()
-        if not key or not fingerprint or not content["lines"]:
-            raise UserError("Falta el número o los productos de la compra.")
+        if not fingerprint or not content["lines"]:
+            raise UserError("Faltan los productos de la compra.")
         order = self._pricing_find(key)
         if order:
             if order.pricing_fingerprint != fingerprint:
@@ -100,6 +108,8 @@ class PurchaseOrder(models.Model):
             why = "Esa compra ya se canceló." if known.cancelled else "Esa compra estaba en Odoo y alguien la borró."
             raise UserError(why)
         keys.create({"key": key})
+        if content["currency"] != orders.env.company.currency_id.name:
+            raise UserError(f"Las compras en {content['currency']} todavía no se cargan en Odoo.")
         supplier = orders._pricing_only(
             "res.partner", [("pricing_supp_id", "=", content["supplier_id"])], "El proveedor"
         )
@@ -153,15 +163,13 @@ class PurchaseOrder(models.Model):
     @api.model
     def pricing_cancel(self, key):
         """Cancels the order, once its invoice and payments are undone. One that never arrived counts as cancelled."""
-        orders = self._pricing_branch()
-        if not key:
-            raise UserError("Falta el número de la compra.")
         if not self._pricing_find(key):
-            keys = orders.env["pricing.purchase.key"]
+            keys = self._pricing_branch().env["pricing.purchase.key"]
             if not keys.search([("key", "=", key)]):
                 keys.create({"key": key, "cancelled": True})
             return {"state": "absent"}
         order = self._pricing_take(key, cancelled=True)
+        order._pricing_refuse_draft()
         if order._pricing_bills() or order._pricing_payments():
             raise UserError("La compra tiene una factura o un pago. Primero hay que anularlos.")
         if order.state != "cancel":
@@ -180,6 +188,11 @@ class PurchaseOrder(models.Model):
             lambda move: move.state == "posted" and move.move_type == "in_invoice"
         )
 
+    def _pricing_refuse_draft(self):
+        """One made by hand, or taken back to draft: posted later, the purchase would be owed twice."""
+        if self.order_line.invoice_lines.move_id.filtered(lambda move: move.state == "draft"):
+            raise UserError("La compra tiene una factura en borrador en Odoo. Primero hay que cancelarla ahí.")
+
     def _pricing_payments(self):
         return self.pricing_payment_ids.filtered(lambda payment: payment.state not in ("canceled", "rejected"))
 
@@ -189,6 +202,7 @@ class PurchaseOrder(models.Model):
         order = self._pricing_take(key)
         document = order._pricing_invoice_a()
         number = document._format_document_number(number)
+        order._pricing_refuse_draft()
         bills = order._pricing_bills()
         if bills:
             if len(bills) == 1 and bills.l10n_latam_document_number == number and str(bills.invoice_date) == date:
