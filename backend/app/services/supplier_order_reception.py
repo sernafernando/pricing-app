@@ -232,8 +232,8 @@ def arrive(db: Session, order_id: int, user_id: int) -> SupplierOrder:
 def undo_arrival(db: Session, order_id: int, user_id: int) -> SupplierOrder:
     """Also of an order that arrived in part: if not, one whose rest never comes could not be changed any more."""
     order = supplier_orders.take(db, order_id)
-    if quantities(db, order, COUNT):
-        raise _conflict("Ya se contaron unidades de este pedido: primero hay que revertir el control")
+    if order.reception not in (None, RECEIVED) or quantities(db, order, COUNT):
+        raise _conflict("Este pedido ya se controló: primero hay que revertir el control")
     if not _delete(db, order, ARRIVAL) and order.reception != RECEIVED:
         raise _conflict("Este pedido no tiene nada recibido para deshacer")
     order.reception = None

@@ -161,6 +161,17 @@ def test_a_part_that_arrived_by_mistake_is_undone(on_account, receive):
     assert receive("POST", f"{path}/cuenta-corriente/revertir", reason="No llega")["status"] == "aprobado"
 
 
+def test_an_order_closed_with_units_missing_does_not_lose_its_arrival(on_account, receive):
+    """From a list read before: nothing was counted, and somebody already said that nothing came."""
+    order = on_account()
+    path = f"/{order['id']}/recepcion"
+    receive("POST", f"{path}/arribos", lines=units(order, 6, 4, 5))
+    receive("POST", f"{path}/recibido")
+    receive("POST", f"{path}/conteos", lines=[], missing_text="Cajas vacías")
+    receive("POST", f"{path}/deshacer-recibido", 409)
+    assert receive("GET", path)["missing_text"] == "Cajas vacías"
+
+
 def test_the_same_units_sent_twice_are_saved_once(on_account, received, receive):
     """The answer of the first one was lost, and the screen sends them again with what it had read."""
     for order, step, side, more in (
