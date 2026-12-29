@@ -18,7 +18,7 @@ import OnAccountDialog from './OnAccountDialog';
 import OrderDetail from './OrderDetail';
 import OrderForm from './OrderForm';
 import ReasonDialog from './ReasonDialog';
-import { day, NO_ODOO, URL } from './orderFields';
+import { day, URL } from './orderFields';
 
 const PAGE_SIZE = 50;
 const STATES = [
@@ -253,6 +253,7 @@ export default function OrdersTab() {
   const pages = Math.ceil((list?.total ?? 0) / PAGE_SIZE);
   const { companies, suppliers, creators } = options ?? NO_OPTIONS;
 
+  const unknown = list?.items.find((o) => o.payment_unknown)?.payment_unknown; // the same reason for all of them
   return (
     <div className={styles.container}>
       <FiltersBar
@@ -277,7 +278,7 @@ export default function OrdersTab() {
 
       {(error || stepError) && <div className={styles.errorBanner} role="alert">{error || stepError}</div>}
       {!list && !error && <LoadingBlock text="Cargando pedidos…" />}
-      {list?.items.some((o) => o.payment_unknown) && !error && <div className={styles.errorBanner} role="status">{NO_ODOO}</div>}
+      {unknown && !error && <div className={styles.errorBanner} role="status">{unknown} Mientras tanto, no se sabe qué pedidos están pagados.</div>}
       {list && !error && (
         <>
           <DataTable

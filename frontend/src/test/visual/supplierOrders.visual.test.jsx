@@ -53,7 +53,16 @@ const SCREENS = [
     await userEvent.click(page.getByRole('button', { name: new RegExp(`^#${RECEPTIONS[4].number}`) }));
   }],
   ['12-papelera', '/?tab=papelera', async () => {}],
+  ['13-sin-clave-pedidos', '/', async () => {}],
+  ['14-sin-clave-detalle', '/?pedido=12', async () => {}],
+  ['15-sin-clave-deposito', '/?tab=deposito', async () => {}],
 ];
+
+const NO_KEY = 'No tenés una clave de Odoo activa. Pedile a sistemas que te la habilite: en Odoo todo se hace a tu nombre.';
+const withoutKey = async (url, config) => {
+  if (config?.params?.process === 'por_recibir') throw { response: { status: 403, data: { error: { message: NO_KEY } } } };
+  return { data: answer(url, ALL.map((o) => (o.status === 'aprobado' && !o.reception ? { ...o, process: null, payment_unknown: NO_KEY } : o)), config?.params) };
+};
 
 const overlap = (a, b) => a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1;
 
@@ -62,6 +71,7 @@ it.each([1440, 390].flatMap((width) => ['light', 'dark'].flatMap((theme) => SCRE
   async (width, theme, name, path, open) => {
     await page.viewport(1440, 1000);
     setTheme(theme);
+    if (name.includes('sin-clave')) api.get.mockImplementation(withoutKey);
     await render(<MemoryRouter initialEntries={[path]}><ComprasNuevas /></MemoryRouter>);
     await wait(400);
     await open();

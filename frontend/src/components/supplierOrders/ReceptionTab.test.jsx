@@ -35,6 +35,19 @@ const open = async (tab, id) => {
   await screen.findByText('Mouse de prueba');
 };
 
+it('without an Odoo key it says so, never an empty list, and the other steps are seen', async () => {
+  const why = 'No tenés una clave de Odoo activa. Pedile a sistemas que te la habilite: en Odoo todo se hace a tu nombre.';
+  api.get.mockImplementation(async (url, config) => {
+    if (config?.params?.process === 'por_recibir') throw { response: { status: 403, data: { error: { message: why } } } };
+    return { data: answer(url, ORDERS, config?.params) };
+  });
+  render(<ReceptionTab />);
+  expect(await screen.findByText(why)).toBeInTheDocument();
+  expect(screen.queryByText(/no hay pedidos/i)).toBeNull();
+  await userEvent.click(screen.getByRole('tab', { name: 'Sin controlar' }));
+  await waitFor(() => expect(screen.queryByText(why)).toBeNull());
+});
+
 it('each tab asks for its step, and cuenta corriente can be left out', async () => {
   render(<ReceptionTab />);
   await screen.findByText(`#${numberOf(28)}`);

@@ -356,12 +356,15 @@ it('an order with something received is not corrected', async () => {
   for (const name of ['Corregir', 'Editar fecha de pago', 'Resolver faltantes']) expect(screen.queryByRole('button', { name })).toBeNull();
 });
 
-it('with Odoo down the orders are seen, and it says why the process is empty', async () => {
-  const notice = 'Odoo no contesta: no se sabe qué pedidos están pagados.';
+it.each([
+  'No se pudo leer Odoo. Probá de nuevo en un rato.',
+  'No tenés una clave de Odoo activa. Pedile a sistemas que te la habilite: en Odoo todo se hace a tu nombre.',
+])('when it is not known what is paid the orders are seen, and it says why: %s', async (why) => {
+  const notice = `${why} Mientras tanto, no se sabe qué pedidos están pagados.`;
   await open();
   expect(screen.queryByText(notice)).toBeNull();
   cleanup();
-  const items = ORDERS.map((o) => ({ ...o, payment_unknown: o.id === 12 }));
+  const items = ORDERS.map((o) => ({ ...o, payment_unknown: o.id === 12 ? why : null }));
   api.get.mockImplementation(async (url) => ({ data: answer(url, items) }));
   render(<MemoryRouter><OrdersTab /></MemoryRouter>);
   expect(await screen.findByText(notice)).toBeInTheDocument();
