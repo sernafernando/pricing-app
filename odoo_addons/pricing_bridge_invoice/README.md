@@ -136,7 +136,7 @@ contacts or anything else: it only lets its people call these methods, which act
 what is made is theirs. To set it up:
 
 1. Write the company's id in the system parameter `pricing_bridge_invoice.company_id`. Empty, not a number, missing or
-   archived: every call of that group is refused.
+   archived: every call of that group is refused. An invoice of another company can be read, and nothing else.
 2. Add `pricing_bridge_invoice.group_invoices` to the parameter `pricing_bridge.allowed_groups`, so Pricing can give it.
 
 Give it only to the users Pricing makes: whoever has it can issue an invoice.

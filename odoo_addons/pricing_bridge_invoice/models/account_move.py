@@ -398,7 +398,10 @@ class AccountMove(models.Model):
                 elif holder.id != request["move_id"]:
                     state = arca.NOT_ISSUED
             with self._pricing_cursor() as cr:
-                self.env(cr=cr)["pricing.afip.request"].sudo().browse(request["id"]).write({"state": state})
+                # Kept in a name and flushed: Odoo only saves what a living environment holds, and nothing else keeps it.
+                record = self.env(cr=cr)["pricing.afip.request"].sudo().browse(request["id"])
+                record.write({"state": state})
+                record.flush_recordset()
         return next_number
 
     def _pricing_recover_by_hand(self, record):
@@ -497,6 +500,12 @@ class AccountMove(models.Model):
             raise UserError(_("There is no invoice with the key %s.", clave))
         return move
 
+    def _pricing_same_company(self):
+        """These, if a person may act on them: only those of the company of `COMPANY`. Reading them is not refused."""
+        if self.env.su and self.company_id - self.env.company:
+            raise UserError("Esa factura es de otra empresa.")
+        return self
+
     @api.model
     def pricing_estado(self, clave):
         """inexistente | borrador | incierta (it may have been issued) | rechazada (by ARCA) | emitida, and its data;
@@ -550,6 +559,7 @@ class AccountMove(models.Model):
         self = self._pricing_caller()
         if not clave or not contenido.get("huella") or not contenido.get("renglones"):
             raise UserError("Faltan datos de la factura.")
+        self.search([("pricing_clave", "=", clave)])._pricing_same_company()
         estado = self.pricing_estado(clave)
         may_change = estado["estado"] in ("inexistente", "borrador", "rechazada")
         if not may_change or estado.get("huella") == contenido["huella"]:
@@ -637,7 +647,7 @@ class AccountMove(models.Model):
     def pricing_emitir(self, clave, ambiente):
         """Send the draft with this key to ARCA, or recover it. Safe to repeat: an issued one is only returned.
         `ambiente`: the ARCA Pricing expects; with any other nothing is sent."""
-        move = self._pricing_caller()._pricing_find(clave)
+        move = self._pricing_caller()._pricing_find(clave)._pricing_same_company()
         if not move.afip_auth_code:
             actual = move.company_id._pricing_arca()
             if ambiente != actual:
@@ -662,6 +672,7 @@ class AccountMove(models.Model):
         self.check_access("write")
         if not clave or not (nota or "").strip():
             raise UserError(_("To close an invoice, say which one and what was found."))
+        self.search([("pricing_clave", "=", clave)])._pricing_same_company()
         self.env.flush_all()
         answer, move_id = arca.may_close(self.env.cr, self._pricing_cursor, clave)
         if answer != arca.FREE:
@@ -684,6 +695,7 @@ class AccountMove(models.Model):
         self = self._pricing_caller()
         existing = self.search([("pricing_clave", "=", clave)], limit=1)
         origin = self._pricing_find(clave_origen)
+        (existing | origin)._pricing_same_company()
         if existing:
             if existing.reversed_entry_id != origin:
                 raise UserError(_("The key %s belongs to another document.", clave))

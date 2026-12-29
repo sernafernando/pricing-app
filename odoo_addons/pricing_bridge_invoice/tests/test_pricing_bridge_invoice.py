@@ -216,6 +216,20 @@ class TestPricingBridgeInvoice(TestArCommon):
         self.issued.append({**voucher, "imp_total": total, "imp_neto": 100.0, "imp_iva": 21.0})
         return move, request
 
+    def test_what_was_recovered_is_written_down_in_its_own_transaction(self):
+        """With the test's cursor everything is saved in the end: here each transaction saves only what is its own."""
+        _move, request = self._lost("ARS-1")
+        self.env.flush_all()
+        self.registry.enter_test_mode(self.env.cr)
+        self.addCleanup(self.registry.leave_test_mode)
+        moves = self.env["account.move"]
+        with patch.object(type(moves), "_pricing_cursor", lambda move: move.env.registry.cursor()):
+            state = self._issue("ARS-1")
+            self.env.invalidate_all()
+            self.assertEqual((state["estado"], state["ambiente"]), ("emitida", "homologation"))
+            self.assertEqual((request.state, len(self.issued)), ("issued", 1))
+            self.assertTrue(moves.pricing_acreditar("NC-1", "ARS-1", "Demo"))
+
     def test_one_that_a_person_found_issued_gets_its_cae_and_can_be_credited(self):
         """Cancelled in Odoo meanwhile: the next invoice of the series could not recover it."""
         move, request = self._lost("ARS-1")
@@ -665,3 +679,22 @@ class TestPricingBridgeInvoice(TestArCommon):
         self.assertEqual(moves.pricing_borrador("ARS-1", self._content())["estado"], "borrador")
         move = self._move("ARS-1")
         self.assertEqual((move.afip_auth_code, move.narration, move.company_id), (False, False, self.env.company))
+
+    def test_an_invoice_of_another_company_is_not_touched(self):
+        moves = self._as(self.person)
+        for key in ("ARS-1", "ARS-2"):
+            moves.pricing_borrador(key, self._content())
+        moves.pricing_emitir("ARS-1", "homologation")
+        self.params.set_param("pricing_bridge_invoice.company_id", str(self.company_mono.id))
+        calls = {
+            "pricing_borrador": ("ARS-2", self._content("b")),
+            "pricing_emitir": ("ARS-2", "homologation"),
+            "pricing_cerrar": ("ARS-2", "Demo"),
+            "pricing_acreditar": ("NC-1", "ARS-1", "Demo"),
+        }
+        for name, args in calls.items():
+            with self.subTest(call=name), self.assertRaisesRegex(UserError, "de otra empresa"):
+                getattr(moves, name)(*args)
+        self.assertEqual((moves.pricing_estado("ARS-2")["estado"], self._move("ARS-2").state), ("borrador", "draft"))
+        self.assertEqual((moves.pricing_estado("ARS-1")["estado"], len(self.issued)), ("emitida", 1))
+        self.assertFalse(self._move("NC-1"))

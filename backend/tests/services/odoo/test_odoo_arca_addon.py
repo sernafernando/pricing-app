@@ -880,6 +880,7 @@ def test_only_a_free_key_is_written_down_as_closed_and_its_draft_cancelled(
     move.env, move.check_access, move._pricing_cursor = Env({"pricing.closed.key": tabla}), lambda op: None, None
     borrador = SimpleNamespace(state="draft", button_cancel=lambda: escrito.append("cancelled"))
     move.browse = lambda i: borrador
+    move.search = lambda domain: SimpleNamespace(_pricing_same_company=lambda: None)  # the addon's own tests
     monkeypatch.setattr(arca, "may_close", lambda cr, fresh, clave: (respuesta, 5))
 
     libre = respuesta == "libre"
