@@ -45,6 +45,7 @@ def pg(client, request):
     for model in (ProductoERP, TBItem, ComboComponente, ProductoSpec, ProductoSpecValor):
         model.__table__.create(bind=engine, checkfirst=True)
     with engine.begin() as conn:
+        seed.create_audit_tables(conn)
         for campo, valores in VALORES_INICIALES.items():
             for valor in valores:
                 conn.execute(

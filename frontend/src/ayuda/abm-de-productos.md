@@ -12,7 +12,7 @@ Para notebooks y PCs tiene además las **Specs técnicas** (procesador, memoria,
 
 ## Cómo se usa
 
-1. A la izquierda está la lista de productos, ordenada por stock. Arriba elegí **Todos**, **Notebooks** o **PCs** (cada uno con su cantidad), buscá por nombre, EAN o código en **Buscar** o filtrá por **Marca**. **Specs incompletas** deja solo las notebooks y PCs a las que les falta algún dato. La columna **Specs** dice cuántos campos tiene completos cada una; la barra se pone verde cuando están todos. **Ver más** trae los siguientes.
+1. A la izquierda está la lista de productos, ordenada por stock. Arriba elegí **Todos**, **Notebooks** o **PCs** (cada uno con su cantidad), buscá por nombre, EAN o código en **Buscar** o filtrá por **Marca**. **Specs incompletas** deja solo las notebooks y PCs a las que les falta algún dato. Debajo, **Bases, variantes y el resto** deja **Solo bases**, **Solo variantes** o las bases **Con variantes que no siguen a la base**, que son las que quedan por pasar (los sobrantes con FreeDOS no cuentan). Una base es una notebook que tiene variantes, las mismas que muestra su pestaña **Variantes**: una notebook sin variantes no es una base. Cada base dice cuántas variantes tiene y cuántas no la siguen. Los filtros se combinan entre sí y con la búsqueda, y se mantienen al abrir o guardar un producto. La columna **Specs** dice cuántos campos tiene completos cada una; la barra se pone verde cuando están todos. **Ver más** trae los siguientes.
 2. Tocá un producto: a la derecha se abre su ficha con el nombre y, debajo, el item, la categoría, la marca y cuántas publicaciones de Mercado Libre tiene.
 3. Cambiá lo que necesites y tocá **Guardar** (dice cuántos cambios va a guardar). Se guardan juntos los cambios de **General** y de **Specs técnicas**.
 
@@ -63,7 +63,7 @@ Una variante es una notebook armada sobre otra: su código es el de la base más
 - **El título dice FreeDOS**, en una variante cuyo código dice Windows, marca una contradicción: hay que cargar el sistema a mano.
 - **Sigue a la base**, en la pestaña **Variantes**, dice si la variante toma los datos de la base. Las que ya existían, y las que alguien cargó a mano antes de que llegara su base, empiezan sin tildar: conservan sus datos y se editan como siempre.
   - Al tildarla aparece **Qué va a cambiar**: cada dato, hoy y después, si sale de su código o de la base, y lo que **Se pierde**, con el motivo. Un dato vacío en la base no borra el de la variante: solo se pierde el que era de otro procesador, sistema o placa de video, o el que en la base figura como **No aplica**. No se guarda nada hasta tocar **Confirmar**; se cambian todas las tildadas juntas o ninguna. La tilde del título de la columna marca toda la familia.
-  - Al destildarla, la variante conserva los datos que tiene y se vuelve a editar sola: corregir la base ya no la cambia.
+  - Al destildarla, la variante conserva los datos que tiene y se vuelve a editar sola: corregir la base ya no la cambia. Los datos que tenía vacíos quedan vacíos hasta que alguien los cargue: ninguna precarga los completa.
   - Si el final del código no se entiende, no se puede tildar y dice qué datos perdería. Con **Cargar a mano** se cargan la RAM, el disco y el sistema en su ficha, y después se puede tildar.
   - Los **sobrantes** con FreeDOS no siguen a la base.
   - El **Historial**, debajo de la tabla, dice quién lo cambió y cuándo. **Deshacer** devuelve los datos anteriores del último cambio, mientras nadie haya cargado algo a mano después.

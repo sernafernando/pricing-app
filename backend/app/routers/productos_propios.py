@@ -147,6 +147,8 @@ class MaestroListaItem(BaseModel):
     tipo: Optional[str]  # notebook / pc: the products with specs
     specs_completos: Optional[int]
     specs_total: Optional[int]
+    variantes: Optional[int]  # a base's; null in what is not a base
+    variantes_sin_seguir: Optional[int]
 
 
 class MaestroListaResponse(BaseModel):
@@ -216,15 +218,17 @@ def listar_maestro(
     marca: Optional[str] = Query(None, max_length=100),
     q: Optional[str] = Query(None, max_length=200),
     incompletos: bool = False,
+    familia: Optional[Literal["bases", "variantes", "sin_seguir"]] = None,
     limit: int = Query(50, ge=1, le=500),
     offset: int = Query(0, ge=0),
     _user: Usuario = Depends(require_permiso(PERMISO_VER_MAESTRO)),
     db: Session = Depends(get_productos_propios_db),
 ) -> MaestroListaResponse:
     """Every ERP product with its effective name, EAN and brand, ordered by stock; notebooks and PCs with how many
-    spec fields are complete (`incompletos`: some still empty)."""
+    spec fields are complete (`incompletos`: some still empty). `familia`: `bases` (notebooks with variants), `variantes`, or `sin_seguir`
+    (bases with variants that do not follow them)."""
     total, rows = producto_maestro.listar(
-        db, tipo=tipo, marca=marca, q=q, incompletos=incompletos, limit=limit, offset=offset
+        db, tipo=tipo, marca=marca, q=q, incompletos=incompletos, familia=familia, limit=limit, offset=offset
     )
     return MaestroListaResponse(total=total, items=[MaestroListaItem(**row) for row in rows])
 
