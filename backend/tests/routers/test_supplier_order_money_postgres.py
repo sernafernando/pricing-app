@@ -4,17 +4,28 @@ orders as the addon does; nothing leaves the test. Invented data."""
 from __future__ import annotations
 
 import ast
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 
 import pytest
+from cryptography.fernet import Fernet
 from fastapi import HTTPException
 from sqlalchemy import text
 
 from app.core.config import settings
+from app.models.odoo_credencial import OdooCredencial
 from app.models.supplier_order import SupplierOrder
 from app.services import supplier_order_odoo as service
-from app.services.odoo.rpc import OdooError, OdooMetodoInexistente, OdooNoResponde, OdooPermiso, OdooValidacion
+from app.services.odoo import credenciales, provision, sync
+from app.services.odoo.rpc import (
+    OdooCredencialesInvalidas,
+    OdooError,
+    OdooMetodoInexistente,
+    OdooNoResponde,
+    OdooPermiso,
+    OdooValidacion,
+)
 from tests.routers._pg_app import engine  # noqa: F401 - the fixture, by name
 from tests.routers.test_supplier_orders_postgres import (  # noqa: F401 - fixtures, by name
     MANAGE,
@@ -33,6 +44,7 @@ pytestmark = pytest.mark.postgres
 PAY = "administracion.ejecutar_pagos"
 SOURCES = "/api/administracion/compras-nuevas/fuentes-de-fondos"
 KEY = "invented-key"
+SECRET = Fernet.generate_key().decode()
 DAY = "2026-12-01"
 BILL = {"number": "1-23", "date": DAY}
 PESOS = {"currency": "ARS", "exchange_rate": None, "lines": [line(MOUSE, 1, "100")]}  # 121 with its VAT
@@ -56,10 +68,12 @@ class Odoo:
         self.calls: list[str] = []
         self.fails: Exception | None = None
         self.loses = False
+        self.key = KEY
         self.methods = _addon_methods()
 
     def execute_kw(self, who, model, method, args=(), kwargs=None, timeout=None):
-        assert (who.uid, who.key, model) == (77, KEY, "purchase.order")
+        assert (who.uid, model) == (77, "purchase.order")  # never another one than the person's
+        assert who.key == self.key
         assert len(args) == len(self.methods[method]), f"{method} does not take that"
         self.calls.append(method)
         self.waits = timeout
@@ -127,11 +141,16 @@ class Odoo:
 
 
 @pytest.fixture(autouse=True)
-def odoo(monkeypatch) -> Odoo:
+def odoo(monkeypatch, db, active_user, rol_ventas, grant_permiso) -> Odoo:
+    """Odoo, and the person's own key of it."""
     fake = Odoo()
-    monkeypatch.setattr(service, "cliente", lambda: fake)
-    monkeypatch.setattr(settings, "ODOO_PURCHASES_UID", 77)
-    monkeypatch.setattr(settings, "ODOO_PURCHASES_KEY", KEY)
+    monkeypatch.setattr(credenciales, "cliente", lambda: fake)
+    monkeypatch.setattr(settings, "ODOO_PURCHASES_ON", True)
+    monkeypatch.setattr(settings, "ODOO_CREDENTIALS_KEYS", SECRET)
+    monkeypatch.setattr(service, "_asleep_until", 0.0)
+    grant_permiso(rol_ventas, credenciales.PERMISO_USAR)
+    credenciales.guardar_credencial(db, active_user.id, 77, KEY, None)
+    db.commit()
     return fake
 
 
@@ -279,14 +298,14 @@ def test_dollars_are_not_sent(approved, call, odoo):  # noqa: F811
 def test_one_that_may_be_in_odoo_is_not_cancelled_with_the_connection_off(buy, call, refused, odoo, monkeypatch, loses):  # noqa: F811
     odoo.loses = loses
     order = buy()
-    monkeypatch.setattr(settings, "ODOO_PURCHASES_KEY", None)
+    monkeypatch.setattr(settings, "ODOO_PURCHASES_ON", False)
     for step in ("cancelar", "corregir"):
         assert refused(f"/{order['id']}/{step}", 503, reason="Me equivoqué") == service.OFF_BUT_SENT
     assert call("GET", f"/{order['id']}")["status"] == "aprobado"
 
 
 def test_without_its_settings_everything_works_as_before(buy, call, odoo, monkeypatch):  # noqa: F811
-    monkeypatch.setattr(settings, "ODOO_PURCHASES_KEY", None)
+    monkeypatch.setattr(settings, "ODOO_PURCHASES_ON", False)
     order = buy()
     assert call("GET", f"/{order['id']}/odoo")["status"] == "off"
     call("POST", f"/{order['id']}/odoo", 503)
@@ -355,23 +374,29 @@ def test_who_can_do_each_thing(client, auth_headers, rol_ventas, grant_permiso, 
             assert (answer.status_code != 403) == (TRIAL in granted and needs in granted), (permission, url)
 
 
-def test_the_paid_ones_are_asked_all_at_once(buy, draft, approved, call, odoo, db, monkeypatch):  # noqa: F811
+def test_the_paid_ones_are_asked_all_at_once(buy, draft, approved, call, odoo, db, active_user, monkeypatch):  # noqa: F811
     whole, part, dollars, waiting = buy(), buy(), approved(), draft(**PESOS)
     for order, amount in ((whole, "121"), (part, "100")):
         call("POST", f"/{order['id']}/pagos", position=1, source_id=46, amount=amount, date=DAY)
     orders = [db.get(SupplierOrder, o["id"]) for o in (whole, part, dollars, waiting)]
     odoo.calls.clear()
-    assert (service.paid(orders), odoo.calls) == ({whole["id"]}, ["pricing_read"])
+    assert (service.paid(db, active_user, orders), odoo.calls) == ({whole["id"]}, ["pricing_read"])
     odoo.fails = OdooNoResponde("x", "timeout")
     with pytest.raises(HTTPException) as error:
-        service.paid(orders)
+        service.paid(db, active_user, orders)
     assert (error.value.status_code, error.value.detail) == (503, service.UNREAD)
     assert odoo.waits == 5  # the list of orders waits for it
-    monkeypatch.setattr(settings, "ODOO_PURCHASES_KEY", None)
-    assert service.paid(orders) == set()
+    odoo.calls.clear()
+    with pytest.raises(HTTPException, match="No se pudo leer Odoo"):
+        service.paid(db, active_user, orders)
+    assert odoo.calls == []  # and the next ones don't, for a while
+    monkeypatch.setattr(service, "monotonic", lambda: service._asleep_until + 1)
+    assert service.paid(db, active_user, orders) == {whole["id"]}
+    monkeypatch.setattr(settings, "ODOO_PURCHASES_ON", False)
+    assert service.paid(db, active_user, orders) == set()
 
 
-def test_one_on_account_is_sent_billed_and_paid_too(buy, call, odoo, db):  # noqa: F811
+def test_one_on_account_is_sent_billed_and_paid_too(buy, call, odoo, db, active_user):  # noqa: F811
     """ "Cuenta corriente", that comes with the reception, is an approved order to be paid later."""
     db.execute(text("ALTER TABLE supplier_orders DROP CONSTRAINT ck_supplier_orders_status"))  # undone with the test
     odoo.fails = OdooNoResponde("x", "timeout")
@@ -380,14 +405,87 @@ def test_one_on_account_is_sent_billed_and_paid_too(buy, call, odoo, db):  # noq
     order.status = "en_cuenta_corriente"
     db.commit()
     assert call("GET", f"{path}/odoo")["status"] == "absent"
-    service.send_if_on(db, order, order.created_by_id)
+    service.send_if_on(db, order, active_user)
     assert call("GET", f"{path}/odoo")["status"] == "present"
     assert len(call("POST", f"{path}/factura", **BILL)["bills"]) == 1
-    assert service.paid([order]) == set()
+    assert service.paid(db, active_user, [order]) == set()
     assert call("POST", f"{path}/pagos", position=1, source_id=46, amount="121", date=DAY)["paid"] is True
-    assert service.paid([order]) == {order.id}
+    assert service.paid(db, active_user, [order]) == {order.id}
     assert call("POST", f"{path}/pagos/1/anular", reason="Mal cargado")["paid"] is False
     assert order.status == "en_cuenta_corriente"
+
+
+def _without_key(db, user) -> None:
+    credenciales.revocar_credencial(db, user.id)
+    db.commit()
+
+
+def _expired(db, user) -> None:
+    db.get(OdooCredencial, user.id).vence_el = datetime.now(UTC) - timedelta(days=1)
+    db.commit()
+
+
+@pytest.mark.parametrize("spoil", [_without_key, _expired])
+def test_without_a_key_of_ones_own_nothing_is_done(buy, call, refused, odoo, db, active_user, spoil):  # noqa: F811
+    order = buy()
+    path = f"/{order['id']}"
+    spoil(db, active_user)
+    odoo.calls.clear()
+    payment = {"position": 1, "source_id": 46, "amount": "1", "date": DAY}
+    for step, body in (
+        ("factura", BILL),
+        ("pagos", payment),
+        ("cancelar", {"reason": "Me equivoqué"}),
+        ("corregir", {"reason": "Me equivoqué"}),
+    ):
+        assert refused(f"{path}/{step}", 403, **body) == service.NO_KEY
+    call("GET", f"{path}/odoo", 403)
+    with pytest.raises(HTTPException, match="clave de Odoo"):
+        service.paid(db, active_user, [db.get(SupplierOrder, order["id"])])
+    left = call("GET", path)
+    assert (left["status"], _kinds(left)[0], odoo.calls) == ("aprobado", "enviado_a_odoo", [])
+
+
+def _told(order: dict) -> tuple[str, str]:
+    return order["events"][0]["kind"], order["events"][0]["data"]["reason"]
+
+
+def test_an_approval_that_does_not_get_to_odoo_says_why(buy, call, odoo, db, active_user):  # noqa: F811
+    odoo.fails = OdooValidacion("x", "El proveedor: no está en Odoo.")
+    order = buy()
+    assert (order["status"], _told(order)) == ("aprobado", ("no_enviado_a_odoo", "El proveedor: no está en Odoo."))
+    _without_key(db, active_user)
+    order = buy()
+    assert (order["status"], _told(order)) == ("aprobado", ("no_enviado_a_odoo", service.NO_KEY))
+    credenciales.guardar_credencial(db, active_user.id, 77, KEY, None)
+    assert call("POST", f"/{order['id']}/odoo")["status"] == "present"
+
+
+@pytest.mark.parametrize("renewed", [True, False])
+def test_a_refused_key_is_renewed_and_nothing_is_left_half_done(
+    buy, call, refused, odoo, db, active_user, monkeypatch, renewed  # noqa: F811
+):  # fmt: skip
+    path = f"/{buy()['id']}"
+    asked = []
+
+    def issue(user_id, days):
+        asked.append(user_id)
+        if not renewed:
+            raise OdooNoResponde("x", "timeout")
+        odoo.key = "another-key"
+        return {"key": odoo.key, "expiration": None}
+
+    monkeypatch.setattr(provision, "pricing_upsert_user", lambda *_args: 77)
+    monkeypatch.setattr(provision, "pricing_issue_key", issue)
+    monkeypatch.setattr(sync, "_partner_del_gemelo", lambda *_args: 1)
+    odoo.fails = OdooCredencialesInvalidas("x", "internal detail")
+    text = call("POST", f"{path}/cancelar", 503, reason="No va")["error"]["message"]
+    assert (text, asked) == (service.KEY_RENEWED if renewed else service.KEY_REFUSED, [active_user.id])
+    db.expire_all()
+    left = call("GET", path)
+    assert (left["status"], _kinds(left)[0]) == ("aprobado", "enviado_a_odoo")  # the new key was saved, and only that
+    if renewed:
+        assert call("POST", f"{path}/cancelar", reason="No va")["status"] == "cancelado"
 
 
 def test_the_sources_are_those_of_odoo(buy, client, auth_headers):

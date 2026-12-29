@@ -31,21 +31,21 @@ def _saved(db: Session, money: OrderMoney) -> OrderMoney:
 
 
 @router.get("/fuentes-de-fondos", response_model=list[Source])
-def list_sources(_user: Usuario = Depends(_pay)) -> list[Source]:
+def list_sources(db: Session = Depends(get_db), user: Usuario = Depends(_pay)) -> list[Source]:
     """The cajas and banks of Odoo it can be paid from, with their balance."""
-    return supplier_order_odoo.sources()
+    return supplier_order_odoo.sources(db, user)
 
 
 @router.get("/pedidos/{order_id}/odoo", response_model=OrderMoney)
-def get_money(order_id: int, db: Session = Depends(get_db), _user: Usuario = Depends(_see)) -> OrderMoney:
+def get_money(order_id: int, db: Session = Depends(get_db), user: Usuario = Depends(_see)) -> OrderMoney:
     """How the order is in Odoo: its invoice, its payments and what is owed."""
-    return supplier_order_odoo.read(supplier_orders.read(db, order_id))
+    return supplier_order_odoo.read(db, supplier_orders.read(db, order_id), user)
 
 
 @router.post("/pedidos/{order_id}/odoo", response_model=OrderMoney)
 def send_to_odoo(order_id: int, db: Session = Depends(get_db), user: Usuario = Depends(_manage)) -> OrderMoney:
     """Sends an approved one that didn't get there."""
-    return _saved(db, supplier_order_odoo.send(db, order_id, user.id))
+    return _saved(db, supplier_order_odoo.send(db, order_id, user))
 
 
 @router.post("/pedidos/{order_id}/factura", response_model=OrderMoney)
@@ -53,7 +53,7 @@ def enter_bill(
     order_id: int, data: BillIn, db: Session = Depends(get_db), user: Usuario = Depends(_manage)
 ) -> OrderMoney:
     """Enters the supplier's invoice, for the whole order."""
-    return _saved(db, supplier_order_odoo.bill(db, order_id, data.number, data.date.isoformat(), user.id))
+    return _saved(db, supplier_order_odoo.bill(db, order_id, data.number, data.date.isoformat(), user))
 
 
 @router.post("/pedidos/{order_id}/factura/anular", response_model=OrderMoney)
@@ -61,7 +61,7 @@ def undo_bill(
     order_id: int, data: BillUndo, db: Session = Depends(get_db), user: Usuario = Depends(_manage)
 ) -> OrderMoney:
     """Cancels the invoice. What was paid stays paid."""
-    return _saved(db, supplier_order_odoo.undo_bill(db, order_id, data.number, data.reason, user.id))
+    return _saved(db, supplier_order_odoo.undo_bill(db, order_id, data.number, data.reason, user))
 
 
 @router.post("/pedidos/{order_id}/pagos", response_model=OrderMoney)
@@ -76,7 +76,7 @@ def pay_order(
         source_id=data.source_id,
         amount=data.amount,
         day=data.date.isoformat(),
-        user_id=user.id,
+        user=user,
     )
     return _saved(db, money)
 
@@ -90,4 +90,4 @@ def undo_payment(
     user: Usuario = Depends(_pay),
 ) -> OrderMoney:
     """Cancels a payment, and the money goes back to where it left from."""
-    return _saved(db, supplier_order_odoo.undo_payment(db, order_id, position, data.reason, user.id))
+    return _saved(db, supplier_order_odoo.undo_payment(db, order_id, position, data.reason, user))

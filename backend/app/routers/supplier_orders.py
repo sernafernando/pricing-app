@@ -101,7 +101,7 @@ def _saved(db: Session, order: SupplierOrder) -> OrderDetail:
 
 def _approved(db: Session, order: SupplierOrder, user: Usuario) -> OrderDetail:
     db.commit()
-    supplier_order_odoo.send_if_on(db, order, user.id)
+    supplier_order_odoo.send_if_on(db, order, user)
     return _saved(db, order)
 
 
@@ -228,7 +228,7 @@ def cancel_order(
 ) -> OrderDetail:
     """Cancels a draft, a rejected one or an approved one (this one with a reason)."""
     order = supplier_orders.cancel(db, order_id, data.reason, user.id)
-    supplier_order_odoo.cancel_if_sent(order)
+    supplier_order_odoo.cancel_if_sent(db, order, user)
     return _saved(db, order)
 
 
@@ -238,5 +238,5 @@ def correct_order(
 ) -> OrderDetail:
     """Cancels an approved order and answers the one that takes its place."""
     order = supplier_orders.correct(db, order_id, data, user.id)
-    supplier_order_odoo.cancel_if_sent(order.corrects)
+    supplier_order_odoo.cancel_if_sent(db, order.corrects, user)
     return _approved(db, order, user)
