@@ -1,0 +1,174 @@
+"""Pricing's purchases in a branch, over Odoo's own code. Every name and document is INVENTED."""
+
+from odoo.addons.l10n_ar.tests.common import TestArCommon
+from odoo.exceptions import AccessError, UserError
+from odoo.tests import new_test_user, tagged
+
+KEY = "TEST-01"
+DAY = "2026-12-01"
+SUPPLIER, PRODUCT = 999999901, 999999902
+
+
+@tagged("post_install", "-at_install", "pricing_bridge_purchases")
+class TestPricingBridgePurchases(TestArCommon):
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.main = cls.company_ri
+        cls.branch = cls.env["res.company"].create(
+            {
+                "name": "Demo branch",
+                "parent_id": cls.main.id,
+                "country_id": cls.main.country_id.id,
+                "l10n_ar_afip_responsibility_type_id": cls.main.l10n_ar_afip_responsibility_type_id.id,
+            }
+        )
+        if not cls.env["stock.warehouse"].search([("company_id", "=", cls.branch.id)]):
+            cls.env["stock.warehouse"].create({"name": "Demo", "code": "DEMO9", "company_id": cls.branch.id})
+        cls.env["account.journal"].create(
+            {
+                "name": "Demo purchases",
+                "code": "DEMOC",
+                "type": "purchase",
+                "company_id": cls.branch.id,
+                "l10n_latam_use_documents": True,
+                "default_account_id": cls.company_data["default_account_expense"].id,
+            }
+        )
+        cls.caja = cls.env["account.journal"].create(
+            {"name": "Demo caja", "code": "DEMOK", "type": "cash", "company_id": cls.branch.id}
+        )
+        cls.caja.outbound_payment_method_line_ids.payment_account_id = cls.caja.default_account_id
+        cls.supplier = cls.res_partner_adhoc
+        cls.supplier.pricing_supp_id = SUPPLIER
+        cls.product = cls.env["product.product"].create(
+            {"name": "Demo product", "type": "consu", "pricing_item_id": PRODUCT, "purchase_method": "receive"}
+        )
+        cls.user = new_test_user(
+            cls.env,
+            login="pbp_user",
+            groups="base.group_user,pricing_bridge_purchases.group_purchases",
+            company_id=cls.branch.id,
+            company_ids=[(6, 0, cls.branch.ids)],
+        )
+        cls.orders = cls.env["purchase.order"].with_user(cls.user).with_context(allowed_company_ids=cls.branch.ids)
+
+    def _send(self, key=KEY, fingerprint="a", total="121.00"):
+        line = {"item_id": PRODUCT, "name": "Demo", "quantity": 2, "unit_cost": "50", "discount": "0", "vat": "21"}
+        return self.orders.pricing_send(key, fingerprint, {"supplier_id": SUPPLIER, "total": total, "lines": [line]})
+
+    def _pay(self, position=1, amount="121.00", journal=None):
+        return self.orders.pricing_pay(KEY, position, (journal or self.caja).id, amount, DAY)
+
+    def _order(self, key=KEY):
+        return self.env["purchase.order"].search([("pricing_key", "=", key)])
+
+    def _caja(self):
+        return next(s for s in self.orders.pricing_sources() if s["id"] == self.caja.id)["balance"]
+
+    def test_order_invoice_payment(self):
+        state = self._send()
+        self.assertEqual((state["state"], state["owed"], state["paid"]), ("purchase", "121.00", False))
+        order = self._order()
+        self.assertEqual((order.company_id, order.picking_type_id.company_id), (self.branch, self.branch))
+        state = self.orders.pricing_bill(KEY, "1-23", DAY)
+        self.assertEqual([b["number"] for b in state["bills"]], ["00001-00000023"])
+        self.assertEqual((state["owed"], state["paid"]), ("121.00", False))
+        state = self._pay()
+        self.assertEqual((state["owed"], state["paid"], self._caja()), ("0.00", True, "-121.00"))
+        bill = order._pricing_bills()
+        self.assertEqual((bill.amount_residual, bill.company_id), (0, self.branch))
+        self.assertEqual(bill.l10n_latam_document_type_id.code, "1")
+        self.assertEqual(order.pricing_payment_ids.move_id.state, "posted")
+
+    def test_the_payment_may_come_first(self):
+        self._send()
+        self.assertTrue(self._pay()["paid"])
+        state = self.orders.pricing_bill(KEY, "1-24", DAY)
+        self.assertEqual((state["owed"], state["bills"][0]["owed"]), ("0.00", "0.00"))
+
+    def test_repeating_makes_nothing_twice(self):
+        self.assertEqual(self._send(), self._send())
+        self.assertEqual(self.orders.pricing_bill(KEY, "1-25", DAY), self.orders.pricing_bill(KEY, "00001-25", DAY))
+        self.assertEqual(self._pay(amount="21"), self._pay(amount="21"))
+        order = self._order()
+        self.assertEqual((len(order), len(order._pricing_bills()), len(order.pricing_payment_ids)), (1, 1, 1))
+        self.assertEqual(self._caja(), "-21.00")
+
+    def test_what_is_refused(self):
+        self._send()
+        for call in (
+            lambda: self._send(fingerprint="b"),
+            lambda: self._send(key="TEST-02", total="150"),
+            lambda: self._pay(amount="121.01"),
+            lambda: self._pay(position=2),
+            lambda: self._pay(journal=self.company_data["default_journal_cash"]),  # the main company's
+        ):
+            with self.assertRaises(UserError), self.env.cr.savepoint():
+                call()
+        self.assertFalse(self._order("TEST-02"))
+        self.assertEqual(self._caja(), "0.00")
+
+    def test_a_caja_without_its_account_is_refused(self):
+        self._send()
+        self.caja.outbound_payment_method_line_ids.payment_account_id = False
+        self.assertFalse(next(s for s in self.orders.pricing_sources() if s["id"] == self.caja.id)["ready"])
+        with self.assertRaises(UserError), self.env.cr.savepoint():
+            self._pay()
+
+    def test_a_journal_without_documents_is_refused(self):
+        self._send()
+        self.env["account.journal"].search(
+            [("company_id", "=", self.branch.id), ("type", "=", "purchase")]
+        ).l10n_latam_use_documents = False
+        with self.assertRaises(UserError), self.env.cr.savepoint():
+            self.orders.pricing_bill(KEY, "1-26", DAY)
+
+    def test_undoing_brings_everything_back(self):
+        self._send()
+        self.orders.pricing_bill(KEY, "1-27", DAY)
+        self._pay(amount="100")
+        with self.assertRaises(UserError), self.env.cr.savepoint():
+            self.orders.pricing_cancel(KEY)
+        state = self.orders.pricing_undo_payment(KEY, 1)
+        self.assertEqual((state["owed"], state["payments"][0]["undone"], self._caja()), ("121.00", True, "0.00"))
+        self.assertEqual(self._pay(position=2)["owed"], "0.00")
+        self.orders.pricing_undo_payment(KEY, 2)
+        self.assertEqual(self.orders.pricing_undo_bill(KEY, "00001-00000027")["bills"], [])
+        self.assertEqual(self.orders.pricing_bill(KEY, "1-27", DAY)["owed"], "121.00")  # the same number again
+        self.orders.pricing_undo_bill(KEY, "00001-00000027")
+        self.assertEqual(self.orders.pricing_cancel(KEY)["state"], "cancel")
+        self.assertEqual(set(self._order().picking_ids.mapped("state")), {"cancel"})
+        self.assertEqual(self.orders.pricing_cancel("TEST-NONE"), {"state": "absent"})
+
+    def test_only_its_own_user_in_its_own_branch(self):
+        self._send()
+        with self.assertRaises(AccessError):
+            self.orders.with_user(self.env.ref("base.user_admin")).pricing_read([KEY])
+        in_main = new_test_user(
+            self.env,
+            login="pbp_main",
+            groups="base.group_user,pricing_bridge_purchases.group_purchases",
+            company_id=self.main.id,
+            company_ids=[(6, 0, self.main.ids)],
+        )
+        with self.assertRaises(AccessError):
+            self.env["purchase.order"].with_user(in_main).pricing_sources()
+        # It has no right of its own over orders, invoices or payments.
+        for model in ("purchase.order", "account.move", "account.payment"):
+            self.assertFalse(self.env[model].with_user(self.user).has_access("write"))
+
+    def test_the_main_company_does_not_see_it(self):
+        self._send()
+        self.orders.pricing_bill(KEY, "1-28", DAY)
+        self._pay()
+        invoicing = new_test_user(
+            self.env,
+            login="pbp_invoicing",
+            groups="base.group_user,account.group_account_invoice",
+            company_id=self.main.id,
+            company_ids=[(6, 0, self.main.ids)],
+        )
+        order = self._order()
+        for records in (order._pricing_bills(), order.pricing_payment_ids):
+            self.assertFalse(records.with_user(invoicing).search([("id", "in", records.ids)]))
