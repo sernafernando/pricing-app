@@ -150,6 +150,39 @@ class TestPricingBridgePurchases(TestArCommon):
             self._send(key="TEST-LATE")
         self.assertFalse(self._order("TEST-LATE"))
 
+    def test_an_order_deleted_in_odoo_is_not_made_again(self):
+        self._send()
+        self._order().button_cancel()
+        self._order().unlink()
+        with self.assertRaisesRegex(UserError, "borró"), self.env.cr.savepoint():
+            self._send()
+
+    def test_a_balance_is_in_the_currency_of_its_caja(self):
+        usd = self.env.ref("base.USD")
+        usd.active = True
+        dollars = self.env["account.journal"].create(
+            {
+                "name": "Demo USD",
+                "code": "DEMOU",
+                "type": "cash",
+                "company_id": self.branch.id,
+                "currency_id": usd.id,
+            }
+        )
+        other = self.company_data["default_account_expense"]
+        self.env["account.move"].create(
+            {
+                "journal_id": dollars.id,
+                "date": DAY,
+                "line_ids": [
+                    (0, 0, {"account_id": account.id, "currency_id": usd.id, "amount_currency": amount, "balance": pesos})
+                    for account, amount, pesos in ((dollars.default_account_id, 10, 14500), (other, -10, -14500))
+                ],
+            }
+        ).action_post()
+        found = next(s for s in self.orders.pricing_sources() if s["id"] == dollars.id)
+        self.assertEqual((found["currency"], found["balance"]), ("USD", "10.00"))
+
     def test_what_is_touched_by_hand_in_odoo(self):
         self._send()
         self._pay(amount="100")
