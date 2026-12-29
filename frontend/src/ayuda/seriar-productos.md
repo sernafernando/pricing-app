@@ -11,6 +11,8 @@ Sirve para cargar la serie del fabricante de cada unidad que llegó, antes de ve
 La cantidad en stock no se escribe: es la cantidad de series cargadas. Una unidad que llegó y no tiene serie se ve como **Falta la serie** y todavía no se vende.
 
 > La carga de series está apagada hasta que se decida usarla. Mientras tanto la pantalla lo avisa y no hay nada para cargar: las series se siguen cargando en GBP.
+>
+> También se puede encender **solo para los productos de prueba** (los PRUEBA-): entonces aparecen acá las compras y las ventas de esos productos, y las reales siguen igual que con la carga apagada.
 
 ## Cómo se usa
 

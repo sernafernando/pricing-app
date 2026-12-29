@@ -4,17 +4,20 @@ OFF until `serials.since` holds a date (`scripts/serials_switch`). It takes the 
 that day, which are written down then (`serials.open_purchases`), and the ones counted since: the units of the others
 have their serial in GBP, and nobody scans them again, even if GBP reopens one for a moment. A purchase without an order of
 GBP has no lines, so nobody knows how many units of each product came: it can't be serialised.
+
+With «trial» after the date it is on only for the trial products: a purchase that brings none of them is as with it off.
 """
 
 from __future__ import annotations
 
 from collections import defaultdict
 from collections.abc import Sequence
+from dataclasses import dataclass
 from datetime import date, datetime, time
 from typing import Optional
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import ColumnElement, Select, Subquery, exists, func, or_, select
+from sqlalchemy import ColumnElement, Select, Subquery, and_, exists, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.core.constants import BUSINESS_TIMEZONE
@@ -23,12 +26,15 @@ from app.models.operador import Operador
 from app.models.operador_config_tab import OperadorConfigTab
 from app.models.pedido_compra import PedidoCompra
 from app.models.pedido_compra_ingresos import PedidoCompraIngreso
+from app.models.pedido_compra_oc import PedidoCompraOc
 from app.models.proveedor import Proveedor
+from app.models.purchase_order_detail import PurchaseOrderDetail
 from app.models.serial_unit import SerialUnit
 from app.models.tb_item import TBItem
+from app.models.trial_product import FIRST_TRIAL_ITEM
 from app.models.usuario import Usuario
 from app.schemas.serial_units import PurchaseOut, PurchasesOut, PurchaseSummary, SerialLineOut, UnitOut, WaitingProduct
-from app.services import serial_units
+from app.services import serial_units, trial_products
 from app.services.combos.componentes import exigir_combos_disponibles
 from app.services.serial_units import LineUnits, PurchaseLine, SerialsRefused
 
@@ -37,7 +43,8 @@ SINCE = "serials.since"
 OPEN = "serials.open_purchases"
 PIN_TAB = ("scan", "/seriar-productos")
 MAX_PURCHASES = 100
-_SINCE_IS = "Seriar productos: desde qué día se cargan series en Pricing. Vacío = apagado."
+_SINCE_IS = "Seriar productos: desde qué día se cargan series en Pricing. Con «trial», solo de prueba. Vacío = apagado."
+_ONLY_TRIAL = "trial"
 _OFF = "La carga de series todavía no está encendida"
 _NO_ORDER = (
     "Esta compra no tiene orden en GBP: no se sabe cuántas unidades llegaron de cada producto, y no se puede seriar"
@@ -48,26 +55,88 @@ class SerialsOff(Exception):
     """Nobody has turned it on, or that purchase is from before."""
 
 
-def since(db: Session) -> Optional[date]:
-    """The day it was turned on; None while it is off."""
-    return _day(db, select(Configuracion.valor).where(Configuracion.clave == SINCE))
+class OtherWay(Exception):
+    """It is on for everything and it was asked for the trial products only, or the other way round."""
 
 
-def since_until_saved(db: Session) -> Optional[date]:
-    """`since`, and nobody turns it off until the caller commits: `turn_off` waits, and then sees what was saved. The
+@dataclass(frozen=True)
+class Switch:
+    """Turned on: from which day, and whether only for the trial products. Then everything that is real goes on as with
+    it off, purchase by purchase (`on_for`) and sale by sale (`sale_units`)."""
+
+    since: date
+    only_trial: bool
+
+
+def switch(db: Session) -> Optional[Switch]:
+    """None while it is off."""
+    return _read(db, select(Configuracion.valor).where(Configuracion.clave == SINCE))
+
+
+def switch_until_saved(db: Session) -> Optional[Switch]:
+    """`switch`, and nobody turns it off until the caller commits: `turn_off` waits, and then sees what was saved. The
     first lock the caller takes. The ones that load or scan don't wait for each other."""
-    return _day(db, select(Configuracion.valor).where(Configuracion.clave == SINCE).with_for_update(read=True))
+    return _read(db, select(Configuracion.valor).where(Configuracion.clave == SINCE).with_for_update(read=True))
 
 
-def _day(db: Session, query: Select) -> Optional[date]:
-    value = db.scalar(query)
-    return date.fromisoformat(value) if value else None
+def _read(db: Session, query: Select) -> Optional[Switch]:
+    day, _, only = (db.scalar(query) or "").partition(" ")
+    return Switch(date.fromisoformat(day), only == _ONLY_TRIAL) if day else None
 
 
-def turn_on(db: Session, day: Optional[date] = None) -> None:
-    """From that day, or from today. Already on, it keeps its day and its purchases, or the ones being loaded would leave
-    the screen. The caller commits."""
-    started = since(db)
+def since(db: Session) -> Optional[date]:
+    """The day it was turned on, for everything or not; None while it is off."""
+    on = switch(db)
+    return on and on.since
+
+
+def on_for(db: Session, pedido_id: int) -> bool:
+    """It is on for that purchase: with it only for the trial products, not for a real one."""
+    on = switch(db)
+    if on is None or not on.only_trial:
+        return on is not None
+    return bool(db.scalar(select(_of_trial_products()).where(PedidoCompra.id == pedido_id)))
+
+
+def _of_trial_products() -> ColumnElement[bool]:
+    """The purchase brings trial products: in its orders, or already counted."""
+    ordered = (
+        select(PurchaseOrderDetail.pod_id)
+        .outerjoin(
+            PedidoCompraOc,
+            and_(
+                PedidoCompraOc.oc_comp_id == PurchaseOrderDetail.comp_id,
+                PedidoCompraOc.oc_bra_id == PurchaseOrderDetail.bra_id,
+                PedidoCompraOc.oc_poh_id == PurchaseOrderDetail.poh_id,
+            ),
+        )
+        .where(
+            PurchaseOrderDetail.item_id >= FIRST_TRIAL_ITEM,
+            or_(
+                PedidoCompraOc.pedido_id == PedidoCompra.id,
+                and_(
+                    PedidoCompra.oc_comp_id == PurchaseOrderDetail.comp_id,
+                    PedidoCompra.oc_bra_id == PurchaseOrderDetail.bra_id,
+                    PedidoCompra.oc_poh_id == PurchaseOrderDetail.poh_id,
+                ),
+            ),
+        )
+        .correlate(PedidoCompra)
+    )
+    counted = select(PedidoCompraIngreso.id).where(
+        PedidoCompraIngreso.pedido_id == PedidoCompra.id, PedidoCompraIngreso.item_id >= FIRST_TRIAL_ITEM
+    )
+    return or_(ordered.exists(), counted.correlate(PedidoCompra).exists())
+
+
+def turn_on(db: Session, day: Optional[date] = None, only_trial: bool = False) -> None:
+    """From that day, or from today; `only_trial`: only for the trial products. Already on, it keeps its day and its
+    purchases, or the ones being loaded would leave the screen. `OtherWay`: it is on the other way, and only turning it
+    off settles what was waiting. The caller commits."""
+    on = switch(db)
+    if on is not None and on.only_trial != only_trial:
+        raise OtherWay
+    started = on and on.since
     if started is None:
         counted = _counted()
         still_open = db.scalars(
@@ -83,7 +152,7 @@ def turn_on(db: Session, day: Optional[date] = None) -> None:
             "Seriar productos: las compras contadas y sin controlar cuando se encendió.",
         )
     day = day or started or datetime.now(ZoneInfo(BUSINESS_TIMEZONE)).date()
-    _write(db, SINCE, day.isoformat(), _SINCE_IS)
+    _write(db, SINCE, f"{day} {_ONLY_TRIAL}" if only_trial else day.isoformat(), _SINCE_IS)
 
 
 def turn_off(db: Session) -> list[int]:
@@ -163,9 +232,15 @@ def products(db: Session, query: str = "") -> list[WaitingProduct]:
         rows = rows.where(
             or_(TBItem.item_code.icontains(query, autoescape=True), TBItem.item_desc.icontains(query, autoescape=True))
         )
+    trial = [
+        (item_id, code, name)
+        for item_id, (code, name) in sorted(trial_products.names(db, missing).items())
+        if query.lower() in f"{code} {name}".lower()
+    ]
+    real = db.execute(rows.order_by(TBItem.item_desc, TBItem.item_id).limit(MAX_PURCHASES)).tuples()
     return [
         WaitingProduct(item_id=item_id, code=code or str(item_id), name=name or str(item_id), missing=missing[item_id])
-        for item_id, code, name in db.execute(rows.order_by(TBItem.item_desc, TBItem.item_id).limit(MAX_PURCHASES))
+        for item_id, code, name in [*trial, *real]
     ]
 
 
@@ -182,6 +257,8 @@ def purchase(db: Session, pedido_id: int) -> PurchaseOut:
     ).first()
     if row is None:
         raise SerialsOff("Esa compra no existe")
+    if not on_for(db, pedido_id):
+        raise SerialsOff(_OFF)
     *head, ours = row
     if row.first is None:
         raise SerialsOff(_NO_ORDER if row.PedidoCompra.oc_poh_id is None else "Depósito todavía no contó esta compra")
@@ -194,14 +271,16 @@ def purchase(db: Session, pedido_id: int) -> PurchaseOut:
 
 
 def takes(db: Session, pedido_id: int) -> bool:
-    """It is on, and that purchase's serials are loaded here."""
+    """It is on, and that purchase's serials are loaded here. One nobody counted yet will be, unless it is controlled:
+    then GBP counted it, and has its serials."""
     start = since(db)
-    if start is None:
+    if start is None or not on_for(db, pedido_id):
         return False
     counted = _counted()
+    to_count = and_(counted.c.first.is_(None), PedidoCompra.estado != "controlado")
     return bool(
         db.scalar(
-            select(func.coalesce(_of_this_screen(db, start, counted), False))
+            select(or_(to_count, func.coalesce(_of_this_screen(db, start, counted), False)))
             .select_from(PedidoCompra)
             .outerjoin(counted, counted.c.pedido_id == PedidoCompra.id)
             .where(PedidoCompra.id == pedido_id)
@@ -236,6 +315,8 @@ def take_out(db: Session, unit_id: int, user: Usuario, operador_id: Optional[int
     unit = serial_units.take_out(db, unit_id, user, operador_id)
     if unit.pedido_id is None:
         raise SerialsRefused("La compra de esa serie ya no existe")
+    if not on_for(db, unit.pedido_id):
+        raise SerialsOff("La carga de series está apagada")
     return unit.pedido_id
 
 
@@ -247,11 +328,13 @@ def _of_this_screen(db: Session, start: date, counted: Subquery) -> ColumnElemen
     """It was not controlled when this was turned on: it was written down then, something was counted since, or it
     already had serials loaded here. Its state of now says nothing: GBP can reopen an old one."""
     still_open = db.scalar(select(Configuracion.valor).where(Configuracion.clave == OPEN)) or ""
-    return or_(
+    ours = or_(
         PedidoCompra.id.in_([int(i) for i in still_open.split(",") if i]),
         counted.c.last >= _midnight(start),
         exists().where(SerialUnit.pedido_id == PedidoCompra.id),
     )
+    on = switch(db)
+    return and_(ours, _of_trial_products()) if on and on.only_trial else ours
 
 
 def _counted() -> Subquery:
@@ -288,7 +371,7 @@ def _lines(db: Session, counted: Sequence[LineUnits]) -> list[SerialLineOut]:
                 TBItem.item_id.in_(items), TBItem.comp_id == 1
             )
         )
-    }
+    } | trial_products.names(db, items)
     units: dict[PurchaseLine, list[UnitOut]] = defaultdict(list)
     for unit in db.scalars(
         select(SerialUnit)

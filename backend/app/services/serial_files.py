@@ -32,7 +32,7 @@ from app.models.serial_unit import SerialUnit
 from app.models.tb_item import TBItem
 from app.models.usuario import Usuario
 from app.schemas.serial_units import Choice, FileColumn, FileOut, LeftOut, ProductOption, PurchaseOption
-from app.services import recepcion_service, serial_loading, serial_units
+from app.services import recepcion_service, serial_loading, serial_units, trial_products
 from app.services.serial_units import LineUnits, SerialsRefused, TooManySerials
 
 MAX_BYTES = 5 * 1024 * 1024
@@ -262,6 +262,11 @@ def _targets(
         products[(code or "").upper() if item_id is None else ""][found] = name or str(found)
         if item_id is not None:
             columns[0].ean = code or str(found)
+    if item_id is None:
+        for code, (found, name) in trial_products.by_ean(db, eans).items():
+            products[code][found] = name
+    for found, (code, name) in trial_products.names(db, [item_id or 0]).items():
+        products[""][found], columns[0].ean = name, code
     waiting: dict[int, dict[int, list[LineUnits]]] = defaultdict(lambda: defaultdict(list))
     for units in serial_loading.waiting(db, [found for group in products.values() for found in group]):
         waiting[units.line.item_id][units.line.pedido_id].append(units)

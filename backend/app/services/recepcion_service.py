@@ -54,7 +54,7 @@ from app.schemas.recepcion import (
     SaldosResponse,
     SerialsSummary,
 )
-from app.services import serial_loading, serial_units
+from app.services import serial_loading, serial_units, trial_products
 from app.services.combos.componentes import CombosNoSincronizados
 from app.services.oc_recibido import sobrantes_por_pod
 from app.services.sell_in import order_sell_ins
@@ -278,6 +278,7 @@ def computar_saldos(session: Session, pedido: PedidoCompra) -> SaldosResponse:
 
     lineas: list[SaldoLineaResponse] = []
     oc_rows = session.execute(stmt_lineas, lineas_params).all()
+    trial = trial_products.names(session, [int(row[4]) for row in oc_rows if row[4] is not None])
     for row in oc_rows:
         oc_comp_id = int(row[0])
         oc_bra_id = int(row[1])
@@ -290,6 +291,8 @@ def computar_saldos(session: Session, pedido: PedidoCompra) -> SaldosResponse:
         pod_confirmedqty = Decimal(str(row[8] or 0))
         raw_nombre: str | None = row[9]
         item_code: str | None = row[10]
+        if item_id in trial:
+            item_code, raw_nombre = trial[item_id]
         item_nombre = raw_nombre if raw_nombre is not None else (str(item_id) if item_id is not None else None)
 
         recibido_pricing = recibido_by_oc_pod.get((oc_poh_id, pod_id), Decimal("0"))
@@ -512,7 +515,7 @@ def registrar_ingresos(
     # Step 3 — filter non-zero lines
     lineas_validas: list[IngresoLinea] = [l for l in request.lineas if l.cantidad_recibida > Decimal("0")]
     # With serials the count is saved half way ("Guardar y seguir después"): what is missing can be said afterwards.
-    with_serials = serial_loading.since(session) is not None
+    with_serials = serial_loading.on_for(session, int(pedido.id))
     says_missing = (
         with_serials
         and pedido.estado == "recibido"
@@ -1014,7 +1017,7 @@ def deshacer_recibido(
         )
 
     _refuse_with_serials(session, pedido)
-    if serial_loading.since(session) is not None and serial_units.of_purchase(session, int(pedido.id)):
+    if serial_loading.on_for(session, int(pedido.id)) and serial_units.of_purchase(session, int(pedido.id)):
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="Depósito ya contó unidades de esta compra. Abrila y tocá «Revertir control» antes de deshacerla.",
@@ -1112,7 +1115,7 @@ def _undo_control(
     _validar_no_servicio(pedido)
     waits_for_serials = pedido.estado == "recibido" and (
         bool(taken_out)
-        or (serial_loading.since(session) is not None and bool(serial_units.of_purchase(session, int(pedido.id))))
+        or (serial_loading.on_for(session, int(pedido.id)) and bool(serial_units.of_purchase(session, int(pedido.id))))
     )
     if pedido.estado not in {"controlado", "con_faltantes"} and not waits_for_serials:
         raise HTTPException(
