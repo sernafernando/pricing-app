@@ -40,6 +40,12 @@ describe('Ventas por fuera routes', () => {
     );
   });
 
+  it('odoo-roadmap N: the new purchases open only with the permission of the trial products', () => {
+    expect(appSource).toMatch(
+      /\{ path: '\/administracion\/compras-nuevas', component: ComprasNuevas, permiso: 'ventas_fuera\.use_trial_products' \}/,
+    );
+  });
+
   it('S4: the excluded-salespeople admin keeps its own route with the old tab permission', () => {
     expect(appSource).toMatch(
       /\{ path: '\/dashboard-ventas-fuera\/vendedores-excluidos', component: VendedoresExcluidos, permiso: 'ventas_fuera\.ver_dashboard' \}/,

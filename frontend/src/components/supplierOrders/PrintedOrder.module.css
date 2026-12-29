@@ -1,0 +1,93 @@
+.sheet {
+  display: none;
+}
+
+@media print {
+  /* Only the sheet, black on white whatever the theme. With `:has`, so nothing else the app prints is touched. */
+  :global(body):has(> .sheet) > *:not(.sheet) {
+    display: none;
+  }
+
+  :global(html):has(.sheet),
+  :global(body):has(> .sheet) {
+    color-scheme: light;
+    background: Canvas !important;
+  }
+
+  .sheet {
+    display: block;
+    color-scheme: light;
+    color: CanvasText;
+    background: Canvas;
+    font-size: 13px;
+  }
+
+  .sheet header {
+    display: flex;
+    justify-content: space-between;
+    gap: 24px;
+    margin-bottom: 20px;
+    padding-bottom: 12px;
+    border-bottom: 2px solid CanvasText;
+  }
+
+  .sheet h1 {
+    margin: 0;
+    font-size: 20px;
+    color: inherit;
+  }
+
+  .sheet p {
+    margin: 6px 0;
+    color: inherit;
+  }
+
+  .sheet table {
+    width: 100%;
+    margin: 20px 0;
+    border-collapse: collapse;
+  }
+
+  .sheet tr {
+    break-inside: avoid;
+  }
+
+  .sheet th,
+  .sheet td {
+    padding: 6px;
+    border-bottom: 1px solid GrayText;
+    color: inherit;
+    background: none;
+  }
+
+  .sheet th {
+    text-align: center;
+  }
+
+  .sheet td:nth-child(n + 3) {
+    text-align: right;
+    white-space: nowrap;
+  }
+
+  .sheet dl {
+    display: grid;
+    justify-content: end;
+    gap: 4px;
+    break-inside: avoid;
+  }
+
+  .sheet dl div {
+    display: flex;
+    justify-content: space-between;
+    gap: 40px;
+  }
+
+  .sheet dd {
+    margin: 0;
+  }
+
+  .sheet dl div:last-child {
+    font-size: 15px;
+    font-weight: 700;
+  }
+}

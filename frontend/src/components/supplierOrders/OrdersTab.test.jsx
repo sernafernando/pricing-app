@@ -1,0 +1,208 @@
+import { beforeEach, expect, it, vi } from 'vitest';
+import { render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { MemoryRouter } from 'react-router-dom';
+import OrdersTab from './OrdersTab';
+import api from '../../services/api';
+import { answer, detailOf, ORDERS } from '../../test/supplierOrdersFixtures';
+
+const permissions = vi.hoisted(() => ({ all: new Set() }));
+vi.mock('../../contexts/PermisosContext', () => ({
+  usePermisos: () => ({ tienePermiso: (code) => permissions.all.has(code) }),
+}));
+vi.mock('../../services/api', () => ({ default: { get: vi.fn(), post: vi.fn(), put: vi.fn() } }));
+
+const URL = '/administracion/compras-nuevas/pedidos';
+const MANAGE = 'administracion.gestionar_ordenes_compra';
+const APPROVE = 'administracion.aprobar_ordenes_compra';
+const RATE = 'administracion.ajustar_cc_proveedor_manual';
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  permissions.all = new Set([MANAGE, APPROVE, RATE]);
+  api.get.mockImplementation(async (url) => ({ data: answer(url) }));
+  api.post.mockResolvedValue({ data: detailOf(ORDERS[0]) });
+  api.put.mockResolvedValue({ data: detailOf(ORDERS[0]) });
+});
+
+const open = async (path = '/') => {
+  render(<MemoryRouter initialEntries={[path]}><OrdersTab /></MemoryRouter>);
+  await screen.findByText(ORDERS[0].number);
+};
+const row = (id) => screen.getByText(ORDERS.find((o) => o.id === id).number).closest('tr');
+const actions = (id) => within(row(id)).getAllByRole('button').map((b) => b.getAttribute('aria-label'));
+const press = (name, where = screen) => userEvent.click(where.getByRole('button', { name }));
+const lists = () => api.get.mock.calls.filter(([url]) => url === URL).map(([, config]) => config.params);
+
+it('each state offers its steps', async () => {
+  await open();
+  expect(actions(14)).toEqual(['Ver detalle', 'Editar', 'Enviar a aprobación', 'Cancelar']);
+  expect(actions(13)).toEqual(['Ver detalle', 'Aprobar', 'Rechazar']);
+  expect(actions(12)).toEqual(['Ver detalle', 'Cancelar']);
+  expect(actions(10)).toEqual(['Ver detalle', 'Reabrir']);
+});
+
+it('who only sees has no actions', async () => {
+  permissions.all = new Set();
+  await open();
+  for (const { id } of ORDERS) expect(actions(id)).toEqual(['Ver detalle']);
+  expect(screen.queryByRole('button', { name: 'Nuevo pedido' })).toBeNull();
+});
+
+it('the cancelled ones are left out until they are asked for, and a filter goes back to the first page', async () => {
+  await open();
+  expect(lists()).toEqual([{ exclude_status: 'cancelado', page: 1, page_size: 50 }]);
+  await userEvent.selectOptions(screen.getByLabelText('Filtrar por estado'), 'cancelado');
+  await waitFor(() => expect(lists().at(-1)).toEqual({ status: 'cancelado', page: 1, page_size: 50 }));
+});
+
+it('a list that fails says so and is not shown as empty', async () => {
+  api.get.mockImplementation(async (url) => {
+    if (url === URL) throw new Error('down');
+    return { data: answer(url) };
+  });
+  render(<MemoryRouter><OrdersTab /></MemoryRouter>);
+  expect(await screen.findByRole('alert')).toHaveTextContent('No se pudieron leer los pedidos');
+  expect(screen.queryByText(/No hay pedidos/)).toBeNull();
+});
+
+it('approving runs its step and reads the list again; a refusal is shown', async () => {
+  await open();
+  await press('Aprobar', within(row(13)));
+  expect(api.post).toHaveBeenCalledWith(`${URL}/13/aprobar`, {});
+  await waitFor(() => expect(lists()).toHaveLength(2));
+  api.post.mockRejectedValue({ response: { data: { error: { message: 'El pedido ya está aprobado' } } } });
+  await press('Aprobar', within(row(13)));
+  expect(await screen.findByRole('alert')).toHaveTextContent('El pedido ya está aprobado');
+});
+
+it('rejecting asks what to do and why', async () => {
+  await open();
+  await press('Rechazar', within(row(13)));
+  const dialog = screen.getByRole('dialog', { name: 'Rechazar pedido' });
+  await press('Confirmar', within(dialog));
+  expect(api.post).not.toHaveBeenCalled();
+  await userEvent.selectOptions(within(dialog).getByLabelText('Acción'), 'cancelar_definitivo');
+  await userEvent.type(within(dialog).getByLabelText('Motivo'), 'Está caro');
+  await press('Confirmar', within(dialog));
+  expect(api.post).toHaveBeenCalledWith(`${URL}/13/rechazar`, { action: 'cancelar_definitivo', reason: 'Está caro' });
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+});
+
+it('a new order is made with its products, and the total is never sent', async () => {
+  await open();
+  await press('Nuevo pedido');
+  const dialog = screen.getByRole('dialog', { name: 'Nuevo pedido' });
+  const field = (name) => within(dialog).getByLabelText(name);
+  await userEvent.selectOptions(field('Empresa *'), 'Empresa Demo');
+  await userEvent.selectOptions(field('Proveedor *'), 'Proveedor de Prueba 1');
+  await press('Crear pedido', within(dialog));
+  expect(within(dialog).getByRole('alert')).toHaveTextContent('Agregá al menos un producto');
+  await userEvent.selectOptions(field('Moneda *'), 'USD');
+  await userEvent.type(field('Agregar producto'), 'teclado');
+  await userEvent.click(await within(dialog).findByRole('button', { name: /Teclado de prueba/ }));
+  await userEvent.clear(field('Cantidad de Teclado de prueba'));
+  await userEvent.type(field('Cantidad de Teclado de prueba'), '2');
+  await userEvent.type(field('Costo de Teclado de prueba'), '10.5');
+  expect(within(dialog).getByText('US$25,41')).toBeInTheDocument(); // 21 and its 21 %
+  await press('Crear pedido', within(dialog));
+  expect(api.post).toHaveBeenCalledWith(URL, {
+    company_id: 1,
+    supplier_id: 900000001,
+    currency: 'USD',
+    exchange_rate: null,
+    lines: [{ item_id: 900000003, warehouse_id: 1, quantity: 2, unit_cost: '10.5', discount: '0' }],
+    payment_terms: null,
+    payment_date: null,
+    needs_pickup: false,
+    invoice_number: null,
+    invoice_documents: null,
+    order_documents: null,
+    notes: null,
+  });
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+});
+
+it('a draft is edited with what it had', async () => {
+  await open();
+  await press('Editar', within(row(14)));
+  const dialog = await screen.findByRole('dialog', { name: `Editar pedido ${ORDERS[0].number}` });
+  expect(within(dialog).getByLabelText('Cantidad de Mouse de prueba')).toHaveValue(5);
+  await press('Quitar Mouse de prueba', within(dialog));
+  await press('Guardar cambios', within(dialog));
+  const [url, sent] = api.put.mock.calls[0];
+  expect(url).toBe(`${URL}/14`);
+  expect(sent).toMatchObject({ exchange_rate: '1450', supplier_id: 900000001, notes: 'Pasa a buscarlo Ana' });
+  expect(sent.lines).toHaveLength(2);
+});
+
+it('the detail of an approved one: products, the payment from Odoo, printing and correcting', async () => {
+  await open('/?pedido=12');
+  const dialog = await screen.findByRole('dialog', { name: `Pedido ${ORDERS[2].number}` });
+  expect(await within(dialog).findByText('Productos (3)')).toBeInTheDocument();
+  expect(within(dialog).getByText('Viene de Odoo.')).toBeInTheDocument();
+  expect(within(dialog).getByText('US$763,05')).toBeInTheDocument();
+  expect(within(dialog).getByRole('button', { name: 'Imprimir' })).toBeInTheDocument();
+  expect(within(dialog).getByRole('button', { name: 'Corregir' })).toBeInTheDocument();
+});
+
+it('only an approved one is printed or corrected', async () => {
+  await open('/?pedido=14');
+  const dialog = await screen.findByRole('dialog', { name: `Pedido ${ORDERS[0].number}` });
+  await within(dialog).findByText('Productos (3)');
+  expect(within(dialog).queryByRole('button', { name: 'Imprimir' })).toBeNull();
+  expect(within(dialog).queryByRole('button', { name: 'Corregir' })).toBeNull();
+});
+
+it('prints a sheet for the supplier, without the notes nor who made it', async () => {
+  const print = vi.spyOn(window, 'print').mockImplementation(() => {});
+  await open('/?pedido=12');
+  await userEvent.click(await screen.findByRole('button', { name: 'Imprimir' }));
+  expect(print).toHaveBeenCalledTimes(1);
+  const sheet = document.querySelector('[data-print-sheet]');
+  for (const text of ['Orden de compra', ORDERS[2].number, 'Demo SA', '30-00000000-7', 'Proveedor de Prueba 1', 'US$763,05']) {
+    expect(sheet).toHaveTextContent(text);
+  }
+  expect(sheet).not.toHaveTextContent('Ana');
+  window.dispatchEvent(new Event('afterprint'));
+  await waitFor(() => expect(document.querySelector('[data-print-sheet]')).toBeNull());
+});
+
+it('dollars approved without a rate: it is loaded afterwards, with a reason', async () => {
+  await open('/?pedido=11');
+  await userEvent.click(await screen.findByRole('button', { name: 'Editar TC' }));
+  await userEvent.type(screen.getByLabelText('Nuevo TC (ARS/USD)'), '1450.5');
+  await press('Fijar TC');
+  expect(api.put).not.toHaveBeenCalled(); // the reason is missing
+  await userEvent.type(screen.getByLabelText('Motivo *'), 'Faltaba');
+  await press('Fijar TC');
+  expect(api.put).toHaveBeenCalledWith(`${URL}/11/tipo-cambio`, { exchange_rate: '1450.5', reason: 'Faltaba' });
+});
+
+it('the rate asks for its own permission', async () => {
+  permissions.all = new Set([MANAGE, APPROVE]);
+  await open('/?pedido=11');
+  await screen.findByText('Productos (3)');
+  expect(screen.queryByRole('button', { name: 'Editar TC' })).toBeNull();
+});
+
+it('correcting says when it has to be approved again, and sends the products only if they changed', async () => {
+  await open('/?pedido=12');
+  await userEvent.click(await screen.findByRole('button', { name: 'Corregir' }));
+  const dialog = screen.getByRole('dialog', { name: `Corregir pedido ${ORDERS[2].number}` });
+  api.post.mockResolvedValue({ data: detailOf({ ...ORDERS[0], id: 13 }) });
+  await userEvent.type(within(dialog).getByLabelText('Motivo de la corrección *'), 'Me equivoqué');
+  expect(within(dialog).getByText(/sigue aprobado/i)).toBeInTheDocument();
+  await userEvent.clear(within(dialog).getByLabelText('Cantidad de Mouse de prueba'));
+  await userEvent.type(within(dialog).getByLabelText('Cantidad de Mouse de prueba'), '8');
+  expect(within(dialog).getByText(/hay que aprobarlo de nuevo/i)).toBeInTheDocument();
+  await userEvent.clear(within(dialog).getByLabelText('Cantidad de Mouse de prueba'));
+  await userEvent.type(within(dialog).getByLabelText('Cantidad de Mouse de prueba'), '5');
+  await press('Crear versión corregida', within(dialog));
+  const [url, sent] = api.post.mock.calls[0];
+  expect(url).toBe(`${URL}/12/corregir`);
+  expect(sent).not.toHaveProperty('lines');
+  expect(sent.reason).toBe('Me equivoqué');
+  // The one that takes its place is opened.
+  expect(await screen.findByRole('dialog', { name: `Pedido ${ORDERS[1].number}` })).toBeInTheDocument();
+});

@@ -1,0 +1,38 @@
+.narrow {
+  width: 64px;
+  text-align: right;
+}
+
+.wide {
+  width: 96px;
+  text-align: right;
+}
+
+.totals {
+  display: grid;
+  justify-content: end;
+  gap: var(--spacing-xs);
+  margin: var(--spacing-sm) 0 0;
+  font-size: var(--font-sm);
+  color: var(--cf-text-secondary);
+}
+
+.totals > div {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--spacing-xl);
+}
+
+.totals dd {
+  margin: 0;
+}
+
+.total {
+  font-weight: 700;
+  color: var(--cf-text-primary);
+}
+
+/* Wider than today's forms: the table of products goes inside. */
+.dialog.dialog {
+  max-width: 860px;
+}

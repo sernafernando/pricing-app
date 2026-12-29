@@ -21,7 +21,10 @@ def _storable(value: str) -> str:
 
 
 Text = Annotated[str, AfterValidator(_storable)]
-Reason = Annotated[Text, StringConstraints(strip_whitespace=True, min_length=1, max_length=1000)]
+# The constraints go before the check: after it, pydantic does not strip.
+Reason = Annotated[
+    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1000), AfterValidator(_storable)
+]
 # Bounds that keep the biggest order inside its columns.
 Lines = Annotated[list["LineIn"], Field(min_length=1, max_length=200)]
 
@@ -79,7 +82,7 @@ class OrderUpdate(_Changes):
 
 
 class OrderCorrect(_Changes):
-    reason: Annotated[Text, StringConstraints(strip_whitespace=True, min_length=5, max_length=1000)]
+    reason: Annotated[Reason, Field(min_length=5)]
 
 
 class RateChange(_In):
