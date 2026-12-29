@@ -16,7 +16,8 @@ const NOTHING_THERE = {
   off: 'La conexión con Odoo no está configurada.',
   dollars: 'En dólares todavía no se manda a Odoo.',
   absent: 'Todavía no está en Odoo.',
-  cancelled: 'Está cancelado en Odoo.',
+  // Its cancellation, or its correction, got to Odoo and the answer was lost: here nothing changed.
+  cancelled: 'En Odoo ya está cancelado, pero acá sigue aprobado: la cancelación quedó por la mitad. Cancelalo de nuevo para terminarla.',
 };
 const pesos = (amount) => formatMoneda(amount, 'ARS');
 
@@ -61,6 +62,11 @@ export default function OrderMoney({ orderId, number, onChanged }) {
     setOpen(null);
     onChanged();
   };
+  const cancel = async (body) => {
+    await api.post(`${path}/cancelar`, body);
+    setOpen(null);
+    onChanged();
+  };
   // After closing a dialog that failed, too: Odoo may have done it without its answer arriving.
   const close = () => {
     setOpen(null);
@@ -98,6 +104,10 @@ export default function OrderMoney({ orderId, number, onChanged }) {
             <Send size={12} /> {sending ? 'Enviando...' : 'Enviar a Odoo'}
           </button>
         )}
+        {money.status === 'cancelled' && canManage && (
+          <button type="button" className={styles.btnGhost} onClick={() => setOpen('cancel')}><Ban size={12} /> Cancelar pedido</button>
+        )}
+        {open === 'cancel' && <ReasonDialog title="Cancelar pedido aprobado" onConfirm={cancel} onClose={close} />}
       </div>
     );
   }

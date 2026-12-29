@@ -15,6 +15,7 @@ import styles from '../compras/TabPedidosCompra.module.css';
 import OrderDetail from './OrderDetail';
 import OrderForm from './OrderForm';
 import ReasonDialog from './ReasonDialog';
+import SlowApproval from './SlowApproval';
 import { day, URL } from './orderFields';
 
 const PAGE_SIZE = 50;
@@ -92,7 +93,7 @@ export default function OrdersTab() {
   const [list, setList] = useState(null);
   const [error, setError] = useState(null);
   const [stepError, setStepError] = useState(null);
-  const [running, setRunning] = useState(null); // the id of the order whose step is running
+  const [running, setRunning] = useState([]); // {id, number, path} of each step that is running: approving may take
   const [form, setForm] = useState(null); // {order}
   const [asking, setAsking] = useState(null); // {order, step, title, reject}
 
@@ -149,14 +150,15 @@ export default function OrdersTab() {
     );
 
   const step = async (order, path) => {
-    setRunning(order.id);
+    setRunning((now) => [...now, { id: order.id, number: order.number, path }]);
     setStepError(null);
     try {
       await api.post(`${URL}/${order.id}/${path}`, {});
     } catch (err) {
-      setStepError(apiErrorMessage(err, `No se pudo cambiar el pedido ${order.number}.`));
+      const unknown = `No llegó la respuesta del pedido ${order.number}: mirá en la lista cómo quedó.`;
+      setStepError(apiErrorMessage(err, err.response ? `No se pudo cambiar el pedido ${order.number}.` : unknown));
     }
-    setRunning(null);
+    setRunning((now) => now.filter((one) => one.id !== order.id));
     readAgain(); // after a refusal too: somebody else may have moved it
   };
 
@@ -190,7 +192,7 @@ export default function OrdersTab() {
         {[[Eye, 'Ver detalle', styles.iconBtn, () => show(order.id)], ...(steps[order.status] || [])].map((action) => {
           const [Icon, label, look, run] = action;
           return (
-            <button key={label} type="button" className={look} onClick={run} disabled={running === order.id} aria-label={label} title={label}>
+            <button key={label} type="button" className={look} onClick={run} disabled={running.some((one) => one.id === order.id)} aria-label={label} title={label}>
               <Icon size={14} />
             </button>
           );
@@ -211,6 +213,7 @@ export default function OrdersTab() {
   const search = (name, placeholder) => (
     <SearchInput value={filters[name]} onChange={(text) => filter(name, text)} placeholder={placeholder} size="sm" className={styles.searchWrapper} />
   );
+  const approving = running.filter((one) => one.path === 'aprobar').map((one) => one.number);
   const pages = Math.ceil((list?.total ?? 0) / PAGE_SIZE);
   const { companies, suppliers, creators } = options ?? NO_OPTIONS;
 
@@ -237,6 +240,7 @@ export default function OrdersTab() {
       </FiltersBar>
 
       {(error || stepError) && <div className={styles.errorBanner} role="alert">{error || stepError}</div>}
+      {approving.length > 0 && <SlowApproval numbers={approving} />}
       {!list && !error && <LoadingBlock text="Cargando pedidos…" />}
       {list && !error && (
         <>

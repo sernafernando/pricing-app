@@ -161,7 +161,6 @@ it('the cajas and banks that could not be read are read again, without losing wh
 it.each([
   ['off', 'La conexión con Odoo no está configurada.'],
   ['dollars', 'En dólares todavía no se manda a Odoo.'],
-  ['cancelled', 'Está cancelado en Odoo.'],
 ])('%s says so, with nothing to press', async (status, text) => {
   inOdoo = { status, bills: [], payments: [] };
   await open(text);
@@ -174,4 +173,14 @@ it('if Odoo can not be read it never says it is paid, and it can be read again',
   expect(screen.queryByText(/pagado/)).toBeNull();
   await press('Leer de nuevo');
   expect(await screen.findByText('P00015')).toBeInTheDocument();
+});
+
+it('one whose cancellation was left halfway says so, and it is cancelled again', async () => {
+  inOdoo = { ...NEW_IN_ODOO, status: 'cancelled' };
+  await open(/la cancelación quedó por la mitad/);
+  await press('Cancelar pedido');
+  await userEvent.type(screen.getByLabelText('Motivo'), 'No va');
+  await press('Confirmar');
+  expect(api.post).toHaveBeenCalledWith(`${URL}/cancelar`, { reason: 'No va' });
+  expect(onChanged).toHaveBeenCalledTimes(1);
 });

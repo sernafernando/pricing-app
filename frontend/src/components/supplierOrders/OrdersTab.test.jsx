@@ -49,6 +49,30 @@ it('who only sees has no actions', async () => {
   expect(screen.queryByRole('button', { name: 'Nuevo pedido' })).toBeNull();
 });
 
+it('an approval that takes says why, and can not be pressed again even after another step', async () => {
+  let answered;
+  api.post.mockImplementation((url) => (url.endsWith('/aprobar') ? new Promise((done) => { answered = done; }) : Promise.resolve({ data: {} })));
+  await open();
+  await press('Aprobar', within(row(13)));
+  await press('Reabrir', within(row(10)));
+  const notice = await screen.findByRole('status', {}, { timeout: 4000 });
+  expect(notice).toHaveTextContent(`Aprobando ${ORDERS[1].number} y mandándolo a Odoo`);
+  expect(within(row(13)).getByRole('button', { name: 'Aprobar' })).toBeDisabled();
+  expect(within(row(10)).getByRole('button', { name: 'Reabrir' })).toBeEnabled();
+  answered({ data: {} });
+  await waitFor(() => expect(screen.queryByRole('status')).toBeNull());
+  expect(within(row(13)).getByRole('button', { name: 'Aprobar' })).toBeEnabled();
+});
+
+it('an approval whose answer never came is not told as refused', async () => {
+  await open();
+  api.post.mockRejectedValueOnce(new Error('Network Error'));
+  const before = lists().length;
+  await press('Aprobar', within(row(13)));
+  expect(await screen.findByRole('alert')).toHaveTextContent('mirá en la lista cómo quedó');
+  await waitFor(() => expect(lists().length).toBeGreaterThan(before));
+});
+
 it('the cancelled ones are left out until they are asked for', async () => {
   await open();
   expect(lists()).toEqual([{ exclude_status: 'cancelado', page: 1, page_size: 50 }]);

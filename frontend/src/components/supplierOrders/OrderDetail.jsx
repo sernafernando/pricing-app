@@ -102,6 +102,10 @@ export default function OrderDetail({ orderId, options, onOpen, onChanged, onClo
     };
   }, [orderId, reads]);
 
+  const changedInOdoo = () => {
+    setReads((n) => n + 1);
+    onChanged();
+  };
   const put = async (path, body) => {
     const { data } = await api.put(`${URL}/${orderId}${path}`, body);
     setOrder(data);
@@ -218,7 +222,7 @@ export default function OrderDetail({ orderId, options, onOpen, onChanged, onClo
 
               <h3 className={styles.sectionTitle}>Factura y pagos</h3>
               {PAYABLE.includes(order.status) ? (
-                <OrderMoney orderId={order.id} number={order.number} onChanged={() => setReads((n) => n + 1)} />
+                <OrderMoney orderId={order.id} number={order.number} onChanged={changedInOdoo} />
               ) : (
                 <div className={styles.emptySection}>La factura y los pagos se cargan con el pedido aprobado.</div>
               )}
