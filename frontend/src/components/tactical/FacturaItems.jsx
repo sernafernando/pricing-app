@@ -6,6 +6,7 @@
  * "Ítem nuevo sin cargar" and "Sin % para costo SI" flags; and the "Total sell in de la factura (neto sin IVA)" preview. The list lives on the
  * operation (`operacion.lista`, `facturaItems.js`) and goes out with the line (`grupos` / `items`). On a per-unit line
  * with no amount of its own each row has its amount to type; the ones left empty get no discount.
+ * `onGrillas`, a state setter of the page, gets the rows shown: its notice before saving names the empty ones.
  */
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import { useEffect, useState } from 'react';
@@ -32,7 +33,7 @@ import {
   SIN_TIPO_DE_CAMBIO,
   tieneAlgunMonto,
 } from './facturaItems';
-import { sinMontoPropio } from './tacticalLineas';
+import { claveDeGrilla, sinMontoPropio } from './tacticalLineas';
 import Seg from './Seg';
 import styles from './FacturaItems.module.css';
 
@@ -217,8 +218,12 @@ function Descuento({ estado, grupo, linea, moneda, fila, onValor, onMonto }) {
   );
 }
 
-export default function FacturaItems({ operacion, linea, moneda, onCambiar }) {
+export default function FacturaItems({ operacion, linea, moneda, onCambiar, onGrillas }) {
   const { datos, error } = useFacturado(operacion);
+  const clave = claveDeGrilla(linea, operacion);
+  useEffect(() => {
+    onGrillas?.((grillas) => ({ ...grillas, [clave]: datos && { filas: datos.items ?? [], facturado: datos.facturado } }));
+  }, [onGrillas, clave, datos]);
   const [elegidos, setElegidos] = useState([]);
   const [panel, setPanel] = useState(null); // 'agrupar' | 'valor' | null
   const [plegados, setPlegados] = useState([]);

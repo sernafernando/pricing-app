@@ -51,11 +51,16 @@ export function listaDeGuardada(grupos = [], items = []) {
 /** Whether some item has an amount, its own or its group's. */
 export const tieneAlgunMonto = (lista) => Object.values(lista?.items ?? {}).some((v) => v.tipo !== 'linea' && v.tipo !== 'sin');
 
-/** The items left empty, by code. */
-export const vaciosDe = (lista) =>
-  Object.entries(lista?.items ?? {})
-    .filter(([, v]) => v.tipo === 'linea')
-    .map(([id, v]) => v.codigo ?? `Ítem ${id}`);
+/**
+ * The items left empty, by code: the rows the grid shows empty, one of a later invoice ("sin cargar") too, or the
+ * list's own while the grid (`{ filas, facturado }`) is not loaded.
+ */
+export const vaciosDe = (lista, grilla) =>
+  grilla
+    ? grilla.filas.filter((f) => ['linea', 'sin_cargar'].includes(estadoDe(lista, f, grilla.facturado).tipo)).map((f) => f.codigo)
+    : Object.entries(lista?.items ?? {})
+        .filter(([, v]) => v.tipo === 'linea')
+        .map(([id, v]) => v.codigo ?? `Ítem ${id}`);
 
 /**
  * The contract's `grupos` / `items` of a list, both always sent for a line that shows the grid: a full edit that

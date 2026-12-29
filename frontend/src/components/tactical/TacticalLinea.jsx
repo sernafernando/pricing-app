@@ -301,6 +301,7 @@ export default function TacticalLinea({
   onAbrir,
   onCerrar,
   onCambiar,
+  onGrillas,
   onDuplicar,
   onEliminar,
   contadores = 1, // caps per line: one per store or channel when the cap is not shared (`contadoresDelTope`)
@@ -453,6 +454,7 @@ export default function TacticalLinea({
             operacion={operacion}
             linea={linea}
             moneda={moneda}
+            onGrillas={onGrillas}
             onCambiar={(lista) =>
               cambiar({ facturas: linea.facturas.map((f) => (f.id === operacion.id ? { ...f, lista } : f)) })
             }

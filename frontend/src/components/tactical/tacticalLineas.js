@@ -47,9 +47,15 @@ export const sinMontoPropio = (linea) =>
 /** The line's amount: null when it has none, also when a hidden one is left from another kind. */
 export const montoDe = (linea) => (sinMontoPropio(linea) ? null : numeroDe(linea.monto));
 
-/** The products left without an amount on the per-unit invoice lines, which get no discount, by their codes. */
-export const productosSinMonto = (lineas) =>
-  lineas.filter(sinMontoPropio).flatMap((l) => l.facturas.flatMap((f) => vaciosDe(f.lista)));
+/** Where the page keeps the rows an operation's grid shows on a line. */
+export const claveDeGrilla = (linea, operacion) => `${linea.id}|${operacion.id}`;
+
+/**
+ * The products left without an amount on the per-unit invoice lines, which get no discount, by their codes. `grillas`
+ * are the rows each grid shows (`claveDeGrilla`): only they know the items of a later invoice.
+ */
+export const productosSinMonto = (lineas, grillas = {}) =>
+  lineas.filter(sinMontoPropio).flatMap((l) => l.facturas.flatMap((f) => vaciosDe(f.lista, grillas[claveDeGrilla(l, f)])));
 
 /** A total amount split among the line's products: any scope but an invoice (whose split is what was invoiced). */
 export const repartePorCriterio = (linea) => linea.modo === 'monto_total' && linea.alcance !== 'factura';

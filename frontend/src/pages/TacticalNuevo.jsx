@@ -171,6 +171,7 @@ export default function TacticalNuevo() {
     };
   });
   const [lineas, setLineas] = useState(() => [nuevaLinea()]);
+  const [grillas, setGrillas] = useState({}); // the rows each invoice grid shows, for the notice of the empty ones
   const [abierta, setAbierta] = useState(null);
   const [marcas, setMarcas] = useState([]);
   const [categorias, setCategorias] = useState([]);
@@ -262,7 +263,7 @@ export default function TacticalNuevo() {
 
   const tipo = TIPOS[form.tipo];
   const revisar = aRevisar(original);
-  const sinMonto = form.tipo === 'sell_in' ? productosSinMonto(lineas) : [];
+  const sinMonto = form.tipo === 'sell_in' ? productosSinMonto(lineas, grillas) : [];
   const marcasDelSelect = useMemo(() => marcas.map((m) => (typeof m === 'string' ? m : m.marca ?? m.nombre)), [marcas]);
 
   const cambiarTipo = (nuevo) => {
@@ -463,6 +464,7 @@ export default function TacticalNuevo() {
                     onAbrir={() => setAbierta(linea.id)}
                     onCerrar={() => setAbierta(null)}
                     onCambiar={cambiarLinea}
+                    onGrillas={setGrillas}
                     onDuplicar={() => duplicar(index)}
                     onEliminar={() => eliminar(linea.id)}
                     contadores={contadores}

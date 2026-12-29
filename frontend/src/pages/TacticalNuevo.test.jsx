@@ -477,6 +477,16 @@ describe('a per-unit invoice line with products left without an amount (owner 20
     expect(screen.getByRole('dialog', { name: '¿Guardar los cambios?' })).toHaveTextContent('no recibe descuento: AX53.');
   });
 
+  it('names a product of a later invoice nobody loaded yet, also when it is the only empty one', async () => {
+    const user = userEvent.setup();
+    conFacturado(guardada(null, [{ item_id: 1, codigo: 'AX23', monto_unit: '5.00' }]));
+    renderAt('/sell-in/tactical/nuevo?tipo=sell_in&editar=1');
+    await screen.findByText('Ítem nuevo sin cargar');
+
+    await user.click(screen.getAllByRole('button', { name: 'Guardar cambios' })[0]);
+    expect(screen.getByRole('dialog', { name: '¿Guardar los cambios?' })).toHaveTextContent('no recibe descuento: AX53.');
+  });
+
   it('a stored line with its amount is saved untouched with the same amount, and warns of nothing', async () => {
     const user = userEvent.setup();
     conFacturado(guardada('1.25', [{ item_id: 1, codigo: 'AX23', monto_unit: '5.00' }, { item_id: 2, codigo: 'AX53' }]));
