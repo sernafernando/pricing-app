@@ -740,6 +740,7 @@ class CandidatoMl:
     mla: str
     actualizado: Optional[datetime]
     specs: dict
+    cerrada: bool = False  # closed or deleted
 
 
 def ganador(candidatos: Iterable[CandidatoMl]) -> Optional[CandidatoMl]:

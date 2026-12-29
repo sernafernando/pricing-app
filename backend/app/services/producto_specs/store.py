@@ -7,12 +7,14 @@ Pre-load, per field, the first source that says it wins (owner, 29/12; `preceden
   1. what a person loaded, an empty value too;
   2. in a variant, what its own code names (`codigo`) and its base's screen (`base`), never the screen of its own ads;
   3. `ml`: the attributes of the product's winning linked ML publication (`normalize.ganador`: most fields read, then
-     most recently updated on ML, then lowest MLA id), without what the GBP title or another of its ads contradicts;
-  4. what the row already took from ML and the title does not contradict;
+     most recently updated on ML, then lowest MLA id), without what the title decides or another ad contradicts;
+  4. what the row already took from ML, without what the title decides;
   5. `erp_name`: the ERP product name;
   6. `combo` (PCs): the combo components whose category is a PC part (48-55);
   7. anything else the row already has: a pre-load never empties a value because its source stopped saying it;
   8. the winning ad again, for a field its ads contradict each other on and nothing above says.
+The title decides, against the ads, the RAM and disk size, the system, and any other field the ads contradict each other
+on; every field against an ad that is closed or deleted (owner, 28/12). Where the ads agree, the rest is theirs.
 A GBP title that says FDOS / FreeDOS is FreeDOS, over the rest of the sources (owner, 28/12).
 A 15" screen with a 16:9 resolution is stored as 15.6 (`normalize.pulgadas_reales`).
 A notebook variant then follows its base (`herencia`): pre-loading or editing a base also updates its variants, in the
@@ -136,7 +138,9 @@ def _ml_candidatos(db: Session, prods: list[Producto]) -> dict[int, list[normali
         text(
             """
             SELECT DISTINCT ON (l.producto_item_id, m.item_id)
-                   l.producto_item_id, m.item_id, m.ml_last_updated, m.raw -> 'attributes' AS attributes
+                   l.producto_item_id, m.item_id, m.ml_last_updated, m.raw -> 'attributes' AS attributes,
+                   (COALESCE(m.status, '') = 'closed' OR m.gone_at IS NOT NULL
+                    OR 'deleted' = ANY(COALESCE(m.sub_status, '{}'))) AS cerrada
             FROM ml_item_product_links l
             JOIN ml_items m ON m.item_id = l.item_id
             WHERE l.match_status = 'linked' AND l.producto_item_id IN :ids
@@ -148,7 +152,9 @@ def _ml_candidatos(db: Session, prods: list[Producto]) -> dict[int, list[normali
     out: dict[int, list[normalize.CandidatoMl]] = {}
     for row in rows:
         specs = normalize.ml_specs(row.attributes or [], tipos[row.producto_item_id])
-        out.setdefault(row.producto_item_id, []).append(normalize.CandidatoMl(row.item_id, row.ml_last_updated, specs))
+        out.setdefault(row.producto_item_id, []).append(
+            normalize.CandidatoMl(row.item_id, row.ml_last_updated, specs, row.cerrada)
+        )
     return out
 
 
@@ -280,15 +286,22 @@ def _propios(
         codigo = {c: v for c, v in (vinculo.dice or {}).items() if c not in ajenos}
         pantalla = {c: base.get(c) for c in _PANTALLA if base.get(c) is not None}
 
-    def leido(specs: dict) -> dict:
-        return precedencia.sin_contradecir_el_titulo({c: v for c, v in specs.items() if c not in ajenos}, nombre)
+    def sin_ajenos(specs: dict) -> dict:
+        return {c: v for c, v in specs.items() if c not in ajenos}
+
+    decide = precedencia.lo_que_decide(nombre, [sin_ajenos(c.specs) for c in candidatos])
+
+    def leido(specs: dict, *, cerrada: bool) -> dict:
+        return precedencia.sin_contradecir_el_titulo(sin_ajenos(specs), nombre if cerrada else decide)
 
     winner = normalize.ganador(candidatos)
-    ml = leido(winner.specs) if winner else {}
-    firme = ml
-    for otro in candidatos:
-        firme = precedencia.sin_contradecir(firme, leido(otro.specs))
-    de_ml = leido({c: fila[c] for c, o in guardados.items() if o == ORIGEN_ML and fila.get(c) is not None})
+    ml = leido(winner.specs, cerrada=winner.cerrada) if winner else {}
+    disputa = precedencia.en_disputa(leido(c.specs, cerrada=c.cerrada) for c in candidatos)
+    firme = {c: v for c, v in ml.items() if c not in disputa}
+    de_ml = leido(
+        {c: fila[c] for c, o in guardados.items() if o == ORIGEN_ML and fila.get(c) is not None},
+        cerrada=bool(candidatos) and all(c.cerrada for c in candidatos),
+    )
     de_la_familia = (ORIGEN_BASE, ORIGEN_CODIGO) if vinculo is not None and hereda else ()
     resto = {
         c: o

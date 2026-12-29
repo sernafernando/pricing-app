@@ -321,8 +321,8 @@ class TestFreeDosTitle:
         assert specs(client, editor, 101)["so_nombre"] == ("Windows", "codigo")
 
 
-class TestTitleOverAds:
-    """Owner 16, and 29/12 for every ad: where an ad contradicts the GBP title, the title wins. Nothing else changes."""
+class TestClosedAds:
+    """Owner 16: where all the ads are closed or deleted and contradict the GBP title, the title wins."""
 
     TITULO = 'NB ASUS VIVOBOOK 14 C3-304 8GB D5 256GB 14" FHD FDOS (3323)'
     OTRO_MODELO = [
@@ -342,9 +342,7 @@ class TestTitleOverAds:
         v = specs(client, reader, item_id)
         return tuple(v[c][0] for c in campos)
 
-    @pytest.mark.parametrize(
-        "estado", ["status = 'closed'", "gone_at = now()", "status = 'active'", "status = 'paused'"]
-    )
+    @pytest.mark.parametrize("estado", ["status = 'closed'", "gone_at = now()", "sub_status = ARRAY['deleted']"])
     def test_the_title_wins_only_where_it_is_contradicted(self, client, pg, reader, estado):
         with pg.begin() as conn:
             notebook(conn, 100, COD, self.TITULO)

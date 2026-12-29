@@ -49,7 +49,9 @@ El **Costo SI** se puede pisar desde la ficha, como una carga manual de costo en
 - **Precargar de nuevo** vuelve a leer el producto de Mercado Libre, del nombre del ERP y del combo. Lo cargado a mano y lo marcado como **No aplica** no se pisa.
 - Si el título de GBP dice **FDOS** o **FreeDOS**, el sistema es **FreeDOS**, aunque Mercado Libre diga otra cosa. Solo lo cambia una carga a mano.
 - La carga automática de cada noche **nunca vacía un dato** que ya estaba: si la publicación o el título dejan de decirlo, queda el que había. La excepción es el dato de otro componente: si cambia el procesador, el sistema o la placa de video, no queda el modelo o la edición del anterior.
-- Si las publicaciones contradicen el título de GBP, vale el **título**. Si se contradicen entre sí y el título no dice nada, queda el dato que había.
+- En la **memoria**, el **disco** y el **sistema con su edición**, el **título** de GBP vale siempre más que las publicaciones.
+- En los demás datos, el título decide cuando las publicaciones **se contradicen entre sí**. Si todas dicen lo mismo, valen las publicaciones. Una publicación finalizada o borrada nunca le gana al título.
+- Si las publicaciones se contradicen y el título no dice nada, queda el dato que había.
 - Decir lo mismo con menos detalle no es contradecir: DDR5 en el título no reemplaza a LPDDR5, ni 15 pulgadas a 15,6, ni FHD a 1920x1200, ni LED o LCD a IPS, TN o VA.
 - En una variante, lo que dice el final de su código (memoria, disco y Windows) vale más que su título y que sus publicaciones, siga o no a la base.
 - La **pantalla** de una variante es la de su base, siga o no a la base: nunca se toma de sus publicaciones. Donde la base no tiene el dato, o lo tiene con menos detalle, la variante conserva el suyo. Lo cargado a mano en la variante no cambia.

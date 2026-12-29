@@ -53,6 +53,10 @@ def ads(conn, *por_aviso, producto=100):
         publication(conn, f"MLA{producto}{next(_N)}", producto, attributes, updated=at(n + 1))
 
 
+def close_ads(conn):
+    conn.execute(text("UPDATE ml_items SET status = 'closed'"))
+
+
 def values(client, headers, item_id, *campos):
     v = specs(client, headers, item_id)
     return [v[c][0] for c in campos]
@@ -91,6 +95,7 @@ class TestNothingIsEmptied:
         with pg.begin() as conn:
             notebook(conn, 100, COD, "NB HP")
             ads(conn, [a("PROCESSOR_LINE", "Ryzen 7"), a("PROCESSOR_MODEL", "5700U")])
+            close_ads(conn)
         preload_all(pg)
         with pg.begin() as conn:
             conn.execute(text("UPDATE productos_erp SET descripcion = 'NB HP RYZEN 5'"))
@@ -119,8 +124,82 @@ class TestNothingIsEmptied:
         assert specs(client, editor, 300)["ram_gb"] == (16, "combo")
 
 
+CPU_7 = [a("PROCESSOR_BRAND", "AMD"), a("PROCESSOR_LINE", "Ryzen 7"), a("PROCESSOR_MODEL", "5825U")]
+CPU_5 = [a("PROCESSOR_BRAND", "AMD"), a("PROCESSOR_LINE", "Ryzen 5"), a("PROCESSOR_MODEL", "5625U")]
+
+
+class TestTitleAgainstAds:
+    """The title decides where the ads contradict each other. Where they all agree, only in RAM, disk and system."""
+
+    TITULO = 'NB LENOVO R5 5625U 16GB D4 512GB HDD 14" HD RTX4050 W11P'
+
+    @pytest.mark.parametrize("cuantos", [1, 3])
+    def test_ads_that_agree_win_but_in_ram_disk_and_system(self, client, pg, editor, cuantos):
+        aviso = [
+            *CPU_7,
+            a(RAM, "8 GB"),
+            a("RAM_MEMORY_TYPE", "LPDDR5"),
+            a("DISPLAY_SIZE", '16 "'),
+            a("DISPLAY_RESOLUTION", "2560 px x 1600 px"),
+            a("SSD_DATA_STORAGE_CAPACITY", "256 GB"),
+            a("OS_NAME", "Windows"),
+            a("OS_EDITION", "Home"),
+        ]
+        with pg.begin() as conn:
+            notebook(conn, 100, COD, self.TITULO)
+            ads(conn, *[aviso] * cuantos)
+        preload_all(pg)
+        v = specs(client, editor, 100)
+        assert [v[c][0] for c in ("cpu_linea", "cpu_modelo", "ram_tipo")] == ["Ryzen 7", "5825U", "LPDDR5"]
+        assert [v[c][0] for c in ("pantalla_pulgadas", "pantalla_resolucion")] == [16, "2560x1600"]
+        assert (v["ram_gb"], v["disco_gb"]) == ((16, "erp_name"), (512, "erp_name"))
+        assert (v["so_nombre"][0], v["so_edicion"]) == ("Windows", ("Pro", "erp_name"))
+        assert preload_all(pg)["actualizados"] == 0
+
+    def test_ads_that_contradict_each_other_leave_the_whole_processor_to_the_title(self, client, pg, editor):
+        with pg.begin() as conn:
+            notebook(conn, 100, COD, self.TITULO)
+            ads(conn, CPU_7, CPU_5, CPU_7)
+        preload_all(pg)
+        assert values(client, editor, 100, "cpu_linea", "cpu_modelo") == ["Ryzen 5", "5625U"]
+
+    def test_only_the_field_they_contradict_each_other_on(self, client, pg, editor):
+        with pg.begin() as conn:
+            notebook(conn, 100, COD, self.TITULO)
+            ads(conn, [*CPU_7, a("DISPLAY_SIZE", '16 "')], [*CPU_7, a("DISPLAY_SIZE", '14 "')])
+        preload_all(pg)
+        assert values(client, editor, 100, "cpu_modelo", "pantalla_pulgadas") == ["5825U", 14]
+
+    def test_the_same_with_less_detail_is_not_a_contradiction_between_ads(self, client, pg, editor):
+        with pg.begin() as conn:
+            notebook(conn, 100, COD, "NB SAMSUNG 16GB D5")
+            ads(conn, [a("RAM_MEMORY_TYPE", "LPDDR4X")], [a("RAM_MEMORY_TYPE", "DDR4")])
+        preload_all(pg)
+        assert specs(client, editor, 100)["ram_tipo"][0] in ("LPDDR4X", "DDR4")
+        assert preload_all(pg)["actualizados"] == 0
+
+    def test_a_closed_ad_never_beats_the_title_though_a_live_one_says_nothing(self, client, pg, editor):
+        with pg.begin() as conn:
+            notebook(conn, 100, COD, self.TITULO)
+            ads(conn, [a("RAM_MEMORY_TYPE", "DDR5"), *CPU_7])
+            close_ads(conn)
+            publication(conn, "MLA9", 100, [a("DISPLAY_TYPE", "IPS")], updated=at(9))
+        preload_all(pg)
+        assert values(client, editor, 100, "ram_tipo", "cpu_modelo", "pantalla_panel") == ["DDR4", "5625U", None]
+
+    def test_what_a_title_says_does_not_replace_what_a_lost_ad_said(self, client, pg, editor):
+        with pg.begin() as conn:
+            notebook(conn, 100, COD, self.TITULO)
+            ads(conn, CPU_7)
+        preload_all(pg)
+        with pg.begin() as conn:
+            ads(conn)
+        preload_all(pg)
+        assert values(client, editor, 100, "cpu_linea", "cpu_modelo") == ["Ryzen 7", "5825U"]
+
+
 class TestWhoDecides:
-    def test_the_title_decides_over_a_live_ad(self, client, pg, editor):
+    def test_the_title_decides_the_ram_over_live_ads(self, client, pg, editor):
         with pg.begin() as conn:
             notebook(conn, 100, COD, "NB LENOVO 16GB 512GB")
             ads(conn, [a(RAM, "8 GB")], [a(RAM, "16 GB")], [a(RAM, "8 GB")])
@@ -242,6 +321,7 @@ class TestLessPreciseIsNotAContradiction:
         with pg.begin() as conn:
             notebook(conn, 100, COD, titulo)
             ads(conn, [atributo])
+            close_ads(conn)  # the title wins what they contradict
         preload_all(pg)
         assert values(client, editor, 100, campo) == [queda]
 

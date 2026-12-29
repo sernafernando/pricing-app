@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import re
 from decimal import Decimal
+from itertools import combinations
 from typing import Any, Iterable, Mapping
 
 from app.services.producto_specs.campos import (
@@ -45,6 +46,8 @@ _IDENTIDAD = {
 _CAMPOS_DEL_GRUPO: dict[str, list[str]] = {}
 for _campo in CAMPOS:
     _CAMPOS_DEL_GRUPO.setdefault(_campo.grupo, []).append(_campo.nombre)
+# What the GBP title decides even against ads that all agree (owner, 29/12).
+_DEL_TITULO = {"ram_gb", "disco_gb", "so_nombre", "so_edicion"}
 _SOLO_LUZ = ("led", "lcd")  # the backlight nearly every screen has, not a kind of panel
 _REDONDEAN_15_6 = (Decimal(15), Decimal("15.5"))
 
@@ -87,6 +90,30 @@ def sin_contradecir(specs: Valores, manda: Valores) -> dict:
         if otro_componente(grupo, specs, manda):
             fuera.update(_CAMPOS_DEL_GRUPO[grupo])
     return {c: v for c, v in specs.items() if c not in fuera}
+
+
+def en_disputa(avisos: Iterable[Valores]) -> set[str]:
+    """The fields the ads contradict each other on. The same said with less detail is not a contradiction."""
+    distintos: list[Valores] = []
+    for aviso in avisos:
+        if aviso not in distintos:
+            distintos.append(aviso)
+    return {
+        campo
+        for uno, otro in combinations(distintos, 2)
+        for campo in (uno.keys() - sin_contradecir(uno, otro).keys())
+        & (otro.keys() - sin_contradecir(otro, uno).keys())
+    }
+
+
+def lo_que_decide(titulo: Valores, avisos: Iterable[Valores]) -> dict:
+    """What the GBP title says of the fields it decides: RAM and disk size, the system, and any other one the ads
+    contradict each other on, with its whole component."""
+    decide = _DEL_TITULO | en_disputa(avisos)
+    for grupo, identidad in _IDENTIDAD.items():
+        if decide & set(identidad):
+            decide |= set(_CAMPOS_DEL_GRUPO[grupo])
+    return {c: v for c, v in titulo.items() if c in decide}
 
 
 def sin_contradecir_el_titulo(specs: Valores, titulo: Valores) -> dict:
