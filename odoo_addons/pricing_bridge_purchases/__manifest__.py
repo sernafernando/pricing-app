@@ -12,7 +12,7 @@ Only for Pricing's user of purchases, and only in the branch that user belongs t
     "license": "AGPL-3",
     "author": "Grupo Gauss",
     "depends": ["purchase_stock", "l10n_ar", "pricing_bridge_links"],
-    "data": ["security/groups.xml"],
+    "data": ["security/groups.xml", "security/ir.model.access.csv"],
     "installable": True,
     "application": False,
 }

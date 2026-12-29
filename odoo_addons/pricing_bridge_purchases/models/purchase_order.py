@@ -56,15 +56,16 @@ class PurchaseOrder(models.Model):
             raise AccessError("Esa compra es de otra empresa.")
         return order
 
-    def _pricing_take(self, key):
-        """The confirmed order, that no other call changes until this one ends."""
+    def _pricing_take(self, key, cancelled=False):
+        """The confirmed order, that no other call changes until this one ends. With `cancelled`, also one that somebody
+        cancelled in Odoo: what was paid of it has to be possible to undo."""
         order = self._pricing_find(key)
         if not order:
             raise UserError("La compra todavía no está en Odoo.")
         self.env.cr.execute("SELECT id FROM purchase_order WHERE id = %s FOR UPDATE NOWAIT", (order.id,))
         order.pricing_changes += 1
         order.flush_recordset()
-        if order.state not in ("purchase", "done"):
+        if order.state not in ("purchase", "done") and not (cancelled and order.state == "cancel"):
             raise UserError("La compra está cancelada en Odoo.")
         return order
 
@@ -93,6 +94,10 @@ class PurchaseOrder(models.Model):
             if order.state == "cancel":
                 raise UserError("La compra está cancelada en Odoo.")
             return order._pricing_state()
+        keys = orders.env["pricing.purchase.key"]
+        if keys.search([("key", "=", key)]).cancelled:
+            raise UserError("Esa compra ya se canceló.")
+        keys.create({"key": key})
         supplier = orders._pricing_only(
             "res.partner", [("pricing_supp_id", "=", content["supplier_id"])], "El proveedor"
         )
@@ -146,13 +151,19 @@ class PurchaseOrder(models.Model):
     @api.model
     def pricing_cancel(self, key):
         """Cancels the order, once its invoice and payments are undone. One that never arrived counts as cancelled."""
-        order = self._pricing_find(key)
-        if not order or order.state == "cancel":
-            return {"state": "cancel" if order else "absent"}
-        order = self._pricing_take(key)
+        orders = self._pricing_branch()
+        if not key:
+            raise UserError("Falta el número de la compra.")
+        if not self._pricing_find(key):
+            keys = orders.env["pricing.purchase.key"]
+            if not keys.search([("key", "=", key)]):
+                keys.create({"key": key, "cancelled": True})
+            return {"state": "absent"}
+        order = self._pricing_take(key, cancelled=True)
         if order._pricing_bills() or order._pricing_payments():
             raise UserError("La compra tiene una factura o un pago. Primero hay que anularlos.")
-        order.button_cancel()
+        if order.state != "cancel":
+            order.button_cancel()
         return order._pricing_state()
 
     # --- The supplier's invoice ------------------------------------------------------------------------------------
@@ -218,7 +229,7 @@ class PurchaseOrder(models.Model):
     @api.model
     def pricing_undo_bill(self, key, number):
         """Cancels that invoice. What was paid of it stays paid, without an invoice."""
-        order = self._pricing_take(key)
+        order = self._pricing_take(key, cancelled=True)
         number = order._pricing_invoice_a()._format_document_number(number)
         entered = order.order_line.invoice_lines.move_id.filtered(
             lambda move: move.move_type == "in_invoice" and move.l10n_latam_document_number == number
@@ -248,8 +259,13 @@ class PurchaseOrder(models.Model):
         orders = self._pricing_branch()
         found = []
         for journal, way in orders._pricing_sources().items():
-            domain = [("account_id", "=", journal.default_account_id.id), ("parent_state", "=", "posted")]
-            ((balance,),) = orders.env["account.move.line"]._read_group(domain, [], ["balance:sum"])
+            domain = [
+                ("account_id", "=", journal.default_account_id.id),
+                ("company_id", "=", journal.company_id.id),
+                ("parent_state", "=", "posted"),
+            ]
+            total = "amount_currency:sum" if journal.currency_id else "balance:sum"
+            ((balance,),) = orders.env["account.move.line"]._read_group(domain, [], [total])
             found.append(
                 {
                     "id": journal.id,
@@ -306,7 +322,7 @@ class PurchaseOrder(models.Model):
 
     @api.model
     def pricing_undo_payment(self, key, position):
-        order = self._pricing_take(key)
+        order = self._pricing_take(key, cancelled=True)
         payment = order.pricing_payment_ids.filtered(lambda p: p.pricing_position == position)
         if not payment:
             raise UserError("Ese pago no está en Odoo.")
@@ -341,6 +357,7 @@ class PurchaseOrder(models.Model):
                     rules.money(payment.amount),
                     str(payment.date),
                     payment.state in ("canceled", "rejected"),
+                    payment.state == "draft",
                     abs(rules.money(loose)),
                 )
             )
@@ -355,9 +372,12 @@ class PurchaseOrder(models.Model):
 
     def _pricing_state(self):
         """Read again from the database: what this call has just done has to be in it."""
-        self.ensure_one()
         self.env.flush_all()
         self.env.invalidate_all()
+        return self._pricing_describe()
+
+    def _pricing_describe(self):
+        self.ensure_one()
         names = {payment.pricing_position: payment.journal_id.name for payment in self.pricing_payment_ids}
         owed = self._pricing_owed()
         return {
@@ -394,4 +414,4 @@ class PurchaseOrder(models.Model):
         """How each order is, by its number. The ones that are not in Odoo are not in the answer."""
         orders = self._pricing_branch()
         found = orders.search([("pricing_key", "in", keys), ("company_id", "=", orders.env.company.id)])
-        return {order.pricing_key: order._pricing_state() for order in found}
+        return {order.pricing_key: order._pricing_describe() for order in found}

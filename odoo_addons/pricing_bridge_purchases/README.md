@@ -14,11 +14,11 @@ what is owed.
 | `pricing_bill(key, number, date)` | Enters and posts the supplier's invoice A for the whole order |
 | `pricing_pay(key, position, journal_id, amount, date)` | Makes the 1st, 2nd... payment, posts it and matches it with the invoice |
 | `pricing_undo_payment(key, position)`, `pricing_undo_bill(key, number)` | Cancel them. They stay in Odoo as cancelled |
-| `pricing_cancel(key)` | Cancels an order without invoice or payments. One that never arrived is not an error |
+| `pricing_cancel(key)` | Cancels an order without invoice or payments. One that never arrived is written down, and is refused if it arrives later |
 | `pricing_read(keys)`, `pricing_sources()` | Only read: orders, and cajas and banks with their balance |
 
 **Never paid twice.** Pricing says which payment of the order it is making. A repeated call finds that payment; one that
-did not see the others is refused, and so is one bigger than what is owed. Two unique indexes stand behind it.
+did not see the others is refused, and so is one bigger than what is owed, or any while another is in draft in Odoo. Two unique indexes stand behind it.
 
 **The invoice may come before or after the payment.** They are matched when the second one arrives.
 
