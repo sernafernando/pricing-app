@@ -29,7 +29,8 @@ igual"):
    `tb_customer` mirror, committed together with the claim's deletion (`agregar_cliente`, shared with the worker), so
    the card, the WhatsApp link and the search see the customer at once; the customer sync later overwrites the mirror
    with GBP's own data (its seller "Pricing" included; the card shows Pricing's).
-6. The Odoo partner with the same number, as the system operator. If that fails, the row stays `pendiente` and the
+6. The Odoo partner with the same number, as the system operator or, with `own_key` on, as who creates it: without a
+   valid key of their own they are refused before 1, with nothing written. If that fails, the row stays `pendiente` and the
    `odoo.clientes` worker retries it; GBP is never called again for it.
 
 7. A create started from a WhatsApp chat (`whatsapp_chat_id`) links that chat to the new customer in the commit of 5
@@ -87,6 +88,8 @@ from app.services.gbp.clientes import (
 )
 from app.services.gbp.lectura import filas_con_id
 from app.services.odoo import clientes as partner
+from app.services.odoo import own_key
+from app.services.odoo.credenciales import renovar_clave
 from app.services.permisos_service import PermisosService
 from app.workers.handlers.odoo_sync import _descripcion_error, backoff
 
@@ -219,8 +222,42 @@ def opciones(db: Session, usuario: Usuario) -> dict[str, Any]:
         "condicion_fiscal_dni": CONSUMIDOR_FINAL,
         "habilitada": bool(settings.GBP_ALTA_CLIENTES_HABILITADA),
         "largos": {"nombre": NOMBRE_MAX, **LARGOS},
+        "odoo_key": _odoo_key(db, usuario),
         **opciones_vendedor(db, usuario),
     }
+
+
+_NEEDS_KEY = "Para crear clientes necesitás tu clave de Odoo, así quedan a tu nombre."
+_KEY_PROBLEMS = {
+    "no_key": f"{_NEEDS_KEY} Ahora no tenés una activa.",
+    "no_permission": (
+        f"{_NEEDS_KEY} La da el permiso Calendario y tareas de Odoo, que no tenés: pedíselo a un administrador."
+    ),
+    "not_configured": f"{_NEEDS_KEY} La conexión con Odoo no está configurada: avisale a un administrador.",
+}
+
+
+def _odoo_key(db: Session, usuario: Usuario) -> Optional[dict[str, str]]:
+    """What stops this person from creating customers with their own Odoo key, or None."""
+    problem = own_key.problem(db, usuario)
+    return {"problem": problem, "message": _KEY_PROBLEMS[problem]} if problem else None
+
+
+def require_odoo_key(db: Session, usuario: Usuario) -> None:
+    if missing := _odoo_key(db, usuario):
+        status = 503 if missing["problem"] == "not_configured" else 403
+        raise AltaError(status, "sin_clave_odoo", missing["message"], problem=missing["problem"])
+
+
+def get_odoo_key(db: Session, usuario: Usuario) -> None:
+    """Issue this person's Odoo key now, if they may have one and have none that works. Commits. Raises `AltaError`."""
+    if own_key.problem(db, usuario) == "no_key" and not renovar_clave(db, usuario):
+        raise AltaError(
+            503,
+            "clave_odoo_no_emitida",
+            "No se pudo activar tu clave de Odoo ahora. Se sigue intentando solo: probá de nuevo en unos minutos.",
+        )
+    require_odoo_key(db, usuario)
 
 
 def _solo_digitos(db: Session, columna: Any) -> Any:
@@ -700,7 +737,7 @@ async def _crear_en_odoo(db: Session, fila: OdooCliente) -> str:
     """The Odoo partner with the same number; on any failure the row stays pending for the worker."""
     cust_id = fila.pricing_cust_id
     try:
-        usuario_id, valores = partner.person_for(db, fila), partner.valores_partner(fila)
+        usuario_id, valores = partner.person_for(fila), partner.valores_partner(fila)
         release_connection(db)
         partner_id = await run_in_threadpool(partner.pasar, valores, usuario_id)
     except Exception as error:  # noqa: BLE001 - any failure leaves the row pending, never fails the create
@@ -722,7 +759,7 @@ def _pendiente(db: Session, fila: Optional[OdooCliente], error: Exception) -> st
     logger.warning(
         "clientes.alta: cust_id %s Odoo partner pending (%s)", fila.pricing_cust_id, _descripcion_error(error)
     )
-    partner.registrar_fallo(fila, error)
+    partner.registrar_fallo(db, fila, error)
     partner.notificar(db)
     try:
         db.commit()
@@ -735,6 +772,7 @@ def _pendiente(db: Session, fila: Optional[OdooCliente], error: Exception) -> st
 async def crear(db: Session, datos: AltaClienteIn, usuario: Usuario) -> dict[str, Any]:
     """The whole create (module docstring). Raises `AltaError` for every answer but 201."""
     usuario_id = usuario.id
+    require_odoo_key(db, usuario)
     alta = validar(db, datos)
     alta = replace(alta, sm_id=elegir_vendedor(db, usuario, datos.sm_id))
     reclamado_el = reclamar(db, alta, usuario_id, datos.whatsapp_chat_id)

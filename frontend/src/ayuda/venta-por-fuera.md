@@ -188,6 +188,6 @@ Al abrir una venta guardada aparece su chat, con lo más nuevo arriba. **Es inte
 
 **Una factura quedó sin respuesta porque quien la pidió ya no tiene clave de Odoo.** Alguien que pueda facturar y tenga clave abre la venta y toca **Preguntar de nuevo**: es la misma factura, sigue a su nombre y no se emite dos veces.
 
-**Dice que quien creó el cliente no tiene clave de Odoo.** El cliente pasa solo, en unos minutos, cuando guarda una venta con él alguien que tenga clave y pueda crear clientes.
+**Dice que la clave de Odoo de quien creó el cliente dejó de funcionar.** El cliente pasa solo a Odoo, a nombre de esa persona, cuando tenga una clave nueva. No hace falta cargarlo de nuevo.
 
 **¿Por qué no puedo mencionar a una persona?** Porque no puede ver esa venta o no tiene permiso para ver las notificaciones.

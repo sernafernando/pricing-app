@@ -75,7 +75,7 @@ def _pendiente(db, cust_id: int, intentos: int = 0, vence: timedelta = timedelta
 
 
 def _avisos(db) -> list[Notificacion]:
-    return db.query(Notificacion).filter(Notificacion.tipo == odoo_clientes.TIPO_AVISO).all()
+    return db.query(Notificacion).filter(Notificacion.tipo == partner.TIPO_AVISO).all()
 
 
 @pytest.fixture()
@@ -615,7 +615,6 @@ def _con_claves(monkeypatch, claves: dict[int, int]) -> None:
         return Identidad(claves[usuario.id], "clave-de-prueba-no-real")
 
     monkeypatch.setattr(own_key, "identidad_de", identidad)
-    monkeypatch.setattr(partner, "verificar_permiso", lambda *a: True)
     monkeypatch.setattr(settings, "ODOO_SALES_OWN_KEYS_ON", True)
 
 
@@ -638,39 +637,69 @@ def test_it_goes_with_the_key_of_who_created_it(db, monkeypatch, active_user, cr
     assert fila.odoo_partner_id == 901
 
 
-def test_without_anybodys_key_it_waits_and_never_gives_up(db, monkeypatch, active_user, admin_odoo) -> None:
-    odoo = instalar(monkeypatch)
-    _con_claves(monkeypatch, {})
+def _run(db, monkeypatch, fila) -> dict:
+    monkeypatch.setattr(partner, "get_background_db", _Sesiones(db))
+    with patch(MODULO, _Sesiones(db)):
+        detail = OdooClientesHandler().run(_ctx()).detail
+    db.refresh(fila)
+    return detail
+
+
+def _due(db, fila) -> None:
+    fila.odoo_proximo_intento_el = datetime.now(UTC) - timedelta(minutes=1)
+    db.flush()
+
+
+def test_a_key_that_stops_working_meanwhile_waits_for_the_same_person(db, monkeypatch, active_user, admin_odoo) -> None:
+    odoo = instalar(monkeypatch, FakeOdoo(nuevo_id=901))
+    keys: dict[int, int] = {}
+    _con_claves(monkeypatch, keys)
     fila = _pendiente(db, 427_990, intentos=MAX_INTENTOS - 1)
     fila.creado_por_usuario_id = active_user.id
 
-    with patch(MODULO, _Sesiones(db)):
-        OdooClientesHandler().run(_ctx())
+    for _ in range(3):  # it never gives up, and is told once
+        assert _run(db, monkeypatch, fila) == {"created": 0, "failed": 1}
+        wait = fila.odoo_proximo_intento_el.replace(tzinfo=UTC) - datetime.now(UTC)
+        assert timedelta(minutes=9) < wait <= partner.WITHOUT_KEY_WAIT
+        _due(db, fila)
+    assert (odoo.llamadas, fila.odoo_intentos, len(_avisos(db))) == ([], MAX_INTENTOS - 1, 1)
+    assert "a su nombre" in on_choice._REASONS[fila.odoo_ultimo_error]
 
-    assert (odoo.llamadas, _avisos(db)) == ([], [])
-    db.refresh(fila)
-    assert (fila.odoo_estado, fila.odoo_intentos) == (ODOO_PENDIENTE, MAX_INTENTOS - 1)
-    assert fila.odoo_ultimo_error in on_choice._REASONS
-    espera = fila.odoo_proximo_intento_el.replace(tzinfo=UTC) - datetime.now(UTC)
-    assert timedelta(minutes=9) < espera <= partner.WITHOUT_KEY_WAIT
+    keys[active_user.id] = 31
+    assert _run(db, monkeypatch, fila) == {"created": 1, "failed": 0}
+    assert [(quien.uid, metodo) for quien, _, metodo, _, _ in odoo.llamadas] == [(31, "pricing_new_customer")]
+    assert fila.odoo_partner_id == 901
 
 
-def test_a_key_that_odoo_refuses_and_cannot_be_renewed_is_told_in_the_end(
-    db, monkeypatch, active_user, admin_odoo
-) -> None:
+def test_a_key_that_odoo_refuses_and_cannot_be_renewed_waits_too(db, monkeypatch, active_user, admin_odoo) -> None:
     odoo = instalar(monkeypatch)
     _con_claves(monkeypatch, {active_user.id: 31})
+    used: list[int] = []
 
-    def refuse(*args, **kwargs) -> None:
+    def refuse(identidad, *args, **kwargs) -> None:
+        used.append(identidad.uid)
         raise OdooCredencialesInvalidas("res.partner.pricing_new_customer", "demo")
 
     monkeypatch.setattr(odoo, "execute_kw", refuse)
     monkeypatch.setattr(own_key, "renovar_clave", lambda db, usuario: False)
-    monkeypatch.setattr(partner, "get_background_db", _Sesiones(db))
-    fila = _pendiente(db, 427_990, intentos=MAX_INTENTOS - 1)
+    fila = _pendiente(db, 427_990)
     fila.creado_por_usuario_id = active_user.id
 
-    with patch(MODULO, _Sesiones(db)):
-        OdooClientesHandler().run(_ctx())
+    assert _run(db, monkeypatch, fila) == {"created": 0, "failed": 1}
+    assert (used, fila.odoo_estado, fila.odoo_intentos, len(_avisos(db))) == ([31], ODOO_PENDIENTE, 0, 1)
 
-    assert (fila.odoo_estado, fila.odoo_intentos, len(_avisos(db))) == (ODOO_PENDIENTE, MAX_INTENTOS, 1)
+
+def test_one_of_a_person_is_tried_after_the_bell_because_the_load_leaves_it(
+    db, monkeypatch, active_user, admin_odoo
+) -> None:
+    odoo = instalar(monkeypatch, FakeOdoo(nuevo_id=901, fallar=("pricing_new_customer",)))
+    _con_claves(monkeypatch, {active_user.id: 31})
+    fila = _pendiente(db, 427_990, intentos=MAX_INTENTOS - 1)
+    fila.creado_por_usuario_id = active_user.id
+    for _ in range(2):
+        assert _run(db, monkeypatch, fila) == {"created": 0, "failed": 1}
+        _due(db, fila)
+    (notice,) = _avisos(db)
+    assert "Se sigue intentando" in notice.mensaje
+    odoo.fallar = ()
+    assert _run(db, monkeypatch, fila) == {"created": 1, "failed": 0}

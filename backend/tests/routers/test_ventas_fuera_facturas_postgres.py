@@ -1152,21 +1152,3 @@ def test_it_is_closed_with_the_key_of_who_closes_it(client, odoo, venta, worker,
     r = _cerrar(client, venta, _ultimo(client, venta))
     assert (r.status_code, r.json()["documentos"][0]["estado"]) == (200, "cerrado")
     assert odoo.quienes[-1] == ("pricing_cerrar", 41)
-
-
-def test_a_customer_whose_creator_has_no_key_goes_with_the_one_of_who_sells_to_it(
-    client, db, odoo, venta, keys, usuario, other, monkeypatch
-) -> None:
-    permisos = {usuario.id: True, other.id: True}
-    monkeypatch.setattr(clientes, "verificar_permiso", lambda db, user, permiso: permisos[user.id])
-    cliente = db.get(OdooCliente, CLIENTE)
-    cliente.creado_por_usuario_id = other.id
-    assert clientes.person_for(db, cliente) == usuario.id  # who made the sale
-    keys[other.id] = 32
-    assert clientes.person_for(db, cliente) == other.id
-    del keys[other.id]
-    permisos[usuario.id] = False  # who may not create customers here does not create them there
-    with pytest.raises(own_key.WithoutKey):
-        clientes.person_for(db, cliente)
-    cliente.creado_por_usuario_id = None  # of Tienda Nube: no person
-    assert clientes.person_for(db, cliente) is None

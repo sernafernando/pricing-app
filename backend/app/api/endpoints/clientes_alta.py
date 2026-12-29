@@ -52,6 +52,16 @@ def opciones(
     return servicio.opciones(db, user)
 
 
+@router.post("/odoo-key", status_code=204)
+def get_odoo_key(user: Usuario = Depends(require_permiso(PERMISO)), db: Session = Depends(get_db)) -> None:
+    """Issue the caller's own Odoo key, when `opciones.odoo_key` says `no_key`; nothing if they have one that works. 403
+    `sin_clave_odoo` (they lack the permission that gives it), 503 `clave_odoo_no_emitida` (Odoo did not give it now)."""
+    try:
+        servicio.get_odoo_key(db, user)
+    except servicio.AltaError as error:
+        raise HTTPException(status_code=error.status, detail=error.cuerpo()) from error
+
+
 @router.get("/buscar", response_model=BuscarDocumentoOut)
 def buscar(
     documento: str = Query("", max_length=100),
@@ -106,7 +116,8 @@ async def crear(
     `odoo.clientes` worker confirms it by a live GBP read, and the document stays blocked meanwhile). `odoo_estado` is
     `pendiente` when Odoo failed: the worker retries it. With `whatsapp_chat_id` the chat is linked to the customer
     (`chat_vinculado`), needing `whatsapp.vincular`; a link that fails never fails the create. A chat takes one create
-    at a time: 409 `chat_ya_vinculado`, or `chat_con_alta_pendiente` while its number has one of another document."""
+    at a time: 409 `chat_ya_vinculado`, or `chat_con_alta_pendiente` while its number has one of another document. 403 or
+    503 `sin_clave_odoo` first of all, when it takes the creator's own Odoo key and they have none that works."""
     try:
         return await servicio.crear(db, datos, user)
     except servicio.AltaError as error:

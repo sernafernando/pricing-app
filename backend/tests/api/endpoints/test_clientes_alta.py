@@ -19,6 +19,7 @@ import httpx
 import pytest
 
 from app.core.config import settings
+from app.core.secretos import SecretosNoConfigurados
 from app.models.odoo_cliente import (
     ALTA_EN_CURSO,
     ALTA_INCIERTA,
@@ -37,7 +38,7 @@ from app.services.erp_worker_client import ERPWorkerClient
 from app.services.gbp.clientes import GbpAltaIncierta, GbpAltaRechazada
 from app.services.odoo import clientes as partner
 from app.services.odoo import own_key
-from app.services.odoo.credenciales import SinCredencialOdoo
+from app.services.odoo.credenciales import SinCredencialOdoo, SinPermisoOdoo
 from app.services.odoo.rpc import Identidad
 from tests.services.odoo.test_odoo_clientes_partner import FakeOdoo, instalar
 
@@ -201,6 +202,7 @@ class TestPermiso:
             ("get", f"{URL}/buscar?documento=123"),
             ("get", f"{URL}/padron?documento=12345678"),
             ("post", URL),
+            ("post", f"{URL}/odoo-key"),
             ("post", f"{URL}/pendiente/revisar"),
             ("post", f"{URL}/pendiente/resolver"),
         ],
@@ -258,6 +260,7 @@ class TestOpciones:
             ],
             "condicion_fiscal_dni": 2,
             "habilitada": False,
+            "odoo_key": None,
             "largos": {"nombre": 100, "direccion": 500, "localidad": 255, "codigo_postal": 20, "telefono": 100},
             # Every enabled person, by name; this creator has no seller and picks one.
             "vendedores": [
@@ -796,44 +799,16 @@ class TestAlta:
         assert proximo > antes
         assert db.query(TBCustomer).filter(TBCustomer.cust_id == NUEVO).count() == 1
 
-    @pytest.mark.parametrize(
-        ("key", "state", "calls", "attempts"),
-        [
-            (31, ODOO_CREADO, ["res.partner.pricing_new_customer"], 0),
-            (None, ODOO_PENDIENTE, [], 0),  # GBP has it all the same, and it waits without counting as a failure
-        ],
-    )
     def test_with_own_keys_on_it_goes_with_the_one_of_who_creates_it(
-        self,
-        client,
-        db,
-        auth_headers,
-        con_permiso,
-        catalogos,
-        habilitada,
-        gbp,
-        odoo,
-        monkeypatch,
-        key,
-        state,
-        calls,
-        attempts,
+        self, client, db, auth_headers, con_permiso, catalogos, habilitada, gbp, odoo, own_keys, monkeypatch
     ) -> None:
-        def identity(db, user) -> Identidad:
-            if key is None:
-                raise SinCredencialOdoo("no Odoo key")
-            return Identidad(key, "clave-de-prueba-no-real")
-
-        monkeypatch.setattr(own_key, "identidad_de", identity)
+        own_keys(Identidad(31, "clave-de-prueba-no-real"))
         monkeypatch.setattr(partner, "get_background_db", lambda: nullcontext(db))
-        monkeypatch.setattr(settings, "ODOO_SALES_OWN_KEYS_ON", True)
 
         r = client.post(URL, json=_cuerpo(), headers=auth_headers)
 
-        assert (r.status_code, r.json()["odoo_estado"]) == (201, state)
-        assert odoo.metodos() == calls
-        assert [quien.uid for quien, *_ in odoo.llamadas] == [31] * len(calls)
-        assert db.get(OdooCliente, NUEVO).odoo_intentos == attempts
+        assert (r.status_code, r.json()["odoo_estado"]) == (201, ODOO_CREADO)
+        assert [(quien.uid, metodo) for quien, _, metodo, *_ in odoo.llamadas] == [(31, "pricing_new_customer")]
 
     def test_unconfigured_odoo_answers_201_pending(
         self, client, db, auth_headers, con_permiso, catalogos, habilitada, gbp, monkeypatch
@@ -1302,3 +1277,88 @@ class TestAltaDniConsumidorFinal:
 
         assert r.status_code == 201, r.text
         assert (gbp.altas[0].documento_tipo, gbp.altas[0].condicion_fiscal_id) == ("CUIT", 2)
+
+
+# --- each one's own Odoo key (owner, 29/12: nobody without a key creates a customer) -----------------------------
+
+
+@pytest.fixture()
+def own_keys(monkeypatch):
+    """The switch on, and what the person's key is: an `Identidad`, or the error of not having one."""
+
+    def answers(answer) -> None:
+        def identity(db, user) -> Identidad:
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+
+        monkeypatch.setattr(own_key, "identidad_de", identity)
+
+    monkeypatch.setattr(settings, "ODOO_SALES_OWN_KEYS_ON", True)
+    return answers
+
+
+KEY_PROBLEMS = [
+    (SinCredencialOdoo("no Odoo key"), "no_key", 403),
+    (SinPermisoOdoo("demo"), "no_permission", 403),
+    (SecretosNoConfigurados("demo"), "not_configured", 503),
+]
+
+
+@pytest.mark.parametrize(("error", "problem", "status"), KEY_PROBLEMS)
+@pytest.mark.parametrize("chat", [None, 5])  # also from WhatsApp
+def test_without_a_valid_key_nothing_is_written_and_the_form_says_it_first(
+    client, db, auth_headers, con_permiso, catalogos, habilitada, gbp, odoo, own_keys, error, problem, status, chat
+) -> None:
+    own_keys(error)
+    told = client.get(f"{URL}/opciones", headers=auth_headers).json()["odoo_key"]
+    assert told["problem"] == problem and "clave de Odoo" in told["message"]
+
+    r = client.post(URL, json=_cuerpo(whatsapp_chat_id=chat), headers=auth_headers)
+
+    assert (r.status_code, r.json()["codigo"], r.json()["detail"]) == (status, "sin_clave_odoo", told["message"])
+    assert (gbp.altas, odoo.llamadas) == ([], [])
+    _nada_escrito(db)
+
+
+def test_with_a_key_or_with_the_switch_off_the_form_asks_for_nothing(
+    client, auth_headers, con_permiso, own_keys, monkeypatch
+) -> None:
+    own_keys(Identidad(31, "clave-de-prueba-no-real"))
+    assert client.get(f"{URL}/opciones", headers=auth_headers).json()["odoo_key"] is None
+    own_keys(SinCredencialOdoo("no Odoo key"))
+    monkeypatch.setattr(settings, "ODOO_SALES_OWN_KEYS_ON", False)
+    assert client.get(f"{URL}/opciones", headers=auth_headers).json()["odoo_key"] is None
+
+
+@pytest.mark.parametrize(("issued", "status"), [(True, 204), (False, 503)])
+def test_the_key_is_asked_for_in_the_form(client, auth_headers, con_permiso, own_keys, monkeypatch, issued, status):
+    own_keys(SinCredencialOdoo("no Odoo key"))
+    asked: list[int] = []
+
+    def issue(db, user) -> bool:
+        asked.append(user.id)
+        if issued:
+            own_keys(Identidad(31, "clave-de-prueba-no-real"))
+        return issued
+
+    monkeypatch.setattr(clientes_alta, "renovar_clave", issue)
+
+    r = client.post(f"{URL}/odoo-key", headers=auth_headers)
+
+    assert (r.status_code, len(asked)) == (status, 1)
+    if not issued:
+        assert r.json()["codigo"] == "clave_odoo_no_emitida"
+
+
+@pytest.mark.parametrize(
+    ("answer", "status"),
+    [(Identidad(31, "clave-de-prueba-no-real"), 204), (SinPermisoOdoo("demo"), 403)],
+)
+def test_no_key_is_issued_to_who_has_one_or_may_not(
+    client, auth_headers, con_permiso, own_keys, monkeypatch, answer, status
+) -> None:
+    """A new one kills the one they have."""
+    own_keys(answer)
+    monkeypatch.setattr(clientes_alta, "renovar_clave", lambda db, user: pytest.fail("a key was issued"))
+    assert client.post(f"{URL}/odoo-key", headers=auth_headers).status_code == status

@@ -141,7 +141,7 @@ def test_a_failure_is_recorded_by_type_and_operation_only_with_backoff() -> None
     error = OdooNoResponde("res.partner.create", "connection error with secret detail 20123456789")
     antes = datetime.now(UTC)
 
-    partner.registrar_fallo(fila, error)
+    partner.registrar_fallo(None, fila, error)
 
     assert fila.odoo_estado == ODOO_PENDIENTE
     assert fila.odoo_intentos == 1

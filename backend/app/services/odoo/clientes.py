@@ -17,24 +17,24 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
 
-from sqlalchemy import select, text
+from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.core.database import get_background_db
+from app.models.notificacion import SeveridadNotificacion
 from app.models.odoo_cliente import OdooCliente
-from app.models.usuario import Usuario
-from app.models.venta_pedido import VentaPedido
+from app.services.notificacion_service import crear_notificaciones_para_permisos
 from app.services.odoo import own_key
+from app.services.odoo.credenciales import PERMISO_GESTIONAR
 from app.services.odoo.cumpleanos import identidad_sistema
 from app.services.odoo.rpc import Identidad, OdooNoConfigurado, cliente
-from app.services.permisos_service import verificar_permiso
 from app.workers.handlers.odoo_sync import _descripcion_error, backoff
 
 # LISTEN channel of the `odoo.clientes` worker.
 CANAL = "odoo_clientes"
 MODELO = "res.partner"
-PERMISO_CREAR = "clientes.crear"
-# One whose creator has no key is looked at again after this: somebody who has it may have chosen it in a sale.
+TIPO_AVISO = "odoo.cliente_error"
+# One whose creator's key stopped working is looked at again after this.
 WITHOUT_KEY_WAIT = timedelta(minutes=10)
 # Create quietly: no chatter log, no follower subscription, no tracking mails.
 SIN_MAILS = {"tracking_disable": True, "mail_create_nolog": True, "mail_create_nosubscribe": True}
@@ -68,23 +68,14 @@ def valores_partner(fila: OdooCliente) -> dict[str, Any]:
     return valores
 
 
-def person_for(db: Session, fila: OdooCliente) -> Optional[int]:
-    """Whose key puts this customer in Odoo; None: the system operator's (`own_key` is off, or no person created it, as in
-    the orders of Tienda Nube). Its creator; without a key, the first one with it, and who may create customers, that chose
-    it in a sale. If there is nobody yet, `WithoutKey`: it waits."""
-    creador = fila.creado_por_usuario_id
-    if not own_key.is_on() or creador is None:
-        return None
-    ventas = select(VentaPedido.creado_por_usuario_id).where(VentaPedido.pricing_cust_id == fila.pricing_cust_id)
-    for usuario_id in dict.fromkeys([creador, *db.scalars(ventas.order_by(VentaPedido.id))]):
-        usuario = db.get(Usuario, usuario_id) if usuario_id else None
-        if usuario and own_key.has_key(db, usuario) and verificar_permiso(db, usuario, PERMISO_CREAR):
-            return usuario.id
-    raise own_key.WithoutKey(own_key.LOST)
+def person_for(fila: OdooCliente) -> Optional[int]:
+    """Who created this customer: it goes to Odoo with their key. None, the system operator's: `own_key` is off, or nobody
+    created it (the orders of Tienda Nube)."""
+    return fila.creado_por_usuario_id if own_key.is_on() else None
 
 
 def pasar(valores: dict[str, Any], usuario_id: Optional[int]) -> int:
-    """`asegurar_partner` as the person `person_for` said. Blocking."""
+    """`asegurar_partner` as the person `person_for` said. `WithoutKey` when their key stopped working. Blocking."""
     if usuario_id is None:
         return asegurar_partner(valores)
     return own_key.act(get_background_db, usuario_id, lambda identidad: asegurar_partner(valores, identidad))
@@ -110,10 +101,21 @@ def asegurar_partner(valores: dict[str, Any], persona: Optional[Identidad] = Non
     return int(creado[0] if isinstance(creado, list) else creado)
 
 
-def registrar_fallo(fila: OdooCliente, exc: Exception) -> None:
-    """Count a failed attempt: the row stays pending and is retried after the backoff. One that waits for
-    somebody with a key did not fail: it is not counted, so it never gives up. Does not commit."""
-    if isinstance(exc, own_key.WithoutKey) and not isinstance(exc, own_key.KeyRefused):
+def registrar_fallo(db: Session, fila: OdooCliente, exc: Exception) -> None:
+    """Count a failed attempt: the row stays pending and is retried after the backoff. One whose creator's key stopped
+    working waits for it without counting, and rings the bell once. Does not commit."""
+    if isinstance(exc, own_key.WithoutKey):
+        if fila.odoo_ultimo_error != _descripcion_error(exc):
+            crear_notificaciones_para_permisos(
+                db,
+                permisos_requeridos=[PERMISO_GESTIONAR],
+                tipo=TIPO_AVISO,
+                mensaje=(
+                    f"El cliente {fila.pricing_cust_id} no pasa a Odoo: la clave de Odoo de quien lo creó dejó de "
+                    "funcionar. Pasa solo, a su nombre, cuando tenga una nueva."
+                ),
+                severidad=SeveridadNotificacion.WARNING,
+            )
         fila.odoo_ultimo_error = _descripcion_error(exc)
         fila.odoo_proximo_intento_el = datetime.now(timezone.utc) + WITHOUT_KEY_WAIT
         return

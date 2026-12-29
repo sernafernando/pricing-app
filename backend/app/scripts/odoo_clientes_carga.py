@@ -59,6 +59,8 @@ def _print(summary: load.Summary, everything: bool) -> None:
         by_reason[f"Odoo no lo aceptó, {error}"].append(number)
     if summary.waiting:
         by_reason["tienen un alta sin confirmar en GBP, van solos cuando se resuelva"] = sorted(summary.waiting)
+    if summary.of_a_person:
+        by_reason["van solos, con la clave de quien los creó en Pricing"] = sorted(summary.of_a_person)
     for reason, ids in sorted(by_reason.items()):
         print(f"  {reason}: {_list(ids, everything)}")
     for number, contact in sorted(summary.held.items()):

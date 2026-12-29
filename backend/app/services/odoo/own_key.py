@@ -1,8 +1,8 @@
 """What a person asks for in a sale goes to Odoo with their own key (owner, 09/12; odoo-roadmap N): invoices, credit
 notes and new customers. The Pricing system operator is left for what nobody asked for.
 
-Off until `ODOO_SALES_OWN_KEYS_ON`: everything goes with the system operator, as it did. On, nothing falls back on it: what
-has nobody with a key waits.
+Off until `ODOO_SALES_OWN_KEYS_ON`: everything goes with the system operator, as it did. On, nothing a person did falls
+back on it: without a key they are refused before anything is written, and what was already asked for waits.
 """
 
 from __future__ import annotations
@@ -14,8 +14,9 @@ from typing import Optional, TypeVar
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
+from app.core.secretos import SecretosNoConfigurados
 from app.models.usuario import Usuario
-from app.services.odoo.credenciales import OdooSinAcceso, identidad_de, renovar_clave
+from app.services.odoo.credenciales import OdooSinAcceso, SinPermisoOdoo, identidad_de, renovar_clave
 from app.services.odoo.rpc import Identidad, OdooCredencialesInvalidas
 from app.services.supplier_order_odoo import NO_KEY
 
@@ -27,10 +28,6 @@ T = TypeVar("T")
 
 class WithoutKey(OdooSinAcceso):
     """There is no key to do it with, and nothing was sent to Odoo with another one. The message is for the person."""
-
-
-class KeyRefused(WithoutKey):
-    """There is one, but Odoo refuses it and it could not be renewed."""
 
 
 def is_on() -> bool:
@@ -52,12 +49,20 @@ def _identity(db: Session, user: Optional[Usuario], message: str) -> Identidad:
         raise WithoutKey(message) from error
 
 
-def has_key(db: Session, user: Usuario) -> bool:
+def problem(db: Session, user: Usuario) -> Optional[str]:
+    """Why this person cannot act in Odoo with their own key now: `no_permission` (the one that gives the key), `no_key`
+    (none, revoked or expired) or `not_configured`. None when they can, or while this is off."""
+    if not is_on():
+        return None
     try:
-        _identity(db, user, LOST)
-    except WithoutKey:
-        return False
-    return True
+        identidad_de(db, user)
+    except SecretosNoConfigurados:
+        return "not_configured"
+    except SinPermisoOdoo:
+        return "no_permission"
+    except OdooSinAcceso:
+        return "no_key"
+    return None
 
 
 def act(
@@ -77,6 +82,6 @@ def act(
         with session() as db:
             user = db.get_one(Usuario, user_id)
             if not renovar_clave(db, user):
-                raise KeyRefused(REFUSED) from error
+                raise WithoutKey(REFUSED) from error
             identity = _identity(db, user, LOST)
     return do(identity)

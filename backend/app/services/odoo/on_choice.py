@@ -39,7 +39,7 @@ _NO_ANSWER = f"{_NOT_YET}: Odoo no contesta. {_ALONE}"
 _NOT_ACCEPTED = f"{_NOT_YET}: Odoo no lo aceptó. {_ALONE}"
 # By the stored reason; an error of Odoo is stored as its type and operation.
 _REASONS = {
-    own_key.WithoutKey.__name__: f"{_NOT_YET}: quien lo creó no tiene clave de Odoo. Pasa solo cuando guarde una venta con este cliente alguien que la tenga y pueda crear clientes.",
+    own_key.WithoutKey.__name__: f"{_NOT_YET}: la clave de Odoo de quien lo creó dejó de funcionar. Pasa solo, a su nombre, cuando tenga una nueva.",
     clientes_carga.HELD: f"{_NOT_YET}: ya hay un contacto con su documento y alguien los tiene que vincular.",
     productos.SIN_NOMBRE: f"{_NOT_YET}: el producto no tiene nombre. {_ALONE}",
     productos.SIN_IVA: f"{_NOT_YET}: el producto no tiene IVA en GBP. {_ALONE}",
