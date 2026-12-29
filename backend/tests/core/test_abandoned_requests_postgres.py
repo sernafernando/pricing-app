@@ -16,7 +16,7 @@ from typing import Iterator
 import httpx
 import pytest
 import uvicorn
-from fastapi import Depends, FastAPI, Response
+from fastapi import Depends, FastAPI
 from fastapi.routing import APIRoute
 from slowapi.middleware import SlowAPIMiddleware
 from sqlalchemy import create_engine, text
@@ -74,7 +74,7 @@ def server() -> Iterator[SimpleNamespace]:
         return {"value": db.execute(text("SELECT 7")).scalar()}
 
     @app.get("/broken", dependencies=[Depends(stop_when_client_leaves)])
-    def broken(response: Response, db: Session = Depends(get_db)) -> dict:
+    def broken(db: Session = Depends(get_db)) -> dict:
         db.execute(text("SELECT 1 / 0"))
         return {}
 

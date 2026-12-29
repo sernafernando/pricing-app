@@ -56,9 +56,9 @@ Arriba dice **Métricas ML** y aclara que muestra rendimiento y rentabilidad por
 
 Arriba de todo, siempre a la vista, está la barra del **rango de fechas** (máx. 1 año) y la **búsqueda** (título, MLA, SKU/EAN o producto, con los mismos operadores que Publicaciones ML; ver **Operadores de búsqueda** abajo), con el buscador resaltado en azul. Esa barra no se mueve ni se oculta. Debajo está el panel **Filtros**: agrupar por (Producto/Publicación/Agrupado), comparar con (Período anterior/Mismo período año pasado), tienda, publicidad (si tenés permiso de ganancia), costos TP (si tenés permiso), solo con ventas en el período, stock, ageing, alertas (Sin ventas 30d, Ageing > 60d, Markup cayendo y, con los costos de la tienda TP-Link prendidos, **Sin costo**), producto (marca/categoría/subcategoría/PM), estado y tipo de publicación. En **Stock**, **Con stock**, **Sin stock** y **Sin dato** miran el ERP (depósito 1), sin Full; **Con stock, esté donde esté** deja los productos con stock en el ERP o en Full, contando sus variantes y packs. Los filtros de producto funcionan como en Productos: al abrir uno, el cursor queda en la búsqueda (✕ la borra); en **Subcategoría**, tildar una categoría marca todas sus subcategorías a la vista (a medias muestra cuántas, por ejemplo 1/2), buscar el nombre de una categoría muestra todas sus subcategorías, cada subcategoría muestra su grupo de comisión (G1, G2…) y cada PM su email.
 
-### Operadores de búsqueda
-
 Al elegir un filtro, la pantalla se actualiza enseguida. Si tildás varios seguidos (por ejemplo, tres vendedores), espera a que termines y se actualiza una sola vez.
+
+### Operadores de búsqueda
 
 La búsqueda funciona igual que la de **Publicaciones ML**, en la computadora y en el celular. Se aplica a las filas, a las tarjetas KPI y a las opciones de los filtros, y queda en el link de la pantalla.
 
