@@ -136,13 +136,13 @@ const longTotals = {
 
 const expectedCards = [
   ['Comprobantes', '987.654.321', '875.432.109 unidades en 765.432.109 líneas'],
-  ['Venta', '$ 987.654.321,9876', 'Suma de las líneas'],
+  ['Venta', '$ 987.654.321,99', 'Suma de las líneas'],
   ['Costo D', '-$ 763.214.598,76', 'Líneas en pesos con costo'],
   ['Total Gauss', '$ 1.750.868.920,74', 'Venta − costo'],
-  ['Markup', '-12.345,67%', 'Venta / costo − 1'],
+  ['Markup', '-12.345,7%', 'Venta / costo − 1'],
   ['Sell out', '≈ $ 998.765.432,19', '-USD 123.456.789,12 · 123.456.789 pendientes'],
   ['Total c/ SO', '$ 2.749.634.352,93', 'Total Gauss + sell out'],
-  ['Markup c/ SO', '98.765,43%', 'Con el sell out en la ganancia'],
+  ['Markup c/ SO', '98.765,4%', 'Con el sell out en la ganancia'],
   ['Sin producto', '123.456.789', '$ 876.543.219,87 de venta'],
   ['A revisar', '234.567.891', 'Correcciones que una carga nueva cambió'],
 ];

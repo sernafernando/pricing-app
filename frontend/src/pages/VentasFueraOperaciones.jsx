@@ -29,6 +29,7 @@ import AsignarProductoModal from '../components/ventasFueraOperaciones/AsignarPr
 import { currentMonthRange } from '../utils/dateRangePresets';
 import {
   textoSellOut,
+  usdSellOut,
   buildListadoParams,
   CAUSAS_SIN_PRODUCTO,
   facetas,
@@ -106,21 +107,10 @@ function productoDe(operacion) {
 
 const unidadesDe = (operacion) => (operacion.lineas || []).reduce((suma, l) => suma + (Number(l.cantidad) || 0), 0);
 
-// Totals disclose the precision received from the API; other screens and table rows keep their own formatting.
-const TOTAL_AMOUNT = new Intl.NumberFormat('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 100 });
-const TOTAL_PERCENT = new Intl.NumberFormat('es-AR', { maximumFractionDigits: 100 });
-
-const isTotalNumber = (value) => value != null && value !== '' && Number.isFinite(Number(value));
-const totalCurrency = (value, currency = '$') => isTotalNumber(value)
-  ? `${Number(value) < 0 ? '-' : ''}${currency} ${TOTAL_AMOUNT.format(Math.abs(Number(value)))}`
-  : '—';
-const totalPercent = (value) => isTotalNumber(value) ? `${TOTAL_PERCENT.format(Number(value))}%` : '—';
-
 /** Under the totals' sell out: its USD part and the lines still waiting for their cost. */
 function subSellOut(totales) {
   const pendientes = totales.sell_out_pendientes ?? 0;
-  const usd = isTotalNumber(totales.sell_out_usd) ? totalCurrency(totales.sell_out_usd, 'USD') : null;
-  const partes = [usd, pendientes > 0 ? `${entero(pendientes)} pendiente${pendientes === 1 ? '' : 's'}` : null];
+  const partes = [usdSellOut(totales), pendientes > 0 ? `${entero(pendientes)} pendiente${pendientes === 1 ? '' : 's'}` : null];
   return partes.filter(Boolean).join(' · ') || 'Acreditado a las líneas con costo';
 }
 
@@ -128,18 +118,18 @@ function Totales({ totales, figuras, costoLabel }) {
   if (!totales) return null;
   const tarjetas = [
     { label: 'Comprobantes', valor: entero(totales.documentos), sub: `${entero(totales.unidades)} unidades en ${lineasTexto(totales.lineas)}` },
-    { label: 'Venta', valor: totalCurrency(totales.venta), sub: 'Suma de las líneas' },
-    ...(figuras.costo ? [{ label: costoLabel, valor: totalCurrency(totales.costo), sub: 'Líneas en pesos con costo' }] : []),
-    ...(figuras.ganancia ? [{ label: 'Total Gauss', valor: totalCurrency(totales.total_gauss), sub: 'Venta − costo' }] : []),
-    ...(figuras.markup ? [{ label: 'Markup', valor: totalPercent(totales.markup), sub: 'Venta / costo − 1' }] : []),
+    { label: 'Venta', valor: dinero(totales.venta), sub: 'Suma de las líneas' },
+    ...(figuras.costo ? [{ label: costoLabel, valor: dinero(totales.costo), sub: 'Líneas en pesos con costo' }] : []),
+    ...(figuras.ganancia ? [{ label: 'Total Gauss', valor: dinero(totales.total_gauss), sub: 'Venta − costo' }] : []),
+    ...(figuras.markup ? [{ label: 'Markup', valor: formatPct(totales.markup), sub: 'Venta / costo − 1' }] : []),
     ...(figuras.ganancia
       ? [
-          { label: 'Sell out', valor: textoSellOut(totales, totalCurrency), sub: subSellOut(totales) },
-          { label: 'Total c/ SO', valor: totalCurrency(totales.total_gauss_sell), sub: 'Total Gauss + sell out' },
+          { label: 'Sell out', valor: textoSellOut(totales, dinero), sub: subSellOut(totales) },
+          { label: 'Total c/ SO', valor: dinero(totales.total_gauss_sell), sub: 'Total Gauss + sell out' },
         ]
       : []),
-    ...(figuras.markup ? [{ label: 'Markup c/ SO', valor: totalPercent(totales.markup_sell), sub: 'Con el sell out en la ganancia' }] : []),
-    { label: 'Sin producto', valor: entero(totales.sin_producto_lineas), sub: `${totalCurrency(totales.sin_producto_venta)} de venta`, aviso: totales.sin_producto_lineas > 0 },
+    ...(figuras.markup ? [{ label: 'Markup c/ SO', valor: formatPct(totales.markup_sell), sub: 'Con el sell out en la ganancia' }] : []),
+    { label: 'Sin producto', valor: entero(totales.sin_producto_lineas), sub: `${dinero(totales.sin_producto_venta)} de venta`, aviso: totales.sin_producto_lineas > 0 },
     { label: 'A revisar', valor: entero(totales.revisar_lineas), sub: 'Correcciones que una carga nueva cambió', aviso: totales.revisar_lineas > 0 },
   ];
   return (
