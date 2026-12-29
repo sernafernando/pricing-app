@@ -253,6 +253,7 @@ class PurchaseOrder(models.Model):
         )
         if not entered:
             raise UserError(f"La compra no tiene la factura {number} en Odoo.")
+        order._pricing_refuse_draft()
         (entered & order._pricing_bills()).button_cancel()  # nothing, if it was already cancelled
         return order._pricing_state()
 

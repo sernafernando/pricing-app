@@ -91,6 +91,13 @@ class TestPricingBridgePurchases(TestArCommon):
         self.assertEqual(bill.l10n_latam_document_type_id.code, "1")
         self.assertEqual(order.pricing_payment_ids.move_id.state, "posted")
 
+    def test_a_cost_with_four_decimals_and_a_discount(self):
+        line = {"item_id": PRODUCT, "name": "Demo", "quantity": 100, "unit_cost": "10.1234", "discount": "2.5"}
+        # 987.03 of net and 207.28 of VAT, as Pricing works them out.
+        content = {"supplier_id": SUPPLIER, "currency": "ARS", "total": "1194.31", "lines": [{**line, "vat": "21.00"}]}
+        self.assertEqual(self.orders.pricing_send("TEST-04", "a", content)["total"], "1194.31")
+        self.assertEqual(self.orders.pricing_bill("TEST-04", "1-31", DAY)["owed"], "1194.31")
+
     def test_the_payment_may_come_first(self):
         self._send()
         self.assertTrue(self._pay()["paid"])
@@ -187,6 +194,7 @@ class TestPricingBridgePurchases(TestArCommon):
         self._order()._pricing_bills().button_draft()
         for call in (
             lambda: self.orders.pricing_bill(KEY, "1-30", DAY),
+            lambda: self.orders.pricing_undo_bill(KEY, "1-29"),
             lambda: self.orders.pricing_cancel(KEY),
         ):
             with self.assertRaisesRegex(UserError, "borrador"), self.env.cr.savepoint():
