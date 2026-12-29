@@ -1,0 +1,51 @@
+"""A physical unit of a product that needs a serial, with the maker's number (odoo-roadmap I, "Seriar productos").
+
+THE RULE: the units in stock are not a number somebody types, they are the count of these rows
+(`app.services.serial_units.stock`). A unit taken out keeps its row, with who and when: that is its history. GBP's own
+serials stay in `tb_item_serials`, and nothing here changes them.
+"""
+
+from sqlalchemy import BigInteger, CheckConstraint, Column, DateTime, ForeignKey, Index, Integer, String, text
+from sqlalchemy.sql import func
+
+from app.core.database import Base
+
+
+class SerialUnit(Base):
+    __tablename__ = "serial_units"
+
+    id = Column(Integer, primary_key=True)
+    # No foreign key: it is GBP's `item_id`, and its table is a mirror.
+    item_id = Column(Integer, nullable=False)
+    serial = Column(String(100), nullable=False)
+
+    # The purchase line it arrived on (the identity `pedido_compra_ingresos` uses).
+    pedido_id = Column(BigInteger, ForeignKey("pedidos_compra.id", ondelete="SET NULL"), nullable=True)
+    oc_comp_id = Column(Integer, nullable=True)
+    oc_bra_id = Column(Integer, nullable=True)
+    oc_poh_id = Column(BigInteger, nullable=True)
+    pod_id = Column(BigInteger, nullable=True)
+
+    # The user is the session's; the operator, whoever typed the PIN on that shared computer.
+    usuario_id = Column(Integer, ForeignKey("usuarios.id", ondelete="RESTRICT"), nullable=False)
+    operador_id = Column(Integer, ForeignKey("operadores.id", ondelete="RESTRICT"), nullable=True)
+    created_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+    removed_at = Column(DateTime(timezone=True), nullable=True)
+    removed_by_id = Column(Integer, ForeignKey("usuarios.id", ondelete="RESTRICT"), nullable=True)
+    removed_operador_id = Column(Integer, ForeignKey("operadores.id", ondelete="RESTRICT"), nullable=True)
+
+    __table_args__ = (
+        CheckConstraint("serial = trim(serial) AND serial <> ''", name="ck_serial_units_serial"),
+        CheckConstraint("(removed_at IS NULL) = (removed_by_id IS NULL)", name="ck_serial_units_removed"),
+        # One unit per number among all the products; a number taken out can be loaded again.
+        Index(
+            "uq_serial_units_serial",
+            text("upper(serial)"),
+            unique=True,
+            postgresql_where=text("removed_at IS NULL"),
+            sqlite_where=text("removed_at IS NULL"),
+        ),
+        Index("ix_serial_units_item_id", "item_id"),
+        Index("ix_serial_units_pedido_id", "pedido_id"),
+    )
