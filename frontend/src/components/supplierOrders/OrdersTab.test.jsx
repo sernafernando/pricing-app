@@ -76,6 +76,31 @@ it.each([
   await waitFor(() => expect(lists().length).toBeGreaterThan(before));
 });
 
+it('after a cancellation or a correction without an answer, closing reads how it was left', async () => {
+  await open('/?pedido=12');
+  const lost = new Error('Network Error');
+  const reads = (url) => api.get.mock.calls.filter(([one]) => one === url).length;
+  await press('Corregir');
+  const correct = within((await screen.findAllByRole('dialog')).at(-1));
+  await userEvent.type(correct.getByLabelText(/Motivo/), 'Precio');
+  api.post.mockRejectedValueOnce(lost);
+  await press('Crear versión corregida', correct);
+  expect(await correct.findByRole('alert')).toHaveTextContent('no se sabe si quedó hecho');
+  const details = reads(`${URL}/12`);
+  await press('Cancelar', correct);
+  await waitFor(() => expect(reads(`${URL}/12`)).toBe(details + 1));
+
+  await press('Cancelar', within(row(12)));
+  const cancel = within(screen.getByRole('dialog', { name: 'Cancelar pedido aprobado' }));
+  await userEvent.type(cancel.getByLabelText('Motivo'), 'No va');
+  api.post.mockRejectedValueOnce(lost);
+  await press('Confirmar', cancel);
+  expect(await cancel.findByRole('alert')).toHaveTextContent('no se sabe si quedó hecho');
+  const before = reads(URL);
+  await press('Volver', cancel);
+  await waitFor(() => expect(reads(URL)).toBe(before + 1));
+});
+
 it('the cancelled ones are left out until they are asked for', async () => {
   await open();
   expect(lists()).toEqual([{ exclude_status: 'cancelado', page: 1, page_size: 50 }]);

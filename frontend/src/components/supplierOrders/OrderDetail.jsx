@@ -257,6 +257,8 @@ export default function OrderDetail({ orderId, options, onOpen, onChanged, onClo
             if (made) {
               onChanged();
               onOpen(made.id);
+            } else {
+              changedInOdoo(); // it may have been done without its answer arriving
             }
           }}
         />

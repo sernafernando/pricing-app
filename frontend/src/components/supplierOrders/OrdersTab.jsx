@@ -284,7 +284,10 @@ export default function OrdersTab() {
         <ReasonDialog
           title={asking.title}
           reject={asking.reject}
-          onClose={() => setAsking(null)}
+          onClose={() => {
+            setAsking(null);
+            readAgain(); // it may have been done without its answer arriving
+          }}
           onConfirm={async (body) => {
             await postStep(`${URL}/${asking.order.id}/${asking.step}`, body);
             setAsking(null);
