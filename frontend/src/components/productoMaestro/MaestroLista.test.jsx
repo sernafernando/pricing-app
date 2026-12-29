@@ -74,6 +74,37 @@ describe('MaestroLista', () => {
     await waitFor(() => expect(lastParams()).toMatchObject({ marca: 'ASUS' }));
   });
 
+  it('filters the bases, the variants and the bases left to pass, together with the others', async () => {
+    const user = userEvent.setup();
+    const { rerender } = render(<MaestroLista selectedId={null} onSelect={vi.fn()} />);
+    const familia = await screen.findByRole('combobox', { name: 'Bases y variantes' });
+    expect(lastParams().familia).toBeUndefined();
+
+    await user.selectOptions(familia, 'Solo bases');
+    await waitFor(() => expect(lastParams()).toMatchObject({ familia: 'bases', offset: 0 }));
+    expect(screen.getByText('Una notebook sin variantes no es una base.')).toBeInTheDocument();
+    await user.selectOptions(familia, 'Solo variantes');
+    await waitFor(() => expect(lastParams()).toMatchObject({ familia: 'variantes' }));
+    await user.selectOptions(familia, 'Con variantes que no siguen a la base');
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Marca' }), 'ASUS');
+    await waitFor(() => expect(lastParams()).toMatchObject({ familia: 'sin_seguir', marca: 'ASUS' }));
+
+    // Opening a product, or saving it, keeps the filter.
+    rerender(<MaestroLista selectedId={4874} onSelect={vi.fn()} reloadKey={1} />);
+    expect(familia).toHaveValue('sin_seguir');
+    await waitFor(() => expect(lastParams()).toMatchObject({ familia: 'sin_seguir', marca: 'ASUS' }));
+  });
+
+  it('each base says how many variants it has, and how many do not follow it', async () => {
+    const base = (item_id, variantes, variantes_sin_seguir) => ({ ...ITEMS[1], item_id, variantes, variantes_sin_seguir });
+    productoMaestroAPI.listar.mockResolvedValue({ data: { total: 4, items: [ITEMS[0], base(1, 5, 2), base(2, 1, 0), base(3, 1, 1)] } });
+    render(<MaestroLista selectedId={null} onSelect={vi.fn()} />);
+    expect(await screen.findByText('Base de 5 variantes, 2 no la siguen')).toBeInTheDocument();
+    expect(screen.getByText('Base de 1 variante')).toBeInTheDocument();
+    expect(screen.getByText('Base de 1 variante, 1 no la sigue')).toBeInTheDocument();
+    expect(screen.getAllByText(/^Base de/)).toHaveLength(3);
+  });
+
   it('offers only the active brands that have products', async () => {
     render(<MaestroLista selectedId={null} onSelect={vi.fn()} />);
     expect(await screen.findByRole('option', { name: 'TP-LINK' })).toBeInTheDocument();

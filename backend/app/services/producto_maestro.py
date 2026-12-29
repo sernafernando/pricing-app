@@ -29,6 +29,7 @@ from app.schemas.publication_data import MAX_TITULO_LENGTH
 from app.services.costo_si import lote
 from app.services.gestion_full.unidades_caja import clear_unidades_caja, upsert_unidades_caja
 from app.services.producto_propio_service import upsert_producto_propio
+from app.services.producto_specs import seguir
 from app.services.producto_specs.campos import NOTEBOOK, PC, SUBCATEGORIAS_EXCLUIDAS, campos_de
 from app.services.producto_specs.store import completos_sql
 
@@ -360,11 +361,16 @@ def listar(
     marca: Optional[str] = None,
     q: Optional[str] = None,
     incompletos: bool = False,
+    familia: Optional[str] = None,
     limit: int = 50,
     offset: int = 0,
 ) -> tuple[int, list[dict[str, Any]]]:
     """Every ERP product with its effective name, EAN and brand, ordered by stock. Notebooks and PCs carry how many of
-    their spec fields are complete; `incompletos` keeps the ones with an applicable field still empty."""
+    their spec fields are complete; `incompletos` keeps the ones with an applicable field still empty. `familia` keeps the notebooks with
+    variants (`bases`), the variants (`variantes`) or the bases with variants that do not follow them (`sin_seguir`);
+    each base carries how many variants it has and how many do not follow it."""
+    familias = seguir.resumen(db)
+    ids = {"bases": familias.bases, "variantes": familias.variantes, "sin_seguir": familias.sin_seguir}.get(familia, ())
     sql = f"""
         WITH base AS (
             SELECT p.item_id, p.codigo, COALESCE(pp.ean, p.codigo) AS ean,
@@ -392,12 +398,13 @@ def listar(
           AND (CAST(:q AS text) IS NULL OR c.nombre ILIKE :like OR c.ean ILIKE :like OR c.codigo ILIKE :like
                OR CAST(c.item_id AS text) = :q)
           AND (NOT :incompletos OR c.specs_completos < c.specs_total)
+          AND (CAST(:familia AS text) IS NULL OR c.item_id IN :ids)
         ORDER BY COALESCE(c.stock, 0) DESC, c.nombre, c.item_id
         LIMIT :limit OFFSET :offset
     """
     q_clean = (q or "").strip() or None
     rows = db.execute(
-        text(sql).bindparams(bindparam("excluidas", expanding=True)),
+        text(sql).bindparams(bindparam("excluidas", expanding=True), bindparam("ids", expanding=True)),
         {
             "excluidas": list(SUBCATEGORIAS_EXCLUIDAS),
             "tipo": tipo,
@@ -405,9 +412,18 @@ def listar(
             "q": q_clean,
             "like": f"%{q_clean}%" if q_clean else None,
             "incompletos": incompletos,
+            "familia": familia,
+            "ids": sorted(ids) or [-1],
             "limit": limit,
             "offset": offset,
         },
     ).all()
     total = rows[0].filas if rows else 0
-    return total, [{k: v for k, v in row._mapping.items() if k != "filas"} for row in rows]
+    return total, [
+        {
+            **{k: v for k, v in row._mapping.items() if k != "filas"},
+            "variantes": (cuantas := familias.bases.get(row.item_id)),
+            "variantes_sin_seguir": None if cuantas is None else familias.sin_seguir.get(row.item_id, 0),
+        }
+        for row in rows
+    ]

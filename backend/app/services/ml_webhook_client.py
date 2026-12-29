@@ -741,6 +741,8 @@ class MLWebhookClient:
         date_from: datetime,
         date_to: datetime,
         offset: int = 0,
+        created_from: Optional[datetime] = None,
+        created_to: Optional[datetime] = None,
     ) -> Optional[Dict]:
         """Busca órdenes de MercadoLibre por ventana de `date_last_updated`
         vía el proxy `preview`, usado por el sweep de reconciliación
@@ -750,10 +752,16 @@ class MLWebhookClient:
             seller_id: Id numérico del vendedor ML.
             date_from: Límite inferior (inclusive) de `date_last_updated`.
                 DEBE ser timezone-aware.
-            date_to: Límite superior (exclusive) de `date_last_updated`.
+            date_to: Última hora de `date_last_updated`, incluida entera.
                 DEBE ser timezone-aware.
             offset: Offset de paginación (ML cap ~1000; el sweep bisecta
                 la ventana en vez de profundizar el offset, ver design).
+            created_from / created_to: además, solo las creadas en ese rango
+                (`date_created`). Van juntos, timezone-aware.
+
+        ML filtra por hora entera (medido el 29/12/2026): `from` baja a su
+        hora; `to` sube a la siguiente y la INCLUYE. 19:00 a 19:59 trae las
+        horas 19 y 20; una hora sola es from = to = 19:00:00.
 
         Returns:
             Dict crudo `{results, paging}`, o None si hay error/timeout.
@@ -772,12 +780,22 @@ class MLWebhookClient:
             raise ValueError(f"date_from/date_to must be datetimes: {date_from!r}, {date_to!r}")
         if date_from.tzinfo is None or date_to.tzinfo is None:
             raise ValueError("date_from/date_to must be timezone-aware")
+        created = ""
+        if created_from is not None or created_to is not None:
+            if created_from is None or created_to is None:
+                raise ValueError("created_from and created_to go together")
+            if created_from.tzinfo is None or created_to.tzinfo is None:
+                raise ValueError("created_from/created_to must be timezone-aware")
+            created = (
+                f"&order.date_created.from={_ml_datetime(created_from)}"
+                f"&order.date_created.to={_ml_datetime(created_to)}"
+            )
 
         resource = (
             f"/orders/search?seller={seller_id_int}"
             f"&order.date_last_updated.from={_ml_datetime(date_from)}"
             f"&order.date_last_updated.to={_ml_datetime(date_to)}"
-            f"&offset={offset}"
+            f"{created}&offset={offset}"
         )
 
         try:
