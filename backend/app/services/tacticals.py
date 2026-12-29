@@ -295,7 +295,11 @@ def _validar_linea(db: Session, data: TacticalIn, linea: TacticalLineaIn) -> _Al
             raise TacticalError(f"una línea por {linea.alcance} no lleva {_NOMBRE_CAMPO[campo]}")
     if linea.tope_por_producto and linea.alcance != "productos":
         raise TacticalError("el tope por producto es solo para una línea de productos")
-    if linea.valor <= 0:
+    if linea.valor is None:
+        # A per-unit invoice line asks for none: its items carry it (`bonos_crud._exigir_algun_monto`).
+        if linea.alcance != "factura" or linea.modo_monto != "por_unidad":
+            raise TacticalError("falta el monto")
+    elif linea.valor <= 0:
         raise TacticalError("el monto tiene que ser mayor a 0")
     if linea.modo_monto == "porcentaje" and linea.valor > 100:
         raise TacticalError("el porcentaje no puede superar 100")
