@@ -14,6 +14,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+from collections.abc import Iterable
 from decimal import Decimal
 from typing import Any
 
@@ -110,6 +111,7 @@ def _content(order: SupplierOrder) -> tuple[str, dict[str, Any]]:
     """What Odoo needs of it, and its fingerprint: the same order always gives the same one."""
     content = {
         "supplier_id": order.supplier_id,
+        "currency": order.currency,
         "total": str(order.total),
         "lines": [
             {
@@ -166,6 +168,15 @@ def read(order: SupplierOrder) -> OrderMoney:
         return OrderMoney(status="dollars")
     state = _call("pricing_read", [order.number]).get(order.number)
     return _money(state) if state else OrderMoney(status="absent")
+
+
+def paid(orders: Iterable[SupplierOrder]) -> set[int]:
+    """The ids of those with nothing left to pay, asking Odoo once for all of them. If it does not answer, the same
+    error as any other call: never an empty set. Empty without the connection: nothing can have been paid."""
+    ids = {order.number: order.id for order in orders if order.status == APPROVED and order.currency == "ARS"}
+    if not ids or not is_on():
+        return set()
+    return {ids[number] for number, state in _call("pricing_read", list(ids)).items() if _money(state).paid}
 
 
 def sources() -> list[Source]:

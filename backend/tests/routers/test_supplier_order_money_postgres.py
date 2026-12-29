@@ -8,6 +8,7 @@ from decimal import Decimal
 from pathlib import Path
 
 import pytest
+from fastapi import HTTPException
 
 from app.core.config import settings
 from app.models.supplier_order import SupplierOrder
@@ -159,7 +160,7 @@ def test_an_approved_order_goes_to_odoo_by_itself(buy, call, odoo):  # noqa: F81
     order = buy()
     assert (order["status"], _kinds(order)[:2]) == ("aprobado", ["enviado_a_odoo", "aprobado"])
     sent = odoo.orders[order["number"]]["content"]
-    assert (sent["supplier_id"], sent["total"]) == (SUPPLIER, "121.00")
+    assert (sent["supplier_id"], sent["currency"], sent["total"]) == (SUPPLIER, "ARS", "121.00")
     assert sent["lines"] == [
         {
             "item_id": MOUSE,
@@ -335,6 +336,21 @@ def test_who_can_do_each_thing(client, auth_headers, rol_ventas, grant_permiso, 
         for method, url, body, needs in calls:
             answer = client.request(method, url, headers=auth_headers, json=body)
             assert (answer.status_code != 403) == (TRIAL in granted and needs in granted), (permission, url)
+
+
+def test_the_paid_ones_are_asked_all_at_once(buy, draft, approved, call, odoo, db, monkeypatch):  # noqa: F811
+    whole, part, dollars, waiting = buy(), buy(), approved(), draft(**PESOS)
+    for order, amount in ((whole, "121"), (part, "100")):
+        call("POST", f"/{order['id']}/pagos", position=1, source_id=46, amount=amount, date=DAY)
+    orders = [db.get(SupplierOrder, o["id"]) for o in (whole, part, dollars, waiting)]
+    odoo.calls.clear()
+    assert (service.paid(orders), odoo.calls) == ({whole["id"]}, ["pricing_read"])
+    odoo.fails = OdooNoResponde("x", "timeout")
+    with pytest.raises(HTTPException) as error:
+        service.paid(orders)
+    assert error.value.status_code == 503
+    monkeypatch.setattr(settings, "ODOO_PURCHASES_KEY", None)
+    assert service.paid(orders) == set()
 
 
 def test_the_sources_are_those_of_odoo(buy, client, auth_headers):
