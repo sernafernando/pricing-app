@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 from app.api.deps import require_permiso
 from app.core.database import get_db
 from app.models.usuario import Usuario
+from app.schemas.supplier_order import OrderId
 from app.schemas.supplier_order_money import BillIn, BillUndo, OrderMoney, PaymentIn, PaymentUndo, Source
 from app.services import supplier_order_odoo, supplier_orders, trial_products
 
@@ -37,20 +38,20 @@ def list_sources(db: Session = Depends(get_db), user: Usuario = Depends(_pay)) -
 
 
 @router.get("/pedidos/{order_id}/odoo", response_model=OrderMoney)
-def get_money(order_id: int, db: Session = Depends(get_db), user: Usuario = Depends(_see)) -> OrderMoney:
+def get_money(order_id: OrderId, db: Session = Depends(get_db), user: Usuario = Depends(_see)) -> OrderMoney:
     """How the order is in Odoo: its invoice, its payments and what is owed."""
     return supplier_order_odoo.read(db, supplier_orders.read(db, order_id), user)
 
 
 @router.post("/pedidos/{order_id}/odoo", response_model=OrderMoney)
-def send_to_odoo(order_id: int, db: Session = Depends(get_db), user: Usuario = Depends(_manage)) -> OrderMoney:
+def send_to_odoo(order_id: OrderId, db: Session = Depends(get_db), user: Usuario = Depends(_manage)) -> OrderMoney:
     """Sends an approved one that didn't get there."""
     return _saved(db, supplier_order_odoo.send(db, order_id, user))
 
 
 @router.post("/pedidos/{order_id}/factura", response_model=OrderMoney)
 def enter_bill(
-    order_id: int, data: BillIn, db: Session = Depends(get_db), user: Usuario = Depends(_manage)
+    order_id: OrderId, data: BillIn, db: Session = Depends(get_db), user: Usuario = Depends(_manage)
 ) -> OrderMoney:
     """Enters the supplier's invoice, for the whole order."""
     return _saved(db, supplier_order_odoo.bill(db, order_id, data.number, data.date.isoformat(), user))
@@ -58,7 +59,7 @@ def enter_bill(
 
 @router.post("/pedidos/{order_id}/factura/anular", response_model=OrderMoney)
 def undo_bill(
-    order_id: int, data: BillUndo, db: Session = Depends(get_db), user: Usuario = Depends(_manage)
+    order_id: OrderId, data: BillUndo, db: Session = Depends(get_db), user: Usuario = Depends(_manage)
 ) -> OrderMoney:
     """Cancels the invoice. What was paid stays paid."""
     return _saved(db, supplier_order_odoo.undo_bill(db, order_id, data.number, data.reason, user))
@@ -66,7 +67,7 @@ def undo_bill(
 
 @router.post("/pedidos/{order_id}/pagos", response_model=OrderMoney)
 def pay_order(
-    order_id: int, data: PaymentIn, db: Session = Depends(get_db), user: Usuario = Depends(_pay)
+    order_id: OrderId, data: PaymentIn, db: Session = Depends(get_db), user: Usuario = Depends(_pay)
 ) -> OrderMoney:
     """Pays all or part of what is owed."""
     money = supplier_order_odoo.pay(
@@ -83,7 +84,7 @@ def pay_order(
 
 @router.post("/pedidos/{order_id}/pagos/{position}/anular", response_model=OrderMoney)
 def undo_payment(
-    order_id: int,
+    order_id: OrderId,
     position: Annotated[int, Path(ge=1, le=1000)],
     data: PaymentUndo,
     db: Session = Depends(get_db),

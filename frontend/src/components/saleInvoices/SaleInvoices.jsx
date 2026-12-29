@@ -34,8 +34,9 @@ function Reasons({ reasons, linkCustomers }) {
   );
 }
 
-function whoLooks({ necesita_persona: needsPerson, puede_resolver: maySolve }) {
+function whoLooks({ necesita_persona: needsPerson, puede_resolver: maySolve, can_ask_again: mayAsk }) {
   if (maySolve) return 'Hace falta que la revises: fijate en ARCA si se emitió.';
+  if (mayAsk) return 'Si tocás Preguntar de nuevo, sigue a tu nombre.';
   return needsPerson ? 'Ya le avisamos a un administrador para que lo revise.' : 'Lo seguimos preguntando.';
 }
 
@@ -210,15 +211,17 @@ export default function SaleInvoices({ saleId, version, editable, unsaved, missi
         <ul className={styles.documents} aria-live="polite">
           {data.documentos.map((document) => (
             <Document key={document.id} document={document} environment={environmentOf(document, data.ambiente)}>
-              {document.puede_resolver && (
+              {document.can_ask_again && (
                 <>
                   {outcome?.asked === document.id && (
                     <p className={styles.note}>Le preguntamos de nuevo a Odoo. Si hay novedades, aparecen solas acá.</p>
                   )}
                   <div className={styles.buttons}>
-                    <button type="button" className="btn-tesla ghost sm" disabled={busy} onClick={() => open({ close: document.id })}>
-                      {closeLabel(document)}
-                    </button>
+                    {document.puede_resolver && (
+                      <button type="button" className="btn-tesla ghost sm" disabled={busy} onClick={() => open({ close: document.id })}>
+                        {closeLabel(document)}
+                      </button>
+                    )}
                     <button
                       type="button"
                       className="btn-tesla outline-subtle-primary sm"

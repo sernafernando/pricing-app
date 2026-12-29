@@ -9,6 +9,8 @@ from .. import customers
 _logger = logging.getLogger(__name__)
 
 LOADER_GROUP = "pricing_bridge_links.group_customer_loader"
+NEW_CUSTOMER_GROUP = "pricing_bridge_links.group_new_customers"
+NEW_CUSTOMER_FIELDS = ("name", "ref", "email", "phone", "street", "city", "zip")
 # Only Pricing says who cannot be invoiced and which contacts a load made.
 PRICING_FIELDS = ("pricing_block", customers.CREATED)
 LOADED_FIELDS = (
@@ -125,6 +127,20 @@ class ResPartner(models.Model):
             (UserError, RedirectWarning, IntegrityError, DataError),
             AccessError,
         )
+
+    @api.model
+    def pricing_new_customer(self, values):
+        """The id of the contact with this `pricing_cust_id`, archived too: the one there is, as it is, or a new one with
+        these `values`. Safe to repeat. The caller needs no right over contacts, only the group; the contact is theirs."""
+        if not self.env.user.has_group(NEW_CUSTOMER_GROUP):
+            raise AccessError("Tu usuario de Odoo no tiene habilitada el alta de clientes de Pricing.")
+        try:
+            customers.check([values], NEW_CUSTOMER_FIELDS)
+        except customers.BadBatch as error:
+            raise UserError(str(error)) from error
+        contacts = self.sudo().with_context(dict(QUIET))  # and nothing of the caller's
+        contact = contacts.search([("pricing_cust_id", "=", values["pricing_cust_id"])], limit=1)
+        return (contact or contacts.create(values)).id
 
     @api.model
     def pricing_unload_customers(self, pairs):

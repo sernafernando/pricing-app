@@ -399,6 +399,65 @@ def test_a_customer_whose_create_is_not_confirmed_waits_for_it(opened, odoo, sta
     assert (summary.waiting, summary.created, _row(opened, COMPANY).origen) == (set(), 1, "alta")
 
 
+def _created_in_pricing(opened, cust_id: int, document: str, by: int | None) -> None:
+    kind = "CUIT" if len(document) == 11 else "DNI"
+    row = OdooCliente.desde_gbp(cust_id, origen="alta", nombre="Demo", documento_tipo=kind, documento=document)
+    row.creado_por_usuario_id = by
+    with opened() as db:
+        db.add(row)
+
+
+@pytest.fixture()
+def own_keys(opened, monkeypatch) -> None:
+    with opened() as db:
+        db.execute(text("INSERT INTO usuarios VALUES (7)"))
+    monkeypatch.setattr(load.settings, "ODOO_SALES_OWN_KEYS_ON", True)
+
+
+def test_the_load_leaves_the_ones_a_person_created(opened, odoo, own_keys) -> None:
+    _created_in_pricing(opened, COMPANY, CUIT, by=7)
+    _created_in_pricing(opened, PERSON, "12345678", by=None)  # Tienda Nube: nobody made it
+    with opened() as db:  # also one that failed many times
+        db.get(OdooCliente, COMPANY).odoo_intentos = 20
+    dry = load.run()
+    summary = load.run(apply=True)
+    for told in (dry, summary):
+        assert (told.of_a_person, told.counts()["of_a_person"]) == ({COMPANY}, 1)
+    assert (summary.created, summary.pending, sorted(odoo.read([COMPANY, PERSON]))) == (4, 0, [PERSON])
+    assert (_row(opened, COMPANY).odoo_partner_id, _row(opened, PERSON).odoo_estado) == (None, ODOO_CREADO)
+
+
+def test_once_it_is_in_odoo_the_load_keeps_it_up_to_date(opened, odoo, own_keys) -> None:
+    _created_in_pricing(opened, COMPANY, CUIT, by=7)
+    contact = odoo.add(name="Demo", pricing_cust_id=COMPANY)
+    with opened() as db:
+        db.get(OdooCliente, COMPANY).marcar_odoo_creado(contact)
+    summary = load.run(apply=True)
+    assert (summary.of_a_person, summary.updated, summary.created) == (set(), 1, 4)
+    assert (_row(opened, COMPANY).odoo_partner_id, _row(opened, COMPANY).creado_por_usuario_id) == (contact, 7)
+
+
+def test_with_the_switch_off_the_load_takes_them_all(opened, odoo, own_keys, monkeypatch) -> None:
+    monkeypatch.setattr(load.settings, "ODOO_SALES_OWN_KEYS_ON", False)
+    _created_in_pricing(opened, COMPANY, CUIT, by=7)
+    summary = load.run(apply=True)
+    assert (summary.of_a_person, summary.created) == (set(), 5)
+
+
+def test_one_created_in_pricing_after_the_plan_is_left_too(opened, odoo, own_keys, monkeypatch) -> None:
+    plan = load._plan
+
+    def and_then_it_is_created(*args: Any) -> Any:
+        planned = plan(*args)
+        _created_in_pricing(opened, COMPANY, CUIT, by=7)
+        return planned
+
+    monkeypatch.setattr(load, "_plan", and_then_it_is_created)
+    summary = load.run(apply=True)
+    assert (summary.of_a_person, summary.created) == ({COMPANY}, 4)
+    assert _row(opened, COMPANY).odoo_partner_id is None
+
+
 def test_a_create_that_starts_after_the_plan_is_seen_before_sending(opened, odoo, monkeypatch) -> None:
     plan = load._plan
 

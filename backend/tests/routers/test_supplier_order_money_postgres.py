@@ -33,6 +33,7 @@ from tests.routers.test_supplier_orders_postgres import (  # noqa: F401 - fixtur
     SEE,
     SUPPLIER,
     TRIAL,
+    URL,
     approved,
     call,
     company,
@@ -646,3 +647,30 @@ def test_the_sources_are_those_of_odoo(buy, client, auth_headers):
     buy()
     (source,) = client.get(SOURCES, headers=auth_headers).json()
     assert (source["id"], source["name"], source["balance"], source["ready"]) == (46, "Caja Demo", "500.00", True)
+
+
+@pytest.mark.parametrize(
+    ("method", "path"),
+    [
+        ("GET", "odoo"),
+        ("POST", "odoo"),
+        ("POST", "factura"),
+        ("POST", "factura/anular"),
+        ("POST", "pagos"),
+        ("POST", "pagos/1/anular"),
+    ],
+)
+def test_a_number_the_column_cannot_hold_is_refused(
+    call,  # noqa: F811
+    client,
+    auth_headers,
+    grant_permiso,
+    rol_ventas,
+    method,
+    path,
+):
+    grant_permiso(rol_ventas, "administracion.ejecutar_pagos")
+    for number in (0, 2**63):
+        r = client.request(method, f"{URL}/{number}/{path}", headers=auth_headers)
+        assert r.status_code == 422, r.text
+        assert ["path", "order_id"] in [e["loc"] for e in r.json()["detail"]]

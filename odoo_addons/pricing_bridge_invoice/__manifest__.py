@@ -11,14 +11,16 @@ the answer is lost, the next one in that series first asks ARCA for that number 
 Fixes, without touching BCentral's code, two defects of its foreign currency invoices: the exchange rate sent to ARCA
 (and to the QR) and the VAT amount.
 
+Each person can call it with their own user, that gets no right over invoices: it works for them, in one company.
+
 Refuses to post an invoice to a customer Pricing marked as not to be invoiced, with the reason.
 """,
-    "version": "18.0.1.2.0",
+    "version": "18.0.1.3.0",
     "category": "Hidden",
     "license": "AGPL-3",
     "author": "Grupo Gauss",
     "depends": ["l10n_ar_afipws_fe", "pricing_bridge_links"],
-    "data": ["security/ir.model.access.csv"],
+    "data": ["security/groups.xml", "security/ir.model.access.csv"],
     "installable": True,
     "application": False,
 }

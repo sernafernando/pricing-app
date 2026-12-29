@@ -15,6 +15,7 @@ One document at a time, with no session open while Odoo is called (up to a coupl
    |                                               |                    | bell at the 5th                               |
    | the operator's key or rights are wrong        | stays `enviando`   | the same, with the bell at once               |
    | another ARCA, or the key has other content    | stays `enviando`   | nothing by itself: a bell at once             |
+   | nothing: who asked for it has no key left      | stays `enviando`   | the same: somebody who invoices takes it over |
    | a person closed it there, and not here        | stays `enviando`   | the same: the person closes it here too       |
 
 One that was refused, or closed by a person, is looked for in Odoo for about a month (`espera_control`): it is never sent,
@@ -56,7 +57,7 @@ from app.services import ventas_fuera_precios as precios
 from app.services.document_history import SALES_ORDER
 from app.services.notificacion_service import crear_notificaciones_para_permisos
 from app.services.notificacion_suscripciones import esta_silenciada
-from app.services.odoo import facturas
+from app.services.odoo import facturas, own_key
 from app.services.odoo.credenciales import PERMISO_GESTIONAR
 from app.services.odoo.facturas import (
     AmbienteInesperado,
@@ -68,7 +69,7 @@ from app.services.odoo.facturas import (
     Receptor,
     Renglon,
 )
-from app.services.odoo.rpc import OdooCredencialesInvalidas, OdooPermiso
+from app.services.odoo.rpc import Identidad, OdooCredencialesInvalidas, OdooPermiso
 from app.services.pdf_prueba import marcar
 from app.services.ventas_pedidos import INTENTOS_AVISO, PRIMER_CONTROL, CambioInvalido
 
@@ -81,7 +82,7 @@ TIPO_AVISO_INESPERADA = "odoo.factura_inesperada"
 TOPE = timedelta(hours=1)
 CONTROLES = 33  # of a refused or closed one: about a month
 _ANTES = {RECHAZADO: "rechazada", CERRADO: "cerrada"}
-_SIN_REINTENTO = (AmbienteInesperado, ClaveReutilizada, FacturaCerrada)
+_SIN_REINTENTO = (AmbienteInesperado, ClaveReutilizada, FacturaCerrada, own_key.WithoutKey)
 _DEL_USUARIO_DE_ODOO = (OdooCredencialesInvalidas, OdooPermiso)
 
 
@@ -93,6 +94,8 @@ class _Trabajo:
     estado: str
     # What its PDF is called, once issued.
     nombre: str
+    # Who asked for it: it goes with their key.
+    persona: Optional[int] = None
     factura: Optional[Factura] = None
     # Of a credit note: its invoice's `clave`, why, and its products.
     clave_origen: str = ""
@@ -176,6 +179,7 @@ def _leer(db: Session, documento_id: int) -> Optional[_Trabajo]:
         "ambiente": d.ambiente,
         "estado": d.estado,
         "nombre": ventas_pedidos.nombre_impreso(d),
+        "persona": d.creado_por_usuario_id,
     }
     if d.estado != ENVIANDO:
         return _Trabajo(**trabajo)
@@ -208,20 +212,20 @@ def _factura(d: VentaDocumento) -> Factura:
     )
 
 
-def _emitir(trabajo: _Trabajo) -> Comprobante:
+def _emitir(trabajo: _Trabajo, persona: Optional[Identidad]) -> Comprobante:
     if trabajo.factura is None:
-        return facturas.acreditar(trabajo.clave, trabajo.clave_origen, trabajo.motivo, trabajo.item_ids)
+        return facturas.acreditar(trabajo.clave, trabajo.clave_origen, trabajo.motivo, trabajo.item_ids, persona)
     if trabajo.problemas:
         # An earlier attempt may have issued it: only Odoo knows.
-        if (emitida := facturas.consultar(trabajo.clave)) is None:
+        if (emitida := facturas.consultar(trabajo.clave, persona)) is None:
             raise FacturaNoEmitida(f"{trabajo.problemas}.")
         return emitida
-    return facturas.emitir(trabajo.factura)
+    return facturas.emitir(trabajo.factura, persona)
 
 
 def _enviar(sesion: Sesion, trabajo: _Trabajo) -> str:
     try:
-        comprobante = _emitir(trabajo)
+        comprobante = own_key.act(sesion, trabajo.persona, lambda persona: _emitir(trabajo, persona))
     except FacturaNoEmitida as error:
         with sesion() as db:
             pedido_id = ventas_pedidos.registrar_rechazo(db, trabajo.documento_id, str(error)).pedido_id
@@ -349,11 +353,15 @@ def _sin_noticias(documento: VentaDocumento, error: Exception) -> str:
             f"La {ventas_pedidos.nombre(documento)} de la venta por fuera N° {documento.pedido_id} quedó a medio cerrar. "
             f"{error}."
         )
+    que_sigue = "Se sigue preguntando sola" if con_reintento else "No se reintenta sola: hay que revisarla en Odoo"
+    if isinstance(error, own_key.WithoutKey):
+        que_sigue = (
+            "No se reintenta sola: alguien que facture y tenga clave de Odoo tiene que abrir la venta y tocar "
+            "Preguntar de nuevo"
+        )
     return (
         f"No sabemos si se emitió la {ventas_pedidos.nombre(documento)} de la venta por fuera "
-        f"N° {documento.pedido_id}: {documento.ultimo_error}. "
-        + ("Se sigue preguntando sola" if con_reintento else "No se reintenta sola: hay que revisarla en Odoo")
-        + ". No la factures en otro lado."
+        f"N° {documento.pedido_id}: {documento.ultimo_error}. {que_sigue}. No la factures en otro lado."
     )
 
 

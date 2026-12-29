@@ -15,6 +15,7 @@ from types import SimpleNamespace
 
 import pytest
 from app.core.config import settings
+from app.core.secretos import SecretosNoConfigurados
 from app.models.configuracion import Configuracion
 from app.models.document_message import DocumentMessage
 from app.models.notificacion import Notificacion
@@ -27,8 +28,8 @@ from app.models.usuario import Usuario
 from app.models.venta_pedido import NO_APLICA, VentaDocumento, VentaPedido
 from app.services import trial_products, ventas_fuera_motivos, ventas_pedidos
 from app.services import ventas_documentos_envio as envio
-from app.services.odoo import clientes, facturas, on_choice
-from app.services.odoo.credenciales import PERMISO_GESTIONAR
+from app.services.odoo import clientes, facturas, on_choice, own_key
+from app.services.odoo.credenciales import PERMISO_GESTIONAR, SinCredencialOdoo
 from app.services.odoo.rpc import (
     Identidad,
     OdooCredencialesInvalidas,
@@ -977,3 +978,177 @@ def test_vat_that_is_not_ready_stays_out_of_new_sales_only(client, db, odoo, ven
     assert producto["motivo"] == "Su IVA todavía no está habilitado para facturar"
     r = client.post(URL, json=_pedido(lineas=[_linea("200")]))
     assert r.status_code == 422 and "su IVA todavía no está habilitado" in _mensaje(r)
+
+
+# --- Each one with their own Odoo key ------------------------------------------------------------------------------
+
+
+class Keys(dict):
+    """Pricing user -> their user in Odoo. `renewed`: what a renewal gives to whoever asks for it."""
+
+    renewed: int | None = None
+
+
+@pytest.fixture()
+def keys(monkeypatch: pytest.MonkeyPatch, usuario: Usuario) -> Keys:
+    """The switch on, and `usuario` with a key."""
+    keys = Keys({usuario.id: 31})
+
+    def identity(db: Session, user: Usuario) -> Identidad:
+        if user.id not in keys:
+            raise SinCredencialOdoo("no Odoo key")
+        return Identidad(keys[user.id], "clave-de-prueba-no-real")
+
+    def renew(db: Session, user: Usuario) -> bool:
+        if keys.renewed is not None:
+            keys[user.id] = keys.renewed
+        db.commit()
+        return keys.renewed is not None
+
+    monkeypatch.setattr(own_key, "identidad_de", identity)
+    monkeypatch.setattr(own_key, "renovar_clave", renew)
+    monkeypatch.setattr(settings, "ODOO_SALES_OWN_KEYS_ON", True)
+    return keys
+
+
+@pytest.fixture()
+def other(db: Session, usuario: Usuario) -> Usuario:
+    user = Usuario(
+        username="otra",
+        email="otra@example.com",
+        nombre="Otra Demo",
+        password_hash="x",
+        rol=usuario.rol,
+        rol_id=usuario.rol_id,
+        auth_provider=usuario.auth_provider,
+        activo=True,
+    )
+    db.add(user)
+    db.flush()
+    return user
+
+
+def _preguntar(client: TestClient, venta: dict, documento: dict):
+    return client.post(f"{URL}/{venta['id']}/documentos/{documento['id']}/preguntar")
+
+
+def _acreditar(client: TestClient, venta: dict, documento: dict):
+    return client.post(f"{URL}/{venta['id']}/documentos/{documento['id']}/acreditar", json={"motivo": "Demo"})
+
+
+def test_what_a_person_asks_for_goes_with_their_key(client, odoo, venta, worker, keys) -> None:
+    factura = _emitida(client, venta, worker)
+    assert _acreditar(client, venta, factura).status_code == 202
+    assert worker() == {"issued": 1}
+    methods = {31: set(), 7: set()}
+    for method, uid in odoo.quienes:
+        methods[uid].add(method)
+    assert methods[31] == {"pricing_estado", "pricing_borrador", "pricing_emitir", "pricing_acreditar"}
+    assert methods[7] == {"pricing_estado", "pricing_pdf"}  # nobody asks for the PDF
+
+
+def test_without_a_key_nothing_is_written_down(client, db, odoo, venta, worker, keys, usuario) -> None:
+    keys.clear()
+    r = _facturar(client, venta)
+    assert r.status_code == 403 and own_key.NO_KEY in _mensaje(r)
+    assert _ver(client, venta)["documentos"] == []
+    assert db.get(VentaPedido, venta["id"]).estado == "borrador"
+
+    keys[usuario.id] = 31
+    factura = _emitida(client, venta, worker)
+    keys.clear()
+    assert _acreditar(client, venta, factura).status_code == 403
+    assert len(_ver(client, venta)["documentos"]) == 1
+
+
+def test_a_key_lost_before_sending_waits_until_somebody_who_invoices_takes_it_over(
+    client, db, odoo, venta, worker, keys, usuario, other
+) -> None:
+    _facturar(client, venta)
+    keys.clear()
+    assert (worker(), worker(600)) == ({"unanswered": 1}, {})
+    assert odoo.llamadas == []  # not with another key either
+    documento = _ultimo(client, venta)
+    assert (documento["estado"], documento["error"]) == ("enviando", own_key.LOST)
+    aviso = db.scalars(select(Notificacion)).one()
+    assert (aviso.user_id, "Preguntar de nuevo" in aviso.mensaje) == (usuario.id, True)
+
+    # Without a key neither asking again nor closing it.
+    for r in (_preguntar(client, venta, documento), _cerrar(client, venta, documento)):
+        assert r.status_code == 403 and own_key.NO_KEY in _mensaje(r)
+    keys[usuario.id] = 31
+    db.get(VentaDocumento, documento["id"]).creado_por_usuario_id = other.id
+    usuario._permisos_cache = {PERMISO, FACTURAR}  # who does not manage Odoo can take it over, and not close it
+    documento = _ultimo(client, venta)
+    assert (documento["can_ask_again"], documento["puede_resolver"]) == (True, False)
+    assert _cerrar(client, venta, documento).status_code == 403
+    assert _preguntar(client, venta, documento).json()["documentos"][0]["creado_por"] == "Operador Demo"
+    assert worker() == {"issued": 1}
+    assert (odoo.emitidas, {uid for _, uid in odoo.quienes}) == (1, {31})
+
+
+def test_who_only_manages_odoo_asks_again_in_the_name_of_who_had_asked(
+    client, db, odoo, venta, worker, keys, usuario, other
+) -> None:
+    _facturar(client, venta)
+    db.scalars(select(VentaDocumento)).one().creado_por_usuario_id = other.id
+    assert worker() == {"unanswered": 1}
+    keys[other.id] = 32
+    del keys[usuario.id]
+    usuario._permisos_cache = {PERMISO, PERMISO_GESTIONAR}
+    assert _preguntar(client, venta, _ultimo(client, venta)).status_code == 202
+    assert worker() == {"issued": 1}
+    assert {uid for _, uid in odoo.quienes} == {32}
+
+
+def test_one_that_no_person_asked_for_waits_too(client, db, odoo, venta, worker, keys) -> None:
+    _facturar(client, venta)
+    db.scalars(select(VentaDocumento)).one().creado_por_usuario_id = None
+    assert (worker(), odoo.llamadas) == ({"unanswered": 1}, [])
+    assert _ultimo(client, venta)["estado"] == "enviando"
+
+
+@pytest.mark.parametrize("metodo", ["pricing_estado", "pricing_borrador", "pricing_emitir"])
+def test_a_key_that_odoo_refuses_is_renewed_once(client, odoo, venta, worker, keys, metodo) -> None:
+    keys.renewed = 41
+    _facturar(client, venta)
+    odoo.antes[f"account.move.{metodo}"] = OdooCredencialesInvalidas(metodo, "clave vencida")
+    assert worker() == {"issued": 1}
+    assert (odoo.emitidas, odoo.quienes[-1]) == (1, ("pricing_emitir", 41))
+
+
+def test_a_refused_key_that_cannot_be_renewed_waits_as_a_lost_one(client, db, odoo, venta, worker, keys) -> None:
+    _facturar(client, venta)
+    odoo.antes[EMITIR] = OdooCredencialesInvalidas(EMITIR, "clave vencida")
+    assert (worker(), worker(600)) == ({"unanswered": 1}, {})
+    assert _ultimo(client, venta)["error"] == own_key.REFUSED
+    assert db.query(Notificacion).count() == 1
+
+
+def test_pricing_without_its_own_configuration_is_not_a_person_without_a_key(
+    client, odoo, venta, worker, keys, monkeypatch
+) -> None:
+    def broken(*args) -> Identidad:
+        raise SecretosNoConfigurados("demo")
+
+    works = own_key.identidad_de
+    monkeypatch.setattr(own_key, "identidad_de", broken)
+    assert _facturar(client, venta).status_code == 503
+    assert _ver(client, venta)["documentos"] == []
+    monkeypatch.setattr(own_key, "identidad_de", works)
+    _facturar(client, venta)
+    monkeypatch.setattr(own_key, "identidad_de", broken)
+    assert worker() == {"unanswered": 1}
+    monkeypatch.setattr(own_key, "identidad_de", works)
+    assert worker(5) == {"issued": 1}  # by itself
+
+
+def test_it_is_closed_with_the_key_of_who_closes_it(client, odoo, venta, worker, keys) -> None:
+    keys.renewed = 41
+    _facturar(client, venta)
+    odoo.ambiente = "production"
+    assert worker() == {"unanswered": 1}
+    odoo.antes["account.move.pricing_cerrar"] = OdooCredencialesInvalidas("pricing_cerrar", "clave vencida")
+    r = _cerrar(client, venta, _ultimo(client, venta))
+    assert (r.status_code, r.json()["documentos"][0]["estado"]) == (200, "cerrado")
+    assert odoo.quienes[-1] == ("pricing_cerrar", 41)

@@ -32,7 +32,7 @@ class FakeOdoo:
             raise OdooNoResponde(f"{model}.{method}", "connection error (ConnectTimeout)")
         if method == "search":
             return list(self.existentes)
-        if method == "create":
+        if method in ("create", "pricing_new_customer"):
             return self.nuevo_id
         raise AssertionError(f"unexpected Odoo call {model}.{method}")
 
@@ -141,7 +141,7 @@ def test_a_failure_is_recorded_by_type_and_operation_only_with_backoff() -> None
     error = OdooNoResponde("res.partner.create", "connection error with secret detail 20123456789")
     antes = datetime.now(UTC)
 
-    partner.registrar_fallo(fila, error)
+    partner.registrar_fallo(None, fila, error)
 
     assert fila.odoo_estado == ODOO_PENDIENTE
     assert fila.odoo_intentos == 1

@@ -6,6 +6,7 @@
 - `ejecutar(db, usuario, ...)` is the only way to act in Odoo. The identity comes from `usuario`, the session's user, and
   nothing else: there is no parameter to name another user, so a request cannot act as someone else. The key is
   decrypted right before the call and not kept.
+- `identidad_de` is only for `own_key`: what a person asked for is sent by a worker afterwards, still as that person.
 """
 
 from __future__ import annotations
@@ -132,8 +133,8 @@ def estado_credencial(db: Session, usuario_id: int) -> EstadoCredencial:
     return EstadoCredencial(fila.key_cifrada is not None, fila.odoo_user_id, fila.vence_el, fila.revocada_el)
 
 
-def _identidad(db: Session, usuario: Usuario) -> Identidad:
-    """The session user's own Odoo identity, or refused."""
+def identidad_de(db: Session, usuario: Usuario) -> Identidad:
+    """This user's own Odoo identity, or refused."""
     if not verificar_permiso(db, usuario, PERMISO_USAR):
         raise SinPermisoOdoo(PERMISO_USAR)
     fila = db.get(OdooCredencial, usuario.id)
@@ -161,7 +162,7 @@ def ejecutar(
     timeout: Optional[float] = None,
 ) -> Any:
     """`model.method(*args, **kwargs)` in Odoo AS `usuario` (the session's user), with his own key."""
-    return cliente().execute_kw(_identidad(db, usuario), model, method, args, kwargs, timeout=timeout)
+    return cliente().execute_kw(identidad_de(db, usuario), model, method, args, kwargs, timeout=timeout)
 
 
 def renovar_clave(db: Session, usuario: Usuario) -> bool:
@@ -229,7 +230,7 @@ class OdooCliente:
 
 def cliente_para(db: Session, usuario: Usuario) -> OdooCliente:
     """The session user's Odoo client, or `OdooSinAcceso` (no permission, or no usable key)."""
-    _identidad(db, usuario)  # refuses now rather than on the first call
+    identidad_de(db, usuario)  # refuses now rather than on the first call
     fila = db.get(OdooCredencial, usuario.id)
     return OdooCliente(db, usuario, fila.odoo_user_id, fila.odoo_partner_id)
 

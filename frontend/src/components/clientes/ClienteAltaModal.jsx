@@ -108,6 +108,40 @@ function ClientesDelTelefono({ sugerencias, onElegido, onIrFicha }) {
   );
 }
 
+/** With each one's own Odoo key: this person has none that works. It can be got here, unless they lack its permission. */
+function SinClaveOdoo({ clave, onActivada }) {
+  const [activando, setActivando] = useState(false);
+  const [error, setError] = useState(null);
+
+  const activar = async () => {
+    setActivando(true);
+    setError(null);
+    try {
+      await api.post('/clientes/alta/odoo-key');
+      onActivada();
+    } catch (e) {
+      setError(motivo(e, 'No se pudo activar tu clave. Probá de nuevo.'));
+      setActivando(false);
+    }
+  };
+
+  return (
+    <div className={styles.form}>
+      <ModalAlert type="warning">{clave.message}</ModalAlert>
+      {clave.problem === 'no_key' && (
+        <button type="button" className="btn-tesla outline-subtle-primary sm" onClick={activar} disabled={activando}>
+          {activando ? 'Activando...' : 'Activar mi clave'}
+        </button>
+      )}
+      {error && (
+        <p className={styles.error} role="alert">
+          {error}
+        </p>
+      )}
+    </div>
+  );
+}
+
 /** Values the customer wrote in the chat, each one filled only when the person accepts it. */
 function Sugeridos({ texto, opciones, onUsar }) {
   if (!opciones.length) return null;
@@ -144,6 +178,9 @@ function Sugeridos({ texto, opciones, onUsar }) {
  *
  * A create GBP may have made but Pricing could not confirm or save shows `AltaPendiente`, right after the create or when
  * its document is searched later: it is linked or released there, never created again.
+ *
+ * Without a valid Odoo key of their own (`opciones.access_problem`, only while each one uses theirs) the person is told on
+ * opening and can only search; `POST /clientes/alta/odoo-key` gets the key there.
  *
  * A DNI (owner 21/12) is always Consumidor Final and a CUIT's tax condition is picked by the person: it is never looked
  * up. ARCA's Padrón A13 only prefills the identity (`GET /clientes/alta/padron`): one person fills the empty name and
@@ -182,6 +219,8 @@ export default function ClienteAltaModal({
   });
   // An earlier create of the document to be confirmed in GBP: {mensaje} (null: the default text).
   const [pendiente, setPendiente] = useState(null);
+  // Why this person cannot create one: {problem, message}.
+  const [sinClave, setSinClave] = useState(null);
   const [ocupado, setOcupado] = useState(false);
   const [error, setError] = useState(null);
   const [aviso, setAviso] = useState(null);
@@ -200,6 +239,7 @@ export default function ClienteAltaModal({
       .then(({ data }) => {
         if (!vigente) return;
         setOpciones(data);
+        setSinClave(data.access_problem ?? null);
         const delChat = data.vendedor_editable && data.vendedores.find((v) => v.sm_id === vendedorInicial.current);
         const elegido = delChat || data.vendedor;
         if (elegido) setForm((prev) => ({ ...prev, vendedor: String(elegido.sm_id) }));
@@ -227,6 +267,8 @@ export default function ClienteAltaModal({
       setExistentes(data.existentes ?? []);
       if (data.alta_pendiente) {
         setPendiente({ mensaje: null });
+      } else if (!data.existentes?.length && sinClave) {
+        setError('Ese documento no tiene cliente. Para crearlo necesitás tu clave de Odoo.');
       } else if (!data.existentes?.length) {
         if (tipo === 'DNI') {
           setForm((prev) => (prev.condicion ? prev : rellenar(prev, { condicion: String(opciones.condicion_fiscal_dni) })));
@@ -332,6 +374,8 @@ export default function ClienteAltaModal({
         onPendiente?.();
       } else if (onChatOcupado && CODIGOS_CHAT_OCUPADO.includes(data?.codigo)) {
         onChatOcupado(data.detail);
+      } else if (data?.codigo === 'sin_clave_odoo') {
+        setSinClave({ problem: data.problem, message: data.detail });
       } else {
         setError(motivo(e, 'No se pudo crear el cliente. Probá de nuevo.'));
         if (data?.codigo === 'alta_en_curso') onPendiente?.();
@@ -378,7 +422,7 @@ export default function ClienteAltaModal({
         onConfirm={crear}
         confirmText="Crear cliente"
         confirmLoading={ocupado}
-        confirmDisabled={!habilitada}
+        confirmDisabled={!habilitada || Boolean(sinClave)}
       />
     );
   } else {
@@ -411,6 +455,15 @@ export default function ClienteAltaModal({
       <div className={styles.form}>
         {!habilitada && (
           <ModalAlert type="warning">La creación de clientes todavía no está habilitada. Podés buscar un documento.</ModalAlert>
+        )}
+        {sinClave && (
+          <SinClaveOdoo
+            clave={sinClave}
+            onActivada={() => {
+              setSinClave(null);
+              setError(null);
+            }}
+          />
         )}
         <div className={styles.documento}>
           <label className={styles.campo}>

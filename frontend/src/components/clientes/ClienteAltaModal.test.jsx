@@ -297,6 +297,61 @@ describe('ClienteAltaModal', () => {
     expect(screen.getByRole('button', { name: 'Crear cliente' })).toBeDisabled();
   });
 
+  describe('without a valid Odoo key', () => {
+    const message = 'Para crear clientes necesitás tu clave de Odoo. Ahora no tenés una activa.';
+
+    it('says it when it opens and does not go on to the form', async () => {
+      opciones = { ...OPCIONES, access_problem: { problem: 'no_key', message } };
+      const user = userEvent.setup();
+      renderModal();
+      expect(await screen.findByText(message)).toBeInTheDocument();
+      await buscar(user);
+      expect(await screen.findByRole('alert')).toHaveTextContent('Ese documento no tiene cliente');
+      expect(screen.queryByLabelText('Nombre')).not.toBeInTheDocument();
+    });
+
+    it('gets the key there and goes on', async () => {
+      opciones = { ...OPCIONES, access_problem: { problem: 'no_key', message } };
+      const user = userEvent.setup();
+      renderModal();
+      await user.click(await screen.findByRole('button', { name: 'Activar mi clave' }));
+      expect(api.post).toHaveBeenCalledWith('/clientes/alta/odoo-key');
+      await waitFor(() => expect(screen.queryByText(message)).not.toBeInTheDocument());
+      await buscar(user);
+      expect(await screen.findByLabelText('Nombre')).toBeInTheDocument();
+    });
+
+    it('says why when the key could not be issued', async () => {
+      opciones = { ...OPCIONES, access_problem: { problem: 'no_key', message } };
+      api.post.mockRejectedValue(errorHttp(503, { codigo: 'clave_odoo_no_emitida', detail: 'Probá en unos minutos.' }));
+      const user = userEvent.setup();
+      renderModal();
+      await user.click(await screen.findByRole('button', { name: 'Activar mi clave' }));
+      expect(await screen.findByRole('alert')).toHaveTextContent('Probá en unos minutos.');
+      expect(screen.getByText(message)).toBeInTheDocument();
+    });
+
+    it('offers no button to who lacks the permission', async () => {
+      opciones = { ...OPCIONES, access_problem: { problem: 'no_permission', message: 'Pedile el permiso.' } };
+      renderModal();
+      expect(await screen.findByText('Pedile el permiso.')).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Activar mi clave' })).not.toBeInTheDocument();
+    });
+
+    it('keeps what was typed when the key stops working before saving', async () => {
+      const user = userEvent.setup();
+      renderModal();
+      await buscar(user);
+      await user.type(await screen.findByLabelText('Nombre'), 'Ana Prueba');
+      api.post.mockRejectedValueOnce(errorHttp(403, { codigo: 'sin_clave_odoo', detail: message, problem: 'no_key' }));
+      await user.click(screen.getByRole('button', { name: 'Crear cliente' }));
+      expect(await screen.findByText(message)).toBeInTheDocument();
+      expect(screen.getByLabelText('Nombre')).toHaveValue('Ana Prueba');
+      await user.click(screen.getByRole('button', { name: 'Activar mi clave' }));
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Crear cliente' })).toBeEnabled());
+    });
+  });
+
   it('prefills the phone and name from the placement', async () => {
     const user = userEvent.setup();
     renderModal({ inicial: { telefono: '+54 9 11 5555-0000', nombre: 'Ana' } });

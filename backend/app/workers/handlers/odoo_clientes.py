@@ -27,7 +27,9 @@ per row, the row locked (`SKIP LOCKED` on Postgres) through the idempotent partn
 second one. GBP is only read here, never written.
 
 A failure records only the error's type and Odoo operation and backs off like the Odoo user sync (2^attempts minutes,
-at most 6 h). The `MAX_INTENTOS`-th failure warns the `usuarios.gestionar_odoo` holders once (bell) and the row stops.
+at most 6 h). The `MAX_INTENTOS`-th failure warns the `usuarios.gestionar_odoo`
+holders once (bell) and the row stops. With `own_key` on, one that a person created goes with their key: it does not
+stop, and while the key does not work it waits without counting.
 The Odoo phase does not run while Odoo or the system operator (`ODOO_SISTEMA_UID` / `ODOO_SISTEMA_KEY`) is not
 configured; the GBP phase still does.
 """
@@ -39,6 +41,8 @@ import logging
 from datetime import datetime, time, timedelta, timezone
 from typing import Optional
 
+from sqlalchemy import false, or_
+
 from app.core.database import get_background_db
 from app.models.notificacion import SeveridadNotificacion
 from app.models.odoo_cliente import ALTA_INCIERTA, ODOO_PENDIENTE, AltaClienteEnCurso, OdooCliente
@@ -46,6 +50,7 @@ from app.services import clientes_alta as servicio_alta
 from app.services import whatsapp_alta
 from app.services.notificacion_service import crear_notificaciones_para_permisos
 from app.services.odoo import clientes as partner
+from app.services.odoo import own_key
 from app.services.odoo.credenciales import PERMISO_GESTIONAR
 from app.workers.context import JobResult, WorkerContext
 from app.workers.handlers.odoo_sync import LOTE, MAX_INTENTOS, _descripcion_error, backoff
@@ -53,7 +58,6 @@ from app.workers.handlers.odoo_sync import LOTE, MAX_INTENTOS, _descripcion_erro
 logger = logging.getLogger(__name__)
 
 HANDLER_NAME = "odoo.clientes"
-TIPO_AVISO = "odoo.cliente_error"
 TIPO_AVISO_ALTA = "clientes.alta_por_revisar"
 COMO_RESOLVER = "Para resolverla: Clientes → Nuevo cliente, buscá el documento y tocá Revisar en GBP."
 # `ultimo_error` of a claim whose customer GBP created but does not show.
@@ -69,11 +73,13 @@ def _postgres(db) -> bool:
 
 
 def _pendientes(db, ahora: datetime):
+    # The hourly load leaves the ones a person created to this queue: those never stop.
+    goes_on = OdooCliente.creado_por_usuario_id.is_not(None) if own_key.is_on() else false()
     return db.query(OdooCliente).filter(
         OdooCliente.odoo_estado == ODOO_PENDIENTE,
         OdooCliente.origen == "alta",  # one of GBP goes whole, by `odoo.on_choice`
         OdooCliente.odoo_proximo_intento_el <= ahora,
-        OdooCliente.odoo_intentos < MAX_INTENTOS,
+        or_(OdooCliente.odoo_intentos < MAX_INTENTOS, goes_on),
     )
 
 
@@ -100,7 +106,7 @@ def _procesar(cust_id: int) -> bool | Exception:
             fila = query.first()
             if fila is None:
                 return False
-            fila.marcar_odoo_creado(partner.asegurar_partner(partner.valores_partner(fila)))
+            fila.marcar_odoo_creado(partner.pasar(partner.valores_partner(fila), partner.person_for(fila)))
     except Exception as exc:  # noqa: BLE001 - any failure is charged to the row, never stops the queue
         return exc
     return True
@@ -112,15 +118,18 @@ def _cobrar(cust_id: int, exc: Exception) -> None:
         fila = db.get(OdooCliente, cust_id)
         if fila is None or fila.odoo_estado != ODOO_PENDIENTE:
             return
-        partner.registrar_fallo(fila, exc)
-        if fila.odoo_intentos >= MAX_INTENTOS:
+        counted = fila.odoo_intentos
+        partner.registrar_fallo(db, fila, exc)
+        if fila.odoo_intentos == MAX_INTENTOS and counted != MAX_INTENTOS:
+            goes_on = partner.person_for(fila) is not None
             crear_notificaciones_para_permisos(
                 db,
                 permisos_requeridos=[PERMISO_GESTIONAR],
-                tipo=TIPO_AVISO,
+                tipo=partner.TIPO_AVISO,
                 mensaje=(
                     f"No se pudo crear en Odoo el cliente {cust_id} tras {fila.odoo_intentos} intentos "
-                    f"({type(exc).__name__}). Ya existe en GBP; no se reintentará solo."
+                    f"({type(exc).__name__}). Ya existe en GBP; "
+                    + ("Se sigue intentando." if goes_on else "no se reintentará solo.")
                 ),
                 severidad=SeveridadNotificacion.CRITICAL,
             )

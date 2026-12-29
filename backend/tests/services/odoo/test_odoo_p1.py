@@ -486,7 +486,7 @@ class TestComoOtroUsuario:
             credenciales.cliente_para(db, active_user)
 
     def test_the_api_has_no_way_to_name_another_user(self) -> None:
-        for funcion in (ejecutar, credenciales._identidad, credenciales.cliente_para):
+        for funcion in (ejecutar, credenciales.identidad_de, credenciales.cliente_para):
             parametros = set(inspect.signature(funcion).parameters)
             assert parametros & {"usuario_id", "user_id", "uid", "odoo_user_id", "key"} == set(), funcion.__name__
 

@@ -184,4 +184,10 @@ Al abrir una venta guardada aparece su chat, con lo más nuevo arriba. **Es inte
 
 **¿Por qué dice "La revisa un administrador"?** Porque no se pudo saber si la factura se emitió y tiene que mirarlo una persona. Ya se le avisó.
 
+**Dice que no tengo una clave de Odoo activa.** Cuando cada uno factura en Odoo a su nombre, hace falta tener la clave propia. No se guardó ni se mandó nada: pedile a sistemas que te la habilite.
+
+**Una factura quedó sin respuesta porque quien la pidió ya no tiene clave de Odoo.** Alguien que pueda facturar y tenga clave abre la venta y toca **Preguntar de nuevo**: es la misma factura, sigue a su nombre y no se emite dos veces.
+
+**Dice que la clave de Odoo de quien creó el cliente dejó de funcionar.** El cliente pasa solo a Odoo, a nombre de esa persona, cuando tenga una clave nueva. No hace falta cargarlo de nuevo.
+
 **¿Por qué no puedo mencionar a una persona?** Porque no puede ver esa venta o no tiene permiso para ver las notificaciones.

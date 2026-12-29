@@ -42,6 +42,7 @@ from app.api.deps import require_algun_permiso, require_permiso
 from app.api.endpoints.etiquetas_shared import _geocode_envio_manual
 from app.core.database import get_db
 from app.core.exceptions import ErrorCode, api_error
+from app.core.secretos import SecretosNoConfigurados
 from app.core.sse import sse_publish_bg
 from app.models.usuario import Usuario
 from app.schemas.sale_shipments import ChargeQuoteOut, NewShipmentIn, ShipmentIn, ShipmentsOut
@@ -67,6 +68,7 @@ from app.services import ventas_fuera_facturas as facturas
 from app.services import ventas_fuera_pedidos as servicio
 from app.services.etiquetas.zonas_apagadas import FueraDeZona
 from app.services.odoo.credenciales import PERMISO_GESTIONAR
+from app.services.odoo.own_key import WithoutKey
 from app.services.ventas_pedidos import PedidoNoEncontrado
 
 PERMISO = "ventas_fuera.enter_orders"
@@ -78,6 +80,7 @@ _puede_cargar_envio = require_permiso(sale_shipments.PERMISO_CARGAR)
 # Who scans the units of a sale sees where it goes (`routers/sale_units`).
 _puede_ver_envio = require_algun_permiso([PERMISO, serial_loading.PERMISSION])
 _puede_resolver = require_permiso(PERMISO_GESTIONAR)
+_puede_preguntar = require_algun_permiso([PERMISO_GESTIONAR, facturas.PERMISO_FACTURAR])  # and `preguntar` says who
 _Busqueda = Query(min_length=2, max_length=100, description="At least two characters")
 
 
@@ -87,7 +90,7 @@ def _errores() -> Iterator[None]:
         yield
     except servicio.DatosInvalidos as error:
         raise api_error(422, ErrorCode.VALIDATION_ERROR, str(error)) from error
-    except (servicio.VendedorAjeno, servicio.MarkupReservado) as error:
+    except (servicio.VendedorAjeno, servicio.MarkupReservado, facturas.SinPermiso, WithoutKey) as error:
         raise api_error(403, ErrorCode.INSUFFICIENT_PERMISSIONS, str(error)) from error
     except FueraDeZona as error:
         raise HTTPException(409, detail=error.detail) from error
@@ -97,6 +100,8 @@ def _errores() -> Iterator[None]:
         raise api_error(404, ErrorCode.NOT_FOUND, "Esa venta no existe.") from error
     except facturas.OdooNoContesta as error:
         raise api_error(503, ErrorCode.INTERNAL_ERROR, str(error)) from error
+    except SecretosNoConfigurados as error:
+        raise api_error(503, ErrorCode.INTERNAL_ERROR, "La conexión con Odoo no está configurada.") from error
     except facturas.SinPdf as error:
         raise api_error(404, ErrorCode.NOT_FOUND, "Ese comprobante todavía no tiene PDF.") from error
 
@@ -243,7 +248,7 @@ def acreditar(
     status_code=status.HTTP_202_ACCEPTED,
 )
 def preguntar(
-    pedido_id: Id, documento_id: Id, db: Session = Depends(get_db), usuario: Usuario = Depends(_puede_resolver)
+    pedido_id: Id, documento_id: Id, db: Session = Depends(get_db), usuario: Usuario = Depends(_puede_preguntar)
 ) -> DocumentosOut:
     """Ask Odoo again, now, for a document that waits for a person."""
     with _errores():

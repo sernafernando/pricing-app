@@ -9,8 +9,8 @@ from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
 
 from odoo.addons.l10n_ar.tests.common import TestArCommon
-from odoo.exceptions import UserError
-from odoo.tests import tagged
+from odoo.exceptions import AccessError, UserError
+from odoo.tests import new_test_user, tagged
 
 
 class FakeWs:
@@ -86,6 +86,18 @@ class TestPricingBridgeInvoice(TestArCommon):
         cls.params.search([("key", "=", "pricing_bridge_invoice.environment")]).unlink()
         cls.usd = cls.env.ref("base.USD")
         cls.usd.active = True
+        cls.params.set_param("pricing_bridge_invoice.company_id", str(cls.env.company.id))
+        cls.person, cls.other = (cls._person(login) for login in ("pbi_person", "pbi_other"))
+        cls.res_partner_adhoc.pricing_cust_id = 900001
+        # Odoo's own tests leave a copy of the default VAT; a real company has one of each.
+        cls.tax_sale_b.active = False
+        cls.env["product.product"].create({"name": "Demo product", "type": "consu", "pricing_item_id": 900002})
+
+    @classmethod
+    def _person(cls, login, groups="base.group_user,pricing_bridge_invoice.group_invoices"):
+        """As Pricing makes them: of the company, and with no right over its accounting."""
+        company = cls.env.company.ids
+        return new_test_user(cls.env, login=login, groups=groups, company_id=company[0], company_ids=[(6, 0, company)])
 
     def setUp(self):
         super().setUp()
@@ -203,6 +215,20 @@ class TestPricingBridgeInvoice(TestArCommon):
         voucher = {"cbt_desde": number, "tipo_doc": 80, "nro_doc": receiver, "fecha_cbte": today, "moneda_id": "PES"}
         self.issued.append({**voucher, "imp_total": total, "imp_neto": 100.0, "imp_iva": 21.0})
         return move, request
+
+    def test_what_was_recovered_is_written_down_in_its_own_transaction(self):
+        """With the test's cursor everything is saved in the end: here each transaction saves only what is its own."""
+        _move, request = self._lost("ARS-1")
+        self.env.flush_all()
+        self.registry.enter_test_mode(self.env.cr)
+        self.addCleanup(self.registry.leave_test_mode)
+        moves = self.env["account.move"]
+        with patch.object(type(moves), "_pricing_cursor", lambda move: move.env.registry.cursor()):
+            state = self._issue("ARS-1")
+            self.env.invalidate_all()
+            self.assertEqual((state["estado"], state["ambiente"]), ("emitida", "homologation"))
+            self.assertEqual((request.state, len(self.issued)), ("issued", 1))
+            self.assertTrue(moves.pricing_acreditar("NC-1", "ARS-1", "Demo"))
 
     def test_one_that_a_person_found_issued_gets_its_cae_and_can_be_credited(self):
         """Cancelled in Odoo meanwhile: the next invoice of the series could not recover it."""
@@ -503,3 +529,172 @@ class TestPricingBridgeInvoice(TestArCommon):
     def test_an_unknown_key_is_not_issued(self):
         with self.assertRaises(UserError):
             self._issue("NADA")
+
+    # --- Each person with their own user ---------------------------------------------------------------------------
+
+    def _as(self, user):
+        """A call from outside: with no company in it."""
+        return self.env(user=user, context={})["account.move"]
+
+    def _content(self, print_="a", **values):
+        row = {"item_id": 900002, "descripcion": "Demo", "cantidad": 2.0, "precio": 50.0, "iva": 21.0}
+        return {
+            "huella": print_,
+            "pricing_cust_id": 900001,
+            "documento_tipo": "80",
+            "documento": self.res_partner_adhoc.vat,
+            "condicion": "1",
+            "punto_venta": self.journal.l10n_ar_afip_pos_number,
+            "moneda": "ARS",
+            "cotizacion": 1.0,
+            "referencia": "Demo sale 1",
+            "renglones": [row],
+            **values,
+        }
+
+    def _move(self, key):
+        return self.env["account.move"].search([("pricing_clave", "=", key)])
+
+    def test_a_person_without_rights_invoices_credits_and_prints(self):
+        moves = self._as(self.person)
+        with self.assertRaises(AccessError):
+            moves.create({"move_type": "out_invoice"})
+        with self.assertRaises(AccessError):
+            moves.search([])
+        state = moves.pricing_borrador("ARS-1", self._content())
+        self.assertEqual((state["estado"], state["huella"], state["total"]), ("borrador", "a", 121.0))
+        self.assertEqual(moves.pricing_emitir("ARS-1", "homologation")["estado"], "emitida")
+        moves.pricing_acreditar("NC-1", "ARS-1", "Demo")
+        self.assertEqual(moves.pricing_emitir("NC-1", "homologation")["estado"], "emitida")
+        self.assertEqual(moves.pricing_cerrar("ARS-1", "Demo"), "emitida")
+        self.assertTrue(moves.pricing_pdf("ARS-1"))
+        for key in ("ARS-1", "NC-1"):
+            move = self._move(key)
+            self.assertEqual((move.create_uid, move.company_id), (self.person, self.env.company))
+        self.assertEqual(len(self.issued), 2)
+
+    def test_what_a_person_started_another_one_finishes_and_it_is_issued_once(self):
+        draft = self._as(self.person).pricing_borrador("ARS-1", self._content())
+        again = self._as(self.other).pricing_borrador("ARS-1", self._content())
+        self.assertEqual(again["id"], draft["id"])
+        issued = self._as(self.other).pricing_emitir("ARS-1", "homologation")
+        self.assertEqual(self._as(self.person).pricing_emitir("ARS-1", "homologation"), issued)
+        # Pricing's own user, with its rights, sees the same one.
+        self.assertEqual(self.env["account.move"].pricing_estado("ARS-1"), issued)
+        self.assertEqual((len(self._move("ARS-1")), len(self.issued)), (1, 1))
+
+    def test_an_answer_a_person_lost_is_recovered_by_another(self):
+        self._as(self.person).pricing_borrador("ARS-1", self._content())
+        move = self._move("ARS-1")
+        move.invoice_date = move._pricing_today()
+        sent = {"receiver_type": 80, "receiver": int(move.commercial_partner_id.vat), "net": 100.0, "vat": 21.0}
+        today = move._pricing_today().strftime("%Y%m%d")
+        values = {"move_id": move.id, "environment": "homologation", "number": 1, "date": today, **sent}
+        self.env["pricing.afip.request"].sudo().create({**values, **move._pricing_content()})
+        voucher = {"cbt_desde": 1, "tipo_doc": 80, "nro_doc": sent["receiver"], "fecha_cbte": today, "moneda_id": "PES"}
+        self.issued.append({**voucher, "imp_total": 121.0, "imp_neto": 100.0, "imp_iva": 21.0})
+        other = self._as(self.other)
+        # It may have been issued: other content does not touch it.
+        self.assertEqual(other.pricing_borrador("ARS-1", self._content("b"))["estado"], "incierta")
+        self.assertEqual(move.pricing_huella, "a")
+        self.assertEqual(other.pricing_emitir("ARS-1", "homologation")["cae"], "86000000000001")
+        self.assertEqual(len(self.issued), 1)
+
+    def test_the_draft_takes_the_new_content_until_it_is_issued(self):
+        moves = self._as(self.person)
+        first = moves.pricing_borrador("USD-1", self._content())
+        row = {**self._content()["renglones"][0], "cantidad": 1.0, "descuento": 100.0}
+        rows = [*self._content()["renglones"], row]
+        state = moves.pricing_borrador("USD-1", self._content("b", moneda="USD", cotizacion=1200.0, renglones=rows))
+        self.assertEqual((state["id"], state["huella"], state["moneda"]), (first["id"], "b", "USD"))
+        self.assertEqual((state["total"], round(state["cotizacion"], 2)), (121.0, 1200.0))
+        self.assertEqual(self._move("USD-1").invoice_line_ids.mapped("discount"), [0.0, 100.0])
+        moves.pricing_emitir("USD-1", "homologation")
+        self.assertEqual((self.issued[0]["moneda_ctz"], self.issued[0]["imp_total"]), (1200.0, "121.00"))
+        self.assertEqual(moves.pricing_borrador("USD-1", self._content("c"))["huella"], "b")
+
+    def test_a_closed_key_gets_no_draft(self):
+        moves = self._as(self.person)
+        self.assertEqual(moves.pricing_cerrar("ARS-1", "Not in ARCA"), "cerrada")
+        self.assertEqual(moves.pricing_borrador("ARS-1", self._content())["estado"], "cerrada")
+        self.assertFalse(self._move("ARS-1"))
+
+    def test_the_customers_tax_data_is_brought_up_to_date(self):
+        final = self._content(documento_tipo="96", documento="20000000", condicion="5")
+        self.assertEqual(self._as(self.person).pricing_borrador("ARS-1", final)["tipo"], "6")
+        customer = self.res_partner_adhoc
+        self.assertEqual(customer.vat, "20000000")
+        self.assertEqual(customer.l10n_ar_afip_responsibility_type_id.code, "5")
+
+    def test_what_is_missing_in_odoo_is_said(self):
+        row = self._content()["renglones"][0]
+        cases = {
+            "Productos que no están en Odoo: 900003": {"renglones": [{**row, "item_id": 900003}]},
+            "El IVA de ventas de 5 %: no está": {"renglones": [{**row, "iva": 5.0}]},
+            "El cliente 900009: no está": {"pricing_cust_id": 900009},
+            "El punto de venta 9876: no está": {"punto_venta": 9876},
+        }
+        for text, changes in cases.items():
+            with self.subTest(text=text), self.assertRaisesRegex(UserError, text):
+                self._as(self.person).pricing_borrador("ARS-1", self._content(**changes))
+        self.assertFalse(self._move("ARS-1"))
+
+    def test_only_its_group_and_only_with_the_company_written(self):
+        self._as(self.person).pricing_borrador("ARS-1", self._content())
+        calls = {
+            "pricing_estado": ("ARS-1",),
+            "pricing_borrador": ("ARS-1", self._content("b")),
+            "pricing_emitir": ("ARS-1", "homologation"),
+            "pricing_acreditar": ("NC-1", "ARS-1", "Demo"),
+            "pricing_cerrar": ("ARS-1", "Demo"),
+            "pricing_pdf": ("ARS-1",),
+        }
+        outsider = self._person("pbi_outsider", groups="base.group_user")
+        for name, args in calls.items():
+            with self.subTest(outsider=name), self.assertRaises(AccessError):
+                getattr(self._as(outsider), name)(*args)
+        for value in (False, "x", "999999999"):
+            self.params.set_param("pricing_bridge_invoice.company_id", value)
+            for name, args in calls.items():
+                with self.subTest(value=value, call=name), self.assertRaisesRegex(UserError, "en qué empresa"):
+                    getattr(self._as(self.person), name)(*args)
+        self.assertEqual((self._move("ARS-1").state, self.issued), ("draft", []))
+
+    def test_another_companys_tax_and_journal_are_not_used(self):
+        """With every right, Odoo's own rules by company do not apply: the search has to say it."""
+        moves = self._as(self.person)
+        moves.pricing_borrador("ARS-1", self._content())
+        move = self._move("ARS-1")
+        self.assertEqual((move.journal_id, move.invoice_line_ids.tax_ids.company_id), (self.journal, self.env.company))
+        self.assertGreater(
+            len(self.env["account.tax"].sudo().search([("amount", "=", 21), ("type_tax_use", "=", "sale")])), 1
+        )
+
+    def test_what_comes_in_the_context_of_a_call_is_not_used(self):
+        """Neither to fill a new record nor to pass for our own sending, that says so in the context."""
+        mine = {"default_afip_auth_code": "1", "default_narration": "Demo", "pricing_afip_move": 1}
+        mine["allowed_company_ids"] = [self.company_mono.id]
+        moves = self.env(user=self.person, context=mine)["account.move"]
+        self.assertNotIn("pricing_afip_move", moves._pricing_caller().env.context)
+        self.assertEqual(moves.pricing_borrador("ARS-1", self._content())["estado"], "borrador")
+        move = self._move("ARS-1")
+        self.assertEqual((move.afip_auth_code, move.narration, move.company_id), (False, False, self.env.company))
+
+    def test_an_invoice_of_another_company_is_not_touched(self):
+        moves = self._as(self.person)
+        for key in ("ARS-1", "ARS-2"):
+            moves.pricing_borrador(key, self._content())
+        moves.pricing_emitir("ARS-1", "homologation")
+        self.params.set_param("pricing_bridge_invoice.company_id", str(self.company_mono.id))
+        calls = {
+            "pricing_borrador": ("ARS-2", self._content("b")),
+            "pricing_emitir": ("ARS-2", "homologation"),
+            "pricing_cerrar": ("ARS-2", "Demo"),
+            "pricing_acreditar": ("NC-1", "ARS-1", "Demo"),
+        }
+        for name, args in calls.items():
+            with self.subTest(call=name), self.assertRaisesRegex(UserError, "de otra empresa"):
+                getattr(moves, name)(*args)
+        self.assertEqual((moves.pricing_estado("ARS-2")["estado"], self._move("ARS-2").state), ("borrador", "draft"))
+        self.assertEqual((moves.pricing_estado("ARS-1")["estado"], len(self.issued)), ("emitida", 1))
+        self.assertFalse(self._move("NC-1"))

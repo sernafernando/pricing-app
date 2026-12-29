@@ -6,4 +6,10 @@
         <field name="name">Pricing: load customers</field>
         <field name="category_id" ref="base.module_category_hidden"/>
     </record>
+    <!-- Who may add one new customer, with its Pricing number: each person who creates customers in Pricing, given by
+         Pricing. It brings no right to contacts. -->
+    <record id="group_new_customers" model="res.groups">
+        <field name="name">Pricing: new customers</field>
+        <field name="category_id" ref="base.module_category_hidden"/>
+    </record>
 </odoo>

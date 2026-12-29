@@ -64,6 +64,8 @@ class DocumentoOut(BaseModel):
     necesita_persona: bool = False
     # Whether this user may ask for it again or close it.
     puede_resolver: bool = False
+    # Whether this user may ask for it again. With each one's own Odoo key, also who invoices: it goes on in their name.
+    can_ask_again: bool = False
     # What a person found when closing it, and who.
     nota: Optional[str] = None
     resuelto_por: Optional[str] = None

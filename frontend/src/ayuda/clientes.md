@@ -77,6 +77,7 @@ Con el permiso para crear clientes, arriba a la derecha aparece **Nuevo cliente*
   - Si GBP ya le había dado número al cliente, el documento no se libera aunque GBP no lo muestre: la ventana dice el número y se sigue reintentando.
   - Si GBP no responde bien, no se cambia nada: probá más tarde.
   - Queda registrado quién vinculó o liberó.
+- Cuando cada uno trabaja en Odoo a su nombre, para crear un cliente hace falta tu clave de Odoo. Si no tenés una activa, la ventana lo dice al abrirla: tocá **Activar mi clave** y seguí. Si te falta el permiso Calendario y tareas de Odoo, que es el que da la clave, pedíselo a un administrador. Mientras tanto podés buscar un documento.
 - Mientras la creación de clientes no esté habilitada, la ventana lo avisa y **Crear cliente** queda apagado; igual podés buscar un documento.
 
 ### Ver ranking

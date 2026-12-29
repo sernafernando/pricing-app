@@ -25,6 +25,7 @@ const DOCUMENT = {
   tiene_pdf: false,
   puede_acreditar: false,
   puede_resolver: false,
+  can_ask_again: false,
   nota: null,
   resuelto_por: null,
   creado_por: 'Operador Demo',
@@ -68,7 +69,8 @@ export const INVOICES = {
   blocked: answer([], { motivos: REASONS, sale_state: 'borrador' }),
   sending: answer([DOCUMENT]),
   noAnswer: answer([{ ...DOCUMENT, sin_respuesta: true }]),
-  toSolve: answer([{ ...DOCUMENT, sin_respuesta: true, necesita_persona: true, puede_resolver: true }]),
+  toSolve: answer([{ ...DOCUMENT, sin_respuesta: true, necesita_persona: true, puede_resolver: true, can_ask_again: true }]),
+  toTakeOver: answer([{ ...DOCUMENT, sin_respuesta: true, necesita_persona: true, can_ask_again: true }]),
   closed: answer(
     [{ ...DOCUMENT, estado: 'cerrado', nota: 'No está en ARCA: la busqué por importe y fecha.', resuelto_por: 'Admin Demo' }],
     { puede_facturar: true },

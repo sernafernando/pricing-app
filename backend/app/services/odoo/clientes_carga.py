@@ -17,6 +17,8 @@ first full load turns it on (`is_on`).
   number already has.
 - One whose create from Pricing is not confirmed yet (`clientes_altas_en_curso`) waits for it: that create saves the
   row, with its seller, and one of the load's would leave it for a person to solve.
+- With `own_key` on, one that a person created in Pricing is made in Odoo by its own queue (`odoo.clientes`), with that
+  person's key, never by the load.
 """
 
 from __future__ import annotations
@@ -44,6 +46,7 @@ from app.models.odoo_cliente import ODOO_CREADO, ODOO_PENDIENTE, AltaClienteEnCu
 from app.models.tb_customer import TBCustomer
 from app.models.venta_pedido import VentaPedido
 from app.services.clientes_condicion_iva import COMP_ID, condicion_iva_efectiva
+from app.services.odoo import own_key
 from app.services.odoo.clientes import MODELO
 from app.services.odoo.clientes_reglas import Customer, FiscalIds, block, fingerprint, odoo_values, read_document
 from app.services.odoo.cumpleanos import identidad_sistema
@@ -114,6 +117,7 @@ class Summary:
     repeated: dict[str, list[int]] = field(default_factory=dict)
     held: dict[int, int] = field(default_factory=dict)  # customer -> the Odoo contact a person has to link
     waiting: set[int] = field(default_factory=set)  # their create from Pricing is not confirmed yet
+    of_a_person: set[int] = field(default_factory=set)  # they go with the key of who created them
     refused: dict[int, str] = field(default_factory=dict)
 
     def counts(self) -> dict[str, Any]:
@@ -126,6 +130,7 @@ class Summary:
             "repeated_documents": len(self.repeated),
             "held": len(self.held),
             "waiting": len(self.waiting),
+            "of_a_person": len(self.of_a_person),
             "refused": len(self.refused),
         }
 
@@ -231,6 +236,19 @@ def _being_created(db: Session, customers: Sequence[Customer]) -> set[int]:
     if not found:
         return found
     return found - set(db.scalars(select(_O.c.pricing_cust_id).where(_O.c.pricing_cust_id.in_(found))))
+
+
+def _of_a_person(db: Session, ids: Sequence[int]) -> set[int]:
+    """Those of these that a person created and are not in Odoo yet: `odoo.clientes` takes them, with that person's key."""
+    if not own_key.is_on():
+        return set()
+    theirs = select(_O.c.pricing_cust_id).where(
+        _O.c.pricing_cust_id.in_(ids),
+        _O.c.origen == "alta",
+        _O.c.creado_por_usuario_id.is_not(None),
+        _O.c.odoo_partner_id.is_(None),
+    )
+    return set(db.scalars(theirs))
 
 
 # --- Odoo side -----------------------------------------------------------------------------------------------------
@@ -360,6 +378,7 @@ def _plan(
             }
             customers = read_customers(db, page)
             being_created = _being_created(db, customers)
+            of_a_person = _of_a_person(db, page)
         in_odoo = odoo.contacts(page) if odoo and verify else None
         for customer in customers:
             number = customer.pricing_cust_id
@@ -377,6 +396,9 @@ def _plan(
                 continue
             if number in being_created:
                 summary.waiting.add(number)
+                continue
+            if number in of_a_person:
+                summary.of_a_person.add(number)
                 continue
             if not linked and document in unlinked:
                 summary.held[number] = unlinked[document]
@@ -469,8 +491,10 @@ def _send(odoo: _Odoo, ids: Sequence[int], fiscal: FiscalIds, started: Optional[
     with get_background_db() as db:
         customers = read_customers(db, ids)  # again: the plan may be hours old
         being_created = _being_created(db, customers)
+        of_a_person = _of_a_person(db, ids)
     summary.waiting |= being_created
-    customers = [c for c in customers if c.pricing_cust_id not in being_created]
+    summary.of_a_person |= of_a_person
+    customers = [c for c in customers if c.pricing_cust_id not in being_created | of_a_person]
     if not customers:
         return
     values = [odoo_values(c, fiscal) for c in customers]
