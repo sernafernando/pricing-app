@@ -69,6 +69,15 @@ def _can_arrive(db: Session, user: Usuario, order: SupplierOrder) -> bool:
     )
 
 
+def put_on_account(db: Session, order_id: int, user: Usuario) -> SupplierOrder:
+    """Also of one that arrived in part and whose payment was undone, so the rest of it can come. While it is paid it
+    isn't: it would not be taken back with something received."""
+    order = supplier_orders.take(db, order_id)
+    if order.status == APPROVED and quantities(db, order, ARRIVAL) and _can_arrive(db, user, order):
+        raise HTTPException(status.HTTP_409_CONFLICT, supplier_orders.ALREADY_HERE)
+    return supplier_orders.put_on_account(db, order, user.id)
+
+
 class Step(NamedTuple):
     process: str | None  # the column "Proceso"
     receiving: bool  # some of it arrived, and it is not whole

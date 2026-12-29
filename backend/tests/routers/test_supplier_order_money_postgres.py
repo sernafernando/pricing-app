@@ -508,6 +508,7 @@ def test_what_arrived_stays_in_deposito_when_its_payment_is_undone(
     call("POST", f"{path}/pagos", position=1, source_id=46, amount="121", date=DAY)
     call("POST", f"{path}/recepcion/arribos", **units)
     assert seen() == [("por_recibir", True, None)] * 2
+    call("POST", f"{path}/cuenta-corriente", 409)  # paid: what is missing can already come
     call("POST", f"{path}/pagos/1/anular", reason="Caja equivocada")
     assert seen() == [("por_recibir", True, reception.PAYMENT_GONE)] * 2
     assert call("GET", f"{path}/recepcion")["arrival_stopped"] == reception.PAYMENT_GONE
@@ -516,6 +517,8 @@ def test_what_arrived_stays_in_deposito_when_its_payment_is_undone(
     # Without an answer it is still there: only why it can't go on is not known.
     odoo.fails = OdooNoResponde("x", "timeout")
     assert seen() == [("por_recibir", True, None)] * 2
+    odoo.fails = OdooNoResponde("x", "timeout")  # each one fails once
+    call("POST", f"{path}/cuenta-corriente", 503)
     monkeypatch.setattr(service, "_asleep_until", 0.0)
     monkeypatch.setattr(settings, "ODOO_PURCHASES_ON", False)
     assert seen() == [("por_recibir", True, service.OFF)] * 2

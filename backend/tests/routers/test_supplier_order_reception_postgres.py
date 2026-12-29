@@ -515,6 +515,13 @@ def test_who_only_receives_sees_only_what_is_received(  # as today
     assert receive("GET", "?status=borrador")["total"] == 0
     assert receive("GET", "/opciones")["creators"]
 
+    def _fails(*_: object, **__: object) -> set[int]:
+        raise HTTPException(503, "Odoo no contestó")
+
+    monkeypatch.setattr(supplier_order_odoo, "paid", _fails)
+    listed = receive("GET", "")
+    assert ({o["id"] for o in listed["items"]}, listed["notice"]) == (seen, "Odoo no contestó")
+
 
 def test_the_filters_of_deposito(on_account, receive, db):
     order = on_account()

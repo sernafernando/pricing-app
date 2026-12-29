@@ -342,10 +342,9 @@ def correct(db: Session, order_id: int, data: OrderCorrect, user_id: int) -> Sup
     return new
 
 
-def put_on_account(db: Session, order_id: int, user_id: int) -> SupplierOrder:
-    """Today's "Cuenta corriente": it can be received before it is paid. It makes no payment nor debt here. Also of one that
-    arrived in part and whose payment was undone: that is how the rest of it can come."""
-    order = take(db, order_id)
+def put_on_account(db: Session, order: SupplierOrder, user_id: int) -> SupplierOrder:
+    """Today's "Cuenta corriente": it can be received before it is paid. It makes no payment nor debt here. `order` was taken
+    by `supplier_order_reception.put_on_account`, that also asks if one that arrived in part is paid."""
     if order.status != APPROVED:
         raise _conflict(f"Solo se puede marcar «cuenta corriente» un pedido aprobado, y está en '{order.status}'")
     if order.reception:

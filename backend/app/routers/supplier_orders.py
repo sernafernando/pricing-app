@@ -290,7 +290,7 @@ def put_order_on_account(
     order_id: OrderId, db: Session = Depends(get_db), user: Usuario = Depends(_manage)
 ) -> OrderDetail:
     """An approved order that is paid later: it can be received now."""
-    return saved(db, user, supplier_orders.put_on_account(db, order_id, user.id))
+    return saved(db, user, supplier_order_reception.put_on_account(db, order_id, user))
 
 
 @router.post("/{order_id}/cuenta-corriente/revertir", response_model=OrderDetail)
