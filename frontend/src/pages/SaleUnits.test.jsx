@@ -167,6 +167,15 @@ describe('Scanning a sale', () => {
     expect(screen.queryByRole('button', { name: /^Quitar/ })).toBeNull();
   });
 
+  it('says which unit of an invoiced sale came back', async () => {
+    pedido = { ...pedido, estado: 'confirmado', editable: false };
+    sale = units(true, { can_change: false });
+    sale.lines[0].parts[0].serials[0].returned = true;
+    await openSale();
+    expect(await screen.findByText('MD24-7F3K9012 (devuelta)')).toBeInTheDocument();
+    expect(screen.getByText('MD24-7F3K9047')).toBeInTheDocument();
+  });
+
   it('turned off, the sale is as always', async () => {
     sale = UNITS_OFF;
     await openSale();

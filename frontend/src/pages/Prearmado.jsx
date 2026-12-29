@@ -913,7 +913,9 @@ export default function Prearmado() {
                                             ? `ya en pedido SOH ${editValidacion.usado_en_soh_id}`
                                             : editValidacion.motivo === 'AlreadyInvoiced'
                                               ? `ya facturado en SOH ${editValidacion.usado_en_factura_soh_id}`
-                                              : editValidacion.motivo === 'NoDisponible'
+                                              : editValidacion.motivo === 'InPricingSale'
+                                                ? `ya en ${editValidacion.usado_en_venta_id ? `la venta N° ${editValidacion.usado_en_venta_id}` : 'una venta anterior'} de Pricing`
+                                                : editValidacion.motivo === 'NoDisponible'
                                                 ? 'no disponible en el ERP'
                                                 : 'inválido'}
                                       )

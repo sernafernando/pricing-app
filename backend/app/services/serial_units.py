@@ -5,7 +5,9 @@
   brings more, none of it goes in: nobody can guess which ones are left over.
 - A number belongs to one unit among all the products. A repeated one is refused, saying who has it.
 - Only the maker's number: Pricing makes none up.
-- A unit ticked on a sale (`services/sale_units`) is not in stock any more, and cannot be taken out from here.
+- A unit ticked on a sale (`services/sale_units`) is not in stock any more, and cannot be taken out from here; one that a
+  customer returned is in stock again, and still cannot.
+- A unit of GBP scanned in a sale (`gbp_is_id`) is not in this stock: it is in GBP's.
 
 Nothing here writes in GBP or changes the stock any other screen uses. The callers commit.
 """
@@ -157,7 +159,12 @@ def stock(db: Session, item_ids: Iterable[int]) -> dict[int, int]:
     ids = set(item_ids)
     counted = db.execute(
         select(SerialUnit.item_id, func.count())
-        .where(SerialUnit.item_id.in_(ids), SerialUnit.removed_at.is_(None), ~_sold().exists())
+        .where(
+            SerialUnit.item_id.in_(ids),
+            SerialUnit.removed_at.is_(None),
+            SerialUnit.gbp_is_id.is_(None),
+            ~_sold().exists(),
+        )
         .group_by(SerialUnit.item_id)
     )
     return {**dict.fromkeys(ids, 0), **{item_id: units for item_id, units in counted}}
@@ -277,13 +284,20 @@ def load_lines(
     for key, product in _products_by_ean(db, clean).items():
         result.rejected.append(Rejected(clean.pop(key), "ean", f"Es el EAN de {product}, no una serie"))
     places = [u.line for u in units for _ in range(u.pending)]
-    known = _who_has(db, clean)
+    adopted = _of_gbp(db, item_id, clean)
+    known = {key: has for key, has in _who_has(db, clean).items() if key not in adopted}
     free = {key: serial for key, serial in clean.items() if key not in known}
     if len(free) > len(places):
         raise TooManySerials(len(free), sum(u.arrived for u in units), sum(u.serials for u in units), len(places))
     place = dict(zip(free, places))
     inserted: dict[str, SerialUnit] = {}
-    if free:
+    for key, unit in adopted.items():
+        unit.gbp_is_id, unit.usuario_id, unit.operador_id = None, user.id, operador_id
+        for name, value in place[key]._asdict().items():
+            setattr(unit, name, value)
+        inserted[key] = unit
+    db.flush()
+    if new := [key for key in free if key not in adopted]:
         # In the same order for everyone: two loads that share numbers wait for each other instead of deadlocking.
         rows = db.scalars(
             insert(SerialUnit)
@@ -295,13 +309,13 @@ def load_lines(
                         "operador_id": operador_id,
                         **place[key]._asdict(),
                     }
-                    for key in sorted(free)
+                    for key in sorted(new)
                 ]
             )
             .on_conflict_do_nothing()
             .returning(SerialUnit)
         )
-        inserted = {row.serial.upper(): row for row in rows}
+        inserted |= {row.serial.upper(): row for row in rows}
         # Somebody loaded the same number in another purchase meanwhile.
         known |= _who_has(db, {key: serial for key, serial in free.items() if key not in inserted})
     result.units = [inserted[key] for key in clean if key in inserted]
@@ -325,7 +339,8 @@ def take_out(db: Session, unit_id: int, user: Usuario, operador_id: Optional[int
     if unit is None or unit.removed_at is not None:
         raise SerialsRefused("Esa serie ya no está cargada")
     if sold := _in_sales(db, [unit]):
-        raise SerialsRefused(f"No se puede sacar: {_say(sold)}. Primero sacala de la venta")
+        first = "" if any(back for _, back in sold) else ". Primero sacala de la venta"
+        raise SerialsRefused(f"No se puede sacar: {_say(sold)}{first}")
     unit.removed_at = datetime.now(UTC)
     unit.removed_by_id = user.id
     unit.removed_operador_id = operador_id
@@ -346,7 +361,9 @@ def take_out_all(db: Session, pedido_id: int, user: Usuario) -> list[SerialUnit]
         )
     )
     if sold := _in_sales(db, units):
-        raise SerialsRefused(f"No se tocó nada: {_say(sold)}. Las series que ya están en una venta no se pueden sacar")
+        raise SerialsRefused(
+            f"No se tocó nada: {_say(sold)}. Las series que ya pasaron por una venta no se pueden sacar"
+        )
     now = datetime.now(UTC)
     for unit in units:
         unit.removed_at, unit.removed_by_id = now, user.id
@@ -354,25 +371,49 @@ def take_out_all(db: Session, pedido_id: int, user: Usuario) -> list[SerialUnit]
     return units
 
 
-def _in_sales(db: Session, units: Sequence[SerialUnit]) -> dict[Optional[int], list[str]]:
-    """The serials of those units that are in a sale, by sale. With the units locked: nobody is ticking one meanwhile."""
+def _in_sales(db: Session, units: Sequence[SerialUnit]) -> dict[tuple[Optional[int], bool], list[str]]:
+    """The serials of those units that are in a sale or came back from one, by sale and whether they came back. With the
+    units locked: nobody is ticking one meanwhile."""
     by_id = {unit.id: unit.serial for unit in units}
-    sold: dict[Optional[int], list[str]] = {}
-    for sale_id, unit_id in db.execute(
-        select(SaleUnit.sale_id, SaleUnit.serial_unit_id)
-        .where(SaleUnit.serial_unit_id.in_(by_id), SaleUnit.removed_at.is_(None))
-        .order_by(SaleUnit.sale_id, SaleUnit.serial_unit_id)
+    sold: dict[tuple[Optional[int], bool], list[str]] = {}
+    for sale_id, returned, unit_id in db.execute(
+        select(SaleUnit.sale_id, SaleUnit.returned, SaleUnit.serial_unit_id)
+        .where(SaleUnit.serial_unit_id.in_(by_id), or_(SaleUnit.removed_at.is_(None), SaleUnit.returned))
+        .order_by(SaleUnit.sale_id, SaleUnit.returned, SaleUnit.serial_unit_id)
+        .distinct()
     ):
-        sold.setdefault(sale_id, []).append(by_id[unit_id])
+        sold.setdefault((sale_id, returned), []).append(by_id[unit_id])
     return sold
 
 
-def _say(sold: dict[Optional[int], list[str]]) -> str:
-    return "; ".join(
-        f"{', '.join(serials)} {'está' if len(serials) == 1 else 'están'} en "
-        f"{f'la venta N° {sale_id}' if sale_id else 'una venta anterior'}"
-        for sale_id, serials in sold.items()
+def _say(sold: dict[tuple[Optional[int], bool], list[str]]) -> str:
+    said = []
+    for (sale_id, returned), serials in sold.items():
+        one = len(serials) == 1
+        verb = ("volvió de" if one else "volvieron de") if returned else ("está en" if one else "están en")
+        said.append(f"{', '.join(serials)} {verb} {f'la venta N° {sale_id}' if sale_id else 'una venta anterior'}")
+    return "; ".join(said)
+
+
+def from_gbp(db: Session, serial: str, item_id: int, is_id: int, user: Usuario) -> Optional[SerialUnit]:
+    """The unit of that number, that GBP has free, with its turn. None: meanwhile somebody loaded it in Pricing, and
+    what GBP says is not what decides any more."""
+    db.execute(
+        insert(SerialUnit)
+        .values(serial=serial, item_id=item_id, gbp_is_id=is_id, usuario_id=user.id)
+        .on_conflict_do_nothing()
     )
+    unit = db.scalars(
+        select(SerialUnit)
+        .where(func.upper(SerialUnit.serial) == serial.upper(), SerialUnit.removed_at.is_(None))
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    ).one_or_none()
+    if unit is None or unit.gbp_is_id is None:
+        return None
+    unit.item_id, unit.gbp_is_id = item_id, is_id
+    db.flush()
+    return unit
 
 
 def lines_over(db: Session) -> list[LineUnits]:
@@ -480,6 +521,24 @@ def _products_by_ean(db: Session, codes: dict[str, str]) -> dict[str, str]:
         .group_by(func.upper(ProductoERP.codigo))
     )
     return {code: name for code, name in rows}
+
+
+def _of_gbp(db: Session, item_id: int, serials: dict[str, str]) -> dict[str, SerialUnit]:
+    """The units of this product that were scanned in a sale before anybody loaded them: loading makes them Pricing's,
+    in the sale or out of it. With their turn."""
+    rows = db.scalars(
+        select(SerialUnit)
+        .where(
+            func.upper(SerialUnit.serial).in_(list(serials)),
+            SerialUnit.item_id == item_id,
+            SerialUnit.gbp_is_id.is_not(None),
+            SerialUnit.removed_at.is_(None),
+        )
+        .order_by(SerialUnit.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    return {unit.serial.upper(): unit for unit in rows}
 
 
 def _who_has(db: Session, serials: dict[str, str]) -> dict[str, tuple[int, str, str]]:

@@ -137,7 +137,7 @@ export default function ScanPanel({ sale, unsaved = false, autoFocus = false }) 
               ref={input}
               className={serials.field}
               aria-label="Serie o EAN"
-              placeholder="Pistoleá la serie o el EAN"
+              placeholder="Serie, EAN o código de prearmado"
               value={code}
               onChange={(event) => setCode(event.target.value)}
               maxLength={200}

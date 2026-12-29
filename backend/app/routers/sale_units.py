@@ -3,12 +3,12 @@ and for the depot (`deposito.load_serials`).
 
 - GET    /sale-units                              the sales with something to scan
 - GET    /sale-units/{sale_id}                    one of them, line by line, without prices
-- POST   /sale-units/{sale_id}                    one reading: a serial or an EAN
+- POST   /sale-units/{sale_id}                    one reading: a serial, an EAN or a Prearmado
 - POST   /sale-units/{sale_id}/count              several of a product without serial
 - DELETE /sale-units/{sale_id}/units/{tick_id}    that serial goes back to the stock
 - DELETE /sale-units/{sale_id}/products/{item_id} count that product again, from zero
 
-Nothing here calls GBP. Off until `scripts/serials_switch` turns it on.
+A serial nobody loaded here is asked to GBP, read only. Off until `scripts/serials_switch` turns it on.
 """
 
 from __future__ import annotations
