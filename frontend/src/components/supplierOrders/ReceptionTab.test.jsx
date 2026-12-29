@@ -54,6 +54,14 @@ it('without an Odoo key the ones on account are received, and it says why the pa
   expect(screen.queryByText(/no hay pedidos/i)).toBeNull(); // there may be some
 });
 
+it('one that began to arrive says in its row why the rest can not be received, when it is not known if it is paid', async () => {
+  const why = 'No tenés una clave de Odoo activa.';
+  const begun = { ...RECEPTIONS.find((o) => o.id === 22), arrival_stopped: null, payment_unknown: why };
+  api.get.mockImplementation(async (url) => ({ data: url === URL ? { items: [begun, ORDER], total: 2, notice: null } : answer(url) }));
+  render(<ReceptionTab />);
+  expect(await screen.findAllByText(`No se sabe si este pedido está pagado, y sin eso no se puede recibir lo que falta. ${why}`)).toHaveLength(1);
+});
+
 it('with its payment undone, what arrived is seen and can be undone, and the rest is not received', async () => {
   await open(null, 22);
   expect(screen.getByText(PAYMENT_GONE)).toBeInTheDocument();

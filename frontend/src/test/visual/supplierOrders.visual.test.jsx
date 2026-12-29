@@ -61,7 +61,11 @@ const SCREENS = [
 
 const NO_KEY = 'No tenés una clave de Odoo activa. Pedile a sistemas que te la habilite: en Odoo todo se hace a tu nombre.';
 const withoutKey = async (url, config) => {
-  if (config?.params?.process === 'por_recibir') return { data: { ...answer(url, ALL, config.params), notice: NO_KEY } };
+  if (config?.params?.process === 'por_recibir') {
+    const list = answer(url, ALL, config.params);
+    const items = list.items.map((o) => (o.arrival_stopped ? { ...o, arrival_stopped: null, payment_unknown: NO_KEY } : o));
+    return { data: { ...list, items, notice: NO_KEY } };
+  }
   return { data: answer(url, ALL.map((o) => (o.status === 'aprobado' && !o.reception ? { ...o, process: null, payment_unknown: NO_KEY } : o)), config?.params) };
 };
 

@@ -87,6 +87,10 @@ export default function ReceptionOrder({ order, onChanged, onCopied }) {
     con_faltantes: ['revertir-control', 'Revertir control'],
     controlado: ['revertir-control', 'Revertir control'],
   }[order.receiving ? 'recibido' : order.reception];
+  // When it is not known, saving stays open: it asks Odoo again.
+  const stopped =
+    order.arrival_stopped ||
+    (order.receiving && order.payment_unknown && `No se sabe si este pedido está pagado, y sin eso no se puede recibir lo que falta. ${order.payment_unknown}`);
   const CopyIcon = { yes: Check, no: X }[copied] ?? Copy;
   const Step = reception?.reception ? ReceptionCount : ReceptionArrival;
   return (
@@ -117,7 +121,7 @@ export default function ReceptionOrder({ order, onChanged, onCopied }) {
         </div>
       </div>
 
-      {order.arrival_stopped && <div className={styles.inlineError} role="status"><AlertCircle size={14} /> {order.arrival_stopped}</div>}
+      {stopped && <div className={styles.inlineError} role="status"><AlertCircle size={14} /> {stopped}</div>}
       {error && <div className={styles.inlineError} role="alert"><AlertCircle size={14} /> {error}</div>}
       {open && (
         <div className={styles.accordionBody}>
