@@ -117,8 +117,11 @@ def test_when_it_is_not_known_if_they_are_paid_the_orders_are_still_seen_and_it_
     assert receive("GET", f"/{unknown['id']}")["payment_unknown"] == why
     receive("GET", "?process=recibido")
     # What depends on it is not guessed.
-    for method, path in (("GET", "?process=por_recibir"), ("POST", f"/{unknown['id']}/recepcion/recibido")):
-        assert receive(method, path, code)["error"]["message"] == why
+    # What is on account does not need Odoo; of the others, it says why they are not there.
+    waiting = receive("GET", "?process=por_recibir")
+    assert ([o["id"] for o in waiting["items"]], waiting["notice"]) == ([account["id"]], why)
+    assert receive("GET", "?process=recibido")["notice"] is None
+    assert receive("POST", f"/{unknown['id']}/recepcion/recibido", code)["error"]["message"] == why
     assert receive("POST", f"/{account['id']}/recepcion/recibido")["reception"] == "recibido"
 
 
@@ -313,6 +316,8 @@ def test_with_something_received_it_is_not_changed_nor_undone(on_account, approv
     receive("POST", f"/{paid['id']}/recepcion/arribos", lines=units(paid, 1))
     receive("POST", f"/{paid['id']}/cancelar", 409, reason="x")
     receive("POST", f"/{paid['id']}/corregir", 409, reason="Me equivoqué")
+    receive("POST", f"/{paid['id']}/recepcion/arribos", lines=units(paid, 5, 4, 5))
+    receive("POST", f"/{paid['id']}/recepcion/recibido")
     receive("POST", f"/{paid['id']}/cuenta-corriente", 409)
 
 

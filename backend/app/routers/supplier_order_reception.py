@@ -43,6 +43,7 @@ def _name(user: Usuario) -> str:
 
 
 def _out(db: Session, user: Usuario, order: SupplierOrder) -> ReceptionOut:
+    step = reception.processes(db, user, [order])[order.id]
     warehouses = supplier_orders.warehouse_names(db, {ln.warehouse_id for ln in order.lines})
     items = {ln.item_id for ln in order.lines}
     eans = dict(db.execute(select(TrialProduct.item_id, TrialProduct.ean).where(TrialProduct.item_id.in_(items))).all())
@@ -53,7 +54,8 @@ def _out(db: Session, user: Usuario, order: SupplierOrder) -> ReceptionOut:
         number=order.number,
         status=order.status,
         reception=order.reception,
-        process=reception.processes(db, user, [order])[0][order.id],
+        process=step.process,
+        arrival_stopped=step.arrival_stopped,
         needs_pickup=order.needs_pickup,
         responsible_id=order.responsible_id or order.created_by_id,
         missing_text=missing,

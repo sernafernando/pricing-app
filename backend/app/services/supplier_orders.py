@@ -79,12 +79,15 @@ def note(db: Session, order: SupplierOrder, kind: str, user_id: int, **data: Any
     db.add(SupplierOrderEvent(order_id=order.id, kind=kind, user_id=user_id, data=data))
 
 
+ALREADY_HERE = "El pedido ya tiene mercadería recibida: primero hay que deshacer la recepción"
+
+
 def _nothing_received(db: Session, order: SupplierOrder) -> None:
     """What arrived is in the warehouse: the order can't change under it."""
     lines = select(SupplierOrderLine.id).where(SupplierOrderLine.order_id == order.id)
     arrived = select(SupplierOrderReceipt.id).where(SupplierOrderReceipt.line_id.in_(lines)).limit(1)
     if order.reception or db.scalar(arrived):
-        raise _conflict("El pedido ya tiene mercadería recibida: primero hay que deshacer la recepción")
+        raise _conflict(ALREADY_HERE)
 
 
 def _check_company(db: Session, company_id: int) -> None:
@@ -340,11 +343,13 @@ def correct(db: Session, order_id: int, data: OrderCorrect, user_id: int) -> Sup
 
 
 def put_on_account(db: Session, order_id: int, user_id: int) -> SupplierOrder:
-    """Today's "Cuenta corriente": it can be received before it is paid. It makes no payment nor debt here."""
+    """Today's "Cuenta corriente": it can be received before it is paid. It makes no payment nor debt here. Also of one that
+    arrived in part and whose payment was undone: that is how the rest of it can come."""
     order = take(db, order_id)
     if order.status != APPROVED:
         raise _conflict(f"Solo se puede marcar «cuenta corriente» un pedido aprobado, y está en '{order.status}'")
-    _nothing_received(db, order)
+    if order.reception:
+        raise _conflict(ALREADY_HERE)
     order.status = ON_ACCOUNT
     note(db, order, "cuenta_corriente_marcada", user_id)
     db.flush()

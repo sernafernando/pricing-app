@@ -47,6 +47,7 @@ const order = (id, status, more = {}) => ({
   process: null,
   payment_unknown: null,
   receiving: false,
+  arrival_stopped: null,
   line_count: 3,
   units: 15,
   can_delete: false,
@@ -65,6 +66,7 @@ export const ORDERS = [
 ];
 
 const ON_ACCOUNT = 'en_cuenta_corriente';
+export const PAYMENT_GONE = 'Se anuló el pago: para recibir lo que falta tiene que estar pagado o en cuenta corriente.';
 
 /** One of each step of Depósito. */
 export const RECEPTIONS = [
@@ -74,6 +76,7 @@ export const RECEPTIONS = [
   order(25, ON_ACCOUNT, { process: 'faltantes_sin_res', reception: 'con_faltantes' }),
   order(24, ON_ACCOUNT, { process: 'faltantes_con_res', reception: 'con_faltantes' }),
   order(23, ON_ACCOUNT, { process: 'controlado', reception: 'controlado' }),
+  order(22, 'aprobado', { ...PESOS, process: 'por_recibir', receiving: true, arrival_stopped: PAYMENT_GONE }),
 ];
 
 const event = (id, kind, user_name, hour, data = {}) => ({ id, kind, user_name, data, created_at: `2026-12-29T${hour}:00Z` });
@@ -119,6 +122,7 @@ const UNITS = {
   25: [[6, 4, 5], [4, 4, 5]],
   24: [[6, 4, 5], [4, 4, 5]],
   23: [[6, 4, 5], [6, 4, 5]],
+  22: [[4, 0, 0], [0, 0, 0]],
 };
 const PRODUCTS = [
   ['PRUEBA-MON-24', 'Monitor de prueba 24"', '2900900000001', 6],
@@ -127,7 +131,7 @@ const PRODUCTS = [
 ];
 
 export const receptionOf = (id, more = {}) => {
-  const { number, status, reception, process, needs_pickup } = RECEPTIONS.find((o) => o.id === id);
+  const { number, status, reception, process, arrival_stopped, needs_pickup } = RECEPTIONS.find((o) => o.id === id);
   const missing = reception === 'con_faltantes';
   return {
     order_id: id,
@@ -135,6 +139,7 @@ export const receptionOf = (id, more = {}) => {
     status,
     reception,
     process,
+    arrival_stopped,
     needs_pickup,
     responsible_id: 7,
     missing_text: missing ? 'Faltan 2 monitores' : null,
@@ -170,7 +175,7 @@ export function answer(url, orders = ORDERS, params = {}) {
   if (id) return detailOf([...orders, ...RECEPTIONS].find((o) => o.id === id));
   if (params.process) {
     const items = RECEPTIONS.filter((o) => o.process === params.process);
-    return { items, total: items.length };
+    return { items, total: items.length, notice: null };
   }
-  return { items: orders, total: orders.length };
+  return { items: orders, total: orders.length, notice: null };
 }

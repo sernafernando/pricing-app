@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, NamedTuple
 
 from fastapi import HTTPException, status
 from sqlalchemy import and_, delete, func, or_, select, update
@@ -48,6 +48,7 @@ MUTED_WITH = "compras.faltantes"
 WAITING = "por_recibir"
 UNRESOLVED = "faltantes_sin_res"
 RESOLVED = "faltantes_con_res"
+PAYMENT_GONE = "Se anuló el pago: para recibir lo que falta tiene que estar pagado o en cuenta corriente."
 
 
 def _bad(detail: str) -> HTTPException:
@@ -68,47 +69,64 @@ def _can_arrive(db: Session, user: Usuario, order: SupplierOrder) -> bool:
     )
 
 
-def processes(
-    db: Session, user: Usuario, orders: Iterable[SupplierOrder]
-) -> tuple[dict[int, str | None], dict[int, str]]:
-    """The column "Proceso" of each one, and why it is not known if some are paid: without Odoo, or without a key of
-    one's own there, the orders are still seen. Call it with nothing pending in `db`: a refused key rolls it back."""
+class Step(NamedTuple):
+    process: str | None  # the column "Proceso"
+    receiving: bool  # some of it arrived, and it is not whole
+    payment_unknown: str | None  # why it is not known if it is paid
+    arrival_stopped: str | None  # why the rest of it can't be received now
+
+
+def processes(db: Session, user: Usuario, orders: Iterable[SupplierOrder]) -> dict[int, Step]:
+    """Where each one is. Without Odoo, or without a key of one's own there, the orders are still seen, and it says why
+    it is not known if they are paid. Call it with nothing pending in `db`: a refused key rolls it back."""
     orders = list(orders)
-    waiting = {o.id for o in orders if o.status == ON_ACCOUNT}
     approved = [o for o in orders if o.status == APPROVED and o.reception is None]
-    unknown: dict[int, str] = {}
+    begun = set(db.scalars(select(SupplierOrder.id).where(SupplierOrder.id.in_([o.id for o in orders]), _begun())))
+    paid: set[int] = set()
+    why = None
     if approved:
         try:
-            waiting |= supplier_order_odoo.paid(db, user, approved)
+            paid = supplier_order_odoo.paid(db, user, approved)
         except HTTPException as error:
-            unknown = {o.id: error.detail for o in approved}
+            why = error.detail
+    unpaid = {o.id for o in approved} - paid
 
-    def _one(order: SupplierOrder) -> str | None:
+    def _one(order: SupplierOrder) -> Step:
         if order.reception == MISSING:
-            return RESOLVED if order.missing_resolved_at else UNRESOLVED
-        return order.reception or (WAITING if order.id in waiting else None)
+            return Step(RESOLVED if order.missing_resolved_at else UNRESOLVED, False, None, None)
+        if order.reception:
+            return Step(order.reception, False, None, None)
+        waits = order.status == ON_ACCOUNT or order.id in paid or order.id in begun
+        unknown = why if order.id in unpaid else None
+        stopped = order.id in begun and order.id in unpaid and not unknown
+        gone = PAYMENT_GONE if supplier_order_odoo.is_on() else supplier_order_odoo.OFF
+        return Step(WAITING if waits else None, order.id in begun, unknown, gone if stopped else None)
 
-    return {order.id: _one(order) for order in orders}, unknown
+    return {order.id: _one(order) for order in orders}
 
 
-def in_deposito(db: Session, user: Usuario) -> Any:
-    """The condition of the orders Depósito works with: the ones that can arrive, or already did."""
-    return or_(SupplierOrder.reception.is_not(None), in_process(db, user, WAITING))
+def _begun() -> Any:
+    """The condition of the orders that arrived in part: that is in the warehouse, whatever happens to the payment."""
+    line, receipt = SupplierOrderLine, SupplierOrderReceipt
+    arrived = select(line.order_id).join(receipt, receipt.line_id == line.id).where(receipt.step == ARRIVAL)
+    return and_(SupplierOrder.reception.is_(None), SupplierOrder.id.in_(arrived))
 
 
-def in_process(db: Session, user: Usuario, process: str) -> Any:
-    """The condition of the orders in that step."""
-    if process == WAITING:
-        maybe = db.scalars(
-            select(SupplierOrder).where(SupplierOrder.status == APPROVED, SupplierOrder.reception.is_(None))
-        )
-        return and_(
-            SupplierOrder.reception.is_(None),
-            or_(
-                SupplierOrder.status == ON_ACCOUNT,
-                SupplierOrder.id.in_(supplier_order_odoo.paid(db, user, maybe.all())),
-            ),
-        )
+def to_arrive(db: Session, user: Usuario) -> tuple[Any, str | None]:
+    """The condition of the orders Depósito waits for: on account, begun or paid. And why the paid ones are not there,
+    if there may be some and it is not known."""
+    here = or_(SupplierOrder.status == ON_ACCOUNT, _begun())
+    maybe = select(SupplierOrder).where(SupplierOrder.status == APPROVED, SupplierOrder.reception.is_(None), ~_begun())
+    why = None
+    try:
+        here = or_(here, SupplierOrder.id.in_(supplier_order_odoo.paid(db, user, db.scalars(maybe).all())))
+    except HTTPException as error:
+        why = error.detail
+    return and_(SupplierOrder.reception.is_(None), here), why
+
+
+def in_process(process: str) -> Any:
+    """The condition of the orders in that step, once they arrived."""
     if process in (UNRESOLVED, RESOLVED):
         resolved = SupplierOrder.missing_resolved_at
         return and_(
@@ -117,20 +135,15 @@ def in_process(db: Session, user: Usuario, process: str) -> Any:
     return SupplierOrder.reception == process
 
 
-def sizes(db: Session, ids: set[int]) -> dict[int, tuple[int, int, bool]]:
-    """Of each order: lines, units, and whether some of it already arrived."""
-    line, receipt = SupplierOrderLine, SupplierOrderReceipt
-    ordered = db.execute(
+def sizes(db: Session, ids: set[int]) -> dict[int, tuple[int, int]]:
+    """Lines and units of each order."""
+    line = SupplierOrderLine
+    rows = db.execute(
         select(line.order_id, func.count(), func.sum(line.quantity))
         .where(line.order_id.in_(ids))
         .group_by(line.order_id)
-    ).all()
-    started = set(
-        db.scalars(
-            select(line.order_id).join(receipt, receipt.line_id == line.id).where(line.order_id.in_(ids)).distinct()
-        )
     )
-    return {order_id: (lines, int(units), order_id in started) for order_id, lines, units in ordered}
+    return {order_id: (lines, int(units)) for order_id, lines, units in rows}
 
 
 def quantities(db: Session, order: SupplierOrder, step: str) -> dict[int, int]:
@@ -235,10 +248,11 @@ def undo_arrival(db: Session, order_id: int, user_id: int) -> SupplierOrder:
     order = supplier_orders.take(db, order_id)
     if order.reception not in (None, RECEIVED) or quantities(db, order, COUNT):
         raise _conflict("Este pedido ya se controló: primero hay que revertir el control")
+    arrived = sum(quantities(db, order, ARRIVAL).values())
     if not _delete(db, order, ARRIVAL) and order.reception != RECEIVED:
         raise _conflict("Este pedido no tiene nada recibido para deshacer")
     order.reception = None
-    supplier_orders.note(db, order, "recepcion_undo_recibido", user_id)
+    supplier_orders.note(db, order, "recepcion_undo_recibido", user_id, **({"units": arrived} if arrived else {}))
     db.flush()
     return order
 

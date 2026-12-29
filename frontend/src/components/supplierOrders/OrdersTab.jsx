@@ -76,9 +76,13 @@ const TONES = { por_recibir: 'procesalInfo', recibido: 'procesalSuccess', contro
 function Process({ order }) {
   if (!order.process) return <span className={styles.tdSecondary}>—</span>;
   return (
-    <span className={`${styles.procesalBadge} ${styles[order.receiving ? 'procesalEnCurso' : TONES[order.process]]}`}>
-      {ejeProcesalLabel(order.process, order.needs_pickup, order.receiving)}
-    </span>
+    <>
+      <span className={`${styles.procesalBadge} ${styles[order.receiving ? 'procesalEnCurso' : TONES[order.process]]}`}>
+        {ejeProcesalLabel(order.process, order.needs_pickup, order.receiving)}
+      </span>
+      {/* What happened; its detail also says how it goes on. */}
+      {order.arrival_stopped && <div className={styles.tdSecondary}>{order.arrival_stopped.split(':')[0]}</div>}
+    </>
   );
 }
 
@@ -213,8 +217,8 @@ export default function OrdersTab() {
         [Check, 'Aprobar', styles.iconBtnSuccess, () => step(order, 'aprobar')],
         [X, 'Rechazar', styles.iconBtnDanger, () => setAsking({ order, step: 'rechazar', title: 'Rechazar pedido', reject: true })],
       ],
-      aprobado: canManage && !order.receiving && !order.reception && [
-        cancel('Cancelar pedido aprobado'),
+      aprobado: canManage && !order.reception && (!order.receiving || order.arrival_stopped) && [
+        ...(order.receiving ? [] : [cancel('Cancelar pedido aprobado')]),
         [Landmark, 'Cuenta corriente', styles.iconBtn, () => setOnAccount(order)],
       ],
       en_cuenta_corriente: canManage && !order.receiving && !order.reception && [

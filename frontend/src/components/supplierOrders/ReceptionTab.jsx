@@ -102,7 +102,8 @@ export default function ReceptionTab() {
       </div>
       {error && <div className={styles.errorBanner} role="alert">No se pueden mostrar estos pedidos. {error}</div>}
       {!shown && !error && <LoadingBlock text="Cargando pedidos…" />}
-      {shown && !error && shown.items.length === 0 && <div className={styles.emptyState}>No hay pedidos en esta etapa con los filtros aplicados.</div>}
+      {shown?.notice && !error && <div className={styles.errorBanner} role="status">Los pedidos pagados no se pueden mostrar. {shown.notice}</div>}
+      {shown && !error && !shown.notice && shown.items.length === 0 && <div className={styles.emptyState}>No hay pedidos en esta etapa con los filtros aplicados.</div>}
       {shown && !error && (
         <div className={styles.accordionList}>
           {shown.items.map((order) => <ReceptionOrder key={order.id} order={order} onChanged={() => setReads((n) => n + 1)} onCopied={setCopied} />)}

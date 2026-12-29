@@ -10,6 +10,7 @@ from datetime import date
 from typing import Annotated
 
 from fastapi import APIRouter, Body, Depends, Query, status
+from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from app.api.deps import require_algun_permiso, require_permiso
@@ -72,20 +73,18 @@ def _name(user: Usuario | None) -> str | None:
 def _summaries(db: Session, user: Usuario, orders: list[SupplierOrder]) -> list[dict]:
     same = ("id", "number", "status", "company_id", "supplier_id", "currency", "exchange_rate", "total")
     same += ("payment_terms", "payment_date", "created_at", "reception", "needs_pickup")
-    processes, unknown = supplier_order_reception.processes(db, user, orders)
+    steps = supplier_order_reception.processes(db, user, orders)
     sizes = supplier_order_reception.sizes(db, {o.id for o in orders})
     days = supplier_order_trash.days_to_wait(db)
 
     def _one(order: SupplierOrder) -> dict:
-        lines, units, started = sizes[order.id]
+        lines, units = sizes[order.id]
         return {
             **{name: getattr(order, name) for name in same},
             "company_name": order.company.nombre,
             "supplier_name": order.supplier.name,
             "created_by_name": _name(order.created_by),
-            "process": processes[order.id],
-            "payment_unknown": unknown.get(order.id),
-            "receiving": started and order.reception is None,
+            **steps[order.id]._asdict(),
             "line_count": lines,
             "units": units,
             "can_delete": supplier_order_trash.why_not(order, days) is None,
@@ -155,9 +154,15 @@ def list_orders(
     user: Usuario = Depends(_see_list),
 ) -> OrderPage:
     """The orders, the newest first. Who only receives sees the ones that can arrive, or already did."""
-    also = [supplier_order_reception.in_process(db, user, process)] if process else []
-    if not process and not PermisosService(db).tiene_permiso(user, SEE):  # every process is of Depósito
-        also.append(supplier_order_reception.in_deposito(db, user))
+    also, notice = [], None
+    if process == supplier_order_reception.WAITING:
+        waiting, notice = supplier_order_reception.to_arrive(db, user)
+        also.append(waiting)
+    elif process:
+        also.append(supplier_order_reception.in_process(process))
+    elif not PermisosService(db).tiene_permiso(user, SEE):  # every process is of Depósito
+        waiting, notice = supplier_order_reception.to_arrive(db, user)
+        also.append(or_(SupplierOrder.reception.is_not(None), waiting))
     rows, total = supplier_orders.search(
         db,
         state=state,
@@ -176,7 +181,7 @@ def list_orders(
         page=page,
         page_size=page_size,
     )
-    return OrderPage(items=[OrderSummary(**one) for one in _summaries(db, user, rows)], total=total)
+    return OrderPage(items=[OrderSummary(**one) for one in _summaries(db, user, rows)], total=total, notice=notice)
 
 
 @router.get("/opciones", response_model=Options)

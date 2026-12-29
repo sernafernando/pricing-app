@@ -117,6 +117,7 @@ export default function ReceptionOrder({ order, onChanged, onCopied }) {
         </div>
       </div>
 
+      {order.arrival_stopped && <div className={styles.inlineError} role="status"><AlertCircle size={14} /> {order.arrival_stopped}</div>}
       {error && <div className={styles.inlineError} role="alert"><AlertCircle size={14} /> {error}</div>}
       {open && (
         <div className={styles.accordionBody}>

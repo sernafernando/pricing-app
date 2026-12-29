@@ -148,6 +148,11 @@ function Timeline({ events }) {
   );
 }
 
+const processOf = (order) =>
+  [order.process && ejeProcesalLabel(order.process, order.needs_pickup, order.receiving), order.arrival_stopped || order.payment_unknown]
+    .filter(Boolean)
+    .join('. ');
+
 /** One order. `onOpen(id)` goes to the one it corrects, or to the one that corrects it; `onChanged()` when it was
  * changed here. */
 export default function OrderDetail({ orderId, options, onOpen, onChanged, onClose }) {
@@ -199,7 +204,7 @@ export default function OrderDetail({ orderId, options, onOpen, onChanged, onClo
             <>
               <div className={styles.infoGrid}>
                 <Fact label="Estado"><EstadoBadge variant="pedido" ejePago estado={order.status} size="md" /></Fact>
-                <Fact label="Proceso">{order.payment_unknown || (order.process && ejeProcesalLabel(order.process, order.needs_pickup, order.receiving))}</Fact>
+                <Fact label="Proceso">{processOf(order)}</Fact>
                 <Fact label="Empresa">{order.company_name}</Fact>
                 <Fact label="Proveedor">{order.supplier_name}</Fact>
                 <Fact label="Moneda">{order.currency}</Fact>

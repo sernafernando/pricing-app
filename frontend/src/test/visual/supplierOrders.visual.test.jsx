@@ -56,11 +56,12 @@ const SCREENS = [
   ['13-sin-clave-pedidos', '/', async () => {}],
   ['14-sin-clave-detalle', '/?pedido=12', async () => {}],
   ['15-sin-clave-deposito', '/?tab=deposito', async () => {}],
+  ['16-pago-anulado-deposito', '/?tab=deposito', async () => userEvent.click(page.getByRole('button', { name: new RegExp(`^#${RECEPTIONS[6].number}`) }))],
 ];
 
 const NO_KEY = 'No tenés una clave de Odoo activa. Pedile a sistemas que te la habilite: en Odoo todo se hace a tu nombre.';
 const withoutKey = async (url, config) => {
-  if (config?.params?.process === 'por_recibir') throw { response: { status: 403, data: { error: { message: NO_KEY } } } };
+  if (config?.params?.process === 'por_recibir') return { data: { ...answer(url, ALL, config.params), notice: NO_KEY } };
   return { data: answer(url, ALL.map((o) => (o.status === 'aprobado' && !o.reception ? { ...o, process: null, payment_unknown: NO_KEY } : o)), config?.params) };
 };
 

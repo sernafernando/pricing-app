@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event';
 import ReceptionTab from './ReceptionTab';
 import TrashTab from './TrashTab';
 import api from '../../services/api';
-import { answer, ORDERS, receptionOf, RECEPTIONS } from '../../test/supplierOrdersFixtures';
+import { answer, ORDERS, PAYMENT_GONE, receptionOf, RECEPTIONS } from '../../test/supplierOrdersFixtures';
 
 const permissions = vi.hoisted(() => ({ all: new Set() }));
 vi.mock('../../contexts/PermisosContext', () => ({
@@ -13,6 +13,7 @@ vi.mock('../../contexts/PermisosContext', () => ({
 vi.mock('../../services/api', () => ({ default: { get: vi.fn(), post: vi.fn(), delete: vi.fn() } }));
 
 const URL = '/administracion/compras-nuevas/pedidos';
+const ORDER = RECEPTIONS[0];
 const numberOf = (id) => RECEPTIONS.find((o) => o.id === id).number;
 const press = (name) => userEvent.click(screen.getByRole('button', { name }));
 const lists = () => api.get.mock.calls.filter(([url]) => url === URL).map(([, config]) => config.params);
@@ -35,17 +36,31 @@ const open = async (tab, id) => {
   await screen.findByText('Mouse de prueba');
 };
 
-it('without an Odoo key it says so, never an empty list, and the other steps are seen', async () => {
+it('without an Odoo key the ones on account are received, and it says why the paid ones are not there', async () => {
   const why = 'No tenés una clave de Odoo activa. Pedile a sistemas que te la habilite: en Odoo todo se hace a tu nombre.';
-  api.get.mockImplementation(async (url, config) => {
-    if (config?.params?.process === 'por_recibir') throw { response: { status: 403, data: { error: { message: why } } } };
-    return { data: answer(url, ORDERS, config?.params) };
-  });
-  render(<ReceptionTab />);
-  expect(await screen.findByText(`No se pueden mostrar estos pedidos. ${why}`)).toBeInTheDocument();
-  expect(screen.queryByText(/no hay pedidos/i)).toBeNull();
+  let items = [ORDER];
+  api.get.mockImplementation(async (url, config) => ({
+    data: config?.params?.process === 'por_recibir' ? { items, total: items.length, notice: why } : answer(url, ORDERS, config?.params),
+  }));
+  const { unmount } = render(<ReceptionTab />);
+  expect(await screen.findByText(`Los pedidos pagados no se pueden mostrar. ${why}`)).toBeInTheDocument();
+  expect(screen.getByText(`#${ORDER.number}`)).toBeInTheDocument();
   await userEvent.click(screen.getByRole('tab', { name: 'Sin controlar' }));
   await waitFor(() => expect(screen.queryByText(/clave de Odoo/)).toBeNull());
+  unmount();
+  items = [];
+  render(<ReceptionTab />);
+  await screen.findByText(/clave de Odoo/);
+  expect(screen.queryByText(/no hay pedidos/i)).toBeNull(); // there may be some
+});
+
+it('with its payment undone, what arrived is seen and can be undone, and the rest is not received', async () => {
+  await open(null, 22);
+  expect(screen.getByText(PAYMENT_GONE)).toBeInTheDocument();
+  for (const name of ['Guardar esta recepción', 'Marcar pedido como recibido completo']) expect(screen.getByRole('button', { name })).toBeDisabled();
+  screen.getAllByRole('textbox', { name: /de prueba/ }).forEach((input) => expect(input).toBeDisabled());
+  await press(`Deshacer recibido del pedido #${numberOf(22)}`);
+  expect(api.post).toHaveBeenCalledWith(`${URL}/22/recepcion/deshacer-recibido`, {});
 });
 
 it('each tab asks for its step, and cuenta corriente can be left out', async () => {

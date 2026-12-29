@@ -221,6 +221,7 @@ class OrderSummary(BaseModel):
         description="Why it is not known if it is paid, nor its process, for the person"
     )
     receiving: bool
+    arrival_stopped: str | None = Field(description="Why the rest of one that arrived in part can't be received now")
     line_count: int
     units: int
     can_delete: bool
@@ -230,6 +231,7 @@ class OrderSummary(BaseModel):
 class OrderPage(BaseModel):
     items: list[OrderSummary]
     total: int
+    notice: str | None = Field(description="Why the paid ones that wait to arrive are not in the list, if so")
 
 
 class OrderDetail(OrderSummary):
@@ -281,6 +283,7 @@ class ReceptionOut(BaseModel):
     status: Status
     reception: Reception | None
     process: Process | None
+    arrival_stopped: str | None
     needs_pickup: bool
     responsible_id: int
     missing_text: str | None

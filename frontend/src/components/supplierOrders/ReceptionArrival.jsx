@@ -7,7 +7,7 @@ import own from './ReceptionCount.module.css';
 /** What arrives, in parts or whole. `onStep(path, body)` sends it. */
 export default function ReceptionArrival({ reception, busy, onStep }) {
   const words = wordsOf(reception.needs_pickup);
-  const { lines } = reception;
+  const { lines, arrival_stopped: stopped } = reception; // why no more can be received: only undone, as its row says
   const pending = (line) => line.ordered - line.arrived;
   // Offered as all that is pending, as today.
   const [batch, setBatch] = useBatch(lines, 'arrived', (line) => String(pending(line)));
@@ -16,8 +16,8 @@ export default function ReceptionArrival({ reception, busy, onStep }) {
   const started = lines.some((l) => l.arrived > 0);
   const over = (line) => Number(batch[line.line_id]) > pending(line);
   const units = unitsToSend(batch, lines, 'arrived');
-  const canSave = units.length > 0 && !lines.some(over) && !covered;
-  const canClose = !started || covered;
+  const canSave = !stopped && units.length > 0 && !lines.some(over) && !covered;
+  const canClose = !stopped && (!started || covered);
 
   return (
     <>
@@ -63,7 +63,7 @@ export default function ReceptionArrival({ reception, busy, onStep }) {
                     inputMode="numeric"
                     className={`${styles.inputCantidad} ${over(line) ? styles.inputError : ''}`}
                     value={batch[line.line_id]}
-                    disabled={busy || pending(line) === 0}
+                    disabled={busy || Boolean(stopped) || pending(line) === 0}
                     aria-invalid={over(line)}
                     aria-label={`${words.now} ${line.name}`}
                     onChange={(e) => /^\d*$/.test(e.target.value) && setBatch({ ...batch, [line.line_id]: e.target.value })}

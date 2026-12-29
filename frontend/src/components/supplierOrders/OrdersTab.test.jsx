@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import OrdersTab from './OrdersTab';
 import api from '../../services/api';
-import { answer, detailOf, ORDERS, RECEPTIONS } from '../../test/supplierOrdersFixtures';
+import { answer, detailOf, ORDERS, PAYMENT_GONE, RECEPTIONS } from '../../test/supplierOrdersFixtures';
 
 const permissions = vi.hoisted(() => ({ all: new Set() }));
 vi.mock('../../contexts/PermisosContext', () => ({
@@ -369,4 +369,18 @@ it.each([
   render(<MemoryRouter><OrdersTab /></MemoryRouter>);
   expect(await screen.findByText(notice)).toBeInTheDocument();
   expect(row(12)).toBeInTheDocument();
+});
+
+it('one that arrived in part and lost its payment says so, and can go on in cuenta corriente', async () => {
+  await openReceptions();
+  const stopped = receptionRow(22);
+  expect(within(stopped).getByText('Recibiendo')).toBeInTheDocument();
+  expect(within(stopped).getByText('Se anuló el pago')).toBeInTheDocument();
+  expect(within(stopped).queryByRole('button', { name: /Cancelar/ })).toBeNull();
+  await userEvent.click(within(stopped).getByRole('button', { name: /Cuenta corriente/ }));
+  await press('Confirmar');
+  expect(api.post).toHaveBeenCalledWith(`${URL}/22/cuenta-corriente`, {});
+  cleanup();
+  await openReceptions('/?pedido=22');
+  expect(await screen.findByText(`Recibiendo. ${PAYMENT_GONE}`)).toBeInTheDocument();
 });
