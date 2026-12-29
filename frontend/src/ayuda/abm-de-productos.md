@@ -48,7 +48,12 @@ El **Costo SI** se puede pisar desde la ficha, como una carga manual de costo en
 - Marcá **No aplica** en un campo que no corresponde (por ejemplo, la placa de video dedicada de una notebook que no tiene): queda vacío pero cuenta como completo.
 - **Precargar de nuevo** vuelve a leer el producto de Mercado Libre, del nombre del ERP y del combo. Lo cargado a mano y lo marcado como **No aplica** no se pisa.
 - Si el título de GBP dice **FDOS** o **FreeDOS**, el sistema es **FreeDOS**, aunque Mercado Libre diga otra cosa. Solo lo cambia una carga a mano.
-- Si una publicación **finalizada** o borrada contradice el título de GBP, vale el título. Lo que el título no dice se sigue tomando de la publicación.
+- La carga automática de cada noche **nunca vacía un dato** que ya estaba: si la publicación o el título dejan de decirlo, queda el que había. La excepción es el dato de otro componente: si cambia el procesador, el sistema o la placa de video, no queda el modelo o la edición del anterior.
+- Si las publicaciones contradicen el título de GBP, vale el **título**. Si se contradicen entre sí y el título no dice nada, queda el dato que había.
+- Decir lo mismo con menos detalle no es contradecir: DDR5 en el título no reemplaza a LPDDR5, ni 15 pulgadas a 15,6, ni FHD a 1920x1200, ni LED o LCD a IPS, TN o VA.
+- En una variante, lo que dice el final de su código (memoria, disco y Windows) vale más que su título y que sus publicaciones, siga o no a la base.
+- La **pantalla** de una variante es la de su base, siga o no a la base: nunca se toma de sus publicaciones. Donde la base no tiene el dato, o lo tiene con menos detalle, la variante conserva el suyo. Lo cargado a mano en la variante no cambia.
+- **FreeDOS** no lleva edición: la carga automática nunca deja «FreeDOS Pro».
 - Una pantalla de **15** con resolución 16:9 (por ejemplo, 1920x1080) se guarda como **15,6**, que es la medida real.
 
 ### Notebooks base y sus variantes

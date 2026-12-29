@@ -129,7 +129,7 @@ def read(client, headers, item_id: int) -> dict:
 
 
 class TestPreload:
-    def test_ml_first_then_the_erp_name_for_what_ml_left_empty_each_with_its_origin(self, client, pg, reader):
+    def test_ml_then_the_erp_name_for_what_ml_left_empty_or_contradicts_each_with_its_origin(self, client, pg, reader):
         with pg.begin() as conn:
             product(conn, 10, NB_NAME)
             publication(
@@ -146,7 +146,7 @@ class TestPreload:
 
         body = fields(read(client, reader, 10))
 
-        assert body["ram_gb"] == (24, "ml")  # ML wins over the name's 16GB
+        assert body["ram_gb"] == (16, "erp_name")  # the name says 16GB: it decides
         assert body["pantalla_panel"] == ("IPS", "ml")
         assert body["pantalla_pulgadas"] == (15.6, "erp_name")  # the ML garbage id is rejected, the name fills it
         assert body["cpu_modelo"] == ("13620H", "erp_name")

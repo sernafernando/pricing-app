@@ -199,17 +199,17 @@ class TestLive:
 
     def test_correcting_the_base_does_not_re_read_the_base(self, client, familia, editor):
         with familia.begin() as conn:
-            publication(conn, "MLA1", 100, [a("RAM_MEMORY_TYPE", "DDR4")])
+            publication(conn, "MLA1", 100, [a("DISPLAY_TYPE", "IPS")])
         assert put(client, editor, 100, {"cpu_modelo": None}).status_code == 200
-        assert specs(client, editor, 100)["ram_tipo"] == ("DDR5", "erp_name")
+        assert specs(client, editor, 100)["pantalla_panel"] == (None, None)
 
     def test_a_base_that_changes_in_the_preload_changes_its_variants(self, client, familia, reader):
         with familia.begin() as conn:
-            publication(conn, "MLA1", 100, [a("RAM_MEMORY_TYPE", "DDR4")])
+            publication(conn, "MLA1", 100, [a("DISPLAY_TYPE", "IPS")])
         with Session(familia) as session:
             store.precargar(session, [100])
             session.commit()
-        assert specs(client, reader, 90)["ram_tipo"] == ("DDR4", "base")
+        assert specs(client, reader, 90)["pantalla_panel"] == ("IPS", "base")
 
     def test_a_failed_save_changes_nothing(self, client, familia, editor, monkeypatch):
         def falla(*args, **kwargs):
@@ -256,7 +256,7 @@ class TestComboTie:
 class TestFreeDosTitle:
     """Owner 12: «FDOS de GBP se mantienen como Free DOS». ML's data never overrides the GBP title, nor does the base."""
 
-    WINDOWS = [a("OS_NAME", "Windows"), a("OS_EDITION", "Home"), a("RAM_MEMORY_TYPE", "DDR4")]
+    WINDOWS = [a("OS_NAME", "Windows"), a("OS_EDITION", "Home"), a("DISPLAY_TYPE", "IPS")]
 
     def test_ml_never_overrides_it_in_the_preload(self, client, pg, editor):
         with pg.begin() as conn:
@@ -267,7 +267,7 @@ class TestFreeDosTitle:
         preload_all(pg)
         base = specs(client, editor, 100)
         assert (base["so_nombre"], base["so_edicion"]) == (("FreeDOS", "erp_name"), (None, None))
-        assert base["ram_tipo"] == ("DDR4", "ml")  # only the system
+        assert base["pantalla_panel"] == ("IPS", "ml")  # only the system
         assert specs(client, editor, 200)["so_nombre"] == ("Windows", "ml")
 
         assert put(client, editor, 100, {"so_nombre": "Windows"}).status_code == 200
@@ -321,8 +321,8 @@ class TestFreeDosTitle:
         assert specs(client, editor, 101)["so_nombre"] == ("Windows", "codigo")
 
 
-class TestClosedAds:
-    """Owner 16: where a closed or deleted ad contradicts the GBP title, the title wins. Nothing else changes."""
+class TestTitleOverAds:
+    """Owner 16, and 29/12 for every ad: where an ad contradicts the GBP title, the title wins. Nothing else changes."""
 
     TITULO = 'NB ASUS VIVOBOOK 14 C3-304 8GB D5 256GB 14" FHD FDOS (3323)'
     OTRO_MODELO = [
@@ -342,7 +342,9 @@ class TestClosedAds:
         v = specs(client, reader, item_id)
         return tuple(v[c][0] for c in campos)
 
-    @pytest.mark.parametrize("estado", ["status = 'closed'", "gone_at = now()", "sub_status = ARRAY['deleted']"])
+    @pytest.mark.parametrize(
+        "estado", ["status = 'closed'", "gone_at = now()", "status = 'active'", "status = 'paused'"]
+    )
     def test_the_title_wins_only_where_it_is_contradicted(self, client, pg, reader, estado):
         with pg.begin() as conn:
             notebook(conn, 100, COD, self.TITULO)
@@ -353,19 +355,6 @@ class TestClosedAds:
         assert (v["cpu_linea"], v["cpu_modelo"]) == (("Core 3", "erp_name"), ("304", "erp_name"))
         assert v["pantalla_pulgadas"] == (14, "erp_name")
         assert v["pantalla_panel"] == ("LED", "ml")  # the title says nothing of it: as always
-
-    @pytest.mark.parametrize("estado", ["active", "paused"])
-    def test_a_live_ad_wins_over_the_title(self, client, pg, reader, estado):
-        with pg.begin() as conn:
-            notebook(conn, 100, COD, self.TITULO)
-            publication(conn, "MLA1", 100, self.OTRO_MODELO)
-            self.cerrar(conn, "MLA1", f"status = '{estado}'")
-        preload_all(pg)
-        assert self.leidas(client, reader, 100, "cpu_linea", "cpu_modelo", "pantalla_pulgadas") == (
-            "Core i3",
-            "100U",
-            14.6,
-        )
 
     def test_a_closed_ad_still_beats_a_live_one_with_less_data(self, client, pg, reader):
         with pg.begin() as conn:
@@ -484,7 +473,7 @@ class TestExistingRows:
             lista = herencia_specs.listar(session)
         cambios = {(c.codigo, c.campo): (c.hoy, c.nuevo, c.origen) for c in lista.cambios}
         assert cambios[(f"{COD}-1T", "ram_gb")] == (24, 16, "base")
-        assert cambios[(f"{COD}-1T", "disco_gb")] == (256, 1024, "codigo")
+        assert (f"{COD}-1T", "disco_gb") not in cambios  # its code already said it
         assert not any(codigo == COD for codigo, _ in cambios)  # a base never changes
         assert lista.variantes == [90, 101, 102]
         assert lista.sin_entender == [(COD, f"{COD}-OB", 'NB OTRA I7-1165G7 24GB D4 256GB SSD 15.6" FHD W11P')]

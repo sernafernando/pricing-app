@@ -72,7 +72,7 @@ class TestPreview:
         assert [(v["item_id"], v["bloqueo"]) for v in body["variantes"]] == [(90, None), (101, None)]
         uno_t = {c["campo"]: (c["hoy"], c["nuevo"], c["origen"]) for c in body["variantes"][0]["cambios"]}
         assert uno_t["ram_gb"] == (24, 16, "base")
-        assert uno_t["disco_gb"] == (256, 1024, "codigo")
+        assert "disco_gb" not in uno_t  # its code already said it: the title's 256 never got there
         assert uno_t["so_edicion"] == ("Pro", None, None)  # lost: its base is FreeDOS
 
     def test_a_code_nobody_understands_says_what_it_would_lose(self, client, viejas, reader):
@@ -86,6 +86,7 @@ class TestPreview:
         base's integrated one."""
         with viejas.begin() as conn:
             conn.execute(text("UPDATE productos_erp SET descripcion = 'NB SIN DATOS' WHERE item_id = 100"))
+            conn.execute(text("DELETE FROM producto_specs WHERE item_id = 100"))
         assert put(client, editor, 90, {"gpu_tipo": "Dedicada", "gpu_vram_gb": 4}).status_code == 200
         preload_all(viejas)
 
