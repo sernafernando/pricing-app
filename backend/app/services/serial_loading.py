@@ -271,13 +271,13 @@ def purchase(db: Session, pedido_id: int) -> PurchaseOut:
 
 
 def takes(db: Session, pedido_id: int) -> bool:
-    """It is on, and that purchase's serials are loaded here. One nobody counted yet will be, unless it is controlled:
-    then GBP counted it, and has its serials."""
+    """It is on, and that purchase's serials are loaded here. One nobody counted yet will be, unless it is controlled
+    (GBP counted it, and has its serials) or has no order of GBP."""
     start = since(db)
     if start is None or not on_for(db, pedido_id):
         return False
     counted = _counted()
-    to_count = and_(counted.c.first.is_(None), PedidoCompra.estado != "controlado")
+    to_count = and_(counted.c.first.is_(None), PedidoCompra.estado != "controlado", PedidoCompra.oc_poh_id.is_not(None))
     return bool(
         db.scalar(
             select(or_(to_count, func.coalesce(_of_this_screen(db, start, counted), False)))

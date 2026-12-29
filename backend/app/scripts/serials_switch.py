@@ -8,7 +8,10 @@
 
 Turned on, the purchases that were not controlled yet that day wait for their serials in Pricing, with everything that
 came in them. The ones already controlled have theirs in GBP. Turned off, the serials loaded stay, and the
-purchases that were waiting for theirs end as their count says; the units ticked on sales without an invoice are free. It writes nothing in GBP and needs no restart."""
+purchases that were waiting for theirs end as their count says; the units ticked on sales without an invoice are free. It writes nothing in GBP and needs no restart.
+
+Before `--solo-prueba`, every process has to run a version that knows it: an older one fails when it reads the switch, in
+the reception and the invoices of real products too. So, before going back to an older version: `--apagar`."""
 
 from __future__ import annotations
 

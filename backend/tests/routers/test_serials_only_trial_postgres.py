@@ -138,6 +138,19 @@ def test_a_new_purchase_asks_for_its_serials_before_it_is_counted(http: TestClie
     assert _serials(http, order) == (None, [None, None])
 
 
+def test_before_the_first_count_it_depends_on_the_order_and_the_state(world: Session, switch) -> None:
+    """Without an order of GBP nobody knows the units of each product; one short in GBP is still to be counted here."""
+    switch(ON)
+    order = _arrived(world, 1, (MONITOR, 2))
+    purchase = world.get(PedidoCompra, order)
+    purchase.estado = "con_faltantes"
+    world.commit()
+    assert serial_loading.takes(world, order) is True
+    purchase.oc_comp_id = purchase.oc_bra_id = purchase.oc_poh_id = None
+    world.commit()
+    assert serial_loading.takes(world, order) is False
+
+
 # --- A real one: the same with it off and with it only for the trial products --------------------------------------
 
 
