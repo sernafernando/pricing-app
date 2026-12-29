@@ -11,7 +11,7 @@
  * amount is split among the line's products (`REPARTOS`, '' until chosen).
  */
 
-import { listaConProblema, listaDelContrato } from './facturaItems';
+import { listaConProblema, listaDelContrato, tieneAlgunMonto, vaciosDe } from './facturaItems';
 import { ALCANCE_INICIAL, ALCANCE_POR_TIENDA, alcanceDelContrato, mlSinTienda } from './tacticalTiendas';
 
 let siguienteId = 0;
@@ -31,6 +31,25 @@ export const REPARTOS = [
  * line's value being "Resto de la factura". A whole-invoice total keeps today's path and has no grid.
  */
 export const conGrilla = (linea) => linea.alcance === 'factura' && linea.modo !== 'monto_total';
+
+const facturaPorUnidad = (linea) => conGrilla(linea) && linea.modo === 'por_unidad';
+
+/**
+ * Whether a line asks for an amount of its own. A per-unit invoice line does not (owner 2026-12-29): each product, or
+ * group, has its own. One stored with an amount (`montoGuardado`) keeps showing it, editable.
+ */
+export const pideMonto = (linea) => !facturaPorUnidad(linea) || Boolean(linea.montoGuardado);
+
+/** A per-unit invoice line with no amount of its own: a product left empty gets no discount. */
+export const sinMontoPropio = (linea) =>
+  facturaPorUnidad(linea) && (!linea.montoGuardado || String(linea.monto ?? '').trim() === '');
+
+/** The line's amount: null when it has none, also when a hidden one is left from another kind. */
+export const montoDe = (linea) => (sinMontoPropio(linea) ? null : numeroDe(linea.monto));
+
+/** The products left without an amount on the per-unit invoice lines, which get no discount, by their codes. */
+export const productosSinMonto = (lineas) =>
+  lineas.filter(sinMontoPropio).flatMap((l) => l.facturas.flatMap((f) => vaciosDe(f.lista)));
 
 /** A total amount split among the line's products: any scope but an invoice (whose split is what was invoiced). */
 export const repartePorCriterio = (linea) => linea.modo === 'monto_total' && linea.alcance !== 'factura';
@@ -53,6 +72,8 @@ export const nuevaLinea = (marca = '') => ({
   reparto: '',
   // The scope of the stored sell in lump sum an edit loaded this line from (`alcanceDeLinea`), or null.
   totalGuardado: null,
+  // A per-unit invoice line an edit loaded with an amount of its own keeps asking for it (`pideMonto`).
+  montoGuardado: false,
 });
 
 const PRODUCTOS_A_NOMBRAR = 2;
@@ -139,7 +160,7 @@ export const unidadesDelTope = (linea) =>
  * an amount per unit times its unit cap (per product, times the products), never above the money cap.
  */
 export function maximoACobrar(linea, contadores = 1) {
-  const monto = numeroDe(linea.monto);
+  const monto = montoDe(linea);
   const topeU = enteroDe(linea.topeUnidades);
   const topeM = numeroDe(linea.topeMonto);
   if (linea.modo === 'monto_total') return monto; // a total is split once, never per store
@@ -216,7 +237,7 @@ export function conAlcance(linea, alcance) {
   if ((alcance === 'marca') !== (linea.alcance === 'marca')) linea = { ...linea, categoria: '' };
   if (alcance === 'factura') modo = 'monto_total';
   else if (linea.alcance === 'factura') modo = 'por_unidad';
-  return conModo({ ...linea, alcance }, modo);
+  return conModo({ ...linea, alcance, montoGuardado: false }, modo);
 }
 
 /**
@@ -270,7 +291,8 @@ export function problemaDe(form, lineas) {
     faltan((l) => l.alcance === 'factura' && !l.facturas.length, 'factura') ||
     faltan((l) => l.alcance === 'marca' && !l.marca, 'marca') ||
     faltan((l) => l.alcance === 'categoria' && !l.categoria, 'categoría') ||
-    faltan((l) => !(numeroDe(l.monto) > 0), 'monto') ||
+    faltan((l) => !sinMontoPropio(l) && !(numeroDe(l.monto) > 0), 'monto') ||
+    faltan(sinNingunMonto, 'ningún producto con monto') ||
     retiradas(lineas.filter((l) => l.modo === 'monto_total' && totalRetirado(form.tipo, l)).length) ||
     faltan((l) => repartePorCriterio(l) && !l.reparto, 'reparto del monto total') ||
     mal(
@@ -285,6 +307,9 @@ export function problemaDe(form, lineas) {
     null
   );
 }
+
+/** A per-unit invoice line with an operation where no product has an amount: there is nothing to save. */
+const sinNingunMonto = (linea) => sinMontoPropio(linea) && linea.facturas.some((f) => !tieneAlgunMonto(f.lista));
 
 const ilegibleTope = (texto) => String(texto ?? '').trim() !== '' && numeroDe(texto) == null;
 
@@ -305,6 +330,13 @@ export function faltantesDeForm(form, lineas) {
   return faltan;
 }
 
+function topesQueFaltan(linea) {
+  const unidades = numeroDe(linea.topeUnidades);
+  const mal =
+    ilegibleTope(linea.topeUnidades) || ilegibleTope(linea.topeMonto) || (unidades != null && !Number.isInteger(unidades));
+  return mal ? ['tope'] : [];
+}
+
 /**
  * Line fields that would stop a save for that row alone. Keys: incluye | monto | reparto | tope.
  */
@@ -315,6 +347,8 @@ export function faltantesDeLinea(form, linea) {
   if (linea.alcance === 'marca' && !linea.marca) faltan.push('incluye');
   if (linea.alcance === 'categoria' && !linea.categoria) faltan.push('incluye');
   if (conGrilla(linea) && linea.facturas.some((f) => listaConProblema(f.lista))) faltan.push('incluye');
+  if (sinNingunMonto(linea) && !faltan.includes('incluye')) faltan.push('incluye');
+  if (sinMontoPropio(linea)) return [...faltan, ...topesQueFaltan(linea)];
   if (!(numeroDe(linea.monto) > 0)) faltan.push('monto');
   else if (linea.modo === 'porcentaje' && numeroDe(linea.monto) > 100) faltan.push('monto');
   if (linea.modo === 'monto_total' && totalRetirado(form.tipo, linea)) faltan.push('monto');
@@ -322,9 +356,7 @@ export function faltantesDeLinea(form, linea) {
   if (repartePorCriterio(linea) && totalSinTipoDeCambio(form.tipo, linea.alcance, form.moneda, form.tcModo)) {
     faltan.push('monto');
   }
-  if (ilegibleTope(linea.topeUnidades) || ilegibleTope(linea.topeMonto)) faltan.push('tope');
-  else if (numeroDe(linea.topeUnidades) != null && !Number.isInteger(numeroDe(linea.topeUnidades))) faltan.push('tope');
-  return faltan;
+  return [...faltan, ...topesQueFaltan(linea)];
 }
 
 /** A brand line's scope: its brand, and the category it narrows to when one is chosen (SISO S3). */
@@ -348,7 +380,7 @@ function lineasDelContrato(linea) {
   }
   const comun = {
     modo_monto: linea.modo,
-    valor: numeroDe(linea.monto),
+    valor: montoDe(linea),
     tope_unidades: enteroDe(linea.topeUnidades),
     tope_monto: numeroDe(linea.topeMonto),
   };

@@ -411,6 +411,92 @@ describe('an all-invoice sell in (factura sin fecha S2c)', () => {
   });
 });
 
+describe('a per-unit invoice line with products left without an amount (owner 2026-12-29)', () => {
+  const item = (item_id, codigo) => ({ item_id, codigo, descripcion: codigo, categoria: 'Redes', cantidad: 10, precio_unit: '10', neto: '100', moneda: 'ARS' });
+  const FACTURADO = { facturado: true, moneda: 'ARS', tipo_cambio: null, tasa_bna: null, items: [item(1, 'AX23'), item(2, 'AX53')] };
+
+  const guardada = (valor, items) => ({
+    ...TACTICAL_REBATE,
+    lineas: [
+      { ...TACTICAL_REBATE.lineas[0], alcance: 'factura', marca: null, modo_monto: 'por_unidad', valor, pedido_compra_id: 9002, pedido_numero: 'OC 12346', grupos: [], items },
+    ],
+  });
+  const conFacturado = (detalle) => {
+    const antes = api.get.getMockImplementation();
+    api.get.mockImplementation((url, ...resto) => {
+      if (url.endsWith('/facturado')) return Promise.resolve({ data: FACTURADO });
+      if (url === '/tacticals/1') return Promise.resolve({ data: detalle });
+      return antes(url, ...resto);
+    });
+  };
+
+  it('names them before creating, and the user may go back or go on', async () => {
+    const user = userEvent.setup();
+    conFacturado();
+    renderAt('/sell-in/tactical/nuevo?tipo=sell_in');
+    await user.type(screen.getByLabelText('Nombre'), 'Rebate factura');
+    await screen.findByRole('option', { name: 'TP-Link' });
+    await user.selectOptions(screen.getByLabelText('Marca'), 'TP-Link');
+    await user.click(within(linea(1)).getByRole('button', { name: 'Factura' }));
+    await user.click(within(linea(1)).getByRole('button', { name: '+ Factura' }));
+    const picker = screen.getByRole('dialog', { name: 'Agregar facturas a la línea' });
+    await user.type(within(picker).getByLabelText('Buscar facturas'), '0003');
+    await user.click(await within(picker).findByRole('checkbox', { name: /FC A 0003-00012345/ }));
+    await user.click(within(picker).getByRole('button', { name: 'Agregar a la línea' }));
+    await user.click(within(linea(1)).getByRole('button', { name: 'por unidad' }));
+    await screen.findByLabelText('Monto por unidad de AX23');
+
+    await user.click(crear());
+    expect(screen.getByRole('alert')).toHaveTextContent('Hay 1 línea sin ningún producto con monto. Completala o eliminala.');
+
+    await user.type(screen.getByLabelText('Monto por unidad de AX23'), '5');
+    await user.click(crear());
+    let dialogo = screen.getByRole('dialog', { name: 'Hay productos sin monto' });
+    expect(dialogo).toHaveTextContent('Este producto quedó sin monto y no recibe descuento: AX53.');
+    await user.click(within(dialogo).getByRole('button', { name: 'Seguir editando' }));
+    expect(api.post).not.toHaveBeenCalled();
+
+    await user.click(crear());
+    dialogo = screen.getByRole('dialog', { name: 'Hay productos sin monto' });
+    await user.click(within(dialogo).getByRole('button', { name: 'Crear igual' }));
+
+    await waitFor(() => expect(api.post).toHaveBeenCalledTimes(1));
+    expect(api.post.mock.calls[0][1].lineas).toEqual([
+      expect.objectContaining({ modo_monto: 'por_unidad', valor: null, items: [{ item_id: 1, monto_unit: 5 }, { item_id: 2 }] }),
+    ]);
+  });
+
+  it('an edit names them in its confirmation', async () => {
+    const user = userEvent.setup();
+    conFacturado(guardada(null, [{ item_id: 1, codigo: 'AX23', monto_unit: '5.00' }, { item_id: 2, codigo: 'AX53' }]));
+    renderAt('/sell-in/tactical/nuevo?tipo=sell_in&editar=1');
+    await screen.findByDisplayValue(TACTICAL_REBATE.nombre);
+
+    await user.click(screen.getAllByRole('button', { name: 'Guardar cambios' })[0]);
+
+    expect(screen.getByRole('dialog', { name: '¿Guardar los cambios?' })).toHaveTextContent('no recibe descuento: AX53.');
+  });
+
+  it('a stored line with its amount is saved untouched with the same amount, and warns of nothing', async () => {
+    const user = userEvent.setup();
+    conFacturado(guardada('1.25', [{ item_id: 1, codigo: 'AX23', monto_unit: '5.00' }, { item_id: 2, codigo: 'AX53' }]));
+    api.put.mockResolvedValue({ data: TACTICAL_REBATE });
+    renderAt('/sell-in/tactical/nuevo?tipo=sell_in&editar=1');
+    await screen.findByDisplayValue(TACTICAL_REBATE.nombre);
+    expect(screen.getByLabelText('Monto de la línea 1')).toHaveValue('1,25');
+
+    await user.click(screen.getAllByRole('button', { name: 'Guardar cambios' })[0]);
+    const dialogo = screen.getByRole('dialog', { name: '¿Guardar los cambios?' });
+    expect(dialogo).not.toHaveTextContent('sin monto');
+    await user.click(within(dialogo).getByRole('button', { name: 'Guardar cambios' }));
+
+    await waitFor(() => expect(api.put).toHaveBeenCalledTimes(1));
+    expect(api.put.mock.calls[0][1].lineas).toEqual([
+      expect.objectContaining({ valor: 1.25, grupos: [], items: [{ item_id: 1, monto_unit: 5 }, { item_id: 2 }] }),
+    ]);
+  });
+});
+
 describe('leaving', () => {
   it('asks before discarding and goes back to the Tacticals tab', async () => {
     const user = userEvent.setup();

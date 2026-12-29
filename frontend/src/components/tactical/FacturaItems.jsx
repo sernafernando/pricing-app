@@ -4,7 +4,8 @@
  * each with the line's value, its own value ("propio"), its group's or "Sin descuento"; ticking rows to "Agrupar…",
  * "Poner valor…", "Sin descuento" or "Usar el de la línea"; collapsible group rows whose value can be edited; the
  * "Ítem nuevo sin cargar" and "Sin % para costo SI" flags; and the "Total sell in de la factura (neto sin IVA)" preview. The list lives on the
- * operation (`operacion.lista`, `facturaItems.js`) and goes out with the line (`grupos` / `items`).
+ * operation (`operacion.lista`, `facturaItems.js`) and goes out with the line (`grupos` / `items`). On a per-unit line
+ * with no amount of its own each row has its amount to type; the ones left empty get no discount.
  */
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import { useEffect, useState } from 'react';
@@ -15,6 +16,7 @@ import {
   agrupar,
   cambiarGrupo,
   cambiarValorItem,
+  escribirMonto,
   decimal,
   dinero2,
   estadoDe,
@@ -28,7 +30,9 @@ import {
   usarLinea,
   SIN_NETO,
   SIN_TIPO_DE_CAMBIO,
+  tieneAlgunMonto,
 } from './facturaItems';
+import { sinMontoPropio } from './tacticalLineas';
 import Seg from './Seg';
 import styles from './FacturaItems.module.css';
 
@@ -66,8 +70,8 @@ function useFacturado(operacion) {
   return estado.clave === clave ? estado : { clave, datos: null, error: false };
 }
 
-function NuevoGrupo({ lista, moneda, onAgrupar, onCancelar }) {
-  const [grupo, setGrupo] = useState({ nombre: '', tipo: 'porcentaje', valor: '', reparto: '' });
+function NuevoGrupo({ lista, moneda, tipoInicial, onAgrupar, onCancelar }) {
+  const [grupo, setGrupo] = useState({ nombre: '', tipo: tipoInicial, valor: '', reparto: '' });
   const [error, setError] = useState(null);
   const cambiar = (cambios) => setGrupo((g) => ({ ...g, ...cambios }));
   const confirmar = () => {
@@ -131,8 +135,8 @@ function NuevoGrupo({ lista, moneda, onAgrupar, onCancelar }) {
   );
 }
 
-function ValorPropio({ moneda, onAplicar, onCancelar }) {
-  const [tipo, setTipo] = useState('porcentaje');
+function ValorPropio({ moneda, tipoInicial, onAplicar, onCancelar }) {
+  const [tipo, setTipo] = useState(tipoInicial);
   const [valor, setValor] = useState('');
   const [error, setError] = useState(null);
   const confirmar = () => {
@@ -167,7 +171,29 @@ function ValorPropio({ moneda, onAplicar, onCancelar }) {
   );
 }
 
-function Descuento({ estado, grupo, linea, moneda, fila, onValor }) {
+/** The amount of a row on a per-unit line with none of its own; one input while it is empty, new or typed. */
+function MontoDelProducto({ estado, moneda, fila, onMonto }) {
+  return (
+    <span className={`${styles.propio} ${styles.conCodigo}`} data-codigo={fila.codigo}>
+      {estado.tipo === 'sin_cargar' && <span className={styles.flag}>Ítem nuevo sin cargar</span>}
+      <span className={styles.moneda}>{moneda}</span>
+      <input
+        className={styles.valorInput}
+        inputMode="decimal"
+        placeholder="—"
+        aria-label={`Monto por unidad de ${fila.codigo}`}
+        value={estado.tipo === 'por_unidad' ? estado.valor : ''}
+        onChange={(e) => onMonto(e.target.value)}
+      />
+      <span>por unidad</span>
+    </span>
+  );
+}
+
+function Descuento({ estado, grupo, linea, moneda, fila, onValor, onMonto }) {
+  if (sinMontoPropio(linea) && ['linea', 'sin_cargar', 'por_unidad'].includes(estado.tipo)) {
+    return <MontoDelProducto estado={estado} moneda={moneda} fila={fila} onMonto={onMonto} />;
+  }
   if (estado.tipo === 'sin_cargar') return <span className={styles.flag}>Ítem nuevo sin cargar</span>;
   if (estado.tipo === 'sin') return <span className={styles.sin}>Sin descuento</span>;
   if (estado.tipo === 'linea') return <span className={styles.heredado}>{`${textoValor(linea.modo, linea.monto, moneda)} (línea)`}</span>;
@@ -203,6 +229,8 @@ export default function FacturaItems({ operacion, linea, moneda, onCambiar }) {
   const filas = datos.items ?? [];
   if (!filas.length) return <div className={styles.aviso}>La operación no tiene ítems facturados ni en la orden de compra.</div>;
 
+  const sinMonto = sinMontoPropio(linea);
+  const tipoInicial = sinMonto ? 'por_unidad' : 'porcentaje';
   const vista = previsualizar({ datos, lista, linea, moneda });
   const ids = elegidos.filter((id) => filas.some((f) => f.item_id === id));
   const aplicar = (nueva) => {
@@ -252,6 +280,7 @@ export default function FacturaItems({ operacion, linea, moneda, onCambiar }) {
             moneda={moneda}
             fila={f}
             onValor={(valor) => onCambiar(cambiarValorItem(lista, f.item_id, valor))}
+            onMonto={(valor) => onCambiar(escribirMonto(lista, filas, f.item_id, valor))}
           />
         </td>
         <td className={styles.num}>{pendiente(monto) ? monto : monto ? decimal(monto) : '—'}</td>
@@ -263,7 +292,7 @@ export default function FacturaItems({ operacion, linea, moneda, onCambiar }) {
     <div className={styles.items} role="region" aria-label="Ítems de la factura">
       <div className={styles.barra}>
         <span className={styles.titulo}>
-          {`Ítems de la factura · ${resumenDe(lista, filas, datos.facturado)}`}
+          {`Ítems de la factura · ${resumenDe(lista, filas, datos.facturado, linea)}`}
           {!datos.facturado && <span className={styles.help}> · según la orden de compra, sin factura todavía</span>}
         </span>
         {ids.length > 0 && <span className={styles.contador}>{`${ids.length} ${ids.length === 1 ? 'seleccionado' : 'seleccionados'}`}</span>}
@@ -276,14 +305,24 @@ export default function FacturaItems({ operacion, linea, moneda, onCambiar }) {
         <button type="button" className={styles.accion} disabled={!ids.length} onClick={() => aplicar(sinDescuento(lista, filas, ids))}>
           Sin descuento
         </button>
-        <button type="button" className={styles.accion} disabled={!ids.length} onClick={() => aplicar(usarLinea(lista, filas, ids))}>
-          Usar el de la línea
-        </button>
+        {!sinMonto && (
+          <button type="button" className={styles.accion} disabled={!ids.length} onClick={() => aplicar(usarLinea(lista, filas, ids))}>
+            Usar el de la línea
+          </button>
+        )}
       </div>
+      {sinMonto && (
+        <p className={styles.help}>
+          {tieneAlgunMonto(lista)
+            ? 'Un producto sin monto no recibe descuento.'
+            : 'Ningún producto tiene monto todavía: cargá al menos uno para poder guardar la línea.'}
+        </p>
+      )}
       {panel === 'agrupar' && ids.length > 0 && (
         <NuevoGrupo
           lista={lista}
           moneda={moneda}
+          tipoInicial={tipoInicial}
           onAgrupar={(grupo) => aplicar(agrupar(lista, filas, ids, grupo))}
           onCancelar={() => setPanel(null)}
         />
@@ -291,6 +330,7 @@ export default function FacturaItems({ operacion, linea, moneda, onCambiar }) {
       {panel === 'valor' && ids.length > 0 && (
         <ValorPropio
           moneda={moneda}
+          tipoInicial={tipoInicial}
           onAplicar={(tipo, valor) => aplicar(ponerValor(lista, filas, ids, tipo, valor))}
           onCancelar={() => setPanel(null)}
         />
