@@ -14,7 +14,7 @@ import uuid
 from pathlib import Path, PurePath
 
 from fastapi import HTTPException, UploadFile, status
-from sqlalchemy import exists, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session, joinedload
 
 from app.core.config import settings
@@ -107,9 +107,12 @@ def copy(db: Session, old: SupplierOrder, new: SupplierOrder) -> None:
 def delete(db: Session, attachment: SupplierOrderAttachment) -> Path | None:
     """Deletes the row, and answers the file to delete from disk: none while another order has it."""
     path, table = file_path(attachment), SupplierOrderAttachment
+    # Every row that names it, always in the same order: two orders deleting it at once would each see the other's row.
+    sharing = db.scalars(select(table.id).where(table.path == attachment.path).order_by(table.id).with_for_update())
+    shared = set(sharing) != {attachment.id}
     db.delete(attachment)
     db.flush()
-    return None if db.scalar(select(exists().where(table.path == attachment.path))) else path
+    return None if shared else path
 
 
 def remove_from_disk(path: Path) -> None:

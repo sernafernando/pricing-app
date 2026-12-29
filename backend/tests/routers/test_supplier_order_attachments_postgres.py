@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+from sqlalchemy import event
 
 from app.core.config import settings
 from app.models.compra_adjunto import CompraAdjunto
@@ -158,6 +159,33 @@ def test_a_correction_keeps_the_files_and_each_order_deletes_its_own(
     assert download(first["id"]).content == PDF  # the other order still has it
     client.delete(f"{FILES}/{first['id']}", headers=auth_headers)
     assert len(on_disk(folder)) == 1
+
+
+def test_two_orders_deleting_the_same_file_wait_for_each_other(
+    approved,  # noqa: F811
+    call,  # noqa: F811
+    upload,
+    client,
+    auth_headers,
+    engine,  # noqa: F811
+):
+    """Otherwise each one sees the other's row, and nobody deletes the file."""
+    old = approved()["id"]
+    file_id = upload(old)["id"]
+    call("POST", f"/{old}/corregir", 201, reason="Me equivoqué")
+    asked: list[str] = []
+
+    def note(_conn, _cursor, statement, *_rest):
+        asked.append(" ".join(statement.split()))
+
+    event.listen(engine, "before_cursor_execute", note)
+    try:
+        client.delete(f"{FILES}/{file_id}", headers=auth_headers)
+    finally:
+        event.remove(engine, "before_cursor_execute", note)
+    turn = next(i for i, q in enumerate(asked) if "supplier_order_attachments.path =" in q and q.endswith("FOR UPDATE"))
+    assert "ORDER BY supplier_order_attachments.id" in asked[turn]
+    assert turn < next(i for i, q in enumerate(asked) if q.startswith("DELETE FROM supplier_order_attachments"))
 
 
 def test_todays_files_are_apart(draft, upload, db):  # noqa: F811
