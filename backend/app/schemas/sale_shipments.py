@@ -137,6 +137,8 @@ class ShipmentsOut(BaseModel):
     # Off: nothing is loaded from here.
     enabled: bool
     can_load: bool
+    # Who scans the units without entering sales is not told what the customer pays: `charge` says nothing then.
+    shows_charge: bool
     # The sale is a draft without an invoice: what it charges for a shipment can change.
     can_charge: bool
     shipments: list[ShipmentOut]

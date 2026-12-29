@@ -26,6 +26,10 @@ describe('valorDeLinea', () => {
     expect(valorDeLinea({ modo_monto: 'monto_total', valor: '3000', moneda: 'USD' })).toBe('USD 3.000');
   });
 
+  it('an invoice line whose products carry their own amounts has none to show', () => {
+    expect(valorDeLinea({ modo_monto: 'por_unidad', valor: null, moneda: 'USD' })).toBe('Por producto');
+  });
+
   it('shows a sell in total loaded in USD with its ARS total and the fixed rate (S4)', () => {
     expect(
       valorDeLinea({ modo_monto: 'monto_total', valor: '1200610.01', moneda: 'ARS', valor_usd: '1200.01' }, '1000.5'),

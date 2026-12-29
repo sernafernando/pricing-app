@@ -15,8 +15,9 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from app.models.sell_in import SellInBonoMarca
 from app.schemas.sell_in_bonos import SellInBonoIn
+from app.schemas.tacticals import TacticalEditarIn, TacticalOut
 from app.services import tacticals as service
-from app.services.sell_in import bonos, bonos_crud
+from app.services.sell_in import bonos, bonos_crud, order_sell_ins
 from tests.services.sell._schema import throwaway_schema
 from tests.services.sell_in import _bono_world as bw
 from tests.services.test_tacticals_postgres import STUBS, TABLES, USUARIO, _install, _sql, _tactical
@@ -336,3 +337,152 @@ class TestItemsSinCargar:
             return sum(1 for s in sentencias if "pedido_compra_lineas_facturadas_ct" in s)
 
         assert _contar(tacticals) == _contar(tacticals[:1])
+
+
+class TestNoLineAmount:
+    """Owner 2026-12-29: "La línea no pide ningún monto. El monto se carga en cada producto de la factura, o en un grupo
+    de productos." Only on a per-unit invoice line, and never on one where no product has an amount."""
+
+    ITEMS = [{"item_id": 2964, "monto_unit": "3"}, {"item_id": 2270}]
+
+    def _line(self, pedido: int, **cambios) -> dict:
+        return _linea(
+            pedido, **{"modo_monto": "por_unidad", "valor": None, "grupos": [], "items": self.ITEMS, **cambios}
+        )
+
+    def _create(self, db, engine, **cambios):
+        return service.crear(db, _tactical("sell_in", [self._line(_pedido(engine), **cambios)]), USUARIO)
+
+    def _stored(self, engine) -> list[tuple]:
+        return _sql(
+            engine,
+            "SELECT b.monto_unit, i.item_id, i.monto_unit, i.sin_descuento FROM sell_in_bonos_marca b "
+            "JOIN sell_in_bono_items i ON i.bono_id = b.id WHERE b.estado <> 'anulada' ORDER BY i.item_id",
+        )
+
+    def test_it_is_saved_and_read_back_without_an_amount(self, db, engine) -> None:
+        tactical = self._create(db, engine)
+
+        assert self._stored(engine) == [(None, 2270, None, False), (None, 2964, Decimal("3.00"), False)]
+        [fila] = service.con_aprobadores(db, service.serializar(db, [tactical]))
+        [linea] = TacticalOut.model_validate(fila).lineas
+        assert (linea.modo_monto, linea.valor) == ("por_unidad", None)
+        assert [(i.item_id, i.monto_unit) for i in linea.items] == [(2270, None), (2964, Decimal("3.00"))]
+
+    def test_a_group_with_an_amount_is_enough(self, db, engine) -> None:
+        self._create(
+            db,
+            engine,
+            grupos=[{"nombre": "Teclados", "tipo": "por_unidad", "valor": "2"}],
+            items=[{"item_id": 2964, "grupo": "Teclados"}, {"item_id": 2270}],
+        )
+
+        assert _sql(engine, "SELECT monto_unit FROM sell_in_bonos_marca") == [(None,)]
+
+    @pytest.mark.parametrize("items", [[], [{"item_id": 2964}, {"item_id": 2270, "sin_descuento": True}]])
+    def test_a_line_where_no_product_has_an_amount_is_refused(self, db, engine, items: list) -> None:
+        with pytest.raises(
+            service.TacticalError, match="^Línea 1: ningún producto de la factura tiene monto: cargá al menos uno$"
+        ):
+            self._create(db, engine, items=items)
+
+        assert _sql(engine, "SELECT count(*) FROM sell_in_bonos_marca") == [(0,)]
+
+    @pytest.mark.parametrize(
+        "cambios",
+        [
+            {"modo_monto": "porcentaje"},
+            {"modo_monto": "monto_total", "items": []},
+            {"alcance": "marca", "marca": bw.TPLINK, "pedido_compra_id": None, "items": []},
+        ],
+    )
+    def test_every_other_line_still_needs_its_amount(self, db, engine, cambios: dict) -> None:
+        with pytest.raises(service.TacticalError, match="^Línea 1: falta el monto$"):
+            self._create(db, engine, **cambios)
+
+    def test_a_cap_or_name_edit_keeps_it_without_an_amount(self, db, engine) -> None:
+        tactical = self._create(db, engine)
+        antes = self._stored(engine)
+
+        cambios = TacticalEditarIn(nombre="Otro nombre", lineas=[{"linea": 1, "tope_unidades": 8}])
+        service.editar(db, tactical.id, cambios, USUARIO, hoy=HOY)
+
+        assert self._stored(engine) == antes
+        assert _sql(engine, "SELECT tope_unidades FROM sell_in_bonos_marca") == [(8,)]
+
+    def test_saving_it_again_as_it_is_keeps_it_approved_and_an_amount_takes_it_back_to_pending(
+        self, db, engine
+    ) -> None:
+        tactical = self._create(db, engine)
+        service.aprobar(db, tactical.id, APROBADOR)
+        pedido = service.serializar(db, [tactical])[0]["lineas"][0]["pedido_compra_id"]
+
+        def save(**cambios) -> list[tuple]:
+            data = _tactical("sell_in", [self._line(pedido, **cambios)], fecha_desde=None, fecha_hasta=None)
+            service.reemplazar(db, tactical.id, data, USUARIO, hoy=HOY)
+            return _sql(engine, f"SELECT estado FROM tacticals WHERE id = {tactical.id}")
+
+        assert save() == [("activo",)]
+        assert save(items=[{"item_id": 2964, "monto_unit": "3"}, {"item_id": 2270, "monto_unit": "1"}]) == [
+            ("pendiente",)
+        ]
+
+    def test_a_stored_line_with_its_amount_gives_the_same_when_saved_untouched(self, db, engine) -> None:
+        tactical = self._create(db, engine, valor="1.25")
+        service.aprobar(db, tactical.id, APROBADOR)
+        pedido = service.serializar(db, [tactical])[0]["lineas"][0]["pedido_compra_id"]
+
+        def amounts() -> list[tuple]:
+            bonos.reconciliar(db, bono_ids=[b.id for b in db.query(SellInBonoMarca)])
+            db.commit()
+            return _sql(
+                engine,
+                "SELECT i.item_id, i.monto_asignado FROM sell_in_compra_items i "
+                "JOIN sell_in_compras c ON c.id = i.compra_id WHERE c.estado = 'activa' ORDER BY i.item_id",
+            )
+
+        antes = amounts()
+        assert antes == [(2270, Decimal("6.25")), (2964, Decimal("30.00"))]
+        data = _tactical("sell_in", [self._line(pedido, valor="1.25")], fecha_desde=None, fecha_hasta=None)
+        service.reemplazar(db, tactical.id, data, USUARIO, hoy=HOY)
+
+        assert amounts() == antes
+        assert _sql(engine, f"SELECT estado FROM tacticals WHERE id = {tactical.id}") == [("activo",)]
+
+    def test_the_order_reads_it_with_no_value(self, db, engine) -> None:
+        self._create(db, engine)
+        [(pedido,)] = _sql(engine, "SELECT pedido_id FROM sell_in_bonos_marca")
+
+        [fila] = order_sell_ins.of_order(db, pedido)
+
+        assert (fila.mode, fila.value, fila.amount) == ("por_unidad", None, None)
+
+    def test_the_bonus_alone_follows_the_same_rule(self, db, engine) -> None:
+        def bonus(**cambios) -> SellInBonoIn:
+            return SellInBonoIn(
+                **{
+                    "alcance": "factura",
+                    "pedido_id": pedido,
+                    "tipo": "por_unidad",
+                    "moneda": "USD",
+                    "fecha_desde": date(2026, 10, 1),
+                    "fecha_hasta": date(2026, 10, 31),
+                    **cambios,
+                }
+            )
+
+        pedido = _pedido(engine)
+        with pytest.raises(bonos_crud.SellInBonoError, match="Ningún producto de la factura tiene monto"):
+            bonos_crud.crear_bono(db, bonus(), USUARIO)
+        db.rollback()
+        with pytest.raises(bonos_crud.SellInBonoError, match="Falta el monto por unidad del bono"):
+            bonos_crud.crear_bono(db, bonus(alcance="marca", marca=bw.TPLINK, pedido_id=None), USUARIO)
+        db.rollback()
+
+        bono = bonos_crud.crear_bono(db, bonus(items=self.ITEMS), USUARIO)
+        # An edit that leaves the list out keeps it, so the bonus still has an amount.
+        bonos_crud.editar_bono(db, bono.id, bonus(descripcion="Otra"), USUARIO)
+
+        assert self._stored(engine) == [(None, 2270, None, False), (None, 2964, Decimal("3.00"), False)]
+        with pytest.raises(bonos_crud.SellInBonoError, match="Ningún producto de la factura tiene monto"):
+            bonos_crud.editar_bono(db, bono.id, bonus(grupos=[], items=[]), USUARIO)

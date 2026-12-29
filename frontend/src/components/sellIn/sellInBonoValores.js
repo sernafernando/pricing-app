@@ -39,6 +39,8 @@ export const BONO_VACIO = {
   pedido: null, // { id, numero }
   tipo: 'por_unidad',
   montoUnit: '',
+  // A stored per-unit invoice bonus with no amount of its own: its products carry it (loaded in its tactical).
+  montoPorProducto: false,
   porcentaje: '',
   // A `monto_total` bonus: its ARS total as typed and how it is split ('' until chosen).
   montoTotal: '',
@@ -72,6 +74,9 @@ export const etiquetaModelo = (modelo) => (modelo.codigo ? `${modelo.codigo} · 
 
 const texto = (value) => (value != null ? String(Number(value)) : '');
 
+/** Whether the amount is each product's: only while the bonus stays a per-unit invoice one. */
+export const esPorProducto = (v) => Boolean(v.montoPorProducto) && v.alcance === 'factura' && v.tipo === 'por_unidad';
+
 /** The form values of a bonus as the API answered it. */
 export const valoresDeBono = (bono) => ({
   alcance: bono.alcance ?? 'marca',
@@ -82,6 +87,7 @@ export const valoresDeBono = (bono) => ({
   pedido: bono.pedido_id ? { id: bono.pedido_id, numero: bono.pedido_numero ?? String(bono.pedido_id) } : null,
   tipo: bono.tipo ?? 'por_unidad',
   montoUnit: texto(bono.monto_unit),
+  montoPorProducto: bono.alcance === 'factura' && bono.tipo === 'por_unidad' && bono.monto_unit == null,
   porcentaje: texto(bono.porcentaje),
   montoTotal: texto(bono.monto_total),
   reparto: bono.reparto_criterio ?? '',
@@ -178,7 +184,7 @@ const camposDeBase = (valores, nuevo) => {
 /** The amount fields of the body: the bonus's kind's only (a total sends its total and its criterion). */
 const camposDelMonto = (valores) => {
   if (esMontoTotal(valores)) return { monto_total: valores.montoTotal.trim(), reparto_criterio: valores.reparto };
-  return valores.tipo === 'porcentaje' ? { porcentaje: valores.porcentaje } : { monto_unit: valores.montoUnit };
+  return valores.tipo === 'porcentaje' ? { porcentaje: valores.porcentaje } : { monto_unit: esPorProducto(valores) ? null : valores.montoUnit };
 };
 
 export const bodyDeBono = (valores, nuevo = false) => {
@@ -216,7 +222,7 @@ export const bonoCompleto = (v) => {
     ? String(v.montoTotal ?? '').trim() !== '' && Boolean(v.reparto)
     : v.tipo === 'porcentaje'
       ? Number(v.porcentaje) > 0
-      : Number(v.montoUnit) > 0;
+      : esPorProducto(v) || Number(v.montoUnit) > 0;
   return ALCANCE_COMPLETO[v.alcance](v) && monto && Boolean(v.fechaDesde && v.fechaHasta);
 };
 

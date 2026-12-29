@@ -3871,19 +3871,18 @@ def _aplicar_transferencia_correccion_al_aprobar(
     `corregido_desde_id` se aprueba desde `pendiente_aprobacion`.
 
     Flujo (disparado post-aprobación normal, en la misma transacción):
-      1. Recupera las imputaciones "pendientes_reaplicar" del evento
-         `creado_por_correccion_de` del clon.
-      2. Para cada una: desimputa (reversal en original) + re-crea en clon
+      1. Inserta HABER de cancelación en CC del original (compensa el DEBE
+         original que hasta ahora seguía "vivo"), aunque no haya pagos.
+      2. Recupera las imputaciones "pendientes_reaplicar" del evento
+         `creado_por_correccion_de` del clon; sin ninguna, termina acá.
+      3. Para cada una: desimputa (reversal en original) + re-crea en clon
          + aplica la nueva imputación en CC.
-      3. Inserta HABER de cancelación en CC del original (compensa el DEBE
-         original que hasta ahora seguía "vivo").
       4. Recalcula el estado del clon por imputaciones (puede quedar
          `pagado_parcial`/`pagado`).
       5. Inserta evento `imputaciones_reaplicadas_por_correccion` en el
          clon con snapshot de IDs transferidos.
 
-    NO se dispara si el clon no tiene `corregido_desde_id` (no es un clon)
-    o si no hay imputaciones pendientes de transferir.
+    NO se dispara si el clon no tiene `corregido_desde_id` (no es un clon).
 
     Args:
         session: tx activa (misma que llamó a `transicionar(..., 'aprobar')`).
@@ -3905,6 +3904,23 @@ def _aplicar_transferencia_correccion_al_aprobar(
             clon.id,
         )
         return
+
+    # HABER de cancelación en CC del original (diferido desde el corregir), haya o no
+    # pagos para transferir: sin él, el proveedor queda con la deuda vieja y la nueva.
+    cc_proveedor_service.insertar_mov(
+        session,
+        proveedor_id=original.proveedor_id,
+        empresa_id=original.empresa_id,
+        fecha_movimiento=date.today(),
+        tipo="ajuste",
+        monto=Decimal(original.monto),
+        moneda=original.moneda,  # type: ignore[arg-type]
+        origen_tipo="cancelacion_pedido_por_correccion",
+        origen_id=original.id,
+        descripcion=f"Cancelación por corrección {original.numero} → {clon.numero}",
+        creado_por_id=user_id,
+        signo_ajuste=-1,
+    )
 
     # Leer el evento de creación del clon para recuperar los IDs de
     # imputaciones que quedaron congeladas en el original.
@@ -3947,22 +3963,6 @@ def _aplicar_transferencia_correccion_al_aprobar(
         .all()
     )
     imputaciones_a_transferir = [imp for imp in imputaciones_a_transferir if imp.id not in ids_ya_revertidas]
-
-    # HABER de cancelación en CC del original (diferido desde el corregir).
-    cc_proveedor_service.insertar_mov(
-        session,
-        proveedor_id=original.proveedor_id,
-        empresa_id=original.empresa_id,
-        fecha_movimiento=date.today(),
-        tipo="ajuste",
-        monto=Decimal(original.monto),
-        moneda=original.moneda,  # type: ignore[arg-type]
-        origen_tipo="cancelacion_pedido_por_correccion",
-        origen_id=original.id,
-        descripcion=f"Cancelación por corrección {original.numero} → {clon.numero}",
-        creado_por_id=user_id,
-        signo_ajuste=-1,
-    )
 
     # Transferencia imputación por imputación (append-only).
     transferidas_ids: list[int] = []

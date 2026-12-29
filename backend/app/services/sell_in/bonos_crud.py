@@ -118,6 +118,9 @@ _CAMPO_DE_ALCANCE = {"marca": "marca", "categoria": "categoria", "modelos": "mod
 _NOMBRE_CAMPO = {"marca": "marca", "categoria": "categoría", "modelos": "modelos", "pedido_id": "pedido de compra"}
 
 
+SIN_NINGUN_MONTO = "Ningún producto de la factura tiene monto: cargá al menos uno"
+
+
 class SellInBonoError(ValueError):
     """The request cannot be served as asked; the message is for the operator."""
 
@@ -263,9 +266,10 @@ def validar(
     elif data.tipo == "por_unidad":
         if data.porcentaje is not None:
             raise SellInBonoError("Un bono por unidad no lleva porcentaje")
-        if data.monto_unit is None:
+        # An invoice bonus may have none: its items carry it (`_exigir_algun_monto`).
+        if data.monto_unit is None and data.alcance != "factura":
             raise SellInBonoError("Falta el monto por unidad del bono")
-        if data.monto_unit <= 0:
+        if data.monto_unit is not None and data.monto_unit <= 0:
             raise SellInBonoError("El monto por unidad debe ser mayor que cero")
     else:
         if data.monto_unit is not None:
@@ -580,6 +584,7 @@ def _asignar(db: Session, bono: SellInBonoMarca, data: SellInBonoIn, campos: Cam
     db.flush()
     if bono.alcance == "factura":
         _guardar_lista(db, bono, campos.lista, reparto_antes is not None and reparto_antes[3] == "factura")
+        _exigir_algun_monto(db, bono)
         return
     # The model list, replaced: rows that stay are kept, so their trigger queues only a real change. A model
     # sent as an object takes its values; one sent as a bare id keeps its stored value of the bonus's kind.
@@ -607,6 +612,17 @@ def _asignar(db: Session, bono: SellInBonoMarca, data: SellInBonoIn, campos: Cam
     cambio = reparto_antes != _reparto_de(db, bono) and _repartir(db, bono)
     if cambio or (bono.tipo, bono.monto_total, bono.reparto_criterio) != total_antes:
         _encolar(db, bono)
+
+
+def _exigir_algun_monto(db: Session, bono: SellInBonoMarca) -> None:
+    """A per-unit invoice bonus with no amount of its own needs an item with one (its own or its group's): otherwise
+    it gives nothing. Read after the list is written: an edit may leave the list out and keep the stored one."""
+    if bono.tipo != "por_unidad" or bono.monto_unit is not None:
+        return
+    i = SellInBonoItem
+    con_monto = or_(i.monto_unit.isnot(None), i.porcentaje.isnot(None), i.grupo_id.isnot(None))
+    if db.query(i.id).filter(i.bono_id == bono.id, con_monto).first() is None:
+        raise SellInBonoError(SIN_NINGUN_MONTO)
 
 
 def _guardar_lista(db: Session, bono: SellInBonoMarca, lista: Optional[Lista], era_factura: bool) -> None:

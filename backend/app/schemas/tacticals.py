@@ -77,7 +77,8 @@ class TacticalLineaIn(BaseModel):
     )
     modo_monto: ModoMonto
     # por_unidad / monto_total: in the tactical's `moneda`; porcentaje: (0, 100], checked by the service.
-    valor: Decimal = Field(**MONTO)
+    # None only on a `por_unidad` invoice line, whose items carry their own (the service checks it).
+    valor: Optional[Decimal] = Field(**MONTO)
     tope_unidades: Optional[int] = Field(default=None, ge=1, le=INT_MAX, strict=True)
     tope_monto: Optional[Decimal] = Field(default=None, **MONTO)  # in the tactical's `moneda`
     # Only on a `productos` line: one child per product, each with the whole `valor` and its own caps.
@@ -183,7 +184,7 @@ class TacticalLineaOut(BaseModel):
     pedido_compra_id: Optional[int]
     pedido_numero: Optional[str]
     modo_monto: ModoMonto
-    valor: Decimal
+    valor: Optional[Decimal]  # None: a `por_unidad` invoice line whose items carry their own amount
     # Of `valor`, `tope_monto` and `monto_usado`; a cost bonus's % with no money cap (no amount of its own) reads in
     # the currency its products' costs were in, the one it used (sell in incident S1).
     moneda: Moneda

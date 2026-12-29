@@ -10,5 +10,12 @@ export const RUTAS_OCULTAS = OCULTAS.map((pantalla) => pantalla.path);
 
 export const estaOculta = (path) => RUTAS_OCULTAS.includes(path);
 
-/** Whether a help file (`turbo.md`, or a path ending in it) is the section of a hidden screen. */
-export const ayudaOculta = (archivo) => OCULTAS.some((pantalla) => pantalla.ayuda === archivo.split('/').pop());
+/**
+ * Help of the screens in trial. Ayuda and Novedades are read by everyone, and who can't open these screens must not see
+ * anything of them. Opening a screen to its users takes it out of here and publishes its novedad.
+ */
+const AYUDA_EN_PRUEBAS = ['compras-nuevas.md'];
+
+/** Whether a help file (`turbo.md`, or a path ending in it) is the section of a hidden screen, or of one in trial. */
+export const ayudaOculta = (archivo) =>
+  [...OCULTAS.map((pantalla) => pantalla.ayuda), ...AYUDA_EN_PRUEBAS].includes(archivo.split('/').pop());

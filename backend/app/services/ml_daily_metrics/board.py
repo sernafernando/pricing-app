@@ -303,7 +303,7 @@ ACCOUNT_SOURCES = ("display", "brand_ads")
 # ones whose VALUE DISTRIBUTION decides a plan: the day range of the lines, the
 # equality filters on the pairs (store, status, listing type) and the row
 # filters on the rows (units, stock bucket, ageing bucket). Join keys (`product`, `mla`, `rk`) are left to the
-# planner's defaults: the row counts, which every ANALYZE updates, are what
+# planner's defaults, except in `MEMBER_STATS`: the row counts, which every ANALYZE updates, are what
 # kept it from nesting loops over these tables, and analyzing the keys made
 # the whole request slower in the measurements.
 LINES_STATS = ("day",)
@@ -323,7 +323,10 @@ MEMBER_COLUMNS = (
     "categoria",
     "subcategoria_id",
 )
-MEMBER_STATS = ("store_id",)
+# `product` and `mla` are join keys, and still analyzed: with a por fuera channel the kept pairs are joined with the
+# documents (`fuera._documents`), and without them the planner takes `mla = 'fuera'` for ONE row and reads every
+# document again for each product sold (prod 29/12: 9.7 s of the 12.4 s of canal=fuera, 0.1 s with them).
+MEMBER_STATS = ("store_id", "product", "mla")
 # The cursors whose completed passes keep the sales fresh (same as Ventas ML's
 # sync-status): the windowed sweep and the event-driven activity drain.
 FRESHNESS_CURSORS = ("sweep", "ml_activity")

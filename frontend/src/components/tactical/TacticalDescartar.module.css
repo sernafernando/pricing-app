@@ -4,6 +4,10 @@
   composes: btn-tesla ghost sm from '../../styles/buttons-tesla.css';
 }
 
+.primary {
+  composes: btn-tesla primary sm from '../../styles/buttons-tesla.css';
+}
+
 .danger {
   composes: btn-tesla danger sm from '../../styles/buttons-tesla.css';
 }

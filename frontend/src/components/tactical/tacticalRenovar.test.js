@@ -50,6 +50,7 @@ describe('renovacionDe', () => {
         compartido: false,
         reparto: '',
         totalGuardado: null,
+        montoGuardado: false,
       },
       {
         alcance: 'productos',
@@ -67,6 +68,7 @@ describe('renovacionDe', () => {
         compartido: true,
         reparto: '',
         totalGuardado: null,
+        montoGuardado: false,
       },
     ]);
   });
@@ -220,6 +222,18 @@ describe('edicionDe (S8)', () => {
       },
     });
     expect(renovacionDe(tactical).lineas[0].facturas).toEqual([]);
+  });
+
+  it('a stored per-unit invoice line keeps showing its amount; without one it asks for none, nor does a renewal', () => {
+    const cargar = (como, valor) =>
+      como({
+        ...TACTICAL_REBATE,
+        lineas: [{ ...TACTICAL_REBATE.lineas[0], alcance: 'factura', modo_monto: 'por_unidad', valor, pedido_compra_id: 5001 }],
+      }).lineas[0];
+
+    expect(cargar(edicionDe, '1.25')).toMatchObject({ monto: '1,25', montoGuardado: true });
+    expect(cargar(edicionDe, null)).toMatchObject({ monto: '', montoGuardado: false });
+    expect(cargar(renovacionDe, '1.25').montoGuardado).toBe(false);
   });
 
   it('fills an invoice with what the Compras search found, by id', () => {

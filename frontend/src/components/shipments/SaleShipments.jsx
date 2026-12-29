@@ -67,7 +67,7 @@ function chargeText({ charge, flag }) {
   return [price, [charge.zone, SIZE_NAMES[charge.size]?.toLowerCase()].filter(Boolean).join(', ')].filter(Boolean).join(' · ');
 }
 
-function Shipment({ shipment, children }) {
+function Shipment({ shipment, showsCharge, children }) {
   const { text, tone } = stateOf(shipment);
   const { tienePermiso } = usePermisos();
   const id = shipment.shipping_id;
@@ -91,7 +91,7 @@ function Shipment({ shipment, children }) {
         id
       ),
     ],
-    ['Se le cobra al cliente', chargeText(shipment)],
+    ['Se le cobra al cliente', showsCharge && chargeText(shipment)],
     ['Pistoleado', shipment.scanned_at ? fechaHora(shipment.scanned_at) : 'Todavía no'],
     ['Motivo', shipment.flag_reason],
     [
@@ -235,7 +235,7 @@ export default function SaleShipments({ saleId, version, cancelled, unsaved, onC
           {data.shipments.length > 0 && (
             <ul className={styles.documents}>
               {data.shipments.map((s) => (
-                <Shipment key={s.shipping_id} shipment={s}>
+                <Shipment key={s.shipping_id} shipment={s} showsCharge={data.shows_charge}>
                   {isActive(s) && (s.can_correct || mayPrint) && (
                     <div className={styles.buttons}>
                       {s.can_correct && (

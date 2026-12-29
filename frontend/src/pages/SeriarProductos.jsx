@@ -6,6 +6,8 @@ import FileGuide from '../components/serials/FileGuide';
 import FileLoad from '../components/serials/FileLoad';
 import PurchasePicker from '../components/serials/PurchasePicker';
 import PurchaseSerials from '../components/serials/PurchaseSerials';
+import SaleToScan from '../components/saleUnits/SaleToScan';
+import WaitingSales from '../components/saleUnits/WaitingSales';
 import styles from '../components/serials/Serials.module.css';
 import useOperador from '../hooks/useOperador';
 import page from './VentaFueraPedidos.module.css';
@@ -14,15 +16,18 @@ const MODES = [
   { value: 'scan', label: 'Pistolear' },
   { value: 'txt', label: 'Subir un TXT' },
   { value: 'excel', label: 'Subir un Excel' },
+  { value: 'ventas', label: 'Ventas' },
 ];
 
 /** Operaciones → Seriar productos: the maker's serial of each unit that arrived, by scan or from a file. In the URL:
- * `compra`, the purchase it was opened from; `modo`, txt or excel; `multiple`, an Excel with a product per column. */
+ * `compra`, the purchase it was opened from; `modo`, txt, excel or ventas; `multiple`, an Excel with a product per column; `venta`, the sale being
+ * scanned: the depot ticks its units before the invoice. */
 export default function SeriarProductos() {
   const operator = useOperador();
   const [params, setParams] = useSearchParams();
   const purchaseId = params.get('compra');
   const mode = MODES.some(({ value }) => value === params.get('modo')) ? params.get('modo') : 'scan';
+  const saleId = mode === 'ventas' && /^\d+$/.test(params.get('venta')) ? Number(params.get('venta')) : null;
   const excel = mode === 'excel';
   const multiple = excel && params.get('multiple') === '1';
   const operatorId = operator.operadorActivo?.id ?? null;
@@ -31,6 +36,13 @@ export default function SeriarProductos() {
     setParams(Object.fromEntries(Object.entries(next).filter(([, value]) => value)));
   };
 
+  if (saleId) {
+    return (
+      <OperadorPinLock tabKey="scan" pagePath="/seriar-productos" operador={operator}>
+        <SaleToScan key={saleId} saleId={saleId} onBack={() => go({})} />
+      </OperadorPinLock>
+    );
+  }
   return (
     <OperadorPinLock tabKey="scan" pagePath="/seriar-productos" operador={operator}>
       <div className={page.container}>
@@ -49,7 +61,8 @@ export default function SeriarProductos() {
           />
         </div>
         <div className={page.columnas}>
-          {mode !== 'scan' && (
+          {mode === 'ventas' && <WaitingSales onPick={(id) => go({ venta: String(id) })} />}
+          {(mode === 'txt' || excel) && (
             <FileLoad
               key={`${mode} ${multiple}`}
               excel={excel}
@@ -64,11 +77,23 @@ export default function SeriarProductos() {
           )}
           {mode === 'scan' && !purchaseId && <PurchasePicker onPick={(id) => go({ compra: String(id) })} />}
           <div className={page.lateral}>
-            {mode === 'scan' ? <ScanGuide /> : <FileGuide excel={excel} multiple={multiple} />}
+            {mode === 'ventas' && <SalesGuide />}
+            {mode === 'scan' && <ScanGuide />}
+            {(mode === 'txt' || excel) && <FileGuide excel={excel} multiple={multiple} />}
           </div>
         </div>
       </div>
     </OperadorPinLock>
+  );
+}
+
+function SalesGuide() {
+  return (
+    <section className={box.box}>
+      <h2>Una venta se factura cuando está todo</h2>
+      <p className={box.note}>Pistoleá la serie de cada unidad, o el EAN si no lleva serie. Las PC se pistolean parte por parte.</p>
+      <p className={box.note}>Podés dejarla por la mitad y seguir después: lo pistoleado queda guardado.</p>
+    </section>
   );
 }
 

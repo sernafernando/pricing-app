@@ -271,6 +271,13 @@ it('correcting says when it has to be approved again, and sends the products onl
   api.post.mockResolvedValue({ data: detailOf({ ...ORDERS[0], id: 13 }) });
   await userEvent.type(within(dialog).getByLabelText('Motivo de la corrección *'), 'Me equivoqué');
   expect(within(dialog).getByText(/sigue aprobado/i)).toBeInTheDocument();
+  const warehouse = within(dialog).getByLabelText('Depósito de Mouse de prueba');
+  const before = warehouse.value;
+  const other = [...warehouse.options].map((o) => o.value).find((value) => value && value !== before);
+  await userEvent.selectOptions(warehouse, other);
+  expect(within(dialog).getByText(/Si cambió el IVA de alguno, cambia el total/)).toBeInTheDocument();
+  await userEvent.selectOptions(warehouse, before);
+  expect(within(dialog).queryByText(/Si cambió el IVA/)).toBeNull();
   await userEvent.clear(within(dialog).getByLabelText('Cantidad de Mouse de prueba'));
   await userEvent.type(within(dialog).getByLabelText('Cantidad de Mouse de prueba'), '8');
   expect(within(dialog).getByText(/hay que aprobarlo de nuevo/i)).toBeInTheDocument();
