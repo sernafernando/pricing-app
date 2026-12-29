@@ -303,7 +303,7 @@ ACCOUNT_SOURCES = ("display", "brand_ads")
 # ones whose VALUE DISTRIBUTION decides a plan: the day range of the lines, the
 # equality filters on the pairs (store, status, listing type) and the row
 # filters on the rows (units, stock bucket, ageing bucket). Join keys (`product`, `mla`, `rk`) are left to the
-# planner's defaults: the row counts, which every ANALYZE updates, are what
+# planner's defaults, except in `MEMBER_STATS`: the row counts, which every ANALYZE updates, are what
 # kept it from nesting loops over these tables, and analyzing the keys made
 # the whole request slower in the measurements.
 LINES_STATS = ("day",)
