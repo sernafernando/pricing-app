@@ -5,8 +5,10 @@
   meanwhile; a failure records only the error's type and operation, and backs off (2^attempts minutes, at most 6 h).
   The `MAX_INTENTOS`-th failure warns the `usuarios.gestionar_odoo` holders once (bell) and the row stops.
 - `odoo_reconcile` (daily 03:20 Argentina) compares `pricing_list_users` with Pricing and enqueues every drift:
-  missing/inactive twins, missing or expiring keys, live twins of users who must not have one. Counts only in logs and
-  in the bell notice.
+  missing/inactive twins, missing or expiring keys, live twins of users who must not have one, and twins whose groups
+  are not the ones of their permissions (`services/odoo/groups`). Counts only in logs and in the bell notice.
+- The same comparison runs once when the worker starts, without the notice: a switch turned on or off, or a permission
+  given by a migration, reaches who already had it. It is tried again each minute until Odoo answers.
 
 Neither touches anything when Odoo or its provisioning credential is not configured. No key is ever logged.
 """
@@ -17,13 +19,15 @@ import logging
 from datetime import datetime, time, timedelta, timezone
 from typing import Any, Optional
 
+from sqlalchemy import select
+
 from app.core.database import get_background_db
 from app.core.secretos import SecretosNoConfigurados, cifrador_odoo
 from app.models.notificacion import SeveridadNotificacion
 from app.models.odoo_credencial import OdooCredencial, OdooSyncPendiente
 from app.models.usuario import Usuario
 from app.services.notificacion_service import crear_notificaciones_para_permisos
-from app.services.odoo import provision, sync
+from app.services.odoo import groups, provision, sync
 from app.services.odoo.credenciales import PERMISO_GESTIONAR
 from app.services.odoo.rpc import OdooError, OdooNoConfigurado
 from app.workers.context import JobResult, WorkerContext
@@ -120,9 +124,29 @@ class OdooSyncUsuarioHandler:
     interval: timedelta | None = timedelta(minutes=1)
     run_at_local: time | None = None
 
+    def __init__(self) -> None:
+        self._compared = False
+
+    def _compare_once(self) -> None:
+        if self._compared:
+            return
+        try:
+            with get_background_db() as db:
+                deriva = calcular_deriva(db, provision.pricing_list_users(), in_odoo=groups.read())
+                # Not the ones already waiting: enqueued again, each restart would set their failures back to zero.
+                ids = set().union(*deriva.values()) - set(db.scalars(select(OdooSyncPendiente.usuario_id)))
+                if ids:
+                    sync.encolar(db, ids)
+        except Exception as exc:  # noqa: BLE001 - never stops the queue; tried again in the next run
+            logger.warning("%s: comparison at start failed: %s", HANDLER_SYNC, _descripcion_error(exc))
+            return
+        self._compared = True
+        logger.info("%s: compared at start: enqueued=%s", HANDLER_SYNC, len(ids))
+
     def run(self, ctx: WorkerContext) -> JobResult:
         if not _configurado():
             return JobResult(success=True, detail={"skipped": "not configured"})
+        self._compare_once()
         hechos = fallidos = 0
         vistos: set[int] = set()
         while datetime.now(timezone.utc) < ctx.deadline and not ctx.stop_requested():
@@ -145,8 +169,10 @@ class OdooSyncUsuarioHandler:
         return JobResult(success=True, detail={"synced": hechos, "failed": fallidos})
 
 
-def calcular_deriva(db: Any, gemelos: list[dict[str, Any]], ahora: Optional[datetime] = None) -> dict[str, set[int]]:
-    """Drift between Odoo's twins and Pricing, by reason (Pricing user ids)."""
+def calcular_deriva(
+    db: Any, gemelos: list[dict[str, Any]], ahora: Optional[datetime] = None, *, in_odoo: Optional[groups.InOdoo] = None
+) -> dict[str, set[int]]:
+    """Drift between Odoo's twins and Pricing, by reason (Pricing user ids). `in_odoo`: without it, not their groups."""
     ahora = ahora or datetime.now(timezone.utc)
     limite = ahora + timedelta(days=sync.DIAS_ROTACION)
     por_usuario = {int(g["pricing_user_id"]): g for g in gemelos if g.get("pricing_user_id") is not None}
@@ -157,7 +183,11 @@ def calcular_deriva(db: Any, gemelos: list[dict[str, Any]], ahora: Optional[date
         "gemelo_inactivo": set(),
         "clave": set(),
         "gemelo_sobrante": set(),
+        "groups": set(),
     }
+    if in_odoo is not None:
+        # Only what Pricing gives: a group from elsewhere is for `scripts/odoo_groups_check` to tell.
+        deriva["groups"] = {i for i, difference in groups.compare(db, in_odoo).items() if difference.ours}
     for usuario_id in deben:
         gemelo = por_usuario.get(usuario_id)
         if gemelo is None:
@@ -190,8 +220,13 @@ class OdooReconcileHandler:
         except OdooError as exc:
             logger.warning("%s: list failed: %s", HANDLER_RECONCILE, _descripcion_error(exc))
             return JobResult(success=False, error=_descripcion_error(exc))
+        try:
+            in_odoo = groups.read()
+        except OdooError as exc:  # the rest is still worth reconciling
+            logger.error("%s: groups not read: %s", HANDLER_RECONCILE, _descripcion_error(exc))
+            in_odoo = None
         with get_background_db() as db:
-            deriva = calcular_deriva(db, gemelos)
+            deriva = calcular_deriva(db, gemelos, in_odoo=in_odoo)
             ids = set().union(*deriva.values())
             conteos = {motivo: len(v) for motivo, v in deriva.items()}
             if ids:
@@ -203,7 +238,8 @@ class OdooReconcileHandler:
                     mensaje=(
                         "Conciliación Pricing-Odoo: "
                         f"{conteos['sin_gemelo']} sin cuenta en Odoo, {conteos['gemelo_inactivo']} con cuenta inactiva, "
-                        f"{conteos['clave']} sin clave vigente, {conteos['gemelo_sobrante']} cuentas a deshabilitar. "
+                        f"{conteos['clave']} sin clave vigente, {conteos['gemelo_sobrante']} cuentas a deshabilitar, "
+                        f"{conteos['groups']} con otros grupos que los de sus permisos. "
                         "Se encolaron para sincronizar."
                     ),
                     severidad=SeveridadNotificacion.WARNING,
