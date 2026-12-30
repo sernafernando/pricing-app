@@ -1,7 +1,7 @@
 // A template's fields: anything between braces on one line. The RRHH sanctions' own pattern (hooks/usePlaceholders.js)
 // takes only plain letters, so {año} or {nombre y apellido} would reach the customer as they are.
-const FIELD = /\{([^{}\n]*[^{}\s][^{}\n]*)\}/g;
-const nameOf = (inside) => inside.trim().normalize('NFC');
+export const FIELD = /\{([^{}\n]*[^{}\s][^{}\n]*)\}/g;
+export const nameOf = (inside) => inside.trim().normalize('NFC');
 
 /** The names of the fields in a text, once each. */
 export const extractFields = (text) => [...new Set([...text.matchAll(FIELD)].map(([, inside]) => nameOf(inside)))];

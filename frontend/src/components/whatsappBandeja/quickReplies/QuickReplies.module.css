@@ -1,0 +1,159 @@
+/* Quick replies: the list over the reply box, and what "Mis respuestas" adds to Mail's. */
+.popup {
+  composes: popup from '../../textVariables/TextVariables.module.css';
+}
+
+.options {
+  composes: options from '../../textVariables/TextVariables.module.css';
+}
+
+.option {
+  composes: option from '../../textVariables/TextVariables.module.css';
+}
+
+.link {
+  composes: link from '../../textVariables/TextVariables.module.css';
+}
+
+.keys {
+  composes: keys from '../../textVariables/TextVariables.module.css';
+  margin-left: auto;
+}
+
+.search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--cf-border-default);
+  color: var(--cf-text-tertiary);
+}
+
+.search input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--cf-text-primary);
+  font: inherit;
+  font-size: 14px;
+}
+
+.shortcut {
+  color: var(--cf-text-primary);
+  font-size: 14px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.preview {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  color: var(--cf-text-secondary);
+  font-size: 13px;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.shared {
+  color: var(--cf-text-tertiary);
+}
+
+.empty {
+  margin: 0;
+  padding: 16px 14px;
+  color: var(--cf-text-secondary);
+  font-size: 14px;
+}
+
+.foot {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 6px;
+  border-top: 1px solid var(--cf-border-default);
+}
+
+/* The box grows with a long reply, so it can be read before sending it. */
+.grows {
+  field-sizing: content;
+  min-height: calc(2.4em + 20px);
+  max-height: calc(10em + 20px);
+}
+
+.slash {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-secondary);
+}
+
+.slash input {
+  flex: 1;
+}
+
+.pasted {
+  display: grid;
+  grid-template-columns: minmax(90px, 20%) minmax(0, 1fr);
+  gap: 4px 12px;
+  padding: var(--spacing-sm) 0;
+  border-bottom: 1px solid var(--border-color);
+}
+
+.pastedText {
+  color: var(--text-secondary);
+  font-size: var(--font-sm);
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
+.problem,
+.replace {
+  grid-column: 2;
+  font-size: var(--font-sm);
+}
+
+.problem {
+  color: var(--cf-accent-red);
+}
+
+.replace {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-primary);
+}
+
+/* By the width of the chat's column, narrow too on a computer with the side panels open. */
+@container (max-width: 560px) {
+  .option .preview {
+    grid-row: 2;
+  }
+}
+
+.tabs {
+  display: flex;
+  gap: var(--spacing-md);
+  border-bottom: 1px solid var(--border-color);
+}
+
+.tab {
+  min-height: 40px;
+  padding: 0 4px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: var(--font-sm);
+  cursor: pointer;
+}
+
+.tab[aria-selected='true'] {
+  border-bottom-color: var(--cf-accent-blue);
+  color: var(--text-primary);
+  font-weight: var(--font-medium);
+}
