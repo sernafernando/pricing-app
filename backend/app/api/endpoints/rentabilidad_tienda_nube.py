@@ -1048,7 +1048,7 @@ def buscar_productos_tienda_nube(
     )
     SELECT DISTINCT
         item_id,
-        codigo,
+        TRIM(codigo) AS codigo,
         descripcion,
         marca,
         categoria

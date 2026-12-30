@@ -16,7 +16,7 @@ from app.models.tb_category import TBCategory
 from app.models.tb_item import TBItem
 from app.models.tb_subcategory import TBSubCategory
 from app.services.tn_vinculaciones.encolar import MOTIVO_STOCK, encolar_tn_sin_frenar
-from app.utils.text import decode_html_entities
+from app.utils.text import clean_code, decode_html_entities
 from app.services.gbp.lectura import erp_rows
 
 logger = logging.getLogger(__name__)
@@ -293,7 +293,7 @@ def abm_desactualizados(db: Session, emitidos: Set[int]) -> List[Dict[str, Any]]
             continue
         vistos.add(producto.item_id)
         erp = {
-            "codigo": (item.item_code or "").replace('"', ""),
+            "codigo": clean_code((item.item_code or "").replace('"', "")),
             "descripcion": decode_html_entities((item.item_desc or "").upper()),
             "marca": marca,
             "categoria": categoria,
@@ -534,11 +534,13 @@ async def sincronizar_erp(db: Session) -> Dict:
                     # calcular el hash para que el valor limpio sea el que se
                     # persiste y compara, sin churn de re-sync.
                     producto_data["Descripción"] = decode_html_entities(producto_data.get("Descripción"))
+                    # The code too: cleaned before the hash, a stored code with spaces is rewritten once and never again.
+                    producto_data["Código"] = clean_code(producto_data.get("Código", ""))
                     hash_nuevo = calcular_hash(producto_data)
 
                     producto_existente = productos_dict.get(item_id)
 
-                    codigo = str(producto_data.get("Código", "")).replace('"', "")
+                    codigo = clean_code(str(producto_data.get("Código", "")).replace('"', ""))
                     costo = convertir_a_numero(producto_data.get("coslis_price", 0))
                     iva = convertir_a_numero(producto_data.get("IVA", 0))
                     precio_publicado = convertir_a_numero(producto_data.get("Precio_Publicado"), None)

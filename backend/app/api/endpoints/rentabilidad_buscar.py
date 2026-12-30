@@ -1,6 +1,6 @@
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
-from sqlalchemy import or_
+from sqlalchemy import func, or_
 from typing import List, Optional
 from datetime import date, datetime, timedelta
 
@@ -40,7 +40,7 @@ def buscar_productos(
     # Buscar productos con ventas en el período
     query = db.query(
         MLVentaMetrica.item_id,
-        MLVentaMetrica.codigo,
+        func.trim(MLVentaMetrica.codigo).label("codigo"),  # with and without GBP's spaces is one product
         MLVentaMetrica.descripcion,
         MLVentaMetrica.marca,
         MLVentaMetrica.categoria,

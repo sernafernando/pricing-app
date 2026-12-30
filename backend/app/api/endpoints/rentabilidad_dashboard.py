@@ -145,8 +145,9 @@ def obtener_rentabilidad(
         query = query.filter(MLVentaMetrica.subcategoria.isnot(None)).group_by(MLVentaMetrica.subcategoria)
 
     else:  # producto
+        codigo = func.trim(MLVentaMetrica.codigo)  # old sales keep the spaces GBP had: same product, one row
         query = db.query(
-            func.concat(MLVentaMetrica.codigo, " - ", MLVentaMetrica.descripcion).label("nombre"),
+            func.concat(codigo, " - ", MLVentaMetrica.descripcion).label("nombre"),
             MLVentaMetrica.item_id.label("identificador"),
             func.count(MLVentaMetrica.id).label("total_ventas"),
             func.sum(MLVentaMetrica.monto_total).label("monto_venta"),
@@ -157,7 +158,7 @@ def obtener_rentabilidad(
         )
         query = aplicar_filtros_base(query)
         query = query.filter(MLVentaMetrica.item_id.isnot(None))
-        query = query.group_by(MLVentaMetrica.item_id, MLVentaMetrica.codigo, MLVentaMetrica.descripcion)
+        query = query.group_by(MLVentaMetrica.item_id, codigo, MLVentaMetrica.descripcion)
 
     resultados = query.all()
 

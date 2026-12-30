@@ -24,6 +24,7 @@ from app.models.tb_subcategory import TBSubCategory
 from app.models.tb_item import TBItem
 from app.models.tb_tax_name import TBTaxName
 from app.models.tb_item_taxes import TBItemTaxes
+from app.utils.text import clean_code
 
 # Load environment variables
 load_dotenv()
@@ -178,6 +179,7 @@ def sync_items(db_pg: Session):
             item_cd,
             item_LastUpdate,
         ) = row
+        item_code = clean_code(item_code)
 
         existente = db_pg.query(TBItem).filter(TBItem.comp_id == comp_id, TBItem.item_id == item_id).first()
 

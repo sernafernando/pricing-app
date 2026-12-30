@@ -1277,7 +1277,8 @@ class ProductoDeLinea:
 
 def productos_por_codigo(db: Session, codigos: set[str]) -> dict[str, ProductoDeLinea]:
     """Product, brand, category and PM of each line code (code = productos_erp.codigo, unique per S21). A code that
-    is not in productos_erp, and a manual line without code, are missing from the result: "sin producto" (S7)."""
+    is not in productos_erp, and a manual line without code, are missing from the result: "sin producto" (S7). Both sides
+    are compared without the spaces at the edges, like `resolucion.resolver`: old lines keep the ones GBP had."""
     if not codigos:
         return {}
     filas = db.execute(
@@ -1291,6 +1292,7 @@ def productos_por_codigo(db: Session, codigos: set[str]) -> dict[str, ProductoDe
         )
         .outerjoin(MarcaPM, and_(MarcaPM.marca == ProductoERP.marca, MarcaPM.categoria == ProductoERP.categoria))
         .outerjoin(Usuario, Usuario.id == MarcaPM.usuario_id)
-        .where(ProductoERP.codigo.in_(codigos))
+        .where(func.btrim(ProductoERP.codigo).in_({codigo.strip(" ") for codigo in codigos}))
     ).all()
-    return {fila[0]: ProductoDeLinea(*fila[1:]) for fila in filas}
+    productos = {fila[0].strip(" "): ProductoDeLinea(*fila[1:]) for fila in filas}
+    return {codigo: productos[limpio] for codigo in codigos if (limpio := codigo.strip(" ")) in productos}

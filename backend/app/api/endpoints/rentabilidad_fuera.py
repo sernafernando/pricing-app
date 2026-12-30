@@ -936,7 +936,7 @@ def buscar_productos_fuera(
     query = f"""
     SELECT DISTINCT
         item_id,
-        codigo,
+        TRIM(codigo) AS codigo,
         descripcion,
         marca,
         categoria

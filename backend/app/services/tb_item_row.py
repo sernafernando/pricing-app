@@ -12,6 +12,7 @@ from typing import Any, Literal, Optional
 from sqlalchemy.orm import Session
 
 from app.models.tb_item import TBItem
+from app.utils.text import clean_code
 
 DIMENSION_FIELDS = ("item_weight", "item_volume", "item_wide", "item_large", "item_higth")
 IMAGE_FIELDS = tuple(f"item_WebSite_url4Image{i}" for i in range(1, 11))
@@ -33,6 +34,10 @@ def _to_int(value: Any) -> Optional[int]:
 
 def _to_text(value: Any) -> Optional[str]:
     return None if value is None else str(value)
+
+
+def _to_code(value: Any) -> Optional[str]:
+    return clean_code(_to_text(value))
 
 
 def _to_decimal(value: Any) -> Optional[Decimal]:
@@ -80,6 +85,7 @@ def tb_item_values(row: dict[str, Any]) -> dict[str, Any]:
         **{name: _to_datetime for name in DATE_FIELDS},
         **{name: _to_decimal for name in DIMENSION_FIELDS},
         "item_expser": _to_bool,
+        "item_code": _to_code,  # clean at the edges; `raw` keeps it as GBP sent it
     }
     values = {name: convert(row[name]) for name, convert in converters.items() if name in row}
     values["raw"] = dict(row)

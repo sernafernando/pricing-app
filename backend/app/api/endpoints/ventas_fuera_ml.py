@@ -981,7 +981,7 @@ def get_top_productos_fuera_ml(
     query = f"""
     SELECT
         item_id,
-        codigo,
+        TRIM(codigo) AS codigo,
         descripcion,
         marca,
         COALESCE(SUM(cantidad * signo), 0) as unidades_vendidas,
@@ -990,7 +990,7 @@ def get_top_productos_fuera_ml(
     FROM ventas_fuera_ml_metricas
     {where_clause}
     AND {metrica_presente("ventas_fuera_ml_metricas")}
-    GROUP BY item_id, codigo, descripcion, marca
+    GROUP BY item_id, TRIM(codigo), descripcion, marca
     ORDER BY {order_column} DESC
     LIMIT :limit
     """

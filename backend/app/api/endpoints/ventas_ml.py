@@ -21,6 +21,7 @@ from app.api.deps import get_current_user, require_permiso
 from pydantic import BaseModel, ConfigDict
 from decimal import Decimal
 from app.utils.ml_metrics_calculator import calcular_metricas_ml
+from app.utils.text import clean_code
 
 logger = logging.getLogger(__name__)
 
@@ -143,7 +144,7 @@ async def sync_ventas_ml(
                     categoria=venta_json.get("Categoría"),
                     subcategoria=venta_json.get("SubCategoría"),
                     subcat_id=venta_json.get("subcat_id"),
-                    codigo_item=venta_json.get("Código_Item"),
+                    codigo_item=clean_code(venta_json.get("Código_Item")),
                     descripcion=venta_json.get("Descripción"),
                     cantidad=venta_json.get("Cantidad"),
                     monto_unitario=venta_json.get("Monto_Unitario"),
@@ -403,9 +404,10 @@ def get_ventas_detalladas(
     fecha_hasta = fecha_hasta + timedelta(days=1)
 
     # Query principal: agrupar ventas por item_id
+    codigo_item = func.trim(VentaML.codigo_item)  # old sales keep the spaces GBP had: same product, one row
     query = db.query(
         VentaML.item_id,
-        VentaML.codigo_item,
+        codigo_item.label("codigo_item"),
         VentaML.marca,
         VentaML.descripcion,
         func.sum(VentaML.cantidad).label("cantidad_total"),
@@ -430,7 +432,7 @@ def get_ventas_detalladas(
     ventas_agrupadas = (
         query.group_by(
             VentaML.item_id,
-            VentaML.codigo_item,
+            codigo_item,
             VentaML.marca,
             VentaML.descripcion,
             VentaML.costo_sin_iva,

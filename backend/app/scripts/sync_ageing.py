@@ -46,6 +46,7 @@ from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.core.database import SessionLocal
 from app.models.producto_ageing import ProductoAgeing
+from app.utils.text import clean_code
 
 logging.basicConfig(
     level=logging.INFO,
@@ -129,7 +130,10 @@ def parse_ageing_response(raw: Any) -> list[dict]:
 
 
 def _resolve_codigo_map(db: Session, codigos: set[str]) -> dict[str, int]:
-    """Consulta productos_erp y retorna {codigo: item_id} para los códigos conocidos.
+    """Consulta productos_erp y retorna {codigo limpio: item_id} para los códigos conocidos.
+
+    GBP manda el código con los espacios que tenga y `productos_erp` lo guarda limpio (`clean_code`): se comparan los dos
+    sin espacios en los bordes, así un código que todavía no se limpió también se encuentra.
 
     Códigos sin match son simplemente ignorados (el caller los cuenta como skipped).
     """
@@ -137,11 +141,11 @@ def _resolve_codigo_map(db: Session, codigos: set[str]) -> dict[str, int]:
         return {}
 
     result = db.execute(
-        text("SELECT codigo, item_id FROM productos_erp WHERE codigo = ANY(:codigos)"),
-        {"codigos": list(codigos)},
+        text("SELECT codigo, item_id FROM productos_erp WHERE btrim(codigo) = ANY(:codigos)"),
+        {"codigos": sorted({clean_code(codigo) for codigo in codigos})},
     ).fetchall()
 
-    mapping = {row[0]: row[1] for row in result}
+    mapping = {clean_code(row[0]): row[1] for row in result}
 
     if len(result) != len(mapping):
         duplicate_count = len(result) - len(mapping)
@@ -180,7 +184,7 @@ def _build_upsert_rows(
     skipped = 0
 
     for row in rows:
-        codigo: str = row.get("Código", "")
+        codigo: str = clean_code(row.get("Código", ""))
         item_id = codigo_map.get(codigo)
 
         if item_id is None:
