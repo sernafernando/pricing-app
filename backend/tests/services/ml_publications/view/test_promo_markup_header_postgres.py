@@ -345,7 +345,7 @@ class TestCostosTp:
         def broken(db, item_ids, tp):
             db.execute(text("SELECT * FROM no_such_table"))
 
-        monkeypatch.setattr(ml_promotions, "publicaciones_tp", broken)
+        monkeypatch.setattr(ml_promotions, "tp_store_items", broken)
         _seed(conn, {**LISTS["nine_by_tag"], "official_store_id": self.TP_STORE})
         stored = CatalogCompetitorPrice(price=HEADER_PRICE, price_ars=HEADER_PRICE, markup=99.0)
         _enrich_competitors_markup_sell_in_out(db, MLA, [stored], tick)

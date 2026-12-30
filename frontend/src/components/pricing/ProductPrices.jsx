@@ -156,7 +156,7 @@ function ProductFacts({ product, showCost, isUsd, rate, action, costoTp }) {
             </div>
             {costoTp && (
               <div className={styles.fact}>
-                <dt className={styles.factLabel}>Costo TP</dt>
+                <dt className={`${styles.factLabel} ${styles.nowrap}`}>Costo TP</dt>
                 <dd className={styles.factValue}>
                   <CostoTpFact costoTp={costoTp} />
                 </dd>

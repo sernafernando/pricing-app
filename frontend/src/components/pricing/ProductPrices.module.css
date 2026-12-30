@@ -80,6 +80,10 @@
   color: var(--cf-text-secondary);
 }
 
+.nowrap {
+  white-space: nowrap;
+}
+
 .factValue {
   /* May shrink, so a long offset name ellipsizes instead of widening the panel. */
   min-width: 0;

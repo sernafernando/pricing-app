@@ -60,7 +60,7 @@ from app.services.ml_catalog_competition_service import (
     same_bucket_competitors,
     undercutting_competitors,
 )
-from app.services.ml_publications.view.costo_tp import CostosTp, publicaciones_tp
+from app.services.ml_publications.view.costo_tp import CostosTp, tp_store_items
 from app.services.ml_promotions_pricing import (
     _markup_con_contexto,
     _markup_sell_in_out_seguro,
@@ -471,7 +471,7 @@ def _enrich_competitors_markup_sell_in_out(
     if costos_tp is not None:
         try:
             with db.begin_nested():  # a failed read leaves the request session usable
-                sobre_tp = mla in publicaciones_tp(db, [mla], costos_tp)
+                sobre_tp = mla in tp_store_items(db, [mla], costos_tp)
         except SQLAlchemyError:
             logger.exception("Costos TP: the store of %s could not be read", mla)
             for competitor in competitors:

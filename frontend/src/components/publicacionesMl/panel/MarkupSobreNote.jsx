@@ -7,7 +7,7 @@ export default function MarkupSobreNote({ costoTp }) {
   if (!sobre) return null;
   const sinCosto = costoTp?.estado === 'sin_costo' ? ': el producto no tiene costo TP' : '';
   return (
-    <p className={styles.note}>
+    <p className={`${styles.note} ${styles.sobreNote}`}>
       Markups {sobre}
       {sinCosto}
     </p>

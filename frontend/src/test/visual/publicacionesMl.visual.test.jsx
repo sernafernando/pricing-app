@@ -50,6 +50,8 @@ import {
   MIXED_ROWS,
   SIN_MLA_ROWS,
 } from './publicacionesMlFixtures';
+import { resetTiendasOficiales, seedTiendasOficiales } from '../tiendasOficialesFixtures';
+import { COSTOS_TP_FACETS, COSTOS_TP_PRODUCTO, costosTpDetail, costosTpItems, costosTpPromos } from './costosTpFixtures';
 
 // The markup column, its filters and the sub-rows' cost are for `ver_ganancia` only.
 let canSeeMargin = false;
@@ -642,6 +644,13 @@ const showColumn = (scroller, header) => {
   scroller.scrollLeft = header.offsetLeft - scroller.clientWidth / 2 + header.offsetWidth / 2;
 };
 
+/** Scrolls the table sideways to a column, the page's toolbar still in view. */
+const centerColumn = (scroller, key) => {
+  const header = scroller.querySelector(`thead th[data-column="${key}"]`);
+  window.scrollTo(0, 0);
+  scroller.scrollLeft = header.offsetLeft - scroller.clientWidth / 2;
+};
+
 // Publicaciones with markup and an expanded row (publicaciones-ml-vista P11b.T4). Every row has its own price, promo
 // (ML co-funding included in the priced amount) and sell in / sell out, so "Actual" and "Actual c/ SO" differ per
 // row (pubml-markup-siso, L-owner).
@@ -698,7 +707,7 @@ const renderMarginPage = async ({ width, height, theme, entry = '/ml-publicacion
       </Shell>
     </MemoryRouter>,
   );
-  await expect.element(screen.getByText('MLA1100000005')).toBeVisible();
+  await expect.element(screen.getByText('MLA1100000005').first()).toBeVisible();
   return screen;
 };
 
@@ -762,46 +771,83 @@ describe('Publicaciones ML with markup and an expanded row (visual)', () => {
       });
 
       it(`${width}x${height} ${theme}: "Costos TP" adds its column and says under each markup which cost it is over`, async () => {
-        const costoTp = (extra) => ({ estado: 'ok', amount: 44.5, currency: 'USD', tipo_cambio: 1520, costo_ars: 67640, es_lista_gbp: false, ...extra });
-        const markup = (value) => ({ min: value, max: value, worst: value, any_negative: false, reason: value == null ? 'sin_costo_tp' : 'ok', partial: 0, ads: null });
-        const costs = [costoTp(), undefined, costoTp({ amount: 10.2, costo_ars: 15504, es_lista_gbp: true }), { estado: 'sin_costo' }];
-        const items = MARGIN_ITEMS.map((item, i) => {
-          const cost = costs[i % costs.length];
-          const row = { ...item, costo_si: { costo: 38, moneda: 'USD', fuente: 'costo_si', costo_ars: 57760 } };
-          if (cost) row.costo_tp = cost;
-          return cost?.estado === 'sin_costo' ? { ...row, markup: markup(null) } : row;
-        });
-        preciosAPI.obtenerProducto.mockResolvedValue({
-          data: { ...PRODUCTO_CON_REBATE_Y_OFERTA, costo: 38, moneda_costo: 'USD', costo_si: { costo: 38, moneda: 'USD', fuente: 'costo_si', costo_ars: 57760 } },
-        });
-        publicacionesMlAPI.detail.mockResolvedValue({ data: { ...DETAIL_LINKED_MARGIN, row: { ...DETAIL_LINKED_MARGIN.row, costo_tp: costoTp() } } });
-        const response = { ...MARGIN_RESPONSE, items };
-        const screen = await renderMarginPage({ width, height, theme, entry: '/ml-publicaciones?costos_tp=1', response });
-        const scroller = scrollerOf();
-        await expect.element(screen.getByRole('switch', { name: 'Costos TP' })).toBeChecked();
-        const cells = [...scroller.querySelectorAll('tbody td[data-column="costo_tp"]')];
-        expect(cells.slice(0, 4).map((td) => td.textContent)).toEqual(['USD 44,50', '—', 'USD 10,20lista GBP', 'sin costo TP']);
-        const markups = [...scroller.querySelectorAll('tbody td[data-column="markup"]')].slice(0, 4).map((td) => td.textContent);
-        expect(markups.map((text) => text.replace(/^[-–—\d.,% ]+/, ''))).toEqual(['(parcial)s/ Costo TP', 's/ Costo SI', 's/ Costo TP', 'sin costo TP']);
-        expect(wrapped(scroller.querySelectorAll('tbody td:is([data-column="costo_tp"], [data-column="markup"]) span'))).toEqual([]);
-        expect(overflowingCells(scroller)).toEqual([]);
-        expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(width);
-        if (PRODUCT_SHOTS_DIR) {
-          showColumn(scroller, scroller.querySelector('thead th[data-column="costo_tp"]'));
-          await page.screenshot({ path: `${PRODUCT_SHOTS_DIR}/costos-tp-lista-${width}-${theme}.png`, element: scroller });
-        }
-        screen.unmount();
+        // Pictures for the owner: the whole table with the tick in view, or the panel alone, whole.
+        const shot = async (name, panel = null) => {
+          if (!PRODUCT_SHOTS_DIR) return;
+          const picker = page.getByRole('button', { name: 'Indicadores' });
+          await picker.click(); // the month's totals are not of these five rows
+          for (const kpi of ['Unidades vendidas', 'Facturado bruto', 'Publicaciones con ventas', 'Ageing promedio']) await page.getByRole('checkbox', { name: kpi }).click();
+          await picker.click();
+          await page.viewport(width, panel ? 2300 : 1200);
+          window.scrollTo(0, 0);
+          await new Promise((resolve) => setTimeout(resolve, 300));
+          await page.screenshot({ path: `${PRODUCT_SHOTS_DIR}/costos-tp-${name}-${width}-${theme}.png`, ...(panel ? { element: panel } : {}) });
+          window.localStorage.clear();
+        };
+        const aside = () => document.querySelector('[data-split-panel]');
+        const open = async (query, data) => {
+          const screen = await renderMarginPage({ width, height, theme, entry: `/ml-publicaciones?${query}`, response: data });
+          await expect.element(screen.getByRole('switch', { name: 'Costos TP' })).toBeVisible();
+          return screen;
+        };
+        const texts = (scroller, column) => [...scroller.querySelectorAll(`tbody td[data-column="${column}"]`)].map((td) => td.textContent);
+        preciosAPI.obtenerProducto.mockResolvedValue({ data: COSTOS_TP_PRODUCTO });
+        preciosAPI.tipoCambioActual.mockResolvedValue({ data: { venta: 1520 } });
+        promocionesAPI.refreshItemPromociones.mockResolvedValue({ data: { ok: true } });
+        const answer = (tick) => {
+          publicacionesMlAPI.detail.mockResolvedValue({ data: costosTpDetail(tick) });
+          promocionesAPI.getPromocionesItem.mockResolvedValue({ data: { promotions: costosTpPromos(tick) } });
+        };
+        const response = (tick) => ({ ...MARGIN_RESPONSE, total: 5, data_state: DATA_STATE_OK, facets: COSTOS_TP_FACETS, items: costosTpItems(tick) });
+        const openWith = async (tick, query = '') => {
+          answer(tick);
+          return open(`${tick ? 'costos_tp=1' : ''}${query}`, response(tick));
+        };
+        seedTiendasOficiales([
+          { store_id: 57997, nombre: 'Gauss', clave: null, orden: 0, activa: true },
+          { store_id: 2645, nombre: 'TP-Link', clave: 'tplink', orden: 1, activa: true },
+        ]);
+        try {
+          const off = await openWith(false);
+          expect(texts(scrollerOf(), 'costo_tp')).toEqual([]);
+          expect(texts(scrollerOf(), 'markup')).toEqual(['39,2%', '39,2%', '54,0%', '79,5%', '55,2%']);
+          centerColumn(scrollerOf(), 'markup');
+          await shot('1-apagado');
+          off.unmount();
 
-        const panel = await renderMarginPage({ width, height, theme, entry: '/ml-publicaciones?costos_tp=1&sel=MLA1100000001&tab=precios', response });
-        const prices = panel.getByRole('table', { name: 'Precios por plan' });
-        await expect.element(prices).toBeVisible();
-        expect(prices.element().querySelectorAll('[data-col="markup-tp"]').length).toBeGreaterThan(0);
-        expect(wrapped(prices.element().querySelectorAll('[data-col="markup-tp"], [data-col="markup"]'))).toEqual([]);
-        if (PRODUCT_SHOTS_DIR) {
-          const content = prices.element().closest('[role="tabpanel"]') ?? prices.element();
-          await page.screenshot({ path: `${PRODUCT_SHOTS_DIR}/costos-tp-panel-${width}-${theme}.png`, element: content });
+          const on = await openWith(true);
+          const scroller = scrollerOf();
+          await expect.element(on.getByRole('switch', { name: 'Costos TP' })).toBeChecked();
+          // The same router in both stores: only the TP store's goes over the Costo TP. The Epson of Gauss never does.
+          expect(texts(scroller, 'costo_tp')).toEqual(['USD 34,50', '—', 'USD 9,10lista GBP', 'sin costo TP', '—']);
+          expect(texts(scroller, 'markup')).toEqual(['53,3%s/ Costo TP', '39,2%s/ Costo SI', '65,8%s/ Costo TP', '—sin costo TP', '55,2%s/ Costo SI']);
+          expect(wrapped(scroller.querySelectorAll('tbody td:is([data-column="costo_tp"], [data-column="markup"]) span'))).toEqual([]);
+          expect(overflowingCells(scroller)).toEqual([]);
+          expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(width);
+          centerColumn(scroller, 'costo_tp');
+          await shot('2-prendido');
+          on.unmount();
+
+          const panel = await openWith(true, '&sel=MLA1100000005&tab=precios');
+          const prices = panel.getByRole('table', { name: 'Precios por plan' });
+          await expect.element(prices).toBeVisible();
+          const clasica = [...prices.element().querySelectorAll('[data-col="markup-tp"], [data-col="markup"]')].slice(0, 2).map((el) => el.textContent);
+          expect(clasica).toEqual(['s/ TP 53,28%', expect.stringContaining('s/ SI 39,16%')]); // the row's own two figures
+          expect(wrapped(prices.element().querySelectorAll('[data-col="markup-tp"], [data-col="markup"]'))).toEqual([]);
+          await shot('3-panel', aside());
+          panel.unmount();
+
+          const promos = await openWith(true, '&sel=MLA1100000005&tab=promociones');
+          await expect.element(promos.getByText('Campaña de routers')).toBeVisible();
+          expect(promos.getByRole('complementary', { name: 'Detalle de la publicación' }).element().textContent).toContain('45.1%');
+          await shot('4-promos', aside());
+          promos.unmount();
+        } finally {
+          preciosAPI.tipoCambioActual.mockImplementation(() => new Promise(() => {}));
+          promocionesAPI.getPromocionesItem.mockReset();
+          promocionesAPI.refreshItemPromociones.mockReset();
+          resetTiendasOficiales();
         }
-        panel.unmount();
       });
 
       it(`${width}x${height} ${theme}: the clásica "markup con offsets" sits under its markup, on one line, inside the cell`, async () => {

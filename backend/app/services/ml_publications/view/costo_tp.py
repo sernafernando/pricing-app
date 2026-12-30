@@ -52,7 +52,7 @@ POR_VARIACION, SIN_PRODUCTO = "por_variacion", "sin_producto"
 
 
 @dataclass(frozen=True)
-class PublicacionTp:
+class ItemTp:
     """What a TP publication shows of the tick: the Costo TP of the product its markup is over, or why there is no
     single one (its product has none, it could not be read, each variation has its own product, or it has no product).
     `costos`: the ones read, by product (None: not read), for its variations."""
@@ -62,7 +62,7 @@ class PublicacionTp:
     costos: Optional[Mapping[int, CostoTp]] = None
 
     @classmethod
-    def de(cls, products: Iterable[Optional[int]], costos: Optional[Mapping[int, CostoTp]]) -> PublicacionTp:
+    def de(cls, products: Iterable[Optional[int]], costos: Optional[Mapping[int, CostoTp]]) -> ItemTp:
         """`products`: the ones of the units its markup prices."""
         found = {product for product in products if product is not None}
         if not found:
@@ -75,7 +75,7 @@ class PublicacionTp:
         return cls(SIN_COSTO if cost is None else OK, cost, costos)
 
 
-def publicaciones_tp(db: Session, item_ids: Sequence[str], tp: CostosTp) -> set[str]:
+def tp_store_items(db: Session, item_ids: Sequence[str], tp: CostosTp) -> set[str]:
     """The publications of `item_ids` in the TP stores, by the store the screen shows and filters by (`ml_items`)."""
     if not item_ids:
         return set()
@@ -112,13 +112,13 @@ def costos_tp_activos(db: Session) -> CostosTp:
     return CostosTp(frozenset(require_store_ids_for_clave(db, TPLINK_CLAVE)))
 
 
-def costo_tp_out(tp: PublicacionTp) -> dict[str, Any]:
+def costo_tp_out(tp: ItemTp) -> dict[str, Any]:
     """The Costo TP cell of a TP publication's row."""
     if tp.costo is None:
         return {"estado": tp.estado}
     return {"estado": tp.estado, **asdict(tp.costo)}
 
 
-def costo_tp_de_variacion(tp: PublicacionTp, product: Optional[int]) -> dict[str, Any]:
+def costo_tp_de_variacion(tp: ItemTp, product: Optional[int]) -> dict[str, Any]:
     """The Costo TP cell of one of its variations, by the variation's product."""
-    return costo_tp_out(PublicacionTp.de([product], tp.costos))
+    return costo_tp_out(ItemTp.de([product], tp.costos))

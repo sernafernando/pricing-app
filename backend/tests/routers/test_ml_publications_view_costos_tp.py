@@ -120,6 +120,39 @@ def test_a_usd_costo_tp_is_priced_at_the_rate_its_cell_shows(client, pg, analyst
     assert (breakdown["costo_ars"], breakdown["tipo_cambio"], breakdown["moneda_costo"]) == (60000, 1500, "USD")
 
 
+def test_the_store_decides_never_the_brand(client, pg, analyst, pricing, stores, monkeypatch) -> None:
+    """Both products have a Costo TP and are sold in both stores: only the TP store's publications go over it."""
+    tp = CostoTpHoy(TP_COST, "ARS", None, TP_COST, "lista8")
+    monkeypatch.setattr(costo_tp, "costos_hoy", lambda db, ids: {i: tp for i in ids})
+
+    def crossed(conn) -> None:
+        for product, brand in ((80, "TP-LINK"), (81, "EPSON")):
+            seed.add_product(conn, product, f"C{product}", f"Producto {product}", marca=brand, subcategoria_id=3845)
+            seed.add_cost(conn, product, SI[70])
+            for store, name in ((TP, "TP"), (GAUSS, "GAUSS")):
+                mla = f"MLA-{brand}-{name}"
+                seed.add_item(
+                    conn,
+                    mla,
+                    listing_type_id="gold_pro",
+                    tags=["9x_campaign"],
+                    price=90000,
+                    official_store_id=store,
+                )
+                seed.add_sale_price(conn, mla, 100000)
+                seed.add_link(conn, mla, product)
+
+    seed_rows(pg, crossed)
+    found = rows(client, analyst, costos_tp="true")
+    over = {mla: ("costo_tp" in row, row["markup"]["worst"]) for mla, row in found.items()}
+    assert over == {
+        "MLA-TP-LINK-TP": (True, _markup(TP_COST)),
+        "MLA-EPSON-TP": (True, _markup(TP_COST)),
+        "MLA-TP-LINK-GAUSS": (False, _markup(SI[70])),
+        "MLA-EPSON-GAUSS": (False, _markup(SI[70])),
+    }
+
+
 def test_without_the_tick_nothing_changes_nor_is_read(client, pg, analyst, pricing, costos) -> None:
     seed_rows(pg, fill)
     found = rows(client, analyst)

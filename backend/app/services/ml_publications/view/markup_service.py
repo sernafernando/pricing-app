@@ -32,7 +32,7 @@ from sqlalchemy.orm import Session
 
 from app.services.envio_real_service import CostosEnvio, resolver_costos_envio_mlas
 from app.services.ml_publications.view.ads import AdsCostProvider, ads_row, apply_ads
-from app.services.ml_publications.view.costo_tp import CostosTp, PublicacionTp
+from app.services.ml_publications.view.costo_tp import CostosTp, ItemTp
 from app.services.ml_publications.view.filters import MarkupFilter, PublicationFilter
 from app.services.ml_publications.view.markup import (
     PublicationMarkup,
@@ -103,7 +103,7 @@ class ItemMarkup:
     variation_ids: tuple[int, ...] = ()
     # the linked product of each unit of `markup.variations` (a variation with no link of its own: the item-level's)
     unit_products: tuple[Optional[int], ...] = ()
-    tp: Optional[PublicacionTp] = None  # priced over the Costo TP ("Costos TP" on, a TP store publication)
+    tp: Optional[ItemTp] = None  # priced over the Costo TP ("Costos TP" on, a TP store publication)
 
 
 def product_markup(item: ItemMarkup, product: int) -> PublicationMarkup:

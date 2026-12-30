@@ -56,9 +56,9 @@ from app.services.ml_publications.view.filters import (
 from app.services.ml_publications.view.costo_tp import (
     CostosTp,
     CostoTp,
-    PublicacionTp,
+    ItemTp,
     leer_costos_tp,
-    publicaciones_tp,
+    tp_store_items,
 )
 from app.services.ml_publications.view.markup import REASON_COSTO_TP_NO_LEIDO, REASON_SIN_COSTO_TP, UnitInputs
 from app.services.pricing_columns import PRICELIST_TO_CAMPO
@@ -79,7 +79,7 @@ class PublicationInputs:
     item_unit: UnitInputs
     variation_units: tuple[Optional[UnitInputs], ...]
     variation_ids: tuple[int, ...] = ()
-    tp: Optional[PublicacionTp] = None
+    tp: Optional[ItemTp] = None
 
 
 def _unnested(ids: Sequence[Any]) -> Any:
@@ -283,7 +283,7 @@ def _over_costo_tp(unit: UnitInputs, costos: Optional[Mapping[int, CostoTp]]) ->
 def _with_costos_tp(db: Session, inputs: dict[str, PublicationInputs], tp: CostosTp) -> None:
     """Puts the Costo TP on the units of the TP store's publications, in place; the others are untouched. One statement
     for the stores plus the reader's fixed ones (none without a TP publication)."""
-    ids = publicaciones_tp(db, list(inputs), tp)
+    ids = tp_store_items(db, list(inputs), tp)
     if not ids:
         return
     units = [u for i in ids for u in (inputs[i].item_unit, *inputs[i].variation_units) if u is not None]
@@ -294,7 +294,7 @@ def _with_costos_tp(db: Session, inputs: dict[str, PublicationInputs], tp: Costo
             found,
             item_unit=_over_costo_tp(found.item_unit, costos),
             variation_units=tuple(None if u is None else _over_costo_tp(u, costos) for u in found.variation_units),
-            tp=PublicacionTp.de(
+            tp=ItemTp.de(
                 ((unit or found.item_unit).producto_item_id for unit in found.variation_units or (None,)), costos
             ),
         )
