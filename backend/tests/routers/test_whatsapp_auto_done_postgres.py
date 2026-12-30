@@ -201,10 +201,8 @@ def test_a_message_stored_while_the_chat_is_being_marked_is_not_hidden(sessions,
 
 @contextmanager
 def _class_and_mark(sessions):
-    """A chat with a class of Mi día and a mark on one day, as two rows (migration 20270226 allows it)."""
+    """A chat with a class of Mi día and a mark on one day, as two rows."""
     with sessions() as db:
-        db.execute(text("ALTER TABLE crm_clasificaciones DROP CONSTRAINT IF EXISTS uq_crm_clasificaciones_chat_fecha"))
-        db.commit()
         yield db
         mark = db.query(CrmClasificacion).filter_by(tipo="no_correspondia").one()
         db.add(

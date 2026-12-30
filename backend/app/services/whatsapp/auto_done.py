@@ -21,10 +21,10 @@ from sqlalchemy.orm import Session
 
 from app.core.constants import get_system_user_id
 from app.models.auditoria import Auditoria, TipoAccion, de_entidad
-from app.models.crm_clasificacion import CIERRES, NO_CORRESPONDIA, WHATSAPP, CrmClasificacion
+from app.models.crm_clasificacion import NO_CORRESPONDIA, WHATSAPP, CrmClasificacion
 from app.models.whatsapp import WhatsappChat, WhatsappMessage
 from app.services import crm_actividad as actividad
-from app.services.crm_clasificaciones import auditar_cierre
+from app.services.crm_clasificaciones import _ahora_de_la_base, _tomar_chat, auditar_cierre, fila_del_chat
 from app.services.whatsapp.closing import asks, is_closing
 from app.services.whatsapp.live import Changes
 from app.services.whatsapp_accesos import oculto_familiar
@@ -59,7 +59,7 @@ def review(db: Session, changes: Changes, *, edited: bool = False, now: Optional
         # Twice: a message edited into a question reopens nothing by itself, and the poll does not see edits.
         for _attempt in range(2):
             try:
-                _review_chat(db, chat_id, new[chat_id], now)
+                _review_chat(db, chat_id, new[chat_id])
                 db.commit()
                 break
             except Exception as error:  # noqa: BLE001 - see `_failed`
@@ -85,21 +85,18 @@ def _waiting(db: Session, chat_ids: list[int], now: datetime) -> list[int]:
     )
 
 
-def _review_chat(db: Session, chat_id: int, new: bool, now: datetime) -> None:
+def _review_chat(db: Session, chat_id: int, new: bool) -> None:
     # Locked: storing a message of this chat updates its row, so none slips in between the reading and the mark.
-    chat = db.scalars(
-        select(C).where(C.id == chat_id).with_for_update().execution_options(populate_existing=True)
-    ).one_or_none()
-    if chat is None or chat.last_inbound_at is None or chat.last_outbound_at is None:
+    chat = _tomar_chat(db, chat_id)
+    if chat.last_inbound_at is None or chat.last_outbound_at is None:
         return
     inbound, outbound = _utc(chat.last_inbound_at), _utc(chat.last_outbound_at)
     if outbound >= inbound:  # we answered since `_waiting` read it
         return
     day = actividad.dia_de(inbound)
-    # A chat may have both that day, one row each (migration 20270226): only the mark is ever touched here.
-    rows = db.scalars(select(K).where(K.whatsapp_chat_id == chat_id, K.fecha == day)).all()
-    mark = next((row for row in rows if row.tipo in CIERRES), None)
-    has_class = any(row.tipo not in CIERRES for row in rows)
+    # A chat may have both that day, one row each: only the mark is ever touched here.
+    mark = fila_del_chat(db, chat_id, day, cierre=True)
+    has_class = fila_del_chat(db, chat_id, day, cierre=False) is not None
     if mark is None and (has_class or not new):
         return
     system = get_system_user_id(db)
@@ -123,20 +120,18 @@ def _review_chat(db: Session, chat_id: int, new: bool, now: datetime) -> None:
         auditar_cierre(db, system, chat_id, day, None, NO_CORRESPONDIA)
     mark.usuario_id = mark.clasificado_por = system
     mark.tipo, mark.cust_id = NO_CORRESPONDIA, chat.cust_id
-    mark.clasificado_at = _applied_at(db, chat, now)
+    mark.clasificado_at = _applied_at(db, chat)
 
 
 def _stands(db: Session, chat_id: int) -> bool:
     return db.scalar(select(C.id).where(C.id == chat_id, exists(_cierre_vigente()))) is not None
 
 
-def _applied_at(db: Session, chat: WhatsappChat, now: datetime) -> datetime:
-    """When it is set, by the database's clock, the one that stamps the stored messages (the tests' SQLite has none);
-    never before the messages it closes. One written or stored after the mark reopens the chat."""
-    if db.get_bind().dialect.name == "postgresql":
-        now = db.scalar(select(func.clock_timestamp()))
+def _applied_at(db: Session, chat: WhatsappChat) -> datetime:
+    """When it is set, by the database's clock, the one that stamps the stored messages; never before the messages it
+    closes. One written or stored after the mark reopens the chat."""
     stored = db.scalar(select(func.max(M.created_at)).where(M.chat_id == chat.id, M.ts >= chat.last_outbound_at))
-    return max(_utc(t) for t in (now, chat.last_inbound_at, stored) if t is not None)
+    return max(_utc(t) for t in (_ahora_de_la_base(db), chat.last_inbound_at, stored) if t is not None)
 
 
 def _only_closed(db: Session, chat: WhatsappChat) -> bool:
