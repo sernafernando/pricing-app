@@ -15,7 +15,7 @@ from typing import Dict, List, Optional, Sequence, Tuple
 from sqlalchemy.orm import Session
 
 from app.models.ml_order_item_costo import MlOrderItemCosto
-from app.models.ml_orders_ops import MlOrderItemOps, MlOrdersOps
+from app.models.ml_orders_ops import MlOrderItemOps, MlOrdersOps, MlShipmentOps
 from app.services.ml_daily_metrics.sales import frozen_cost_of_item
 from app.services.ml_ventas_desglose.breakdown_service import compute_neto_by_order_ids
 from app.services.ml_ventas_desglose.deducciones import (
@@ -24,7 +24,12 @@ from app.services.ml_ventas_desglose.deducciones import (
     calcular_total_gauss,
 )
 from app.services.ml_ventas_desglose.devoluciones import unidades_conservadas, unidades_devueltas_by_order
-from app.services.ml_ventas_desglose.flex_cancelado import envios_flex_cancelados
+from app.services.ml_ventas_desglose.flex_cancelado import (
+    CANCELADA,
+    SituacionVenta,
+    envios_flex_cancelados,
+    situacion_de_venta,
+)
 from app.services.ml_ventas_desglose.iva import (
     RAZON_DEVOLUCION_SIN_PRODUCTO,
     RAZON_VENTA_CON_DEVOLUCION,
@@ -206,9 +211,19 @@ def compute_order_metrics(db: Session, order_ids: Sequence[int]) -> Dict[int, Or
 
     resultados = calcular_total_gauss(db, order_ids, neto_sin_iva_by_order, base_varios_by_order=base_varios_by_order)
     costo_tp_by_id = costo_tp_by_order(db, order_ids)
-    flex_cancelados = envios_flex_cancelados(
-        db, [orders_by_id[oid].shipping_id for oid in order_ids if orders_by_id[oid].status == "cancelled"]
-    )
+    envios_de_canceladas = {
+        orders_by_id[oid].shipping_id
+        for oid in order_ids
+        if orders_by_id[oid].status == CANCELADA and orders_by_id[oid].shipping_id is not None
+    }
+    flex_cancelados = envios_flex_cancelados(db, envios_de_canceladas)
+    estado_de_envio: Dict[int, Optional[str]] = {}
+    if envios_de_canceladas:
+        estado_de_envio = dict(
+            db.query(MlShipmentOps.shipment_id, MlShipmentOps.status)
+            .filter(MlShipmentOps.shipment_id.in_(sorted(envios_de_canceladas)))
+            .all()
+        )
 
     computed_at = datetime.now(timezone.utc)
 
@@ -280,23 +295,24 @@ def compute_order_metrics(db: Session, order_ids: Sequence[int]) -> Dict[int, Or
         costo_tp = costo_tp_by_id.get(order_id)
         total_tp, markup_tp = tp_figures(total_gauss, costo_mercaderia, costo_tp, gauss_status, order_id=order_id)
 
-        orden = orders_by_id.get(order_id)
-        if (
-            orden is not None
-            and orden.status == "cancelled"
-            # A cancellation ML covered IS a sale for Métricas
-            # (`ml_daily_metrics/sales.py`): it keeps its normal Total Gauss.
-            and orden.covered_by_marketplace is not True
-            and descomposicion is not None
-            and descomposicion.reembolso_total
-        ):
-            # gauss-devoluciones (fix b): cancelled without ML coverage and
-            # refunded in full is not a sale -- the same answer the Métricas
-            # board gives it (`ml_daily_metrics/sales.py`). Total Gauss 0,
-            # never `unresolved`; no cost, markup or deduction lines, so it
-            # adds nothing to the sums and nothing to the weighted markup
-            # (a cost beside a zero total would drag it down for goods that
-            # came back).
+        orden = orders_by_id[order_id]
+        situacion = situacion_de_venta(
+            estado_orden=orden.status,
+            cubierta_por_ml=orden.covered_by_marketplace,
+            reembolsada_entera=descomposicion is not None and descomposicion.reembolso_total,
+            estado_envio=estado_de_envio.get(orden.shipping_id),
+        )
+        if situacion is SituacionVenta.DEVUELTA:
+            # Given back through a claim (claims-in-total-gauss): the chain above is its real loss. Nothing was sold,
+            # so it has no cost of goods and no markup: it never moves an average.
+            costo_mercaderia = None
+            markup_pct = None
+            markup_tp = None
+        elif situacion is SituacionVenta.CANCELADA_SIN_ENTREGAR:
+            # gauss-devoluciones (fix b): cancelled before it was delivered, not covered by ML and refunded in full
+            # is not a sale -- the same answer the Métricas board gives it (`ml_daily_metrics/sales.py`). Total Gauss
+            # 0, never `unresolved`; no cost, markup or deduction lines, so it adds nothing to the sums and nothing
+            # to the weighted markup (a cost beside a zero total would drag it down for goods that came back).
             gauss_status = GaussStatus.OK
             unresolved_reason = None
             total_gauss = Decimal("0")
@@ -336,6 +352,7 @@ def compute_order_metrics(db: Session, order_ids: Sequence[int]) -> Dict[int, Or
             total_tp=total_tp,
             markup_tp=markup_tp,
             tp_incompleto=costo_tp is None,
+            devuelta=situacion is SituacionVenta.DEVUELTA,
         )
 
     return result

@@ -81,6 +81,10 @@ class MlOrderMetrics(Base):
     markup_tp = Column(Numeric(9, 2), nullable=True)
     tp_incompleto = Column(Boolean, nullable=True)
 
+    # Given back through a claim (`flex_cancelado.situacion_de_venta` = DEVUELTA). Métricas subtracts its loss without
+    # counting it as a sale, and reads it here so the rule is not written again in SQL.
+    devuelta = Column(Boolean, nullable=False, server_default=false())
+
 
 class MlOrderMetricsDirty(Base):
     """Versioned dirty queue (design D3). Two PL/pgSQL helpers write here

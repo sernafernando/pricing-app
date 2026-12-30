@@ -68,11 +68,10 @@ def test_a_cancellation_or_its_undo_recomputes_the_whole_shipment(ventas) -> Non
 
 
 def test_changes_of_live_sales_and_other_modes_enqueue_nothing(ventas) -> None:
+    """The other modes have their own triggers (`triggers_devoluciones.py`)."""
     assert _encoladas(ventas, ORDEN.format("status = 'partially_refunded'"), id=VIVA) == set()
     assert _encoladas(ventas, ORDEN.format("status = status"), id=CANCELADA) == set()
-    assert _encoladas(ventas, ORDEN.format("status = 'paid'"), id=COLECTA) == set()
     assert _encoladas(ventas, ENVIO.format("status = 'delivered'"), id=FLEX_VIVO) == set()
-    assert _encoladas(ventas, ENVIO.format("status = 'delivered'"), id=OTRO_MODO) == set()
 
 
 def test_delivered_or_not_recomputes_the_cancelled_ones(ventas) -> None:

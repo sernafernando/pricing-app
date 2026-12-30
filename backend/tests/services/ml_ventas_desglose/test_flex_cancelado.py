@@ -54,7 +54,7 @@ SIN_ENTREGAR = {
         ("cancelled, ML says not delivered", {"estado_envio": "not_delivered"}, SituacionVenta.CANCELADA_SIN_ENTREGAR),
         ("cancelled, shipment state unknown", {"estado_envio": None}, SituacionVenta.CANCELADA_SIN_ENTREGAR),
         ("ML says it did not cover it", {"cubierta_por_ml": False}, SituacionVenta.CANCELADA_SIN_ENTREGAR),
-        ("delivered: that is a claim", {"estado_envio": "delivered"}, SituacionVenta.OTRA),
+        ("delivered: that is a claim", {"estado_envio": "delivered"}, SituacionVenta.DEVUELTA),
         ("ML covered it: it is a sale", {"cubierta_por_ml": True}, SituacionVenta.OTRA),
         ("partial refund", {"reembolsada_entera": False}, SituacionVenta.OTRA),
         ("live sale", {"estado_orden": "paid", "reembolsada_entera": False}, SituacionVenta.OTRA),
@@ -245,7 +245,7 @@ class TestTheRestStaysAsToday:
             _tildar(db, valor)
             assert numeros() == antes
         assert antes[0] > D("4000")  # it still carries its (share of the) bonus
-        if caso in ("delivered", "live sibling"):
+        if caso == "live sibling":
             assert antes[2] == D("0")
 
 

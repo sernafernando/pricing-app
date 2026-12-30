@@ -278,7 +278,7 @@ CATCH_UP_INTERVAL = timedelta(minutes=2)
 _DIVERGENCE_CANDIDATES_SQL = """
 SELECT m.order_id, m.neto, m.neto_sin_iva, m.iva_reconcilia, m.costo_mercaderia,
        m.total_gauss, m.markup_pct, m.gauss_status, m.provisional_falta,
-       m.unresolved_reason, m.formula_version
+       m.unresolved_reason, m.formula_version, m.devuelta
 FROM ml_order_metrics m
 LEFT JOIN ml_order_metrics_dirty d ON d.order_id = m.order_id
 WHERE d.order_id IS NULL AND m.order_id > :last_order_id
@@ -313,6 +313,7 @@ def _stored_metrics_diverges(stored_row, fresh) -> bool:
         or stored_row.provisional_falta != fresh.provisional_falta
         or stored_row.unresolved_reason != fresh.unresolved_reason
         or stored_row.formula_version != fresh.formula_version
+        or stored_row.devuelta != fresh.devuelta
     )
 
 

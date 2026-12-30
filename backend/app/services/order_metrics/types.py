@@ -63,6 +63,8 @@ class OrderMetrics:
     total_tp: Optional[Decimal] = None
     markup_tp: Optional[Decimal] = None
     tp_incompleto: Optional[bool] = None
+    # Given back through a claim (`situacion_de_venta`): its Total Gauss is a loss, not a sale.
+    devuelta: bool = False
 
     def __post_init__(self) -> None:
         if self.gauss_status == GaussStatus.UNRESOLVED:
