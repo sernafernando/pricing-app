@@ -12,6 +12,7 @@ import styles from './TextVariables.module.css';
 export default function DataHelp({ box, text, onText, data, system, valueOf, onCreated = null, short = false }) {
   const [creating, setCreating] = useState(false);
   const insert = (name) => {
+    if (!box.current) return; // the text was left while the variable was being saved
     const { selectionStart: start, selectionEnd: end, value } = box.current; // as it is now: a new variable takes a while to save
     const piece = `{${name}}`;
     onText(`${value.slice(0, start)}${piece}${value.slice(end)}`);
@@ -47,7 +48,7 @@ export default function DataHelp({ box, text, onText, data, system, valueOf, onC
         <button type="button" className={styles.link} onClick={() => setCreating(true)}><Plus size={14} aria-hidden="true" /> Crear una variable</button>
       )}
       {creating && (
-        <VariableForm system={system} onSaved={(v) => { setCreating(false); insert(v.name); onCreated(); }} onCancel={() => setCreating(false)} />
+        <VariableForm system={system} onSaved={(v) => { setCreating(false); onCreated(); insert(v.name); }} onCancel={() => setCreating(false)} />
       )}
       <span className={styles.dataTitle}>Cualquier otro entre llaves, como <code>{'{número de pedido}'}</code>, te lo pide al usar la respuesta.</span>
     </div>

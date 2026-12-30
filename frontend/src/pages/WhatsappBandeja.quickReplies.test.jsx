@@ -457,6 +457,24 @@ describe('the window of replies and variables', () => {
     expect(screen.getByLabelText('Mensaje')).toHaveValue('Abrimos {horario}');
   });
 
+  it('a variable that is saved after leaving the reply is offered all the same', async () => {
+    let release;
+    api.post.mockImplementation(() => new Promise((resolve) => {
+      release = () => { server.variables.push({ id: 7, name: 'horario', value: 'De 9 a 18', ...own }); resolve({ data: { id: 7, name: 'horario', value: 'De 9 a 18', ...own } }); };
+    }));
+    const { user, box } = await open();
+    await user.type(box, '/');
+    await user.click(await screen.findByRole('button', { name: 'Nueva' }));
+    await user.click(screen.getByRole('button', { name: 'Crear una variable' }));
+    await user.type(screen.getByLabelText('Nombre de la variable'), 'horario');
+    await user.type(screen.getByLabelText('Qué pone'), 'De 9 a 18');
+    await user.click(screen.getByRole('button', { name: 'Guardar variable' }));
+    await user.click(screen.getAllByRole('button', { name: 'Cancelar' }).at(-1));
+    await act(async () => release());
+    await user.click(screen.getByRole('tab', { name: 'Variables' }));
+    expect(await screen.findByText('{horario}')).toBeInTheDocument();
+  });
+
   it('says when the variables could not be read, and reads them again', async () => {
     const answer = api.get.getMockImplementation();
     api.get.mockImplementation((url) => (url === '/text-variables' ? Promise.reject(new Error('red')) : answer(url)));
