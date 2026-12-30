@@ -7,9 +7,8 @@ category moved to one the ERP sync excludes (`oculto_por_categoria`, PRODUCCIÓN
 (rows inserted without the ORM default). Only the sale paths use it: stock, cost history and the other `activo`
 filters keep counting PRODUCCIÓN products.
 
-A product is banned when an `activo` `productos_banlist` row names its `item_id`. Banlist rows by EAN cannot match
-here: `productos_erp` has no EAN column (the list's former `ProductoERP.ean` branch raised AttributeError as soon as
-such a row existed).
+A product is banned when an `activo` `producto_banlist` row names its `item_id`. Banning by EAN writes that same row
+(`api/endpoints/producto_banlist.py` finds the product by its code), so a row with only an EAN is not read here.
 """
 
 from sqlalchemy import and_, exists

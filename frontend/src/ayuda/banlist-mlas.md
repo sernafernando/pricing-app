@@ -24,7 +24,7 @@ El botón **🗑️ Eliminar** (solo administradores) quita un MLA, con confirma
 
 Dice **Banlist de Productos** y aclara que los productos en esta lista se excluyen de todas las vistas y exportaciones.
 
-En **Agregar Productos a la Banlist** completá **Item IDs** y/o **EANs** (separados por comas, espacios o saltos de línea), opcionalmente un **Motivo**, y usá **➕ Agregar a Banlist**.
+En **Agregar Productos a la Banlist** completá **Item IDs** y/o **EANs** (separados por comas, espacios o saltos de línea), opcionalmente un **Motivo**, y usá **➕ Agregar a Banlist**. Por EAN se agrega el producto que tiene ese EAN como código; si hay más de uno, se agregan todos.
 
 Más abajo está la tabla **Productos Baneados (N)** con buscador **Buscar por Item ID, EAN, código, descripción o motivo...**. Columnas: **Item ID / EAN**, **Código**, **Descripción**, **Motivo**, **Usuario**, **Fecha** y, si sos administrador, **Acciones**.
 
