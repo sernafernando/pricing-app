@@ -5,7 +5,7 @@
  * A datum: {key, name, help, original, from, saves, options?}. `original`: its value before anybody changes it; `saves`:
  * a changed value is kept for the next messages; `options`: other values offered at a touch.
  */
-const today = () =>
+export const today = () =>
   new Date().toLocaleDateString('es-AR', { timeZone: 'America/Argentina/Buenos_Aires', day: '2-digit', month: '2-digit', year: 'numeric' });
 
 export const plain = (s) => s.trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
@@ -42,6 +42,27 @@ export const variableDatum = ({ id, name, value, mine, shared_by: by }) => ({
 
 /** What nothing fills in ({número de pedido}): asked for, only for this message. */
 export const askedDatum = (name) => ({ key: `ask:${plain(name)}`, name, original: '', from: '', saves: false, asked: true });
+
+/** A field typed while the user's variables are not known: it may be one of them. */
+const maybeDatum = (name) => ({ ...askedDatum(name), key: `maybe:${plain(name)}`, asked: false, maybe: true });
+
+/**
+ * What a field written in a text is: one of `data`, one that is asked for (`ask`), or null, plain text. `reopened`: it was
+ * there from before (a draft), so one of `data` is asked for and not filled in by itself.
+ */
+export const fieldDatum = (name, data, { ask, unread, reopened = false } = {}) => {
+  const known = findDatum(data, name);
+  if (known) return reopened ? askedDatum(name) : known;
+  if (unread) return { ...maybeDatum(name), reopened };
+  return ask ? askedDatum(name) : null;
+};
+
+/** What one already in the text is now, with what is known of `data` now. Null: plain text after all. */
+export const slotDatum = (datum, data, options) =>
+  datum.maybe ? fieldDatum(datum.name, data, { ...options, reopened: datum.reopened }) : data.find((d) => d.key === datum.key) ?? datum;
+
+/** My private variables in a text I share, that nobody gets until I say so. */
+export const unanswered = (text) => (text.own_variables ?? []).filter((v) => v.shared === null);
 
 /** Once each: the system's names are reserved, and mine go before the shared ones. Not those only seen to manage them. */
 export function allData(system, variables) {

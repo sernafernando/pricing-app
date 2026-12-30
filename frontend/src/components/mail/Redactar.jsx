@@ -1,16 +1,20 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Maximize2, Minus, Save, Send, X } from 'lucide-react';
 import api from '../../services/api';
 import ComposeAttachments from './ComposeAttachments';
 import ComposeEditor from './ComposeEditor';
 import EditorFirma from './EditorFirma';
 import RecipientsInput from './RecipientsInput';
-import TemplateFields from './TemplateFields';
 import TemplatePicker from './TemplatePicker';
 import { errorApi } from './errorApi';
-import { addressesOf, recipientsError, recipientsField } from './recipients';
-import { asFields, knownValues } from './knownFields';
-import useMailTemplate from './useMailTemplate';
+import { addressesOf, isValidAddress, recipientsError, recipientsField } from './recipients';
+import { asFields, mailData } from './knownFields';
+import useMailText from './useMailText';
+import DataPanel from '../textVariables/DataPanel';
+import FloatingVariables from '../textVariables/FloatingVariables';
+import NotRead from '../textVariables/NotRead';
+import useVariables from '../textVariables/useVariables';
+import { today } from '../textVariables/variables';
 import { useAuthStore } from '../../store/authStore';
 import styles from './Mail.module.css';
 import estilosFirma from './Firma.module.css';
@@ -41,11 +45,6 @@ export default function Redactar({
   const [cc, setCc] = useState(() => recipientsField(inicial.cc));
   const [bcc, setBcc] = useState(() => recipientsField(inicial.bcc));
   const agregadas = [para, cc, bcc].flatMap((campo) => campo.addresses);
-  const [asunto, setAsunto] = useState(inicial.asunto || '');
-  const [cuerpo, setCuerpo] = useState(inicial.cuerpo || '');
-  // S3: the formatted body (HTML), only while the message has formatting. It travels with the send; a draft keeps
-  // only the plain text `cuerpo`.
-  const [bodyHtml, setBodyHtml] = useState(null);
   const [borradorId, setBorradorId] = useState(inicial.borrador_id ?? null);
   const [ocupado, setOcupado] = useState(false);
   const [mensaje, setMensaje] = useState(null);
@@ -54,35 +53,31 @@ export default function Redactar({
   // After sending: the customer's unanswered WhatsApp chats, offered to be marked (owner 14/12: never automatic).
   const [chats, setChats] = useState([]);
   const respuesta = inicial.en_respuesta_a ?? null;
+  const [sending, setSending] = useState(false);
+  // The variables (owner 17/12: as the RRHH sanctions; 30/12: "{" anywhere, and the users' own). The recipient's are of
+  // the first Para address; what is changed for it stays for the next mails.
+  const [picked, setPicked] = useState({}); // address → the suggestion picked, which already says who it is
+  const [first] = para.addresses;
+  const address = first && isValidAddress(first) ? first.toLowerCase() : '';
+  const myName = useAuthStore((state) => state.user?.nombre);
+  const from = buzones.find((b) => b.id === Number(buzonId))?.direccion;
+  const vars = useVariables('/mail/text-values', (who) => mailData({ ...who, to: first, person: picked[first], from, myName, today: today() }), address);
+  const mail = useMailText({ vars, initial: inicial, isReply: Boolean(respuesta), isDraft: Boolean(inicial.borrador_id), paused: sending });
+  // S3: the formatted body (HTML), only while the message has formatting. It travels with the send; a draft keeps
+  // only the plain text `cuerpo`.
+  const { subject: { text: asunto }, body: { text: cuerpo, html: bodyHtml }, box } = mail;
+  const { reload } = vars;
+  useEffect(() => { if (mail.choosing) reload(); }, [mail.choosing, reload]); // somebody else may have changed one
+  const { ref: subjectBox } = mail.subject;
+  const [inSubject, setInSubject] = useState(false);
+  const atSubject = useCallback(() => subjectBox.current.getBoundingClientRect(), [subjectBox]);
   const [signatureEdits, setSignatureEdits] = useState(0); // by hand: the one that loads with the mail is not a change
   const written = JSON.stringify([para, cc, bcc, asunto, cuerpo, signatureEdits]);
   const [saved, setSaved] = useState(written); // as it was opened, or as the draft was last saved
   const [sent, setSent] = useState(false);
-  const [sending, setSending] = useState(false);
   const [failed, setFailed] = useState(false); // a send or a save that did not go: there is something to lose, even as it was opened
   const unsaved = !sent && (failed || written !== saved || Boolean(bodyHtml) || archivos.length > 0);
   useEffect(() => onState?.({ unsaved, busy: ocupado }), [unsaved, ocupado, onState]);
-  // The template and its fields (owner 17/12: as the RRHH sanctions). Some fill in by themselves: from my user, the mailbox and the first Para address,
-  // whose name is known when it was picked from the suggestions.
-  const myName = useAuthStore((state) => state.user?.nombre);
-  const people = useRef({}); // address → the suggestion picked
-  const knownFor = (to, mailboxId) => ({
-    to: to.addresses[0],
-    person: people.current[to.addresses[0]],
-    from: buzones.find((b) => b.id === Number(mailboxId))?.direccion,
-    myName,
-  });
-  const [initialKnown] = useState(() =>
-    knownValues({ to: para.addresses[0], from: buzones.find((b) => b.id === Number(buzonId))?.direccion, myName }),
-  );
-  const template = useMailTemplate({
-    subject: asunto,
-    setSubject: setAsunto,
-    body: cuerpo,
-    isReply: Boolean(respuesta),
-    isDraft: Boolean(inicial.borrador_id),
-    initialKnown,
-  });
   // The signature (handoffs/mail-firmas-tarea.md): the mailbox's options, which one is chosen and its text, editable
   // here before sending. `firma` stays undefined until the options arrive: until then the mail goes as before.
   const [opciones, setOpciones] = useState(null);
@@ -192,10 +187,18 @@ export default function Redactar({
   };
 
   // Listed as they are now, not when it was asked: "Enviar igual" (the braces may be meant) lets through only what is read.
-  const warnsPending = mensaje?.tipo === 'pending' && template.pending.length > 0;
+  const warnsPending = mensaje?.tipo === 'pending' && mail.pending.length > 0;
+  // The same with what was not read: a yes is for what it said then.
+  const doubt = JSON.stringify([box.unsure.fields, box.unsure.values, address]);
+  const [accepted, setAccepted] = useState(null);
+  const held = mensaje?.tipo === 'unsure';
 
-  const enviar = ({ withPending = false } = {}) => {
-    if (template.pending.length > 0 && !withPending) {
+  const enviar = ({ withPending = false, asItReads = accepted === doubt } = {}) => {
+    if (box.isUnsure && !asItReads) {
+      setMensaje({ tipo: 'unsure' });
+      return;
+    }
+    if (mail.pending.length > 0 && !withPending) {
       setMensaje({ tipo: 'pending' });
       return;
     }
@@ -215,6 +218,7 @@ export default function Redactar({
         }));
       }
       setSent(true);
+      mail.keep();
       setArchivos([]);
       setMensaje(
         data.copia_en_enviados
@@ -262,10 +266,7 @@ export default function Redactar({
             className={styles.lineaSelect}
             value={buzonId}
             disabled={Boolean(borradorId || respuesta)}
-            onChange={(e) => {
-              setBuzonId(e.target.value);
-              template.changeKnown(knownValues(knownFor(para, e.target.value)));
-            }}
+            onChange={(e) => setBuzonId(e.target.value)}
           >
             {buzones.map((b) => (
               <option key={b.id} value={b.id}>
@@ -277,43 +278,43 @@ export default function Redactar({
         <RecipientsInput
           label="Para"
           value={para}
-          onChange={(next) => {
-            setPara(next);
-            template.changeKnown(knownValues(knownFor(next, buzonId)));
-          }}
+          onChange={setPara}
           alreadyAdded={agregadas}
-          onPick={(s) => {
-            people.current[s.direccion] = s;
-          }}
+          onPick={(s) => setPicked((p) => ({ ...p, [s.direccion]: s }))}
         />
         <RecipientsInput label="CC" value={cc} onChange={setCc} alreadyAdded={agregadas} />
         <RecipientsInput label="CCO" value={bcc} onChange={setBcc} alreadyAdded={agregadas} />
         <label className={styles.linea}>
           <span className={styles.lineaEtiqueta}>Asunto</span>
           <input
+            ref={subjectBox}
             aria-label="Asunto"
+            {...mail.subject.activeOption}
             className={styles.lineaInput}
             value={asunto}
-            onChange={(e) => {
-              setAsunto(e.target.value);
-              template.subjectWritten(e.target.value);
-            }}
+            onChange={mail.subject.onChange}
+            onSelect={mail.subject.onSelect}
+            onKeyDown={mail.subject.onKeyDown}
+            onFocus={() => setInSubject(true)}
+            onBlur={() => setInSubject(false)}
           />
         </label>
+        {inSubject && <FloatingVariables box={mail.subject} at={atSubject} />}
         {/* The message and its signature scroll together, so the footer's Enviar always stays in view. */}
         <div className={estilosFirma.desplazable}>
-          <TemplatePicker mail={template} />
+          <TemplatePicker mail={mail} vars={vars} />
           <div className={`${estilosPlantilla.message} ${estilosFirma.crece}`}>
-            <TemplateFields mail={template} />
+            {box.rows.length > 0 && (
+              <div className={estilosPlantilla.fields}>
+                <DataPanel box={box} disabled={sending} note={para.addresses.length > 1 && address ? `Son los datos de ${first}, la primera de Para.` : null} />
+              </div>
+            )}
             <div className={`${styles.cuerpoRedactar} ${estilosPlantilla.body}`}>
               <ComposeEditor
                 initialText={inicial.cuerpo || ''}
-                replacement={template.replacement}
-                onChange={({ text, html, doc, byHand }) => {
-                  setCuerpo(text);
-                  setBodyHtml(html);
-                  if (byHand) template.bodyWritten(doc);
-                }}
+                handle={mail.body.ref}
+                variables={mail.body.variables}
+                onChange={mail.body.onChange}
               />
             </div>
           </div>
@@ -362,6 +363,11 @@ export default function Redactar({
           )}
         </div>
       )}
+      {box.isUnsure && (held || box.unsure.failed) && (
+        <div className={styles.avisos}>
+          <NotRead box={box} held={held} where={first ? `en los mails a ${first}` : 'en tus mensajes'} onSend={() => { setAccepted(doubt); enviar({ asItReads: true }); }} />
+        </div>
+      )}
       {(mensaje?.tipo === 'error' || warnsPending || chats.length > 0) && (
         <div className={styles.avisos}>
           {mensaje?.tipo === 'error' && (
@@ -371,7 +377,7 @@ export default function Redactar({
           )}
           {warnsPending && (
             <div role="alert" className={styles.error}>
-              Completá o borrá estos campos: {asFields(template.pending)}
+              Completá o borrá estos campos: {asFields(mail.pending)}
               <button type="button" className={styles.botonFantasma} disabled={ocupado} onClick={() => enviar({ withPending: true })}>
                 Enviar igual
               </button>

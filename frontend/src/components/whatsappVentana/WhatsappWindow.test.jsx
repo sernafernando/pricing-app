@@ -319,6 +319,29 @@ describe('what is written in each chat', () => {
     expect(warns()).toBe(true);
   });
 
+  it("a variable's value being changed stays in its chat, and never goes to another", async () => {
+    const others = api.get.getMockImplementation();
+    api.get.mockImplementation(async (url, options) => {
+      if (url === '/text-variables') return { data: { my_name: null, variables: [] } };
+      if (url.endsWith('/text-values')) return { data: { nombre: null, variables: {} } };
+      return others(url, options);
+    });
+    mount();
+    await openWith(1);
+    await write('Hola {nombre}');
+    await waitFor(async () => expect(await box()).toHaveValue('Hola Martín'));
+    fireEvent.change(inWin().getByRole('textbox', { name: 'Nombre' }), { target: { value: 'Tincho' } }); // not left yet: not saved
+    expect(await box()).toHaveValue('Hola Tincho');
+    show(2);
+    await waitFor(async () => expect(await box()).toHaveValue(''));
+    await write('Hola {nombre}');
+    await waitFor(async () => expect(await box()).toHaveValue('Hola Lucía'));
+    show(1);
+    await waitFor(async () => expect(await box()).toHaveValue('Hola Tincho'));
+    await write('Hola Tincho, {nombre}');
+    expect(await box()).toHaveValue('Hola Tincho, Tincho');
+  });
+
   it('a send that ends in another chat clears only its own, and can not be sent twice meanwhile', async () => {
     const slow = deferred();
     api.post.mockReturnValueOnce(slow.promise);

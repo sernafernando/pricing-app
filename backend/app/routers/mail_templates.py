@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from typing import Annotated, List
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Path, Response
 from pydantic import AfterValidator, ConfigDict, StringConstraints
 from sqlalchemy.orm import Session
 
@@ -13,8 +13,16 @@ from app.api.deps import get_current_user, require_permiso
 from app.core.database import get_db
 from app.models.usuario import Usuario
 from app.routers.mail_envio import PERMISO_VER, Asunto
-from app.schemas.shared_texts import Recipients, SharedIn, SharedOut, recipients_out, shared_fields
-from app.services import shared_texts
+from app.schemas.shared_texts import (
+    Answer,
+    CarriedOut,
+    Recipients,
+    SharedIn,
+    carried_fields,
+    recipients_out,
+    shared_fields,
+)
+from app.services import shared_texts, shared_variables
 from app.services.mail.templates import TEMPLATES
 from app.services.permisos_service import PermisosService
 
@@ -39,7 +47,7 @@ class TemplateIn(SharedIn):
     body: Annotated[str, StringConstraints(max_length=20_000), AfterValidator(_not_blank)]
 
 
-class TemplateOut(SharedOut):
+class TemplateOut(CarriedOut):
     name: str
     subject: str
     body: str
@@ -49,9 +57,18 @@ def can_share(db: Session = Depends(get_db), user: Usuario = Depends(get_current
     return PermisosService(db).tiene_permiso(user, SHARE_PERMISSION)
 
 
-def _out(view: shared_texts.View) -> TemplateOut:
-    t = view.text
-    return TemplateOut(name=t.name, subject=t.subject, body=t.body, **shared_fields(view))
+def _out(db: Session, user: Usuario, sharing: bool, views: List[shared_texts.View]) -> List[TemplateOut]:
+    carried = carried_fields(db, user, sharing, TEMPLATES, views)
+    return [
+        TemplateOut(
+            name=view.text.name,
+            subject=view.text.subject,
+            body=view.text.body,
+            **carried[view.text.id],
+            **shared_fields(view),
+        )
+        for view in views
+    ]
 
 
 def _http(error: Exception) -> HTTPException:
@@ -71,7 +88,7 @@ _ERRORS = (shared_texts.NotFound, shared_texts.NotAllowed, shared_texts.WrongRec
 def list_templates(
     db: Session = Depends(get_db), user: Usuario = Depends(get_current_user), sharing: bool = Depends(can_share)
 ) -> List[TemplateOut]:
-    return [_out(v) for v in TEMPLATES.visible(db, user, sharing)]
+    return _out(db, user, sharing, TEMPLATES.visible(db, user, sharing))
 
 
 @router.get("/recipients", response_model=Recipients, dependencies=[Depends(require_permiso(SHARE_PERMISSION))])
@@ -88,7 +105,7 @@ def create_template(
     sharing: bool = Depends(can_share),
 ) -> TemplateOut:
     try:
-        return _out(TEMPLATES.save(db, user, sharing, **data.model_dump()))
+        return _out(db, user, sharing, [TEMPLATES.save(db, user, sharing, **data.model_dump())])[0]
     except _ERRORS as error:
         raise _http(error) from None
 
@@ -102,7 +119,7 @@ def update_template(
     sharing: bool = Depends(can_share),
 ) -> TemplateOut:
     try:
-        return _out(TEMPLATES.save(db, user, sharing, text_id=template_id, **data.model_dump()))
+        return _out(db, user, sharing, [TEMPLATES.save(db, user, sharing, text_id=template_id, **data.model_dump())])[0]
     except _ERRORS as error:
         raise _http(error) from None
 
@@ -118,3 +135,24 @@ def delete_template(
         TEMPLATES.delete(db, user, sharing, template_id)
     except _ERRORS as error:
         raise _http(error) from None
+
+
+@router.put("/{template_id}/variables/{variable_id}", status_code=204)
+def answer(
+    data: Answer,
+    template_id: int = Path(..., ge=1, le=2**31 - 1),
+    variable_id: int = Path(..., ge=1, le=2**31 - 1),
+    db: Session = Depends(get_db),
+    user: Usuario = Depends(get_current_user),
+) -> Response:
+    """Whether who receives my template gets what my variable puts; until I say so they are asked for it. 409: it goes to
+    others now."""
+    try:
+        shared_variables.answer(db, user, TEMPLATES, template_id, variable_id, **data.model_dump())
+    except shared_variables.ReceiversChanged as error:
+        raise HTTPException(
+            status_code=409, detail="Cambió quiénes reciben la plantilla: recargá y contestá de nuevo"
+        ) from error
+    except _ERRORS as error:
+        raise _http(error) from None
+    return Response(status_code=204)

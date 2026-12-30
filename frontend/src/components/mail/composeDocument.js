@@ -1,6 +1,4 @@
-import { fieldPositions, fillFields } from './knownFields';
-
-// The compose message as a TipTap document: from plain text, to plain text, and with a template's fields filled in.
+// The compose message as a TipTap document: from plain text and to plain text.
 
 // Plain text in, one paragraph per line, built as nodes: the text is never parsed as HTML.
 export const toDocument = (text) => ({
@@ -53,29 +51,3 @@ export const hasFormatting = (node) =>
   node.type === 'orderedList' ||
   (node.marks?.length ?? 0) > 0 ||
   (node.content || []).some(hasFormatting);
-
-// A field with formatting on only a part of it is split in several text nodes: it takes the formatting of its name.
-const joinFields = (nodes) => {
-  const chars = nodes.flatMap((node) => (node.text ? [...node.text].map((text) => ({ ...node, text })) : [node]));
-  // One unit per item, so positions in the text are positions in the list: an emoji takes two, any letter does here.
-  const text = chars.map((c) => (!c.text ? '\n' : c.text.length === 1 ? c.text : 'x')).join('');
-  for (const { index, length } of fieldPositions(text)) {
-    const nameStart = index + 1 + text.slice(index + 1).search(/\S/);
-    const { marks } = chars[nameStart];
-    for (let i = index; i < index + length; i += 1) chars[i] = { ...chars[i], marks };
-  }
-  const joined = [];
-  for (const c of chars) {
-    const last = joined.at(-1);
-    if (c.text && last?.text && JSON.stringify(c.marks) === JSON.stringify(last.marks)) last.text += c.text;
-    else joined.push({ ...c });
-  }
-  return joined;
-};
-
-// The document with each {field} that has a value replaced by it, as text; the formatting stays.
-export const fillDocument = (node, values) => ({
-  ...node,
-  ...(node.text ? { text: fillFields(node.text, values) } : {}),
-  ...(node.content ? { content: joinFields(node.content).map((child) => fillDocument(child, values)) } : {}),
-});

@@ -5,9 +5,10 @@ import { describe, it, expect, vi } from 'vitest';
 import { act, render, screen, fireEvent } from '@testing-library/react';
 import ComposeEditor from './ComposeEditor';
 
+const VARIABLES = { data: [], valueOf: () => '', typed: {}, saved: {}, ask: false, unread: false, onMissing: vi.fn() };
 const renderEditor = (initialText = '') => {
   const onChange = vi.fn();
-  render(<ComposeEditor initialText={initialText} onChange={onChange} />);
+  render(<ComposeEditor initialText={initialText} variables={VARIABLES} onChange={onChange} />);
   const editor = screen.getByLabelText('Mensaje').editor;
   const lastChange = () => onChange.mock.calls.at(-1)[0];
   return { onChange, editor, lastChange };

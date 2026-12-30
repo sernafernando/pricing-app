@@ -635,6 +635,61 @@ describe('the window of replies and variables', () => {
       expect(screen.queryByRole('alert')).toBeNull();
     });
 
+    it('one saved while the first answer was on its way is not lost with it, nor are the others it brings', async () => {
+      server.values.variables = { 1: 'La de este chat' };
+      server.myName = 'Fer';
+      const get = api.get.getMockImplementation();
+      const waiting = [];
+      api.get.mockImplementation(async (asked, ...more) => {
+        const answer = await get(asked, ...more); // as it was when asked
+        if (asked === VALUES || asked === '/text-variables') await new Promise((resolve) => waiting.push(resolve));
+        return answer;
+      });
+      const { user, box } = await open();
+      await pick(user, box, 'precio');
+      await change(user, 'Nombre', 'Tino');
+      await waitFor(() => expect(saves()).toHaveLength(1));
+      await act(async () => waiting.forEach((resolve) => resolve()));
+      await user.type(box, '{Enter}');
+      await waitFor(() => expect(box).toHaveValue(''));
+      await user.type(box, 'Hola {{nombre}, {{direccion}. {{mi_nombre}');
+      expect(box).toHaveValue('Hola Tino, La de este chat. Fer');
+    });
+
+    it('one saved and taken back before the first answer is taken back in the server too', async () => {
+      const release = hold(VALUES);
+      const { user, box } = await open();
+      await pick(user, box, 'precio');
+      await change(user, 'Nombre', 'Tino');
+      await waitFor(() => expect(server.values.nombre).toBe('Tino'));
+      await user.click(within(panel()).getByRole('button', { name: /Martín|Volver al original/ }));
+      await waitFor(() => expect(server.values.nombre).toBeNull());
+      await act(async () => release());
+      expect(box).toHaveValue('Hola Martín, es con IVA.');
+    });
+
+    it('an answer that arrives after a newer one changes nothing', async () => {
+      const get = api.get.getMockImplementation();
+      const waiting = [];
+      api.get.mockImplementation(async (asked, ...more) => {
+        const answer = await get(asked, ...more); // as it was when asked
+        if (asked === VALUES && waiting.length === 0) await new Promise((resolve) => waiting.push(resolve));
+        return answer;
+      });
+      const { user, box } = await open();
+      await pick(user, box, 'precio');
+      await change(user, 'Nombre', 'Tino');
+      await waitFor(() => expect(server.values.nombre).toBe('Tino'));
+      await user.type(box, ' {{'); // the list reads them again
+      await screen.findByRole('listbox', { name: 'Variables' });
+      await act(async () => waiting[0]());
+      fail(VALUES); // and nothing newer comes to fix it
+      await user.type(box, '{Escape}{Enter}');
+      await waitFor(() => expect(box).toHaveValue(''));
+      await user.type(box, 'Hola {{nombre}');
+      expect(box).toHaveValue('Hola Tino');
+    });
+
     it('one changed before the late answer stays', async () => {
       server.values.nombre = 'Martina';
       const release = hold(VALUES);

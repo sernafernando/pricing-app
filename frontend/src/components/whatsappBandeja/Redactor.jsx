@@ -6,14 +6,14 @@ import { useAuthStore } from '../../store/authStore';
 import { emptyDraft, useChatDrafts } from '../../store/whatsappDraftsStore';
 import QuickReplyList from './quickReplies/QuickReplyList';
 import QuickReplyManager from './quickReplies/QuickReplyManager';
-import { search, slashQuery, unanswered } from './quickReplies/quickReplies';
+import { search, slashQuery } from './quickReplies/quickReplies';
 import quick from './quickReplies/QuickReplies.module.css';
 import MissingData from '../textVariables/MissingData';
 import NotRead from '../textVariables/NotRead';
 import WithVariables from '../textVariables/WithVariables';
 import useFilledText from '../textVariables/useFilledText';
 import useVariables from '../textVariables/useVariables';
-import { activeOption, allData } from '../textVariables/variables';
+import { activeOption, allData, systemData, unanswered } from '../textVariables/variables';
 import CompartirContacto from './CompartirContacto';
 import MenuAdjuntar from './MenuAdjuntar';
 import PreguntaAjeno from './PreguntaAjeno';
@@ -69,7 +69,7 @@ export default function Redactor({ chatId, cita, esTelefono, vendedorAjeno, onQu
   const box = useRef(null);
   const listId = useId();
   const myName = useAuthStore((st) => st.user?.nombre);
-  const vars = useVariables(chatId, { contact: nombre, customer: cliente, me: myName });
+  const vars = useVariables(`/whatsapp/chats/${chatId}/text-values`, systemData({ contact: nombre, customer: cliente, me: myName }));
   const poner = (campo) => (valor) => guardar((b) => ({ [campo]: typeof valor === 'function' ? valor(b[campo]) : valor }));
   const filled = useFilledText(vars, box, {
     onPanelChange: () => otroIntento(), // another text, another attempt

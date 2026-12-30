@@ -3,6 +3,8 @@ import { FileText } from 'lucide-react';
 import api from '../../services/api';
 import ModalTesla from '../ModalTesla';
 import { useAuthStore } from '../../store/authStore';
+import { unanswered } from '../textVariables/variables';
+import variables from '../textVariables/TextVariables.module.css';
 import TemplateManager from './TemplateManager';
 import styles from './Templates.module.css';
 
@@ -10,9 +12,10 @@ import styles from './Templates.module.css';
  * The composer's templates: choose one, and "Mis plantillas" to make them.
  *
  * @param {object} props
- * @param {ReturnType<typeof import('./useMailTemplate').default>} props.mail
+ * @param {ReturnType<typeof import('./useMailText').default>} props.mail
+ * @param {ReturnType<typeof import('../textVariables/useVariables').default>} props.vars
  */
-export default function TemplatePicker({ mail }) {
+export default function TemplatePicker({ mail, vars }) {
   const [templates, setTemplates] = useState([]);
   const [failed, setFailed] = useState(false);
   const [version, setVersion] = useState(0); // reloads on opening "Mis plantillas" and after a change there
@@ -48,7 +51,10 @@ export default function TemplatePicker({ mail }) {
     else applyTemplate(template);
   };
 
-  const reload = () => setVersion((v) => v + 1);
+  const reload = () => {
+    setVersion((v) => v + 1);
+    vars.reload();
+  };
   const openManager = () => {
     reload(); // someone else may have changed a shared one
     setManaging(true);
@@ -59,6 +65,8 @@ export default function TemplatePicker({ mail }) {
     ['Compartidas conmigo', templates.filter((t) => t.for_me && !t.mine)],
   ].filter(([, list]) => list.length > 0);
   const stillThere = templates.some((t) => String(t.id) === chosen && t.for_me);
+
+  const asked = templates.reduce((n, t) => n + unanswered(t).length, 0);
 
   return (
     <div className={styles.picker}>
@@ -89,6 +97,11 @@ export default function TemplatePicker({ mail }) {
           <FileText size={14} aria-hidden="true" /> Mis plantillas
         </button>
       </div>
+      {asked > 0 && (
+        <button type="button" className={variables.link} onClick={openManager}>
+          {asked === 1 ? '1 dato tuyo por confirmar' : `${asked} datos tuyos por confirmar`}
+        </button>
+      )}
       {failed && <span className={styles.hint}>No se pudieron cargar las plantillas</span>}
       {toConfirm && (
         <div className={styles.confirm} role="group" aria-label="Reemplazar lo escrito">
@@ -105,12 +118,12 @@ export default function TemplatePicker({ mail }) {
         isOpen={managing && signedIn}
         onClose={() => setManaging(false)}
         title="Plantillas de mail"
-        subtitle="Textos listos para usar, con campos que completás en cada mail"
+        subtitle="Textos listos para usar, y tus variables. Escribí { en el mail para usarlas"
         size="lg"
         closeOnOverlay={false}
         closeOnEsc={false}
       >
-        <TemplateManager templates={templates} failed={failed} onChange={reload} />
+        <TemplateManager templates={templates} vars={vars} failed={failed} onChange={reload} />
       </ModalTesla>
     </div>
   );
