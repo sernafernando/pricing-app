@@ -6,7 +6,11 @@ Due, in this order:
 - one already read that can change with no notice of its own, once a day: an open claim, or a closed one whose return
   has not ended, or went to ML's warehouse and has no review yet (ML sends no notice of the return itself). After
   `DAILY_FOR` it is once a week, but it is never let go (owner, 30/12: the datum has to be stored if it ever appears);
-- a claim that lists a return and has none stored, whatever its date, closed or not: the reader used to lose it.
+- a claim that lists a return and has none stored, whatever its date, closed or not: the reader used to lose it;
+- an open one resolved as "product returned" with none stored, though it does not list it.
+
+Apart, and only with the room those leave, `closed_without_return`: ML stops listing the return of a claim it still
+has (gbs, 30/12: 16 of 16 asked), so 715 closed ones were stored without it. Of those only the return is asked.
 
 Notices before `since` are not looked at: loading the past is moving that date back.
 """
@@ -24,6 +28,11 @@ from app.models.rma_claim_ml import RmaClaimML
 RECHECK_EVERY = timedelta(hours=24)
 RECHECK_LATER = timedelta(days=7)
 DAILY_FOR = timedelta(days=90)
+RETURNED = "item_returned"
+# How a claim ends when there was, or could be, a return. ML writes "cancelled" both ways.
+RETURN_RESOLUTIONS = frozenset(
+    {RETURNED, "warehouse_decision", "return_expired", "return_cancelled", "return_canceled"}
+)
 ENDED_RETURNS = frozenset({"delivered", "expired", "cancelled", "failed", "closed"})
 
 # ml-webhook's log of what ML told it. Its index on (topic, id) gives only what is new; `ml_previews` has none by date
@@ -69,10 +78,31 @@ def due(db: Session, noticed: dict[int, datetime], now: datetime) -> list[int]:
     lost = db.query(R.claim_id).filter(
         or_(R.read_at.is_(None), R.read_at < now - RECHECK_EVERY),
         R.return_status.is_(None),
-        or_(R.related_entities.contains(["return"]), R.related_entities.contains([{"entity_type": "return"}])),
+        or_(
+            R.related_entities.contains(["return"]),
+            R.related_entities.contains([{"entity_type": "return"}]),
+            and_(R.status.is_distinct_from("closed"), R.resolution_reason == RETURNED),
+        ),
     )
     rest = [*_to_recheck(db, now), *(claim_id for (claim_id,) in lost.order_by(R.claim_id))]
     return new + list(dict.fromkeys(claim_id for claim_id in rest if claim_id not in already))
+
+
+def closed_without_return(db: Session, but: set[int]) -> list[int]:
+    """Closed claims that ended with a return and have none stored, the newest first.
+
+    The owner agreed to complete the past only for the returned ones (30/12). The other endings count once they were
+    read whole, which is from 30/12 on."""
+    R = RmaClaimML
+    rows = db.query(R.claim_id).filter(
+        R.status == "closed",
+        R.return_status.is_(None),
+        or_(
+            R.resolution_reason == RETURNED,
+            and_(R.resolution_reason.in_(sorted(RETURN_RESOLUTIONS)), R.read_at.isnot(None)),
+        ),
+    )
+    return [claim_id for (claim_id,) in rows.order_by(R.claim_id.desc()) if claim_id not in but]
 
 
 def last_read(db: Session, but: set[int]) -> int | None:

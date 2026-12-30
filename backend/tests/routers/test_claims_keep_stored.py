@@ -4,6 +4,7 @@ The claims reader makes one call for the claim and up to seven more. Any of them
 200 with ML's error in the body, so a failure can look like an answer."""
 
 from contextlib import contextmanager
+from datetime import datetime, timezone
 
 import httpx
 import pytest
@@ -111,12 +112,15 @@ def ml(monkeypatch, db):
     monkeypatch.setattr(claims.httpx, "Client", FakeClient)
     monkeypatch.setattr(claims, "get_background_db", session)
 
-    def read(**changes):
+    def answer(**changes):
         current.clear()
         current.update(_answers(**changes))
+
+    def read(**changes):
+        answer(**changes)
         return claims._enrich_claim_via_http_attempt(CLAIM)
 
-    read.asked = asked
+    read.asked, read.answer = asked, answer
     return read
 
 
@@ -334,3 +338,106 @@ def test_the_reading_says_when_the_return_or_its_review_was_not_answered(ml, db,
     ml(**{call: 502})
     claim = claims._enrich_claim_via_http(CLAIM)
     assert claim.return_unanswered is unanswered and "return_unanswered" not in claim.model_dump()
+
+
+# ML's answer for a claim whose return it no longer lists (gbs, 30/12/2026: 16 of 16 had one)
+NOT_NAMED = {"related_entities": [], "status": "closed", "resolution": {"reason": "item_returned"}}
+
+
+def _claim(**changes) -> dict:
+    return {**_answers()[""], **changes}
+
+
+@pytest.mark.parametrize(
+    "reason", ["item_returned", "warehouse_decision", "return_expired", "return_cancelled", "return_canceled"]
+)
+def test_a_return_ml_does_not_name_is_asked_for_too(ml, db, reason):
+    shown = ml(**{"": _claim(**{**NOT_NAMED, "resolution": {"reason": reason}})})
+    row = _row(db)
+    assert row.return_status == "delivered" and row.return_data["orders"] == UNITS
+    assert row.return_data["reviews"] == REVIEWS and row.read_at is not None
+    assert shown.claim_return.return_id == 77
+
+
+@pytest.mark.parametrize("resolution", [None, {"reason": "payment_refunded"}])
+def test_a_claim_with_no_sign_of_a_return_costs_no_extra_call(ml, db, resolution):
+    ml(**{"": _claim(related_entities=[], resolution=resolution)})
+    assert not [resource for resource in ml.asked if resource.endswith("/returns")]
+    assert _row(db).read_at is not None
+
+
+@pytest.mark.parametrize("named", [True, False])
+def test_that_ml_has_no_return_is_an_answer_and_erases_nothing(ml, db, named):
+    claim = _claim() if named else _claim(**NOT_NAMED)
+    shown = ml(**{"": claim, "returns": ERROR})
+    assert _row(db).read_at is not None and _row(db).return_status is None and not shown.return_unanswered
+    ml()
+    ml(**{"": claim, "returns": ERROR})
+    assert _row(db).return_status == "delivered" and _row(db).return_tracking == "T1"
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        502,
+        httpx.ReadTimeout("x"),
+        {"message": "invalid_token", "error": "not_found", "status": 401, "cause": []},
+        {"code": 500, "error": "internal_error", "message": "x"},
+        [],
+    ],
+)
+def test_another_error_is_not_ml_saying_there_is_no_return(ml, db, answer):
+    assert ml(**{"": _claim(**NOT_NAMED), "returns": answer}).return_unanswered
+    assert _row(db).read_at is None
+
+
+@pytest.fixture
+def stored(ml, db):
+    """A closed claim stored long ago without its return; `ml` answers for it."""
+    ml(**{"": _claim(**NOT_NAMED), "returns": 502})
+    row = _row(db)
+    row.detail_title, row.messages_total = "Stored title", 9
+    row.updated_at = datetime(2026, 5, 1, tzinfo=timezone.utc)  # the screens compare it with ml-webhook's
+    db.flush()
+    ml.asked.clear()
+    return row
+
+
+def _columns(db) -> dict:
+    row = _row(db)
+    return {column.name: getattr(row, column.name) for column in RmaClaimML.__table__.columns}
+
+
+def test_completing_a_closed_claim_touches_only_its_return(ml, db, stored):
+    before = _columns(db)
+    ml.answer(detail={"title": "Another"})
+    assert claims.complete_missing_return(int(CLAIM)) is True
+    after = _columns(db)
+    changed = {name for name in after if after[name] != before[name]}
+    assert changed == {*RETURN_COLUMNS, "read_at"}
+    assert after["return_status"] == "delivered" and after["return_data"]["reviews"] == REVIEWS
+    assert ml.asked == [f"/post-purchase/v2/claims/{CLAIM}/returns", "/post-purchase/v1/returns/77/reviews"]
+
+
+@pytest.mark.parametrize("answer, outcome", [(ERROR, False), (502, None), (httpx.ReadTimeout("x"), None), ([], None)])
+def test_completing_without_a_return_changes_nothing(ml, db, stored, answer, outcome):
+    before = _columns(db)
+    ml.answer(returns=answer)
+    assert claims.complete_missing_return(int(CLAIM)) is outcome
+    assert _columns(db) == before
+
+
+def test_completing_never_replaces_a_stored_return(ml, db):
+    ml()
+    before = _columns(db)
+    ml.answer(returns={"id": 78, "status": "cancelled"})
+    claims.complete_missing_return(int(CLAIM))
+    assert _columns(db) == before
+
+
+def test_what_is_stored_is_the_same_by_both_roads(ml, db, stored):
+    ml.answer()
+    claims.complete_missing_return(int(CLAIM))
+    completed = {name: value for name, value in _columns(db).items() if name.startswith("return_")}
+    ml()
+    assert {name: value for name, value in _columns(db).items() if name.startswith("return_")} == completed

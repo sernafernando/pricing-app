@@ -12,6 +12,9 @@ minutes, then doubling up to once a day, for ever, or as soon as there is a newe
 ever appears it has to be stored). What did come is stored. It is no failure of the job: `waiting_retry` and
 `return_unanswered` count them.
 
+The room a run has left goes to closed claims stored without their return (`pending.closed_without_return`): one or two
+calls each, only for the return. When ML says there is none, it waits in the same way (`no_return`).
+
 The job fails only when ML is down: `STOP_AFTER` different claims failed since ML last answered one, and neither does
 it answer the last claim read whole. Then the waits go up to an hour at most, and end when ML answers again.
 `STOP_AFTER` failures end a run.
@@ -37,7 +40,7 @@ logger = logging.getLogger(__name__)
 
 PER_RUN = 10
 STOP_AFTER = 3
-WHOLE, UNANSWERED, FAILED = "whole", "unanswered", "failed"
+WHOLE, UNANSWERED, NO_RETURN, FAILED = "whole", "unanswered", "no_return", "failed"
 RETRY_BASE = timedelta(minutes=5)
 RETRY_CAP = timedelta(days=1)
 OUTAGE_CAP = timedelta(hours=1)
@@ -76,6 +79,10 @@ def _read(claim_id: int) -> Optional[ClaimML]:
     return seriales_claims._enrich_claim_via_http(str(claim_id))
 
 
+def _complete(claim_id: int) -> Optional[bool]:
+    return seriales_claims.complete_missing_return(claim_id)
+
+
 class MlClaimsReadHandler:
     name = "ml_claims.read"
     channels: tuple[str, ...] = ()
@@ -88,11 +95,13 @@ class MlClaimsReadHandler:
         self,
         *,
         read: Callable[[int], Optional[ClaimML]] = _read,
+        complete: Callable[[int], Optional[bool]] = _complete,
         engine: Optional[Callable[[], Any]] = None,
         session_factory: Optional[Callable[[], Any]] = None,
         now: Callable[[], datetime] = lambda: datetime.now(UTC),
     ) -> None:
         self._read = read
+        self._complete = complete
         self._engine = engine or (lambda: database.get_mlwebhook_engine())
         self._session_factory = session_factory or (lambda: database.get_background_db())
         self._now = now
@@ -101,6 +110,7 @@ class MlClaimsReadHandler:
         self._down = False  # ML answers nothing, across runs
         self._failed = Waits()
         self._unanswered = Waits()  # ML answered the claim but not its return, or the return's review
+        self._no_return = Waits()  # closed claims whose return ML says does not exist
 
     def run(self, ctx: WorkerContext) -> JobResult:
         if not settings.ML_WEBHOOK_DB_URL:
@@ -108,10 +118,13 @@ class MlClaimsReadHandler:
         noticed = self._notices.read(self._engine(), settings.ML_CLAIMS_READ_SINCE)
         with self._session_factory() as db:
             due = pending.due(db, noticed, self._now())
+            closed = pending.closed_without_return(db, but=set(due))
+        due += closed
+        only_return = set(closed)
         self._failing.intersection_update(due)
         if self._down and len(self._failing) < STOP_AFTER:  # they were read from a screen
             self._ml_answers()
-        waits = (self._failed, self._unanswered)
+        waits = (self._failed, self._unanswered, self._no_return)
         for wait in waits:
             wait.keep_only(set(due))
         now, cap = self._now(), OUTAGE_CAP if self._down else RETRY_CAP
@@ -123,7 +136,7 @@ class MlClaimsReadHandler:
             if ctx.stop_requested() or self._now() >= ctx.deadline or failed >= STOP_AFTER:
                 break
             started = self._now()  # a notice that comes while it is read is newer than this reading
-            outcome = self._read_whole(claim_id)
+            outcome = self._read_return(claim_id) if claim_id in only_return else self._read_whole(claim_id)
             if outcome is FAILED:
                 times = self._failed.add(claim_id, started, noticed.get(claim_id))
                 logger.warning("[ml_claims.read] claim %s not read, %s in a row", claim_id, times)
@@ -134,7 +147,10 @@ class MlClaimsReadHandler:
             self._failed.drop(claim_id)
             if outcome is WHOLE:
                 self._unanswered.drop(claim_id)
+                self._no_return.drop(claim_id)
                 read += 1
+            elif outcome is NO_RETURN:
+                self._no_return.add(claim_id, started, noticed.get(claim_id))
             else:
                 times = self._unanswered.add(claim_id, started, noticed.get(claim_id))
                 logger.warning("[ml_claims.read] the return of claim %s unanswered, %s in a row", claim_id, times)
@@ -150,6 +166,7 @@ class MlClaimsReadHandler:
             "read": read,
             "failed": failed,
             "return_unanswered": len(self._unanswered),
+            "no_return": len(self._no_return),
         }
         if not self._down:
             return JobResult(success=True, detail=detail)
@@ -167,6 +184,14 @@ class MlClaimsReadHandler:
         with self._session_factory() as db:
             claim_id = pending.last_read(db, due)
         return claim_id is not None and self._read_whole(claim_id) is not FAILED
+
+    def _read_return(self, claim_id: int) -> str:
+        try:
+            stored = self._complete(claim_id)
+        except Exception as exc:  # noqa: BLE001 -- one claim never stops the others
+            logger.warning("[ml_claims.read] return of claim %s: %s", claim_id, type(exc).__name__)
+            return FAILED
+        return FAILED if stored is None else WHOLE if stored else NO_RETURN
 
     def _read_whole(self, claim_id: int) -> str:
         """Reads it and looks at what was stored: the reader says nothing when ML or the saving fails."""
