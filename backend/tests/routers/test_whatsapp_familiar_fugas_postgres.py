@@ -521,13 +521,6 @@ def test_what_a_familiar_chat_offers_to_create_its_customer_is_only_for_the_owne
     assert como(DUENO).get(f"/api/whatsapp/chats/{escena.pendiente}/alta").status_code == 200
 
 
-@PERSONAS
-def test_a_familiar_chat_suggests_customers_to_nobody(como, escena, persona):
-    for chat_id in escena.familiares:
-        respuesta = como(NO_DUENOS[persona]).get(f"/api/whatsapp/chats/{chat_id}/suggested-customers")
-        assert _negado(respuesta), f"{persona} read what chat {chat_id} suggests: {respuesta.status_code}"
-
-
 # --- notifications: ingest never tells anyone about a familiar message ---------------------------------------------------
 
 

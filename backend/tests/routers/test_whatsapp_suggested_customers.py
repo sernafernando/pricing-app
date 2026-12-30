@@ -10,7 +10,7 @@ import pytest
 
 from app.models.cliente_contacto import ClienteContacto
 from app.models.tb_customer import TBCustomer
-from app.models.whatsapp import WhatsappChat, WhatsappFamiliar
+from app.models.whatsapp import WhatsappChat, WhatsappFamiliar, WhatsappPhone
 from tests.routers.test_whatsapp_bandeja import AHORA, bandeja, solo_ver, ver  # noqa: F401
 from tests.routers.test_whatsapp_crear_cliente import _mensaje, vincular  # noqa: F401
 
@@ -173,10 +173,18 @@ class TestWhoReadsTheChat:
         _mensaje(db, general, "s2", "DNI 28.999.888")
         assert sorted(pedir(escena)) == [310, 330]
 
-    def test_a_familiar_chat_suggests_nothing(self, client, db, auth_headers, escena, ver, vincular):
-        db.add(WhatsappFamiliar(phone_id=escena.phone_id, numero=escena.peer_phone))
+    @pytest.mark.parametrize("own,status", [(True, 200), (False, 404)])
+    def test_a_familiar_chat_suggests_nothing(
+        self, client, db, auth_headers, active_user, escena, ver, vincular, own, status
+    ):
+        """Nothing for its owner (it is never linked) and unknown to the others, even who reads every line."""
+        owner = active_user.id if own else None
+        db.get(WhatsappPhone, escena.phone_id).owner_usuario_id = owner
+        db.add(WhatsappFamiliar(phone_id=escena.phone_id, numero=escena.peer_phone, duenio_usuario_id=owner))
         db.flush()
-        assert client.get(URL.format(escena.id), headers=auth_headers).status_code == 404
+        r = client.get(URL.format(escena.id), headers=auth_headers)
+        assert r.status_code == status
+        assert not own or r.json() == []
 
 
 def test_needs_to_link(client, auth_headers, bandeja, ver):
