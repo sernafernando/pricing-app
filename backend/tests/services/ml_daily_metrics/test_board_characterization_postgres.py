@@ -151,6 +151,8 @@ TP_FIELDS = (
     "costo_si",
     "total_tp",
     "tp_incompletos",
+    "tp_units",
+    "tp_costo",
     # sell-in-sell-out T11, null with `sell_in_out` OFF.
     "sell_in",
     "sell_out",

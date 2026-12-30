@@ -50,7 +50,7 @@ export function canalInicial(requested, permitidos) {
 // Por fuera's figures, each by its own permission (metricas-vendedor-scope S3): the board columns, sorts and KPI cards
 // of each. The backend blanks them and refuses their sorts; the page drops them.
 const FIGURAS_FUERA = {
-  'ventas_fuera.ver_costo': ['costo', 'costo_canal', 'costo_si'],
+  'ventas_fuera.ver_costo': ['costo', 'costo_canal', 'costo_si', 'tp_cost_unit', 'tp_cost_period'],
   'ventas_fuera.ver_ganancia': [
     'total_gauss',
     'total_tp',

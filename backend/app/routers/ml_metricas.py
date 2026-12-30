@@ -89,6 +89,8 @@ from app.services.ml_promotions_service import (
     fetch_mlas_with_active_promo_type,
     fetch_mlas_with_started,
 )
+from app.services.combos.componentes import CombosNoSincronizados
+from app.services.ml_orders_ingestion.tp_cost_resolver import CostoTpHoy, costos_hoy
 from app.services.promo_filter_resolver import resolve_promo_term
 from app.services.ml_daily_metrics.periodo import resolve_period
 from app.services.ml_daily_metrics.kpi_strip import (
@@ -137,6 +139,14 @@ SELL_CSV_HEADER = (
     "Sell out pendientes",
     "Total Gauss c/ SO",
     "Markup c/ SO %",
+)
+# "Costos TP" (not `tplink.solo`): the figures of `TpCostFigures`, after Total TP.
+TP_COST_CSV_HEADER = (
+    "Costo TP unit.",
+    "Moneda costo TP unit.",
+    "Origen costo TP unit.",
+    "Costo TP del período",
+    "Unidades tienda TP",
 )
 # Coupon campaigns (ml-coupon-campaigns S5b): Total Gauss plus their aportes, and the markup with them.
 COUPON_CSV_HEADER = ("Total Gauss c/ SO y cupones", "Markup c/ SO y cupones %")
@@ -264,6 +274,32 @@ class BoardRow(BaseModel):
     # period's frozen total. Null without `ml_metricas.ver_ganancia`, on a group row, on "sin producto" and for a
     # product with no cost (never 0).
     costo_si: Optional[CostoSiPayload] = None
+    # "Costos TP" ON only, with the same permission as `costo_si`; absent otherwise (and for `tplink.solo`, which has
+    # `costo_tp`), so every other answer keeps its bytes.
+    tp_cost: Optional[TpCostFigures] = Field(default=None, exclude_if=lambda value: value is None)
+
+
+class TpUnitCost(BaseModel):
+    """A product's unit TP cost today, in the currency it is loaded in (`tp_cost_resolver.CostoTpHoy`). `gbp_list`: it is
+    not on the TP list and the GBP list cost stands in."""
+
+    costo: float
+    moneda: str
+    gbp_list: bool = False
+    tipo_cambio: Optional[float] = None
+    costo_ars: float
+
+
+class TpCostFigures(BaseModel):
+    """A row's TP costs. `unit`: the product's today, informative like `costo_si`; null without one (when `unit_read`), on
+    a group row, on "sin producto" and when it could not be read (`unit_read` false: a dash, never "no cost").
+    `period`: the TP cost of the row's TP-store sales, the part of the cost the markup takes from the TP list; null
+    with no known one. `units`: how many of the row's units those sales are."""
+
+    unit: Optional[TpUnitCost] = None
+    unit_read: bool
+    period: Optional[float] = None
+    units: int
 
 
 class BoardFacets(BaseModel):
@@ -1034,6 +1070,48 @@ def _costos_si(db: Session, rows: Sequence[board.Row], can_see_margin: bool, gro
         return {}
 
 
+def _shows_tp_cost(f: board.BoardFilter, can_see_margin: bool, tp_solo: bool) -> bool:
+    """Whether the rows carry `tp_cost`: "Costos TP" on, with the profit view (as `costo_si`), and never for
+    `tplink.solo`, whose rows have their own `costo_tp`."""
+    return can_see_margin and f.costos_tp and not tp_solo
+
+
+# The unit TP costs of a page's products, {} for none; None when they were not read.
+TpUnitCosts = Optional[Dict[int, CostoTpHoy]]
+
+
+def _tp_unit_costs(db: Session, rows: Sequence[board.Row], group_view: bool = False) -> TpUnitCosts:
+    """The current unit TP cost of every product of `rows`, in one read (`tp_cost_resolver.costos_hoy`); None for group
+    rows. Informative like `_costos_si`: a failed read is logged by its type and never takes the board down."""
+    if group_view:
+        return None
+    try:
+        with db.begin_nested():
+            return costos_hoy(db, {row.product_item_id for row in rows if row.product_item_id > 0})
+    except (SQLAlchemyError, CombosNoSincronizados) as exc:
+        logger.warning("Métricas ML: costo TP unit. not read (%s); the rows show a dash", type(exc).__name__)
+        return None
+
+
+def _tp_cost(row: board.Row, unit_costs: TpUnitCosts) -> TpCostFigures:
+    unit = (unit_costs or {}).get(row.product_item_id)
+    return TpCostFigures(
+        unit=None
+        if unit is None
+        else TpUnitCost(
+            costo=float(unit.costo),
+            moneda=unit.moneda,
+            gbp_list=unit.es_lista_gbp,
+            tipo_cambio=None if unit.tipo_cambio is None else float(unit.tipo_cambio),
+            costo_ars=round_money(unit.costo_ars),
+        ),
+        unit_read=unit_costs is not None and row.product_item_id > 0,
+        # An unknown cost is never 0.
+        period=round_money(row.tp_costo) if row.total_tp is not None and row.tp_costo else None,
+        units=row.tp_units or 0,
+    )
+
+
 def _row_out(
     row: board.Row,
     can_see_margin: bool,
@@ -1042,10 +1120,13 @@ def _row_out(
     costos_si: Optional[dict] = None,
     margen_base: bool = False,
     tp_solo: bool = False,
+    tp_on: bool = False,
+    tp_unit_costs: TpUnitCosts = None,
 ) -> BoardRow:
     """`group_view`: a node of the "Agrupado" tree; `leaf`: a product under one; `costos_si`: `_costos_si` of the
     page; `margen_base`: Total Gauss and the markup figures without the rest of the profit view (`_margen_base`);
-    `tp_solo`: a `tplink.solo` caller's row, which carries its TP cost (`_costo_tp`)."""
+    `tp_solo`: a `tplink.solo` caller's row, which carries its TP cost (`_costo_tp`);
+    `tp_on`: "Costos TP" for everyone else (`_shows_tp_cost`), with the page's `_tp_unit_costs`."""
     base = can_see_margin or margen_base
     known = [m for m in row.series_markup if m is not None]
     pub = row.pub
@@ -1096,6 +1177,7 @@ def _row_out(
         store_id=pub.store_id if pub else None,
         thumbnail=row.thumbnail,
         costo_si=columna.payload((costos_si or {}).get(row.product_item_id)),
+        tp_cost=_tp_cost(row, tp_unit_costs) if tp_on else None,
     )
 
 
@@ -1216,6 +1298,8 @@ def build_board_response(
             )
         )
     costos_si = _costos_si(db, rows, can_see_margin, group_view=grouped)
+    tp_on = _shows_tp_cost(f, can_see_margin, tp_solo)
+    tp_unit_costs = _tp_unit_costs(db, rows, group_view=grouped) if tp_on else None
     prev_from, prev_to = board.previous_period(f)
     response = BoardResponse(
         period=BoardPeriod(date_from=f.date_from, date_to=f.date_to, prev_from=prev_from, prev_to=prev_to),
@@ -1232,7 +1316,14 @@ def build_board_response(
         facets=_facets(facets, can_see_margin),
         rows=[
             _row_out(
-                row, can_see_margin, group_view=grouped, costos_si=costos_si, margen_base=margen_base, tp_solo=tp_solo
+                row,
+                can_see_margin,
+                group_view=grouped,
+                costos_si=costos_si,
+                margen_base=margen_base,
+                tp_solo=tp_solo,
+                tp_on=tp_on,
+                tp_unit_costs=tp_unit_costs,
             )
             for row in rows
         ],
@@ -1561,7 +1652,20 @@ def get_product_publications(
         rows = b.page(limit=None, apply_alerts=False)
     costos_si = _costos_si(db, rows, can_see_margin)
     margen_base = _margen_base(db, current_user, tp_solo, f.canal, can_see_margin)
-    out = [_row_out(row, can_see_margin, costos_si=costos_si, margen_base=margen_base, tp_solo=tp_solo) for row in rows]
+    tp_on = _shows_tp_cost(f, can_see_margin, tp_solo)
+    tp_unit_costs = _tp_unit_costs(db, rows) if tp_on else None
+    out = [
+        _row_out(
+            row,
+            can_see_margin,
+            costos_si=costos_si,
+            margen_base=margen_base,
+            tp_solo=tp_solo,
+            tp_on=tp_on,
+            tp_unit_costs=tp_unit_costs,
+        )
+        for row in rows
+    ]
 
     def earned(r: board.Row) -> tuple:
         if tp_solo:  # never Total Gauss
@@ -2033,6 +2137,8 @@ def get_group_nodes(
             total = b.group_counts()[0]
             rows = b.group_page(limit, offset)
     costos_si = _costos_si(db, rows, can_see_margin, group_view=not leaf)
+    tp_on = _shows_tp_cost(f, can_see_margin, tp_solo)
+    tp_unit_costs = _tp_unit_costs(db, rows, group_view=not leaf) if tp_on else None
     margen_base = _margen_base(db, current_user, tp_solo, f.canal, can_see_margin)
     response = GroupNodesResponse(
         level=levels[len(scope)],
@@ -2045,6 +2151,8 @@ def get_group_nodes(
                 costos_si=costos_si,
                 margen_base=margen_base,
                 tp_solo=tp_solo,
+                tp_on=tp_on,
+                tp_unit_costs=tp_unit_costs,
             )
             for row in rows
         ],
@@ -2108,6 +2216,7 @@ def _csv_line(
     cupones: bool = False,
     gross_of: Callable[[board.Row], object] = lambda row: row.gross,
     costo_tp: bool = False,
+    tp_cost: Optional[TpCostFigures] = None,
 ) -> list:
     """One CSV line: the layout's own columns, then the ones every layout
     shares, in the same order (units and windows, money, margin when allowed,
@@ -2118,7 +2227,8 @@ def _csv_line(
     net of the same ads). `sell`: the sell out figures after the
     markups (`SELL_CSV_HEADER`). `cupones`: the coupon figures after them (`COUPON_CSV_HEADER`, never por fuera).
     `gross_of`: which Facturado the file writes (`_csv_facturado`). `costo_tp` (`tplink.solo`): the row's TP cost
-    before Total TP, as on screen (`_costo_tp`, empty when unknown)."""
+    before Total TP, as on screen (`_costo_tp`, empty when unknown). `tp_cost`: the TP costs for everyone else
+    (`TP_COST_CSV_HEADER`)."""
     line = layout.head_of(row) + [
         row.units,
         row.units_24h,
@@ -2134,6 +2244,7 @@ def _csv_line(
             *([_csv_money(round_money(row.ads_cost))] if with_ads else []),
             *([_csv_money(_costo_tp(row))] if tp and costo_tp else []),
             *([_csv_money(round_money(row.total_tp)), row.tp_incompletos] if tp else []),
+            *(_tp_cost_csv(tp_cost, row.product_item_id > 0) if tp_cost else []),
             _csv_money(round_pp(row.markup)),
             _csv_money(round_pp(row.markup_prev)),
             _csv_money(round_pp(row.markup_delta)),
@@ -2157,6 +2268,25 @@ def _csv_line(
         row.stock if row.stock is not None else "",
     ]
     return line
+
+
+def _tp_cost_csv(figures: TpCostFigures, has_product: bool) -> list:
+    """`TP_COST_CSV_HEADER` of a row; the origin says why the unit cost is empty (none, or
+    not read; nothing on "sin producto"), or that GBP's list stands in."""
+    unit = figures.unit
+    if unit is not None:
+        origin = "Lista GBP" if unit.gbp_list else "Lista TP"
+    elif has_product:
+        origin = "Sin costo TP" if figures.unit_read else "No leído"
+    else:
+        origin = ""
+    return [
+        _csv_money(unit.costo if unit else None),
+        unit.moneda if unit else "",
+        origin,
+        _csv_money(figures.period),
+        figures.units,
+    ]
 
 
 REMANENTE_CSV_LABEL = "Sell out de montos totales sin producto (Sin asignar y Asignado sin ventas)"
@@ -2254,22 +2384,28 @@ def export_board(
     # The "Agrupado" export is one row per product under each path of the tree.
     keys_of = board.Board.leaf_keys if grouped else board.Board.ordered_keys
     rows_of = board.Board.leaves_for_keys if grouped else board.Board.rows_for_keys
+    tp_on = _shows_tp_cost(f, can_see_margin, tp_solo)
+
+    def with_tp_costs(page_db: Session, rows: List[board.Row]) -> List[Tuple[board.Row, Optional[TpCostFigures]]]:
+        unit_costs = _tp_unit_costs(page_db, rows) if tp_on else None
+        return [(row, _tp_cost(row, unit_costs) if tp_on else None) for row in rows]
+
     with get_background_db() as first_db:
         with board.Board(first_db, f, through_leaves=grouped, scope_pairs=scope_pairs) as b:
             keys = keys_of(b, None)  # every row: `None` is no LIMIT
-            first = rows_of(b, keys[:EXPORT_PAGE_SIZE])
+            first = with_tp_costs(first_db, rows_of(b, keys[:EXPORT_PAGE_SIZE]))
             # The monto total campaigns' amount no row carries (T26b2): one closing line, never inside a row.
             remanente = b.remanente() if can_see_margin else None
 
-    def fetch_page(page_keys: Sequence) -> List[board.Row]:
+    def fetch_page(page_keys: Sequence) -> List[Tuple[board.Row, Optional[TpCostFigures]]]:
         with get_background_db() as page_db:
             with board.Board(page_db, f, through_leaves=grouped, scope_pairs=scope_pairs) as b:
-                return rows_of(b, page_keys)
+                return with_tp_costs(page_db, rows_of(b, page_keys))
 
-    def lines_of(rows: List[board.Row]) -> str:
+    def lines_of(rows: List[Tuple[board.Row, Optional[TpCostFigures]]]) -> str:
         buffer = io.StringIO()
         writer = csv.writer(buffer, delimiter=";")
-        for row in rows:
+        for row, tp_cost in rows:
             line = _csv_line(
                 row,
                 can_see_margin,
@@ -2280,6 +2416,7 @@ def export_board(
                 cupones=f.cupones,
                 gross_of=gross_of,
                 costo_tp=tp_solo,
+                tp_cost=tp_cost,
             )
             writer.writerow([line[i] for i in kept])
         return buffer.getvalue()
@@ -2297,6 +2434,7 @@ def export_board(
             # `tplink.solo`: its TP cost, named "Costo" in its file (TP_SOLO_CSV_RENAMES), like the screen's column.
             *(["Costo TP"] if f.costos_tp and tp_solo else []),
             *(["Total TP", "TP incompletas"] if f.costos_tp else []),
+            *(TP_COST_CSV_HEADER if tp_on else ()),
             "Markup %",
             "Markup anterior %",
             "Variación pp",
