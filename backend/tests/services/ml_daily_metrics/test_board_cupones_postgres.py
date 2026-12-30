@@ -217,14 +217,14 @@ def no_remanente(monkeypatch) -> None:
     monkeypatch.setattr(board.Board, "remanente", lambda self: None)
 
 
-def _pay_coupon(db, order_id: int, payment_id: int, fee: int) -> None:
+def _pay_coupon(db, order_id: int, payment_id: int, fee: int, status: str = "approved") -> None:
     db.execute(
         text(
-            "INSERT INTO ml_payments_ops (payment_id, order_id, status) VALUES (:p, :o, 'approved');"
+            "INSERT INTO ml_payments_ops (payment_id, order_id, status) VALUES (:p, :o, :status);"
             "INSERT INTO ml_payment_charges (payment_id, name, type, amount, refunded) "
             "VALUES (:p, 'coupon_fee', 'coupon', :fee, 0)"
         ),
-        {"p": payment_id, "o": order_id, "fee": fee},
+        {"p": payment_id, "o": order_id, "fee": fee, "status": status},
     )
 
 
@@ -251,6 +251,14 @@ class TestCouponCost:
         # 35's coupon is out, like its profit.
         assert k.cupon_costo == _d("12.00")
         assert k.total_gauss_cupones == k.total_gauss_so + k.cupon_aportes
+
+    @pytest.mark.parametrize(
+        ("status", "cost"), [("rejected", "12.00"), ("cancelled", "12.00"), ("in_mediation", "15.00")]
+    )
+    def test_only_the_payments_the_net_counts(self, paid_coupons, aportes, status, cost) -> None:
+        _pay_coupon(paid_coupons, ORDER + 1, 880050, 3, status)
+
+        assert _kpis(paid_coupons, CUP).cupon_costo == _d(cost)
 
     def test_follows_the_filters(self, paid_coupons, aportes, no_remanente) -> None:
         assert _kpis(paid_coupons, dataclasses.replace(CUP, stores=("57997",))).cupon_costo == _d("5.00")
