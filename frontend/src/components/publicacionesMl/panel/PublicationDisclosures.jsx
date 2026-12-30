@@ -5,7 +5,7 @@ import styles from './panel.module.css';
 
 /**
  * A section of the product panel with one row per publication, each closed until opened, which shows what
- * `renderOpen(itemId)` draws under it; several may be open at once. Nothing shows without publications.
+ * `renderOpen(itemId, publication)` draws under it; several may be open at once. Nothing shows without publications.
  *
  * Productos opens these per publication in its publication tree (catalog competition, wholesale prices); the product
  * panel lists them the same way so each publication reads only when asked.
@@ -13,7 +13,7 @@ import styles from './panel.module.css';
  * @param {object} props
  * @param {string} props.title The section's heading, also the start of each row's accessible name ("<title> de MLA…").
  * @param {Array<{item_id: string, title?: string}>} props.publications
- * @param {(itemId: string) => import('react').ReactNode} props.renderOpen
+ * @param {(itemId: string, publication: object) => import('react').ReactNode} props.renderOpen
  */
 export default function PublicationDisclosures({ title, publications, renderOpen }) {
   const [open, setOpen] = useState(() => new Set());
@@ -46,7 +46,7 @@ export default function PublicationDisclosures({ title, publications, renderOpen
                 <span className={styles.itemId}>{publication.item_id}</span>
                 <span className={styles.entryTitle}>{publication.title ?? 'Sin título'}</span>
               </button>
-              {isOpen && renderOpen(publication.item_id)}
+              {isOpen && renderOpen(publication.item_id, publication)}
             </li>
           );
         })}

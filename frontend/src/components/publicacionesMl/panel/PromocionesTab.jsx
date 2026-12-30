@@ -8,6 +8,8 @@ import { markPromoPulled, promoPulledRecently } from '../../promociones/promoPul
 import { usePromoFilterStore } from '../../../store/promoFilterStore';
 import { usePermisos } from '../../../contexts/PermisosContext';
 import { promocionesAPI } from '../../../services/api';
+import { useCostosTp } from '../costosTp';
+import MarkupSobreNote from './MarkupSobreNote';
 import styles from './panel.module.css';
 
 const plural = (count, one, many) => `${count} ${count === 1 ? one : many}`;
@@ -114,6 +116,7 @@ function ItemPromotions({ itemId, suggestedPromotionIds, promosCacheRef, onPromo
 export default function PromocionesTab({
   itemId,
   detail,
+  costoTp = detail?.row?.costo_tp,
   onPromoApplied,
   suggestedPromotionIds,
   competenciaOpen = false,
@@ -121,6 +124,7 @@ export default function PromocionesTab({
   onCompetenciaShownChange,
 }) {
   const { tienePermiso } = usePermisos();
+  const costosTp = useCostosTp();
   const canWritePromos = tienePermiso('promos.escribir');
   const [promosCacheRef] = useState(() => ({ current: new Map() }));
   const [catalogCacheRef] = useState(() => ({ current: new Map() }));
@@ -179,6 +183,7 @@ export default function PromocionesTab({
       <div className={showCol2 ? styles.promosLayoutWide : styles.promosLayout}>
         <div className={styles.promosCol}>
           <PromoFilterHeader promosCacheRef={promosCacheRef} />
+          <MarkupSobreNote costoTp={costoTp} />
           <div className={styles.promosToolbarRow}>
             {isCatalog && (
               <button
@@ -237,6 +242,7 @@ export default function PromocionesTab({
         {showCriterios && (
           <div className={styles.promosCompetenciaCol}>
             <h3 className={styles.promosCompetenciaTitle}>Criterios de aplicación</h3>
+            {costosTp && <p className={styles.note}>Los límites se comparan con el markup s/ Costo SI.</p>}
             <CriteriosAplicacionPanel key={`criterios-${itemId}`} mla={itemId} />
           </div>
         )}

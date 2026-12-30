@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { publicacionesMlAPI } from '../../../services/api';
+import { useCostosTpArgs } from '../costosTp';
 import { readDetail } from './detailModel';
 
 const LOADING = { itemId: null, raw: null, error: null };
@@ -15,6 +16,7 @@ const LOADING = { itemId: null, raw: null, error: null };
  * or late (selection moved on) answer changes nothing.
  */
 export function usePublicationDetail(itemId, { canSeeMargin }) {
+  const tpArgs = useCostosTpArgs();
   const [attempt, setAttempt] = useState(0);
   const [state, setState] = useState(LOADING);
   const selected = useRef(itemId);
@@ -27,7 +29,7 @@ export function usePublicationDetail(itemId, { canSeeMargin }) {
     selected.current = itemId;
     setState(LOADING);
     publicacionesMlAPI
-      .detail(itemId)
+      .detail(itemId, ...tpArgs)
       .then((response) => {
         if (current) setState({ itemId, raw: response.data ?? {}, error: null });
       })
@@ -37,20 +39,20 @@ export function usePublicationDetail(itemId, { canSeeMargin }) {
     return () => {
       current = false;
     };
-  }, [itemId, attempt]);
+  }, [itemId, attempt, tpArgs]);
 
   const reload = () => setAttempt((n) => n + 1);
 
   const refresh = useCallback(() => {
     const request = ++latestRefresh.current;
     publicacionesMlAPI
-      .detail(itemId)
+      .detail(itemId, ...tpArgs)
       .then((response) => {
         if (selected.current !== itemId || request !== latestRefresh.current) return;
         setState((current) => (current.itemId === itemId && !current.error ? { itemId, raw: response.data ?? {}, error: null } : current));
       })
       .catch(() => {});
-  }, [itemId]);
+  }, [itemId, tpArgs]);
 
   if (state.itemId !== itemId) return { status: 'loading', detail: null, error: null, reload, refresh };
   if (state.error) return { status: 'error', detail: null, error: state.error, reload, refresh };

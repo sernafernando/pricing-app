@@ -101,7 +101,8 @@ export default function useProductRows({ filters, pageSize, canSeeSales = false,
 
   const sort = headerSort(effectiveProductSortKeys(filters, permissions));
   // What the products are asked with: the selection does not restart the list.
-  const listKey = enabled ? JSON.stringify(buildProductsParams(filters, pageSize, permissions)) : '';
+  // "Costos TP" is not asked to `/products` (no markup of its own), but the publications it opened must be read again.
+  const listKey = enabled ? JSON.stringify([buildProductsParams(filters, pageSize, permissions), filters.costos_tp ?? '']) : '';
 
   const fetchPage = useCallback((key, node, offset) => {
     const { filters: current, pageSize: size, permissions: allowed } = latest.current;

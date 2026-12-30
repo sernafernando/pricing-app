@@ -160,3 +160,13 @@ export function markupConOffset(markup, costo) {
   const markupNuevo = (limpio / costo.costoAjustado - 1) * 100;
   return Math.round(markupNuevo * 100) / 100;
 }
+
+/**
+ * A stored markup (percent, over the costo SI) as the same net price leaves it over the Costo TP in pesos: null
+ * without a markup or without either cost in pesos.
+ */
+export function markupSobreCostoTp(markup, producto, costoTpARS, tipoCambio = null) {
+  const costoARS = costoSiEnPesos(producto, tipoCambio);
+  if (!costoARS || costoARS <= 0 || !costoTpARS || costoTpARS <= 0) return null;
+  return markupConOffset(markup, { costoARS, costoAjustado: costoTpARS });
+}

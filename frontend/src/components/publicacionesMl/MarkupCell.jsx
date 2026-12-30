@@ -9,7 +9,7 @@ const SISO_TITLE = { true: 'Con sell out al precio de hoy', false: 'Sin sell out
  * `ml_metricas.ver_ganancia`): today's price with the sell out the panel gives each unit. "Pendiente", as
  * Precios, when a unit cannot be priced (a missing rate or campaign base) and none has a value.
  */
-export function SisoMarkupCell({ siso }) {
+export function SisoMarkupCell({ siso, sobre = null }) {
   if (siso == null) return <span className={styles.empty}>—</span>;
   const pending = siso.pending ?? 0;
   if (siso.min == null || siso.max == null) {
@@ -34,18 +34,27 @@ export function SisoMarkupCell({ siso }) {
           ({pending} {pending === 1 ? 'pendiente' : 'pendientes'})
         </span>
       )}
+      {sobre && <span className={styles.note}>{sobre}</span>}
     </div>
   );
 }
 
-/** Markup of a publication (`row.markup`, only with `ml_metricas.ver_ganancia`). */
-export default function MarkupCell({ markup }) {
+/** Markup of a publication (`row.markup`, only with `ml_metricas.ver_ganancia`). `sobre`: with "Costos TP" on, the
+ * cost it is over (`markupSobre`), under the figure; a TP publication without that cost says so instead. */
+export default function MarkupCell({ markup, sobre = null }) {
   if (markup == null) return <span className={styles.empty}>—</span>;
   if (markup.min == null || markup.max == null) {
-    return (
+    const dash = (
       <span className={styles.empty} title={MARKUP_REASONS[markup.reason] ?? UNKNOWN_REASON}>
         —
       </span>
+    );
+    if (markup.reason !== 'sin_costo_tp') return dash;
+    return (
+      <div className={`${styles.stack} ${styles.stackEnd}`}>
+        {dash}
+        <span className={styles.note}>sin costo TP</span>
+      </div>
     );
   }
   const partial = markup.partial ?? 0;
@@ -62,6 +71,7 @@ export default function MarkupCell({ markup }) {
           (parcial)
         </span>
       )}
+      {sobre && <span className={styles.note}>{sobre}</span>}
     </div>
   );
 }

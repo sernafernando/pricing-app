@@ -6,6 +6,7 @@ import { APPLICABLE_PROMOTION_TYPES as WRITABLE_TYPES } from './applicablePromoT
 import { ML_PRICED_TYPES, promoDisplayPrice } from './promoDisplayPrice';
 import SellInOutMarkupExtra from './SellInOutMarkupExtra';
 import { sellInOutText } from './sellInOutMarkup';
+import { useCostosTpArgs } from '../publicacionesMl/costosTp';
 import styles from './promociones.module.css';
 
 function formatMoney(value) {
@@ -150,6 +151,9 @@ function feedbackForError(err, actionLabel = 'aplicar') {
  */
 function PromoApplyControl({ mla, promotion, onApplied, onReloadNeeded, label, initialStock }) {
   const { tienePermiso } = usePermisos();
+  const tpArgs = useCostosTpArgs();
+  // A write answers with the markup over the costo SI, also with "Costos TP" on: then it says so.
+  const writeSobre = tpArgs.length > 0 ? ' s/ Costo SI' : '';
   const [phase, setPhase] = useState('idle'); // idle | confirming | submitting | done
   const [feedback, setFeedback] = useState(null); // { tone, message } | null
   const [unavailable, setUnavailable] = useState(false);
@@ -242,7 +246,7 @@ function PromoApplyControl({ mla, promotion, onApplied, onReloadNeeded, label, i
         return;
       }
       promocionesAPI
-        .getMarkupParaPrecio(mla, numericPrice)
+        .getMarkupParaPrecio(mla, numericPrice, ...tpArgs)
         .then((res) => {
           setMarkup(res?.data?.nuestro_markup ?? null);
           setMarkupSellInOut(res?.data?.markup_sell_in_out ?? null);
@@ -263,6 +267,7 @@ function PromoApplyControl({ mla, promotion, onApplied, onReloadNeeded, label, i
     mla,
     promotion.min_discounted_price,
     promotion.max_discounted_price,
+    tpArgs,
   ]);
 
   const hasPermission = tienePermiso('promos.escribir');
@@ -442,7 +447,7 @@ function PromoApplyControl({ mla, promotion, onApplied, onReloadNeeded, label, i
 
   if (phase === 'repricing' && reprice) {
     const nuevoPrecio = formatMoney(reprice.precioActual);
-    const nuevoMarkup = formatMarkupPct(reprice.markupActual);
+    const nuevoMarkup = `${formatMarkupPct(reprice.markupActual)}${writeSobre}`;
     return (
       <span className={styles.applyConfirm}>
         <span className={styles.feedbackWarn}>
@@ -701,7 +706,7 @@ function PromoApplyControl({ mla, promotion, onApplied, onReloadNeeded, label, i
         <span role="alert" className={styles.priceAlert}>
           ML aplicó {formatMoney(priceAlert.precioAplicado)}{' '}
           <span className={markupClass(priceAlert.markupAplicado)}>
-            (markup {formatMarkupPct(priceAlert.markupAplicado)})
+            (markup {formatMarkupPct(priceAlert.markupAplicado)}{writeSobre})
           </span>
           , distinto del precio que confirmaste ({formatMoney(priceAlert.precioConfirmado)}).
           <button type="button" className={styles.priceAlertBtn} onClick={handleQuitarPromo}>

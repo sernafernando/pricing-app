@@ -22,6 +22,7 @@ export default function PreciosTab({ detail, canSeeMargin, onWritten, priceGroup
       permissions={pricePermissions(tienePermiso)}
       onWritten={onWritten}
       showCost={Boolean(canSeeMargin)}
+      costoTp={detail.row?.costo_tp ?? null}
       // A write elsewhere reloads the list (`version`): these prices are read again with it.
       readAgain={priceGroup?.version ?? 0}
     />

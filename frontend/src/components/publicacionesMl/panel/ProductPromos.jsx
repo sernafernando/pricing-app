@@ -18,7 +18,9 @@ export default function ProductPromos({ publications, onPromoApplied }) {
     <PublicationDisclosures
       title="Promociones"
       publications={publications}
-      renderOpen={(itemId) => <PromocionesTab itemId={itemId} onPromoApplied={onPromoApplied} />}
+      renderOpen={(itemId, publication) => (
+        <PromocionesTab itemId={itemId} costoTp={publication.costo_tp} onPromoApplied={onPromoApplied} />
+      )}
     />
   );
 }

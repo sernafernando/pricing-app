@@ -11,6 +11,7 @@ import { PRODUCT_FIGURES, PRODUCT_HEADER_FIGURES } from './productFigures';
 import { productHeaderFigures } from './panel/productHeaderFigures';
 import { describeLoadError } from './loadErrors';
 import MarkupCell from './MarkupCell';
+import { markupSobre, useCostosTp } from './costosTp';
 import { UnitsCell } from './MetricsCells';
 import PublicationStatusPill from './PublicationStatusPill';
 import PanelFigures from './panel/PanelFigures';
@@ -195,6 +196,7 @@ export default function ProductPanel({
 }) {
   const { summary, items, loading, error, reload, loadMore, hasMore } = useProductPanel(filters, productKey);
   const { tienePermiso } = usePermisos();
+  const costosTp = useCostosTp();
   // The tree's caches, as Productos keeps them: per panel, keyed by product and filters.
   const mlasCacheRef = useRef(new Map());
   const promosCacheRef = useRef(new Map());
@@ -300,6 +302,8 @@ export default function ProductPanel({
                 permissions={pricePermissions(tienePermiso)}
                 onWritten={onListReload}
                 showCost={canSeeMargin}
+                // "Costos TP" on: the one its TP store publications bring (same product, same cost).
+                costoTp={items.find((item) => item.costo_tp?.estado === 'ok' || item.costo_tp?.estado === 'sin_costo')?.costo_tp ?? null}
               />
               {productItemId != null && <ProductEnvioChoice key={`envio-${productItemId}`} productItemId={productItemId} onSaved={onListReload} />}
               <ProductCuotasConfig key={productItemId} productItemId={productItemId} onRecalculated={onPricesChanged} />
@@ -362,7 +366,7 @@ export default function ProductPanel({
                               {canSeeMargin && (
                                 <span className={styles.figure}>
                                   <span className={styles.figureLabel}>Markup</span>
-                                  <MarkupCell markup={item.markup} />
+                                  <MarkupCell markup={item.markup} sobre={markupSobre(costosTp, item.costo_tp)} />
                                 </span>
                               )}
                             </span>

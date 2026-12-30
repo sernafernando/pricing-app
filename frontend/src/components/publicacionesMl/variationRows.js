@@ -28,6 +28,8 @@ export function readVariation(raw, { canSeeMargin }) {
   const cost = canSeeMargin ? (raw.costo ?? null) : null;
   return {
     id: raw.variation_id,
+    // "Costos TP" on, a TP store publication: the Costo TP of this variation's own product.
+    costoTp: canSeeMargin ? (raw.costo_tp ?? null) : null,
     sku: link.codigo ?? raw.seller_sku ?? null,
     attributes: (raw.attributes ?? [])
       .filter((attribute) => attribute.value != null)

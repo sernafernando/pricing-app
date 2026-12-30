@@ -87,6 +87,8 @@ export function readGroupsPage(data, { canSeeMargin }) {
 function filterParams(filters) {
   const params = buildItemsParams(filters, 0, { canSeeMargin: false });
   for (const key of ['orden', 'dir', 'limit', 'offset']) delete params[key];
+  // "Costos TP" is no filter: the nodes' and the leaves' markups follow it (empty without ml_metricas.ver_ganancia).
+  if (filters.costos_tp) params.costos_tp = true;
   return params;
 }
 

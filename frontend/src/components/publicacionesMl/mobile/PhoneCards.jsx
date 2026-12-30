@@ -1,4 +1,6 @@
 import MarkupCell from '../MarkupCell';
+import CostoTpCell from '../CostoTpCell';
+import { markupSobre, useCostosTp } from '../costosTp';
 import PublicationStatusPill from '../PublicationStatusPill';
 import PromoAplicadaBadge from '../PromoAplicadaBadge';
 import UnpublishedBadge from '../UnpublishedBadge';
@@ -37,6 +39,7 @@ function Meta({ parts, children }) {
 /** A publication: thumbnail, title, MLA · tipo · tienda and its state; Ventas 30D, Markup, Stock (+ Full), Ageing. */
 export function PublicationCard({ item, canSeeSales, canSeeMargin, selected = false, onSelect }) {
   const full = item.stock?.full;
+  const costosTp = useCostosTp();
   return (
     <button type="button" className={styles.card} aria-current={selected || undefined} onClick={() => onSelect(item)}>
       <span className={styles.top}>
@@ -59,7 +62,12 @@ export function PublicationCard({ item, canSeeSales, canSeeMargin, selected = fa
         )}
         {canSeeMargin && (
           <Figure label="Markup">
-            <MarkupCell markup={item.markup} />
+            <MarkupCell markup={item.markup} sobre={markupSobre(costosTp, item.costo_tp)} />
+          </Figure>
+        )}
+        {canSeeMargin && item.costo_tp && (
+          <Figure label="Costo TP">
+            <CostoTpCell costoTp={item.costo_tp} />
           </Figure>
         )}
         <Figure label="Stock">

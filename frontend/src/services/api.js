@@ -316,7 +316,8 @@ export const equiposAPI = {
 };
 
 export const promocionesAPI = {
-  getPromocionesItem: (mlaId) => api.get(`/promociones/item/${mlaId}`),
+  // `params` here, in the markup and in the catalog competition: `{ costos_tp: true }` (Publicaciones ML's "Costos TP").
+  getPromocionesItem: (mlaId, params) => api.get(`/promociones/item/${mlaId}`, ...(params ? [{ params }] : [])),
   // Asked only after an EMPTY mirror rendered: does ML agree there are no
   // active promos? { sin_promos_confirmado, promos_en_ml }. Never errors
   // server-side (failures come back as sin_promos_confirmado=false).
@@ -345,7 +346,8 @@ export const promocionesAPI = {
   deletePromocionItem: (mlaId, params) => api.delete(`/promociones/item/${mlaId}`, { params }),
   // Seller markup for a candidate price (used by the manual price input on
   // SELLER_CAMPAIGN/DEAL apply controls). Returns { price, nuestro_markup }.
-  getMarkupParaPrecio: (mlaId, price) => api.get(`/promociones/item/${mlaId}/markup`, { params: { price } }),
+  getMarkupParaPrecio: (mlaId, price, params) =>
+    api.get(`/promociones/item/${mlaId}/markup`, { params: { price, ...params } }),
   // Per-MLA promo refresh (panel open + manual button; requires promos.ver):
   // triggers a read-reconcile of the
   // promo mirror via the ml-webhook proxy (PROMOS ONLY — never touches the
@@ -358,7 +360,8 @@ export const promocionesAPI = {
   // explicit refresh below does, and only for the ONE given MLA (no
   // refresh-all, no per-product refresh — the ML throttle (~6.6 req/s) is
   // shared with sales-webhook processing).
-  getCompetenciaCatalogo: (mlaId) => api.get(`/promociones/catalogo-competencia/${mlaId}`),
+  getCompetenciaCatalogo: (mlaId, params) =>
+    api.get(`/promociones/catalogo-competencia/${mlaId}`, ...(params ? [{ params }] : [])),
   refreshCompetenciaCatalogo: (mlaId) => api.post(`/promociones/catalogo-competencia/${mlaId}/refresh`),
   // The sellers list the side panel read from ML's `/p/{cpid}/s` page (owner L54/L55): stored for every catalog
   // publication of ours in that catalog. Sent by `useSidePanelCatalogCapture`.
@@ -1080,9 +1083,10 @@ export const publicacionesMlAPI = {
   saveProductEnvio: (productItemId, body) => api.put(`/ml-publications/products/${productItemId}/envio`, body),
   // The variations of one publication, for its expanded row. Fetched when the
   // row is opened, never with the page.
-  variations: (itemId) => api.get(`/ml-publications/view/items/${encodeURIComponent(itemId)}/variations`),
+  variations: (itemId, params) =>
+    api.get(`/ml-publications/view/items/${encodeURIComponent(itemId)}/variations`, ...(params ? [{ params }] : [])),
   // Everything about one publication, for the side panel (`ItemDetail`).
-  detail: (itemId) => api.get(`/ml-publications/view/items/${encodeURIComponent(itemId)}`),
+  detail: (itemId, params) => api.get(`/ml-publications/view/items/${encodeURIComponent(itemId)}`, ...(params ? [{ params }] : [])),
   // One page of a publication's real events, newest first (`ml_item_events`).
   // `params`: `{ cursor, limit }`, the cursor being the opaque `next_cursor` of the previous page.
   events: (itemId, params) =>

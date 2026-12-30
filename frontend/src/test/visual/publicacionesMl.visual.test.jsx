@@ -761,6 +761,49 @@ describe('Publicaciones ML with markup and an expanded row (visual)', () => {
         screen.unmount();
       });
 
+      it(`${width}x${height} ${theme}: "Costos TP" adds its column and says under each markup which cost it is over`, async () => {
+        const costoTp = (extra) => ({ estado: 'ok', amount: 44.5, currency: 'USD', tipo_cambio: 1520, costo_ars: 67640, es_lista_gbp: false, ...extra });
+        const markup = (value) => ({ min: value, max: value, worst: value, any_negative: false, reason: value == null ? 'sin_costo_tp' : 'ok', partial: 0, ads: null });
+        const costs = [costoTp(), undefined, costoTp({ amount: 10.2, costo_ars: 15504, es_lista_gbp: true }), { estado: 'sin_costo' }];
+        const items = MARGIN_ITEMS.map((item, i) => {
+          const cost = costs[i % costs.length];
+          const row = { ...item, costo_si: { costo: 38, moneda: 'USD', fuente: 'costo_si', costo_ars: 57760 } };
+          if (cost) row.costo_tp = cost;
+          return cost?.estado === 'sin_costo' ? { ...row, markup: markup(null) } : row;
+        });
+        preciosAPI.obtenerProducto.mockResolvedValue({
+          data: { ...PRODUCTO_CON_REBATE_Y_OFERTA, costo: 38, moneda_costo: 'USD', costo_si: { costo: 38, moneda: 'USD', fuente: 'costo_si', costo_ars: 57760 } },
+        });
+        publicacionesMlAPI.detail.mockResolvedValue({ data: { ...DETAIL_LINKED_MARGIN, row: { ...DETAIL_LINKED_MARGIN.row, costo_tp: costoTp() } } });
+        const response = { ...MARGIN_RESPONSE, items };
+        const screen = await renderMarginPage({ width, height, theme, entry: '/ml-publicaciones?costos_tp=1', response });
+        const scroller = scrollerOf();
+        await expect.element(screen.getByRole('switch', { name: 'Costos TP' })).toBeChecked();
+        const cells = [...scroller.querySelectorAll('tbody td[data-column="costo_tp"]')];
+        expect(cells.slice(0, 4).map((td) => td.textContent)).toEqual(['USD 44,50', '—', 'USD 10,20lista GBP', 'sin costo TP']);
+        const markups = [...scroller.querySelectorAll('tbody td[data-column="markup"]')].slice(0, 4).map((td) => td.textContent);
+        expect(markups.map((text) => text.replace(/^[-–—\d.,% ]+/, ''))).toEqual(['(parcial)s/ Costo TP', 's/ Costo SI', 's/ Costo TP', 'sin costo TP']);
+        expect(wrapped(scroller.querySelectorAll('tbody td:is([data-column="costo_tp"], [data-column="markup"]) span'))).toEqual([]);
+        expect(overflowingCells(scroller)).toEqual([]);
+        expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(width);
+        if (PRODUCT_SHOTS_DIR) {
+          showColumn(scroller, scroller.querySelector('thead th[data-column="costo_tp"]'));
+          await page.screenshot({ path: `${PRODUCT_SHOTS_DIR}/costos-tp-lista-${width}-${theme}.png`, element: scroller });
+        }
+        screen.unmount();
+
+        const panel = await renderMarginPage({ width, height, theme, entry: '/ml-publicaciones?costos_tp=1&sel=MLA1100000001&tab=precios', response });
+        const prices = panel.getByRole('table', { name: 'Precios por plan' });
+        await expect.element(prices).toBeVisible();
+        expect(prices.element().querySelectorAll('[data-col="markup-tp"]').length).toBeGreaterThan(0);
+        expect(wrapped(prices.element().querySelectorAll('[data-col="markup-tp"], [data-col="markup"]'))).toEqual([]);
+        if (PRODUCT_SHOTS_DIR) {
+          const content = prices.element().closest('[role="tabpanel"]') ?? prices.element();
+          await page.screenshot({ path: `${PRODUCT_SHOTS_DIR}/costos-tp-panel-${width}-${theme}.png`, element: content });
+        }
+        panel.unmount();
+      });
+
       it(`${width}x${height} ${theme}: the clásica "markup con offsets" sits under its markup, on one line, inside the cell`, async () => {
         offsetsGananciaAPI.vigentes.mockResolvedValue({ data: [{ id: 1, tipo_offset: 'porcentaje_costo', porcentaje: 10, marca: 'TP-LINK' }] });
         preciosAPI.tipoCambioActual.mockResolvedValue({ data: { venta: 1000 } });

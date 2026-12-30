@@ -12,7 +12,7 @@ Gestiona todas las publicaciones de Mercado Libre: verlas, filtrarlas, ordenarla
 
 ## Cómo se usa
 
-Arriba dice **Publicaciones ML**, con el **preset** activo a la derecha del título, y, debajo, la barra de acciones en un solo renglón: a la izquierda la vista (**Producto**, **Publicaciones**, **Precios** o **Agrupado**), **Acciones masivas** y **Pausar / activar**; a la derecha **Columnas**, **Indicadores** y **Filas finas** (solo el ícono: el nombre aparece al pasar el mouse), **Exportar** (CSV), **Exportar a Sheets** (si está habilitado) y **Listas de precios**. Todos los botones tienen un borde gris fino; un botón prendido (**Filas finas**, **Auto-recalcular**) se marca en azul.
+Arriba dice **Publicaciones ML**, con el **preset** activo a la derecha del título, y, debajo, la barra de acciones en un solo renglón: a la izquierda la vista (**Producto**, **Publicaciones**, **Precios** o **Agrupado**), **Acciones masivas** y **Pausar / activar**; a la derecha **Costos TP** (con permiso para ver la ganancia), **Columnas**, **Indicadores** y **Filas finas** (solo el ícono: el nombre aparece al pasar el mouse), **Exportar** (CSV), **Exportar a Sheets** (si está habilitado) y **Listas de precios**. Todos los botones tienen un borde gris fino; un botón prendido (**Filas finas**, **Auto-recalcular**) se marca en azul.
 
 Debajo está la barra de filtros: búsqueda por producto/SKU/MLA/marca, vista (Producto/Publicaciones/Precios/Agrupado), dimensión (en agrupado), estado, tienda, presencia (rebate/oferta/web transf/tienda nube/out of cards, precio, altas en el ERP, ingresos, estado MLA), tipo, vínculo, stock, color, productos, auditoría, promos, precios mayoristas y markup.
 
@@ -34,7 +34,7 @@ En una pantalla de celular (hasta 768 px de ancho) la pantalla cambia para poder
 
 - Arriba: la búsqueda, la vista (**Producto**, **Publicaciones** o **Agrupado**; **Precios** queda para la computadora) y una fila de botones que se desliza de costado: **Filtros** (con cuántos hay puestos) y los atajos **Activas**, **Pausadas**, **Markup negativo** (con permiso para ver la ganancia), **Sin stock ERP** y **Full**.
 - **Filtros** abre una hoja desde abajo con todos los filtros de la computadora. **Limpiar** los saca y **Ver N publicaciones** cierra la hoja.
-- El botón **⋯** de arriba a la derecha tiene **Pausar / activar**, las acciones masivas y la exportación a CSV o Sheets.
+- El botón **⋯** de arriba a la derecha tiene **Costos TP** (con permiso para ver la ganancia), **Pausar / activar**, las acciones masivas y la exportación a CSV o Sheets.
 - Los indicadores se deslizan de costado, con el período arriba.
 - Cada publicación es una tarjeta: foto, título, MLA, tipo, tienda y estado; **Ventas 30D**, **Markup**, **Stock** (el del ERP, con el de Full al lado) y **Ageing**, y cuántas variaciones tiene. Los precios no están en la tarjeta: se ven en el panel. En la vista **Producto**, una tarjeta por producto.
 - **Ordenar** elige la columna y la flecha de al lado cambia el sentido. **Cargar 20 más**, abajo de todo, trae las 20 publicaciones siguientes.
@@ -51,6 +51,13 @@ Los filtros de **Producto** (marca, categoría, subcategoría y PM) funcionan co
 Columnas: configurables con el selector de columnas (incluye código, descripción, marca, stock, costos, precios, markups, etc.).
 
 Los markups de **Publicaciones ML** (las columnas, el panel, la pestaña **Promos**, **Hay candidatas mejores** y la competencia de catálogo) se calculan sobre el **costo SI** del producto, en su moneda; si el producto no tiene costo SI, sobre el costo de lista. Un costo en dólares sin ningún dólar cargado deja el markup vacío en vez de un número inventado.
+
+**Costos TP** (con permiso para ver la ganancia; empieza destildado): con el tilde puesto, las publicaciones de la tienda TP-Link calculan el markup sobre el **costo TP** de hoy de su producto, y las de las otras tiendas siguen sobre el costo SI. Es solo para ver: no cambia ningún precio. El tilde queda en el link de la pantalla.
+
+- Aparece la columna **Costo TP**, en su moneda (con el mouse encima, en pesos y con el dólar usado). **lista GBP**: el producto no está en la lista TP-Link y se usa el costo de la lista de GBP. **sin costo TP**: no está en ninguna de las dos; el markup queda en «—», nunca se usa otro costo en su lugar. **por variación**: sus variaciones son de productos distintos; al expandir la fila cada una muestra el suyo. Una publicación de otra tienda muestra «—».
+- Debajo de cada markup dice sobre qué costo está: **s/ Costo TP** o **s/ Costo SI**. Vale para **Actual** y **Actual c/ SO**, las variaciones, **Agrupado**, el encabezado del panel, **Rentabilidad**, las promos (también la vista previa al aplicar una) y la competencia de catálogo. Los filtros y el orden por markup y el **Exportar** usan ese mismo markup.
+- Pestaña **Precios** del panel: cada precio muestra el markup **s/ TP** y **s/ SI**, y arriba el costo TP con sus pesos y el dólar. El markup que fijás para calcular un precio, **c/ offset** y **c/ SO** siguen sobre el costo SI.
+- No cambian con el tilde: **Hay mejores** (se elige y se muestra sobre el costo SI, y los límites de **Criterios de aplicación** se comparan con ese markup), los markups **Real 30D**, los de la vista **Precios** y los precios mayoristas (**PxQ**).
 
 Markup con sell out (las columnas **c/ SO**): en el grupo **Markup**, al lado de cada markup va su versión con sell out, visibles desde el principio (se ocultan, se mueven y se guardan en las vistas como cualquier columna, y se puede ordenar por ellas). El sell out se suma a la ganancia y el markup se calcula sobre el costo SI. El sell in no se resta del costo: ya está dentro del costo SI, así que estas columnas solo suman el sell out.
 

@@ -15,6 +15,7 @@ import {
   COFUNDED_PROMOTION_TYPES as CO_FUNDED_TYPES,
 } from './applicablePromoTypes';
 import styles from './promociones.module.css';
+import { useCostosTpArgs } from '../publicacionesMl/costosTp';
 import { TYPE_BADGE_CLASS, formatCoFundedCost, formatDateRange, formatMarkup, formatPercentage, formatPrice, formatShortDate, markupToneClass } from './promoRowFormat';
 
 // A row older than this reads as stale (ML recalculates SMART/PRICE_MATCHING
@@ -165,7 +166,8 @@ function MlaPromocionesPanel({
   // mirror. The cache is still WRITTEN — the promo filter bar derives its types from those
   // entries — so bypassing it is not an option, only re-reading it is.
   //
-  const readMirror = useCallback((id) => promocionesAPI.getPromocionesItem(id).then((r) => r.data), []);
+  const tpArgs = useCostosTpArgs();
+  const readMirror = useCallback((id) => promocionesAPI.getPromocionesItem(id, ...tpArgs).then((r) => r.data), [tpArgs]);
 
   // Whether this mount should pull from ML is the PARENT's call, because only it knows why the panel
   // is mounting: a user opening it (pull), a global "Expandir todo" mounting twenty at once (do not —
