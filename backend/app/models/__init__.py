@@ -403,6 +403,7 @@ from app.models.supplier_order import (
     SupplierOrderTrash,
     TrialSupplier,
 )
+from app.models.cancelled_parcel_mark import CancelledParcelMark
 from app.models.sale_unit import SaleUnit
 from app.models.venta_pedido import VentaDocumento, VentaDocumentoLinea, VentaPedido, VentaPedidoLinea
 
@@ -444,6 +445,7 @@ __all__ = [
     "TbItemSerial",
     "TbItemTransactionSerial",
     "SerialUnit",
+    "CancelledParcelMark",
     "SaleUnit",
     "Notificacion",
     "NotificacionSuscripcion",
