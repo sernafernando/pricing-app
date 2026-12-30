@@ -46,6 +46,10 @@ El **Costo SI** se puede pisar desde la ficha, como una carga manual de costo en
 
 - Los campos van agrupados por componente, cada grupo con cuántos tiene completos. Cada campo dice de dónde salió: **ML** (la publicación ganadora), **ERP** (el nombre del producto), **Combo** (los componentes de la PC) o **Manual** (cargado a mano). Mientras no guardes, lo que escribiste dice **Manual · sin guardar**.
 - Marcá **No aplica** en un campo que no corresponde (por ejemplo, la placa de video dedicada de una notebook que no tiene): queda vacío pero cuenta como completo.
+- **Fijar** deja un dato como está: la carga automática ya no lo toca. Se guarda en el momento, sin **Guardar**, y debajo queda el candado con quién lo fijó y cuándo. Lo que se escribe a mano queda fijo al guardarlo. **Fijo · a mano** es un dato cargado antes de que se anotara quién lo hizo.
+- **Soltar** lo deshace: el dato vuelve a ser automático y toma en el momento lo que dicen hoy las publicaciones y el título. Si ya nadie lo dice, vuelve el dato automático que tenía antes; si quedaría vacío, no se suelta y avisa.
+- Fijar y soltar un dato de una base también vale para las variantes que la siguen, que muestran **Fijo en la base**. En la variante no se fija: se hace en la base.
+- **Fijar** y **Soltar** requieren el permiso de editar specs.
 - **Precargar de nuevo** vuelve a leer el producto de Mercado Libre, del nombre del ERP y del combo. Lo cargado a mano y lo marcado como **No aplica** no se pisa.
 - Si el título de GBP dice **FDOS** o **FreeDOS**, el sistema es **FreeDOS**, aunque Mercado Libre diga otra cosa. Solo lo cambia una carga a mano.
 - La carga automática de cada noche **nunca vacía un dato** que ya estaba: si la publicación o el título dejan de decirlo, queda el que había. La excepción es el dato de otro componente: si cambia el procesador, el sistema o la placa de video, no queda el modelo o la edición del anterior.

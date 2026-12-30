@@ -1,8 +1,8 @@
 """Coupon campaigns in `GET /api/ml-metricas/board` and its CSV (ml-coupon-campaigns S4, S5b).
 
 Owner (corrected 2026-12-11): "hoy ya los restamos los cupones en cada operación, el problema es los cupones que nos
-pagan y esos hay que sumarlos". Total Gauss already has the seller-funded coupon taken off; "Ganancia con cupones" =
-Total Gauss + the coupon campaigns' aportes (income: they ADD), "Markup con cupones" from it. Profit figures: present
+pagan y esos hay que sumarlos". Total Gauss already has the seller-funded coupon taken off; "Total Gauss c/ SO y cupones" =
+Total Gauss + the coupon campaigns' aportes (income: they ADD), its markup from it. Profit figures: present
 only with `ml_metricas.ver_ganancia`, never for `tplink.solo`; "Costos TP" composes (a TP operation's profit is its
 TP one, the aporte added to it).
 
@@ -22,9 +22,11 @@ import pytest
 from app.models.ml_ads import MlAdsCampaignContribution
 from app.models.ml_coupon_campaign import MlCouponCampaign
 from app.models.ml_order_discounts import MlOrderDiscountLine
+from app.models.ml_orders_ops import MlOrderItemOps
 from app.models.ml_order_metrics import MlOrderMetrics
 from app.models.ml_payments import MlPaymentCharge
 from app.models.ml_tienda_oficial import MlTiendaOficial
+from app.services.ml_ventas_desglose.iva import CONCEPTO_CUPON_VENDEDOR, descomponer_neto
 from tests.integration.test_ml_metricas_board_router import (  # noqa: F401 -- fixtures
     URL,
     _frozen_clock,
@@ -33,6 +35,7 @@ from tests.integration.test_ml_metricas_board_router import (  # noqa: F401 -- f
     _pub,
     bg_sessions,
 )
+from tests.integration import test_ml_metricas_board_sell_in_out_router as sell_seed
 from tests.integration.test_ml_metricas_board_tplink_solo_router import _all_keys
 from tests.services.ml_daily_metrics.seed import Line, seed_sale
 
@@ -160,7 +163,72 @@ class TestWithTheProfitView:
     def test_the_kpi_strip_sums_them(self, client, admin_auth_headers) -> None:
         kpis = _get(client, admin_auth_headers)["kpis"]
 
-        assert kpis["cupones"] == {"cupon_aportes": 10.0, "total_gauss": 75.0, "markup_pct": 37.5}
+        assert kpis["cupones"] == {
+            "cupon_aportes": 10.0,
+            "total_gauss": 75.0,
+            "markup_pct": 37.5,
+            "cupon_costo": 20.0,
+            "a_cargo_nuestro": 10.0,
+        }
+
+    @pytest.mark.parametrize(
+        ("aporte_pct", "aportes", "a_cargo"),
+        [(None, 0.0, 20.0), ("50", 10.0, 10.0), ("100", 20.0, None)],
+        ids=["nobody pays", "a part is paid", "all is paid"],
+    )
+    def test_what_the_coupons_leave_on_us_never_changes_the_total(
+        self, client, admin_auth_headers, db, aporte_pct, aportes, a_cargo
+    ) -> None:
+        """Owner 30/12: "si es negativo no aporta...", "claro, tiene que ser así y el total con cupones representar
+        eso": the coupon is already off Total Gauss once, so what is left on us is told, never taken off again."""
+        contribution = db.query(MlAdsCampaignContribution).one()
+        if aporte_pct is None:
+            db.delete(contribution)
+        else:
+            contribution.value = Decimal(aporte_pct)
+        db.commit()
+
+        kpis = _get(client, admin_auth_headers)["kpis"]
+        card = kpis["cupones"]
+
+        assert (card["cupon_aportes"], card["cupon_costo"], card["a_cargo_nuestro"]) == (aportes, 20.0, a_cargo)
+        # The two sales made 65 with the coupon of 20 taken off: 85 without it.
+        assert kpis["total_gauss"]["value"] == 65.0
+        without_coupons = 85.0
+        assert without_coupons - card["cupon_costo"] + card["cupon_aportes"] == card["total_gauss"]
+        assert without_coupons - (a_cargo or 0) == card["total_gauss"]
+
+    def test_with_no_coupon_in_the_filtered_sales_nothing_is_on_us(self, client, admin_auth_headers) -> None:
+        card = _get(client, admin_auth_headers, q="Switch")["kpis"]["cupones"]
+
+        assert (card["cupon_aportes"], card["cupon_costo"], card["a_cargo_nuestro"]) == (0.0, 0.0, None)
+
+    def test_a_coupon_ml_paid_is_no_cost_of_ours(self, client, admin_auth_headers, db) -> None:
+        # ML's part never bills a `coupon_fee`: its other coupon charges are on the payment and are not ours.
+        payment = db.query(MlPaymentCharge.payment_id).filter(MlPaymentCharge.name == "coupon_fee").scalar()
+        db.add(MlPaymentCharge(payment_id=payment, name="coupon_rebate", type="coupon", amount=7, refunded=0))
+        db.commit()
+
+        assert _get(client, admin_auth_headers)["kpis"]["cupones"]["cupon_costo"] == 20.0
+
+    @pytest.mark.parametrize(("refunded", "costo", "a_cargo"), [("4", 16.0, 6.0), ("15", 5.0, None)])
+    def test_the_cost_is_the_coupon_total_gauss_takes_off(
+        self, client, admin_auth_headers, db, refunded, costo, a_cargo
+    ) -> None:
+        """Same base as the net of the sale (no IVA, less what ML gave back). Contributions above it leave nothing
+        on us: never a line with the sign turned around."""
+        charge = db.query(MlPaymentCharge).filter(MlPaymentCharge.name == "coupon_fee").one()
+        charge.refunded = Decimal(refunded)
+        db.commit()
+        order_id = charge.payment_id // 10
+
+        card = _get(client, admin_auth_headers)["kpis"]["cupones"]
+
+        parts = [
+            c for c in descomponer_neto(db, [order_id])[order_id].componentes if c.concepto == CONCEPTO_CUPON_VENDEDOR
+        ]
+        assert -sum(c.base for c in parts) == Decimal(str(card["cupon_costo"])) == Decimal(str(costo))
+        assert card["a_cargo_nuestro"] == a_cargo
 
     def test_the_publications_and_the_group_nodes_carry_them(self, client, admin_auth_headers) -> None:
         subs = _get(client, admin_auth_headers, "/products/11/publications")
@@ -177,6 +245,27 @@ class TestWithTheProfitView:
         assert rows["11"]["cupones"] == {"cupon_aportes": 10.0, "total_gauss": 80.0, "markup_pct": 160.0}
         assert rows["12"]["cupones"]["total_gauss"] == 35.0
 
+    def test_the_total_starts_from_the_one_with_sell_out_in_both_cost_modes(
+        self, client, admin_auth_headers, db, admin_user
+    ) -> None:
+        """Owner 30/12: "el total con sell out - cupones en cupones": 11 also has a sell out of 5."""
+        sell_seed._USUARIO[0] = admin_user.id
+        ref = db.query(MlOrderItemOps.id).filter(MlOrderItemOps.item_id == "MLA1").scalar()
+        sell_seed._consumos(db, ref, sell_out=[(sell_seed._campana(db, "ARS"), "5", None)])
+        db.commit()
+
+        for params, row, kpis in (
+            # Our costs: 30 + 5 + 10 over 100; both sales, 80 over 200.
+            ({}, (45.0, 45.0), (80.0, 40.0)),
+            # "Costos TP": 11 is a TP sale, 70 + 5 + 10 over its TP cost of 50; both, 120 over 150.
+            ({"costos_tp": "true"}, (85.0, 170.0), (120.0, 80.0)),
+        ):
+            body = _get(client, admin_auth_headers, **params)
+            for shown, expected in ((_by_key(body)["11"], row), (body["kpis"], kpis)):
+                card = shown["cupones"]
+                assert (card["total_gauss"], card["markup_pct"]) == expected
+                assert card["total_gauss"] == shown["sell_in_out"]["total_gauss"] + card["cupon_aportes"]
+
     @pytest.mark.parametrize(
         ("sort", "params"),
         [("total_gauss_cupones", {}), ("markup_cupones", {}), ("markup_cupones", {"costos_tp": "true"})],
@@ -192,8 +281,11 @@ class TestWithTheProfitView:
         header, lines = _csv(client, admin_auth_headers)
         row = dict(zip(header, next(line for line in lines if "Router AX55" in line)))
 
-        assert header[header.index("Markup c/ SO %") + 1 :][:2] == ["Ganancia con cupones", "Markup con cupones %"]
-        assert (row["Total Gauss"], row["Ganancia con cupones"], row["Markup con cupones %"]) == (
+        assert header[header.index("Markup c/ SO %") + 1 :][:2] == [
+            "Total Gauss c/ SO y cupones",
+            "Markup c/ SO y cupones %",
+        ]
+        assert (row["Total Gauss"], row["Total Gauss c/ SO y cupones"], row["Markup c/ SO y cupones %"]) == (
             "30,00",
             "40,00",
             "40,00",
@@ -212,7 +304,7 @@ class TestWithoutTheProfitView:
         assert all(row["cupones"] is None for row in body["rows"])
         assert body["kpis"]["cupones"] is None
         header, _ = _csv(client, admin_auth_headers)
-        assert "Ganancia con cupones" not in header
+        assert "Total Gauss c/ SO y cupones" not in header
         for sort in ("total_gauss_cupones", "markup_cupones"):
             assert client.get(URL, params={"sort": sort}, headers=admin_auth_headers).status_code == 403
 
@@ -224,7 +316,7 @@ def test_tplink_solo_never_gets_them(client, admin_auth_headers, db, rol_admin, 
     body = _get(client, admin_auth_headers)
     assert body["rows"] and "cupones" not in _all_keys(body)
     header, _ = _csv(client, admin_auth_headers)
-    assert not {"Ganancia con cupones", "Markup con cupones %"} & set(header)
+    assert not {"Total Gauss c/ SO y cupones", "Markup c/ SO y cupones %"} & set(header)
     for sort in ("total_gauss_cupones", "markup_cupones"):
         assert client.get(URL, params={"sort": sort}, headers=admin_auth_headers).status_code == 422
 
@@ -254,7 +346,7 @@ def _real_sale(db, product, mla, *, coupon_fee: str) -> int:
 
 class TestThroughTheRealOrderMetricsPath:
     """verify-2645: with a real `coupon_fee` of 20, Total Gauss is already net of it (subtracted once) and Ganancia
-    con cupones is that Total Gauss plus the coupon aporte."""
+    con cupones is that Total Gauss (no sell out here) plus the coupon aporte."""
 
     @pytest.fixture(autouse=True)
     def _sales(self, db, rol_admin, cupones):

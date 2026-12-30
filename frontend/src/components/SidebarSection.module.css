@@ -156,6 +156,12 @@
   background: var(--tone-info-bg);
 }
 
+.badge[data-visited='true'] {
+  color: var(--tone-neutral-fg);
+  background: var(--tone-neutral-bg);
+  border-color: var(--tone-neutral-border);
+}
+
 /* Personal menu (ODD menu-personal): the chosen home page's mark, and the edit mode rows. */
 .inicioMarca {
   flex-shrink: 0;

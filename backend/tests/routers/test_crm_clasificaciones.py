@@ -13,6 +13,7 @@ import pytest
 from app.mcp import tools as mcp_tools
 from app.models.anura import AnuraLlamada
 from app.models.auditoria import Auditoria, TipoAccion
+from app.core.constants import SYSTEM_USERNAME
 from app.models.crm_clasificacion import CrmClasificacion
 from app.models.rrhh_empleado import RRHHEmpleadoInterno
 from app.models.whatsapp import WhatsappChat, WhatsappPhone
@@ -345,6 +346,70 @@ class TestConversaciones:
         assert _clasificar_chat(client, auth_headers, "2026-12-08", chat_id, None).json()["tipo"] is None
         assert db.query(CrmClasificacion).count() == 0
 
+    @pytest.mark.parametrize("own_mark", [True, False])
+    def test_a_class_and_the_inbox_mark_live_together(
+        self, client, db, auth_headers, active_user, admin_user, cargar, chats, own_mark
+    ):
+        """A chat closed in the WhatsApp inbox takes a class all the same; changing or clearing the class never touches
+        the mark, and the day counts the class once."""
+        conversacion = _conversacion(db, active_user.id)
+        chats.append(conversacion)
+        chat_id = conversacion.whatsapp_chat_id
+        marker = active_user if own_mark else admin_user
+        db.add(
+            CrmClasificacion(
+                usuario_id=marker.id,
+                fecha=date(2026, 12, 8),
+                origen="whatsapp",
+                whatsapp_chat_id=chat_id,
+                tipo="no_correspondia",
+                clasificado_por=marker.id,
+            )
+        )
+        db.commit()
+
+        def stored() -> list[str]:
+            return sorted(c.tipo for c in db.query(CrmClasificacion))
+
+        for tipo in ("cotizacion", "seguimiento"):
+            r = _clasificar_chat(client, auth_headers, "2026-12-08", chat_id, tipo)
+            assert (r.status_code, r.json()["tipo"], r.json()["marcado_por"]) == (200, tipo, None), r.text
+            assert stored() == sorted(["no_correspondia", tipo])
+        (item,) = client.get(ITEMS.format("2026-12-08"), headers=auth_headers).json()["items"]
+        assert (item["tipo"], item["pendiente"]) == ("seguimiento", False)
+        dia = client.get(DIA.format("2026-12-08"), headers=auth_headers).json()
+        assert (dia["conversaciones"], dia["seguimientos"], dia["cotizaciones"], dia["sin_clasificar"]) == (1, 1, 0, 0)
+        assert _clasificar_chat(client, auth_headers, "2026-12-08", chat_id, None).json()["tipo"] is None
+        assert stored() == ["no_correspondia"]
+        assert _clasificar_chat(client, auth_headers, "2026-12-08", chat_id, None).status_code == 200
+        assert stored() == ["no_correspondia"]  # clearing a class it does not have leaves the mark alone
+
+    def test_the_mark_closes_an_unanswered_chat_that_has_a_class(
+        self, client, db, auth_headers, active_user, cargar, chats
+    ):
+        """Rare (classified, then our reply was no longer that day's): the item shows the mark, and so do the counters;
+        undoing it shows the class again."""
+        chat = _conversacion(db, active_user.id, **SIN_RESPONDER)
+        chats.append(chat)
+        db.add(
+            CrmClasificacion(
+                usuario_id=active_user.id,
+                fecha=date(2026, 12, 8),
+                origen="whatsapp",
+                whatsapp_chat_id=chat.whatsapp_chat_id,
+                tipo="cotizacion",
+            )
+        )
+        db.commit()
+        for tipo, shown, pending in (("no_correspondia", "no_correspondia", False), (None, "cotizacion", True)):
+            r = _clasificar_chat(client, auth_headers, "2026-12-08", chat.whatsapp_chat_id, tipo)
+            assert (r.status_code, r.json()["tipo"], r.json()["pendiente"]) == (200, shown, pending), r.text
+            (item,) = client.get(ITEMS.format("2026-12-08"), headers=auth_headers).json()["items"]
+            assert (item["tipo"], item["pendiente"]) == (shown, pending)
+            dia = client.get(DIA.format("2026-12-08"), headers=auth_headers).json()
+            assert (dia["sin_clasificar"], dia["cotizaciones"]) == (int(pending), int(pending))
+        assert [c.tipo for c in db.query(CrmClasificacion)] == ["cotizacion"]
+
     def test_a_chat_no_longer_listed_takes_its_class_out_of_the_counters(
         self, client, db, auth_headers, active_user, cargar, chats
     ):
@@ -496,6 +561,30 @@ class TestSinResponder:
         assert (item["tipo"], item["pendiente"], item["marcado_por"]) == ("contactado_mail", False, admin_user.id)
         dia = client.get(DIA.format("2026-12-08"), headers=auth_headers).json()
         assert (dia["sin_responder"], dia["respondidas_mail"]) == (0, 1)
+
+    @pytest.mark.parametrize("by_system", [True, False])
+    def test_it_says_when_the_system_closed_it_and_the_seller_undoes_it(
+        self, client, db, auth_headers, admin_user, active_user, cargar, chats, by_system
+    ):
+        if by_system:
+            admin_user.username = SYSTEM_USERNAME
+        chat = _conversacion(db, active_user.id, **SIN_RESPONDER)
+        chats.append(chat)
+        db.add(
+            CrmClasificacion(
+                usuario_id=admin_user.id,
+                fecha=date(2026, 12, 8),
+                origen="whatsapp",
+                whatsapp_chat_id=chat.whatsapp_chat_id,
+                tipo="no_correspondia",
+                clasificado_por=admin_user.id,
+            )
+        )
+        db.flush()
+        (item,) = client.get(ITEMS.format("2026-12-08"), headers=auth_headers).json()["items"]
+        assert (item["tipo"], item["pendiente"], item["closed_by_system"]) == ("no_correspondia", False, by_system)
+        r = _clasificar_chat(client, auth_headers, "2026-12-08", chat.whatsapp_chat_id, None)
+        assert (r.json()["tipo"], r.json()["pendiente"], r.json()["closed_by_system"]) == (None, True, False)
 
     def test_clearing_an_unmarked_unanswered_chat_keeps_it_pending(
         self, client, db, auth_headers, active_user, cargar, chats

@@ -97,21 +97,28 @@ class FiscalIds:
     conditions: Mapping[str, int]
 
 
-def odoo_values(customer: Customer, ids: FiscalIds) -> dict[str, Any]:
-    """The contact's fields. Every one is always there: what Pricing no longer has is emptied in Odoo too."""
-    document = read_document(customer.document, customer.gbp_document_type)
-    condition = CODIGO_CONDICION.get(canonical_condicion_iva(customer.condition) or "")
+def contact_values(customer: Customer) -> dict[str, Any]:
+    """The ones a person changes in Pricing."""
     email = _clean(customer.email)
     return {
-        "pricing_cust_id": customer.pricing_cust_id,
         "name": _clean(customer.name) or f"Cliente {customer.pricing_cust_id}",
-        "ref": str(customer.pricing_cust_id),
-        "active": customer.active,
         "email": email if _EMAIL.fullmatch(email) else False,
         "phone": _clean(customer.phone) or False,
         "street": _clean(customer.address) or False,
         "city": _clean(customer.city) or False,
         "zip": _clean(customer.zip_code) or False,
+    }
+
+
+def odoo_values(customer: Customer, ids: FiscalIds) -> dict[str, Any]:
+    """The contact's fields. Every one is always there: what Pricing no longer has is emptied in Odoo too."""
+    document = read_document(customer.document, customer.gbp_document_type)
+    condition = CODIGO_CONDICION.get(canonical_condicion_iva(customer.condition) or "")
+    return {
+        **contact_values(customer),
+        "pricing_cust_id": customer.pricing_cust_id,
+        "ref": str(customer.pricing_cust_id),
+        "active": customer.active,
         "vat": document.number or False,
         "l10n_latam_identification_type_id": ids.documents[CODIGO_DOCUMENTO[document.type]] if document.type else False,
         "l10n_ar_afip_responsibility_type_id": ids.conditions[condition] if condition else False,

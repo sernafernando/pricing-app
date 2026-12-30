@@ -892,6 +892,15 @@ LECTURA.update(
             _FLEX,
             requiere=_PREPARACION,
         ),
+        # backend: seguimiento_envios.ver. screen: Seguimiento de envíos > Canceladas en viaje tab.
+        "logistica_canceladas_en_viaje": Entrada(
+            "/api/cancelled-in-transit",
+            "Logística",
+            "Cancelled parcels the messenger has to bring back: waiting, returned or lost, with their serials",
+            ("seguimiento_envios.ver",),
+            # Who scanned or marked it is staff data, not in the opt-in.
+            drop_keys=("scanned_by", "by"),
+        ),
         # backend: login only. screen: Pedidos pendientes (export) tab; the pedidos-simple filters have no screen (A1).
         "logistica_pedidos_local_estadisticas": Entrada(
             "/api/pedidos-local/estadisticas", "Logística", "Local order totals", _EXPORT, requiere=_PREPARACION
@@ -957,6 +966,7 @@ LECTURA.update(
                 "pistoleado_operador_nombre",
                 "flag_envio_usuario_nombre",
                 "retornado_usuario_nombre",
+                "visita_cobrada_usuario_nombre",
                 "creado_por_usuario_nombre",
             ),
         ),
@@ -1721,6 +1731,7 @@ def _resto(
     requiere: tuple[str, ...] = (),
     *,
     strip_costs: bool = False,
+    drop_keys: tuple[str, ...] = (),
 ) -> Entrada:
     return Entrada(
         path,
@@ -1728,6 +1739,7 @@ def _resto(
         descripcion,
         permiso_ui,
         strip_costs=strip_costs,
+        drop_keys=drop_keys,
         requiere=requiere,
         solo_login=not permiso_ui,
     )
@@ -2032,7 +2044,13 @@ _BC = "/api/administracion/bancos"
 LECTURA.update(
     {
         "clientes": _resto("/api/clientes", "Clientes", "Customers with contact data, filterable", _CLIENTES),
-        "cliente": _resto("/api/clientes/{cust_id}", "Clientes", "One customer with contact data", _CLIENTES),
+        "cliente": _resto(
+            "/api/clientes/{cust_id}",
+            "Clientes",
+            "One customer with contact data",
+            _CLIENTES,
+            drop_keys=("by",),  # who changed what still has to reach Odoo: a staff name
+        ),
         "clientes_campos": _resto(
             "/api/clientes/campos-disponibles", "Clientes", "Fields of the customer export", _CLIENTES
         ),

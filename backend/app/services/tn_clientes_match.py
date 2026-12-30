@@ -114,7 +114,7 @@ _CANDIDATE_COLUMNS = """
     FROM tb_customer
 """
 # Documents: equality on the raw column, so it is an index lookup (`ix_tb_customer_cust_taxnumber`) instead of a scan
-# of every customer. `_taxnumber_forms` lists the formats GBP stores (prod 2026-11-30: 332k digits only, 68k CUIT with
+# of every customer. `taxnumber_forms` lists the formats GBP stores (prod 2026-11-30: 332k digits only, 68k CUIT with
 # dashes, 4 with dots, 42 other shapes that this lookup does not find).
 _BY_DOC_SQL = text(_CANDIDATE_COLUMNS + " WHERE cust_taxnumber = ANY(:taxnumbers)")
 # Email / phone: a scan, so it only runs for the orders no document found (~2% of them).
@@ -142,7 +142,7 @@ def _cuit_forms(cuit: str) -> set[str]:
     return {cuit, f"{cuit[:2]}-{cuit[2:10]}-{cuit[10]}"}
 
 
-def _taxnumber_forms(doc: tuple[str, str]) -> set[str]:
+def taxnumber_forms(doc: tuple[str, str]) -> set[str]:
     """Every stored `cust_taxnumber` that steps 1-2 can match for a TN document."""
     kind, digits = doc
     if kind == "cuit":
@@ -271,7 +271,7 @@ def vincular_clientes(db: Session, *, now: datetime | None = None) -> dict[str, 
     for order in pending:
         try:
             order_keys = _tn_keys(order)
-            forms |= _taxnumber_forms(order_keys["doc"]) if order_keys["doc"] else set()
+            forms |= taxnumber_forms(order_keys["doc"]) if order_keys["doc"] else set()
         except _ORDER_ERRORS as exc:
             _log_error(order["tn_order_id"], exc)
             continue

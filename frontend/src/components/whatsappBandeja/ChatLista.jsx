@@ -1,6 +1,6 @@
 import { Building2, Clock, FileText, Image, Link2, MapPin, Search, User, UserCheck, Volume2 } from 'lucide-react';
 import { EtiquetaChip } from './Carpetas';
-import { CIERRES, ESTADOS, FUENTES, cuando, esTarjeta, espera, iniciales, nombreMedia, telefono, titulo } from './formato';
+import { ESTADOS, FUENTES, cuando, esTarjeta, espera, etiquetaCierre, iniciales, nombreMedia, telefono, titulo } from './formato';
 import styles from './WhatsappBandeja.module.css';
 
 const FILTROS = [
@@ -78,7 +78,7 @@ function Fila({ chat, elegido, onElegir, ahora, conLinea, etiqueta, onEtiqueta }
             </span>
             {chat.cierre && (
               <span className={`${styles.chip} ${styles.tono_neutro}`} title="Cerrado sin responder por WhatsApp">
-                {CIERRES[chat.cierre]}
+                {etiquetaCierre(chat.cierre, chat.closed_by_system)}
               </span>
             )}
             {chat.sin_responder_desde && (

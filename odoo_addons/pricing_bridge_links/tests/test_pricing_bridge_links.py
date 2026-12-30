@@ -277,6 +277,32 @@ class TestLoadCustomers(TransactionCase):
         self.assertEqual(["error" in r for r in results], [False, True, False])
         self.assertTrue(self._contact(900003))
 
+    def test_the_email_of_a_contact_with_a_user_stays(self):
+        """Odoo resets the password of an account by the email of its contact."""
+        numbers = {"base.group_user": 900001, "base.group_portal": 900002}
+        batch = [self._customer(n, email="own@example.com") for n in (*numbers.values(), 900003)]
+        self.partners.pricing_load_customers(batch)
+        for group, number in numbers.items():
+            user = new_test_user(self.env, login=f"pbl_{number}", groups=group, partner_id=self._contact(number).id)
+            user.partner_id.email = "own@example.com"
+        user.active = False  # it can be activated again
+        for customer in batch:
+            customer.update(email="other@example.com", city="Rosario")
+        results = self.partners.pricing_load_customers(batch)
+        self.assertEqual([r.get("kept") for r in results], [["email"], ["email"], None])
+        contacts = [self._contact(customer["pricing_cust_id"]) for customer in batch]
+        self.assertEqual([c.email for c in contacts], ["own@example.com", "own@example.com", "other@example.com"])
+        self.assertEqual({c.city for c in contacts}, {"Rosario"})
+
+    def test_a_contact_with_an_internal_user_does_not_stop_the_others(self):
+        """Odoo lets only who manages the users change it, and that refusal would stop the whole load."""
+        self.partners.pricing_load_customers([self._customer(900001), self._customer(900002)])
+        new_test_user(self.env, login="pbl_staff", groups="base.group_user", partner_id=self._contact(900001).id)
+        batch = [self._customer(900001, pricing_block="no_document"), self._customer(900002, city="Rosario")]
+        self.assertEqual([r.get("changed") for r in self.partners.pricing_load_customers(batch)], [True, True])
+        self.assertEqual(self._contact(900001).pricing_block, "no_document")
+        self.assertEqual(self._contact(900002).city, "Rosario")
+
     def test_only_the_loader_group(self):
         for method, argument in (("pricing_load_customers", []), ("pricing_unload_customers", [])):
             with self.assertRaises(AccessError):
@@ -426,3 +452,88 @@ class TestNewCustomer(TransactionCase):
         )
         self.assertEqual((contact.comment, contact.pricing_block), (False, False))
         self.assertFalse(contact.user_ids | self.env["res.users"].search([("login", "=", "pbl_injected")]))
+
+
+@tagged("post_install", "-at_install", "pricing_bridge_links")
+class TestEditCustomer(TransactionCase):
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        groups = "base.group_user,pricing_bridge_links.group_edit_customers"
+        cls.person = new_test_user(cls.env, login="pbl_edit", groups=groups)
+        cls.outsider = new_test_user(
+            cls.env, login="pbl_edit_no", groups="base.group_user,pricing_bridge_links.group_new_customers"
+        )
+        cls.contact = cls.env["res.partner"].create(
+            {"name": "Demo", "pricing_cust_id": 900201, "email": "demo@example.com", "street": "Demo 1"}
+        )
+
+    def _edit(self, values, user=None, number=900201):
+        return self.env["res.partner"].with_user(user or self.person).pricing_edit_customer(number, values)
+
+    def test_a_person_without_rights_over_contacts_changes_it_in_their_name(self):
+        with self.assertRaises(AccessError):
+            self.contact.with_user(self.person).write({"name": "Other"})
+        history, mails = self.contact.message_ids, self.env["mail.mail"].search_count([])
+        self.assertTrue(self._edit({"name": "Demo <b>two</b>", "email": False, "street": "Demo 1"})["changed"])
+        self.assertEqual(
+            (self.contact.name, self.contact.email, self.contact.street), ("Demo <b>two</b>", False, "Demo 1")
+        )
+        self.assertEqual(self.contact.write_uid, self.person)
+        note = self.contact.message_ids - history
+        self.assertEqual((len(note), note.author_id), (1, self.person.partner_id))
+        self.assertIn("Demo → Demo &lt;b&gt;two&lt;/b&gt;", note.body)
+        self.assertIn("demo@example.com → -", note.body)
+        self.assertNotIn("Demo 1", note.body)
+        self.assertFalse(note.notification_ids)
+        self.assertEqual(self.env["mail.mail"].search_count([]), mails)
+        # Repeated, and archived: nothing changes and there is no second note.
+        self.contact.active = False
+        history = self.contact.message_ids
+        self.assertFalse(self._edit({"name": "Demo <b>two</b>", "email": ""})["changed"])
+        self.assertEqual(self.contact.message_ids, history)
+        # Only one field, still archived: it changes, and the rest stays.
+        self.assertTrue(self._edit({"phone": "11 0000-0000"})["changed"])
+        self.assertEqual(
+            (self.contact.phone, self.contact.name, self.contact.street, self.contact.active),
+            ("11 0000-0000", "Demo <b>two</b>", "Demo 1", False),
+        )
+        self.assertEqual(len(self.contact.message_ids - history), 1)
+
+    def test_nobody_gets_an_account_by_changing_its_email(self):
+        """As in the load: the rest changes, the email does not."""
+        for group in ("base.group_portal", "base.group_user"):
+            contact = self.contact.copy({"pricing_cust_id": 900210 + len(group)})
+            user = new_test_user(self.env, login=f"pbl_{group}", groups=group, partner_id=contact.id)
+            contact.email = "own@example.com"
+            for active, city in ((True, "Rosario"), (False, "Funes")):
+                user.active = active
+                with self.subTest(group=group, active=active):
+                    answer = self._edit({"email": "other@example.com", "city": city}, number=contact.pricing_cust_id)
+                    self.assertEqual(answer, {"changed": True, "kept": ["email"]})
+                    self.assertEqual((contact.email, contact.city), ("own@example.com", city))
+            contact.email = "other@example.com"  # an administrator
+            answer = self._edit({"email": "other@example.com"}, number=contact.pricing_cust_id)
+            self.assertEqual(answer, {"changed": False, "kept": []})
+
+    def test_only_its_group(self):
+        with self.assertRaisesRegex(AccessError, "editar clientes"):
+            self._edit({"name": "Other"}, self.outsider)
+        self.assertEqual(self.contact.name, "Demo")
+
+    def test_only_those_fields_of_a_customer_that_is_there(self):
+        for wrong in (
+            {"pricing_block": "x"},
+            {"vat": "1"},
+            {"ref": "1"},
+            {"active": False},
+            {"user_ids": []},
+            {"pricing_cust_id": 900201, "name": "Other"},
+            ["name"],
+        ):
+            with self.subTest(wrong=wrong), self.assertRaises(UserError):
+                self._edit(wrong)
+        for number in (900202, 0, False, "900201"):
+            with self.subTest(number=number), self.assertRaises(UserError):
+                self._edit({"name": "Other"}, number=number)
+        self.assertEqual(self.contact.name, "Demo")

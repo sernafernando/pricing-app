@@ -8,6 +8,7 @@ from app.models.usuario import Usuario
 from app.models.rol import Rol
 from app.core.security import get_password_hash
 from app.services import cliente_contacto, usuario_vendedor
+from app.services.odoo import clientes as odoo_customers
 from app.services.odoo import sync as odoo_sync
 from app.services.roles_service import ConflictoRolesAdicionales, RolesService
 
@@ -293,6 +294,7 @@ def eliminar_usuario(usuario_id: int, db: Session = Depends(get_db), current_use
 
     # The Odoo queue has no FK: a deleted user who had a twin is still queued, so the worker disables it.
     tenia_gemelo = odoo_sync.tiene_gemelo(db, usuario_id)
+    odoo_customers.leave_without_person(db, usuario_id)
     db.delete(usuario)
     db.commit()
     if tenia_gemelo:

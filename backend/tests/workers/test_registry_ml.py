@@ -42,6 +42,7 @@ from app.workers.handlers.sell_out_drain import drain as sell_out_drain
 from app.workers.handlers.odoo_cumpleanos import odoo_cumpleanos
 from app.workers.handlers.mercadopago_informes import informes as mercadopago_informes
 from app.workers.handlers.mercadopago_releases import releases as mercadopago_releases
+from app.workers.handlers.ml_claims import reader as ml_claims_reader
 from app.workers.handlers.mail_idle import idle_handler as mail_idle
 from app.workers.handlers.mail_sync import sync as mail_sync
 from app.workers.handlers.tp_cost_fill import fill as tp_cost_fill
@@ -112,6 +113,7 @@ class TestExistingRegistryIsUntouched:
             producto_specs_nuevos,
             odoo_on_choice.handler,
             mercadopago_releases,
+            ml_claims_reader,
             ml_notices_watch,
         ]
         assert [h.name for h in registry.REGISTRY] == [
@@ -159,6 +161,7 @@ class TestExistingRegistryIsUntouched:
             "producto_specs.nuevos",
             "odoo.on_choice",
             "mercadopago.releases",
+            "ml_claims.read",
             "ml_notices.watch",
         ]
 

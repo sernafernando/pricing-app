@@ -175,6 +175,12 @@ def _status_to_code(status_code: int) -> str:
     return mapping.get(status_code, ErrorCode.INTERNAL_ERROR)
 
 
+def own_key_refused_handler(_request: Request, exc: Exception) -> JSONResponse:
+    """`own_key.Refused` raised by a service under any route: this person has no Odoo key of their own for it. The body
+    is `{codigo: sin_clave_odoo, detail, problem}`, at the root as the customers' other errors."""
+    return JSONResponse(status_code=exc.status, content=exc.body())
+
+
 def combos_no_sincronizados_handler(request: Request, exc: Exception) -> JSONResponse:
     """`CombosNoSincronizados` raised by a service under any route (sell in and sell out count a combo as its
     components): the same 503 `COMBOS_NOT_SYNCED` envelope `deps.exigir_combos_sincronizados` answers, never a 500."""

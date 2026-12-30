@@ -7,7 +7,7 @@ Used by all seriales_* sub-modules.
 import logging
 from typing import Optional
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
@@ -156,6 +156,12 @@ class ClaimReturn(BaseModel):
     shipments: list[ClaimReturnShipment] = []
     date_created: Optional[str] = None
     date_closed: Optional[str] = None
+    last_updated: Optional[str] = None
+    # As ML sends them: [{order_id, item_id, variation_id, context_type, total_quantity: "2.0", return_quantity: "1.0"}]
+    orders: Optional[list[dict]] = None
+    intermediate_check: Optional[bool] = None  # the parcel goes through ML's warehouse first
+    # ML's review of what came back (product_condition, benefited, missing_quantity...). None = there is none, or not read
+    reviews: Optional[list[dict]] = None
 
 
 class ClaimChange(BaseModel):
@@ -206,6 +212,8 @@ class ClaimML(BaseModel):
     expected_resolutions_detail: Optional[list[ClaimExpectedResolution]] = None
     # Devolución
     claim_return: Optional[ClaimReturn] = None
+    # Of this reading only, for the worker, never sent to a screen: a call that failed does not mean there is no return
+    return_unanswered: bool = Field(default=False, exclude=True)
     # Cambio/reemplazo
     claim_change: Optional[ClaimChange] = None
     # Mensajes

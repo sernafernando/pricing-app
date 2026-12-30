@@ -32,6 +32,7 @@ from app.models.venta_pedido import (
     CREADO,
     EMITIDO,
     ENVIANDO,
+    EVENTO_ANULADA,
     FACTURA,
     FUERA,
     INCIERTO,
@@ -140,7 +141,7 @@ def anular(db: Session, pedido_id: int, usuario_id: Optional[int] = None, motivo
     pedido = tomar(db, pedido_id)
     _exigir_sin_efectos(db, pedido)
     pedido.estado = ANULADO
-    _anotar(db, pedido.id, f"Anuló la venta: {motivo}" if motivo else "Anuló la venta", usuario_id)
+    _anotar(db, pedido.id, f"{EVENTO_ANULADA}: {motivo}" if motivo else EVENTO_ANULADA, usuario_id)
     pedido.stock_proximo_intento_el = None
     db.flush()
     return pedido

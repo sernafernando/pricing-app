@@ -258,6 +258,10 @@ EXCLUDED_ROUTES: dict[str, str] = {
     "/api/whatsapp/lineas/{phone_id}/familiares": WHATSAPP_PERSONAL,
     "/api/whatsapp/vinculacion": WHATSAPP_PERSONAL,
     "/api/whatsapp/chats": WHATSAPP_PERSONAL,
+    "/api/whatsapp/chats/{chat_id}/text-values": WHATSAPP_PERSONAL,
+    "/api/whatsapp/quick-replies": "WhatsApp: the reply box's saved texts, picked on the screen; the MCP does not reply",
+    "/api/text-variables": "The user's variables for the texts written on the screen; the MCP writes its own",
+    "/api/text-variables/recipients": "The picker of who a variable is shared with, a write the MCP does not do",
     "/api/whatsapp/unread-chats": WHATSAPP_PERSONAL,
     # The day's items name each WhatsApp chat's contact; the MCP reads the day's counters (crm_actividad) instead.
     "/api/crm/actividad/{fecha}/items": WHATSAPP_PERSONAL,
@@ -273,6 +277,7 @@ EXCLUDED_ROUTES: dict[str, str] = {
     "/api/whatsapp/internos": WHATSAPP_PERSONAL,
     "/api/whatsapp/chats/{chat_id}/productos": WHATSAPP_PERSONAL,
     "/api/whatsapp/chats/{chat_id}/alta": WHATSAPP_PERSONAL,
+    "/api/whatsapp/chats/{chat_id}/suggested-customers": WHATSAPP_PERSONAL,
     "/api/whatsapp/estado": WHATSAPP_PERSONAL,
     # a user's own folders and flags of his chats (carpetas PR 1)
     "/api/whatsapp/carpetas": WHATSAPP_PERSONAL,

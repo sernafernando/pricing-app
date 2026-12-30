@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react';
+import { Lock } from 'lucide-react';
 import { productoSpecsAPI } from '../../services/api';
 import { specActual } from './fichaEdits';
 import { ImpactoEnVariantes, VarianteDe } from './FichaVariantes';
@@ -12,7 +13,21 @@ const TAG_CLS = { ml: m.oMl, erp_name: m.oGbp, combo: m.oTn, manual: m.oManual, 
 // The spec units as the mock writes them.
 const UNIDAD = { pulgadas: 'pulg.' };
 
-function Spec({ campo, info, edits, editable, heredado, onValor, onNoAplica, sugerencias, onSugerir }) {
+const DIA = new Intl.DateTimeFormat('es-AR', { day: '2-digit', month: '2-digit', year: 'numeric' });
+
+/** Who fixed it and when; "a mano" when there is no record of it. */
+const porQuien = (fijo) => (fijo ? `${fijo.usuario ?? 'Usuario borrado'}, ${DIA.format(new Date(fijo.fecha))}` : 'a mano');
+
+function Fijo({ children }) {
+  return (
+    <span className={f.fijo}>
+      <Lock size={12} strokeWidth={1.5} aria-hidden="true" />
+      <span>{children}</span>
+    </span>
+  );
+}
+
+function Spec({ campo, info, edits, editable, heredado, onValor, onNoAplica, onFijar, onSoltar, enviando, sugerencias, onSugerir }) {
   const { na, valor, editado, naEditado } = specActual(campo, edits);
   const vacio = valor.trim() === '';
   const manualSinGuardar = editado && !na;
@@ -21,6 +36,10 @@ function Spec({ campo, info, edits, editable, heredado, onValor, onNoAplica, sug
   const tagCls = deLaBase ? TAG_CLS.base : na ? m.oNa : manualSinGuardar ? m.oManual : vacio ? m.oNone : TAG_CLS[campo.origen] ?? m.oManual;
   const unidad = !na && info?.unidad ? UNIDAD[info.unidad] ?? info.unidad : null;
   const categorico = info?.tipo === 'categorico';
+  // What a person saved is fixed, left empty too; a pending edit will be, when it is saved.
+  const guardado = !heredado && !na && !editado;
+  const fijo = guardado && campo.origen === 'manual';
+  const nombre = `${campo.grupo} ${campo.etiqueta}`;
   const baseId = useId();
   const listId = categorico ? `${baseId}-valores` : undefined;
   const inpCls = [m.inp, unidad && m.inpUnit, (editado || naEditado) && m.inpDirty, vacio && m.inpEmpty, heredado && (campo.origen === 'codigo' ? m.inpOv : v.inpHeredado)].filter(Boolean).join(' ');
@@ -36,7 +55,7 @@ function Spec({ campo, info, edits, editable, heredado, onValor, onNoAplica, sug
           className={inpCls}
           value={valor}
           placeholder={na ? 'No aplica' : 'Sin dato'}
-          aria-label={`${campo.grupo} ${campo.etiqueta}`}
+          aria-label={nombre}
           disabled={na || (!editable && !heredado)}
           readOnly={heredado}
           list={listId}
@@ -54,13 +73,29 @@ function Spec({ campo, info, edits, editable, heredado, onValor, onNoAplica, sug
         </datalist>
       )}
       {heredado ? (
-        campo.origen === 'codigo' && <span className={v.base}>{`Base: ${valorSpec(campo.campo, campo.valor_base) ?? 'sin dato'}`}</span>
+        <>
+          {campo.origen === 'codigo' && <span className={v.base}>{`Base: ${valorSpec(campo.campo, campo.valor_base) ?? 'sin dato'}`}</span>}
+          {campo.fijo_en_la_base && <Fijo>Fijo en la base</Fijo>}
+        </>
       ) : (
-        <label className={m.na}>
-          <input className={m.chk} type="checkbox" checked={na} disabled={!editable} onChange={() => onNoAplica(campo.campo, !na)} />
-          No aplica
-        </label>
+        <span className={f.pie}>
+          <label className={m.na}>
+            <input className={m.chk} type="checkbox" checked={na} disabled={!editable} onChange={() => onNoAplica(campo.campo, !na)} />
+            No aplica
+          </label>
+          {editable && guardado && !fijo && !vacio && (
+            <button type="button" className={m.lnk} aria-label={`Fijar ${nombre}`} disabled={enviando} onClick={() => onFijar(campo)}>
+              Fijar
+            </button>
+          )}
+          {fijo && editable && (
+            <button type="button" className={m.lnk} aria-label={`Soltar ${nombre}`} disabled={enviando} onClick={() => onSoltar(campo)}>
+              Soltar
+            </button>
+          )}
+        </span>
       )}
+      {fijo && <Fijo>{`Fijo · ${porQuien(campo.fijo)}`}</Fijo>}
     </div>
   );
 }
@@ -70,15 +105,21 @@ function Spec({ campo, info, edits, editable, heredado, onValor, onNoAplica, sug
  * (ML, ERP name, combo, manual) and "No aplica" so an empty field that does not apply still counts as complete.
  * Categorical fields suggest the normalized values; a new value is checked by the server.
  *
+ * "Fijar" keeps the value on screen from the automatic load, and "Soltar" gives it back: both at once, without
+ * "Guardar". A fixed field says who fixed it and when.
+ *
  * A notebook variant shows its base's data and what its code changes, both read-only: they are corrected in the base.
  * Editing a base says which variants the save corrects.
  *
  * @param {object} props
  * @param {object} props.specs The read of `GET /producto-specs/{item_id}`.
  * @param {Record<string, object>} props.info `/producto-specs/campos` by field name (type and unit).
+ * @param {(campo: object) => void} props.onFijar
+ * @param {(campo: object) => void} props.onSoltar
+ * @param {boolean} props.enviando A request is in flight: "Fijar" and "Soltar" wait.
  * @param {(itemId: number) => void} [props.onAbrir] Opens the ficha of another product: the variant's base.
  */
-export default function FichaSpecs({ specs, info, edits, onValor, onNoAplica, onAbrir }) {
+export default function FichaSpecs({ specs, info, edits, onValor, onNoAplica, onFijar, onSoltar, enviando, onAbrir }) {
   const [sugerencias, setSugerencias] = useState({});
   const variante = specs.variante_de?.hereda ? specs.variante_de : null;
   const heredado = (campo) => variante != null && !variante.editables.includes(campo);
@@ -127,6 +168,9 @@ export default function FichaSpecs({ specs, info, edits, onValor, onNoAplica, on
                   heredado={heredado(campo.campo)}
                   onValor={onValor}
                   onNoAplica={onNoAplica}
+                  onFijar={onFijar}
+                  onSoltar={onSoltar}
+                  enviando={enviando}
                   sugerencias={sugerencias}
                   onSugerir={sugerir}
                 />

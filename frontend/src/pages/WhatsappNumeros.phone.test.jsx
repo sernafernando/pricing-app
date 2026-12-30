@@ -30,6 +30,7 @@ beforeEach(() => {
   for (const fn of [api.get, api.post, api.put, api.patch, api.delete]) fn.mockReset();
   api.get.mockImplementation((url) => {
     if (url === '/whatsapp/numeros-para-vincular') return Promise.resolve({ data: { items: [NUMERO], total: 1, conteos: { pendiente: 1 } } });
+    if (url.endsWith('/suggested-customers')) return Promise.resolve({ data: [] });
     if (url === '/whatsapp/clientes') return Promise.resolve({ data: [{ cust_id: 202, cust_name: 'PEREZ JUAN' }] });
     return Promise.reject(new Error(url));
   });

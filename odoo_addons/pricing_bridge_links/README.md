@@ -42,6 +42,18 @@ It is called by each person who creates a customer in Pricing, with their own us
 customers" (`group_new_customers`), which gives no right over contacts, and has to be in the parameter
 `pricing_bridge.allowed_groups` so Pricing can give it. The contact is theirs.
 
+## Changing one customer
+
+`pricing_edit_customer(pricing_cust_id, values)`, on `res.partner` (18.0.1.7.0): leaves that contact, archived too, with
+these `name`, `email`, `phone`, `street`, `city` and `zip`, only the ones sent. Answers `{changed, kept}`. Any
+other field is refused, and so is a customer without a contact. When the contact has an Odoo user, all changes but the
+email, which resets its password: `kept` is `["email"]`, and an administrator changes it in Odoo.
+
+It is called by each person who edits a customer in Pricing, with their own user. What changed stays in the contact's
+history in their name, without notifying anybody. They need the group "Pricing: edit customers" (`group_edit_customers`),
+which gives no right over contacts, and has to be in the parameter `pricing_bridge.allowed_groups` before Pricing asks for
+it.
+
 ## Loading all the customers
 
 Version 18.0.1.5.0 adds, on `res.partner`:
@@ -56,6 +68,10 @@ Version 18.0.1.5.0 adds, on `res.partner`:
 
 - **Safe to repeat:** the second time it changes nothing. A customer Odoo refuses does not stop the others of its batch.
 - **Quiet:** no message, follower, tracking or mail.
+- **Accounts (18.0.1.6.1):** the email of a contact with an Odoo user, internal or portal, active or not, is never
+  changed: Odoo resets the password with it. The rest is written, as the system, because Odoo would refuse it for an
+  internal user and stop the load. The answer has `kept: ["email"]`, and Pricing tells a person: an administrator
+  changes it in Odoo. Deploy that Pricing first: an older one would not tell.
 - **Errors carry no customer data:** the kind of error and, when it is the database's, the rule.
 - **Who:** only the group "Pricing: load customers" (`group_customer_loader`), which starts empty.
 

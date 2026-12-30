@@ -9,21 +9,35 @@ there, never typed."""
 
 from __future__ import annotations
 
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from typing import Any, Callable
 
-from sqlalchemy import select
+from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.core.constants import SYSTEM_USERNAME
 from app.models.auditoria import Auditoria, TipoAccion, de_entidad
 from app.models.crm_clasificacion import CIERRES, LLAMADA, MAIL, NO_CORRESPONDIA, WHATSAPP, CrmClasificacion
-from app.models.whatsapp import WhatsappChat
+from app.models.usuario import Usuario
+from app.models.whatsapp import WhatsappChat, WhatsappMessage
 from app.services import crm_actividad as actividad
 from app.services import crm_llamadas
 from app.services import crm_mail_conversaciones as mail
 from app.services import crm_whatsapp_conversaciones as whatsapp
 from app.services.crm_llamadas import LlamadaDelDia
+
+
+def fila_del_chat(db: Session, chat_id: int, fecha: date, *, cierre: bool) -> CrmClasificacion | None:
+    """The chat's closing mark of that day (`cierre`), or its class: it may have both, one row each."""
+    es_cierre = CrmClasificacion.tipo.in_(CIERRES)
+    return db.scalars(
+        select(CrmClasificacion).where(
+            CrmClasificacion.whatsapp_chat_id == chat_id,
+            CrmClasificacion.fecha == fecha,
+            es_cierre if cierre else ~es_cierre,
+        )
+    ).one_or_none()
 
 
 def _clase_de(clase: CrmClasificacion | None, cust_id: int | None = None) -> dict[str, Any]:
@@ -68,10 +82,14 @@ def _item_mail(conversacion: whatsapp.Conversacion, clase: CrmClasificacion | No
     }
 
 
-def _item_chat(conversacion: whatsapp.Conversacion, clase: CrmClasificacion | None) -> dict[str, Any]:
+def _item_chat(
+    conversacion: whatsapp.Conversacion, clase: CrmClasificacion | None, sistema: int | None
+) -> dict[str, Any]:
     """A conversation: `hora` is the customer's first message of the day, `atendida` says whether it got a reply (or
-    only the seller wrote); only then it takes a class. The chat's linked customer is the default."""
+    only the seller wrote); only then it takes a class. The chat's linked customer is the default. `sistema`: the
+    system user's id."""
     estado = actividad.estado_chat(conversacion, clase.tipo if clase else None)
+    cerrado = clase is not None and estado.tipo in CIERRES
     return {
         "origen": WHATSAPP,
         "id": conversacion.whatsapp_chat_id,
@@ -86,10 +104,15 @@ def _item_chat(conversacion: whatsapp.Conversacion, clase: CrmClasificacion | No
         "minutos_respuesta": estado.minutos_respuesta,
         "tipo": estado.tipo,
         "cust_id": clase.cust_id if clase else conversacion.cust_id,
-        # Who closed it and when (a mark is shared with the WhatsApp inbox: it may be someone else's).
-        "marcado_por": clase.clasificado_por if clase and estado.tipo in CIERRES else None,
-        "marcado_at": clase.clasificado_at if clase and estado.tipo in CIERRES else None,
+        # Who closed it and when (a mark is shared with the WhatsApp inbox: it may be someone else's, or the system's).
+        "marcado_por": clase.clasificado_por if cerrado else None,
+        "marcado_at": clase.clasificado_at if cerrado else None,
+        "closed_by_system": cerrado and sistema is not None and clase.clasificado_por == sistema,
     }
+
+
+def _sistema(db: Session) -> int | None:
+    return db.scalar(select(Usuario.id).where(Usuario.username == SYSTEM_USERNAME))
 
 
 def _llamadas_del_dia(db: Session, usuario_id: int, fecha: date) -> list[LlamadaDelDia]:
@@ -104,20 +127,19 @@ def items(db: Session, usuario_id: int, fecha: date) -> dict[str, Any]:
     whether the day still takes classes. Without an extension there are no calls; without a line, no chats."""
     llamadas = _llamadas_del_dia(db, usuario_id, fecha)
     chats = whatsapp.conversaciones(db, [usuario_id], fecha, fecha)
-    clases = list(
-        db.scalars(
-            select(CrmClasificacion).where(CrmClasificacion.usuario_id == usuario_id, CrmClasificacion.fecha == fecha)
-        )
-    )
-    if chats:  # a chat closed from the WhatsApp inbox (anyone's mark) is closed here too
-        clases += db.scalars(
+    # The seller's own class of each chat, and its mark whoever set it (it may come from the WhatsApp inbox).
+    clases: dict[int, CrmClasificacion] = {}
+    cierres: dict[int, CrmClasificacion] = {}
+    if chats:
+        for fila in db.scalars(
             select(CrmClasificacion).where(
                 CrmClasificacion.whatsapp_chat_id.in_([c.whatsapp_chat_id for c in chats]),
                 CrmClasificacion.fecha == fecha,
-                CrmClasificacion.tipo.in_(CIERRES),
+                or_(CrmClasificacion.tipo.in_(CIERRES), CrmClasificacion.usuario_id == usuario_id),
             )
-        )
-    por_chat = {c.whatsapp_chat_id: c for c in clases if c.origen == WHATSAPP}
+        ):
+            (cierres if fila.tipo in CIERRES else clases)[fila.whatsapp_chat_id] = fila
+    sistema = _sistema(db) if chats else None
     hilos = mail.conversaciones(db, [usuario_id], fecha, fecha)
     por_hilo = {
         c.mail_mensaje_id: c
@@ -135,7 +157,12 @@ def items(db: Session, usuario_id: int, fecha: date) -> dict[str, Any]:
         "fecha": fecha,
         "editable": actividad.editable(fecha),
         "items": [_item_llamada(x, x.clase) for x in llamadas]
-        + [_item_chat(c, por_chat.get(c.whatsapp_chat_id)) for c in chats]
+        + [
+            _item_chat(
+                c, actividad.la_que_vale(c, clases.get(c.whatsapp_chat_id), cierres.get(c.whatsapp_chat_id)), sistema
+            )
+            for c in chats
+        ]
         + [_item_mail(c, por_hilo.get(c.mail_id)) for c in hilos],
     }
 
@@ -159,6 +186,48 @@ def _guardar(
     return clase
 
 
+def _tomar_chat(db: Session, chat_id: int) -> WhatsappChat:
+    """The chat, fresh and held until the commit. Whoever writes its class or its mark takes it before looking for the
+    row, so the inbox and Mi día go one after the other; storing a message updates the chat first, so it waits too, or
+    is waited for. `key_share`: rows that only point to the chat (a send, a label) are not held up."""
+    return db.scalars(
+        select(WhatsappChat)
+        .where(WhatsappChat.id == chat_id)
+        .with_for_update(key_share=True)
+        .execution_options(populate_existing=True)
+    ).one()
+
+
+def _ultimo_del_cliente(db: Session, chat_id: int) -> int:
+    ultimo = select(func.max(WhatsappMessage.id)).where(
+        WhatsappMessage.chat_id == chat_id, WhatsappMessage.from_me.is_(False)
+    )
+    return db.scalar(ultimo) or 0
+
+
+def _rechazar_si_llego_otro(db: Session, chat_id: int, fecha: date, ultimo_visto: int) -> None:
+    """A mark never closes a customer message nobody saw: one stored after `ultimo_visto`, unless it is old history
+    loaded later (409)."""
+    if db.scalar(
+        select(WhatsappMessage.id)
+        .where(
+            WhatsappMessage.chat_id == chat_id,
+            WhatsappMessage.id > ultimo_visto,
+            WhatsappMessage.from_me.is_(False),
+            WhatsappMessage.ts >= actividad.limites(fecha, fecha)[0],
+        )
+        .limit(1)
+    ):
+        raise actividad.ActividadError(409, "Llegó un mensaje nuevo del cliente: miralo antes de marcar el chat")
+
+
+def _ahora_de_la_base(db: Session) -> datetime:
+    """The clock that stamps the stored messages the mark is compared with (the tests' SQLite has none)."""
+    if db.get_bind().dialect.name != "postgresql":
+        return datetime.now(UTC)
+    return db.scalar(select(func.clock_timestamp()))
+
+
 def clasificar(
     db: Session,
     usuario_id: int,
@@ -172,7 +241,8 @@ def clasificar(
 ) -> dict[str, Any]:
     """Set (or with `tipo` None, clear) the class of one of the user's own items of `fecha`. Someone else's item, or
     one of another day, is a 404 (it is not on this day of yours); an unanswered call, a class on an unanswered chat,
-    `no_correspondia` on a call or on an answered chat, or a day outside the correction window is a 422. `actor` is who
+    `no_correspondia` on a call or on an answered chat, or a day outside the correction window is a 422; closing a chat
+    while a message of the customer is being stored is a 409 (nobody saw it). `actor` is who
     does it when it is not the seller (crm.ver_equipo acting on their Mi día): the mark stays the seller's and the
     audit names the actor."""
     actor = actor if actor is not None else usuario_id
@@ -207,15 +277,21 @@ def clasificar(
             raise actividad.ActividadError(422, "Solo se clasifican los chats respondidos")
 
         def buscar() -> CrmClasificacion | None:
-            consulta = select(CrmClasificacion).where(
-                CrmClasificacion.whatsapp_chat_id == item_id, CrmClasificacion.fecha == fecha
-            )
-            return db.scalars(consulta).one_or_none()
+            # An unanswered chat takes the mark, an answered one the class: the other row is never touched.
+            return fila_del_chat(db, item_id, fecha, cierre=not conversacion.tuvo_respuesta)
 
         def item(clase: CrmClasificacion | None) -> dict[str, Any]:
-            return _item_chat(conversacion, clase)
+            if clase is None and not conversacion.tuvo_respuesta:  # the mark is off: it shows its class, if any
+                clase = fila_del_chat(db, item_id, fecha, cierre=False)
+                clase = clase if clase is not None and clase.usuario_id == usuario_id else None
+            return _item_chat(conversacion, clase, sistema)
 
+        sistema = _sistema(db)
         cust_id = cust_id if cust_id is not None else conversacion.cust_id  # the chat's linked customer by default
+        antes_de_tomarlo = _ultimo_del_cliente(db, item_id)
+        _tomar_chat(db, item_id)
+        if tipo in CIERRES:  # a message that was being stored at this very moment
+            _rechazar_si_llego_otro(db, item_id, fecha, antes_de_tomarlo)
 
     if tipo is None:
         clase = buscar()
@@ -235,7 +311,7 @@ def clasificar(
     _auditar(db, actor, usuario_id, origen, item_id, fecha, antes, tipo)
     # The current owner of the item and its day; the audit keeps who classified it and when.
     clase.usuario_id, clase.fecha, clase.tipo, clase.cust_id = usuario_id, fecha, tipo, cust_id
-    clase.clasificado_por, clase.clasificado_at = actor, datetime.now(UTC)
+    clase.clasificado_por, clase.clasificado_at = actor, _ahora_de_la_base(db)
     db.commit()
     return item(clase)
 
@@ -347,34 +423,41 @@ def auditar_cierre(
     )
 
 
-def marcar_cierre(db: Session, chat: WhatsappChat, quien: int, tipo: str | None) -> CrmClasificacion | None:
+def marcar_cierre(
+    db: Session, chat: WhatsappChat, quien: int, tipo: str | None, *, ultimo_visto: int | None = None
+) -> CrmClasificacion | None:
     """The WhatsApp inbox's "Contactado por mail" / "Listo (no requiere respuesta)" (or, `tipo` None, Deshacer) on
     a chat the caller may read: the same mark Mi día sets, on the day of the customer's last message, so both screens
-    show it. Only a chat whose last message is the customer's takes a mark (422); a class the seller already gave that
-    day is never overwritten (409). Commits."""
-    entrante, saliente = chat.last_inbound_at, chat.last_outbound_at
-    fecha = actividad.dia_de(entrante) if entrante is not None else None
-    clase = None
-    if fecha is not None:
-        consulta = select(CrmClasificacion).where(
-            CrmClasificacion.whatsapp_chat_id == chat.id, CrmClasificacion.fecha == fecha
-        )
-        clase = db.scalars(consulta).one_or_none()
+    show it. Any chat takes it, also when we wrote last (owner 30/12: "que esté siempre disponible"): Mi día ignores
+    the mark of an answered conversation (`estado_chat`). A chat the customer never wrote in has no such day: its mark
+    goes on the day before we knew the chat, which has no conversation for Mi día to read as closed. `ultimo_visto`:
+    the last message the caller's screen showed; a newer one from the customer refuses the mark (409). A class the
+    seller gave that day is another row: the mark neither changes nor needs it. The chat's row is locked first: a
+    message being stored right now is waited for and seen, and one that comes next is stored after the mark and
+    reopens the chat. Commits."""
+    chat = _tomar_chat(db, chat.id)
+    if chat.last_inbound_at is not None:
+        fecha = actividad.dia_de(chat.last_inbound_at)
+    else:
+        fecha = actividad.dia_de(chat.created_at) - timedelta(days=1)
+
+    def buscar() -> CrmClasificacion | None:
+        return fila_del_chat(db, chat.id, fecha, cierre=True)
+
+    clase = buscar()
     if tipo is None:
-        if clase is not None and clase.tipo in CIERRES:
+        if clase is not None:
             auditar_cierre(db, quien, chat.id, fecha, clase.tipo, None)
             db.delete(clase)
             db.commit()
         return None
-    if entrante is None or (saliente is not None and saliente >= entrante):
-        raise actividad.ActividadError(422, "Solo se cierra un chat sin responder")
-    if clase is not None and clase.tipo not in CIERRES:
-        raise actividad.ActividadError(409, "El chat ya tiene una clase de ese día en Mi día")
+    if ultimo_visto is not None:
+        _rechazar_si_llego_otro(db, chat.id, fecha, ultimo_visto)
     antes = clase.tipo if clase is not None else None
     if clase is None:
         clase = _guardar(
             db,
-            lambda: db.scalars(consulta).one_or_none(),
+            buscar,
             lambda: CrmClasificacion(
                 usuario_id=quien,
                 fecha=fecha,
@@ -384,7 +467,7 @@ def marcar_cierre(db: Session, chat: WhatsappChat, quien: int, tipo: str | None)
                 cust_id=chat.cust_id,
             ),
         )
-    clase.tipo, clase.clasificado_por, clase.clasificado_at = tipo, quien, datetime.now(UTC)
+    clase.tipo, clase.clasificado_por, clase.clasificado_at = tipo, quien, _ahora_de_la_base(db)
     auditar_cierre(db, quien, chat.id, fecha, antes, tipo)
     db.commit()
     return clase

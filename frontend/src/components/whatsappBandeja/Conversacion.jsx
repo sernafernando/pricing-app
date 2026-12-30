@@ -306,8 +306,8 @@ export default function Conversacion({ chatId, ahora, fila = null, onCambio, onV
   // asked for. Its link and state stay as `recargar` left them: a row read just before an unlink must not undo it.
   useEffect(() => {
     if (fila?.chat_id !== chatId) return;
-    const { ultimo_mensaje, ultimo, sin_responder_desde, volvio_a_escribir, cierre } = fila;
-    const nuevo = { ultimo_mensaje, ultimo, sin_responder_desde, volvio_a_escribir, cierre };
+    const { ultimo_mensaje, ultimo, sin_responder_desde, volvio_a_escribir, cierre, closed_by_system } = fila;
+    const nuevo = { ultimo_mensaje, ultimo, sin_responder_desde, volvio_a_escribir, cierre, closed_by_system };
     setDetalle((actual) => (actual ? { ...actual, chat: { ...actual.chat, ...nuevo } } : actual));
   }, [fila, chatId]);
 
@@ -407,6 +407,7 @@ export default function Conversacion({ chatId, ahora, fila = null, onCambio, onV
   const chat = detalle?.chat;
   const estado = chat && (ESTADOS[chat.estado] || ESTADOS.pendiente);
   const puedeResponder = detalle?.puede_responder === true;
+  const ultimoVisto = mensajes.length > 0 ? Math.max(...mensajes.map((m) => m.id)) : null;
   const infoMensaje = info != null && mensajes.find((m) => m.id === info); // the live one: its times arrive while open
   return (
     <>
@@ -433,7 +434,6 @@ export default function Conversacion({ chatId, ahora, fila = null, onCambio, onV
                     </span>
                   </div>
                 </div>
-                {detalle.puede_responder && <CierreChat chat={chat} onCambio={recargar} />}
                 <PasarAMiWhatsapp
                   chatId={chatId}
                   linea={chat.linea}
@@ -464,6 +464,7 @@ export default function Conversacion({ chatId, ahora, fila = null, onCambio, onV
                     <PanelRightOpen size={18} aria-hidden="true" />
                   </button>
                 )}
+                {detalle.puede_responder && <CierreChat chat={chat} ultimoVisto={ultimoVisto} onCambio={recargar} />}
               </>
             )}
           </header>
@@ -539,6 +540,9 @@ export default function Conversacion({ chatId, ahora, fila = null, onCambio, onV
         {puedeResponder && edicion && (
           <EditarMensaje
             key={edicion.id}
+            chatId={chatId}
+            nombre={detalle?.chat?.nombre}
+            cliente={detalle?.chat?.cliente}
             mensaje={edicion}
             esTelefono={esTelefono}
             guardando={guardando}
@@ -556,6 +560,8 @@ export default function Conversacion({ chatId, ahora, fila = null, onCambio, onV
               cita={cita}
               esTelefono={esTelefono}
               vendedorAjeno={detalle.cliente_de_otro_vendedor || null}
+              nombre={detalle.chat?.nombre}
+              cliente={detalle.chat?.cliente}
               maxMb={detalle.adjunto_max_mb ?? undefined}
               onQuitarCita={(id) => setCita((actual) => (actual?.id === id ? null : actual))}
               onEnviado={enviado}

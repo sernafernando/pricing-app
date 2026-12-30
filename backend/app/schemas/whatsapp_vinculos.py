@@ -55,6 +55,17 @@ class ClienteBuscadoOut(BaseModel):
     cust_city: Optional[str]
 
 
+class CoincidenciaOut(BaseModel):
+    dato: Literal["TELEFONO", "CUIT", "DNI"]
+    valor: str
+
+
+class ClienteSugeridoOut(ClienteBuscadoOut):
+    """A customer the chat's number may be, and every data it matches by. A person decides."""
+
+    por: List[CoincidenciaOut]
+
+
 class ClienteDelTelefonoOut(BaseModel):
     cust_id: int
     nombre: str

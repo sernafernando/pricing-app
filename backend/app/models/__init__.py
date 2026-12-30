@@ -266,6 +266,8 @@ from app.models.whatsapp_carpetas import (
     WhatsappEtiqueta,
 )
 from app.models.whatsapp_unread import WhatsappChatRead, WhatsappUnreadStart
+from app.models.whatsapp_quick_reply import WhatsappQuickReply, WhatsappQuickReplyAssignment, WhatsappQuickReplyVariable
+from app.models.text_variable import TextUserName, TextVariable, TextVariableAssignment, TextVariableChatValue
 from app.models.sell_in import (
     SellInBonoConsumo,
     SellInBonoDirty,
@@ -352,6 +354,7 @@ from app.models.anura import (
 )
 from app.models.odoo_credencial import OdooCredencial, OdooSyncPendiente
 from app.models.odoo_cliente import OdooCliente
+from app.models.odoo_customer_edit import OdooCustomerEdit
 from app.models.odoo_producto import OdooProducto
 from app.models.cliente_condicion_iva import ClienteCondicionIva, ClienteCondicionIvaHistorial
 from app.models.cliente_correccion import ClienteCorreccion
@@ -403,6 +406,7 @@ from app.models.supplier_order import (
     SupplierOrderTrash,
     TrialSupplier,
 )
+from app.models.cancelled_parcel_mark import CancelledParcelMark
 from app.models.sale_unit import SaleUnit
 from app.models.venta_pedido import VentaDocumento, VentaDocumentoLinea, VentaPedido, VentaPedidoLinea
 
@@ -444,6 +448,7 @@ __all__ = [
     "TbItemSerial",
     "TbItemTransactionSerial",
     "SerialUnit",
+    "CancelledParcelMark",
     "SaleUnit",
     "Notificacion",
     "NotificacionSuscripcion",
@@ -751,6 +756,13 @@ __all__ = [
     "WhatsappChatCarpeta",
     "WhatsappChatEtiqueta",
     "WhatsappChatRead",
+    "WhatsappQuickReply",
+    "WhatsappQuickReplyAssignment",
+    "WhatsappQuickReplyVariable",
+    "TextUserName",
+    "TextVariable",
+    "TextVariableAssignment",
+    "TextVariableChatValue",
     "WhatsappUnreadStart",
     "WhatsappEtiqueta",
     "NubimetricsCache",
@@ -793,6 +805,7 @@ __all__ = [
     "CrmClasificacion",
     "OdooCredencial",
     "OdooCliente",
+    "OdooCustomerEdit",
     "OdooProducto",
     "TrialProduct",
     "TrialProductPart",

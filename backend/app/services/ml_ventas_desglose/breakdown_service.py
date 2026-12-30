@@ -113,7 +113,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
-from typing import Callable, Dict, List, Optional, Sequence, Tuple
+from typing import Callable, Dict, List, Optional, Sequence, Set, Tuple
 
 from sqlalchemy.orm import Session, joinedload
 
@@ -657,6 +657,16 @@ def _format_flex_concepto(logistica_names: Sequence[str]) -> str:
     return f"{CONCEPTO_ENVIO_PROPIO} ({', '.join(sorted(logistica_names))})"
 
 
+def _envios_flex_sin_costo(db: Session, shipping_ids: Sequence[int]) -> Set[int]:
+    """The shipments our logistics does not charge: the sale was cancelled before it was delivered and nobody went to
+    the buyer's home (`flex_cancelado.py`). Their cost does not apply, which is not the same as unknown.
+
+    Imported locally: `flex_cancelado` imports this module."""
+    from app.services.ml_ventas_desglose.flex_cancelado import envios_flex_cancelados
+
+    return {sid for sid, envio in envios_flex_cancelados(db, shipping_ids).items() if not envio.se_cobra}
+
+
 def _resolve_flex_cost_line(
     db: Session,
     orders: Sequence[MlOrdersOps],
@@ -685,6 +695,10 @@ def _resolve_flex_cost_line(
     shipping_ids = sorted({o.shipping_id for o in flex_orders if o.shipping_id is not None})
     if not shipping_ids:
         return None, True
+    sin_costo = _envios_flex_sin_costo(db, shipping_ids)
+    shipping_ids = [sid for sid in shipping_ids if sid not in sin_costo]
+    if not shipping_ids:
+        return None, False
 
     cost_by_shipping_id, logistica_name_by_shipping_id = _resolve_flex_cost_by_shipping_id(
         db, shipping_ids, shipments_by_id
@@ -719,7 +733,9 @@ def resolve_flex_cost_by_order_ids(
     the caller (the deduction chain orchestrator) treats an absent key as
     "this deduction does not apply" rather than "unknown, block the whole
     order". A present key with value `(None, ...)` means the shipment's
-    cost could not be resolved (`flex_cost_unknown`).
+    cost could not be resolved (`flex_cost_unknown`). A sale cancelled
+    before it was delivered, with nobody at the buyer's home, has no key
+    either: nobody charges that shipment.
 
     Each value is `(cost, concepto)`: the cost AND the already-formatted
     label carrying the logistics company name (`_format_flex_concepto`,
@@ -743,6 +759,9 @@ def resolve_flex_cost_by_order_ids(
         return result
 
     shipping_ids = [o.shipping_id for o in flex_orders if o.shipping_id is not None]
+    sin_costo = _envios_flex_sin_costo(db, shipping_ids)
+    flex_orders = [o for o in flex_orders if o.shipping_id not in sin_costo]
+    shipping_ids = [sid for sid in shipping_ids if sid not in sin_costo]
     cost_by_shipping_id, names_by_shipping_id = _resolve_flex_cost_by_shipping_id(db, shipping_ids, shipments_by_id)
 
     for order in flex_orders:

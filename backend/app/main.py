@@ -66,6 +66,7 @@ from app.api.endpoints import (
     codigos_postales,
     logisticas,
     logisticas_zonas,
+    cancelled_in_transit,
     etiquetas_envio,
     config_operaciones,
     preparacion_etiquetas_ml,
@@ -128,6 +129,8 @@ from app.routers import (
     whatsapp_vinculos,
     whatsapp_bandeja,
     whatsapp_carpetas,
+    whatsapp_quick_replies,
+    text_variables,
     odoo_tareas,
     odoo_calendario,
     whatsapp_lineas,
@@ -185,8 +188,9 @@ from app.tickets.api.endpoints import (
     propuestas as propuestas_ep,
 )
 from app.core.config import settings, DEV_LIKE_ENVIRONMENTS
-from app.core.exceptions import combos_no_sincronizados_handler, http_exception_handler
+from app.core.exceptions import combos_no_sincronizados_handler, http_exception_handler, own_key_refused_handler
 from app.services.combos.componentes import CombosNoSincronizados
+from app.services.odoo.own_key import Refused as OwnKeyRefused
 from app.core.logging import get_logger
 from app.core.rate_limit import limiter, rate_limit_exceeded_handler
 from app.core.shutdown import noting_stop_signal
@@ -384,6 +388,7 @@ app = FastAPI(
 # stays byte-indistinguishable from a nonexistent route.
 app.add_exception_handler(StarletteHTTPException, http_exception_handler)
 app.add_exception_handler(CombosNoSincronizados, combos_no_sincronizados_handler)
+app.add_exception_handler(OwnKeyRefused, own_key_refused_handler)
 
 app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, rate_limit_exceeded_handler)
@@ -481,6 +486,7 @@ app.include_router(equipos.router, prefix="/api", tags=["equipos"])
 app.include_router(codigos_postales.router, prefix="/api", tags=["codigos-postales"])
 app.include_router(logisticas.router, prefix="/api", tags=["logisticas"])
 app.include_router(logisticas_zonas.router, prefix="/api", tags=["logisticas"])
+app.include_router(cancelled_in_transit.router, prefix="/api", tags=["cancelled-in-transit"])
 app.include_router(etiquetas_envio.router, prefix="/api", tags=["etiquetas-envio"])
 app.include_router(config_operaciones.router, prefix="/api", tags=["config-operaciones"])
 app.include_router(preparacion_etiquetas_ml.router, prefix="/api", tags=["preparacion-etiquetas-ml"])
@@ -521,6 +527,8 @@ app.include_router(mail_acciones.router, prefix="/api")
 app.include_router(whatsapp_vinculos.router, prefix="/api")
 app.include_router(whatsapp_bandeja.router, prefix="/api")
 app.include_router(whatsapp_carpetas.router, prefix="/api")
+app.include_router(whatsapp_quick_replies.router, prefix="/api")
+app.include_router(text_variables.router, prefix="/api")
 app.include_router(odoo_tareas.router, prefix="/api")
 app.include_router(odoo_calendario.router, prefix="/api")
 app.include_router(whatsapp_lineas.router, prefix="/api")

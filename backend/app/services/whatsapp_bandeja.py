@@ -25,7 +25,7 @@ from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.sql.functions import FunctionElement
 from sqlalchemy.orm import Session
 
-from app.core.constants import BUSINESS_TIMEZONE
+from app.core.constants import BUSINESS_TIMEZONE, SYSTEM_USERNAME
 from app.models.auditoria import Auditoria, TipoAccion
 from app.models.cliente_contacto import ClienteVendedor
 from app.models.crm_clasificacion import CIERRES, CrmClasificacion
@@ -117,6 +117,7 @@ class ChatBandeja:
     carpeta_id: Optional[int] = None  # the reader's folder (carpetas PR 2); None = the inbox
     etiquetas: List[EtiquetaChat] = field(default_factory=list)  # the globals on it plus the reader's own
     cierre: Optional[str] = None  # contactado_mail / no_correspondia while newer than the customer's last message
+    closed_by_system: bool = False  # `cierre` was set by the system (`whatsapp.auto_done`), not by a person
     unread: int = 0  # the customer's messages the reader has not seen (up to 100)
     marked_unread: bool = False  # the reader marked it as unread by hand
 
@@ -220,12 +221,25 @@ def _dia_negocio_pg(element: _DiaNegocio, compiler, **kw) -> str:
 def _cierre_vigente():
     """The chat's closing mark ("Contactado por mail" / "Listo", shared with CRM Mi día) newer than the customer's
     last message, on that message's Buenos Aires day (a past day marked from Mi día never closes a newer message):
-    while it holds the chat is not "sin responder"; a new message from the customer reopens it."""
+    while it holds the chat is not "sin responder"; a new message from the customer reopens it, also one written
+    before the mark that reached us after it (nobody saw it). A chat the customer never wrote in keeps its mark."""
+    llego_despues = exists().where(
+        M.chat_id == C.id,
+        M.from_me.is_(False),
+        M.created_at > K.clasificado_at,
+        _DiaNegocio(M.ts) == K.fecha,  # not old history loaded later
+    )
     return select(K.tipo).where(
         K.whatsapp_chat_id == C.id,
         K.tipo.in_(CIERRES),
-        K.clasificado_at >= C.last_inbound_at,
-        K.fecha == _DiaNegocio(C.last_inbound_at),
+        or_(
+            C.last_inbound_at.is_(None),
+            and_(
+                K.clasificado_at >= C.last_inbound_at,
+                K.fecha == _DiaNegocio(C.last_inbound_at),
+                ~llego_despues.correlate(C, K),
+            ),
+        ),
     )
 
 
@@ -496,6 +510,7 @@ def _chats(db: Session, filtros, ahora: datetime, *, limit: Optional[int] = None
     estado, volvio, _, _ = columnas_estado()
     sm_id, fuente = _vendedor_sql()
     sin_responder = _condiciones(estado, sm_id, None, ahora)["sin_responder"]
+    sistema = select(Usuario.id).where(Usuario.username == SYSTEM_USERNAME).scalar_subquery()
     consulta = (
         desde_chats()(
             select(
@@ -510,6 +525,7 @@ def _chats(db: Session, filtros, ahora: datetime, *, limit: Optional[int] = None
                 C.last_inbound_at,
                 sin_responder.label("sin_responder"),
                 _cierre_vigente().order_by(K.clasificado_at.desc()).limit(1).scalar_subquery().label("cierre"),
+                exists(_cierre_vigente().where(K.clasificado_por == sistema)).label("closed_by_system"),
                 M.id.label("m_id"),
                 M.from_me,
                 M.kind,
@@ -542,6 +558,7 @@ def _chats(db: Session, filtros, ahora: datetime, *, limit: Optional[int] = None
             ultimo_mensaje=r.last_message_at,
             sin_responder_desde=r.last_inbound_at if r.sin_responder else None,
             cierre=r.cierre,
+            closed_by_system=bool(r.closed_by_system),
             ultimo=_ultimo(r) if r.m_id is not None else None,
             cust_id=r.cust_id,
             cliente=cliente_contacto.texto(r.cust_name) if r.cust_id else None,

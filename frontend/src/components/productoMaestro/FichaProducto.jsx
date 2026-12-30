@@ -225,19 +225,26 @@ export default function FichaProducto({ itemId, onSaved, verMercado = false, onA
       .catch(() => setAvisos((prev) => (prev.includes(AVISO_LECTURA) ? prev : [...prev, AVISO_LECTURA])));
   };
 
-  const precargar = async () => {
+  // A change of the specs apart from "Guardar": the pending edits stay.
+  const cambiarSpecs = async (pedir, siFalla) => {
     if (enviando) return;
     setEnviando(true);
     setError(null);
     try {
-      setSpecs((await productoSpecsAPI.precargar(itemId)).data);
+      setSpecs((await pedir()).data);
       onSaved?.();
     } catch (err) {
-      setError(apiErrorMessage(err, 'No se pudo precargar. Probá de nuevo.'));
+      setError(apiErrorMessage(err, siFalla));
     } finally {
       setEnviando(false);
     }
   };
+
+  const precargar = () => cambiarSpecs(() => productoSpecsAPI.precargar(itemId), 'No se pudo precargar. Probá de nuevo.');
+  // Fixing is saving by hand the value on screen.
+  const fijar = ({ campo, valor }) =>
+    cambiarSpecs(() => productoSpecsAPI.guardar(itemId, { valores: { [campo]: valor }, no_aplica: {} }), 'No se pudo fijar. Probá de nuevo.');
+  const soltar = ({ campo }) => cambiarSpecs(() => productoSpecsAPI.soltar(itemId, campo), 'No se pudo soltar. Probá de nuevo.');
 
   return (
     <>
@@ -378,6 +385,9 @@ export default function FichaProducto({ itemId, onSaved, verMercado = false, onA
             edits={edits}
             onValor={(campo, value) => setEdits({ ...edits, specs: { ...edits.specs, [campo]: value } })}
             onNoAplica={(campo, value) => setEdits({ ...edits, noAplica: { ...edits.noAplica, [campo]: value } })}
+            onFijar={fijar}
+            onSoltar={soltar}
+            enviando={enviando}
             onAbrir={onAbrir}
           />
         ) : (

@@ -29,12 +29,9 @@ pytestmark = pytest.mark.postgres
 
 
 @pytest.fixture()
-def viejas(familia, admin_user):
+def viejas(familia):
     """90 (1T), 101 (32WP), 102 (WH) and 103 (OB: nobody understands it) do not follow base 100 yet."""
     with familia.begin() as conn:
-        conn.execute(
-            text("INSERT INTO usuarios (id, nombre, username) VALUES (:i, 'Ana', 'ana')"), {"i": admin_user.id}
-        )
         conn.execute(text("UPDATE producto_specs SET hereda = false WHERE item_id <> 100"))
     preload_all(familia)
     return familia

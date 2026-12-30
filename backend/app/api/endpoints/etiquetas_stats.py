@@ -39,6 +39,7 @@ from app.api.endpoints.etiquetas_shared import (
 )
 from app.services import sale_shipments
 from app.services.logistica_costo_service import cordon_normalizado_sql
+from app.services.ml_ventas_desglose.flex_cancelado import cancelados_de_etiquetas
 
 router = APIRouter()
 
@@ -377,10 +378,15 @@ def estadisticas_etiquetas(
         ),
     )
 
+    # A cancelled Flex shipment nobody took to the buyer's home costs nothing.
+    con_costo = EtiquetaEnvio.shipping_id.not_in(
+        [sid for sid, envio in cancelados_de_etiquetas(db, fecha_filter).items() if not envio.se_cobra]
+    )
+
     costo_rows = (
         db.query(
             Logistica.nombre.label("log_nombre"),
-            func.coalesce(func.sum(costo_efectivo), 0).label("costo_sum"),
+            func.coalesce(func.sum(case((con_costo, costo_efectivo))), 0).label("costo_sum"),
         )
         .select_from(EtiquetaEnvio)
         .join(Logistica, EtiquetaEnvio.logistica_id == Logistica.id)
@@ -423,6 +429,7 @@ def estadisticas_etiquetas(
             ids_filter,
             EtiquetaEnvio.logistica_id.is_(None),
             EtiquetaEnvio.costo_override.isnot(None),
+            con_costo,
         )
         .scalar()
     )

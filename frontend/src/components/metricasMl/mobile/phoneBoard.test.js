@@ -80,7 +80,7 @@ describe('phoneSortOptions', () => {
     expect(keys).toEqual(['gross', 'units', 'stock', 'ageing', 'last_sale', 'title']);
   });
 
-  it('adds Markup, Total Gauss and Ganancia con cupones with the profit view, and Total TP only with the TP costs', () => {
+  it('adds Markup, Total Gauss and Total c/ SO y cupones with the profit view, and Total TP only with the TP costs', () => {
     expect(phoneSortOptions({ canSeeMargin: true, tpOn: false, tpSolo: false }).map((o) => o.value)).toEqual([
       'gross',
       'units',
@@ -106,7 +106,7 @@ describe('phoneSortOptions', () => {
 
   it('names the coupon sort like its column (ml-coupon-campaigns S5b)', () => {
     const option = phoneSortOptions({ canSeeMargin: true, tpOn: true, tpSolo: false }).find((o) => o.value === 'total_gauss_cupones');
-    expect(option.label).toBe('Ganancia con cupones');
+    expect(option.label).toBe('Total c/ SO y cupones');
   });
 });
 

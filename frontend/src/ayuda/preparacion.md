@@ -25,13 +25,18 @@ Las pestañas **Envíos Flex**, **Pistoleado** y **Etiquetas ML** piden identifi
 
 Un envío cargado desde **CRM → Venta por fuera** aparece en **Envíos Flex** como cualquier otro y dice **Facturado** o **Sin facturar**. Si se anula la venta y el paquete no se pistoleó ni salió, desaparece de las listas y de los conteos. Si alguien pistolea igual esa etiqueta, la app avisa **Venta anulada** y no guarda nada: separá el paquete. Pasa lo mismo si ya habían pistoleado una parte de los bultos: el envío sigue en la lista, para ir a buscarlos, pero los que faltan no se pistolean.
 
+Con las ventas de **MercadoLibre** pasa lo mismo: si la venta o el envío ya figuran cancelados y alguien pistolea la etiqueta para despacharla, **Pistoleado** avisa **Venta cancelada en Mercado Libre: el paquete no se despacha. Separalo** y no guarda nada. Ese paquete tampoco cuenta como pendiente de pistolear. En **Envíos Flex** se sigue viendo, con el estado **Cancelado**. Si un paquete tiene varias ventas y solo se canceló una, se pistolea igual, porque las otras tienen que llegar.
+
 La lista de **Envíos Flex** se actualiza sola cuando cambian las etiquetas o llega un envío de MercadoLibre: como mucho una vez cada 5 segundos, aunque lleguen muchos cambios juntos. Si la pestaña del navegador está oculta, no se actualiza hasta que volvés a ella.
+
+**Ventas canceladas:** un envío Flex de una venta cancelada, devuelta entera y sin entregar cuesta **$0**. Debajo del costo tiene el tilde **«Fueron hasta la casa del cliente: la logística lo cobra igual»**: con el tilde, el costo cuenta en la columna, en **Costo total**, en el Excel y en el Total Gauss de la venta. Viene puesto cuando MercadoLibre informa una visita, y lo podés cambiar. Al pasar el mouse por el texto se ve quién lo decidió y cuándo. Hace falta el mismo permiso que para editar el costo.
 
 ### En el celular
 
 - Las pestañas y las tablas se corren de costado con el dedo; en las tablas queda fija la columna que nombra la fila.
 - En **Preparación**, **Códigos Postales**, la **Banlist** y **Envíos Flex**, tocá una fila para verla completa, con sus botones. En **Pedidos Pendientes** tocar la fila sigue abriendo el detalle del pedido, y en **Checkeo Colecta**, sus productos.
 - En **Envíos Flex**, tocar el **Costo** lo edita ahí mismo, sin abrir la fila. Si salís sin cambiar el número, no se guarda nada.
+- El tilde de las ventas canceladas se toca ahí mismo, debajo del costo.
 - Las ventanas (**Corregir ^LH**, **Banlist**, **+ Pre-armado**) entran en la pantalla con sus botones siempre a mano.
 
 ### Códigos Postales
@@ -61,6 +66,7 @@ Imprime las etiquetas de envío de MercadoLibre sin entrar al panel de ML, agrup
 - Muestra los envíos **Flex**, **Turbo** y **Colecta** que ML tiene listos para imprimir y que hay que despachar **hoy**. Los de Full no se imprimen desde acá.
 - Cada envío muestra su día de despacho, el que da ML: **Despacho 16/12**. Los atrasados (de un día anterior que todavía no salieron) se siguen mostrando, en rojo y con **atrasado**. Los de un día posterior no se mezclan con los de hoy: están en **Ver etiquetas de mañana**.
 - **Ver etiquetas de mañana (N)**, arriba de la lista, sirve para **adelantar**: muestra solo las que se despachan mañana, y N es cuántas quedan para imprimir de ese tipo de envío (**Todos**, **Flex**, **Turbo** o **Colecta**), sin contar los demás filtros. Si mañana no hay (domingo o feriado), muestra las del próximo día que tenga y el botón dice cuál: **Ver etiquetas del sábado 02/01**. **Ver las de hoy** vuelve a la lista de hoy.
+- Los envíos que ya salieron no aparecen en la vista de mañana: no se cuentan ni se incluyen en el lote. Los que solo se imprimieron y todavía esperan el retiro siguen como **ya impresos**.
 - En la vista de mañana los filtros, la búsqueda, la selección, **Reimprimir** y **Descargar** funcionan igual. Al imprimir, **¿Para cuándo?** ya viene con **Mañana** marcado (se puede cambiar).
 - Un lote nunca mezcla las de hoy con las de mañana: sale solo lo del día que estás viendo, y el servidor también lo controla. Si un envío cambió de día mientras tanto, no se imprime y el aviso dice **No es de esta lista: se despacha el 29/12**.
 - **ML todavía no la habilita** lista aparte, al final de la vista de mañana, los envíos cuya etiqueta Mercado Libre todavía no deja imprimir, con el día en que la habilita. No se pueden tildar ni imprimir.

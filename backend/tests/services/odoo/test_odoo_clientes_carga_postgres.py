@@ -9,6 +9,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime, time, timedelta
 from pathlib import Path
+from threading import Event, Thread
 from typing import Any
 
 import pytest
@@ -20,13 +21,15 @@ from app.models.cliente_condicion_iva import ClienteCondicionIva
 from app.models.cliente_contacto import ClienteContacto
 from app.models.configuracion import Configuracion
 from app.models.odoo_cliente import ODOO_CREADO, AltaClienteEnCurso, OdooCliente
+from app.models.odoo_customer_edit import OdooCustomerEdit
 from app.models.partner_tax_status import PartnerTaxConfig
 from app.models.tb_customer import TBCustomer
 from app.models.tb_fiscal_class import TBFiscalClass
 from app.scripts import odoo_clientes_carga as script
 from app.services.odoo import clientes_carga as load
+from app.services.odoo import customer_edits
 from app.services.odoo.clientes_carga import Step
-from app.services.odoo.rpc import OdooNoConfigurado, OdooNoResponde, OdooPermiso
+from app.services.odoo.rpc import Identidad, OdooNoConfigurado, OdooNoResponde, OdooPermiso
 from app.workers.context import WorkerContext
 from app.workers.handlers.odoo_clientes_carga import handler
 from tests.services.ml_ads.test_contributions_migration import run_migration, throwaway_schema
@@ -129,6 +132,8 @@ def opened(monkeypatch: pytest.MonkeyPatch) -> Iterator[Any]:
         run_migration(eng, "upgrade", _VERSIONS / "20270141_odoo_clientes.py")
         for _ in range(2):  # it can be run again
             run_migration(eng, "upgrade", _LAST)
+        for way in ("upgrade", "downgrade", "upgrade"):
+            run_migration(eng, way, _VERSIONS / "20270225_odoo_customer_edits.py")
 
     with throwaway_schema(build) as eng:
         factory = sessionmaker(bind=eng)
@@ -365,6 +370,36 @@ def test_a_refused_customer_is_told_and_the_rest_go(opened, odoo, monkeypatch) -
     assert load.run().to_create == 1  # tried again in the next run
 
 
+def test_the_email_of_who_signs_in_to_odoo_stays_and_a_person_is_told_once(opened, odoo, monkeypatch, capsys) -> None:
+    told: list[str] = []
+    monkeypatch.setattr(
+        load, "crear_notificaciones_para_permisos", lambda _db, **notice: told.append(notice["mensaje"])
+    )
+    load.run(apply=True)
+    contact = _row(opened, COMPANY).odoo_partner_id
+    odoo.accounts = {contact}
+    _edit(opened, COMPANY, cust_email="new@example.com", cust_city="Rosario")
+    first = _row(opened, COMPANY)
+
+    summary = load.run(apply=True)
+    assert (summary.kept_email, summary.refused, summary.counts()["kept_email"]) == ({COMPANY}, {}, 1)
+    assert (odoo.contacts[contact]["email"], odoo.contacts[contact]["city"]) == ("demo@example.com", "Rosario")
+    row = _row(opened, COMPANY)
+    assert row.odoo_ultimo_error == load.KEPT_EMAIL
+    assert (row.odoo_estado, row.load_run, row.created_by_load) == (ODOO_CREADO, first.load_run, True)
+    assert len(told) == 1 and f": {COMPANY}." in told[0] and "example.com" not in told[0]
+
+    assert script.main(["--aplicar"]) == 0  # it is tried again in each run, and not told again
+    out = capsys.readouterr().out
+    assert f"el contacto tiene un usuario de Odoo, lo cambia un administrador en Odoo: {COMPANY}" in out
+    assert len(told) == 1 and odoo.contacts[contact]["email"] == "demo@example.com"
+
+    odoo.contacts[contact]["email"] = "new@example.com"  # an administrator, in Odoo
+    assert load.run(apply=True).kept_email == set()
+    assert _row(opened, COMPANY).odoo_ultimo_error is None
+    assert load.run().to_update == 0
+
+
 def test_a_contact_without_its_number_waits_for_a_person(opened, odoo) -> None:
     contact = odoo.add(name="A mano", vat=CUIT)
     summary = load.run(apply=True)
@@ -581,6 +616,139 @@ def test_odoo_has_to_be_ready(opened, odoo) -> None:
 def test_one_run_at_a_time(opened, odoo) -> None:
     with load._lock(), pytest.raises(load.AnotherRun):
         load.run()
+
+
+# --- What a person changed, with their own key (`customer_edits`) ----------------------------------------------------
+
+
+@pytest.fixture()
+def edits(opened, odoo, own_keys, monkeypatch) -> None:
+    """COMPANY and PERSON are in Odoo, and changes go with the key of person 7. Nobody else writes."""
+    load.run(apply=True)
+    monkeypatch.setattr(load.settings, "ODOO_CUSTOMER_EDITS_OWN_KEYS_ON", True)
+    monkeypatch.setattr(customer_edits, "get_background_db", opened)
+    monkeypatch.setattr(customer_edits, "cliente", lambda: odoo)
+    monkeypatch.setattr(customer_edits, "require", lambda db, user: None)
+    monkeypatch.setattr(customer_edits.own_key, "act", lambda session, user_id, do: do(Identidad(user_id, "demo")))
+
+    def edit_customer(number: int, values: dict) -> dict:
+        (contact,) = odoo.read([number]).values()
+        contact.update(values)
+        return {"changed": True, "kept": []}
+
+    monkeypatch.setattr(odoo, "_res_partner_pricing_edit_customer", edit_customer, raising=False)
+
+
+def _person_changes(opened, cust_id: int, by: int = 7, **data: Any) -> None:
+    with opened() as db, customer_edits.recording(db, cust_id, by, waits=True):
+        db.query(TBCustomer).filter_by(comp_id=1, cust_id=cust_id).update(data)
+
+
+def _left(opened) -> dict[str, str]:
+    with opened() as db:
+        return {e.field: e.value for e in db.query(OdooCustomerEdit)}
+
+
+def test_the_load_sends_the_rest_and_never_what_a_person_changed(opened, odoo, edits) -> None:
+    _person_changes(opened, COMPANY, cust_city="Rosario")
+    _edit(opened, COMPANY, cust_zip="2000")  # GBP
+    for _ in range(2):  # it is not taken for sent, and does not go again and again
+        load.run(apply=True)
+        contact = odoo.read([COMPANY])[COMPANY]
+        assert (contact["city"], contact["zip"], _left(opened)) == (False, "2000", {"city": "Rosario"})
+    customer_edits.send(COMPANY, 7)
+    assert (contact["city"], _left(opened)) == ("Rosario", {})
+    assert load.run(apply=True).updated == 1
+    assert (load.run(apply=True).updated, _row(opened, COMPANY).sent_hash != load.IN_PART) == (0, True)
+
+
+def test_the_load_takes_what_gbp_changed_afterwards_and_all_with_the_switch_off(
+    opened, odoo, edits, monkeypatch
+) -> None:
+    _person_changes(opened, COMPANY, cust_city="Rosario")
+    _person_changes(opened, PERSON, cust_city="Funes")
+    _edit(opened, COMPANY, cust_city="De GBP")
+    load.run(apply=True)
+    assert [odoo.read([c])[c]["city"] for c in (COMPANY, PERSON)] == ["De GBP", False]
+    monkeypatch.setattr(load.settings, "ODOO_CUSTOMER_EDITS_OWN_KEYS_ON", False)
+    load.run(apply=True)
+    assert odoo.read([PERSON])[PERSON]["city"] == "Funes"
+
+
+def _at_once(first, inside: Event, release: Event, second) -> bool:
+    """`first` stops half way; whether `second` waited for it to end. Both finish."""
+    failures: list[Exception] = []
+
+    def run(do) -> None:
+        try:
+            do()
+        except Exception as error:  # noqa: BLE001 - told below, in the test's own thread
+            failures.append(error)
+
+    threads = [Thread(target=run, args=(do,), daemon=True) for do in (first, second)]
+    threads[0].start()
+    assert inside.wait(10), failures
+    threads[1].start()
+    threads[1].join(0.5)
+    waited = threads[1].is_alive()
+    release.set()
+    for thread in threads:
+        thread.join(10)
+        assert not thread.is_alive()
+    assert failures == []
+    return waited
+
+
+def test_an_older_value_of_the_load_never_covers_what_a_person_sent(opened, odoo, edits, monkeypatch) -> None:
+    """Two real connections: the load read the customer before the change, and its batch is still on the way."""
+    _edit(opened, COMPANY, cust_city="Vieja")
+    inside, release, real = Event(), Event(), odoo._res_partner_pricing_load_customers
+
+    def slow(batch) -> list[dict]:
+        inside.set()
+        assert release.wait(10)
+        return real(batch)
+
+    monkeypatch.setattr(odoo, "_res_partner_pricing_load_customers", slow)
+
+    def change_and_send() -> None:
+        _person_changes(opened, COMPANY, cust_city="Rosario")
+        customer_edits.send(COMPANY, 7)
+
+    assert _at_once(lambda: load.run(apply=True), inside, release, change_and_send)
+    assert (odoo.read([COMPANY])[COMPANY]["city"], _left(opened)) == ("Rosario", {})
+
+
+def test_a_change_does_not_wait_forever_for_the_load(opened, odoo, edits, monkeypatch) -> None:
+    """It is not charged as a failure: it goes in the next pass."""
+    monkeypatch.setattr(customer_edits, "PATIENCE", 1)
+    _person_changes(opened, COMPANY, cust_city="Rosario")
+    with load.turn():
+        assert customer_edits.drain(datetime.now(UTC), 5, lambda: True) == (0, 0)
+    with opened() as db:
+        assert db.query(OdooCustomerEdit.attempts, OdooCustomerEdit.last_error).one() == (0, None)
+    assert customer_edits.drain(datetime.now(UTC), 5, lambda: True) == (1, 0)
+    assert odoo.read([COMPANY])[COMPANY]["city"] == "Rosario"
+
+
+def test_two_people_at_once_on_a_customer_each_send_their_own(opened, odoo, edits) -> None:
+    """Two real connections. The second one waits, or it would take the first one's change for its own."""
+    with opened() as db:
+        db.execute(text("INSERT INTO usuarios VALUES (8)"))
+    inside, release = Event(), Event()
+
+    def first() -> None:
+        with opened() as db, customer_edits.recording(db, COMPANY, 7, waits=True):
+            db.query(TBCustomer).filter_by(comp_id=1, cust_id=COMPANY).update({"cust_city": "Rosario"})
+            inside.set()
+            assert release.wait(10)
+
+    assert _at_once(first, inside, release, lambda: _person_changes(opened, COMPANY, by=8, cust_zip="2000"))
+    with opened() as db:
+        assert {(e.field, e.value, e.sender_id) for e in db.query(OdooCustomerEdit)} == {
+            ("city", "Rosario", 7),
+            ("zip", "2000", 8),
+        }
 
 
 def _context() -> WorkerContext:

@@ -12,6 +12,7 @@ export default function SidebarSection({
   currentPath,
   forceOpen = false,
   onItemClick,
+  newBadgeState,
   // Personal menu (ODD menu-personal): the chosen home page, and the edit mode where each entry is a choice.
   inicio = null,
   editando = false,
@@ -116,7 +117,9 @@ export default function SidebarSection({
               onClick={onItemClick}
             >
               <span className={styles.itemLabel}>{item.label}</span>
-              {item.badge && <span className={styles.badge}>{item.badge}</span>}
+              {newBadgeState?.(item) && (
+                <span className={styles.badge} data-visited={newBadgeState(item) === 'visited'}>Nuevo</span>
+              )}
               {inicio === item.path && (
                 <span className={styles.inicioMarca} role="img" aria-label="Página de inicio" title="Página de inicio">
                   <Home size={12} strokeWidth={2} aria-hidden="true" />

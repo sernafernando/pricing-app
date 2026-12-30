@@ -130,12 +130,12 @@ describe('buildBoardColumns: sell out c/ SO (Costo SI T3 D1)', () => {
 describe('buildBoardColumns: coupon campaigns (ml-coupon-campaigns S5b)', () => {
   const CUPONES = ['total_gauss_cupones', 'markup_cupones'];
 
-  it('adds Ganancia and Markup con cupones in their own group, after sell out', () => {
+  it('adds the total and markup c/ SO y cupones in their own group, after sell out', () => {
     const columns = buildBoardColumns({ canSeeMargin: true, periodLabel: 'mes', groupBy: 'product' });
     const cupones = columns.filter((col) => col.group === 'cupones');
     expect(cupones.map((col) => [col.id, col.header])).toEqual([
-      ['total_gauss_cupones', 'Ganancia con cupones'],
-      ['markup_cupones', 'Markup con cupones'],
+      ['total_gauss_cupones', 'Total c/ SO y cupones'],
+      ['markup_cupones', 'Markup c/ SO y cupones'],
     ]);
     expect(COLUMN_GROUPS.find((g) => g.id === 'cupones').label).toBe('Cupones');
     const order = columns.map((col) => col.id);

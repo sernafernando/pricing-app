@@ -38,6 +38,7 @@ class RmaClaimML(Base):
     # --- Identificadores ---
     claim_id = Column(BigInteger, unique=True, nullable=False, index=True)
     resource_id = Column(BigInteger, nullable=True, index=True)  # order_id de ML
+    resource_type = Column(String(20), nullable=True)  # order, or shipment: then `resource_id` is a shipment_id
 
     # --- Estado ---
     claim_type = Column(String(50), nullable=True)  # mediations, return, fulfillment
@@ -82,7 +83,8 @@ class RmaClaimML(Base):
     expected_resolutions_detail = Column(JSONB, nullable=True)  # array completo
 
     # --- Devolución (de /v2/claims/{id}/returns) ---
-    return_data = Column(JSONB, nullable=True)  # objeto completo de la devolución
+    # ClaimReturn (seriales_shared): state, money, parcels, units given back (`orders`) and ML's review (`reviews`)
+    return_data = Column(JSONB, nullable=True)
 
     # --- Campos desnormalizados de return_data (para filtrar sin parsear JSONB) ---
     return_status = Column(
@@ -113,6 +115,9 @@ class RmaClaimML(Base):
     raw_reason = Column(JSONB, nullable=True)  # /claims/reasons/{reason_id}
 
     # --- Sistema ---
+    # Start of the last reading in which ML answered the claim, its return and its review. NULL = never read whole.
+    # 1970 = the same, with a return stored that has to be read again (`ml_claims.pending.TO_BE_READ`)
+    read_at = Column(DateTime(timezone=True), nullable=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
 

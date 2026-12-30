@@ -188,8 +188,9 @@ describe('Métricas ML "Publicidad restada" card, high contrast', () => {
     document.documentElement.classList.add('high-contrast');
     const screen = await renderPage('light');
     await pick(screen, 'Restar toda la publicidad');
-    const card = document.querySelector('section[aria-label="Publicidad restada"]');
+    // Wait for the card before reading it: the board loads again after the pick.
     await expect.element(screen.getByRole('region', { name: 'Publicidad restada' })).toBeVisible();
+    const card = document.querySelector('section[aria-label="Publicidad restada"]');
     const cardBg = getComputedStyle(card).backgroundColor;
     for (const el of card.querySelectorAll('li > span:not([aria-hidden])')) {
       if (!el.textContent.trim()) continue;

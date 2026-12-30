@@ -1,5 +1,6 @@
 import logging
 
+from markupsafe import Markup
 from odoo import _, api, fields, models
 from odoo.exceptions import AccessError, RedirectWarning, UserError
 from psycopg2 import DataError, IntegrityError
@@ -10,6 +11,8 @@ _logger = logging.getLogger(__name__)
 
 LOADER_GROUP = "pricing_bridge_links.group_customer_loader"
 NEW_CUSTOMER_GROUP = "pricing_bridge_links.group_new_customers"
+EDIT_GROUP = "pricing_bridge_links.group_edit_customers"
+EDITED_FIELDS = ("name", "email", "phone", "street", "city", "zip")
 NEW_CUSTOMER_FIELDS = ("name", "ref", "email", "phone", "street", "city", "zip")
 # Only Pricing says who cannot be invoiced and which contacts a load made.
 PRICING_FIELDS = ("pricing_block", customers.CREATED)
@@ -103,9 +106,16 @@ class ResPartner(models.Model):
             raise AccessError(_("Only Pricing's own user loads customers."))
 
     @api.model
+    def _pricing_with_user(self, contact_ids):
+        """Which of these contacts have an Odoo user, internal or portal; an archived one can be activated again."""
+        users = self.env["res.users"].sudo().with_context(active_test=False)
+        return set(users.search([("partner_id", "in", list(contact_ids))]).partner_id.ids)
+
+    @api.model
     def pricing_load_customers(self, batch):
         """Up to 200 customers, each with `pricing_cust_id` and the fields to keep equal. Safe to repeat. Returns one
-        answer per customer, in order: `{pricing_cust_id, id, created, changed, loaded}` or `{pricing_cust_id, error}`."""
+        answer per customer, in order: `{pricing_cust_id, id, created, changed, loaded}` or `{pricing_cust_id, error}`. The
+        email of a contact with an Odoo user is not changed, and its answer has `kept: ["email"]`."""
         self._pricing_check_loader()
         try:
             customers.check(batch, [name for name in LOADED_FIELDS if name in self._fields])
@@ -118,11 +128,18 @@ class ResPartner(models.Model):
             found = contacts.search([("pricing_cust_id", "in", numbers)])
             return {row["pricing_cust_id"]: row for row in found.read([*names, customers.CREATED], load=None)}
 
+        def write(contact_id, values, has_user):
+            contact = contacts.browse(contact_id)
+            # Odoo lets only who manages the users change the contact of an internal one, for its email: that is never here.
+            # Refused, it would stop the whole load.
+            (contact.sudo() if has_user else contact).write(values)
+
         return customers.load(
             batch,
             read,
             lambda new: contacts.create(new).ids,
-            lambda contact_id, values: contacts.browse(contact_id).write(values),
+            write,
+            self._pricing_with_user,
             self.env.cr.savepoint,
             (UserError, RedirectWarning, IntegrityError, DataError),
             AccessError,
@@ -141,6 +158,37 @@ class ResPartner(models.Model):
         contacts = self.sudo().with_context(dict(QUIET))  # and nothing of the caller's
         contact = contacts.search([("pricing_cust_id", "=", values["pricing_cust_id"])], limit=1)
         return (contact or contacts.create(values)).id
+
+    @api.model
+    def pricing_edit_customer(self, pricing_cust_id, values):
+        """Leave the contact of this customer, archived too, with these `values`, and a note of what changed in the name of
+        the caller, that notifies nobody. Safe to repeat. Answers `{changed, kept}`: whether something changed, and, as in
+        the load, what was not changed because the contact has an Odoo user: an administrator does it, in Odoo. The
+        caller needs no right over contacts, only the group."""
+        if not self.env.user.has_group(EDIT_GROUP):
+            raise AccessError("Tu usuario de Odoo no tiene habilitado editar clientes de Pricing.")
+        if not isinstance(values, dict) or customers.NUMBER in values:
+            raise UserError("the values of a customer are a dictionary of its data, without its number")
+        try:
+            customers.check([{**values, customers.NUMBER: pricing_cust_id}], EDITED_FIELDS)
+        except customers.BadBatch as error:
+            raise UserError(str(error)) from error
+        contacts = self.sudo().with_context(dict(QUIET, lang=self.env.user.lang))  # and nothing of the caller's
+        contact = contacts.search([(customers.NUMBER, "=", pricing_cust_id)], limit=1)
+        if not contact:
+            raise UserError("Este cliente de Pricing todavía no tiene un contacto en Odoo.")
+        before = contact.read(list(EDITED_FIELDS))[0]
+        changed = customers.changes(before, values)
+        kept = [name for name in customers.ACCESS if name in changed] if self._pricing_with_user(contact.ids) else []
+        changed = {name: value for name, value in changed.items() if name not in kept}
+        if not changed:
+            return {"changed": False, "kept": kept}
+        contact.write(changed)
+        labels = contact.fields_get(list(changed), ["string"])
+        line = Markup("<li>%s: %s → %s</li>")
+        rows = [line % (labels[n]["string"], before[n] or "-", value or "-") for n, value in changed.items()]
+        contact._message_log(body=Markup("<ul>%s</ul>") % Markup("").join(rows))
+        return {"changed": True, "kept": kept}
 
     @api.model
     def pricing_unload_customers(self, pairs):

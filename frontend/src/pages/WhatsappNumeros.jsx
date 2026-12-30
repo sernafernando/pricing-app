@@ -4,6 +4,8 @@ import api from '../services/api';
 import { usePermisos } from '../contexts/PermisosContext';
 import { useDebounce } from '../hooks/useDebounce';
 import useIsPhone from '../hooks/useIsPhone';
+import SinClaveOdoo from '../components/clientes/SinClaveOdoo';
+import { sinClaveDe } from '../components/clientes/claveOdoo';
 import BuscarCliente from '../components/whatsappNumeros/BuscarCliente';
 import Lineas from '../components/whatsappNumeros/Lineas';
 import { nombreCliente } from '../components/whatsappNumeros/nombreCliente';
@@ -209,6 +211,7 @@ export default function WhatsappNumeros() {
   const [abierto, setAbierto] = useState(null);
   const [guardando, setGuardando] = useState(false);
   const [error, setError] = useState(null);
+  const [clave, setClave] = useState(null); // refused: no Odoo key of their own
   // {mensaje, deshacer?}: the toast of the last change; a link carries how to undo it.
   const [aviso, setAviso] = useState(null);
   const [version, setVersion] = useState(0);
@@ -249,6 +252,7 @@ export default function WhatsappNumeros() {
   const guardar = async (pedido, nuevoAviso) => {
     setGuardando(true);
     setError(null);
+    setClave(null);
     setAviso(null);
     try {
       const respuesta = await pedido();
@@ -260,7 +264,9 @@ export default function WhatsappNumeros() {
       return true;
     } catch (e) {
       // `silencioso`: the caller already answered it (e.g. a confirm before activating a line without familiars).
-      if (!e?.silencioso) setError(motivo(e));
+      const falta = sinClaveDe(e);
+      if (falta) setClave(falta);
+      else if (!e?.silencioso) setError(motivo(e));
       return false;
     } finally {
       setGuardando(false);
@@ -471,6 +477,7 @@ export default function WhatsappNumeros() {
           </button>
         </div>
       )}
+      {clave && !numeroAbierto && <SinClaveOdoo clave={clave} />}
       {error && (
         <p role="alert" className={styles.error}>
           {error}
@@ -548,7 +555,8 @@ export default function WhatsappNumeros() {
           <p className={styles.bajada}>
             {[numeroAbierto.nombre ?? 'Sin nombre', linea(numeroAbierto), fecha(numeroAbierto.ultimo_mensaje)].join(' · ')}
           </p>
-          <BuscarCliente variante="hoja" telefono={tel(numeroAbierto)} onElegir={(c) => vincular(numeroAbierto, c)} ocupado={guardando} />
+          {clave && <SinClaveOdoo clave={clave} />}
+          <BuscarCliente chatId={numeroAbierto.chat_id} variante="hoja" telefono={tel(numeroAbierto)} onElegir={(c) => vincular(numeroAbierto, c)} ocupado={guardando} />
         </PhoneSheet>
       )}
     </div>
@@ -579,7 +587,7 @@ function FilaNumero({ numero: n, interno, conEstado, acciones, abierto, onElegir
       {abierto && (
         <tr className={styles.filaVinculador}>
           <td colSpan={columnas}>
-            <BuscarCliente telefono={tel(n)} onElegir={onElegir} ocupado={ocupado} />
+            <BuscarCliente chatId={n.chat_id} telefono={tel(n)} onElegir={onElegir} ocupado={ocupado} />
           </td>
         </tr>
       )}

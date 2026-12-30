@@ -40,12 +40,15 @@ NB_NAME = 'NB LENOVO V15 G5 IRL I7-13620H 16GB D5 1T SSD 15.6" FHD FDOS (7425)'
 
 
 @pytest.fixture()
-def pg(client, request):
+def pg(client, request, admin_user):
     engine = request.getfixturevalue("mlpub_pg")
     for model in (ProductoERP, TBItem, ComboComponente, ProductoSpec, ProductoSpecValor):
         model.__table__.create(bind=engine, checkfirst=True)
     with engine.begin() as conn:
         seed.create_audit_tables(conn)
+        conn.execute(
+            text("INSERT INTO usuarios (id, nombre, username) VALUES (:i, 'Ana', 'ana')"), {"i": admin_user.id}
+        )
         for campo, valores in VALORES_INICIALES.items():
             for valor in valores:
                 conn.execute(

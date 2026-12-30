@@ -86,6 +86,7 @@ from sqlalchemy.orm import Session
 from app.models.ml_orders_ops import MlOrdersOps
 from app.services.ml_orders_ingestion.mode_resolution import MODO_SELF_SERVICE
 from app.services.ml_ventas_desglose.breakdown_service import resolve_modes
+from app.services.ml_ventas_desglose.flex_cancelado import envios_flex_cancelados
 
 logger = logging.getLogger(__name__)
 
@@ -247,6 +248,9 @@ def resolve_bonificacion_flex_by_order_ids(
         bruto = bonificacion_bruta_desde_raw_costs(shipment.raw_costs if shipment else None, shipping_id)
         if bruto is not None:
             bruto_by_shipment[shipping_id] = bruto
+    # A sale cancelled before it was delivered carries none of it (owner, 2026-12-30).
+    for shipping_id in envios_flex_cancelados(db, bruto_by_shipment):
+        del bruto_by_shipment[shipping_id]
     if not bruto_by_shipment:
         return result
 

@@ -21,7 +21,7 @@ vi.mock('../../services/api', () => ({
   default: { get: vi.fn(), interceptors: { request: { use: vi.fn() }, response: { use: vi.fn() } } },
   productoMaestroAPI: { leer: vi.fn(), guardar: vi.fn() },
   productoSpecsAPI: {
-    leer: vi.fn(), guardar: vi.fn(), precargar: vi.fn(), valores: vi.fn(), campos: vi.fn(),
+    leer: vi.fn(), guardar: vi.fn(), soltar: vi.fn(), precargar: vi.fn(), valores: vi.fn(), campos: vi.fn(),
     previaHerencia: vi.fn(() => Promise.resolve({ data: { codigo: 'x', variantes: [] } })), cambiarHerencia: vi.fn(), historialHerencia: vi.fn(() => Promise.resolve({ data: [] })), deshacerHerencia: vi.fn(),
   },
   productoImagenesAPI: { leer: vi.fn(), subirFoto: vi.fn(), subirLogo: vi.fn(), volverAlLogoDeFabrica: vi.fn(), marcarPantalla: vi.fn(), foto: vi.fn(), imagen: vi.fn(), zip: vi.fn() },
@@ -554,6 +554,85 @@ describe('Ficha: specs of notebooks and PCs', () => {
     expect(productoMaestroAPI.guardar).not.toHaveBeenCalled();
   });
 
+  const dato = (label) => within(screen.getByLabelText(label).closest('[data-spec]'));
+  const conRam = (over) => specs({ campos: specs().campos.map((c) => (c.campo === 'ram_gb' ? { ...c, ...over } : c)) });
+  const FIJA = { origen: 'manual', fijo: { usuario: 'Ana', fecha: '2026-12-30T15:00:00Z' } };
+
+  it('"Fijar" saves the value on screen at once, says who fixed it, and keeps the pending edits', async () => {
+    productoSpecsAPI.guardar.mockResolvedValue({ data: conRam(FIJA) });
+    const user = userEvent.setup();
+    render(<FichaProducto itemId={4874} />);
+    await user.click(await screen.findByRole('tab', { name: /Specs técnicas/ }));
+    await user.type(screen.getByLabelText('Placa de video Modelo'), 'RTX 4050');
+
+    await user.click(screen.getByRole('button', { name: 'Fijar Memoria Capacidad' }));
+
+    expect(productoSpecsAPI.guardar).toHaveBeenCalledWith(4874, { valores: { ram_gb: 8 }, no_aplica: {} });
+    expect(await dato('Memoria Capacidad').findByText('Fijo · Ana, 30/12/2026')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Fijar Memoria Capacidad' })).not.toBeInTheDocument();
+    expect(screen.getByLabelText('Placa de video Modelo')).toHaveValue('RTX 4050');
+    expect(screen.getByRole('button', { name: 'Guardar 1 cambio' })).toBeEnabled();
+  });
+
+  it('"Soltar" gives a fixed datum back to the automatic load', async () => {
+    productoSpecsAPI.leer.mockResolvedValue({ data: conRam(FIJA) });
+    productoSpecsAPI.soltar.mockResolvedValue({ data: conRam({ valor: 16 }) });
+    const user = userEvent.setup();
+    render(<FichaProducto itemId={4874} />);
+    await user.click(await screen.findByRole('tab', { name: /Specs técnicas/ }));
+
+    await user.click(screen.getByRole('button', { name: 'Soltar Memoria Capacidad' }));
+
+    expect(productoSpecsAPI.soltar).toHaveBeenCalledWith(4874, 'ram_gb');
+    expect(await screen.findByRole('button', { name: 'Fijar Memoria Capacidad' })).toBeInTheDocument();
+    expect(screen.getByLabelText('Memoria Capacidad')).toHaveValue('16');
+  });
+
+  it('says why a datum could not be released', async () => {
+    productoSpecsAPI.leer.mockResolvedValue({ data: conRam({ origen: 'manual', fijo: null }) });
+    productoSpecsAPI.soltar.mockRejectedValue({ response: { data: { error: { message: 'ram_gb: quedaría vacío' } } } });
+    const user = userEvent.setup();
+    render(<FichaProducto itemId={4874} />);
+    await user.click(await screen.findByRole('tab', { name: /Specs técnicas/ }));
+
+    expect(dato('Memoria Capacidad').getByText('Fijo · a mano')).toBeInTheDocument(); // loaded without a record of who
+    await user.click(screen.getByRole('button', { name: 'Soltar Memoria Capacidad' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('quedaría vacío');
+  });
+
+  it('offers to fix neither an empty datum, nor one being edited, nor one that does not apply', async () => {
+    const user = userEvent.setup();
+    render(<FichaProducto itemId={4874} />);
+    await user.click(await screen.findByRole('tab', { name: /Specs técnicas/ }));
+
+    expect(screen.queryByRole('button', { name: 'Fijar Placa de video Modelo' })).not.toBeInTheDocument();
+    await user.type(screen.getByLabelText('Memoria Capacidad'), '0');
+    expect(screen.queryByRole('button', { name: 'Fijar Memoria Capacidad' })).not.toBeInTheDocument(); // saving it fixes it
+    await user.click(dato('Procesador Marca').getByRole('checkbox', { name: 'No aplica' }));
+    expect(screen.queryByRole('button', { name: 'Fijar Procesador Marca' })).not.toBeInTheDocument();
+  });
+
+  it('a datum a person left empty is fixed too, and can be released', async () => {
+    productoSpecsAPI.leer.mockResolvedValue({ data: conRam({ ...FIJA, valor: null }) });
+    const user = userEvent.setup();
+    render(<FichaProducto itemId={4874} />);
+    await user.click(await screen.findByRole('tab', { name: /Specs técnicas/ }));
+
+    expect(dato('Memoria Capacidad').getByText('Fijo · Ana, 30/12/2026')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Soltar Memoria Capacidad' })).toBeEnabled();
+  });
+
+  it('without the permission it says what is fixed, with no buttons', async () => {
+    productoSpecsAPI.leer.mockResolvedValue({ data: { ...conRam(FIJA), can_edit: false } });
+    const user = userEvent.setup();
+    render(<FichaProducto itemId={4874} />);
+    await user.click(await screen.findByRole('tab', { name: /Specs técnicas/ }));
+
+    expect(dato('Memoria Capacidad').getByText('Fijo · Ana, 30/12/2026')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^(Fijar|Soltar)/ })).not.toBeInTheDocument();
+  });
+
   it('"Precargar de nuevo" waits while a save is in flight', async () => {
     productoSpecsAPI.guardar.mockReturnValue(new Promise(() => {}));
     const user = userEvent.setup();
@@ -723,6 +802,14 @@ describe('Ficha: a notebook base and its variants (abm-variantes)', () => {
     expect(screen.queryByRole('button', { name: 'Precargar de nuevo' })).not.toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Abrir la base' }));
     expect(onAbrir).toHaveBeenCalledWith(100);
+  });
+
+  it('a variant says which data its base has fixed, and they are released there', async () => {
+    const data = deLaVariante();
+    data.campos = data.campos.map((c) => (c.campo === 'cpu_modelo' ? { ...c, fijo_en_la_base: true } : c));
+    await abrir(data, /Specs técnicas/);
+    expect(screen.getAllByText('Fijo en la base')).toHaveLength(1);
+    expect(screen.queryByRole('button', { name: /^(Fijar|Soltar)/ })).not.toBeInTheDocument();
   });
 
   it('stops asking once what the code does not settle is loaded', async () => {

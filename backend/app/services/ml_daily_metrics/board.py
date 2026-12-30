@@ -131,7 +131,9 @@ from app.models.ml_ads import (
     item_day_without_campaign,
 )
 from app.models.ml_order_item_costo import MlOrderItemCosto
+from app.models.ml_order_metrics import MlOrderMetrics
 from app.models.ml_orders_ops import MlOpsSyncCursor, MlOrderItemOps, MlOrdersOps, MlShipmentOps
+from app.models.ml_payments import MlPaymentCharge, MlPaymentOps
 from app.models.ml_publications import MlItem
 from app.models.producto import ProductoERP
 from app.models.sell_out import SellOutCampana, SellOutConsumo
@@ -139,6 +141,7 @@ from app.services.costo_si import so
 from app.services.ml_ads.iva import ads_cost_net_of_iva
 from app.services.ml_ads.owner import ads_owner_select
 from app.services.ml_coupon_campaigns.line_aportes import line_aportes
+from app.services.ml_coupon_campaigns.report import COUPON_FEE
 from app.services.ml_daily_metrics import fuera
 from app.services.ml_daily_metrics import groups as grouping
 from app.services.ml_daily_metrics.groups import DIMENSIONS, NO_GROUP
@@ -167,6 +170,7 @@ from app.services.product_facets import (
     product_combo_rows,
     product_facet_options,
 )
+from app.services.ml_ventas_desglose.breakdown_service import RELEVANT_PAYMENT_STATUSES
 from app.services.sell_out.resumen import ARS_FILA, Remanente, remanentes
 from app.services.ventas_fuera_pdf.ventas import ENVIOS
 
@@ -214,7 +218,7 @@ ROW_AXES = ("alerts", "stock", "ageing")
 # Sell out (sell-in-sell-out T11): only with `sell_in_out` on. Costo SI T3 D1 / T5 PR B: the board has no sell in; the
 # keys `total_gauss_sell` / `markup_sell` keep their names and are the figures c/ SO (`ConSo`).
 SELL_SORTS = ("sell_out", "total_gauss_sell", "markup_sell")
-# Coupon campaigns (ml-coupon-campaigns S5b): "Ganancia con cupones" and "Markup con cupones" (`ConCupones`), read with
+# Coupon campaigns (ml-coupon-campaigns S5b): the total and the markup c/ SO y cupones (`ConCupones`), read with
 # the sell out figures (the profit view, `sell_in_out`).
 COUPON_SORTS = ("total_gauss_cupones", "markup_cupones")
 SORTS = (
@@ -671,22 +675,28 @@ class ConSo:
 
 
 class ConCupones:
-    """The figures "con cupones" of a `Row` or `Kpis` (ml-coupon-campaigns S4, S5b).
+    """The figures "c/ SO y cupones" of a `Row` or `Kpis` (ml-coupon-campaigns S4, S5b).
+
+    They start from the figure the board shows big (owner 30/12: "tenemos que tener el total con sell out - cupones en
+    cupones"): Total Gauss plus the sell out, `ConSo.total_gauss` where one applies (else the sell out is 0). In the
+    KPIs that includes the sell out no product carries (`Kpis.sell_out_remanente`), so the rows add up to it less.
 
     Total Gauss already has the seller-funded coupon taken off (ML's net received amount, `order_metrics` v6), so the
-    coupon is never subtracted again. What the coupon campaigns' aportes cover is income and is ADDED: Ganancia con
-    cupones = Total Gauss + aportes (`cupon_aportes`, `line_aportes`); Markup con cupones = (the markup population's
-    profit + its aportes, `m_cupon_aportes`) / its cost. Both follow Total Gauss in every mode ("Publicidad", "Costos
-    TP"). A row with no aportes shows its Total Gauss and its markup. None with `sell_in_out` OFF.
+    coupon is never subtracted again. What the coupon campaigns' aportes cover is income and is ADDED: total = Total
+    Gauss + sell out + aportes (`cupon_aportes`, `line_aportes`); markup = (the markup population's profit + its sell
+    out + its aportes, `m_cupon_aportes`) / its cost. Both follow Total Gauss in every mode ("Publicidad", "Costos
+    TP"). A row with no aportes shows its figures c/ SO, or its Total Gauss and markup. None with `sell_in_out` OFF.
     The sorts `total_gauss_cupones` / `markup_cupones` mirror these in SQL (`Board._sell_sort_columns`)."""
 
     @staticmethod
     def total_gauss(r: Any) -> Optional[Decimal]:
-        return None if r.cupon_aportes is None else r.tg + r.cupon_aportes
+        return None if r.cupon_aportes is None else r.tg + r.sell_out + r.cupon_aportes
 
     @staticmethod
     def markup(r: Any) -> Optional[Decimal]:
-        return None if r.m_cupon_aportes is None else markup_of(r.mtg + r.m_cupon_aportes, r.costo)
+        if r.m_cupon_aportes is None:
+            return None
+        return markup_of(r.mtg + r.m_sell_out + r.m_cupon_aportes, r.costo)
 
 
 @dataclass
@@ -829,6 +839,8 @@ class Kpis:
     # Only with `sell_in_out` ON (see `Row`, `ConCupones`).
     cupon_aportes: Optional[Decimal] = None
     m_cupon_aportes: Optional[Decimal] = None
+    # What the seller-funded coupons took off `tg` (`Board._coupon_cost`): told, never subtracted again.
+    cupon_costo: Optional[Decimal] = None
 
     # The sort keys `total_gauss_sell` / `markup_sell` are the figures c/ SO (`Board._sell_sort_columns`).
     total_gauss_sell = property(lambda self: ConSo.total_gauss(self))
@@ -1529,9 +1541,8 @@ class Board:
         joined = lines.outerjoin(sell_out, and_(sell_out.c.venta_ref == lines.c.item_row_id, sell_out.c.canal == canal))
         # A line with a KNOWN Total Gauss -- a real 0 included -- takes its sell out (audit A3). With "Costos TP"
         # (`is_tp`: the line's MLA is in the TP group) a TP line's total and markup population are its TP ones.
-        in_gauss, in_markup = lines.c.tg_known, lines.c.mcosto > 0
+        in_gauss, in_markup = self._in_gauss(lines, is_tp), lines.c.mcosto > 0
         if is_tp is not None:
-            in_gauss = case((is_tp, lines.c.tg_tp.isnot(None)), else_=lines.c.tg_known)
             in_markup = case((is_tp, func.coalesce(lines.c.mcosto_tp, 0) > 0), else_=lines.c.mcosto > 0)
         sell_out_ars = func.coalesce(sell_out.c.ars, 0)
         sums = [
@@ -1618,6 +1629,13 @@ class Board:
         subquery is not hashed and is re-scanned for EVERY sold line (`test_board_filter_plans_postgres`)."""
         tp = self._tp_mlas().distinct().subquery("tp_mlas")
         return tp, list(tp.c)[0].isnot(None)
+
+    @staticmethod
+    def _in_gauss(lines: Any, is_tp: Any = None) -> Any:
+        """Whether Total Gauss counts the line's profit; with "Costos TP" (`is_tp`) a TP line's is its TP one."""
+        if is_tp is None:
+            return lines.c.tg_known
+        return case((is_tp, lines.c.tg_tp.isnot(None)), else_=lines.c.tg_known)
 
     def _tp_line_sums(self, lines: Any, is_tp: Any) -> Tuple[Any, List[Any]]:
         """ "Costos TP": the total and markup sums of a TP-store MLA come from its TP shares, everyone else's
@@ -2424,10 +2442,13 @@ class Board:
         )
         if not self.cupones:
             return columns
-        # `ConCupones` in SQL: Total Gauss plus the aportes, and the markup with the aportes on its population.
-        columns.append((g.c.tg + g.c.cupon_aportes).label("total_gauss_cupones"))
+        # `ConCupones` in SQL: Total Gauss plus the sell out and the aportes, and the markup with both.
+        columns.append((g.c.tg + g.c.sell_out + g.c.cupon_aportes).label("total_gauss_cupones"))
         columns.append(
-            case((costo != 0, (g.c.mtg + g.c.m_cupon_aportes) * 100 / costo), else_=None).label("markup_cupones")
+            case(
+                (costo != 0, (g.c.mtg + g.c.m_sell_out + g.c.m_cupon_aportes) * 100 / costo),
+                else_=None,
+            ).label("markup_cupones")
         )
         return columns
 
@@ -3352,6 +3373,7 @@ class Board:
             gross_net=dec(totals["gross_net"]) if self.net else None,
             prev_gross_net=dec(totals["prev_gross_net"]) if self.net else None,
             series_gross_net=s_net,
+            cupon_costo=self._coupon_cost(joined, fp) if self.cupones else None,
             **self._tp_of(totals),
             **self._sell_of(totals, self.remanente()),
         )
@@ -3385,6 +3407,57 @@ class Board:
             elif self.prev_from <= day <= self.prev_to:
                 before += n
         return now, before, series
+
+    def _coupon_cost(self, joined: Any, fp: Any) -> Decimal:
+        """What the seller-funded coupons took off the period's Total Gauss: the `coupon_fee` charges of the very
+        lines it sums, net of what ML gave back and with no IVA, as the sale's net takes them
+        (`ml_ventas_desglose.iva`). A coupon ML funds bills no such charge. A sale's coupon falls on each of its
+        lines as its Total Gauss does (by quantity in a sale that made exactly 0), so a filter that keeps one of them
+        keeps its part. ONE statement, for the KPIs only: no row reads it."""
+        f = self.f
+        lines = self._read_lines([day_bounds(f.date_from, f.date_to)], tp=self.tp, keyed=True, ml_only=True)
+        if not self.use_lines:
+            # Derived live, the planner takes the lines for a handful of rows and reads the payments once per line
+            # (volume tests' world: 4.3 s against 0.3 s held).
+            names = ("product", "mla", "order_id", "qty", "tg", "tg_known", *(("tg_tp",) if self.tp else ()))
+            lines = self._materialize(
+                self._next_table("board_coupon_lines"),
+                select(*(lines.c[name] for name in names)),
+                analyze=("product", "mla", "order_id"),
+            )
+        metrics, item = aliased(MlOrderMetrics), aliased(MlOrderItemOps)
+        units = (
+            select(func.sum(func.coalesce(item.quantity, 0)))
+            .where(item.order_id == lines.c.order_id)
+            .correlate(lines)
+            .scalar_subquery()
+        )
+        share = case(
+            (metrics.total_gauss != 0, lines.c.tg / metrics.total_gauss),
+            else_=cast(lines.c.qty, Numeric) / func.nullif(units, 0),
+        )
+        source = (
+            joined.join(lines, and_(lines.c.product == fp.c.product, lines.c.mla == fp.c.mla))
+            .join(MlPaymentOps, MlPaymentOps.order_id == lines.c.order_id)
+            .join(MlPaymentCharge, MlPaymentCharge.payment_id == MlPaymentOps.payment_id)
+            .join(metrics, metrics.order_id == lines.c.order_id)
+        )
+        is_tp = None
+        if self.tp:
+            tp, is_tp = self._tp_join()
+            source = source.outerjoin(tp, list(tp.c)[0] == lines.c.mla)
+        fee = func.coalesce(MlPaymentCharge.amount, 0) - func.coalesce(MlPaymentCharge.refunded, 0)
+        query = (
+            select(func.sum(fee * share))
+            .select_from(source)
+            .where(
+                MlPaymentCharge.name == COUPON_FEE,
+                MlPaymentCharge.type == "coupon",
+                MlPaymentOps.status.in_(sorted(RELEVANT_PAYMENT_STATUSES)),
+                self._in_gauss(lines, is_tp),
+            )
+        )
+        return cents(self.db.execute(self._in_mla_set(query, lines.c.mla)).scalar())
 
     def by_shipping(self) -> List[ShippingRow]:
         """The period's sales per shipping type, most billed first: every sold line of a row's pair (the lines

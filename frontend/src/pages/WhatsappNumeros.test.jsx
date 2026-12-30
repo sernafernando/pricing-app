@@ -39,9 +39,10 @@ const INTERNOS_TAB = [
   fila({ chat_id: 8, telefono: '5491100000008', nombre: 'Juan de Gauss', sugerido_interno: true }),
 ];
 const LISTA_INTERNOS = [{ id: 3, telefono: '1100000007', etiqueta: 'Depósito' }];
+const SUGERIDOS = [{ cust_id: 310, cust_name: 'GOMEZ ANA', cust_taxnumber: '20-12345678-6', cust_address: null, cust_city: 'Moron', por: [{ dato: 'TELEFONO', valor: '1100000001' }, { dato: 'CUIT', valor: '20123456786' }] }, { cust_id: 320, cust_name: 'GOMEZ LUIS', cust_taxnumber: null, cust_address: null, cust_city: null, por: [{ dato: 'DNI', valor: '30111222' }] }];
 const CLIENTES = [{ cust_id: 202, cust_name: 'PEREZ JUAN', cust_taxnumber: '23.456.789', cust_address: 'Calle Falsa 123', cust_city: 'Rosario' }];
 
-function respuestas({ items = PENDIENTES } = {}) {
+function respuestas({ items = PENDIENTES, sugeridos = [] } = {}) {
   api.get.mockImplementation((url, config) => {
     if (url === '/whatsapp/numeros-para-vincular') {
       const { estado } = config.params;
@@ -49,6 +50,7 @@ function respuestas({ items = PENDIENTES } = {}) {
       return Promise.resolve({ data: { items: datos, total: datos.length, conteos: CONTEOS } });
     }
     if (url === '/whatsapp/internos') return Promise.resolve({ data: LISTA_INTERNOS });
+    if (url === '/whatsapp/chats/1/suggested-customers') return sugeridos instanceof Error ? Promise.reject(sugeridos) : Promise.resolve({ data: sugeridos });
     if (url === '/whatsapp/clientes') return Promise.resolve({ data: CLIENTES });
     return Promise.reject(new Error(url));
   });
@@ -86,6 +88,36 @@ describe('WhatsappNumeros', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Elegir 202 PEREZ JUAN' }));
     expect(api.post).toHaveBeenCalledWith('/whatsapp/chats/1/vincular', { cust_id: 202 });
     expect(await screen.findByRole('status')).toHaveTextContent('+5491100000001 vinculado a 202 PEREZ JUAN');
+  });
+
+  it('suggests above the search every customer that matches, says by which data, and links only the one picked', async () => {
+    respuestas({ sugeridos: SUGERIDOS });
+    api.post.mockResolvedValue({ data: {} });
+    render(<WhatsappNumeros />);
+    await userEvent.click(await screen.findByRole('button', { name: 'Vincular +5491100000001' }));
+    const sugeridos = await screen.findByRole('region', { name: 'Puede ser uno de estos 2 clientes' });
+    const [ana, luis] = within(sugeridos).getAllByRole('listitem');
+    expect(ana).toHaveTextContent('310 GOMEZ ANA');
+    expect(ana).toHaveTextContent('Coincide por teléfono 1100000001 y CUIT 20123456786');
+    expect(luis).toHaveTextContent('Coincide por DNI 30111222');
+    const buscador = screen.getByRole('searchbox', { name: 'Buscar cliente por DNI, CUIT, nombre, dirección o código' });
+    expect(sugeridos.compareDocumentPosition(buscador)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(api.post).not.toHaveBeenCalled();
+    await userEvent.click(within(luis).getByRole('button', { name: 'Elegir 320 GOMEZ LUIS, sugerido' }));
+    expect(api.post).toHaveBeenCalledWith('/whatsapp/chats/1/vincular', { cust_id: 320 });
+    expect(await screen.findByRole('status')).toHaveTextContent('+5491100000001 vinculado a 320 GOMEZ LUIS');
+  });
+
+  it('shows no suggestions without a match, and says so when they could not be read', async () => {
+    const { unmount } = render(<WhatsappNumeros />);
+    await userEvent.click(await screen.findByRole('button', { name: 'Vincular +5491100000001' }));
+    await waitFor(() => expect(api.get).toHaveBeenCalledWith('/whatsapp/chats/1/suggested-customers'));
+    expect(screen.queryByText(/Puede ser|No se pudo ver/)).toBeNull();
+    unmount();
+    respuestas({ sugeridos: new Error('500') });
+    render(<WhatsappNumeros />);
+    await userEvent.click(await screen.findByRole('button', { name: 'Vincular +5491100000001' }));
+    expect(await screen.findByText(/No se pudo ver si ya hay clientes que coincidan/)).toBeInTheDocument();
   });
 
   it('shows the last message time in Buenos Aires whatever the browser zone', async () => {

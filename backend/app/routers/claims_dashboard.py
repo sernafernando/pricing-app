@@ -193,6 +193,7 @@ def _parse_search_claim(c: dict) -> dict:
     reason_id = c.get("reason_id")
     return {
         "resource_id": int(c["resource_id"]) if c.get("resource_id") else None,
+        "resource_type": c.get("resource"),
         "claim_type": c.get("type"),
         "claim_stage": c.get("stage"),
         "status": c.get("status"),

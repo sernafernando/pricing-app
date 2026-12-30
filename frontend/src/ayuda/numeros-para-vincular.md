@@ -8,6 +8,8 @@ Permiso: Vincular chats de WhatsApp a clientes (whatsapp.vincular). Para editar 
 
 Lista los números de los chats de WhatsApp que todavía no tienen cliente, para vincular cada uno con su cliente de GBP. Al vincular, el teléfono del chat queda como contacto del cliente en Pricing (nunca en GBP). Solo lee WhatsApp: no manda mensajes.
 
+Cuando cada uno trabaja en Odoo a su nombre, para vincular hace falta tu clave de Odoo: si no tenés una activa, tocá **Activar mi clave** en el aviso y vinculá de nuevo.
+
 ## Cómo se usa
 
 Arriba a la derecha está el buscador: filtra la pestaña por número o por nombre de WhatsApp.
@@ -24,6 +26,7 @@ Cada fila muestra el número, el **Nombre en WhatsApp** (**Sin nombre** si la pe
 Para cada número:
 
 1. Tocá **Vincular**. Se abre el buscador de clientes debajo de la fila: escribí DNI, CUIT (con o sin puntos y guiones), nombre, dirección o código (desde 2 letras). A la derecha aparecen hasta 10 clientes, con lo que coincide resaltado. Tocá **Elegir**.
+   Arriba del buscador, **Puede ser este cliente** muestra los clientes que ya existen y coinciden con el teléfono del chat, o con un CUIT o DNI que la persona escribió ahí, y dice por cuál dato. Es solo una sugerencia: nada se vincula hasta que tocás **Elegir**. Si coinciden varios, aparecen todos. El CUIT y el DNI se miran solo en los chats que podés leer, en sus últimos 200 mensajes.
 2. Arriba aparece un aviso con el cliente elegido. Si te equivocaste, tocá **Deshacer**: se desvinculan los chats que unió ese vínculo y cada uno vuelve al estado y la nota que tenía antes (por ejemplo, el de una línea a Prospectos y el de otra a Pendientes). Una línea vinculada antes queda como estaba. Si el vínculo había agregado el teléfono a los contactos del cliente, también se lo saca; si el cliente ya lo tenía de antes, lo deja.
 3. O tocá **Prospecto** o **Descartar**. Desde Prospectos y Descartados, **A pendientes** lo devuelve.
 4. Con el permiso de números internos, **Marcar como interno** suma el número a la lista de internos.

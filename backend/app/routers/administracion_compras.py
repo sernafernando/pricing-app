@@ -4304,7 +4304,7 @@ def listar_sd_ids_faltantes(
 #   DELETE /adjuntos/{id}                  ← hard-delete
 #
 # Validaciones: magic bytes (whitelist PDF/JPG/PNG/WebP/DOC(X)/XLS(X)),
-# tamaño máx 20 MB (settings.COMPRAS_MAX_FILE_SIZE_MB).
+# tamaño máximo por archivo definido en settings.COMPRAS_MAX_FILE_SIZE_MB.
 # Permisos: ver=ver_ordenes_compra; subir/borrar=gestionar_ordenes_compra.
 
 

@@ -238,6 +238,11 @@ def serials_of(db: Session, sale_id: int) -> dict[int, list[str]]:
     return dict(found)
 
 
+def lines_of(db: Session, sales: Sequence[VentaPedido]) -> dict[int, list[SaleLineOut]]:
+    """What goes in the box of each sale: its products, opened into their parts, with the units ticked. No services."""
+    return {sale_id: [line for line in of.lines if line.kind != "none"] for sale_id, of in _ticked(db, sales).items()}
+
+
 def _ticked(db: Session, sales: Sequence[VentaPedido]) -> dict[int, _Ticked]:
     sold = {line.item_id for sale in sales for line in sale.lineas}
     boms = _boms(db, sold)

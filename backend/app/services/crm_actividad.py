@@ -20,7 +20,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time, timedelta
 from statistics import median
-from typing import Any
+from typing import Any, TypeVar
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import or_, select
@@ -50,6 +50,8 @@ MAX_DIAS = 93
 DIAS_CORRECCION = 7  # rolling window for loading or correcting a past day (owner 10/12)
 CARGADO = "cargado"
 SIN_CARGAR = "sin_cargar"
+T = TypeVar("T")
+
 # Each class of crm_clasificaciones is the counter of the day with this name.
 CONTADOR_DE_TIPO = {
     "contacto_efectivo": "contactos_efectivos",
@@ -243,6 +245,12 @@ class EstadoChat:
     por_mail: bool = False  # answered by mail ("Contactado por mail"): required an answer, got one, never timed
 
 
+def la_que_vale(conversacion: whatsapp.Conversacion, clase: T | None, cierre: T | None) -> T | None:
+    """Which of a conversation's two rows its item shows and counts: the class of an answered one, the closing mark of
+    an unanswered one; the other when that one is missing (`estado_chat` ignores the mark of an answered chat)."""
+    return (clase or cierre) if conversacion.tuvo_respuesta else (cierre or clase)
+
+
 def estado_chat(conversacion: whatsapp.Conversacion, tipo: str | None) -> EstadoChat:
     entrante, respuesta = conversacion.primer_entrante, conversacion.primera_respuesta
     respondida = entrante is not None and respuesta is not None
@@ -303,8 +311,8 @@ class _Derivados:
         # until answered or marked `no_correspondia` (owner L5).
         for c in chats:
             clave = (c.usuario_id, c.fecha)
-            marca = clasificados.get((c.usuario_id, c.whatsapp_chat_id, c.fecha))
-            estado = estado_chat(c, marca or clasificados.get((0, c.whatsapp_chat_id, c.fecha)))
+            clase = clasificados.get((c.usuario_id, c.whatsapp_chat_id, c.fecha))
+            estado = estado_chat(c, la_que_vale(c, clase, clasificados.get((0, c.whatsapp_chat_id, c.fecha))))
             if estado.tipo in CONTADOR_DE_TIPO:
                 self.clases_chats.setdefault(clave, Counter())[estado.tipo] += 1
             self.conversaciones[clave] += 1

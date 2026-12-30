@@ -468,6 +468,7 @@ _LECTORES = {
     # CRM daily activity: familiar and internal chats excluded, reads only a message's time and side
     "app/routers/whatsapp_bandeja.py",  # the inbox's cierre: reads the chat only after chat_legible (familiar out)
     "app/services/crm_clasificaciones.py",  # the shared cierre mark: the chat's last message times, after that check
+    "app/services/whatsapp/auto_done.py",  # the automatic Listo: no user reads it, a familiar chat never takes one
     "app/services/crm_nuevos_clientes.py",  # CRM conversions: joins chats only to leave familiar ones out
     "app/services/crm_whatsapp_conversaciones.py",
     "app/services/whatsapp_accesos.py",
@@ -486,6 +487,7 @@ _LECTORES = {
     # the lines screen (F3): marks a chat only after `visible`; pre-load and audit read chat ids, never content
     "app/services/whatsapp_lineas.py",
     # the WAHA webhook: ingest only (a LID's stored phone, an ack), it answers nobody with chat data
+    "app/models/text_variable.py",  # values changed in a chat: a foreign key to the chat, reads no chat data
     "app/models/whatsapp_unread.py",  # unread per user: a foreign key to the chat, reads no chat data
     "app/services/whatsapp/unread.py",  # counts only on chats its callers already found visible
     "app/services/whatsapp/webhook.py",

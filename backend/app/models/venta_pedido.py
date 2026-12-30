@@ -74,6 +74,8 @@ BORRADOR = "borrador"
 CONFIRMADO = "confirmado"
 ANULADO = "anulado"
 ESTADOS_PEDIDO = (BORRADOR, CONFIRMADO, ANULADO)
+# How the sale's history begins when it is annulled. `cancelled_in_transit` reads the date from there.
+EVENTO_ANULADA = "Anuló la venta"
 
 FACTURA = "factura"
 NOTA_CREDITO = "nota_credito"

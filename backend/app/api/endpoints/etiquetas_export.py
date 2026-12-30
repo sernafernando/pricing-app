@@ -41,6 +41,7 @@ from app.api.endpoints.etiquetas_shared import (
 )
 from app.services import sale_shipments
 from app.services.logistica_costo_service import cordon_normalizado_sql
+from app.services.ml_ventas_desglose.flex_cancelado import cancelados_de_etiquetas
 
 router = APIRouter()
 
@@ -244,6 +245,10 @@ def exportar_etiquetas(
 
     query = query.order_by(EtiquetaEnvio.fecha_envio, EtiquetaEnvio.shipping_id.desc())
     rows = query.all()
+    cancelados = cancelados_de_etiquetas(
+        db, EtiquetaEnvio.fecha_envio >= fecha_desde, EtiquetaEnvio.fecha_envio <= fecha_hasta
+    )
+    sin_costo = {sid for sid, envio in cancelados.items() if not envio.se_cobra}
 
     # ── Generar XLSX ──────────────────────────────────────────
     wb = Workbook()
@@ -283,6 +288,8 @@ def exportar_etiquetas(
         elif col_key == "logistica":
             return row.logistica_nombre or ""
         elif col_key == "costo_envio":
+            if row.shipping_id in sin_costo:
+                return 0.0
             return float(row.costo_envio) if row.costo_envio is not None else ""
         elif col_key == "estado_ml":
             return row.mlstatus or ""

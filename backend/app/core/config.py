@@ -1,3 +1,5 @@
+from datetime import datetime, timezone
+
 from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from typing import Any, Dict, List, Literal, Optional
@@ -182,15 +184,21 @@ class Settings(BaseSettings):
     ODOO_SISTEMA_KEY: Optional[str] = None
     # The purchase orders made in Pricing, their invoice and their payments go to Odoo (odoo-roadmap N,
     # `services/supplier_order_odoo`), each one with the key of the person who does it. Off: those orders work without
-    # Odoo. After turning it on or off, run `python -m app.scripts.odoo_resync_gemelos`: it gives or takes the group.
+    # Odoo. Turned on or off, restart the worker: when it starts it gives or takes the group (`services/odoo/groups`).
     ODOO_PURCHASES_ON: bool = False
     # The invoices, credit notes and new customers that a person asks for go to Odoo with that person's own key
     # (`services/odoo/own_key`) instead of the system operator's. It needs `pricing_bridge_invoice` 18.0.1.3.0 and
-    # `pricing_bridge_links` 18.0.1.6.0. After turning it on or off, run `python -m app.scripts.odoo_resync_gemelos`.
+    # `pricing_bridge_links` 18.0.1.6.0. Turned on or off, restart the worker too, for the same.
     ODOO_SALES_OWN_KEYS_ON: bool = False
+    # What a person changes in a customer goes the same way (`services/odoo/customer_edits`). It needs the one above on,
+    # and `pricing_bridge_links` 18.0.1.7.0: before it, Odoo would refuse its group, and with it the whole sync of each
+    # person. Turned on or off, restart the worker too, for the same.
+    ODOO_CUSTOMER_EDITS_OWN_KEYS_ON: bool = False
 
     # ML Webhook Database (para consultar ml_previews directamente)
     ML_WEBHOOK_DB_URL: Optional[str] = None
+    # The worker reads the claims ml-webhook heard of since this moment. An earlier date loads the past: ask first.
+    ML_CLAIMS_READ_SINCE: datetime = datetime(2026, 12, 30, tzinfo=timezone.utc)
     # Base host of the internal ml-webhook microservice (render/preview API).
     # Extracted from three hardcoded call sites (audit M-3). Override per env.
     ML_WEBHOOK_BASE_URL: str = "https://ml-webhook.gaussonline.com.ar"
@@ -505,7 +513,8 @@ class Settings(BaseSettings):
     #   {COMPRAS_UPLOADS_DIR}/{entidad_tipo}/{entidad_id}/{uuid}_{filename}
     # entidad_tipo ∈ {pedido_compra, orden_pago}.
     COMPRAS_UPLOADS_DIR: str = "uploads/compras"
-    COMPRAS_MAX_FILE_SIZE_MB: int = 20
+    # Decimal MB keeps a 15 MB file plus multipart framing below nginx's 15 MiB body cap.
+    COMPRAS_MAX_FILE_SIZE_MB: int = 15
     # Tacticals — documents of a collection (cobranza): {TACTICALS_UPLOADS_DIR}/{tactical_id}/{uuid}{ext}
     TACTICALS_UPLOADS_DIR: str = "uploads/tacticals"
     TACTICALS_MAX_FILE_SIZE_MB: int = 10

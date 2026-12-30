@@ -213,4 +213,5 @@ def test_every_other_entity_action_names_its_entity():
         "gbp_ws_vendedor",
         "cliente_alta",
         "specs_base",
+        "specs_producto",
     }

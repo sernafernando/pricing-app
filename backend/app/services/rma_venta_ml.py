@@ -10,7 +10,7 @@ the trace itself and only enriches this.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
@@ -65,7 +65,8 @@ def _sumar(actual: int | None, cantidad: int | None) -> int | None:
     return cantidad if actual is None else actual + cantidad
 
 
-def _productos(db: Session, order_ids: list[int]) -> list[ProductoVentaML]:
+def productos_por_orden(db: Session, order_ids: list[int]) -> dict[int, list[tuple[object, ProductoVentaML]]]:
+    """The product of each line of each order, with the key that makes two lines the same product. Bulk."""
     lineas = list(
         db.scalars(
             select(MlOrderItemOps)
@@ -74,7 +75,7 @@ def _productos(db: Session, order_ids: list[int]) -> list[ProductoVentaML]:
         )
     )
     if not lineas:
-        return []
+        return {}
 
     congelados = {
         (row.order_id, row.item_id, row.variation_id): row.producto_item_id
@@ -98,7 +99,7 @@ def _productos(db: Session, order_ids: list[int]) -> list[ProductoVentaML]:
         else {}
     )
 
-    productos: dict[object, ProductoVentaML] = {}
+    productos: dict[int, list[tuple[object, ProductoVentaML]]] = {}
     for linea in lineas:
         congelado = congelados.get((linea.order_id, linea.item_id, linea.variation_id))
         producto = productos_congelados.get(congelado) if congelado is not None else vinculo_vivo.get(id(linea))
@@ -127,16 +128,17 @@ def _productos(db: Session, order_ids: list[int]) -> list[ProductoVentaML]:
                 descripcion=linea.title or linea.item_id,
                 cantidad=linea.quantity,
             )
+        productos.setdefault(linea.order_id, []).append((clave, nuevo))
+    return productos
+
+
+def sumar_productos(lineas: list[tuple[object, ProductoVentaML]]) -> list[ProductoVentaML]:
+    """Each product once, with the units of all its lines added up."""
+    productos: dict[object, ProductoVentaML] = {}
+    for clave, linea in lineas:
         previo = productos.get(clave)
         productos[clave] = (
-            nuevo
-            if previo is None
-            else ProductoVentaML(
-                item_id=previo.item_id,
-                codigo=previo.codigo,
-                descripcion=previo.descripcion,
-                cantidad=_sumar(previo.cantidad, linea.quantity),
-            )
+            linea if previo is None else replace(previo, cantidad=_sumar(previo.cantidad, linea.cantidad))
         )
     return list(productos.values())
 
@@ -146,4 +148,7 @@ def buscar_venta_ml(db: Session, valor: str) -> VentaML | None:
     ordenes = _ordenes(db, valor.strip())
     if not ordenes:
         return None
-    return VentaML(ordenes=ordenes, productos=_productos(db, [o.order_id for o in ordenes]))
+    por_orden = productos_por_orden(db, [o.order_id for o in ordenes])
+    return VentaML(
+        ordenes=ordenes, productos=sumar_productos([p for o in ordenes for p in por_orden.get(o.order_id, [])])
+    )

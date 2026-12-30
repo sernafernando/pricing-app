@@ -29,6 +29,7 @@ PERMITIDOS = {
     "routers/crm_oportunidades.py": "CRM opportunities: shows the origin chat id only when bandeja.legibles (visible) allows it",
     "models/crm_clasificacion.py": "CRM item classes: a foreign key to the chat, reads no chat data",
     "models/whatsapp.py": "the models themselves",
+    "models/text_variable.py": "values changed in a chat: a foreign key to the chat, reads no chat data",
     "models/whatsapp_unread.py": "unread marks: a foreign key to the chat, reads no chat data",
     "models/whatsapp_carpetas.py": "folders and flags: a foreign key to the chat, reads no chat data",
     "routers/whatsapp_bandeja.py": "the inbox's cierre: reads the chat only after chat_legible (familiar out)",
@@ -40,6 +41,7 @@ PERMITIDOS = {
     "services/whatsapp_alta.py": "create the customer of a chat: its messages only after the inbox's `chat` (visible); "
     "links through whatsapp_vinculos (familiar refused)",
     "services/whatsapp_bandeja.py": "inbox reads, all through `visible` (plan #1-#12)",
+    "services/whatsapp/auto_done.py": "the automatic Listo: writes a mark, no user reads it; familiar chats never take one",
     "services/whatsapp/derivar.py": "hand-off (W4): chat checked through `visible`, a familiar chat is a 409 es_familiar",
     "services/whatsapp/edicion.py": "edit of a sent text: message checked through `visible`; and the webhook ingest",
     "services/whatsapp/envios.py": "send: chat checked through `visible` (plan #13)",
@@ -64,10 +66,12 @@ AUDITORIA_PERMITIDOS = {
     "services/ml_ads/contributions.py": "ad contribution actions only",
     "services/ml_publications/view/filters.py": "product filter: es_de_producto only",
     "services/ml_publications/view/origin.py": "PxQ price and ML link actions only",
+    "services/producto_specs/fijar.py": "who fixed a product's specs: entidad_tipo `specs_producto` rows only",
     "services/producto_specs/seguir.py": "a base notebook's history: entidad_tipo `specs_base` rows only, which only the "
     "two specs actions write",
     "services/tienda_filtros.py": "product filters: `es_de_producto` only",
     "services/tn_vinculaciones/consultas.py": "a TN variant link history: entidad_tipo `tn_vinculo` rows only",
+    "services/whatsapp/auto_done.py": "whether a person undid a chat's mark, never shown; after `oculto_familiar`",
     "services/whatsapp_vinculos.py": "a chat's last link row, read for a chat already through `oculto_familiar`",
 }
 # Readers in open PRs, allowed before they land: remove from here once on main (they then sit in PERMITIDOS).
