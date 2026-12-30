@@ -235,6 +235,11 @@ class NothingToTake(LookupError):
     """Nobody has to take anything of this customer, or this person may not."""
 
 
+def _locked(query):
+    """Locked and read again: what was read before the lock may have changed."""
+    return query.with_for_update().execution_options(populate_existing=True)
+
+
 def _creation(db: Session, cust_id: int, *, lock: bool = False) -> Optional[OdooCliente]:
     """The customer, when a person created it and it is not in Odoo yet."""
     query = select(OdooCliente).where(
@@ -243,14 +248,14 @@ def _creation(db: Session, cust_id: int, *, lock: bool = False) -> Optional[Odoo
         OdooCliente.origen == "alta",
         clientes.of_a_person(),
     )
-    return db.scalar(query.with_for_update() if lock else query)
+    return db.scalar(_locked(query) if lock else query)
 
 
 def _edits(db: Session, cust_id: int, *, lock: bool = False) -> list[OdooCustomerEdit]:
     if not own_key.edits_on():
         return []
     query = select(_E).where(_E.pricing_cust_id == cust_id).order_by(_E.id)
-    rows = db.scalars(query.with_for_update() if lock else query).all()
+    rows = db.scalars(_locked(query) if lock else query).all()
     values = _values(db, cust_id) if rows else {}
     return [row for row in rows if values.get(row.field) == row.value]
 
