@@ -43,7 +43,7 @@ from app.models.ml_coupon_campaign import MlCouponCampaign
 from app.models.producto import ProductoERP
 from app.models.usuario import Usuario
 from app.services.ml_ads.read import COVERED
-from app.services.ml_coupon_campaigns.report import BUSINESS_TZ, attributed_daily
+from app.services.ml_coupon_campaigns.report import BUSINESS_TZ, CouponLines, attributed_daily
 
 logger = logging.getLogger(__name__)
 
@@ -335,7 +335,9 @@ def _daily_spend(db: Session, contributions: list[MlAdsCampaignContribution]) ->
     return daily
 
 
-def _coupon_daily(db: Session, contributions: list[MlAdsCampaignContribution]) -> DailySpend:
+def _coupon_daily(
+    db: Session, contributions: list[MlAdsCampaignContribution], source: Optional[CouponLines] = None
+) -> DailySpend:
     """The attributed seller-funded coupon cost per (seller, coupon campaign) and sale day of every campaign with a
     coupon contribution, over the span its contributions cover (`attributed_daily`, the one attribution rule)."""
     if not contributions:
@@ -345,6 +347,7 @@ def _coupon_daily(db: Session, contributions: list[MlAdsCampaignContribution]) -
         {int(c.campaign_id) for c in contributions},
         min(c.date_from for c in contributions),
         max(c.date_to for c in contributions),
+        source,
     )
     daily: DailySpend = {}
     keys: dict[int, set[tuple[int, int]]] = {}
@@ -357,9 +360,12 @@ def _coupon_daily(db: Session, contributions: list[MlAdsCampaignContribution]) -
     return daily
 
 
-def coupon_aportes(db: Session, windows: dict[int, tuple[date, date]]) -> dict[int, Decimal]:
+def coupon_aportes(
+    db: Session, windows: dict[int, tuple[date, date]], source: Optional[CouponLines] = None
+) -> dict[int, Decimal]:
     """What the live coupon contributions of each campaign of `windows` cover of its attributed cost inside its window
-    (`contribution_in`, the Product Ads rule), per coupon campaign. Campaigns nothing covers are absent."""
+    (`contribution_in`, the Product Ads rule), per coupon campaign. Campaigns nothing covers are absent. `source`: see
+    `attributed_daily`."""
     if not windows:
         return {}
     C = MlAdsCampaignContribution
@@ -369,7 +375,7 @@ def coupon_aportes(db: Session, windows: dict[int, tuple[date, date]]) -> dict[i
         .order_by(C.id)
         .all()
     )
-    daily = _coupon_daily(db, rows)
+    daily = _coupon_daily(db, rows, source)
     covered: dict[int, Decimal] = {}
     for row in rows:
         start, end = windows[int(row.campaign_id)]

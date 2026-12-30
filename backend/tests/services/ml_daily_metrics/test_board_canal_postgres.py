@@ -1081,20 +1081,34 @@ class TestEnvioVinculado:
 
 @pytest.mark.parametrize("canal", ["ml", "fuera", "todo"])
 @pytest.mark.parametrize("sort", ["operations", "gross", "units", "total_gauss", "markup"])
-def test_the_ranking_alone_answers_the_same_rows(client, db, canal, sort):
-    """`only_rows` (owner 29/12, Métricas slow) leaves out the KPIs and the chip counts, never a figure of a brand."""
+def test_the_ranking_alone_answers_the_same_rows(client, db, monkeypatch, canal, sort):
+    """`only_rows` (owner 29/12, Métricas slow) leaves out the KPIs, the chip counts and the coupon figures the ranking
+    never shows (30/12: the board already works them out), never another figure of a brand."""
+    aportes = []
     _products(db)
     _doc(db, date(2026, 9, 10), "2420", [_monitor("2000", "1600", cantidad="2")])
     _doc(db, date(2026, 9, 12), "2210", [_libro("2000", "1500")])
     _ml_sale(db, MONITOR, "MLA1", date(2026, 9, 11))
     _pub(db, 1, "MLA1", MONITOR, 57997)
+    order_id = db.execute(text("SELECT max(order_id) FROM ml_orders_ops")).scalar_one()
+    shares = {(order_id, "MLA1"): Decimal("5")}
+    monkeypatch.setattr(board, "line_aportes", lambda db, *period: aportes.append(period) or dict(shares))
     params = {"canal": canal, "sort": sort, "sort_dir": "desc"}
 
     whole = _get(client, f"{URL}/ranking-marcas", **params)
+    # Two different reads, each made once: the period compared with, for the KPIs' "c/ SO y cupones" change against it
+    # (#2999), and the period asked for, for its figures.
+    since, until = (date.fromisoformat(whole["period"][key]) for key in ("date_from", "date_to"))
+    compared = (since - (until - since) - timedelta(days=1), since - timedelta(days=1))
+    assert aportes == ([] if canal == "fuera" else [compared, (since, until)])
+    if canal != "fuera":
+        assert sum(row["cupones"]["cupon_aportes"] for row in whole["rows"]) == 5
+    aportes.clear()
     alone = _get(client, f"{URL}/ranking-marcas", only_rows="true", **params)
 
     assert whole["rows"]
-    assert alone == {"rows": whole["rows"]}
+    assert alone == {"rows": [{**row, "cupones": None} for row in whole["rows"]]}
+    assert aportes == []
 
 
 def test_the_ranking_alone_hides_the_same_figures(conn, db, monkeypatch):

@@ -1407,9 +1407,11 @@ def _ranking_sin_tp_solo(
 
 
 def _ranking_rows(db: Session, user: Usuario, f: board.BoardFilter) -> JSONResponse:
-    """The ranking's rows as `get_board` answers them, and nothing else (never a `tplink.solo` user's: 422 before)."""
+    """The ranking's rows as `get_board` answers them, and nothing else (never a `tplink.solo` user's: 422 before).
+    Without the coupon figures (`cupones`): the ranking shows and sorts by none, and the board asked at the same time
+    already works out their aportes (owner 30/12, Métricas slow)."""
     can_see_margin, scope_pairs = _viewer(db, user, False, f.canal)
-    f = _margin_gate(f, can_see_margin)
+    f = replace(_margin_gate(f, can_see_margin), cupones=False)
     with board.Board(db, f, scope_pairs=scope_pairs) as b:
         rows = b.group_page(RANKING_MARCAS, 0)
     costos_si = _costos_si(db, rows, can_see_margin, group_view=True)
@@ -1443,7 +1445,7 @@ def get_ranking_marcas(
     for the product view, so the brand view's own rules are checked here: a `tplink.solo` user only groups by tienda
     (422), and only the ranking's sorts are taken (422). Whatever the sort, each brand carries every figure, its
     operations included: the page shows them all and `sort` is only the order (owner 28/12). `only_rows` answers
-    `{"rows": [...]}`, the same rows without the KPIs and the chip counts: the page already has them from `/board`,
+    `{"rows": [...]}`, the same rows without `cupones`, the KPIs and the chip counts: the page already has them from `/board`,
     asked at the same time, and they were most of the ranking's time (owner 29/12)."""
     if f.sort not in RANKING_SORTS:
         raise HTTPException(status_code=422, detail=f"El ranking no se ordena por {f.sort}")
