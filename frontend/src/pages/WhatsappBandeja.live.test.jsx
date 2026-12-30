@@ -252,6 +252,15 @@ describe('WhatsappBandeja live', () => {
     expect(within(conv).queryByRole('button', listo)).not.toBeInTheDocument();
   });
 
+  it('a chat the system marks while it is open says so, in its header and in the list', async () => {
+    const { conv } = await abrir();
+    server.chats[0] = { ...server.chats[0], cierre: 'no_correspondia', closed_by_system: true };
+    await llega(mensaje(13, 'Gracias'));
+    expect(await within(conv).findByText('Listo · lo marcó el sistema')).toBeInTheDocument();
+    const lista = screen.getByRole('region', { name: 'Chats' });
+    expect(within(lista).getByText('Listo · lo marcó el sistema')).toBeInTheDocument();
+  });
+
   it('stops asking for the list once the user may no longer read it', async () => {
     await abrir();
     server.errorLista = falla(403, 'Sin permiso');

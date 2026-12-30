@@ -34,7 +34,7 @@ from app.core.secretos import SecretoIlegible, cifrador_odoo
 from app.models.auditoria import Auditoria, TipoAccion, de_entidad
 from app.models.odoo_credencial import OdooCredencial, OdooSyncPendiente
 from app.models.usuario import Usuario
-from app.services.odoo import provision
+from app.services.odoo import own_key, provision
 from app.services.odoo.credenciales import (
     PERMISO_GESTIONAR,
     PERMISO_USAR,
@@ -75,13 +75,23 @@ GRUPOS_VENTAS = {
     PERMISO_GESTIONAR: "pricing_bridge_invoice.group_invoices",  # they close the ones that got no answer
     "clientes.crear": "pricing_bridge_links.group_new_customers",
 }
+# And for what they change in a customer (`customer_edits`), with a switch of its own.
+GRUPO_EDITAR_CLIENTES = "pricing_bridge_links.group_edit_customers"
+PERMISOS_EDITAR_CLIENTES = frozenset({"clientes.editar", "clientes.editar_contacto", "whatsapp.vincular"})
 # Every group that Pricing gives, whatever the switches say today (`groups`).
 MANAGED_GROUPS: frozenset[str] = frozenset(
-    {*(g for groups in GRUPOS_POR_PERMISO.values() for g in groups), GRUPO_COMPRAS, *GRUPOS_VENTAS.values()}
+    {
+        *(g for groups in GRUPOS_POR_PERMISO.values() for g in groups),
+        GRUPO_COMPRAS,
+        GRUPO_EDITAR_CLIENTES,
+        *GRUPOS_VENTAS.values(),
+    }
 )
 # Every permission that changes what a user's twin must be (whether it exists, or its groups): granting or removing
 # one of them must enqueue a re-sync (the permission and role hooks).
-PERMISOS_DEL_GEMELO: frozenset[str] = frozenset({PERMISO_USAR, PERMISO_COMPRAS, *GRUPOS_POR_PERMISO, *GRUPOS_VENTAS})
+PERMISOS_DEL_GEMELO: frozenset[str] = frozenset(
+    {PERMISO_USAR, PERMISO_COMPRAS, *GRUPOS_POR_PERMISO, *GRUPOS_VENTAS, *PERMISOS_EDITAR_CLIENTES}
+)
 
 
 def _permisos(db: Session, usuario: Usuario) -> set[str]:
@@ -104,6 +114,8 @@ def grupos_odoo(db: Session, usuario: Usuario) -> list[str]:
         grupos.add(GRUPO_COMPRAS)
     if settings.ODOO_SALES_OWN_KEYS_ON:
         grupos.update(grupo for permiso, grupo in GRUPOS_VENTAS.items() if permiso in permisos)
+    if own_key.edits_on() and permisos & PERMISOS_EDITAR_CLIENTES:
+        grupos.add(GRUPO_EDITAR_CLIENTES)
     return sorted(grupos)
 
 

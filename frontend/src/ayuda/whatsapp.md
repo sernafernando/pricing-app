@@ -153,6 +153,8 @@ Sirve para seguir la conversación desde tu propio WhatsApp. Pricing le avisa al
 - con el permiso de Métricas por fuera: sus **compras por fuera de los últimos 12 meses** (total con IVA, cantidad de operaciones, última compra y los últimos comprobantes) y sus llamadas;
 - **Otros chats** del mismo cliente o del mismo número en otra línea; al tocar uno se abre.
 
+Cuando cada uno trabaja en Odoo a su nombre, para vincular un chat, para **Deshacer** ese vínculo y para agregar o quitar contactos hace falta tu clave de Odoo: si no tenés una activa, tocá **Activar mi clave** en el aviso y probá de nuevo.
+
 **Si el chat no está vinculado** (con el permiso para vincular chats):
 
 - **Puede ser este cliente**, arriba del buscador: los clientes que ya existen y coinciden con el teléfono del chat, o con un CUIT o DNI que la persona escribió en los últimos 200 mensajes. Dice por cuál dato coincide y, si son varios, aparecen todos. Es solo una sugerencia: nada se vincula hasta tocar **Elegir**.
@@ -232,3 +234,12 @@ Arriba de la conversación están siempre **Contactado por mail** (lo resolviste
 Si el cliente vuelve a escribir, la marca se va sola y podés volver a ponerla. Si justo llegó un mensaje que todavía no se veía en tu pantalla, avisa y no marca el chat, para que no quede cerrado sin leer. Si ese día ya clasificaste el chat en Mi día, podés marcarlo igual: la clase queda como estaba.
 
 No aparecen en la línea de otro vendedor. Hace falta el permiso para responder.
+
+**El sistema también marca Listo.** Cuando ya le contestaste y el cliente solo cierra ("gracias", "ok", "dale", "perfecto", un 👍 o un sticker), el chat queda en **Listo · lo marcó el sistema**. Con **Deshacer** vuelve a quedar pendiente, y no se marca de nuevo hasta que le escribas. No se marca si:
+
+- el mensaje dice algo más, como "gracias, ¿y cuánto sale el envío?", o antes escribió otra cosa que no contestaste;
+- lo último que le escribiste era una pregunta, también sin signo ("decime si te lo reservo"): un "dale" puede confirmar una compra;
+- lo último que le mandaste fue un audio o un video sin texto: no se sabe si preguntaba algo;
+- le prometiste una respuesta ("dejame averiguar y te aviso", "te confirmo en un rato"): todavía se la debés;
+- el cliente mandó una foto o un audio;
+- ese día ya clasificaste el chat en Mi día.

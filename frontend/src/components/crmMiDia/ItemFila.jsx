@@ -1,6 +1,7 @@
 import { Link } from 'react-router-dom';
 import { Mail, MessageCircle, PhoneIncoming, PhoneOutgoing, Reply } from 'lucide-react';
 import { CIERRES, CLASES, cierresDe, esCierre, hora, sinResponder } from './formato';
+import { etiquetaCierre } from '../whatsappBandeja/formato';
 import styles from './MiDia.module.css';
 
 const DIRECCION = { IN: 'Entrante', OUT: 'Saliente' };
@@ -9,7 +10,7 @@ const DIRECCION = { IN: 'Entrante', OUT: 'Saliente' };
 function Estado({ item }) {
   if (sinResponder(item)) return <span className={styles.alerta}>Sin responder</span>;
   const cierre = CIERRES.find((c) => c.tipo === item.tipo);
-  if (cierre) return <span className={styles.apagado}>{cierre.label}</span>;
+  if (cierre) return <span className={styles.apagado}>{etiquetaCierre(cierre.tipo, item.closed_by_system)}</span>;
   if (!item.atendida && item.origen === 'llamada') return <span className={styles.apagado}>No atendida</span>;
   if (item.origen === 'whatsapp' && item.requiere_respuesta === false) return <span className={styles.apagado}>Iniciado por vos</span>;
   if (item.minutos_respuesta != null) return <span className={styles.apagado}>Respondió en {item.minutos_respuesta} min</span>;

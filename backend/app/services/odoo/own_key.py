@@ -26,12 +26,37 @@ REFUSED = "Odoo rechazó la clave de quien lo pidió y no se pudo renovar"
 T = TypeVar("T")
 
 
+_PROBLEMS = {
+    "no_key": "Ahora no tenés una activa.",
+    "no_permission": ("La da el permiso Calendario y tareas de Odoo, que no tenés: pedíselo a un administrador."),
+    "not_configured": "La conexión con Odoo no está configurada: avisale a un administrador.",
+}
+
+
 class WithoutKey(OdooSinAcceso):
     """There is no key to do it with, and nothing was sent to Odoo with another one. The message is for the person."""
 
 
+class Refused(WithoutKey):
+    """Refused before saving anything, and why (`problem`). The routes answer `body` with `status`
+    (`exceptions.own_key_refused_handler`)."""
+
+    def __init__(self, problem: str, message: str) -> None:
+        super().__init__(message)
+        self.problem = problem
+        self.status = 503 if problem == "not_configured" else 403
+
+    def body(self) -> dict[str, str]:
+        return {"codigo": "sin_clave_odoo", "detail": str(self), "problem": self.problem}
+
+
 def is_on() -> bool:
     return settings.ODOO_SALES_OWN_KEYS_ON
+
+
+def edits_on() -> bool:
+    """Whether the changes of a customer go that way too (`customer_edits`)."""
+    return is_on() and settings.ODOO_CUSTOMER_EDITS_OWN_KEYS_ON
 
 
 def require(db: Session, user: Usuario) -> None:
@@ -63,6 +88,12 @@ def problem(db: Session, user: Usuario) -> Optional[str]:
     except OdooSinAcceso:
         return "no_key"
     return None
+
+
+def refusal(db: Session, user: Usuario, needs: str) -> Optional[Refused]:
+    """Why this person cannot do it, as they read it after `needs` (what it takes a key for), or None."""
+    found = problem(db, user)
+    return Refused(found, f"{needs} {_PROBLEMS[found]}") if found else None
 
 
 def act(

@@ -40,6 +40,7 @@ CONOCIDOS = {
     "services/whatsapp/reconcile.py",
     "services/whatsapp/webhook.py",  # the ingest
     "models/whatsapp_unread.py",  # unread per user: a foreign key to the chat, reads no chat data
+    "services/whatsapp/auto_done.py",  # the automatic Listo: writes a mark, no user reads it
     "services/whatsapp/unread.py",  # counts only on chats its callers already found visible
     "services/whatsapp_accesos.py",
     "services/whatsapp_alta.py",  # "Crear cliente": only after the router's visible() check on the chat

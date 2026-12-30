@@ -15,6 +15,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from app.models.whatsapp import WhatsappChat, WhatsappEnvio, WhatsappMessage, WhatsappPhone
+from app.services.whatsapp import auto_done
 from app.services.whatsapp.live import Changes, publish_changes
 from app.services.whatsapp.messages import MappedMessage, map_message, unresolved_lids
 from app.services.whatsapp.numero import rechazo
@@ -108,7 +109,8 @@ def store_messages(db: Session, phone_id: int, mapped: list[MappedMessage], chan
             "media_size": m.media_size,
             "contactos": m.contactos,
             # When it is stored, not when this transaction began: the chat's row is already locked by the upsert above,
-            # so a closing mark (`marcar_cierre` takes the same lock) is either before this or sees the message.
+            # so a closing mark (`marcar_cierre` and `auto_done` take the same lock) is either before this or sees the
+            # message.
             "created_at": func.clock_timestamp(),
         }
         for m in unique.values()
@@ -305,6 +307,7 @@ def reconcile_phone(
             phone = db.get(WhatsappPhone, phone_id)
             phone.pass_offset, phone.pass_newest = offset, newest
             db.commit()
+            auto_done.review(db, changes, now=now)
             publish_changes(db, changes)  # what the webhook missed (every deploy drops some of its events)
         if len(page) < page_size:
             break

@@ -97,6 +97,7 @@ Con el permiso **Enviar mail** (mail.escribir):
 - **Sin vincular** muestra los mails que no se pudieron vincular.
 - En un mail sin vincular, el botón **Vincular** abre un menú sobre el mail: elegí **Cliente** o **Proveedor** y buscá por nombre. El menú no mueve la lista ni el mail; se cierra con Escape o tocando afuera. Al elegir, la dirección del mail **se agrega a los contactos** de ese cliente o proveedor (solo en Pricing, nunca en GBP) y todos los mails de esa dirección quedan vinculados. Queda en la auditoría.
 - Para vincular a un cliente hace falta el permiso para editar contactos de clientes; para un proveedor, el de gestionar proveedores.
+- Cuando cada uno trabaja en Odoo a su nombre, para vincular a un cliente, de a uno o varios juntos, hace falta también tu clave de Odoo: si no tenés una activa, tocá **Activar mi clave** en el aviso y vinculá de nuevo.
 - Los mails vinculados aparecen en la ficha del cliente, del proveedor y en las oportunidades del cliente.
 
 ### El ícono de la barra de arriba

@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import api from '../../services/api';
-import { CIERRES, motivo } from './formato';
+import { CIERRES, etiquetaCierre, motivo } from './formato';
 import styles from './WhatsappBandeja.module.css';
 
 
@@ -29,7 +29,7 @@ export default function CierreChat({ chat, ultimoVisto = null, onCambio }) {
     <div className={styles.cierre} role="group" aria-label="Cerrar sin responder">
       {chat.cierre ? (
         <>
-          <span className={`${styles.chip} ${styles.tono_neutro}`}>{CIERRES[chat.cierre]}</span>
+          <span className={`${styles.chip} ${styles.tono_neutro}`}>{etiquetaCierre(chat.cierre, chat.closed_by_system)}</span>
           <button type="button" className={styles.cierreBoton} disabled={guardando} onClick={() => marcar(null)}>
             Deshacer
           </button>

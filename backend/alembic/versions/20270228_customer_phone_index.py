@@ -2,7 +2,7 @@
 reads the 415,000 customers (205 to 653 ms and three processes in prod, 2026-12-30).
 
 Revision ID: 20270228_customer_phone_index
-Revises: 20270226_chat_mark_and_class
+Revises: 20270225_odoo_customer_edits
 
 - The last 6 digits of each phone field, and a partial index of the few fields that may hold several phones. The
   expressions are those of `app/models/tb_customer.py`.
@@ -22,7 +22,7 @@ from alembic import op
 
 # revision identifiers, used by Alembic.
 revision: str = "20270228_customer_phone_index"
-down_revision: Union[str, None] = "20270226_chat_mark_and_class"
+down_revision: Union[str, None] = "20270225_odoo_customer_edits"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

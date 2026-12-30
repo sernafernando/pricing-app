@@ -355,7 +355,14 @@ def vincular(
     despues = {"estado": "vinculado", "cust_id": cust_id}
     try:
         contacto = cliente_contacto.agregar_contacto(
-            db, cust_id, "telefono", f"+{chat.peer_phone}", usuario_id, fuente="whatsapp", commit=False
+            db,
+            cust_id,
+            "telefono",
+            f"+{chat.peer_phone}",
+            usuario_id,
+            fuente="whatsapp",
+            commit=False,
+            waits=not commit,
         )
         # Which contact this link added, so undoing the link can remove exactly that one (never an older one).
         despues["contacto_id"] = contacto.id

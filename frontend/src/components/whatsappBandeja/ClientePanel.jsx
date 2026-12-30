@@ -10,6 +10,8 @@ import CrearEnOdoo from '../odoo/CrearEnOdoo';
 import BuscarCliente from '../whatsappNumeros/BuscarCliente';
 import AltaPendiente from '../clientes/AltaPendiente';
 import ClienteAltaModal from '../clientes/ClienteAltaModal';
+import SinClaveOdoo from '../clientes/SinClaveOdoo';
+import { sinClaveDe } from '../clientes/claveOdoo';
 import ProductosMencionados from './ProductosMencionados';
 import { ESTADOS, claveDia, cuando, fechaHora, motivo, pesos, telefono, titulo } from './formato';
 import styles from './WhatsappBandeja.module.css';
@@ -152,6 +154,7 @@ export default function ClientePanel({ id, detalle, abierto, onCerrar, onCambio,
   const [ocupado, setOcupado] = useState(false);
   const [error, setError] = useState(null);
   const [aviso, setAviso] = useState(null);
+  const [clave, setClave] = useState(null); // refused: no Odoo key of their own
   const chat = detalle.chat;
   const contactos = detalle.cliente;
   const puedeVincular = tienePermiso('whatsapp.vincular');
@@ -206,6 +209,7 @@ export default function ClientePanel({ id, detalle, abierto, onCerrar, onCambio,
   const accion = async (pedido, mensaje, recienVinculado = false, enError = '') => {
     setOcupado(true);
     setError(null);
+    setClave(null);
     setAviso(null);
     setDeshacer(false);
     try {
@@ -215,7 +219,9 @@ export default function ClientePanel({ id, detalle, abierto, onCerrar, onCambio,
       onCambio();
       return true;
     } catch (e) {
-      setError(`${enError}${motivo(e, 'No se pudo guardar. Probá de nuevo.')}`);
+      const falta = sinClaveDe(e);
+      if (falta) setClave(falta);
+      if (!falta || enError) setError(`${enError}${falta ? '' : motivo(e, 'No se pudo guardar. Probá de nuevo.')}`);
       return false;
     } finally {
       setOcupado(false);
@@ -519,6 +525,7 @@ export default function ClientePanel({ id, detalle, abierto, onCerrar, onCambio,
       )}
     </section>
   );
+  const faltaClave = clave && <SinClaveOdoo clave={clave} />;
   const avisos = (error || aviso) && (
     <p className={error ? styles.error : styles.panelAviso} role={error ? 'alert' : 'status'}>
       {error || aviso}
@@ -606,6 +613,7 @@ export default function ClientePanel({ id, detalle, abierto, onCerrar, onCambio,
         {productos}
         {seccionFamiliar}
         {avisos}
+        {faltaClave}
       </div>
     );
   }
@@ -620,6 +628,7 @@ export default function ClientePanel({ id, detalle, abierto, onCerrar, onCambio,
       {productos}
       {seccionFamiliar}
       {avisos}
+      {faltaClave}
       {otros}
     </aside>
   );

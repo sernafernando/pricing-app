@@ -228,19 +228,12 @@ def opciones(db: Session, usuario: Usuario) -> dict[str, Any]:
 
 
 _NEEDS_KEY = "Para crear clientes necesitás tu clave de Odoo, así quedan a tu nombre."
-_KEY_PROBLEMS = {
-    "no_key": f"{_NEEDS_KEY} Ahora no tenés una activa.",
-    "no_permission": (
-        f"{_NEEDS_KEY} La da el permiso Calendario y tareas de Odoo, que no tenés: pedíselo a un administrador."
-    ),
-    "not_configured": f"{_NEEDS_KEY} La conexión con Odoo no está configurada: avisale a un administrador.",
-}
 
 
 def _access_problem(db: Session, usuario: Usuario) -> Optional[dict[str, str]]:
     """What stops this person from creating customers with their own Odoo key, or None."""
-    problem = own_key.problem(db, usuario)
-    return {"problem": problem, "message": _KEY_PROBLEMS[problem]} if problem else None
+    refused = own_key.refusal(db, usuario, _NEEDS_KEY)
+    return {"problem": refused.problem, "message": str(refused)} if refused else None
 
 
 def require_odoo_key(db: Session, usuario: Usuario) -> None:

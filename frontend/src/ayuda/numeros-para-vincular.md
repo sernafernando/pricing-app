@@ -8,6 +8,8 @@ Permiso: Vincular chats de WhatsApp a clientes (whatsapp.vincular). Para editar 
 
 Lista los números de los chats de WhatsApp que todavía no tienen cliente, para vincular cada uno con su cliente de GBP. Al vincular, el teléfono del chat queda como contacto del cliente en Pricing (nunca en GBP). Solo lee WhatsApp: no manda mensajes.
 
+Cuando cada uno trabaja en Odoo a su nombre, para vincular hace falta tu clave de Odoo: si no tenés una activa, tocá **Activar mi clave** en el aviso y vinculá de nuevo.
+
 ## Cómo se usa
 
 Arriba a la derecha está el buscador: filtra la pestaña por número o por nombre de WhatsApp.

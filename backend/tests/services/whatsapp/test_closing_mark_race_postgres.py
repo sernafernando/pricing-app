@@ -50,7 +50,7 @@ def sessions() -> Iterator[sessionmaker]:
     )
     try:
         with engine.begin() as conn:
-            conn.execute(text("CREATE TABLE usuarios (id INTEGER PRIMARY KEY)"))
+            conn.execute(text("CREATE TABLE usuarios (id INTEGER PRIMARY KEY, username TEXT)"))
             conn.execute(text("INSERT INTO usuarios (id) VALUES (1)"))
             conn.execute(text("CREATE TABLE anura_llamadas (id BIGINT PRIMARY KEY)"))
             conn.execute(text("CREATE TABLE mail_mensajes (id BIGINT PRIMARY KEY)"))
