@@ -6,6 +6,9 @@ at most one class and at most one mark, each with its own partial unique index. 
 kept the old rule keep the new ones. The downgrade deletes the mark where the day also has a class (one row fits; the
 class counts in the seller's day, the mark is in the audit).
 
+Rolling back: the code before this one reads a chat's day as one row and fails on a chat that has both, so going back
+to it needs this downgrade too, run right after the old code is in place.
+
 Revision ID: 20270226_chat_mark_and_class
 Revises: 20270222_cancelled_parcel_marks
 """

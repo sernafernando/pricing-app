@@ -345,22 +345,24 @@ class TestConversaciones:
         assert _clasificar_chat(client, auth_headers, "2026-12-08", chat_id, None).json()["tipo"] is None
         assert db.query(CrmClasificacion).count() == 0
 
+    @pytest.mark.parametrize("own_mark", [True, False])
     def test_a_class_and_the_inbox_mark_live_together(
-        self, client, db, auth_headers, active_user, admin_user, cargar, chats
+        self, client, db, auth_headers, active_user, admin_user, cargar, chats, own_mark
     ):
         """A chat closed in the WhatsApp inbox takes a class all the same; changing or clearing the class never touches
         the mark, and the day counts the class once."""
         conversacion = _conversacion(db, active_user.id)
         chats.append(conversacion)
         chat_id = conversacion.whatsapp_chat_id
+        marker = active_user if own_mark else admin_user
         db.add(
             CrmClasificacion(
-                usuario_id=admin_user.id,
+                usuario_id=marker.id,
                 fecha=date(2026, 12, 8),
                 origen="whatsapp",
                 whatsapp_chat_id=chat_id,
                 tipo="no_correspondia",
-                clasificado_por=admin_user.id,
+                clasificado_por=marker.id,
             )
         )
         db.commit()
