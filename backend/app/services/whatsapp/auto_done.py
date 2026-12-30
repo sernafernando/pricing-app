@@ -56,11 +56,14 @@ def review(db: Session, changes: Changes, *, edited: bool = False, now: Optional
     except Exception as error:  # noqa: BLE001 - see `_failed`
         return _failed(db, "chats not read", error)
     for chat_id in chat_ids:
-        try:
-            _review_chat(db, chat_id, new[chat_id], now)
-            db.commit()
-        except Exception as error:  # noqa: BLE001 - see `_failed`
-            _failed(db, f"chat {chat_id} not reviewed", error)
+        # Twice: a message edited into a question reopens nothing by itself, and the poll does not see edits.
+        for _attempt in range(2):
+            try:
+                _review_chat(db, chat_id, new[chat_id], now)
+                db.commit()
+                break
+            except Exception as error:  # noqa: BLE001 - see `_failed`
+                _failed(db, f"chat {chat_id} not reviewed", error)
 
 
 def _failed(db: Session, what: str, error: Exception) -> None:

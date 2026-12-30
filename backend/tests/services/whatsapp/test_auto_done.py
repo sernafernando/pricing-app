@@ -22,7 +22,8 @@ from app.services.whatsapp import auto_done
 from app.services.whatsapp.live import Changes
 from tests.routers.test_whatsapp_bandeja import bandeja  # noqa: F401 -- fixture
 
-NOW = datetime.now(UTC).replace(microsecond=0)
+# Yesterday at noon in Buenos Aires: minutes around it never change day, and what is written "now" comes after.
+NOW = (datetime.now(UTC) - timedelta(days=1)).replace(hour=15, minute=0, second=0, microsecond=0)
 _ids = count(1)
 
 
@@ -186,6 +187,26 @@ def test_an_edit_that_adds_a_question_takes_the_mark_off(db, chat, system):
     assert _mark(db, chat) is None
 
 
+def test_an_edit_whose_review_fails_once_still_takes_the_mark_off(db, chat, system, monkeypatch):
+    """No later message reopens it, and the poll does not see edits: it is tried again on the spot."""
+    _write(db, chat, "Sale $10", 10, from_me=True)
+    message = _write(db, chat, "gracias", 5)
+    _review(db, message)
+    message.body = "gracias, ¿y el envío?"
+    db.commit()
+    real, calls = auto_done._review_chat, []
+
+    def fails_once(*args):
+        calls.append(args)
+        if len(calls) == 1:
+            raise ValueError("connection lost")
+        real(*args)
+
+    monkeypatch.setattr(auto_done, "_review_chat", fails_once)
+    _review(db, message, new=False, edited=True)
+    assert len(calls) == 2 and _mark(db, chat) is None
+
+
 def test_an_edit_or_a_tick_never_marks(db, chat, system):
     _write(db, chat, "Sale $10", 10, from_me=True)
     message = _write(db, chat, "gracias", 5)
@@ -202,6 +223,10 @@ def test_undone_by_a_person_it_is_not_marked_again_until_we_write(db, chat, syst
     _review(db, message)  # the same message told again
     _review(db, _write(db, chat, "ok", 4))  # and one more closing of the same turn
     assert _mark(db, chat) is None
+    db.query(Auditoria).update({Auditoria.fecha: (NOW - timedelta(minutes=3)).replace(tzinfo=None)})
+    _write(db, chat, "Te esperamos", 2, from_me=True)
+    _review(db, _write(db, chat, "gracias", 1))
+    assert _closed_by_system(db, chat, system)
 
 
 def test_a_mark_of_a_person_that_stands_is_never_touched(db, chat, system, active_user):
