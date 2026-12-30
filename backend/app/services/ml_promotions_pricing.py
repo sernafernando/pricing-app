@@ -741,12 +741,16 @@ def _sell_out_estado(
     context: _PricingContext, batch: Optional[SellInOutBatch], con_sell_out: Optional[float]
 ) -> Optional[str]:
     """Why a price has or lacks its markup with sell out: "ok", "sin_sell_out" (the product has none today) or
-    "pendiente" (it has one whose amount is unknown). None when it could not be read."""
+    "pendiente" (it has one whose amount is unknown). None when it could not be read. Never raises."""
     if con_sell_out is not None:
         return "ok"
     if batch is None:
         return None
-    return "sin_sell_out" if batch.markups(context.producto).payload() is None else "pendiente"
+    try:
+        return "sin_sell_out" if batch.markups(context.producto).payload() is None else "pendiente"
+    except Exception as e:
+        logger.warning("Error leyendo el sell out del producto %s: %s", context.unit.producto_item_id, e)
+        return None
 
 
 def _markup_sell_in_out_seguro(

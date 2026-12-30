@@ -1,6 +1,7 @@
 /** "Costos TP": what a cell, a request and the promotions show and ask with the tick on, and that off changes nothing. */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, renderHook, screen, waitFor } from '@testing-library/react';
+import { NodeSisoMarkup } from './NodeCells';
 import CostoTpCell from './CostoTpCell';
 import MarkupCell, { SisoMarkupCell } from './MarkupCell';
 import SellInOutMarkupExtra from '../promociones/SellInOutMarkupExtra';
@@ -63,6 +64,14 @@ describe('the markup with sell out where there is none', () => {
     [false, false, '53,3%s/ Costo TP'], // tick off: the cell of always
   ])('table: tick %s, applies %s reads "%s"', (tick, applies, text) => {
     expect(withTick(tick, <SisoMarkupCell siso={siso(applies)} sobre="s/ Costo TP" />)).toHaveTextContent(new RegExp(`^${text}$`));
+  });
+
+  it('group: "sin sell out" only when none of its publications has one, and no claim over a mix', () => {
+    const cell = (applies) => withTick(true, <NodeSisoMarkup node={{ markupSiso: { min: 10, max: 20, applies } }} />);
+    expect(cell(false)).toHaveTextContent(/^sin sell out$/);
+    const mixed = cell(true);
+    expect(mixed).toHaveTextContent(/10,0% .+ 20,0%/);
+    expect(mixed.querySelector('[title]')).toBeNull();
   });
 
   it.each([

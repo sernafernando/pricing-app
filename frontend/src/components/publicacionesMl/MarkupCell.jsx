@@ -32,8 +32,8 @@ export function SisoMarkupCell({ siso, sobre = null }) {
       </span>
     );
   }
-  // A group's range mixes publications with and without them: no claim either way (`applies` null).
-  const title = siso.applies == null ? undefined : SISO_TITLE[siso.applies];
+  // A group's range mixes publications with and without them: no claim either way (`applies` null, or `mixed`).
+  const title = siso.applies == null || siso.mixed ? undefined : SISO_TITLE[siso.applies];
   return (
     <div className={`${styles.stack} ${styles.stackEnd}`}>
       <span className={styles.markup} data-negative={siso.min < 0 ? '' : undefined} title={title}>
