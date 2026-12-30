@@ -34,6 +34,7 @@ from pydantic import (
 # The Publicaciones ML views, Métricas ML's board (one view: its columns do not change with the grouping) and
 # Tienda's product table (handoffs/tienda-a-pubml-plan.md) and the Métricas por fuera "Clientes" ranking (its column
 # widths, metricas-fuera-ranking-clientes L3). "whatsapp" (the inbox's sections) keeps only its layout: no presets.
+# "whatsapp_ventana" is each user's "Abrir los chats en ventana flotante" (`visibility.flotante` false = no).
 # "etiquetas_ml" is Preparación → Etiquetas ML: filter presets only (no columns), shared only, each with an optional
 # mensajería in its params (handoffs/etiquetas-presets-mensajeria-tarea.md S1-S2).
 Vista = Literal[
@@ -46,6 +47,7 @@ Vista = Literal[
     "tienda",
     "metricas_clientes",
     "whatsapp",
+    "whatsapp_ventana",
     "etiquetas_ml",
     "paneles_metricas",
     "paneles_tienda_nube",

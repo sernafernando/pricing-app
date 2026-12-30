@@ -983,6 +983,22 @@ class TestWhatsapp:
         response = client.put(f"{LAYOUTS}/whatsapp", headers=whatsapp_cast["wanda"], json={"columns": malo})
         assert response.status_code == 422
 
+    def test_each_user_keeps_his_own_floating_window_choice_apart_from_the_sections(self, client, db, whatsapp_cast):
+        # Owner 30/12: "que venga tildado y que se pueda destildar si el usuario no lo quiere". Nothing saved = ticked.
+        wanda, url = whatsapp_cast["wanda"], f"{LAYOUTS}/whatsapp_ventana"
+        ticked = {"columns": None, "preset_activo_id": None}
+        assert client.get(url, headers=wanda).json() == ticked
+        sections = {"columns": WHATSAPP_COLUMNS, "preset_activo_id": None}
+        client.put(f"{LAYOUTS}/whatsapp", headers=wanda, json=sections)
+        off = {"columns": {"visibility": {"flotante": False}, "order": []}, "preset_activo_id": None}
+        assert client.put(url, headers=wanda, json=off).status_code == 200
+        assert client.get(url, headers=wanda).json() == off
+        assert client.get(f"{LAYOUTS}/whatsapp", headers=wanda).json() == sections
+        assert client.get(url, headers=whatsapp_cast["admin"]).json() == ticked
+        assert client.get(url, headers=whatsapp_cast["nadie"]).status_code == 403
+        assert client.put(url, headers=whatsapp_cast["ana"], json=off).status_code == 403
+        assert client.get(PRESETS, headers=wanda, params={"vista": "whatsapp_ventana"}).status_code == 422
+
 
 # Métricas por fuera "Clientes" ranking (metricas-fuera-ranking-clientes, owner L3 "hacé que las columnas se pueda
 # resizear"): its own view `metricas_clientes` keeps each user's column widths, opened with the por fuera screen.
