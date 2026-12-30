@@ -883,3 +883,36 @@ def test_a_loan_that_answers_is_never_replaced(responder, prestar, admin_presta)
     prestar(True)
     r = admin_presta(alcance="linea", reemplazar=True)
     assert r.status_code == 409 and "quitalo primero" in r.text
+
+
+# --- Quick replies (#2995) --------------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "cambios,estado",
+    [
+        ({}, 200),
+        ({"linea_entera": True}, 200),
+        ({"puede_responder": False}, 403),
+        ({"revocado_at": datetime(2026, 1, 1, tzinfo=timezone.utc)}, 404),
+    ],
+    ids=["customer", "whole-line", "read-only", "taken-away"],
+)
+def test_the_values_of_the_variables_are_for_whoever_may_answer_the_chat(
+    client, auth_headers, responder, ana, prestar, cambios, estado
+):
+    prestar(**cambios)
+    url = f"{API}/chats/{ana.id}/text-values"
+    r = client.get(url, headers=auth_headers)
+    assert r.status_code == estado, r.text
+    r = client.put(url, json={"variable_id": None, "value": "Juli"}, headers=auth_headers)
+    assert r.status_code == (204 if estado == 200 else estado), r.text
+    if estado == 200:
+        assert client.get(url, headers=auth_headers).json()["nombre"] == "Juli"
+
+
+def test_the_values_can_be_read_when_the_loan_answers_by_another_line(
+    client, auth_headers, responder, lineas, ana, prestar
+):
+    prestar(responder_phone_id=lineas["beto"].phone_id)
+    assert client.get(f"{API}/chats/{ana.id}/text-values", headers=auth_headers).status_code == 200

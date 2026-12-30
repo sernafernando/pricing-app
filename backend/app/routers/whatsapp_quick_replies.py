@@ -232,7 +232,7 @@ def _writable(
 ) -> int:
     """The chat, if this user may send there: the send's own check (404/403/409)."""
     try:
-        envios._chat_y_linea(db, user, lector_de(db, user), chat_id)
+        envios.chat_and_route(db, user, lector_de(db, user), chat_id)
     except ContactoError as error:
         raise HTTPException(status_code=error.status, detail=str(error)) from error
     return chat_id
