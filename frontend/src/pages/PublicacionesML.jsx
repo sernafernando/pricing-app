@@ -82,6 +82,7 @@ import PriceModeSelect from '../components/publicacionesMl/PriceModeSelect';
 import { canViewProductPrices, pricePermissions } from '../components/pricing/productPricePermissions';
 import useInlinePriceEdit from '../components/publicacionesMl/useInlinePriceEdit';
 import ModalTesla, { ModalFooterButtons } from '../components/ModalTesla';
+import AvisoCostoSi from '../components/pricing/AvisoCostoSi';
 import PricingModalTesla from '../components/PricingModalTesla';
 import MercadoModal from '../components/mercado/MercadoModal';
 import { CostosTpContext, useCostosTp } from '../components/publicacionesMl/costosTp';
@@ -1287,6 +1288,7 @@ function PublicacionesMLScreen() {
           }
         >
           <p>{priceEditor.warning}</p>
+          {priceEditor.pending.kind === 'negative' && <AvisoCostoSi />}
         </ModalTesla>
       )}
       {marketProduct && (

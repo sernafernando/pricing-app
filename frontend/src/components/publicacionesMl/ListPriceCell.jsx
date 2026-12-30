@@ -2,6 +2,7 @@ import { Lock } from 'lucide-react';
 import { formatAmount } from '../../utils/ventasMlFormat';
 import { formatPct } from '../../utils/metricasMlFormat';
 import { costoConOffset, markupConOffset, requiereTipoCambio } from '../../utils/offsetsGanancia';
+import { useCostosTp } from './costosTp';
 import styles from './cells.module.css';
 
 /**
@@ -25,9 +26,10 @@ function markupWithOffsets(product, markup, offsets) {
  *
  * `offsets` (the clásica column only, `useListOffsets`) adds Productos' "markup con offsets" under the markup: the
  * same net price over the cost the offsets discount. None while they load, when none reaches the product, or when
- * the cost needs a USD rate there is not.
+ * the cost needs a USD rate there is not. With "Costos TP" on, it says that these markups are over the costo SI.
  */
 export default function ListPriceCell({ product, column, loading, failed, canSeeMargin, offsets = null }) {
+  const costosTp = useCostosTp();
   if (failed) {
     return (
       <span className={styles.empty} title="No se pudieron cargar los precios de Productos">
@@ -56,6 +58,7 @@ export default function ListPriceCell({ product, column, loading, failed, canSee
           → {formatPct(withOffsets)}
         </span>
       )}
+      {costosTp && canSeeMargin && markup != null && <span className={styles.note}>s/ Costo SI</span>}
       {column.details?.(product).map((line, index, lines) => (
         <span key={line} className={styles.priceDetail} data-price-detail="">
           {line}

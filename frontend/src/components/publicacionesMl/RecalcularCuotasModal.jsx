@@ -2,6 +2,7 @@ import { useState } from 'react';
 import api from '../../services/api';
 import { apiErrorMessage } from '../../utils/apiErrorMessage';
 import ModalTesla, { ModalFooterButtons } from '../ModalTesla';
+import AvisoCostoSi from '../pricing/AvisoCostoSi';
 import styles from './RecalcularCuotasModal.module.css';
 
 const LISTAS = { web: 'Web', pvp: 'PVP' };
@@ -51,6 +52,7 @@ export default function RecalcularCuotasModal({ listaTipo, itemIds, itemIdsNota,
         Recalcula las cuotas 3, 6, 9 y 12 de {n} {plural(n, 'producto', 'productos')} desde su precio {lista} actual.
         No cambia el precio {lista}. Los productos sin precio {lista} quedan igual.
       </p>
+      <AvisoCostoSi />
       {itemIdsNota && <p className={styles.note}>{itemIdsNota}</p>}
       {error && (
         <p className={styles.error} role="alert">

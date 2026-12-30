@@ -919,6 +919,22 @@ describe('Publicaciones ML with markup and an expanded row (visual)', () => {
             fits(dialogo);
             await shot('7-en-masa', dialogo);
             masivo.unmount();
+
+            const cuotas = await abrir('');
+            await cuotas.getByRole('button', { name: /^Acciones masivas/ }).click();
+            await cuotas.getByRole('menuitem', { name: /Recalcular cuotas web/i }).click();
+            await expect.element(cuotas.getByText(/se guarda s\/ Costo SI/)).toBeVisible();
+            await shot('8-recalcular-cuotas', document.querySelector('.modal-tesla'));
+            cuotas.unmount();
+
+            // The Precios view: under each markup, the cost it is over; and in the open editor too.
+            const precios = await renderMarginPage({ width, height, theme, entry: `${PRECIOS}&costos_tp=1` });
+            await expect.element(precios.getByText('s/ Costo SI').first()).toBeVisible();
+            await precios.getByRole('button', { name: /^Editar Precio Clásica/ }).first().click();
+            await expect.element(precios.getByText('Markup s/ Costo SI')).toBeVisible();
+            expect(overflowingCells(scrollerOf())).toEqual([]);
+            await shot('9-vista-precios', scrollerOf());
+            precios.unmount();
           }
         } finally {
           api.post.mockImplementation(respuestaPost);

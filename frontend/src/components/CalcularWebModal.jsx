@@ -3,6 +3,7 @@ import { Calculator, Loader2 } from 'lucide-react';
 import api from '../services/api';
 import BulkSkipped from './BulkSkipped';
 import ModalTesla, { ModalFooterButtons } from './ModalTesla';
+import AvisoCostoSi from './pricing/AvisoCostoSi';
 import styles from './CalcularWebModal.module.css';
 import { ingresoParams } from './exportFilterParams';
 
@@ -244,6 +245,8 @@ export default function CalcularWebModal({ onClose, onSuccess, filtrosActivos, s
           <p className={styles.description}>
             Calcula automáticamente los precios de Web Transferencia aplicando los porcentajes configurados sobre el precio clásica.
           </p>
+
+          <AvisoCostoSi />
 
           {explicito && (
             <div className={styles.filterCheckbox}>

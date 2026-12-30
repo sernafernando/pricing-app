@@ -12,4 +12,6 @@
 - **Promos:** al aplicar una promo a mano, el markup que ves y el que queda van sobre el costo TP en las publicaciones de TP-Link.
 - Si un producto no tiene costo TP, la opción queda apagada: no se usa otro costo en su lugar.
 
+Siguen calculando sobre el costo SI, y lo dicen donde se guarda: el precio escrito en la vista **Precios**, **Recalcular cuotas**, la **Configuración de cuotas**, la calculadora y los cálculos en masa de **Web Transf.** y **PVP**.
+
 > Los procesos automáticos no cambian: **Hay mejores** y los límites de **Criterios de aplicación** siguen comparando con el markup sobre el costo SI. Esto reemplaza lo que decía la novedad anterior de **Costos TP** sobre los precios fijados por markup.
