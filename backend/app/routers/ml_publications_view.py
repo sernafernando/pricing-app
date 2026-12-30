@@ -66,10 +66,10 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_vali
 from sqlalchemy.exc import DBAPIError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
+from app.api.costos_tp import costos_tp_ask
 from app.api.deps import get_current_user, require_algun_permiso, require_permiso
 from app.core.constants import PERMISOS_PUBLICACIONES_ML
 from app.core.database import get_background_db, get_db
-from app.api.costos_tp import costos_tp_ask
 from app.core.exceptions import ErrorCode, api_error
 from app.models.usuario import Usuario
 from app.routers import ml_metricas

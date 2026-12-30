@@ -108,8 +108,7 @@ def leer_costos_tp(db: Session, item_ids: Iterable[int]) -> Optional[dict[int, C
 
 
 def costos_tp_activos(db: Session) -> CostosTp:
-    """The tick for a request, Raises `StoreClaveNotConfigured` when no store is the
-    TP-Link one: showing every publication over the costo SI under the tick would be a wrong figure."""
+    """The tick, on, for a request. Raises `StoreClaveNotConfigured` when no store is the TP-Link one: showing every publication over the costo SI under the tick would be a wrong figure."""
     return CostosTp(frozenset(require_store_ids_for_clave(db, TPLINK_CLAVE)))
 
 

@@ -194,7 +194,7 @@ describe('Precios with "Costos TP" on', () => {
     return screen.getByTestId('product-prices');
   };
 
-  it.each(['ok', 'sin_costo', 'no_leido'])('gives the prices the cost its TP store publication brings (%s)', (estado) => {
+  it.each(['ok', 'sin_costo', 'no_leido', 'por_variacion'])('gives the prices the cost its TP store publication brings (%s)', (estado) => {
     expect(open([ITEMS[0], { ...ITEMS[1], costo_tp: { estado } }])).toHaveAttribute('data-costo-tp', estado);
     expect(screen.queryByText(NOTE)).not.toBeInTheDocument();
   });

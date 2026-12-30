@@ -198,7 +198,7 @@ export default function ProductPanel({
   const { tienePermiso } = usePermisos();
   const costosTp = useCostosTp();
   // "Costos TP" on: the cost its TP store publications bring (same product, same cost), a known one first.
-  const costoTp = ['ok', 'sin_costo', 'no_leido'].reduce(
+  const costoTp = ['ok', 'sin_costo', 'no_leido', 'por_variacion'].reduce(
     (found, estado) => found ?? items.find((item) => item.costo_tp?.estado === estado)?.costo_tp ?? null,
     null,
   );

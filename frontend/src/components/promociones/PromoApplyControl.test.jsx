@@ -550,7 +550,7 @@ describe('PromoApplyControl', () => {
       expect(screen.getByLabelText(/precio/i)).toHaveValue(57920.55);
     });
 
-    it('with "Costos TP" on, asks the preview over it and says the write answers over the costo SI', async () => {
+    it('with "Costos TP" on, asks the preview over the Costo TP', async () => {
       const user = userEvent.setup({ delay: null });
       promocionesAPI.getMarkupParaPrecio.mockResolvedValue({ data: { price: 850, nuestro_markup: 22.5 } });
       render(

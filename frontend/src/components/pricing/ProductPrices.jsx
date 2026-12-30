@@ -11,6 +11,7 @@ import { formatRate, isBlank } from './priceFormat';
 import { LISTS, errorText, warningText, writePrice } from './priceWrites';
 import ProductToggles from './ProductToggles';
 import CostoSiCell from '../CostoSiCell';
+import { COSTO_TP_ESTADOS } from '../publicacionesMl/costosTp';
 import styles from './ProductPrices.module.css';
 
 /** The typed value as editable text again, for the editor's mode. */
@@ -90,7 +91,10 @@ function CostoSiFact({ costoSi }) {
 
 /** The Costo TP fact: today's, in its own currency, its pesos with their rate and the list it comes from. */
 function CostoTpFact({ costoTp }) {
-  if (costoTp.estado !== 'ok') return costoTp.estado === 'sin_costo' ? 'sin costo TP' : <Empty />;
+  if (costoTp.estado !== 'ok') {
+    const { label, title } = COSTO_TP_ESTADOS[costoTp.estado] ?? COSTO_TP_ESTADOS.no_leido;
+    return <span title={title}>{label}</span>;
+  }
   const pesos = costoTp.currency !== 'ARS' && !isBlank(costoTp.costo_ars);
   const lista = costoTp.es_lista_gbp ? 'lista GBP' : 'lista TP-Link de hoy';
   return (

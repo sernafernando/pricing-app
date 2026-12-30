@@ -45,4 +45,12 @@ describe('ProductPrices with the Costo TP', () => {
     expect(facts()).not.toHaveTextContent('Costo TP');
     expect(screen.queryByText(/El markup que fijás/)).not.toBeInTheDocument();
   });
+
+  it.each([
+    ['no_leido', '—', /No se pudo leer el costo TP/],
+    ['por_variacion', 'por variación', /productos distintos/],
+  ])('says why there is no single Costo TP (%s)', async (estado, label, title) => {
+    render(<ProductPrices productItemId={4101} showCost costoTp={{ estado }} />);
+    expect(await screen.findByTitle(title)).toHaveTextContent(label);
+  });
 });
