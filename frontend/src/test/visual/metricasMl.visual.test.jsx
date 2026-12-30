@@ -21,6 +21,7 @@ import { render } from 'vitest-browser-react';
 import { page } from 'vitest/browser';
 import { setTheme, tokenColor } from './visualHelpers';
 import MetricasML from '../../pages/MetricasML';
+import MetricasKpiStrip from '../../components/metricasMl/MetricasKpiStrip';
 import api from '../../services/api';
 import {
   BOARD_RESPONSE,
@@ -85,6 +86,16 @@ const routeGet = (url) => {
   if (url === '/usuarios/pms') return { data: [] };
   return { data: {} };
 };
+
+/** The KPI figures that leave their card or break in two lines: the sell out badge and its notices included. */
+const outOfCard = (kpis) =>
+  [...kpis.querySelectorAll('[data-money], [data-testid="kpi-con-sell-out"] > *')]
+    .filter((el) => {
+      const card = el.closest('div[class*="card"]').getBoundingClientRect();
+      const box = el.getBoundingClientRect();
+      return el.getClientRects().length > 1 || box.right > card.right || box.left < card.left;
+    })
+    .map((el) => el.textContent.trim());
 
 // Demo brands for the "Ranking de marcas" panel (metricas-auditoria S8), shaped like the board's brand rows.
 const RANKING_MARCAS = [
@@ -292,9 +303,10 @@ describe('Métricas ML board (visual)', () => {
         expect(wrapped(table.querySelectorAll('[data-money]'))).toEqual([]);
         const kpis = document.querySelector('section[aria-label="Indicadores del período"]');
         expect(wrapped(kpis.querySelectorAll('[data-kpi-value]'))).toEqual([]);
-        // Sell out without "Costos TP": seven cards on one row, the sell out card among them.
+        // Seven cards on one row, Cupones among them; the sell out is a badge of Total Gauss, not a card (owner 30/12).
         expect(kpis.textContent).not.toContain('Total TP');
-        expect(kpis.textContent).toContain('Sell out');
+        expect(kpis.textContent).not.toContain('Sell out');
+        expect(outOfCard(kpis)).toEqual([]);
         const tops = [...kpis.children].map((card) => card.getBoundingClientRect().top);
         expect(tops).toHaveLength(7);
         expect(new Set(tops).size).toBe(1);
@@ -639,6 +651,7 @@ describe('Métricas ML board c/ SO (visual)', () => {
       expect(headers).toEqual(expect.arrayContaining(['Sell out', 'Total c/ SO', 'Markup c/ SO']));
       expect(document.body.textContent).not.toMatch(/sell in/i);
       expect(screen.getByTestId('kpi-sin-sell-out').first()).toHaveTextContent(/^Sin SO:/);
+      expect(outOfCard(document.querySelector('section[aria-label="Indicadores del período"]'))).toEqual([]);
       // The sell out group sits at the far right of the table: scroll the card there for the shot.
       const scroller = document.querySelector('[data-table-scroll]');
       scroller.scrollLeft = scroller.scrollWidth;
@@ -646,6 +659,41 @@ describe('Métricas ML board c/ SO (visual)', () => {
       expect(overflowingCells(document.querySelector(BOARD_TABLE))).toEqual([]);
       screen.unmount();
     });
+  }
+});
+
+// Owner (30/12): the sell out next to "c/ SO", small and neutral. On a phone the cards go two per row.
+describe('Métricas ML sell out badge (visual)', () => {
+  beforeEach(() => {
+    api.get.mockReset();
+    api.get.mockImplementation((url) => Promise.resolve(routeGet(url)));
+  });
+
+  for (const theme of THEMES) {
+    for (const [width, height] of [
+      [390, 844],
+      [1366, 768],
+      [1440, 900],
+    ]) {
+      it(`${width} ${theme}: whole, inside its card, and never green or red`, async () => {
+        await page.viewport(width, height);
+        setTheme(theme);
+        document.body.style.background = 'var(--cf-bg-app)';
+        const screen = await render(
+          <Shell>
+            <MetricasKpiStrip kpis={BOARD_RESPONSE.kpis} canSeeMargin groupBy="product" />
+          </Shell>,
+        );
+        const badge = screen.getByTestId('kpi-sell-out');
+        await expect.element(badge).toHaveTextContent('$ 1.180.000,50');
+        const kpis = document.querySelector('section[aria-label="Indicadores del período"]');
+        expect(outOfCard(kpis)).toEqual([]);
+        // The colours of a chip with no tone (a 0 % variation), not the ones of a rise or a fall.
+        expect(getComputedStyle(badge.element()).color).toBe(tokenColor('--tone-neutral-fg'));
+        await shot(`sell-out-badge-${width}-${theme}`, { width, height });
+        screen.unmount();
+      });
+    }
   }
 });
 
@@ -811,6 +859,33 @@ describe('Métricas ML panels and Ranking de marcas (visual)', () => {
       await screen.getByRole('button', { name: 'Ocultar Filtros' }).click();
       await expect.element(screen.getByRole('button', { name: 'Mostrar Filtros' })).toBeVisible();
       await shot(`paneles-filtros-plegados-1440-${theme}`, size);
+      screen.unmount();
+    });
+  }
+});
+
+// Owner (30/12): "si es negativo no aporta...": the card says what no aporte covers, and its total is the same sum.
+describe('Métricas ML Cupones card (visual)', () => {
+  const CASES = {
+    'sin-aportes': [{ cupon_aportes: 0, cupon_costo: 500000, a_cargo_nuestro: 500000, total_gauss: 15300900.6, markup_pct: 23.4 }, 3],
+    'aportes-parciales': [{ cupon_aportes: 410000, cupon_costo: 500000, a_cargo_nuestro: 90000, total_gauss: 15710900.6, markup_pct: 24 }, 4],
+    'aportes-cubren-todo': [{ cupon_aportes: 410000, cupon_costo: 410000, a_cargo_nuestro: null, total_gauss: 15710900.6, markup_pct: 24 }, 3],
+  };
+
+  for (const [name, [cupones, lines]] of Object.entries(CASES)) {
+    it(`1366x768 light, ${name}: every line whole and inside the card`, async () => {
+      api.get.mockReset();
+      api.get.mockImplementation((url) =>
+        Promise.resolve(
+          url === '/ml-metricas/board' ? { data: { ...BOARD_RESPONSE, kpis: { ...BOARD_RESPONSE.kpis, cupones } } } : routeGet(url),
+        ),
+      );
+      const size = { width: 1366, height: 768 };
+      const screen = await renderPage({ ...size, theme: 'light', sidebar: 'open' });
+      const card = screen.getByTestId('kpi-ganancia-cupones').element().closest('div[class*="card"]');
+      expect(card.querySelectorAll('[data-testid^="kpi-"]')).toHaveLength(lines);
+      expect(outOfCard(card.parentElement)).toEqual([]);
+      await shot(`cupones-${name}-1366`, size);
       screen.unmount();
     });
   }

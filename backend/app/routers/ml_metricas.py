@@ -998,8 +998,9 @@ def _margin_gate(f: board.BoardFilter, can_see_margin: bool) -> board.BoardFilte
     """403 for a margin sort, filter or toggle without the canal's profit view (S6); the filter with the sell out
     figures (profit figures too) read only with it."""
     if can_see_margin:
-        # The coupon campaigns' aportes ("... c/ SO y cupones", ml-coupon-campaigns S5b) go with sell out.
-        return replace(f, sell_in_out=True, cupones=True)
+        # The coupon campaigns' aportes ("... c/ SO y cupones", ml-coupon-campaigns S5b) go with sell out, but por fuera
+        # has none: coupons are Mercado Libre's only (owner 30/12). A coupon sort then has no column (`_requested_order`).
+        return replace(f, sell_in_out=True, cupones=f.canal != "fuera")
     if f.restar_publicidad or f.sort in board.MARGIN_SORTS or "margen_cayendo" in f.alerts:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -2089,6 +2090,7 @@ def _csv_line(
     with_ads: bool = False,
     tp: bool = False,
     sell: bool = False,
+    cupones: bool = False,
     gross_of: Callable[[board.Row], object] = lambda row: row.gross,
     costo_tp: bool = False,
 ) -> list:
@@ -2099,8 +2101,9 @@ def _csv_line(
     already has it subtracted -- the board's column order and figures. `tp`
     ("Costos TP"): Total TP and the incomplete count after them (Total TP is
     net of the same ads). `sell`: the sell out figures after the
-    markups (`SELL_CSV_HEADER`). `gross_of`: which Facturado the file writes (`_csv_facturado`). `costo_tp`
-    (`tplink.solo`): the row's TP cost before Total TP, as on screen (`_costo_tp`, empty when unknown)."""
+    markups (`SELL_CSV_HEADER`). `cupones`: the coupon figures after them (`COUPON_CSV_HEADER`, never por fuera).
+    `gross_of`: which Facturado the file writes (`_csv_facturado`). `costo_tp` (`tplink.solo`): the row's TP cost
+    before Total TP, as on screen (`_costo_tp`, empty when unknown)."""
     line = layout.head_of(row) + [
         row.units,
         row.units_24h,
@@ -2130,11 +2133,9 @@ def _csv_line(
                 _csv_money(figures.total_gauss),
                 _csv_money(figures.markup_pct),
             ]
-            cupones = cupones_of(row)  # None when the board read no coupon figure
-            line += [
-                _csv_money(cupones.total_gauss if cupones else None),
-                _csv_money(cupones.markup_pct if cupones else None),
-            ]
+        if cupones:
+            con_cupones = cupones_of(row)
+            line += [_csv_money(con_cupones.total_gauss), _csv_money(con_cupones.markup_pct)]
     line += [
         row.last_sale_at.isoformat() if row.last_sale_at else "",
         row.ageing_days if row.ageing_days is not None else "",
@@ -2261,6 +2262,7 @@ def export_board(
                 with_ads,
                 tp=f.costos_tp,
                 sell=f.sell_in_out,
+                cupones=f.cupones,
                 gross_of=gross_of,
                 costo_tp=tp_solo,
             )
@@ -2284,7 +2286,7 @@ def export_board(
             "Markup anterior %",
             "Variación pp",
             *(SELL_CSV_HEADER if f.sell_in_out else ()),
-            *(COUPON_CSV_HEADER if f.sell_in_out else ()),
+            *(COUPON_CSV_HEADER if f.cupones else ()),
         ]
     header += ["Última venta", "Ageing (días)", "Stock"]
     # `tplink.solo`: the Gauss columns never reach the file (header and every line).

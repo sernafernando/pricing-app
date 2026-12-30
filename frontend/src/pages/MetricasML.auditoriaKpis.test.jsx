@@ -204,9 +204,11 @@ describe('the Indicadores picker', () => {
     await loaded();
     await screen.findByRole('region', { name: STOCK_KPIS });
     await userEvent.click(screen.getByRole('button', { name: 'Indicadores' }));
-    for (const name of ['Unidades vendidas', 'Facturado bruto', 'Total Gauss', 'Markup promedio', 'Sell out', 'Productos con ventas', 'Ageing promedio', 'Valor stock total']) {
+    for (const name of ['Unidades vendidas', 'Facturado bruto', 'Total Gauss', 'Markup promedio', 'Cupones', 'Productos con ventas', 'Ageing promedio', 'Valor stock total']) {
       expect(picker().getByRole('checkbox', { name })).toBeChecked();
     }
+    // Its amount is a badge of Total Gauss now, not a card of its own (owner 30/12).
+    expect(picker().queryByRole('checkbox', { name: 'Sell out' })).toBeNull();
     const before = api.get.mock.calls.length;
     await userEvent.click(picker().getByRole('checkbox', { name: 'Facturado bruto' }));
     expect(labels()).not.toContain('Facturado bruto');

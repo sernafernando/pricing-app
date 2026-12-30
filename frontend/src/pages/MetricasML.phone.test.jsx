@@ -91,7 +91,7 @@ describe('MetricasML on a phone', () => {
     expect(within(card).getByText('EPS-L3250 · Epson · 3 publicaciones')).toBeInTheDocument();
     expect(within(card).getByText('Unid. período')).toBeInTheDocument();
     expect(within(card).getByText('342')).toBeInTheDocument();
-    expect(within(card).getByText('21,6%')).toBeInTheDocument();
+    expect(within(card).getByText('27,6%')).toBeInTheDocument();
     expect(within(card).getByText('$ 204,3 M')).toBeInTheDocument();
   });
 

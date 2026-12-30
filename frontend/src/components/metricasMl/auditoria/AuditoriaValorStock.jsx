@@ -97,7 +97,7 @@ export default function AuditoriaValorStock({ audit, isVisible = () => true }) {
   if (cards.length === 0) return null;
   return (
     <div>
-      <section className={strip.cards} aria-label="Indicadores de la auditoría de stock" style={{ '--kpi-count': cards.length }}>
+      <section className={strip.cards} aria-label="Indicadores de la auditoría de stock" style={{ '--kpi-count': cards.length, '--kpi-half': Math.ceil(cards.length / 2) }}>
         {cards}
       </section>
       {values.length > 0 && sinCosto > 0 && (

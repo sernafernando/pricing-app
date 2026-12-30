@@ -249,6 +249,29 @@ class CuponesFigures(BaseModel):
     markup_pct: Optional[float] = None
 
 
+class KpiCupones(CuponesFigures):
+    """The strip's coupon figures: also what the seller-funded coupons cost in the sales Total Gauss sums
+    (`cupon_costo`, 0 with none) and the part of it no aporte covers (`a_cargo_nuestro`, null when there is none).
+    Both are told only: Total Gauss already has the coupon taken off, so no figure subtracts them again."""
+
+    cupon_costo: float
+    a_cargo_nuestro: Optional[float] = None
+
+
+def kpi_cupones_of(k: board.Kpis) -> Optional[KpiCupones]:
+    """The coupon figures of the strip; None without them. What is left under $ 1 is the cents the aportes lose when
+    they are spread over the sales, not a cost of ours."""
+    figures = cupones_of(k)
+    if figures is None or k.cupon_costo is None:
+        return None
+    rest = k.cupon_costo - k.cupon_aportes
+    return KpiCupones(
+        **figures.model_dump(),
+        cupon_costo=round_money(k.cupon_costo),
+        a_cargo_nuestro=round_money(rest) if rest >= 1 else None,
+    )
+
+
 def cupones_of(x: Union[board.Row, board.Kpis]) -> Optional[CuponesFigures]:
     """The coupon figures of a row or the strip; None with `sell_in_out` OFF."""
     if x.cupon_aportes is None:
@@ -269,7 +292,7 @@ class BoardKpisWithAds(BoardKpis):
     total_tp: Optional[KpiTp] = None
     sell_in_out: Optional[SellInOutFigures] = None
     # Coupon campaigns (ml-coupon-campaigns S5b): null without the profit view.
-    cupones: Optional[CuponesFigures] = None
+    cupones: Optional[KpiCupones] = None
     # `tplink.solo` only: the TP cost of the period (the router's `_costo_tp`); absent for everyone else.
     costo_tp: Optional[float] = Field(default=None, exclude_if=lambda value: value is None)
     # Always present: packs or lone orders with a sale (`board.Board._operations`), Facturado per operation and
@@ -490,7 +513,7 @@ def build_board_kpis(k: board.Kpis, can_see_margin: bool) -> BoardKpisWithAds:
         else None
     )
     sell = sell_in_out_of(k) if can_see_margin else None
-    cupones = cupones_of(k) if can_see_margin else None
+    cupones = kpi_cupones_of(k) if can_see_margin else None
     return BoardKpisWithAds(
         **build_kpis(k, can_see_margin).model_dump(),
         ads=ads,

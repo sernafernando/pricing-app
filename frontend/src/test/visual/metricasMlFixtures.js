@@ -53,13 +53,14 @@ export const BOARD_ROWS = [
     units_30d: 342,
     gross: 204313765.38,
     total_gauss: 44131773.32,
-    markup_pct: 21.6,
-    markup_prev_pct: 19.5,
+    // Its Total Gauss over its cost (`sell_in_out.costo`), like every markup here: the figures must add up.
+    markup_pct: 27.6,
+    markup_prev_pct: 25.5,
     markup_delta_pp: 2.1,
-    markup_min_90d: 18.4,
-    markup_max_90d: 23.2,
+    markup_min_90d: 24.4,
+    markup_max_90d: 29.2,
     series_units_90d: unitSeries(10, 4),
-    series_markup_90d: series(19, 3, 1.2),
+    series_markup_90d: series(25, 3, 1.2),
     last_sale_at: '2026-09-30T14:40:00Z',
     ageing_days: 0,
     stock: 128,
@@ -265,6 +266,8 @@ export const BOARD_RESPONSE = {
       total_gauss: 15300900.6,
       markup_pct: 23.4,
     },
+    // The total c/ SO plus the aportes, over the same cost.
+    cupones: { cupon_aportes: 410000, cupon_costo: 410000, a_cargo_nuestro: null, total_gauss: 15710900.6, markup_pct: 24 },
   },
   facets: {
     stores: { 57997: 391, 2645: 38, 144: 12, 191942: 22, sin_tienda: 8 },

@@ -26,6 +26,7 @@ from app.models.ml_orders_ops import MlOrderItemOps
 from app.models.ml_order_metrics import MlOrderMetrics
 from app.models.ml_payments import MlPaymentCharge
 from app.models.ml_tienda_oficial import MlTiendaOficial
+from app.services.ml_ventas_desglose.iva import CONCEPTO_CUPON_VENDEDOR, descomponer_neto
 from tests.integration.test_ml_metricas_board_router import (  # noqa: F401 -- fixtures
     URL,
     _frozen_clock,
@@ -162,7 +163,72 @@ class TestWithTheProfitView:
     def test_the_kpi_strip_sums_them(self, client, admin_auth_headers) -> None:
         kpis = _get(client, admin_auth_headers)["kpis"]
 
-        assert kpis["cupones"] == {"cupon_aportes": 10.0, "total_gauss": 75.0, "markup_pct": 37.5}
+        assert kpis["cupones"] == {
+            "cupon_aportes": 10.0,
+            "total_gauss": 75.0,
+            "markup_pct": 37.5,
+            "cupon_costo": 20.0,
+            "a_cargo_nuestro": 10.0,
+        }
+
+    @pytest.mark.parametrize(
+        ("aporte_pct", "aportes", "a_cargo"),
+        [(None, 0.0, 20.0), ("50", 10.0, 10.0), ("100", 20.0, None)],
+        ids=["nobody pays", "a part is paid", "all is paid"],
+    )
+    def test_what_the_coupons_leave_on_us_never_changes_the_total(
+        self, client, admin_auth_headers, db, aporte_pct, aportes, a_cargo
+    ) -> None:
+        """Owner 30/12: "si es negativo no aporta...", "claro, tiene que ser así y el total con cupones representar
+        eso": the coupon is already off Total Gauss once, so what is left on us is told, never taken off again."""
+        contribution = db.query(MlAdsCampaignContribution).one()
+        if aporte_pct is None:
+            db.delete(contribution)
+        else:
+            contribution.value = Decimal(aporte_pct)
+        db.commit()
+
+        kpis = _get(client, admin_auth_headers)["kpis"]
+        card = kpis["cupones"]
+
+        assert (card["cupon_aportes"], card["cupon_costo"], card["a_cargo_nuestro"]) == (aportes, 20.0, a_cargo)
+        # The two sales made 65 with the coupon of 20 taken off: 85 without it.
+        assert kpis["total_gauss"]["value"] == 65.0
+        without_coupons = 85.0
+        assert without_coupons - card["cupon_costo"] + card["cupon_aportes"] == card["total_gauss"]
+        assert without_coupons - (a_cargo or 0) == card["total_gauss"]
+
+    def test_with_no_coupon_in_the_filtered_sales_nothing_is_on_us(self, client, admin_auth_headers) -> None:
+        card = _get(client, admin_auth_headers, q="Switch")["kpis"]["cupones"]
+
+        assert (card["cupon_aportes"], card["cupon_costo"], card["a_cargo_nuestro"]) == (0.0, 0.0, None)
+
+    def test_a_coupon_ml_paid_is_no_cost_of_ours(self, client, admin_auth_headers, db) -> None:
+        # ML's part never bills a `coupon_fee`: its other coupon charges are on the payment and are not ours.
+        payment = db.query(MlPaymentCharge.payment_id).filter(MlPaymentCharge.name == "coupon_fee").scalar()
+        db.add(MlPaymentCharge(payment_id=payment, name="coupon_rebate", type="coupon", amount=7, refunded=0))
+        db.commit()
+
+        assert _get(client, admin_auth_headers)["kpis"]["cupones"]["cupon_costo"] == 20.0
+
+    @pytest.mark.parametrize(("refunded", "costo", "a_cargo"), [("4", 16.0, 6.0), ("15", 5.0, None)])
+    def test_the_cost_is_the_coupon_total_gauss_takes_off(
+        self, client, admin_auth_headers, db, refunded, costo, a_cargo
+    ) -> None:
+        """Same base as the net of the sale (no IVA, less what ML gave back). Contributions above it leave nothing
+        on us: never a line with the sign turned around."""
+        charge = db.query(MlPaymentCharge).filter(MlPaymentCharge.name == "coupon_fee").one()
+        charge.refunded = Decimal(refunded)
+        db.commit()
+        order_id = charge.payment_id // 10
+
+        card = _get(client, admin_auth_headers)["kpis"]["cupones"]
+
+        parts = [
+            c for c in descomponer_neto(db, [order_id])[order_id].componentes if c.concepto == CONCEPTO_CUPON_VENDEDOR
+        ]
+        assert -sum(c.base for c in parts) == Decimal(str(card["cupon_costo"])) == Decimal(str(costo))
+        assert card["a_cargo_nuestro"] == a_cargo
 
     def test_the_publications_and_the_group_nodes_carry_them(self, client, admin_auth_headers) -> None:
         subs = _get(client, admin_auth_headers, "/products/11/publications")
