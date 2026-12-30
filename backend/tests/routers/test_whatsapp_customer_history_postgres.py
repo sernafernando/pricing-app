@@ -698,3 +698,245 @@ def test_a_document_deleted_in_gbp_does_not_hide_the_one_that_replaced_it(db, as
     )  # fmt: skip
     db.flush()
     assert _panel(ask, "fuera", "tn") == (1210.0, 1)
+
+
+# --- Invoice, credit note, invoice (owner 30/12: "tiene que traer fc nc fc el historial") ---
+
+ELSEWHERE = 200  # the customer number of the first invoice of the case that brought this
+
+
+def _gbp(db, ct: int, day: date, total: str, kind: str = "Fc", customer: int = CUSTOMER, items=(), **extra) -> int:
+    """A document as GBP keeps it: a note's total is positive and nothing in it names its invoice."""
+    db.add(
+        CommercialTransaction(
+            **{"ct_transaction": ct, "comp_id": 1, "cust_id": customer, "sd_id": 1 if kind == "Fc" else 3}
+            | {"ct_kindOf": "A", "ct_pointOfSale": 3, "ct_docNumber": f"{ct:08d}", "ct_total": Decimal(total)}
+            | {"ct_date": datetime(day.year, day.month, day.day)}
+            | extra
+        )
+    )
+    for i, item in enumerate(items):
+        db.add(ItemTransaction(comp_id=1, it_transaction=ct * 10 + i, ct_transaction=ct, item_id=item))
+    db.flush()
+    return ct
+
+
+def _in_por_fuera(db, ct: int, day: date, total: str, kind: str = "Fc", seller: str = "ANA VENTAS") -> None:
+    """That document loaded in por fuera from GBP."""
+    net = Decimal(total) / Decimal("1.21")
+    _fuera(db, day, str(net if kind == "Fc" else -net), kind=kind, seller=seller)
+    op = db.query(VentaFueraOperacion).order_by(VentaFueraOperacion.id.desc()).first()
+    op.ct_transaction, op.letra, op.punto_venta, op.numero = ct, "A", 3, ct
+    db.flush()
+
+
+def _rows(page: dict) -> list[tuple]:
+    return [(r["day"], r["title"], r["amount"]) for r in page["rows"]]
+
+
+OCT_16, OCT_27 = date(2026, 10, 16), date(2026, 10, 27)
+
+
+@pytest.mark.usefixtures("all_brands")
+class TestCreditNotes:
+    @pytest.fixture()
+    def reinvoiced(self, db):
+        """The real shape: sold on Mercado Libre, invoiced under another customer number, credited there in full, and
+        invoiced by hand to this customer: no order, no product, the next document of the same day."""
+        n = _ml(db, items=((1, 1, "362691"),), invoice_to=None, ml_date_created=datetime(2026, 10, 9, 10))
+        _gbp(db, 7744, OCT_16, "362691", customer=ELSEWHERE, items=(1,), mlo_id=n)
+        _gbp(db, 7909, OCT_27, "362691", "Nc", customer=ELSEWHERE, items=(1,))
+        _gbp(db, 7910, OCT_27, "362691")
+        _in_por_fuera(db, 7910, OCT_27, "362691")
+
+    def test_a_sale_invoiced_again_shows_its_three_documents_and_is_one_purchase(self, ask, grant, reinvoiced):
+        grant("ml", "fuera")
+        ml, fuera = ask("ml"), ask("fuera")
+        assert _rows(ml) == [
+            ("2026-10-27", "Nota de crédito A 0003-00007909", -362691.0),
+            ("2026-10-16", "Factura A 0003-00007744", 362691.0),
+        ]
+        assert _texts(ml["rows"][1]) == ["Anulada con nota de crédito"]
+        assert ml["rows"][0]["detail"] == ["Anula la Factura A 0003-00007744"]
+        assert ml["rows"][1]["detail"][1:] == ["Item 1"] and not any(r["doubt"] for r in ml["rows"])
+        assert _rows(fuera) == [("2026-10-27", "Factura A 0003-00007910", 362691.0)]
+        assert _texts(fuera["rows"][0]) == ["Misma venta, refacturada"]
+        assert fuera["rows"][0]["detail"] == ["1 producto", "Reemplaza a la Factura A 0003-00007744"]
+        assert _panel(ask, "ml", "fuera") == (362691.0, 1)
+        assert (ml["last_purchase"], fuera["last_purchase"]) == (None, "2026-10-27")
+
+    def test_each_one_only_with_the_permission_of_its_source(self, ask, grant, reinvoiced):
+        grant("fuera")
+        page = ask("fuera")
+        assert (len(page["rows"]), _texts(page["rows"][0])) == (1, [])
+        assert "7744" not in str(page) and "7909" not in str(page)
+
+    def test_who_sees_only_mercado_libre_does_not_read_the_por_fuera_one(self, ask, grant, reinvoiced):
+        grant("ml")
+        page = ask("ml")
+        assert (len(page["rows"]), _summary(page)) == (2, (0.0, 0, None))
+
+    def test_a_sale_in_force_under_another_number_is_still_theirs(self, db, ask, grant):
+        grant("ml", "fuera")
+        n = _ml(db, invoice_to=None)
+        _gbp(db, 7744, OCT_16, "1000", customer=ELSEWHERE, mlo_id=n)
+        _gbp(db, 7909, OCT_27, "400", "Nc", customer=ELSEWHERE)
+        assert ask("ml")["rows"] == []
+
+    def test_a_note_of_a_mercado_libre_sale_loaded_in_por_fuera_goes_with_its_sale(self, db, ask, grant):
+        """GBP issues them in the common series, so por fuera loads them."""
+        n = _ml(db, invoice_to=None)
+        _gbp(db, 7001, date(2026, 11, 16), "1000", items=(1,), mlo_id=n)
+        _gbp(db, 7002, date(2026, 11, 20), "1000", "Nc", items=(1,))
+        _in_por_fuera(db, 7002, date(2026, 11, 20), "1000", "Nc")
+        grant("fuera")
+        assert ask("fuera")["rows"] == []
+        grant("ml")
+        assert ask("fuera")["rows"] == []
+        assert [r["amount"] for r in ask("ml")["rows"]] == [-1000.0, 1000.0]
+        assert _panel(ask, "ml", "fuera") == (0.0, 0)
+
+    @pytest.mark.parametrize("ops", [{"payment_status": "refunded"}, {"status": "cancelled"}])
+    def test_a_return_of_mercado_libre_and_its_note_are_not_subtracted_twice(self, db, ask, grant, ops):
+        grant("ml")
+        _ml(db)
+        n = _ml(db, invoice_to=None, ops=ops)
+        _gbp(db, 7001, date(2026, 11, 16), "1000", mlo_id=n)
+        _gbp(db, 7002, date(2026, 11, 20), "1000", "Nc")
+        page = ask("ml")
+        assert _summary(page) == (1000.0, 1, "2026-11-14")
+        assert _texts(_row(page, "Nota de crédito")) == ["Devolución", "Ya descontada"]
+        assert (_row(page, "Factura")["void"], _row(page, "Nota de crédito")["void"]) == (True, True)
+
+    def test_a_partial_note_lowers_the_sale_and_it_is_still_a_purchase(self, db, ask, grant):
+        grant("ml")
+        n = _ml(db, invoice_to=None, ops={"status": "partially_refunded"})
+        _gbp(db, 7001, date(2026, 11, 16), "1000", mlo_id=n)
+        _gbp(db, 7002, date(2026, 11, 20), "300", "Nc")
+        page = ask("ml")
+        assert _summary(page) == (700.0, 1, "2026-11-14")
+        assert _texts(_row(page, "Factura")) == ["Con nota de crédito"]
+        assert _row(page, "Nota de crédito")["detail"] == ["Descuenta de la Factura A 0003-00007001"]
+
+    def test_a_cart_with_one_order_returned_and_its_note(self, db, ask, grant):
+        grant("ml")
+        kept = _ml(db, invoice_to=None, ml_pack_id="77")
+        _ml(db, invoice_to=None, ml_pack_id="77", items=((2, 1, "400"),), ops={"payment_status": "refunded"})
+        _gbp(db, 7001, date(2026, 11, 16), "1400", items=(1, 2), mlo_id=kept)
+        _gbp(db, 7002, date(2026, 11, 20), "400", "Nc", items=(2,))
+        page = ask("ml")
+        assert _summary(page) == (1000.0, 1, "2026-11-14")
+        assert _row(page, "Nota de crédito")["amount"] == -400.0
+
+    def test_a_mercado_libre_sale_invoiced_again_in_its_series(self, db, ask, grant):
+        grant("ml")
+        n = _ml(db, invoice_to=None)
+        _gbp(db, 7001, date(2026, 11, 16), "1000", mlo_id=n)
+        _gbp(db, 7002, date(2026, 11, 20), "1000", "Nc")
+        _gbp(db, 7003, date(2026, 11, 20), "1000", mlo_id=n)
+        page = ask("ml")
+        assert [r["amount"] for r in page["rows"]] == [1000.0, -1000.0, 1000.0]
+        assert _texts(page["rows"][0]) == ["Misma venta, refacturada"]
+        assert _summary(page) == (1000.0, 1, "2026-11-14")
+
+    @pytest.mark.parametrize("state,total", [({}, (0.0, 0, None)), ({"payment_status": "refunded"}, (0.0, 0, None))])
+    def test_tienda_nube(self, db, ask, grant, state, total):
+        grant("tn")
+        _tn(db, 4471, total=Decimal("1210"), **state)
+        _tn_mirror(db, 60, 4471)
+        _gbp(db, 7001, date(2026, 11, 5), "1210", ct_soh_id=60, ct_soh_bra_id=1)
+        _gbp(db, 7002, date(2026, 11, 9), "1210", "Nc")
+        page = ask("tn")
+        assert [r["amount"] for r in page["rows"]] == [-1210.0, 1210.0]
+        assert _summary(page) == total
+
+    def test_por_fuera_invoice_note_and_invoice(self, db, ask, grant):
+        grant("fuera")
+        _product(db, 1)
+        for ct, day, kind in ((7001, OCT_16, "Fc"), (7002, OCT_27, "Nc"), (7003, OCT_27, "Fc")):
+            _gbp(db, ct, day, "1210", kind)
+            _in_por_fuera(db, ct, day, "1210", kind)
+        page = ask("fuera")
+        assert [r["amount"] for r in page["rows"]] == [1210.0, -1210.0, 1210.0]
+        assert [_texts(r) for r in page["rows"]] == [
+            ["Misma venta, refacturada"],
+            ["Devolución"],
+            ["Anulada con nota de crédito"],
+        ]
+        assert _summary(page) == (1210.0, 1, "2026-10-27")
+
+    def test_an_invoice_and_its_note_that_por_fuera_leaves_out_are_shown_and_add_nothing(self, db, ask, grant):
+        """Two equal invoices and a note of another series: the loader keeps one invoice and neither of the others."""
+        grant("fuera")
+        _gbp(db, 7001, OCT_27, "1210")
+        _in_por_fuera(db, 7001, OCT_27, "1210")
+        _gbp(db, 7002, OCT_27, "1210")
+        _gbp(db, 7003, OCT_27, "1210", "Nc")
+        page = ask("fuera")
+        assert (page["count"], _summary(page)) == (3, (1210.0, 1, "2026-10-27"))
+        assert [r["void"] for r in page["rows"]] == [True, True, False]
+
+    def test_a_note_without_an_invoice_is_shown_and_lowers_the_total(self, db, ask, grant):
+        grant("fuera")
+        for ct in (7001, 7002):
+            _gbp(db, ct, OCT_16, "1210")
+            _in_por_fuera(db, ct, OCT_16, "1210")
+        _gbp(db, 7003, OCT_27, "200", "Nc")
+        page = ask("fuera")
+        assert page["rows"][0]["detail"] == ["Sin factura identificada"]
+        assert _summary(page) == (2220.0, 2, "2026-10-16")
+
+    def test_a_deleted_or_cancelled_note_is_no_note(self, db, ask, grant):
+        grant("fuera")
+        _gbp(db, 7001, OCT_16, "1210")
+        _in_por_fuera(db, 7001, OCT_16, "1210")
+        _gbp(db, 7002, OCT_27, "1210", "Nc", borrado_en_gbp_at=NOW)
+        _gbp(db, 7003, OCT_27, "1210", "Nc", ct_isCancelled=True)
+        page = ask("fuera")
+        assert (page["count"], _summary(page)) == (1, (1210.0, 1, "2026-10-16"))
+
+    def test_the_original_line_wins_over_the_amount(self, db, ask, grant):
+        grant("fuera")
+        for ct, total in ((7001, "1210"), (7002, "605")):
+            _gbp(db, ct, OCT_16, total, items=(1,))
+            _in_por_fuera(db, ct, OCT_16, total)
+        _gbp(db, 7003, OCT_27, "605", "Nc", items=(1,))
+        db.query(ItemTransaction).filter_by(ct_transaction=7003).one().it_transaction_original = 70010
+        db.flush()
+        assert ask("fuera")["rows"][0]["detail"] == ["Descuenta de la Factura A 0003-00007001"]
+
+    def test_a_second_equal_purchase_is_no_replacement(self, db, ask, grant):
+        grant("fuera")
+        for ct, day in ((7001, OCT_16), (7002, OCT_27)):
+            _gbp(db, ct, day, "1210")
+            _in_por_fuera(db, ct, day, "1210")
+        page = ask("fuera")
+        assert [_texts(r) for r in page["rows"]] == [[], []]
+        assert _summary(page) == (2420.0, 2, "2026-10-27")
+
+    def test_a_limited_seller_does_not_see_the_notes_of_others(self, db, ask, grant, active_user):
+        grant("ventas_fuera.ver_metricas_pdf")
+        active_user.sm_id = BETO
+        db.commit()
+        _gbp(db, 7001, OCT_16, "1210")
+        _in_por_fuera(db, 7001, OCT_16, "1210", seller="ANA VENTAS")
+        _gbp(db, 7002, OCT_27, "1210", "Nc")
+        _gbp(db, 7003, OCT_27, "99", "Nc")
+        assert ask("fuera")["rows"] == []
+
+
+def test_a_pm_reads_only_their_part_of_a_note(db, ask, grant, active_user):
+    grant("ml")
+    _product(db, 1, "MIA")
+    _product(db, 2, "AJENA")
+    db.add(MarcaPM(marca="MIA", categoria="CAT", usuario_id=active_user.id))
+    db.flush()
+    n = _ml(db, items=((1, 1, "1000"), (2, 1, "7000")), invoice_to=None)
+    _gbp(db, 7001, date(2026, 11, 16), "8000", items=(1, 2), mlo_id=n)
+    _gbp(db, 7002, date(2026, 11, 18), "500", "Nc", items=(2,))
+    page = ask("ml")
+    assert ([r["amount"] for r in page["rows"]], page["total"]) == ([1000.0], 1000.0)
+    _gbp(db, 7003, date(2026, 11, 20), "7500", "Nc", items=(1, 2))
+    page = ask("ml")
+    assert "7500" not in str(page) and "8000" not in str(page)
+    assert _summary(page) == (0.0, 0, None)

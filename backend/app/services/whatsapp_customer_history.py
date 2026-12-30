@@ -14,7 +14,15 @@ How each one joins the customer, and what is not certain (`doubt`: shown apart, 
 
 Nothing is counted twice: an order appears only while it is not invoiced and did not come from Mercado Libre or Tienda
 Nube; a Mercado Libre or Tienda Nube sale whose invoice is among the por fuera documents this user sees is added there
-only (`_in_fuera`); a cart is one purchase. The totals add what was sold (`sums`): not what is cancelled, returned, not paid, an order or doubtful.
+only (`_Reading.in_fuera`); a cart is one purchase. The totals add what was sold (`sums`): not what is cancelled,
+returned, not paid, an order or doubtful.
+
+Credit notes (owner 30/12: "tiene que traer fc nc fc el historial"): every one of the customer is shown and lowers the
+total. `whatsapp_customer_credits` tells which invoice each one credits; the note goes with that invoice's source, so
+who does not see the sale does not see its note. A Mercado Libre or Tienda Nube sale with a note is shown by its
+documents. A sale already returned on its channel adds nothing, so its note lowers nothing. An invoice credited in full
+is no purchase; the one that replaces it is. A sale of this very buyer that was first invoiced under another customer
+number and credited there comes with its invoice and its note.
 """
 
 from __future__ import annotations
@@ -24,9 +32,10 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
 from decimal import Decimal
+from functools import cached_property
 from typing import Any, Literal, Optional, get_args
 
-from sqlalchemy import and_, exists, func, or_, select, true, tuple_
+from sqlalchemy import and_, exists, func, or_, select, true
 from sqlalchemy.orm import Session, aliased, selectinload
 
 from app.models.commercial_transaction import CommercialTransaction
@@ -46,6 +55,7 @@ from app.models.usuario import Usuario
 from app.models.venta_fuera_pdf import VentaFueraOperacion
 from app.models.venta_pedido import EMITIDO, FACTURA, FUERA, VentaDocumento, VentaPedido
 from app.services import clientes_alta, pm_scope, sales_list
+from app.services import whatsapp_customer_credits as credits
 from app.services.cliente_contacto import COMP_ID
 from app.services.ml_daily_metrics import acceso_canal, board
 from app.services.ml_daily_metrics import visibilidad as vis
@@ -54,7 +64,6 @@ from app.services.permisos_service import PermisosService
 from app.services.sales_list import ARGENTINA
 from app.services.tn_clientes_match import doc_key, taxnumber_forms
 from app.services.tplink_solo import es_tplink_solo
-from app.services.ventas_fuera_gbp.canales import canales
 from app.services.ventas_fuera_pdf import tn_envio
 from app.services.whatsapp_alta import same_person
 
@@ -99,6 +108,16 @@ class Row:
     # The rows of one purchase (a Mercado Libre cart) share it.
     purchase: Optional[str] = None
     void: bool = False
+    # What it adds, when it is not its amount.
+    adds: Optional[Decimal] = None
+    # An invoice credited in full: no purchase.
+    credited: bool = False
+    # When it was bought, if `day` is its invoice's.
+    bought: Optional[date] = None
+    # A Mercado Libre order with no invoice of its own: its cart's covers it.
+    loose: bool = False
+    # GBP's document number: the order of one day's.
+    order: int = 0
 
 
 @dataclass(frozen=True)
@@ -154,19 +173,19 @@ def read(
     """A page of one source, newest first and the doubtful ones after all the certain ones, so many of them never keep
     a certain one off the page; with the figures of all of it. `recent`: only the last 12 months. The caller checked that
     `source` is one of `allowed` and that the customer is not generic."""
-    rows = _READERS[source](db, user, allowed, cust_id)
+    rows = _READERS[source](_Reading(db, user, allowed, cust_id))
     if recent:
         since = board.today_business() - timedelta(days=RECENT_DAYS)
         rows = [r for r in rows if r.day and r.day >= since]
-    rows.sort(key=lambda r: (r.doubt is None, r.day or date.min, r.key), reverse=True)
+    rows.sort(key=lambda r: (r.doubt is None, r.day or date.min, r.order, r.key), reverse=True)
     added = [r for r in rows if r.sums and not r.doubt]
-    bought = [r for r in added if not r.refund]
+    bought = [r for r in added if not r.refund and not r.credited]
     return Page(
         rows=rows[offset : offset + limit],
         count=len(rows),
-        total=sum((r.amount or Decimal(0) for r in added), Decimal(0)),
+        total=sum(((r.amount if r.adds is None else r.adds) or Decimal(0) for r in added), Decimal(0)),
         purchases=len({r.purchase or r.key for r in bought}),
-        last_purchase=max((r.day for r in bought if r.day), default=None),
+        last_purchase=max((r.bought or r.day for r in bought if r.day), default=None),
         doubtful=sum(r.doubt is not None for r in rows),
     )
 
@@ -194,77 +213,370 @@ _IN_FUERA = Tag("Ya suma en Por fuera", "neutro")  # a sale of another channel
 _FUERA_TITLES = {"Fc": "Factura", "Nc": "Nota de crédito", "Nd": "Nota de débito"}
 
 
-def _fuera(db: Session, user: Usuario, allowed: Access, cust_id: int) -> list[Row]:
-    """The documents of Métricas → Clientes, read by the same function: same rows, seller scope and amounts."""
-    everything = board.BoardFilter(date_from=HISTORY_START, date_to=board.today_business(), canal="fuera")
-    with board.Board(db, replace(everything, alcance_vendedores=allowed.fuera_sellers), scope_pairs=None) as b:
-        documents = b.fuera_compras_cliente(f"c:{cust_id}")
-    rows = []
-    for d in documents:
-        kind, _, number = d.documento.partition(" ")
-        rows.append(
-            Row(
+@dataclass
+class _Reading:
+    """One request: a customer's history as this user may see it, each part read once."""
+
+    db: Session
+    user: Usuario
+    allowed: Access
+    cust_id: int
+
+    @cached_property
+    def document(self) -> Optional[tuple[str, str]]:
+        return _document(self.db, self.cust_id)
+
+    @cached_property
+    def brands(self) -> Optional[set[tuple[str, str]]]:
+        """The brands and categories of a PM; None for who sees every one."""
+        pairs = pm_scope.get_pares_marca_categoria_usuario(self.db, self.user)
+        return None if pairs is None else {(str(m).upper(), str(c).upper()) for m, c in pairs}
+
+    @cached_property
+    def fuera(self) -> dict[int, Row]:
+        """The documents of Métricas → Clientes, read by the same function: same rows, seller scope and amounts."""
+        if "fuera" not in self.allowed.sources:
+            return {}
+        everything = board.BoardFilter(date_from=HISTORY_START, date_to=board.today_business(), canal="fuera")
+        everything = replace(everything, alcance_vendedores=self.allowed.fuera_sellers)
+        with board.Board(self.db, everything, scope_pairs=None) as b:
+            documents = b.fuera_compras_cliente(f"c:{self.cust_id}")
+        rows = {}
+        for d in documents:
+            kind, _, number = d.documento.partition(" ")
+            rows[d.operacion_id] = Row(
                 key=f"fuera:{d.operacion_id}",
                 day=d.fecha,
                 title=f"{_FUERA_TITLES.get(kind, kind)} {number}",
                 amount=sum((line.importe_con_iva for line in d.lineas), Decimal(0)),
                 detail=_products(len(d.lineas)),
-                tags=(Tag("Devolución", "neutro"),) if d.devolucion else (),
+                tags=(_REFUND,) if d.devolucion else (),
                 sums=True,
                 refund=d.devolucion,
             )
+        return rows
+
+    @cached_property
+    def in_fuera(self) -> frozenset[str]:
+        """The sales of other channels (`credits.sale_links`) whose invoice is among the por fuera documents this user
+        sees of the customer. Each invoice reaches its sale by GBP's transaction (a PDF has none: by letter, point of
+        sale, number and date). Who does not see the invoice still adds the sale in its own channel."""
+        if "fuera" not in self.allowed.sources:
+            return frozenset()
+        invoices = self.db.scalars(
+            select(VentaFueraOperacion).where(
+                VentaFueraOperacion.cliente_codigo == str(self.cust_id),
+                VentaFueraOperacion.tipo == "Fc",  # a credit note adds no sale
+            )
+        ).all()
+        invoices = [i for i in invoices if i.id in self.fuera] if invoices else []
+        known = [i.ct_transaction for i in invoices if i.ct_transaction is not None]
+        transactions = self.db.scalars(
+            select(CommercialTransaction).where(CommercialTransaction.ct_transaction.in_(known))
+        ).all()
+        by_number = [i for i in invoices if i.ct_transaction is None]
+        transactions += tn_envio.transacciones_erp(self.db, by_number, self.cust_id).values()
+        return frozenset().union(*credits.sale_links(self.db, transactions).values())
+
+    # --- Credit notes ---
+
+    @cached_property
+    def documents(self) -> list[credits.Document]:
+        """The customer's invoices and credit notes; empty when no note concerns them."""
+        elsewhere = bool(self.credited_elsewhere)
+        return credits.read(self.db, self.cust_id, self._returned, without_notes=elsewhere)
+
+    def _returned(self, sales: set[str]) -> set[str]:
+        """Which of these sales were cancelled or returned in full on their channel."""
+        H = MercadoLibreOrderHeader
+        ids = {kind: {int(s[3:]) for s in sales if s.startswith(kind)} for kind in ("ml:", "tn:")}
+        headers = self.db.execute(
+            select(H.mlo_id, H.mlorder_id, H.mlo_status, H.mlo_iscancelled).where(
+                H.comp_id == COMP_ID, H.mlo_id.in_(ids["ml:"])
+            )
+        ).all()
+        states = _ml_states(self.db, [h.mlorder_id for h in headers])
+        found = set()
+        for h in headers:
+            state = states.get(str(h.mlorder_id), _MlState())
+            if state.returned or _ml_cancelled(h, state):
+                found.add(f"ml:{h.mlo_id}")
+        orders = self.db.execute(
+            select(TnOrder.tn_order_id, TnOrder.status, TnOrder.cancelled_at, TnOrder.payment_status).where(
+                TnOrder.tn_order_id.in_(ids["tn:"])
+            )
         )
+        return found | {f"tn:{o.tn_order_id}" for o in orders if _tn_cancelled(o) or o.payment_status in _TN_VOID}
+
+    @cached_property
+    def bought_by_document(self) -> list[Any]:
+        """The Mercado Libre sales whose buyer has exactly the customer's document; `invoiced`: to somebody."""
+        if self.document is None or "ml" not in self.allowed.sources:
+            return []
+        H, U, T = MercadoLibreOrderHeader, MercadoLibreUserData, CommercialTransaction
+        forms = _exact_forms(self.document)
+        buyers = select(U.mluser_id).where(
+            or_(
+                U.billing_doc_number.in_(forms),
+                and_(func.coalesce(U.billing_doc_number, "") == "", U.identification_number.in_(forms)),
+            )
+        )
+        invoiced = exists().where(
+            T.mlo_id == H.mlo_id, T.comp_id == H.comp_id, T.cust_id > 0, T.borrado_en_gbp_at.is_(None)
+        )
+        found = self.db.execute(_ml_headers().add_columns(invoiced.label("invoiced")).where(H.mluser_id.in_(buyers)))
+        return [h for h in found if _buyer(h) == self.document]
+
+    @cached_property
+    def credited_elsewhere(self) -> list[credits.Document]:
+        """The invoices, with their notes, of those sales that were issued under another customer number and credited
+        there in full. One that is still in force is that customer's sale, not this one's."""
+        T = CommercialTransaction
+        ids = {h.mlo_id for h in self.bought_by_document if h.invoiced}
+        others = self.db.scalars(
+            select(T.cust_id)
+            .distinct()
+            .where(
+                T.comp_id == COMP_ID,
+                T.mlo_id.in_(ids),
+                T.sd_id == 1,
+                T.cust_id > 0,
+                T.cust_id.not_in({self.cust_id, *GENERIC_CUSTOMERS}),
+                T.borrado_en_gbp_at.is_(None),
+            )
+        ).all()
+        theirs = [d for other in others for d in credits.read(self.db, other, self._returned) if d.kind == "Fc"]
+        mine = {f"ml:{i}" for i in ids}
+        theirs = [d for d in theirs if d.sales & mine]
+        in_force = {sale for d in theirs if not d.credited for sale in d.sales}
+        return [d for d in theirs if d.sales <= mine and not d.sales & in_force]
+
+    def source_of(self, invoice: credits.Document) -> Optional[Source]:
+        """Where this user sees that invoice: por fuera first, as `in_fuera`. None: nowhere."""
+        if invoice.operations & self.fuera.keys():
+            return "fuera"
+        for source in ("ml", "tn"):
+            if any(sale.startswith(source) for sale in invoice.sales):
+                return source if source in self.allowed.sources else None
+        # Por fuera leaves it out (an excluded seller, or credited by a note of another series): only for who sees all.
+        return "fuera" if not invoice.operations and self._sees_all_fuera else None
+
+    @property
+    def _sees_all_fuera(self) -> bool:
+        return "fuera" in self.allowed.sources and self.allowed.fuera_sellers is None
+
+    @cached_property
+    def notes(self) -> dict[int, tuple[Optional[Source], credits.Document]]:
+        """Every credit note by `id`, with the source it is shown in: its invoice's."""
+        found = {}
+        elsewhere = [n for d in self.credited_elsewhere for n in d.notes]
+        for n in [*(d for d in self.documents if d.kind == "Nc"), *elsewhere]:
+            if n.invoice is not None:
+                source = self.source_of(n.invoice)
+                if source == "fuera" and n.operations and not n.operations & self.fuera.keys():
+                    source = "fuera" if self._sees_all_fuera else None  # another seller's
+            elif n.operations:
+                source = "fuera" if n.operations & self.fuera.keys() else None
+            else:
+                sources = {self.source_of(i) for i in n.earlier}
+                source = sources.pop() if len(sources) == 1 else "fuera" if self._sees_all_fuera else None
+            found[id(n)] = (source, n)
+        return found
+
+    def credits_in(self, source: Source) -> tuple[list[credits.Document], list[credits.Document]]:
+        """The invoices with a note, and the notes without an invoice, shown in `source`."""
+        notes = [n for where, n in self.notes.values() if where == source]
+        invoices = {id(n.invoice): n.invoice for n in notes if n.invoice is not None}
+        return list(invoices.values()), [n for n in notes if n.invoice is None]
+
+    @cached_property
+    def replacing(self) -> dict[int, credits.Document]:
+        """The invoices, by `id`, that repeat one this user sees credited in full."""
+        documents = [*self.documents, *self.credited_elsewhere]
+        credits.mark_replacements(documents)
+        return {id(d): d for d in documents if d.replaces is not None and self.source_of(d.replaces) is not None}
+
+
+def _fuera(r: _Reading) -> list[Row]:
+    rows = dict(r.fuera)
+    # The note of a sale of another channel goes there.
+    for source, note in r.notes.values():
+        if source != "fuera" and note.invoice is not None and note.invoice.sales:
+            for operation in note.operations & rows.keys():
+                del rows[operation]
+    invoices, alone = r.credits_in("fuera")
+    added = []
+
+    def shown(d: credits.Document, **changes: Any) -> bool:
+        """Changes the rows por fuera already has of a document."""
+        found = d.operations & rows.keys()
+        for operation in found:
+            row = rows[operation]
+            extra = {k: getattr(row, k) + v for k, v in changes.items() if k in ("detail", "tags")}
+            rows[operation] = replace(row, **{**changes, **extra, "order": d.ct or 0})
+        return bool(found)
+
+    for d in invoices:
+        counted = shown(d, tags=(_credit_tag(d),), credited=d.credited)
+        if not counted:
+            added.append(replace(_invoice_row(d, sums=False), void=True))
+        for n in d.notes:
+            if r.notes[id(n)][0] == "fuera" and not shown(n, detail=(_credits(n),), sums=counted, void=not counted):
+                added.append(replace(_note_row(n, sums=counted), void=not counted))
+    for n in alone:
+        if not shown(n, detail=(_NO_INVOICE,)):
+            added.append(_note_row(n, sums=_lowers(n)))
+    for d in r.replacing.values():
+        shown(d, detail=(f"Reemplaza a la Factura {d.replaces.number}",), tags=(_REINVOICED,))
+    return [*rows.values(), *added]
+
+
+# --- Credit notes ---
+
+_REFUND = Tag("Devolución", "neutro")
+_REINVOICED = Tag("Misma venta, refacturada", "neutro")
+_NO_INVOICE = "Sin factura identificada"
+_ALREADY = Tag("Ya descontada", "neutro")
+
+
+def _credit_tag(invoice: credits.Document) -> Tag:
+    if invoice.credited:
+        return Tag("Anulada con nota de crédito", "peligro")
+    return Tag("Con nota de crédito", "aviso")
+
+
+def _credits(note: credits.Document) -> str:
+    whole = abs(note.invoice.total - note.total) <= credits.CENTS
+    return f"{'Anula' if whole else 'Descuenta de'} la Factura {note.invoice.number}"
+
+
+def _lowers(note: credits.Document) -> bool:
+    """A note without an invoice lowers the total, unless every sale it may credit adds nothing already."""
+    return not note.earlier or any(i.adds for i in note.earlier)
+
+
+def _invoice_row(d: credits.Document, *, sums: bool) -> Row:
+    return Row(
+        key=f"fc:{d.ct}",
+        day=d.day,
+        title=f"Factura {d.number}",
+        amount=d.total,
+        tags=(_credit_tag(d),) if d.notes else (),
+        sums=sums,
+        credited=d.credited,
+        order=d.ct or 0,
+    )
+
+
+def _note_row(n: credits.Document, *, sums: bool) -> Row:
+    return Row(
+        key=f"nc:{n.ct}",
+        day=n.day,
+        title=f"Nota de crédito {n.number}",
+        amount=-n.total,
+        detail=(_NO_INVOICE if n.invoice is None else _credits(n),),
+        tags=(_REFUND,) if sums else (_REFUND, _ALREADY),
+        sums=sums,
+        refund=True,
+        order=n.ct or 0,
+    )
+
+
+def _with_credits(r: _Reading, source: Source, rows: list[Row]) -> list[Row]:
+    """The sales of a channel with their credit notes. A sale with one is shown by its documents, each with its date,
+    number and amount; a cart returned in part, or one a PM sees in part, keeps its rows and gets the notes under them."""
+    credited, alone = r.credits_in(source)
+    rows = list(rows)
+    for group in _by_sale(r, source, credited):
+        keys = frozenset().union(*(d.sales for d in group))
+        mine = [x for x in rows if x.key in keys]
+        carts = {x.purchase for x in mine if x.purchase}
+        mine += [x for x in rows if x.key not in keys and x.loose and x.purchase in carts]
+        limited = source == "ml" and r.brands is not None
+        if limited and not mine:
+            continue
+        adding = [x for x in mine if x.sums and not x.doubt]
+        whole = not limited and len(adding) in (0, len(mine))
+        taken = {x.key for x in mine}
+        rows = [x for x in rows if x.key not in taken]
+        rows += _documents(r, group, mine, bool(adding)) if whole else _partly(r, group, mine, adding, limited)
+    for n in alone:
+        if source != "ml" or r.brands is None or _all_visible(r, n):
+            rows.append(_note_row(n, sums=_lowers(n)))
     return rows
 
 
-@dataclass(frozen=True)
-class _InFuera:
-    """The sales of other channels whose invoice is among the por fuera documents this user sees of the customer."""
+def _by_sale(r: _Reading, source: Source, credited: list[credits.Document]) -> list[list[credits.Document]]:
+    """The credited invoices with every other one of the same sale: the one that replaced it, if it is here too."""
+    pool = [d for d in [*r.documents, *r.credited_elsewhere] if d.kind == "Fc" and r.source_of(d) == source]
+    groups, seen = [], set()
+    for first in credited:
+        if id(first) in seen:
+            continue
+        group, sales = [first], first.sales
+        while more := [d for d in pool if d.sales & sales and all(d is not g for g in group)]:
+            group += more
+            sales = sales.union(*(d.sales for d in more))
+        seen.update(id(d) for d in group)
+        groups.append(group)
+    return groups
 
-    ml_orders: frozenset[str] = frozenset()
-    mlo_ids: frozenset[int] = frozenset()
-    tn_orders: frozenset[int] = frozenset()
 
-    def has_ml(self, header: Any) -> bool:
-        return str(header.mlorder_id) in self.ml_orders or header.mlo_id in self.mlo_ids
+def _documents(r: _Reading, group: list[credits.Document], mine: list[Row], sums: bool) -> list[Row]:
+    first = mine[0] if mine else Row(key="", day=None, title="", void=True)
+    doubt = next((x.doubt for x in mine if x.doubt), None)
+    names = tuple(dict.fromkeys(t for x in mine for t in (*x.detail, x.title)))
+    common = {
+        "doubt": doubt,
+        "purchase": first.purchase or f"credited:{group[0].ct}",
+        "void": first.void,
+        "bought": min((x.day for x in mine if x.day), default=None),
+    }
+    state = [t for x in mine for t in x.tags if t != _NOT_INVOICED]
+    rows = []
+    for d in group:
+        row = _invoice_row(d, sums=sums)
+        again = (_REINVOICED,) if id(d) in r.replacing else ()
+        replaces = (f"Reemplaza a la Factura {d.replaces.number}",) if again else ()
+        tags = tuple(dict.fromkeys((*state, *row.tags, *again)))
+        rows.append(replace(row, detail=names + replaces, tags=tags, **common))
+        for n in d.notes:
+            note = replace(_note_row(n, sums=sums), doubt=doubt, void=first.void)
+            rows.append(replace(note, tags=(_REFUND,)) if doubt else note)
+    return rows
 
 
-def _in_fuera(db: Session, user: Usuario, allowed: Access, cust_id: int) -> _InFuera:
-    """Por fuera also holds invoices of Mercado Libre and Tienda Nube sales. Each invoice reaches its sale by GBP's
-    transaction (a PDF has none: by letter, point of sale, number and date) and that one's order. Only the documents
-    that por fuera shows this user: who does not see the invoice still adds the sale in its own channel."""
-    if "fuera" not in allowed.sources:
-        return _InFuera()
-    invoices = db.scalars(
-        select(VentaFueraOperacion).where(
-            VentaFueraOperacion.cliente_codigo == str(cust_id),
-            VentaFueraOperacion.tipo == "Fc",  # a credit note adds no sale
-        )
-    ).all()
-    if not invoices:
-        return _InFuera()
-    shown = {row.key for row in _fuera(db, user, allowed, cust_id)}
-    invoices = [i for i in invoices if f"fuera:{i.id}" in shown]
-    known = [i.ct_transaction for i in invoices if i.ct_transaction is not None]
-    transactions = db.scalars(
-        select(CommercialTransaction).where(CommercialTransaction.ct_transaction.in_(known))
-    ).all()
-    transactions += tn_envio.transacciones_erp(db, [i for i in invoices if i.ct_transaction is None], cust_id).values()
-    orders = {(t.ct_soh_id, t.ct_soh_bra_id) for t in transactions if t.ct_soh_id is not None}
-    headers = db.execute(
-        select(SaleOrderHeader.mlo_id, SaleOrderHeader.ws_internalid).where(
-            SaleOrderHeader.comp_id == COMP_ID, tuple_(SaleOrderHeader.soh_id, SaleOrderHeader.bra_id).in_(orders)
-        )
-    ).all()
-    tn = {o.tn_order_id for o in tn_envio.ordenes_tn(db, transactions).values()}
-    # GBP keeps the Tienda Nube order in its own order too.
-    tn |= {int(h.ws_internalid) for h in headers if (h.ws_internalid or "").isdecimal()}
-    documents = canales(db, (t.ct_transaction for t in transactions)).values()
-    return _InFuera(
-        frozenset(order for found in documents for order in found.ordenes),
-        frozenset(h.mlo_id for h in headers if h.mlo_id is not None),
-        frozenset(tn),
+def _partly(r: _Reading, group: list[credits.Document], mine: list[Row], adding: list[Row], limited: bool) -> list[Row]:
+    """The notes lower what the rows add, less what the channel already took off; never below zero."""
+    zero = Decimal(0)
+    notes = [n for d in group for n in d.notes]
+    billed = max(d.total for d in group)
+    # What the notes took off for good: an invoice issued again gives it back.
+    off = sum((n.total for n in notes), zero) - (sum((d.total for d in group), zero) - billed)
+    full = off >= billed - credits.CENTS
+    seen = sum((x.amount or zero for x in mine), zero)
+    adds = sum((x.amount or zero for x in adding), zero)
+    if limited and not full:
+        notes = [n for n in notes if _all_visible(r, n)]
+        off = min(off, sum((n.total for n in notes), zero))
+    lower = adds if full else min(adds, max(zero, off - (seen - adds)))
+    rows = [replace(x, credited=full, tags=(*x.tags, _credit_tag(group[0]))) for x in mine]
+    for n in notes:
+        # A PM never reads the amount of other brands.
+        amount = min(n.total, seen) if limited else n.total
+        row = _note_row(n, sums=lower > 0)
+        rows.append(replace(row, amount=-amount, adds=-lower))
+        lower = zero
+    return rows
+
+
+def _all_visible(r: _Reading, note: credits.Document) -> bool:
+    """Every product of the note is of the PM's brands."""
+    products = r.db.execute(
+        select(ProductoERP.item_id, ProductoERP.marca, ProductoERP.categoria).where(ProductoERP.item_id.in_(note.items))
     )
+    mine = {i for i, brand, category in products if ((brand or "").upper(), (category or "").upper()) in r.brands}
+    return bool(note.items) and note.items <= mine
 
 
 # --- Mercado Libre ---
@@ -296,13 +608,11 @@ class _MlState:
     returned: bool = False
 
 
-def _ml(db: Session, user: Usuario, allowed: Access, cust_id: int) -> list[Row]:
-    customer = _document(db, cust_id)
-    sales = _ml_sales(db, cust_id, customer)
+def _ml(r: _Reading) -> list[Row]:
+    db, customer, visible = r.db, r.document, r.brands
+    sales = _ml_sales(r)
     if not sales:
-        return []
-    brands = pm_scope.get_pares_marca_categoria_usuario(db, user)
-    visible = None if brands is None else {(str(m).upper(), str(c).upper()) for m, c in brands}
+        return _with_credits(r, "ml", [])
     detail = (
         select(MercadoLibreOrderDetail, ProductoERP.descripcion, ProductoERP.marca, ProductoERP.categoria)
         .outerjoin(ProductoERP, ProductoERP.item_id == MercadoLibreOrderDetail.item_id)
@@ -313,31 +623,32 @@ def _ml(db: Session, user: Usuario, allowed: Access, cust_id: int) -> list[Row]:
         if visible is None or ((brand or "").upper(), (category or "").upper()) in visible:
             sales[line.mlo_id].lines.append((line, line.mlo_title or name))
     states = _ml_states(db, [s.header.mlorder_id for s in sales.values()])
-    in_fuera = _in_fuera(db, user, allowed, cust_id)
     found = []
     for s in sales.values():
         state = states.get(str(s.header.mlorder_id), _MlState())
         pack = state.pack or s.header.ml_pack_id
         found.append((s, state, f"pack:{pack}" if pack else f"ml:{s.header.mlo_id}"))
     # An invoice may cover the whole cart and name only one of its orders: the others without their own go with it.
-    covered = {purchase for s, _, purchase in found if in_fuera.has_ml(s.header)}
+    there = {s.header.mlo_id for s, _, _ in found if f"ml:{s.header.mlo_id}" in r.in_fuera}
+    covered = {purchase for s, _, purchase in found if s.header.mlo_id in there}
     # A PM sees a sale by the lines of their brands: without one, not at all.
-    return [
+    rows = [
         _ml_row(
             s,
             customer,
             state,
             purchase,
-            in_fuera.has_ml(s.header) or (purchase in covered and not s.invoiced),
+            s.header.mlo_id in there or (purchase in covered and not s.invoiced),
         )
         for s, state, purchase in found
         if s.lines or visible is None
     ]
+    return _with_credits(r, "ml", rows)
 
 
-def _ml_sales(db: Session, cust_id: int, customer: Optional[tuple[str, str]]) -> dict[int, _MlSale]:
-    H, U, T = MercadoLibreOrderHeader, MercadoLibreUserData, CommercialTransaction
-    header = (
+def _ml_headers() -> Any:
+    H, U = MercadoLibreOrderHeader, MercadoLibreUserData
+    return (
         select(
             H.mlo_id,
             H.mlorder_id,
@@ -353,30 +664,27 @@ def _ml_sales(db: Session, cust_id: int, customer: Optional[tuple[str, str]]) ->
         .where(H.comp_id == COMP_ID)
     )
 
-    def sale(r: Any, invoiced: bool) -> _MlSale:
-        return _MlSale(r, doc_key(r.billing_doc_number or r.identification_number), invoiced)
 
+def _buyer(header: Any) -> Optional[tuple[str, str]]:
+    return doc_key(header.billing_doc_number or header.identification_number)
+
+
+def _ml_sales(r: _Reading) -> dict[int, _MlSale]:
+    H, T = MercadoLibreOrderHeader, CommercialTransaction
     of_customer = select(T.mlo_id).where(
-        T.comp_id == COMP_ID, T.cust_id == cust_id, T.mlo_id.is_not(None), T.borrado_en_gbp_at.is_(None)
+        T.comp_id == COMP_ID, T.cust_id == r.cust_id, T.mlo_id.is_not(None), T.borrado_en_gbp_at.is_(None)
     )
-    sales = {r.mlo_id: sale(r, True) for r in db.execute(header.where(H.mlo_id.in_(of_customer)))}
-    if customer is None or not _only_customer_with(db, customer):
-        return sales
+    own = r.db.execute(_ml_headers().where(H.mlo_id.in_(of_customer)))
+    sales = {h.mlo_id: _MlSale(h, _buyer(h), True) for h in own}
+    credited = {sale for d in r.credited_elsewhere for sale in d.sales}
+    pending = [h for h in r.bought_by_document if not h.invoiced]
     # The other sales of whoever has exactly the customer's document, unless invoiced to somebody.
-    forms = _exact_forms(customer)
-    buyers = select(U.mluser_id).where(
-        or_(
-            U.billing_doc_number.in_(forms),
-            and_(func.coalesce(U.billing_doc_number, "") == "", U.identification_number.in_(forms)),
-        )
-    )
-    invoiced = exists().where(
-        T.mlo_id == H.mlo_id, T.comp_id == H.comp_id, T.cust_id > 0, T.borrado_en_gbp_at.is_(None)
-    )
-    for r in db.execute(header.where(H.mluser_id.in_(buyers), ~invoiced)):
-        found = sale(r, False)
-        if found.buyer == customer:
-            sales.setdefault(r.mlo_id, found)
+    if pending and _only_customer_with(r.db, r.document):
+        for h in pending:
+            sales.setdefault(h.mlo_id, _MlSale(h, _buyer(h), False))
+    for h in r.bought_by_document:
+        if f"ml:{h.mlo_id}" in credited:
+            sales.setdefault(h.mlo_id, _MlSale(h, _buyer(h), True))
     return sales
 
 
@@ -419,9 +727,13 @@ def _ml_states(db: Session, order_ids: Iterable[Any]) -> dict[str, _MlState]:
     return states
 
 
+def _ml_cancelled(header: Any, state: _MlState) -> bool:
+    return bool(header.mlo_iscancelled) or "cancelled" in (header.mlo_status, state.status)
+
+
 def _ml_row(sale: _MlSale, customer: Optional[tuple[str, str]], state: _MlState, purchase: str, in_fuera: bool) -> Row:
     h = sale.header
-    cancelled = bool(h.mlo_iscancelled) or "cancelled" in (h.mlo_status, state.status)
+    cancelled = _ml_cancelled(h, state)
     void = cancelled or state.returned
     # Mercado Libre's own word when we have it; an invoiced sale was sold.
     paid = sale.invoiced or (state.status or h.mlo_status) in PAID_ORDER_STATUSES | {"partially_refunded"}
@@ -464,6 +776,7 @@ def _ml_row(sale: _MlSale, customer: Optional[tuple[str, str]], state: _MlState,
         sums=paid and not void and not in_fuera,
         purchase=purchase,
         void=void,
+        loose=not sale.invoiced,
     )
 
 
@@ -480,7 +793,11 @@ _TN_PAYMENT = _TN_VOID | {
 _TN_SHIPPING = {"shipped": Tag("Enviado", "ok"), "delivered": Tag("Entregado", "ok")}
 
 
-def _tn(db: Session, user: Usuario, allowed: Access, cust_id: int) -> list[Row]:
+def _tn_cancelled(order: Any) -> bool:
+    return order.cancelled_at is not None or order.status == "cancelled"
+
+
+def _tn(r: _Reading) -> list[Row]:
     query = select(
         TnOrder.tn_order_id,
         TnOrder.number,
@@ -491,12 +808,11 @@ def _tn(db: Session, user: Usuario, allowed: Access, cust_id: int) -> list[Row]:
         TnOrder.cancelled_at,
         TnOrder.total,
         TnOrder.cliente_match_source,
-    ).where(TnOrder.cliente_id == cust_id)
-    orders = db.execute(query).all()
-    in_fuera = _in_fuera(db, user, allowed, cust_id).tn_orders if orders else frozenset()
+    ).where(TnOrder.cliente_id == r.cust_id)
+    orders = r.db.execute(query).all()
     rows = []
     for o in orders:
-        cancelled = o.cancelled_at is not None or o.status == "cancelled"
+        cancelled = _tn_cancelled(o)
         paid = o.payment_status == "paid"
         if cancelled:
             tag = Tag("Cancelado", "peligro")
@@ -505,7 +821,7 @@ def _tn(db: Session, user: Usuario, allowed: Access, cust_id: int) -> list[Row]:
         else:
             tag = _TN_SHIPPING.get(o.shipping_status, Tag("Pagado", "neutro"))
         void = cancelled or o.payment_status in _TN_VOID
-        there = o.tn_order_id in in_fuera and not void
+        there = not void and f"tn:{o.tn_order_id}" in r.in_fuera
         certain = o.cliente_match_source in _TN_CERTAIN
         rows.append(
             Row(
@@ -521,7 +837,7 @@ def _tn(db: Session, user: Usuario, allowed: Access, cust_id: int) -> list[Row]:
                 void=void,
             )
         )
-    return rows
+    return _with_credits(r, "tn", rows)
 
 
 # --- Orders: GBP's pending ones and the sales loaded in Pricing, while they are not invoiced ---
@@ -530,7 +846,8 @@ _NOT_YET = Tag("Sin facturar", "aviso")
 _SALE_TAGS = {"draft": Tag("Borrador", "neutro"), "cancelled": Tag("Anulada", "peligro")}
 
 
-def _orders(db: Session, user: Usuario, allowed: Access, cust_id: int) -> list[Row]:
+def _orders(r: _Reading) -> list[Row]:
+    db, user, allowed, cust_id = r.db, r.user, r.allowed, r.cust_id
     own = clientes_alta.vendedor_forzado(db, user)
     rows = _pricing_sales(db, user, cust_id) if allowed.pricing_sales else []
     if allowed.gbp_orders:
@@ -610,8 +927,8 @@ def _gbp_orders(db: Session, cust_id: int, sees_sales: bool, own_seller: Optiona
 # --- Guarantees: Pricing's cases and GBP's RMAs ---
 
 
-def _guarantees(db: Session, user: Usuario, allowed: Access, cust_id: int) -> list[Row]:
-    document = _document(db, cust_id)
+def _guarantees(r: _Reading) -> list[Row]:
+    db, cust_id, document = r.db, r.cust_id, r.document
     belongs = RmaCaso.cust_id == cust_id
     if document:
         same = and_(RmaCaso.cust_id.is_(None), RmaCaso.cliente_dni.in_(taxnumber_forms(document)))
@@ -657,7 +974,7 @@ def _guarantees(db: Session, user: Usuario, allowed: Access, cust_id: int) -> li
     return rows
 
 
-_READERS: dict[Source, Callable[[Session, Usuario, Access, int], list[Row]]] = {
+_READERS: dict[Source, Callable[[_Reading], list[Row]]] = {
     "fuera": _fuera,
     "ml": _ml,
     "tn": _tn,

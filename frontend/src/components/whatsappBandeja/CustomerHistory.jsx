@@ -190,7 +190,7 @@ export default function CustomerHistory({ chatId, custId, customer, sources, now
       )}
       {sells && (
         <p className={bandeja.panelNota}>
-          El total no suma los pedidos sin facturar ni lo que no es seguro.{sources.includes('ml') && ` ${ML_NOTE}`}
+          Las notas de crédito restan. El total no suma los pedidos sin facturar ni lo que no es seguro.{sources.includes('ml') && ` ${ML_NOTE}`}
         </p>
       )}
       {open && <AllHistory chatId={chatId} custId={custId} customer={customer} sources={sources} onClose={() => setOpen(false)} />}

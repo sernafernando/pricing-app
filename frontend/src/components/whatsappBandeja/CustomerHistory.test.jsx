@@ -56,6 +56,25 @@ describe('CustomerHistory', () => {
     expect(api.get).toHaveBeenCalledWith('/whatsapp/chats/1/history/ml', { params: { recent: true, limit: 5, offset: 0 } });
   });
 
+  it('shows the invoice, its credit note and the new invoice, and adds them once', async () => {
+    mount({
+      fuera: page([row('fuera:9', '2026-10-27', 'Factura A 0004-00000009', { amount: 362691 })], { total: 362691, purchases: 1 }),
+      ml: page([
+        row('nc:8', '2026-10-27', 'Nota de crédito A 0003-00000008', { amount: -362691 }),
+        row('fc:7', '2026-10-16', 'Factura A 0003-00000007', { amount: 362691 }),
+      ]),
+    });
+    await waitFor(() => expect(figure('Total con IVA')).toHaveTextContent('$ 362.691'));
+    expect(figure('Compras')).toHaveTextContent('1');
+    const shown = titles(screen.getByRole('list', { name: 'Últimas operaciones' }));
+    expect(shown.map((t) => /(Factura|Nota de crédito) A \S+?\d{8}/.exec(t)?.[0])).toEqual([
+      'Factura A 0004-00000009',
+      'Nota de crédito A 0003-00000008',
+      'Factura A 0003-00000007',
+    ]);
+    expect(shown[1]).toMatch(/-\s?\$\s?362\.691/);
+  });
+
   it('says which source failed, gives no incomplete total and asks only that one again', async () => {
     let ok = false;
     mount({ fuera: FUERA, tn: () => (ok ? page([], { total: 1000, purchases: 1 }) : null) });
