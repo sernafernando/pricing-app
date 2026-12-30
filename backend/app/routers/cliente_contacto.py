@@ -22,6 +22,7 @@ from app.schemas.cliente_contacto import (
 )
 from app.services import cliente_contacto as servicio
 from app.services import whatsapp_bandeja
+from app.services.odoo import customer_edits
 from app.services.whatsapp import live
 
 router = APIRouter(prefix="/clientes", tags=["clientes"])
@@ -59,6 +60,7 @@ def agregar_contacto(
 ) -> DatosClienteOut:
     """Add a phone or email to a GBP customer, kept in Pricing (source `manual`). 409 when the customer already has it
     (GBP's or ours, compared normalized), 422 when invalid, 404 for an unknown customer."""
+    customer_edits.require(db, user)
     try:
         servicio.agregar_contacto(db, cust_id, datos.tipo, datos.valor, user.id)
     except servicio.ContactoError as error:
@@ -74,6 +76,7 @@ def borrar_contacto(
     db: Session = Depends(get_db),
 ) -> DatosClienteOut:
     """Remove one of our contacts of the customer (the row stays, marked removed). GBP's are not ours to remove."""
+    customer_edits.require(db, user)
     try:
         servicio.borrar_contacto(db, cust_id, contacto_id, user.id)
     except servicio.ContactoError as error:

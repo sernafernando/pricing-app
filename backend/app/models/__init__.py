@@ -352,6 +352,7 @@ from app.models.anura import (
 )
 from app.models.odoo_credencial import OdooCredencial, OdooSyncPendiente
 from app.models.odoo_cliente import OdooCliente
+from app.models.odoo_customer_edit import OdooCustomerEdit
 from app.models.odoo_producto import OdooProducto
 from app.models.cliente_condicion_iva import ClienteCondicionIva, ClienteCondicionIvaHistorial
 from app.models.cliente_correccion import ClienteCorreccion
@@ -795,6 +796,7 @@ __all__ = [
     "CrmClasificacion",
     "OdooCredencial",
     "OdooCliente",
+    "OdooCustomerEdit",
     "OdooProducto",
     "TrialProduct",
     "TrialProductPart",

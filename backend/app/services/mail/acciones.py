@@ -32,6 +32,7 @@ from app.models.mail_buzon import MailBuzon
 from app.models.mail_mensaje import MailAdjunto, MailMensaje
 from app.models.usuario import Usuario
 from app.services.mail import bandeja, sync, vinculos
+from app.services.odoo import customer_edits
 from app.services.mail.sync import (
     PAPELERAS,
     UIDVALIDITY_LOCAL,
@@ -154,6 +155,7 @@ def vincular(
 ) -> Resultado:
     """Each mail through the single-mail link (its address joins the customer's contacts, its mail gets linked).
     `solo`: the addresses the user ticked; the mail of any other, or of a mailbox of ours, is left alone."""
+    customer_edits.require(db, usuario)  # before the first one: each mail is saved by itself
     resultado = Resultado()
     filas = _visibles(db, usuario, ids, resultado)
     if solo is not None:

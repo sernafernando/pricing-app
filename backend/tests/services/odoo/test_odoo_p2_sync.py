@@ -402,6 +402,9 @@ class TestSincronizar:
             PERMISO_GESTIONAR,
             "ventas_fuera.issue_invoices",
             "clientes.crear",
+            "clientes.editar",
+            "clientes.editar_contacto",
+            "whatsapp.vincular",
         }
         assert sync.GRUPOS_POR_PERMISO[sync.PERMISO_PROYECTOS] == ("project.group_project_manager",)
 

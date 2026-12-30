@@ -31,6 +31,7 @@ from app.models.cliente_contacto import ClienteContacto, ClienteVendedor
 from app.models.tb_customer import TBCustomer
 from app.models.tb_salesman import TBSalesman
 from app.models.usuario import Usuario
+from app.services.odoo import customer_edits
 from app.services.permisos_service import PermisosService
 from app.services.telefonos import normalizar as normalizar_telefono
 
@@ -252,10 +253,18 @@ def _auditar(
 
 
 def agregar_contacto(
-    db: Session, cust_id: int, tipo: str, valor: str, usuario_id: int, fuente: str = "manual", commit: bool = True
+    db: Session,
+    cust_id: int,
+    tipo: str,
+    valor: str,
+    usuario_id: int,
+    fuente: str = "manual",
+    commit: bool = True,
+    waits: bool = False,
 ) -> ClienteContacto:
     """Add a phone or email to a GBP customer (ours; GBP untouched). Refused when invalid or already there (GBP's or
-    ours, normalized). Audited. Commits, unless `commit` is False (a caller's larger change, e.g. a WhatsApp link)."""
+    ours, normalized). Audited. Commits, unless `commit` is False (a caller's larger change, e.g. a WhatsApp link).
+    `waits` and `own_key.Refused`: as `customer_edits.recording`, when it changes what Odoo has."""
     if tipo not in TIPOS:
         raise ContactoError("Tipo de contacto inválido")
     if fuente not in FUENTES:
@@ -276,7 +285,7 @@ def agregar_contacto(
     )
     try:
         # A savepoint: a race undoes only this insert, never earlier work of the session.
-        with db.begin_nested():
+        with customer_edits.recording(db, cust_id, usuario_id, waits=waits), db.begin_nested():
             db.add(contacto)
     except IntegrityError as error:
         # Another user added the same value between the check and the insert (the active-value unique index).
@@ -308,12 +317,13 @@ def borrar_contacto(db: Session, cust_id: int, contacto_id: int, usuario_id: int
     if contacto is None:
         raise ContactoError("Contacto no encontrado", status=404)
     # Checked by its row count: another user may have removed it since it was read (one audit per removal).
-    marcadas = db.execute(
-        update(ClienteContacto)
-        .where(ClienteContacto.id == contacto.id, ClienteContacto.borrado_at.is_(None))
-        .values(borrado_at=datetime.now(timezone.utc), borrado_por=usuario_id)
-        .execution_options(synchronize_session=False)
-    ).rowcount
+    with customer_edits.recording(db, cust_id, usuario_id):
+        marcadas = db.execute(
+            update(ClienteContacto)
+            .where(ClienteContacto.id == contacto.id, ClienteContacto.borrado_at.is_(None))
+            .values(borrado_at=datetime.now(timezone.utc), borrado_por=usuario_id)
+            .execution_options(synchronize_session=False)
+        ).rowcount
     if marcadas == 0:
         raise ContactoError("Contacto no encontrado", status=404)
     _auditar(

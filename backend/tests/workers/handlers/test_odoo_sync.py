@@ -309,34 +309,48 @@ class TestConciliacion:
 class TestAtStart:
     """Owner, 30/12: who ALREADY has the permission must get the group, not only who gets it from now on."""
 
-    SWITCH, PERMISSION, GROUP = (
-        "ODOO_SALES_OWN_KEYS_ON",
-        "clientes.crear",
-        "pricing_bridge_links.group_new_customers",
-    )
-
     def _run(self, db, handler: OdooSyncUsuarioHandler) -> dict:
         with patch(MODULO, _Sesiones(db)):
             return handler.run(_ctx()).detail
 
+    @pytest.mark.parametrize(
+        ("switch", "permission", "group"),
+        [
+            ("ODOO_SALES_OWN_KEYS_ON", "clientes.crear", "pricing_bridge_links.group_new_customers"),
+            ("ODOO_CUSTOMER_EDITS_OWN_KEYS_ON", "clientes.editar", "pricing_bridge_links.group_edit_customers"),
+        ],
+    )
     def test_the_switch_reaches_who_already_had_the_permission(
-        self, db, active_user, rol_ventas, con_permiso, grant_permiso, sistema, bridge: FakeBridge, monkeypatch
+        self,
+        db,
+        active_user,
+        rol_ventas,
+        con_permiso,
+        grant_permiso,
+        sistema,
+        bridge: FakeBridge,
+        monkeypatch,
+        switch,
+        permission,
+        group,
     ) -> None:
-        grant_permiso(rol_ventas, self.PERMISSION)
+        if switch != "ODOO_SALES_OWN_KEYS_ON":
+            monkeypatch.setattr(settings, "ODOO_SALES_OWN_KEYS_ON", True)  # it needs that one
+        grant_permiso(rol_ventas, permission)
         sync.sincronizar_usuario(db, active_user.id)
         db.commit()
         base = bridge.gemelos[active_user.id]["groups"]
-        assert self.GROUP not in base
+        assert group not in base
         handler = OdooSyncUsuarioHandler()
         assert self._run(db, handler) == {"synced": 0, "failed": 0}
 
-        monkeypatch.setattr(settings, self.SWITCH, True)
+        monkeypatch.setattr(settings, switch, True)
         assert self._run(db, handler)["synced"] == 0  # only when it starts, not each minute
         assert self._run(db, OdooSyncUsuarioHandler()) == {"synced": 1, "failed": 0}
-        assert bridge.gemelos[active_user.id]["groups"] == sorted([*base, self.GROUP])
+        assert bridge.gemelos[active_user.id]["groups"] == sorted([*base, group])
         assert self._run(db, OdooSyncUsuarioHandler())["synced"] == 0  # nothing left to correct
 
-        monkeypatch.setattr(settings, self.SWITCH, False)
+        monkeypatch.setattr(settings, switch, False)
         assert self._run(db, OdooSyncUsuarioHandler())["synced"] == 1
         assert bridge.gemelos[active_user.id]["groups"] == base
 

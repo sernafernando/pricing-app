@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
 import api from '../../services/api';
 import { useDebounce } from '../../hooks/useDebounce';
+import SinClaveOdoo from '../clientes/SinClaveOdoo';
+import { sinClaveDe } from '../clientes/claveOdoo';
 import styles from './ClienteContacto.module.css';
 
 // The API's error envelope is `{error: {code, message}}` (app/core/exceptions.py).
@@ -19,6 +21,7 @@ export default function VincularWhatsapp({ cust, onChange }) {
   const buscado = useDebounce(q.trim(), 300);
   const [numeros, setNumeros] = useState(null);
   const [error, setError] = useState(null);
+  const [clave, setClave] = useState(null); // refused: no Odoo key of their own
   const [aviso, setAviso] = useState(null);
   const [vinculando, setVinculando] = useState(null);
 
@@ -44,6 +47,7 @@ export default function VincularWhatsapp({ cust, onChange }) {
   const vincular = async (n) => {
     setVinculando(n.chat_id);
     setError(null);
+    setClave(null);
     setAviso(null);
     try {
       const { data } = await api.post(`/whatsapp/chats/${n.chat_id}/vincular`, { cust_id: Number(cust) });
@@ -51,7 +55,9 @@ export default function VincularWhatsapp({ cust, onChange }) {
       setNumeros((actuales) => actuales?.filter((x) => x.chat_id !== n.chat_id) ?? null);
       setAviso(`Chat +${n.telefono} vinculado`);
     } catch (e) {
-      setError(motivo(e));
+      const falta = sinClaveDe(e);
+      if (falta) setClave(falta);
+      else setError(motivo(e));
     } finally {
       setVinculando(null);
     }
@@ -94,6 +100,7 @@ export default function VincularWhatsapp({ cust, onChange }) {
           {aviso}
         </p>
       )}
+      {clave && <SinClaveOdoo clave={clave} />}
       {error && (
         <p role="alert" className={styles.error}>
           {error}

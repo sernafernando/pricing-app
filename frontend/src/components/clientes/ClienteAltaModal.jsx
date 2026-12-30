@@ -3,6 +3,8 @@ import { Link } from 'react-router-dom';
 import api from '../../services/api';
 import ModalTesla, { ModalAlert, ModalFooterButtons, ModalLoading } from '../ModalTesla';
 import AltaPendiente from './AltaPendiente';
+import SinClaveOdoo from './SinClaveOdoo';
+import { sinClaveDe } from './claveOdoo';
 import { motivo } from '../whatsappBandeja/formato';
 import styles from './ClienteAltaModal.module.css';
 
@@ -104,40 +106,6 @@ function ClientesDelTelefono({ sugerencias, onElegido, onIrFicha }) {
     <div>
       <p className={styles.nota}>Este teléfono ya es de un cliente. Si es el mismo, usalo en lugar de crear otro:</p>
       <Existentes existentes={sugerencias.clientes} onElegido={onElegido} onIrFicha={onIrFicha} />
-    </div>
-  );
-}
-
-/** With each one's own Odoo key: this person has none that works. It can be got here, unless they lack its permission. */
-function SinClaveOdoo({ clave, onActivada }) {
-  const [activando, setActivando] = useState(false);
-  const [error, setError] = useState(null);
-
-  const activar = async () => {
-    setActivando(true);
-    setError(null);
-    try {
-      await api.post('/clientes/alta/odoo-key');
-      onActivada();
-    } catch (e) {
-      setError(motivo(e, 'No se pudo activar tu clave. Probá de nuevo.'));
-      setActivando(false);
-    }
-  };
-
-  return (
-    <div className={styles.form}>
-      <ModalAlert type="warning">{clave.message}</ModalAlert>
-      {clave.problem === 'no_key' && (
-        <button type="button" className="btn-tesla outline-subtle-primary sm" onClick={activar} disabled={activando}>
-          {activando ? 'Activando...' : 'Activar mi clave'}
-        </button>
-      )}
-      {error && (
-        <p className={styles.error} role="alert">
-          {error}
-        </p>
-      )}
     </div>
   );
 }
@@ -374,8 +342,8 @@ export default function ClienteAltaModal({
         onPendiente?.();
       } else if (onChatOcupado && CODIGOS_CHAT_OCUPADO.includes(data?.codigo)) {
         onChatOcupado(data.detail);
-      } else if (data?.codigo === 'sin_clave_odoo') {
-        setSinClave({ problem: data.problem, message: data.detail });
+      } else if (sinClaveDe(e)) {
+        setSinClave(sinClaveDe(e));
       } else {
         setError(motivo(e, 'No se pudo crear el cliente. Probá de nuevo.'));
         if (data?.codigo === 'alta_en_curso') onPendiente?.();

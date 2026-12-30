@@ -165,6 +165,9 @@ class TipoAccion(str, enum.Enum):
     # document's number). Both keep the document in `valores_nuevos`.
     CLIENTE_ALTA_VINCULADA = "cliente_alta_vinculada"
     CLIENTE_ALTA_LIBERADA = "cliente_alta_liberada"
+    # Changes of a customer, or its creation, that waited for the Odoo key of somebody who has none any more, and another
+    # person took in their own name: whose each one was before, and whose now.
+    CUSTOMER_CHANGES_TAKEN = "customer_changes_taken"
     # Notebook variants that start or stop following their base's specs, all the ones of one confirmation in one row,
     # and its undo: entidad_id = the base's item_id, `valores_anteriores` holds their whole rows as they were.
     SPECS_HERENCIA_CAMBIADA = "specs_herencia_cambiada"
@@ -239,6 +242,7 @@ ENTIDAD_POR_TIPO = {
     TipoAccion.TN_VINCULO_EMPUJADO: ENTIDAD_TN_VINCULO,
     TipoAccion.CLIENTE_ALTA_VINCULADA: ENTIDAD_CLIENTE,
     TipoAccion.CLIENTE_ALTA_LIBERADA: ENTIDAD_CLIENTE_ALTA,
+    TipoAccion.CUSTOMER_CHANGES_TAKEN: ENTIDAD_CLIENTE,
     TipoAccion.SPECS_HERENCIA_CAMBIADA: ENTIDAD_SPECS_BASE,
     TipoAccion.SPECS_HERENCIA_DESHECHA: ENTIDAD_SPECS_BASE,
     TipoAccion.SPECS_DATO_EDITADO: ENTIDAD_SPECS_PRODUCTO,

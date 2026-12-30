@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react';
 import { FolderInput, Link2, MailCheck, MailOpen, Trash2, X } from 'lucide-react';
 import api from '../../services/api';
 import { errorApi } from './errorApi';
+import SinClaveOdoo from '../clientes/SinClaveOdoo';
+import { sinClaveDe } from '../clientes/claveOdoo';
 import styles from './AccionesMasivas.module.css';
 
 const PARA_SIEMPRE = /para siempre/i;
@@ -37,6 +39,7 @@ export default function AccionesMasivas({
   const [moviendo, setMoviendo] = useState(false);
   const [vinculando, setVinculando] = useState(false);
   const [aviso, setAviso] = useState(null);
+  const [clave, setClave] = useState(null); // refused: no Odoo key of their own
   const deConversaciones = conversaciones ? ` de ${conversaciones} ${conversaciones === 1 ? 'conversación' : 'conversaciones'}` : '';
   const quedan = agrupado ? enviados : 0;
   const motivoSinMover = (() => {
@@ -47,6 +50,7 @@ export default function AccionesMasivas({
   const correr = async (url, cuerpo) => {
     setOcupado(true);
     setAviso(null);
+    setClave(null);
     const terminar = onAntes?.(url, cuerpo);
     let ok = false;
     try {
@@ -61,7 +65,9 @@ export default function AccionesMasivas({
       if (url.endsWith('/borrar') && data.ok?.length) onQuitados?.(data.ok);
       return data;
     } catch (e) {
-      setAviso(errorApi(e, 'No se pudo hacer la acción'));
+      const falta = sinClaveDe(e);
+      if (falta) setClave(falta);
+      else setAviso(errorApi(e, 'No se pudo hacer la acción'));
       return null;
     } finally {
       terminar?.(ok);
@@ -192,6 +198,7 @@ export default function AccionesMasivas({
           </div>
         </div>
       )}
+      {clave && <SinClaveOdoo clave={clave} />}
       {aviso && (
         <p className={styles.aviso} role="alert">
           {aviso}

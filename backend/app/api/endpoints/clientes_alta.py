@@ -12,7 +12,7 @@ import re
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
-from app.api.deps import require_permiso
+from app.api.deps import require_algun_permiso, require_permiso
 from app.core.database import get_async_db, get_db
 from app.models.odoo_cliente import DocumentoInvalido, normalizar_documento
 from app.models.usuario import Usuario
@@ -29,8 +29,11 @@ from app.schemas.clientes_alta import (
 )
 from app.services import clientes_alta as servicio
 from app.services import clientes_alta_padron, clientes_alta_pendiente
+from app.services.odoo.sync import PERMISOS_EDITAR_CLIENTES
 
 PERMISO = "clientes.crear"
+# Creating a customer or changing one takes a key of their own.
+NEED_KEY = [PERMISO, *sorted(PERMISOS_EDITAR_CLIENTES)]
 
 router = APIRouter(prefix="/clientes/alta", tags=["clientes-alta"])
 
@@ -53,7 +56,7 @@ def opciones(
 
 
 @router.post("/odoo-key", status_code=204)
-def get_odoo_key(user: Usuario = Depends(require_permiso(PERMISO)), db: Session = Depends(get_db)) -> None:
+def get_odoo_key(user: Usuario = Depends(require_algun_permiso(NEED_KEY)), db: Session = Depends(get_db)) -> None:
     """Issue the caller's own Odoo key, when `opciones.access_problem` says `no_key`; nothing if they have one that works. 403
     `sin_clave_odoo` (they lack the permission that gives it), 503 `clave_odoo_no_emitida` (Odoo did not give it now)."""
     try:
