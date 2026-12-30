@@ -190,16 +190,28 @@ def test_a_sale_that_metricas_does_not_have_leaves_the_new_invoice_adding(engine
     assert _adds(db, new)
 
 
-def test_a_cart_counts_there_only_with_all_its_orders(engine, db: Session, case) -> None:
+def test_a_cart_counts_there_while_any_of_its_orders_does(engine, db: Session, case) -> None:
+    """Whichever order is left, the cart adds in Mercado Libre; with both cancelled the new invoice does."""
     old, _, new = case()
     other = ORDER + 1
-    _sale(engine, other, mlo_id=556, status="cancelled", payment="refunded")
+    _sale(engine, other, mlo_id=556)
     _run(engine, "UPDATE tb_item_transactions SET it_note2 = :n WHERE ct_transaction = :ct", n=f"Orden#{other}", ct=old)
-    _cargar(db)
-    assert _state(db, new) == (False, None, [str(ORDER), str(other)])
-    _run(engine, "UPDATE ml_orders_ops SET status = 'paid'")
-    _run(engine, "UPDATE ml_payments_ops SET status = 'approved'")
-    _cargar(db)
+
+    def cancel(*orders: int) -> None:
+        for order in (ORDER, other):
+            status, payment = ("cancelled", "refunded") if order in orders else ("paid", "approved")
+            _run(engine, "UPDATE ml_orders_ops SET status = :s WHERE order_id = :o", s=status, o=order)
+            _run(engine, "UPDATE ml_payments_ops SET status = :p WHERE order_id = :o", p=payment, o=order)
+        _cargar(db)
+
+    cancel(other)
+    assert _state(db, new) == (True, None, [str(ORDER), str(other)])
+    assert not _adds(db, new)
+    cancel(ORDER)
+    assert not _adds(db, new)
+    cancel(ORDER, other)
+    assert _state(db, new)[0] is False and _adds(db, new)
+    cancel()
     assert not _adds(db, new)
 
 
@@ -353,6 +365,27 @@ def test_each_note_closes_one_invoice(engine: Engine, db: Session, case, later, 
         vivo.aplicar(db, vivo.planificar(db, DESDE, until), DESDE, until)
         db.commit()
     assert _figures(db) == figures
+
+
+def test_two_sales_found_in_one_load_do_not_replace_each_other(engine: Engine, db: Session, case) -> None:
+    """The first new invoice is credited in por fuera; the second one is of another Mercado Libre sale, so it does not
+    replace it. Both are found in the same run, by a session without autoflush, as the application's."""
+    _, _, first = case()
+    line = [{"item": MOUSE, "precio": "1000"}]
+    _doc(engine, line, df=DF_NC_A, sd=3, dia=CREDITED + timedelta(days=5))
+    _sale(engine, ORDER + 1, mlo_id=556)
+    old, _ = _doc(engine, line, df=DF_ML, sm=99, dia=SOLD + timedelta(days=30))
+    _set(engine, old, cust_id=STRANGER, mlo_id=556, ct_soh_id=-1)
+    credit, _ = _doc(engine, [], df=DF_NC_A, sd=3, sm=99, total="1210", dia=CREDITED + timedelta(days=31))
+    _set(engine, credit, cust_id=STRANGER, ct_soh_id=-1)
+    second, _ = _doc(engine, line, dia=CREDITED + timedelta(days=31))
+    until = date(2026, 11, 30)
+    db.autoflush = False
+    vivo.aplicar(db, vivo.planificar(db, DESDE, until), DESDE, until)
+    db.commit()
+    assert _state(db, second)[:2] == (True, None)
+    assert _adds(db, first)  # with its note, they cancel out
+    assert _figures(db) == (1, 1)
 
 
 def test_a_failure_marking_them_never_stops_the_load(engine: Engine, db: Session, case, monkeypatch) -> None:

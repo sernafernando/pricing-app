@@ -13,9 +13,9 @@ THE one rule, for every reader (`vigencia.cuenta_en_metricas` leaves out what `c
 - FIRM only with the same total, up to 7 days after the note, a single candidate each way and no order of its own. Every
   other case keeps adding and carries the reason it is doubtful, for a person to decide.
 - A note that por fuera already has lowers it there: not a case, and the invoice that follows it replaces that one.
-- `counted_in_ml` only while Mercado Libre counts EVERY order of the sale, as Métricas does (`ml_daily_metrics.sales`),
-  and its money was not given back. When the sale is cancelled or returned the new invoice counts again, so the two
-  never leave the figures together. Neither do they when por fuera has a note of the new invoice and nothing that
+- `counted_in_ml` while Mercado Libre counts ANY order of the sale, as Métricas does (`ml_daily_metrics.sales`), and its
+  money was not given back. When every order is cancelled or returned the new invoice counts again, so the two never
+  leave the figures together. Neither do they when por fuera has a note of the new invoice and nothing that
   replaces it: the invoice and its note cancel out there.
 
 `sync` runs with each load (every 5 minutes): it looks for the cases of the loaded dates and refreshes `counted_in_ml` of
@@ -336,7 +336,7 @@ def sync(db: Session, since: date, until: date) -> list[int]:
     cancelled_out = _credited_again(db, [op for op in known if op.id in firm]) if firm else set()
     moved = []
     for op in known:
-        counted = op.id in firm and set(firm[op.id]) <= counting and op.id not in cancelled_out
+        counted = op.id in firm and not counting.isdisjoint(firm[op.id]) and op.id not in cancelled_out
         if op.counted_in_ml != counted:
             op.counted_in_ml = counted
             moved.append(op.id)

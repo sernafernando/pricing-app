@@ -110,7 +110,7 @@ Una venta de **Venta por fuera** aparece acá, y en Métricas, cuando se **emite
 A veces una venta de Mercado Libre se factura, se le hace la nota de crédito y se factura de nuevo por fuera. Es una sola venta, así que **cuenta una sola vez: la de Mercado Libre**, que tiene la comisión, el envío y los cupones.
 
 - La factura nueva se ve igual en esta lista, con la marca **Ya suma en ML**, pero no suma en los totales, ni en Métricas, ni en el sell in y el sell out. En el detalle está el número de la venta.
-- Si la venta de Mercado Libre se cancela o se devuelve, pasa a sumar la factura nueva, con la marca **Refactura de ML**. Se actualiza solo.
+- Si la venta de Mercado Libre se cancela o se devuelve (si es un carrito, todas sus órdenes), pasa a sumar la factura nueva, con la marca **Refactura de ML**. Se actualiza solo.
 - Pricing lo decide solo cuando es seguro: mismo cliente, CUIT o DNI, mismo importe, hasta 7 días después de la nota de crédito y una sola factura posible.
 - Si no es seguro, la factura **sigue sumando** y lleva la marca **¿Refactura de ML?**; el detalle dice por qué. Con el filtro **¿Refactura de ML?** las ves todas juntas.
 
