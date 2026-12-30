@@ -211,6 +211,12 @@ def test_since_when_it_is_expected(world, left, cancelled, old) -> None:
     assert _list(world)["counts"]["waiting"] == (0 if old else 1)
 
 
+def test_one_without_a_date_we_can_read_does_not_take_the_list_down(world) -> None:
+    _parcel(world, label=False, shipped="?", cancelled="?")
+    _parcel(world, B)
+    assert (_ids(world), _ids(world, "old")) == ([B], [A])
+
+
 def test_an_old_one_is_only_information(world) -> None:
     long_ago = datetime(2026, 10, 1, tzinfo=UTC)
     _parcel(world, scanned=long_ago, cancelled=long_ago.isoformat())
@@ -465,6 +471,8 @@ def test_digits_that_are_not_ours_are_no_number(world, code) -> None:
 
 def test_a_code_with_a_nul_is_refused(world) -> None:
     _post(world, "/scan", 422, code="AB\x00CD")
+    _post(world, f"/{A}/return", 422, serial="AB\x00CD")
+    _post(world, "/A%00B/return", 422)
 
 
 def test_one_that_is_not_cancelled(world) -> None:

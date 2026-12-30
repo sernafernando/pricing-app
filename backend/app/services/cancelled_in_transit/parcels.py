@@ -37,6 +37,8 @@ from app.services.ml_ventas_desglose.flex_cancelado import CANCELADA, ENTREGADO,
 ZONE = ZoneInfo(BUSINESS_TIMEZONE)
 # Owner, 30/12: "haría de esta semana en adelante".
 START = datetime(2026, 12, 28, tzinfo=ZONE)
+# No date we can read: with the old ones, which are only information.
+_NOBODY_KNOWS = datetime(2000, 1, 1, tzinfo=ZONE)
 
 Exit = Literal["visited", "shipped", "sent", "scan"]
 Delivered = Literal["ml", "shipments"]
@@ -65,7 +67,7 @@ class Parcel:
 
     @property
     def since(self) -> datetime:
-        return max(d for d in (self.left_at, self.cancelled_at) if d is not None)
+        return max((d for d in (self.left_at, self.cancelled_at) if d is not None), default=_NOBODY_KNOWS)
 
     @property
     def is_old(self) -> bool:

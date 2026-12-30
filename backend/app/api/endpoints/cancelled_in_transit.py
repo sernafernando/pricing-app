@@ -20,6 +20,7 @@ from app.core.sse import sse_publish_bg
 from app.models.cancelled_parcel_mark import UNIQUE_MARK
 from app.models.usuario import Usuario
 from app.schemas.cancelled_in_transit import (
+    NO_NUL,
     AnswerOut,
     AssignIn,
     BoardOut,
@@ -38,7 +39,7 @@ from app.services.combos.componentes import CombosNoSincronizados
 router = APIRouter(prefix="/cancelled-in-transit")
 
 T = TypeVar("T")
-ShippingId = Annotated[str, Path(min_length=1, max_length=50)]
+ShippingId = Annotated[str, Path(min_length=1, max_length=50, pattern=NO_NUL)]
 
 
 def _reader(db: Session = Depends(get_db), user: Usuario = Depends(get_current_user)) -> Usuario:

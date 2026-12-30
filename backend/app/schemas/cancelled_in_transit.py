@@ -11,10 +11,10 @@ View = Literal["waiting", "back", "lost", "old", "loose", "open"]
 Method = Literal["label", "typed", "serial", "ean", "by_hand", "shipments"]
 Condition = Literal["empty", "broken", "incomplete", "wrong_product", "other_serial"]
 # Postgres does not store it.
-_NO_NUL = r"^[^\x00]*$"
-Note = Annotated[str, StringConstraints(strip_whitespace=True, max_length=1000, pattern=_NO_NUL)]
-Code = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200, pattern=_NO_NUL)]
-ShippingId = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=50, pattern=_NO_NUL)]
+NO_NUL = r"^[^\x00]*$"
+Note = Annotated[str, StringConstraints(strip_whitespace=True, max_length=1000, pattern=NO_NUL)]
+Code = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200, pattern=NO_NUL)]
+ShippingId = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=50, pattern=NO_NUL)]
 
 
 class CarrierOut(BaseModel):
@@ -114,7 +114,7 @@ class ScanIn(BaseModel):
 class ReturnIn(BaseModel):
     method: Method = "by_hand"
     code_read: Optional[Code] = None
-    serial: Optional[Annotated[str, StringConstraints(strip_whitespace=True, max_length=100)]] = None
+    serial: Optional[Annotated[str, StringConstraints(strip_whitespace=True, max_length=100, pattern=NO_NUL)]] = None
     chosen_among: Optional[int] = Field(None, ge=1)
     condition: Optional[Condition] = None
     note: Optional[Note] = None
