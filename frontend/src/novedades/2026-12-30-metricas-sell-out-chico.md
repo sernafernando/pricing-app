@@ -10,6 +10,7 @@
 2. **Tarjeta Sell out**: se fue, con su **Costo**. Tampoco está en **Indicadores**. Lo mismo en **Auditoría de stock**.
 3. **Canal Por fuera**: ya no muestra la tarjeta **Cupones**, ni sus columnas, su orden o sus columnas del CSV. Los cupones son solo de Mercado Libre. En **ML** y **Todo** quedan como estaban.
 4. **Tarjeta Cupones**: si los aportes no cubren todo lo que costaron los cupones, dice cuánto quedó **A cargo nuestro**. Si nadie aportó, en lugar de **Aportes de cupón** en cero aparece **Cupones a cargo nuestro**. Es un dato informativo: el total no cambia, porque ese cupón ya estaba descontado.
+5. **Tarjetas de indicadores**: los importes de cientos de millones, también en negativo, se ven completos y dentro de su tarjeta. Si no entran todas en una fila, se acomodan en dos.
 
 ## Qué no cambia
 

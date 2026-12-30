@@ -490,7 +490,7 @@ export default function MetricasKpiStrip({
       aria-label="Indicadores del período"
       aria-busy={loading}
       data-canal={canal === 'ml' ? undefined : canal}
-      style={{ '--kpi-count': shown.length }}
+      style={{ '--kpi-count': shown.length, '--kpi-half': Math.ceil(shown.length / 2) }}
     >
       {shown.map(({ id }) => (
         <Fragment key={id}>{cards[id]()}</Fragment>
