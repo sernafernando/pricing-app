@@ -17,7 +17,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
 
-from sqlalchemy import ColumnElement, or_, text, update
+from sqlalchemy import ColumnElement, or_, select, text
 from sqlalchemy.orm import Session
 
 from app.core.database import get_background_db
@@ -78,13 +78,31 @@ def of_a_person() -> ColumnElement[bool]:
 
 def leave_without_person(db: Session, usuario_id: int) -> None:
     """Before deleting this user: the customers they created that are not in Odoo yet wait for somebody to take them
-    (`customer_edits.take`). Without this mark, no creator would read as nobody's. Does not commit."""
-    db.execute(
-        update(OdooCliente)
-        .where(OdooCliente.creado_por_usuario_id == usuario_id, OdooCliente.odoo_estado == ODOO_PENDIENTE)
-        .values(odoo_ultimo_error=own_key.WithoutKey.__name__)
-        .execution_options(synchronize_session=False)
+    (`customer_edits.take`), and it is told. Without this mark, no creator would read as nobody's. Does not commit."""
+    theirs = select(OdooCliente).where(
+        OdooCliente.creado_por_usuario_id == usuario_id, OdooCliente.odoo_estado == ODOO_PENDIENTE
     )
+    for fila in db.scalars(theirs.with_for_update()):
+        _wait_without_key(db, fila)
+    db.flush()
+
+
+def _wait_without_key(db: Session, fila: OdooCliente) -> None:
+    """It waits for its creator's key, or for somebody to take it. Rings the bell the first time."""
+    lost = own_key.WithoutKey.__name__
+    if fila.odoo_ultimo_error != lost and own_key.is_on():
+        crear_notificaciones_para_permisos(
+            db,
+            permisos_requeridos=[PERMISO_GESTIONAR],
+            tipo=TIPO_AVISO,
+            mensaje=(
+                f"El cliente {fila.pricing_cust_id} no pasa a Odoo: la clave de Odoo de quien lo creó dejó de "
+                "funcionar. Pasa solo, a su nombre, cuando tenga una nueva, o alguien que cree clientes abre la ficha y "
+                "toca Pasarlo a mi nombre."
+            ),
+            severidad=SeveridadNotificacion.WARNING,
+        )
+    fila.odoo_ultimo_error = lost
 
 
 def person_for(fila: OdooCliente) -> Optional[int]:
@@ -128,19 +146,7 @@ def registrar_fallo(db: Session, fila: OdooCliente, exc: Exception) -> None:
     """Count a failed attempt: the row stays pending and is retried after the backoff. One whose creator's key stopped
     working waits for it without counting, and rings the bell once. Does not commit."""
     if isinstance(exc, own_key.WithoutKey):
-        if fila.odoo_ultimo_error != _descripcion_error(exc):
-            crear_notificaciones_para_permisos(
-                db,
-                permisos_requeridos=[PERMISO_GESTIONAR],
-                tipo=TIPO_AVISO,
-                mensaje=(
-                    f"El cliente {fila.pricing_cust_id} no pasa a Odoo: la clave de Odoo de quien lo creó dejó de "
-                    "funcionar. Pasa solo, a su nombre, cuando tenga una nueva, o alguien que cree clientes abre la ficha y "
-                    "toca Pasarlo a mi nombre."
-                ),
-                severidad=SeveridadNotificacion.WARNING,
-            )
-        fila.odoo_ultimo_error = _descripcion_error(exc)
+        _wait_without_key(db, fila)
         fila.odoo_proximo_intento_el = datetime.now(timezone.utc) + WITHOUT_KEY_WAIT
         return
     fila.odoo_intentos = int(fila.odoo_intentos or 0) + 1

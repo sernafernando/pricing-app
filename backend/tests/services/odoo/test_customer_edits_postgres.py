@@ -439,7 +439,8 @@ def test_another_person_who_may_edit_takes_it_with_their_key(stuck, call, db, od
     assert audit.valores_nuevos == {"city": ana.id}
 
 
-def test_what_a_deleted_user_left_waits_for_somebody(call, db, odoo, person) -> None:
+def test_what_a_deleted_user_left_waits_for_somebody(call, db, odoo, person, admin_user) -> None:
+    person("admin_odoo", credenciales.PERMISO_GESTIONAR, uid=None)
     left, ana = person("se_fue", EDIT, uid=79), person("ana", EDIT, CREATE, uid=78)
     call(left, "PATCH", CARD, cust_city="Rosario")
     db.add(
@@ -448,14 +449,15 @@ def test_what_a_deleted_user_left_waits_for_somebody(call, db, odoo, person) -> 
             creado_por_usuario_id=left.id,
         )
     )  # fmt: skip
-    db.flush()
-    clientes.leave_without_person(db, left.id)
     credenciales.revocar_credencial(db, left.id)
-    db.query(credenciales.OdooCredencial).filter_by(usuario_id=left.id).delete()
-    db.delete(left)
     db.commit()
-    _work(db)
+    call(admin_user, "DELETE", f"/api/usuarios/{left.id}")
+    for _ in range(2):
+        _work(db)
     assert odoo.wrote == []
+    told = _bells(db)
+    assert len(told) == 2 and all("Pasarlo a mi nombre" in bell for bell in told)  # one each
+    assert all(any(str(number) in bell for bell in told) for number in (CUSTOMER, NOT_IN_ODOO))
     for number, what in ((CUSTOMER, "city"), (NOT_IN_ODOO, "creation")):
         url = f"/api/clientes/{number}"
         waits = {"what": what, "by": None, "without_key": True, "can_take": True}
