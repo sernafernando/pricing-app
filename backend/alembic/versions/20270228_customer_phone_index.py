@@ -7,8 +7,10 @@ Revises: 20270225_odoo_customer_edits
 - The last 6 digits of each phone field, and a partial index of the few fields that may hold several phones. The
   expressions are those of `app/models/tb_customer.py`.
 - CONCURRENTLY, because the GBP sync keeps writing `tb_customer`: hence `autocommit_block()` and a revision of its own.
-- `lock_timeout`, so a build waiting behind a long write fails in seconds instead of holding the deploy; a rerun builds
-  what is missing. A failed build leaves an INVALID index that IF NOT EXISTS would accept: it is dropped first.
+- `lock_timeout` of 60 s: each build waits for every older transaction of the database, also those that never touch this
+  table, and reads of 8 to 23 s are common in prod. The wait holds back nobody who reads or writes. Past it the
+  migration fails instead of holding the deploy; a rerun builds what is missing. A failed build leaves an INVALID index
+  that IF NOT EXISTS would accept: it is dropped first.
 - ANALYZE, so the planner knows the new expressions from the first search.
 
 Alembic must connect directly (DATABASE_URL_DIRECT), not through PgBouncer in transaction mode. No data changes;
@@ -38,7 +40,7 @@ INDEXES = {
 
 def upgrade() -> None:
     with op.get_context().autocommit_block():
-        op.execute("SET lock_timeout = '5s'")
+        op.execute("SET lock_timeout = '60s'")
         try:
             for name, definition in INDEXES.items():
                 invalid = (
@@ -63,7 +65,7 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     with op.get_context().autocommit_block():
-        op.execute("SET lock_timeout = '5s'")
+        op.execute("SET lock_timeout = '60s'")
         try:
             for name in INDEXES:
                 op.execute(f"DROP INDEX CONCURRENTLY IF EXISTS {name}")

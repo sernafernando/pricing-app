@@ -4,6 +4,7 @@ of every row finds, whatever way the phone is written. Every phone here is inven
 from __future__ import annotations
 
 import importlib.util
+import threading
 from pathlib import Path
 from typing import Iterator
 
@@ -141,4 +142,26 @@ def test_the_migration_builds_the_models_indexes_again_and_drops_them(pg: Engine
         )
     assert "ix_tb_customer_phone1_last_6" not in _indices(pg)
     _paso(pg, "upgrade")
+    assert _indices(pg) == del_modelo
+
+
+def test_the_migration_waits_for_a_long_read_of_another_table(pg: Engine) -> None:
+    """A CONCURRENTLY build waits for every older snapshot of the database: a 5 s `lock_timeout` cut it (menu, 30/12)."""
+    del_modelo = _indices(pg)
+    _paso(pg, "downgrade")
+    leyendo = threading.Event()
+
+    def leer() -> None:
+        with pg.connect().execution_options(isolation_level="REPEATABLE READ") as conn:
+            conn.execute(text("SELECT count(*) FROM clientes_contactos"))
+            leyendo.set()
+            conn.execute(text("SELECT pg_sleep(6)"))
+
+    lectura = threading.Thread(target=leer)
+    lectura.start()
+    try:
+        assert leyendo.wait(5)
+        _paso(pg, "upgrade")
+    finally:
+        lectura.join()
     assert _indices(pg) == del_modelo
