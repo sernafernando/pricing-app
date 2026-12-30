@@ -83,3 +83,23 @@ def test_a_group_that_odoo_does_not_have_yet_is_told(db, people, bridge: FakeBri
 
     assert not ok and f"{NEW_CUSTOMERS}  (NOT IN ODOO)" in lines
     assert _of(lines, NEW_CUSTOMERS)[1] == "should and does NOT have it: ana, beto, carla"
+
+
+def test_who_has_no_account_and_who_should_not_have_one_are_told_too(db, people, bridge: FakeBridge) -> None:
+    """A sync that never worked, one whose account was archived, one who left and one deleted in Pricing."""
+    del bridge.gemelos[people["ana"].id]
+    bridge.gemelos[people["beto"].id]["active"] = False
+    people["carla"].activo = False
+    bridge.gemelos[4242] = dict(bridge.gemelos[people["carla"].id], odoo_user_id=999)
+    db.flush()
+
+    lines, ok = odoo_groups_check.report(db)
+
+    assert not ok and lines[-1] == "DIFFERENT: 4 people"
+    expected = [
+        "has it and should: -",
+        "should and does NOT have it: ana, beto",
+        "has it and should NOT: #4242, carla",
+    ]
+    assert _of(lines, "Odoo account") == expected
+    assert _of(lines, NEW_CUSTOMERS)[:3] == expected

@@ -1,4 +1,4 @@
-"""Who should have each Odoo group that Pricing gives, and who has it there, both ways. Only reads.
+"""Who should have an Odoo account and each group that Pricing gives, and who has it there, both ways. Only reads.
 
     python -m app.scripts.odoo_groups_check
 
@@ -24,15 +24,21 @@ def report(db) -> tuple[list[str], bool]:
     def people(ids) -> str:
         return ", ".join(sorted(names.get(i, f"#{i}") for i in ids)) or "-"
 
-    lines = []
+    def both_ways(has, missing, extra) -> list[str]:
+        return [
+            f"  has it and should: {people(set(has) - extra)}",
+            f"  should and does NOT have it: {people(missing)}",
+            f"  has it and should NOT: {people(extra)}",
+        ]
+
+    accounts = {kind: {i for i, d in differences.items() if d.account == kind} for kind in ("missing", "extra")}
+    lines = ["Odoo account", *both_ways(odoo.held, accounts["missing"], accounts["extra"])]
     for group in sorted(sync.MANAGED_GROUPS):
         missing = {i for i, d in differences.items() if group in d.missing}
         extra = {i for i, d in differences.items() if group in d.extra}
         has = {i for i, held in odoo.held.items() if group in held}
         lines.append(f"{group}{'' if group in odoo.brings else '  (NOT IN ODOO)'}")
-        lines.append(f"  has it and should: {people(has - extra)}")
-        lines.append(f"  should and does NOT have it: {people(missing)}")
-        lines.append(f"  has it and should NOT: {people(extra)}")
+        lines += both_ways(has, missing, extra)
         if group in no_account:
             lines.append(f"  has the permission but no Odoo account: {people(no_account[group])}")
     foreign = {name for d in differences.values() for name in d.foreign}

@@ -12,6 +12,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from dataclasses import dataclass, field
+from typing import Optional
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -41,16 +42,19 @@ class InOdoo:
 @dataclass(frozen=True)
 class Difference:
     """`missing`: Pricing gives it and the twin does not have it. `extra`: Pricing gives it to others, not to this one.
-    `foreign`: Pricing never gives it. The three are Odoo's names, sorted."""
+    `foreign`: Pricing never gives it. The three are Odoo's names, sorted. `account`: whether the active account itself is
+    `missing`, or is there and should not (`extra`)."""
 
     missing: list[str] = field(default_factory=list)
     extra: list[str] = field(default_factory=list)
     foreign: list[str] = field(default_factory=list)
+    account: Optional[str] = None
 
     @property
     def ours(self) -> bool:
-        """A sync has something to correct of what Pricing gives. It sets the whole list, so it takes the foreign too."""
-        return bool(self.missing or self.extra)
+        """A sync has something to correct of what Pricing gives to who has their account. It sets the whole list, so it
+        takes the foreign too."""
+        return self.account is None and bool(self.missing or self.extra)
 
 
 def read() -> InOdoo:
@@ -67,21 +71,20 @@ def read() -> InOdoo:
 
 
 def compare(db: Session, odoo: InOdoo) -> dict[int, Difference]:
-    """The active twins whose person must have one and whose groups are not the ones they should be."""
+    """Everybody whose account or groups in Odoo are not the ones they should be, also twins of nobody."""
+    should = {user.id: set(sync.grupos_odoo(db, user)) for user in _active(db) if sync.debe_tener_odoo(db, user)}
     found = {}
-    for user in _active(db):
-        held = odoo.held.get(user.id)
-        if held is None or not sync.debe_tener_odoo(db, user):
-            continue  # to create, or to disable: the reconcile has them apart
-        given = set(sync.grupos_odoo(db, user))
+    for user_id in should.keys() | odoo.held.keys():
+        given, held = should.get(user_id, set()), odoo.held.get(user_id, frozenset())
         more = held - odoo.with_theirs({BASE_GROUP, *given})
         difference = Difference(
             missing=sorted(given - held),
             extra=sorted(more & sync.MANAGED_GROUPS),
             foreign=sorted(more - sync.MANAGED_GROUPS),
+            account="missing" if user_id not in odoo.held else "extra" if user_id not in should else None,
         )
         if difference != Difference():
-            found[user.id] = difference
+            found[user_id] = difference
     return found
 
 
