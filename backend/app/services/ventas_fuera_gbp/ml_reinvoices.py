@@ -332,6 +332,7 @@ def sync(db: Session, since: date, until: date) -> list[int]:
                 changed.add(op.id)
     firm = {op.id: op.ml_reinvoice["orders"] for op in known if op.ml_reinvoice and not op.ml_reinvoice["doubt"]}
     counting = orders_that_count(db, {o for orders in firm.values() for o in orders}) if firm else set()
+    db.flush()  # `_credited_again` reads the cases found above
     cancelled_out = _credited_again(db, [op for op in known if op.id in firm]) if firm else set()
     moved = []
     for op in known:
