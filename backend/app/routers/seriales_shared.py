@@ -7,7 +7,7 @@ Used by all seriales_* sub-modules.
 import logging
 from typing import Optional
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
@@ -212,6 +212,8 @@ class ClaimML(BaseModel):
     expected_resolutions_detail: Optional[list[ClaimExpectedResolution]] = None
     # Devolución
     claim_return: Optional[ClaimReturn] = None
+    # Of this reading only, for the worker, never sent to a screen: a call that failed does not mean there is no return
+    return_unanswered: bool = Field(default=False, exclude=True)
     # Cambio/reemplazo
     claim_change: Optional[ClaimChange] = None
     # Mensajes

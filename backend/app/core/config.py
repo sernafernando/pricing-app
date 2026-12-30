@@ -1,3 +1,5 @@
+from datetime import datetime, timezone
+
 from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from typing import Any, Dict, List, Literal, Optional
@@ -191,6 +193,8 @@ class Settings(BaseSettings):
 
     # ML Webhook Database (para consultar ml_previews directamente)
     ML_WEBHOOK_DB_URL: Optional[str] = None
+    # The worker reads the claims ml-webhook heard of since this moment. An earlier date loads the past: ask first.
+    ML_CLAIMS_READ_SINCE: datetime = datetime(2026, 12, 30, tzinfo=timezone.utc)
     # Base host of the internal ml-webhook microservice (render/preview API).
     # Extracted from three hardcoded call sites (audit M-3). Override per env.
     ML_WEBHOOK_BASE_URL: str = "https://ml-webhook.gaussonline.com.ar"
