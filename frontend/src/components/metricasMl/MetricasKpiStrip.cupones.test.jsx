@@ -37,6 +37,15 @@ describe('MetricasKpiStrip: the figures with sell out and coupons go first', () 
     expect(card.getByTestId('kpi-sin-sell-out')).toHaveTextContent(/^Sin SO: 21,6%$/);
   });
 
+  it('a markup that cannot be told c/ SO still says what the one with coupons adds', () => {
+    strip({ ...KPIS, sell_in_out: { ...SELL, markup_pct: null } });
+
+    const card = within(cardOf('Markup promedio'));
+    expect(card.getByText('c/ SO y cupones')).toBeInTheDocument();
+    expect(card.queryByTestId('kpi-solo-sell-out')).not.toBeInTheDocument();
+    expect(card.getByTestId('kpi-sin-sell-out')).toHaveTextContent(/^Sin SO: 21,6%$/);
+  });
+
   it('the numbers add up: c/ SO = sin SO + sell out; with coupons = c/ SO + aportes; markup = profit / cost', () => {
     expect(KPIS.total_gauss.value + SELL.sell_out).toBeCloseTo(SELL.total_gauss, 2);
     expect(SELL.total_gauss + CUPONES.cupon_aportes).toBeCloseTo(CUPONES.total_gauss, 2);

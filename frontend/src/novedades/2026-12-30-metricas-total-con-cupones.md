@@ -11,7 +11,7 @@
 3. **Tarjeta Cupones**: muestra solo **Aportes** y **A cargo nuestro**, cada uno si tiene monto.
 4. **Costos TP**: **Total TP** también suma los aportes de cupón de sus ventas. No suma el sell out, y la tarjeta lo dice.
 5. **Acceso solo TP-Link**: quien tiene permiso para ver cupones ve **Total** y **Markup** con los aportes de cupón, y la tarjeta **Cupones**. El sell out no aplica y no aparece.
-6. **Celular**: **Total Gauss** y **Markup promedio** muestran los mismos números grandes.
+6. **Celular**: si hay cupones en el período, **Total Gauss** y **Markup promedio** también muestran el número con sell out y cupones.
 
 ## Cómo se usa
 

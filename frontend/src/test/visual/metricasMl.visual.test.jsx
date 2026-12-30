@@ -864,7 +864,7 @@ describe('Métricas ML panels and Ranking de marcas (visual)', () => {
   }
 });
 
-// Owner (30/12): "si es negativo no aporta...": the card says what no aporte covers, and its total is the same sum.
+// Owner (30/12): "si es negativo no aporta...": the card says only who pays them, each line with an amount.
 describe('Métricas ML Cupones card (visual)', () => {
   const CASES = {
     'sin-aportes': [{ cupon_aportes: 0, cupon_costo: 500000, a_cargo_nuestro: 500000, total_gauss: 15300900.6, markup_pct: 23.4 }, 1],
