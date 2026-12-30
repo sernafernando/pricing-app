@@ -10,7 +10,7 @@ Rolling back: the code before this one reads a chat's day as one row and fails o
 to it needs this downgrade too, run right after the old code is in place.
 
 Revision ID: 20270226_chat_mark_and_class
-Revises: 20270222_cancelled_parcel_marks
+Revises: 20270223_claims_read_mark
 """
 
 from typing import Sequence, Union
@@ -19,7 +19,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "20270226_chat_mark_and_class"
-down_revision: Union[str, None] = "20270222_cancelled_parcel_marks"
+down_revision: Union[str, None] = "20270223_claims_read_mark"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
