@@ -3,6 +3,8 @@ import { useLocation } from 'react-router-dom';
 import { usePermisos } from '../contexts/PermisosContext';
 import { marcasPmAPI } from '../services/api';
 import { useMenuPersonalStore } from '../store/menuPersonalStore';
+import { useAuthStore } from '../store/authStore';
+import { useSidebarNewBadges } from '../hooks/useSidebarNewBadges';
 import SidebarSection from './SidebarSection';
 import MenuBuscador from './MenuBuscador';
 import MENU_CLAVES from '../registry/menuClaves';
@@ -52,6 +54,7 @@ export default function Sidebar({ mobileOpen = false, onMobileClose }) {
   
   const { tienePermiso, tieneAlgunPermiso } = usePermisos();
   const location = useLocation();
+  const userId = useAuthStore((state) => state.user?.id);
 
   // Personal menu (ODD menu-personal): entries the user hid and the chosen home page, saved in the backend. Hiding
   // only shortens the sidebar; the routes keep their permissions. `borrador` is the edit mode's working copy.
@@ -212,6 +215,10 @@ export default function Sidebar({ mobileOpen = false, onMobileClose }) {
     location,
   );
 
+  const permittedItems = seccionesBuscables.flatMap((section) => section.items);
+  const openedPath = rutaActiva(permittedItems.map((item) => item.path), location);
+  const newBadgeState = useSidebarNewBadges(userId, permittedItems.find((item) => item.path === openedPath));
+
   return (
     <>
       {/* Overlay para cerrar sidebar en mobile */}
@@ -290,6 +297,7 @@ export default function Sidebar({ mobileOpen = false, onMobileClose }) {
               title={section.title}
               icon={section.icon}
               items={visibleItems}
+              newBadgeState={newBadgeState}
               defaultOpen={section.defaultOpen}
               isExpanded={isExpanded}
               currentPath={currentPath}

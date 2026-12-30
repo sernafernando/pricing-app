@@ -31,6 +31,12 @@ Arriba del menú hay una caja **Buscar en el menú**. Escribí parte del nombre 
 - **Atajo:** la tecla **º**, la que está a la izquierda del 1 (fuera de un campo de texto), te lleva directo al buscador desde cualquier pantalla. Está indicado en la caja.
 - **Pantallas que ocultaste:** si sacaste una pantalla de tu menú personal, el buscador igual la encuentra y la marca como **oculto**. En la barra lateral sigue oculta.
 
+## Cartel Nuevo
+
+**Nuevo** destaca las pantallas recién estrenadas. Al abrir una, el cartel se atenúa pero sigue visible. Desaparece para todos 14 días después del estreno, según la fecha de Argentina.
+
+La visita queda guardada por cuenta en el navegador que usaste. No se mezcla con la de otro usuario de ese equipo ni se sincroniza a otros navegadores o dispositivos.
+
 ## Personalizar tu menú
 
 Cada uno puede dejar en el menú solo lo que usa y elegir con qué pantalla arranca. Se guarda en tu usuario, así que te sigue en cualquier computadora o celular donde entres.
