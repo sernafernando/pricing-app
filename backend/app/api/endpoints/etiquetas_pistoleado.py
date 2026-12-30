@@ -28,6 +28,7 @@ from app.models.mercadolibre_order_shipping import MercadoLibreOrderShipping
 from app.models.operador import Operador
 from app.models.operador_actividad import OperadorActividad
 from app.services import sale_shipments
+from app.services.etiquetas.cancelled_in_ml import cancelled_in_ml
 from app.services.etiquetas import zonas_apagadas
 from app.services.etiquetas.logistica_historial_origen import marcar_origen_logistica
 
@@ -47,7 +48,7 @@ router = APIRouter()
     summary="Pistolear etiqueta (escaneo de paquete en depósito)",
     responses={
         409: {"description": "Ya pistoleada"},
-        410: {"description": "La venta por fuera del envío está anulada"},
+        410: {"description": "La venta del envío está anulada, o cancelada en Mercado Libre"},
         422: {"description": "Logística no coincide"},
     },
 )
@@ -71,7 +72,7 @@ def pistolear_etiqueta(
 
     Validaciones:
     1. La etiqueta debe existir en el sistema (→ 404).
-    2. Su venta por fuera, si es de una, no debe estar anulada (→ 410).
+    2. Su venta no debe estar anulada, o cancelada en Mercado Libre (→ 410).
     3. La logística asignada debe coincidir (→ 422).
     4. No debe haber sido pistoleada antes — por envío completo o por bulto (→ 409).
 
@@ -113,6 +114,17 @@ def pistolear_etiqueta(
                 "code": "VENTA_ANULADA",
                 "message": f"Venta N° {etiqueta.sale_order_id} anulada: el paquete {etiqueta.shipping_id} no se "
                 "despacha. Separalo.",
+            },
+        )
+
+    # One already scanned reads as scanned, like that of an annulled sale
+    if etiqueta.pistoleado_at is None and cancelled_in_ml(db, [etiqueta.shipping_id]):
+        raise HTTPException(
+            410,
+            detail={
+                "code": "VENTA_ANULADA",
+                "message": f"Venta cancelada en Mercado Libre: el paquete {etiqueta.shipping_id} no se despacha. "
+                "Separalo.",
             },
         )
 
@@ -367,6 +379,16 @@ def stats_pistoleado(
 
     if logistica_id is not None:
         base = base.filter(EtiquetaEnvio.logistica_id == logistica_id)
+
+    # What is refused when scanned is not left to scan
+    left = {
+        shipping_id
+        for (shipping_id,) in base.with_entities(EtiquetaEnvio.shipping_id).filter(
+            EtiquetaEnvio.pistoleado_at.is_(None)
+        )
+    }
+    if cancelled := cancelled_in_ml(db, left):
+        base = base.filter(EtiquetaEnvio.shipping_id.not_in(cancelled))
 
     total = base.count()
     pistoleadas = base.filter(EtiquetaEnvio.pistoleado_at.isnot(None)).count()

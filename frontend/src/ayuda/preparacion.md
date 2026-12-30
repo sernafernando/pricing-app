@@ -25,6 +25,8 @@ Las pestañas **Envíos Flex**, **Pistoleado** y **Etiquetas ML** piden identifi
 
 Un envío cargado desde **CRM → Venta por fuera** aparece en **Envíos Flex** como cualquier otro y dice **Facturado** o **Sin facturar**. Si se anula la venta y el paquete no se pistoleó ni salió, desaparece de las listas y de los conteos. Si alguien pistolea igual esa etiqueta, la app avisa **Venta anulada** y no guarda nada: separá el paquete. Pasa lo mismo si ya habían pistoleado una parte de los bultos: el envío sigue en la lista, para ir a buscarlos, pero los que faltan no se pistolean.
 
+Con las ventas de **MercadoLibre** pasa lo mismo: si la venta o el envío ya figuran cancelados y alguien pistolea la etiqueta para despacharla, **Pistoleado** avisa **Venta cancelada en Mercado Libre: el paquete no se despacha. Separalo** y no guarda nada. Ese paquete tampoco cuenta como pendiente de pistolear. En **Envíos Flex** se sigue viendo, con el estado **Cancelado**. Si un paquete tiene varias ventas y solo se canceló una, se pistolea igual, porque las otras tienen que llegar.
+
 La lista de **Envíos Flex** se actualiza sola cuando cambian las etiquetas o llega un envío de MercadoLibre: como mucho una vez cada 5 segundos, aunque lleguen muchos cambios juntos. Si la pestaña del navegador está oculta, no se actualiza hasta que volvés a ella.
 
 ### En el celular
