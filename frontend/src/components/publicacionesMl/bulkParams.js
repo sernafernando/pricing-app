@@ -1,6 +1,7 @@
 import { buildItemsParams, buildProductIdsParams } from '../../hooks/usePublicacionesMLFilters';
 
-const MARKUP_KEYS = ['markup_neg', 'markup_min', 'markup_max'];
+// `costos_tp` too: with it the markup filters look at the TP store's markup over its Costo TP, as the list does.
+const MARKUP_KEYS = ['markup_neg', 'markup_min', 'markup_max', 'costos_tp'];
 
 /**
  * What a bulk resolver (`product-ids`, `status-item-ids`) is asked: the list's filters and, where the list applies them (the publication list, with

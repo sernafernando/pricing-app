@@ -11,6 +11,7 @@ import { PRODUCT_FIGURES, PRODUCT_HEADER_FIGURES } from './productFigures';
 import { productHeaderFigures } from './panel/productHeaderFigures';
 import { describeLoadError } from './loadErrors';
 import MarkupCell from './MarkupCell';
+import { markupSobre, useCostosTp } from './costosTp';
 import { UnitsCell } from './MetricsCells';
 import PublicationStatusPill from './PublicationStatusPill';
 import PanelFigures from './panel/PanelFigures';
@@ -195,6 +196,12 @@ export default function ProductPanel({
 }) {
   const { summary, items, loading, error, reload, loadMore, hasMore } = useProductPanel(filters, productKey);
   const { tienePermiso } = usePermisos();
+  const costosTp = useCostosTp();
+  // "Costos TP" on: the cost its TP store publications bring (same product, same cost), a known one first.
+  const costoTp = ['ok', 'sin_costo', 'no_leido', 'por_variacion'].reduce(
+    (found, estado) => found ?? items.find((item) => item.costo_tp?.estado === estado)?.costo_tp ?? null,
+    null,
+  );
   // The tree's caches, as Productos keeps them: per panel, keyed by product and filters.
   const mlasCacheRef = useRef(new Map());
   const promosCacheRef = useRef(new Map());
@@ -291,6 +298,11 @@ export default function ProductPanel({
             </>
           ) : activeKey === PRECIOS.key ? (
             <>
+              {costosTp && canSeeMargin && !costoTp && !loading && (
+                <p className={panelStyles.note}>
+                  Ninguna de las publicaciones cargadas es de la tienda TP-Link: acá van solo los markups s/ Costo SI.
+                </p>
+              )}
               <PanelPrices
                 productItemId={productItemId}
                 priceGroup={priceGroup}
@@ -300,6 +312,8 @@ export default function ProductPanel({
                 permissions={pricePermissions(tienePermiso)}
                 onWritten={onListReload}
                 showCost={canSeeMargin}
+                // "Costos TP" on: the one its TP store publications bring (same product, same cost).
+                costoTp={costoTp}
               />
               {productItemId != null && <ProductEnvioChoice key={`envio-${productItemId}`} productItemId={productItemId} onSaved={onListReload} />}
               <ProductCuotasConfig key={productItemId} productItemId={productItemId} onRecalculated={onPricesChanged} />
@@ -362,7 +376,7 @@ export default function ProductPanel({
                               {canSeeMargin && (
                                 <span className={styles.figure}>
                                   <span className={styles.figureLabel}>Markup</span>
-                                  <MarkupCell markup={item.markup} />
+                                  <MarkupCell markup={item.markup} sobre={markupSobre(costosTp, item.costo_tp)} />
                                 </span>
                               )}
                             </span>

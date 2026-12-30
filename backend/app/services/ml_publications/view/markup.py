@@ -38,6 +38,8 @@ logger = logging.getLogger(__name__)
 REASON_OK = "ok"
 REASON_SIN_VINCULO = "sin_vinculo"
 REASON_SIN_COSTO = "sin_costo"
+REASON_SIN_COSTO_TP = "sin_costo_tp"  # "Costos TP" on: a TP store publication whose product has no Costo TP
+REASON_COSTO_TP_NO_LEIDO = "costo_tp_no_leido"  # the same, but the Costo TP could not be read
 REASON_SIN_COMISION = "sin_comision"
 REASON_SIN_PRECIO = "sin_precio"
 REASON_ADS_SIN_VENTAS = "ads_sin_ventas"  # Ads cost but no units sold: no per-unit cost to apply
@@ -72,6 +74,11 @@ class UnitInputs:
     # The USD rate the costo SI reader found for a USD cost (`costo_si_tipo_cambio`: `tipo_cambio`, else the ERP's,
     # interfaz §7); None for ARS or when it found none. Used only when the screen's own rate is missing.
     tipo_cambio: Optional[float] = None
+    # Why the unit has no markup when it has no cost ("Costos TP": which cost is missing).
+    reason_sin_costo: str = REASON_SIN_COSTO
+    # The rate a USD Costo TP was converted to pesos with ("Costos TP"): ahead of the screen's, so the markup is over
+    # the very pesos its cell shows. None for a costo SI.
+    tipo_cambio_costo_tp: Optional[float] = None
 
 
 @dataclass(frozen=True)
@@ -140,11 +147,11 @@ class UnitBreakdown:
 
 
 def usd_rate(ctx: PricingContext, inputs: UnitInputs) -> Optional[float]:
-    """The rate a USD unit cost converts at: the screen's (`ctx`, the rest of it converts at it), else the costo SI
-    reader's; None for an ARS cost or when neither has one."""
+    """The rate a USD unit cost converts at: a Costo TP's own, else the screen's (`ctx`, the rest of it converts at it),
+    else the costo SI reader's; None for an ARS cost or when none has one."""
     if moneda_de(inputs.moneda_costo) != "USD":
         return None
-    return ctx.tipo_cambio_usd or inputs.tipo_cambio or None
+    return inputs.tipo_cambio_costo_tp or ctx.tipo_cambio_usd or inputs.tipo_cambio or None
 
 
 @lru_cache(maxsize=4096)
@@ -186,7 +193,7 @@ def _evaluate(
     if inputs.producto_item_id is None:
         return _unusable(REASON_SIN_VINCULO), None
     if not _positive(inputs.costo):
-        return _unusable(REASON_SIN_COSTO), None
+        return _unusable(inputs.reason_sin_costo), None
 
     resolution = resolve_pricelist(inputs.listing_type_id, inputs.tags, inputs.sale_terms_campaign)
     if resolution.pricelist_id is None:
@@ -204,7 +211,7 @@ def _evaluate(
 
     costo_ars = costo_en_pesos(ctx, inputs)
     if costo_ars is None:  # a USD cost with no rate: unknown in pesos (interfaz §7)
-        return _unusable(REASON_SIN_COSTO), None
+        return _unusable(inputs.reason_sin_costo), None
     comisiones = calcular_comision_ml_total(price, comision_base, inputs.iva, constantes=ctx.constantes)
     if envio_propio is not None:  # the publication's own real cost
         costo_envio, envio_source = envio_propio, (ENVIO_REAL if detail else None)

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { publicacionesMlAPI } from '../../services/api';
+import { useCostosTpArgs } from './costosTp';
 import { describeLoadError } from './loadErrors';
 
 /** What to tell the operator when the variations cannot be loaded. */
@@ -17,11 +18,12 @@ export function describeVariationsError(error) {
  */
 export function useVariations(itemId, attempt) {
   const [state, setState] = useState({ status: 'loading', variations: [], error: null });
+  const tpArgs = useCostosTpArgs();
   useEffect(() => {
     let current = true;
     setState({ status: 'loading', variations: [], error: null });
     publicacionesMlAPI
-      .variations(itemId)
+      .variations(itemId, ...tpArgs)
       .then((response) => {
         if (current) setState({ status: 'ready', variations: response.data?.variations ?? [], error: null });
       })
@@ -31,6 +33,6 @@ export function useVariations(itemId, attempt) {
     return () => {
       current = false;
     };
-  }, [itemId, attempt]);
+  }, [itemId, attempt, tpArgs]);
   return state;
 }

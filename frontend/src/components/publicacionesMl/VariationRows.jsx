@@ -1,13 +1,15 @@
 import { useState } from 'react';
 import { formatAmount } from '../../utils/ventasMlFormat';
 import MarkupCell, { SisoMarkupCell } from './MarkupCell';
+import CostoTpCell from './CostoTpCell';
+import { markupSobre, useCostosTp } from './costosTp';
 import { costLabel, readVariation } from './variationRows';
 import { describeVariationsError, useVariations } from './useVariations';
 import cellStyles from './cells.module.css';
 import styles from './VariationRows.module.css';
 
 /** Cell of a variation under the column `key`; columns it has nothing for stay empty. */
-function VariationCell({ column, variation, canSeeMargin }) {
+function VariationCell({ column, variation, canSeeMargin, sobre }) {
   switch (column.key) {
     case 'titulo':
       return (
@@ -35,9 +37,11 @@ function VariationCell({ column, variation, canSeeMargin }) {
         </div>
       );
     case 'markup':
-      return canSeeMargin ? <MarkupCell markup={variation.markup} /> : null;
+      return canSeeMargin ? <MarkupCell markup={variation.markup} sobre={sobre} /> : null;
     case 'markup_siso':
-      return canSeeMargin ? <SisoMarkupCell siso={variation.markupSiso} /> : null;
+      return canSeeMargin ? <SisoMarkupCell siso={variation.markupSiso} sobre={sobre} /> : null;
+    case 'costo_tp':
+      return canSeeMargin ? <CostoTpCell costoTp={variation.costoTp} /> : null;
     case 'stock_erp':
     case 'stock_full':
     case 'stock_total':
@@ -70,6 +74,7 @@ function StateRow({ span, depth, children }) {
  */
 export default function VariationRows({ item, columns, canSeeMargin, depth = 0 }) {
   const [attempt, setAttempt] = useState(0);
+  const costosTp = useCostosTp();
   const { status, variations, error } = useVariations(item.item_id, attempt);
   const span = columns.length;
 
@@ -113,7 +118,12 @@ export default function VariationRows({ item, columns, canSeeMargin, depth = 0 }
             data-pinned={index === 0 ? '' : undefined}
             data-align={column.align}
           >
-            <VariationCell column={column} variation={variation} canSeeMargin={canSeeMargin} />
+            <VariationCell
+              column={column}
+              variation={variation}
+              canSeeMargin={canSeeMargin}
+              sobre={markupSobre(costosTp, variation.costoTp)}
+            />
           </td>
         ))}
       </tr>

@@ -245,7 +245,7 @@ def session_pricing_context():
 
 
 def _header_unit(ctx=CTX, unit=UNIT) -> DetailUnit:
-    return DetailUnit(ctx, MagicMock(), MagicMock(), unit, None, ENVIO, None)
+    return DetailUnit(ctx, MagicMock(tp=None), MagicMock(), unit, None, ENVIO, None)
 
 
 def _header(found: Optional[DetailUnit] = None):

@@ -7,6 +7,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { cleanup, screen, waitFor, render, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import PublicationPanel from './PublicationPanel';
+import { CostosTpContext } from './costosTp';
 import { MARKUP_REASONS } from './markupReasons';
 import { resetPromoPulls } from '../promociones/promoPullTtl';
 import { preciosAPI, promocionesAPI, publicacionesMlAPI } from '../../services/api';
@@ -858,6 +859,40 @@ describe('hay_mejores chooser outside MODO', () => {
     await screen.findByRole('region', { name: 'Candidatas mejores' });
     expect(screen.getByRole('tablist', { name: 'Secciones de la publicación' })).toBeInTheDocument();
     expect(screen.queryByLabelText('Nuevo precio')).not.toBeInTheDocument();
+  });
+
+  it('stays over the costo SI with "Costos TP" on, and says so', async () => {
+    const user = userEvent.setup();
+    publicacionesMlAPI.detail.mockResolvedValue({ data: flaggedDetail() });
+    promocionesAPI.getPromocionesItem.mockResolvedValueOnce({
+      data: {
+        promotions: [
+          {
+            status: 'candidate',
+            promotion_type: 'DEAL',
+            promotion_id: 'P-MLA2',
+            name: 'Oferta con rango',
+            price: 0,
+            min_discounted_price: 60000,
+            max_discounted_price: 79000,
+            suggested_discounted_price: 75000,
+            nuestro_markup: 12,
+          },
+        ],
+      },
+    });
+    render(
+      <CostosTpContext.Provider value>
+        <PublicationPanel itemId="MLA1100000001" tab="resumen" onTabChange={vi.fn()} onClose={vi.fn()} />
+      </CostosTpContext.Provider>,
+    );
+    expect(await screen.findByText(/«Hay mejores» se elige y se muestra con el markup s\/ Costo SI/)).toBeInTheDocument();
+    promocionesAPI.getMarkupParaPrecio.mockClear();
+    await user.click(await screen.findByRole('button', { name: 'Aplicar sugerencia' }));
+    const price = screen.getByLabelText(/precio/i);
+    await user.clear(price);
+    await user.type(price, '70000');
+    await waitFor(() => expect(promocionesAPI.getMarkupParaPrecio).toHaveBeenCalledWith('MLA1100000001', 70000));
   });
 
   it('hides the chooser after Descartar and keeps tabs', async () => {

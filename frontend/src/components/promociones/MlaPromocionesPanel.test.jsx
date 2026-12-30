@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, waitFor, act, fireEvent, within } from '@testing-library/react';
 import MlaPromocionesPanel from './MlaPromocionesPanel';
 import { promocionesAPI } from '../../services/api';
+import { CostosTpContext } from '../publicacionesMl/costosTp';
 import { usePromoFilterStore } from '../../store/promoFilterStore';
 import { forgetPromoPull, markPromoPulled, promoPulledRecently, resetPromoPulls } from './promoPullTtl';
 
@@ -48,6 +49,19 @@ describe('MlaPromocionesPanel', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     usePromoFilterStore.setState({ selectedTypes: [], selectedNames: {} });
+  });
+
+  it.each([
+    [false, []],
+    [true, [{ costos_tp: true }]],
+  ])('reads over the Costo TP only with "Costos TP" on (%s)', async (on, args) => {
+    promocionesAPI.getPromocionesItem.mockResolvedValue({ data: { promotions: [] } });
+    render(
+      <CostosTpContext.Provider value={on}>
+        <MlaPromocionesPanel mla="MLA001" promosCacheRef={{ current: new Map() }} />
+      </CostosTpContext.Provider>,
+    );
+    await waitFor(() => expect(promocionesAPI.getPromocionesItem).toHaveBeenCalledWith('MLA001', ...args));
   });
 
   it('shows a loading state while the fetch is in flight', async () => {

@@ -503,7 +503,7 @@ def _sell_in_out(
     store_id = alcance.stores_por_mla(pricing_db, {mla}).get(mla)
     accumulator = resolver_sell_in_out_batch(
         pricing_db, [product.item_id], date.today(), contextos=[("ml", store_id)]
-    ).markups(product, precio_lista_ml=b.price)
+    ).markups(product, precio_lista_ml=b.price, sobre_costo=None if found.item.tp is None else b.costo_ars)
     accumulator.record(SELL_IN_OUT_KEY, b.limpio)
     payload = accumulator.payload()
     return None if payload is None else payload.model_dump()
@@ -556,9 +556,10 @@ def get_detail(db: Session, item_id: str, *, events: bool, markup: Optional[Mark
         "freshness": freshness,
     }
     if margin:
-        found = markup_service.compute_detail(db, markup.pricing_db, item_id)
+        found = markup_service.compute_detail(db, markup.pricing_db, item_id, tp=markup.tp)
         if found is not None:
             out_row["markup"] = listing.markup_out(found.item)
+            listing.attach_costo_tp(out_row, found.item)
             # the same markup c/ SISO block the list row carries (`listing._attach_markup`)
             siso = siso_markups(markup.pricing_db, {out_row["item_id"]: found.item})
             hit = None if siso is None else siso.get(out_row["item_id"])

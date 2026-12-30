@@ -10,6 +10,8 @@ import ActivityCell from './ActivityCell';
 import StoreCell from './StoreCell';
 import MarketButton from './MarketButton';
 import MarkupCell, { SisoMarkupCell } from './MarkupCell';
+import CostoTpCell from './CostoTpCell';
+import { markupSobre } from './costosTp';
 import CostoCell from '../CostoCell';
 import CostoSiCell from '../CostoSiCell';
 import { priceColumns } from './priceColumns';
@@ -125,6 +127,7 @@ export function columnChoicesOver(visibility, defaults) {
  * `onCalculatePrice` adds Productos' Calcular button (P3c); `priceOffsets` (`useListOffsets`) Productos' "markup con
  * offsets" under the clásica markup; `tnCardPercent`, the Tienda Nube card surcharge for the Web Transf. column's
  * transfer hint (S3). `onOpenMarket` (who sees market data) adds the Mercado button last (Nubimetrics, PR4).
+ * `costosTp` ("Costos TP" on) adds the Costo TP column and says under each markup which cost it is over.
  */
 export function buildColumns({
   eventsEnabled,
@@ -144,7 +147,9 @@ export function buildColumns({
   priceOffsets = null,
   tnCardPercent = null,
   onOpenMarket = null,
+  costosTp = false,
 }) {
+  const sobre = (item) => markupSobre(costosTp, item.costo_tp);
   const withSales = (columns) => (canSeeSales ? columns : []);
   const withMargin = (columns) => (canSeeMargin ? columns : []);
   const columns = [
@@ -237,6 +242,19 @@ export function buildColumns({
       },
     ]),
     ...withMargin([
+      // Beside the markups it explains, as approved.
+      ...(costosTp
+        ? [
+            {
+              key: 'costo_tp',
+              header: 'Costo TP',
+              width: 130,
+              align: 'center',
+              fit: true,
+              render: (item) => <CostoTpCell costoTp={item.costo_tp} />,
+            },
+          ]
+        : []),
       {
         key: 'markup',
         group: MARKUP,
@@ -246,7 +264,7 @@ export function buildColumns({
         sortable: true,
         align: 'center',
         fit: true,
-        render: (item) => <MarkupCell markup={item.markup} />,
+        render: (item) => <MarkupCell markup={item.markup} sobre={sobre(item)} />,
       },
       {
         key: 'markup_siso',
@@ -257,7 +275,7 @@ export function buildColumns({
         sortable: true,
         align: 'center',
         fit: true,
-        render: (item) => <SisoMarkupCell siso={item.markup_siso} />,
+        render: (item) => <SisoMarkupCell siso={item.markup_siso} sobre={sobre(item)} />,
       },
       ...withSales([
         {

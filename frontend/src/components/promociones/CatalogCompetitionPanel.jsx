@@ -6,6 +6,7 @@ import { getMarkupColor } from '../../hooks/useProductosOffsets';
 import styles from './promociones.module.css';
 import { usePermisos } from '../../contexts/PermisosContext';
 import SellInOutMarkupExtra from './SellInOutMarkupExtra';
+import { useCostosTpArgs } from '../publicacionesMl/costosTp';
 import { isBaseSnapshot } from '../publicacionesMl/panel/catalogSnapshot';
 
 function formatFechaConsulta(iso) {
@@ -140,7 +141,8 @@ function criteriosPutBody(data, sellersExcluidos) {
  */
 function CatalogCompetitionPanel({ mla, catalogCompetitionCacheRef, variant = 'undercutting' }) {
   const ranking = variant === 'ranking';
-  const fetcher = (id) => promocionesAPI.getCompetenciaCatalogo(id).then((r) => r.data);
+  const tpArgs = useCostosTpArgs();
+  const fetcher = (id) => promocionesAPI.getCompetenciaCatalogo(id, ...tpArgs).then((r) => r.data);
   const { data, loading, error, reload } = useLazyResource(catalogCompetitionCacheRef, mla, fetcher);
   const { tienePermiso } = usePermisos();
   // Catalog snapshot refresh is gated on promos.ver (same as the GET): it

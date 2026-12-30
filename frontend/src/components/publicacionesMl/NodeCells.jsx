@@ -206,7 +206,7 @@ export function NodeSummary({ column, node }) {
 /** Markup actual c/ SO range of the node's publications: the list's cell. */
 export function NodeSisoMarkup({ node }) {
   if (node.markupSiso == null) return <SisoMarkupCell siso={null} />;
-  return <SisoMarkupCell siso={{ ...node.markupSiso, pending: 0, applies: null }} />;
+  return <SisoMarkupCell siso={{ ...node.markupSiso, pending: 0 }} />;
 }
 
 /** Markup range of the node's variations: the list's cell, so a null range reads the same ("—"). */

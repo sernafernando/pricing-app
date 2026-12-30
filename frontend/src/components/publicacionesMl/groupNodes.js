@@ -35,7 +35,14 @@ function readAggregates(raw, canSeeMargin) {
     negativeCount: numberOrNull(raw.negative_count),
     markup: hasRange ? { min: numberOrNull(raw.markup_min), max: numberOrNull(raw.markup_max) } : null,
     // Markup actual c/ SO: the range of the node's publications, with the plain markup's rule.
-    markupSiso: hasSiso ? { min: numberOrNull(raw.markup_siso_min), max: numberOrNull(raw.markup_siso_max) } : null,
+    // `applies` (whether any has a sell out) comes only with "Costos TP" on.
+    markupSiso: hasSiso
+      ? {
+          min: numberOrNull(raw.markup_siso_min),
+          max: numberOrNull(raw.markup_siso_max),
+          ...('markup_siso_applies' in raw ? { applies: raw.markup_siso_applies } : {}),
+        }
+      : null,
   };
 }
 
@@ -87,6 +94,8 @@ export function readGroupsPage(data, { canSeeMargin }) {
 function filterParams(filters) {
   const params = buildItemsParams(filters, 0, { canSeeMargin: false });
   for (const key of ['orden', 'dir', 'limit', 'offset']) delete params[key];
+  // "Costos TP" is no filter: the nodes' and the leaves' markups follow it (empty without ml_metricas.ver_ganancia).
+  if (filters.costos_tp) params.costos_tp = true;
   return params;
 }
 

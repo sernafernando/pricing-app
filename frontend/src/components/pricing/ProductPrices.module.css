@@ -80,6 +80,10 @@
   color: var(--cf-text-secondary);
 }
 
+.nowrap {
+  white-space: nowrap;
+}
+
 .factValue {
   /* May shrink, so a long offset name ellipsizes instead of widening the panel. */
   min-width: 0;
@@ -301,6 +305,11 @@
   gap: var(--spacing-xs);
   font-size: var(--font-xs);
   white-space: nowrap;
+}
+
+/* "sin sell out", "Pendiente": the size of the figure they stand for. */
+.markupExtra .muted {
+  font-size: inherit;
 }
 
 .extraLabel {

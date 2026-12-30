@@ -84,6 +84,7 @@ import useInlinePriceEdit from '../components/publicacionesMl/useInlinePriceEdit
 import ModalTesla, { ModalFooterButtons } from '../components/ModalTesla';
 import PricingModalTesla from '../components/PricingModalTesla';
 import MercadoModal from '../components/mercado/MercadoModal';
+import { CostosTpContext, useCostosTp } from '../components/publicacionesMl/costosTp';
 import { buildColumns, defaultColumnVisibility } from '../components/publicacionesMl/columns';
 import { layoutView, useLayoutStore } from '../hooks/useColumnLayout';
 import usePresets from '../components/publicacionesMl/presets/usePresets';
@@ -116,6 +117,7 @@ import {
   nextSort,
   sortParams,
   auditoriaRedirect,
+  isCostosTpOn,
   usePublicacionesMLFilters,
   VIRTUALIZE_FROM,
 } from '../hooks/usePublicacionesMLFilters';
@@ -333,7 +335,12 @@ export default function PublicacionesML() {
   const [searchParams] = useSearchParams();
   const { tienePermiso } = usePermisos();
   const auditoria = tienePermiso('ml_publicaciones.ver_auditoria_stock') ? auditoriaRedirect(searchParams) : null;
-  return auditoria ? <Navigate to={auditoria} replace /> : <PublicacionesMLScreen />;
+  if (auditoria) return <Navigate to={auditoria} replace />;
+  return (
+    <CostosTpContext.Provider value={isCostosTpOn(searchParams, tienePermiso('ml_metricas.ver_ganancia'))}>
+      <PublicacionesMLScreen />
+    </CostosTpContext.Provider>
+  );
 }
 
 function PublicacionesMLScreen() {
@@ -533,8 +540,8 @@ function PublicacionesMLScreen() {
     const request = ++latestRequest.current;
     const asked = JSON.parse(requestKey);
     if (requestFilterKey !== facetsFor.current) {
-      const { limit, offset, orden, dir, ...query } = asked;
-      void limit, offset, orden, dir;
+      const { limit, offset, orden, dir, costos_tp, ...query } = asked;
+      void limit, offset, orden, dir, costos_tp;
       askFacets({ query, filterKey: requestFilterKey });
     }
     itemsAbort.current?.abort();
@@ -768,6 +775,20 @@ function PublicacionesMLScreen() {
   const eventsEnabled = data?.events_enabled ?? false;
   // The divergence filter brings its own column: the SKU next to the product it names and the linked one.
   const skuDivergence = filters.vinculo.includes('sku_divergente');
+  // "Costos TP" (owner, 30/12): the TP store's markups over today's Costo TP, the rest over the costo SI. How the list
+  // is looked at, so the open panel stays; it is mounted again so everything it read follows the tick.
+  const costosTp = useCostosTp();
+  const panelMode = costosTp ? 'tp' : 'si';
+  const costosTpControl = canSeeMargin && (
+    <SwitchChip
+      label="Costos TP"
+      title="Calcula el markup de las publicaciones de la tienda TP-Link sobre el Costo TP de hoy; el resto sigue sobre el Costo SI. No cambia ningún precio."
+      checked={costosTp}
+      onChange={(checked) =>
+        setFilters({ costos_tp: checked ? '1' : '', sel: filters.sel, tab: filters.tab, prod: filters.prod })
+      }
+    />
+  );
   const columns = useMemo(
     () =>
       buildColumns({
@@ -789,6 +810,7 @@ function PublicacionesMLScreen() {
         priceOffsets: listOffsets,
         tnCardPercent,
         onOpenMarket: canSeeMarket ? setMarketProduct : null,
+        costosTp,
       }),
     [
       eventsEnabled,
@@ -810,6 +832,7 @@ function PublicacionesMLScreen() {
       listOffsets,
       tnCardPercent,
       canSeeMarket,
+      costosTp,
     ],
   );
 
@@ -1178,6 +1201,7 @@ function PublicacionesMLScreen() {
   );
   const detailPanel = filters.sel ? (
       <PublicationPanel
+        key={panelMode}
         itemId={filters.sel}
         tab={filters.tab}
         onTabChange={changeTab}
@@ -1193,6 +1217,7 @@ function PublicacionesMLScreen() {
       />
     ) : filters.prod ? (
       <ProductPanel
+        key={panelMode}
         filters={rowFilters}
         productKey={filters.prod}
         onClose={closePanel}
@@ -1442,6 +1467,7 @@ function PublicacionesMLScreen() {
         </PhoneSheet>
         <PhoneSheet open={phoneSheet === 'acciones'} title="Acciones" onClose={closePhoneSheet}>
           <div className={phoneStyles.menu}>
+            {costosTpControl}
             {!sinMla && (
               <BulkStatusActions filters={actionFilters} canSeeMargin={canSeeMargin} onDone={reloadList} checked={checkedStatus} />
             )}
@@ -1564,6 +1590,7 @@ function PublicacionesMLScreen() {
             />
           )}
           <span className={styles.spacer} />
+          {costosTpControl}
           <ColumnPicker
             table={columnLayout.pickerTable}
             onReorder={columnLayout.reorder}

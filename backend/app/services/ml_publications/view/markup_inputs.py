@@ -27,7 +27,7 @@ the cost fields of the products a publication is linked to, in one join from the
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from types import MappingProxyType
 from typing import Any, Mapping, Optional, Sequence
 
@@ -53,7 +53,14 @@ from app.services.ml_publications.view.filters import (
     build_base_select,
     T,
 )
-from app.services.ml_publications.view.markup import UnitInputs
+from app.services.ml_publications.view.costo_tp import (
+    CostosTp,
+    CostoTp,
+    ItemTp,
+    leer_costos_tp,
+    tp_store_items,
+)
+from app.services.ml_publications.view.markup import REASON_COSTO_TP_NO_LEIDO, REASON_SIN_COSTO_TP, UnitInputs
 from app.services.pricing_columns import PRICELIST_TO_CAMPO
 
 FALLBACK_COLUMNS = tuple(PRICELIST_TO_CAMPO.values())
@@ -65,12 +72,14 @@ _NO_PRICES: Mapping[str, Optional[float]] = MappingProxyType({})  # a unit with 
 class PublicationInputs:
     """Everything needed to price one publication: its item-level unit and one entry per live variation
     (`None` when that variation has no link of its own; the fallback to the item-level unit is `markup`'s).
-    `variation_ids` names the variation of each entry of `variation_units`, in the same order."""
+    `variation_ids` names the variation of each entry of `variation_units`, in the same order. `tp`: set only on a
+    publication of the TP store read with "Costos TP" on; its units then carry the Costo TP."""
 
     item_id: str
     item_unit: UnitInputs
     variation_units: tuple[Optional[UnitInputs], ...]
     variation_ids: tuple[int, ...] = ()
+    tp: Optional[ItemTp] = None
 
 
 def _unnested(ids: Sequence[Any]) -> Any:
@@ -254,12 +263,54 @@ def _has_price(value: Any) -> bool:
     return value is not None and value > 0
 
 
+def _over_costo_tp(unit: UnitInputs, costos: Optional[Mapping[int, CostoTp]]) -> UnitInputs:
+    """The unit with its product's Costo TP in place of the costo SI, or with no cost and the reason."""
+    if unit.producto_item_id is None:
+        return unit
+    if costos is None:
+        return replace(unit, costo=None, moneda_costo=None, tipo_cambio=None, reason_sin_costo=REASON_COSTO_TP_NO_LEIDO)
+    cost = costos.get(unit.producto_item_id)
+    return replace(
+        unit,
+        costo=None if cost is None else cost.amount,
+        moneda_costo=None if cost is None else cost.currency,
+        tipo_cambio=None,
+        tipo_cambio_costo_tp=None if cost is None else cost.tipo_cambio,
+        reason_sin_costo=REASON_SIN_COSTO_TP,
+    )
+
+
+def _with_costos_tp(db: Session, inputs: dict[str, PublicationInputs], tp: CostosTp) -> None:
+    """Puts the Costo TP on the units of the TP store's publications, in place; the others are untouched. One statement
+    for the stores plus the reader's fixed ones (none without a TP publication)."""
+    ids = tp_store_items(db, list(inputs), tp)
+    if not ids:
+        return
+    units = [u for i in ids for u in (inputs[i].item_unit, *inputs[i].variation_units) if u is not None]
+    costos = leer_costos_tp(db, {u.producto_item_id for u in units if u.producto_item_id is not None})
+    for item_id in ids:
+        found = inputs[item_id]
+        inputs[item_id] = replace(
+            found,
+            item_unit=_over_costo_tp(found.item_unit, costos),
+            variation_units=tuple(None if u is None else _over_costo_tp(u, costos) for u in found.variation_units),
+            tp=ItemTp.de(
+                ((unit or found.item_unit).producto_item_id for unit in found.variation_units or (None,)), costos
+            ),
+        )
+
+
 def fetch_inputs(
-    db: Session, *, item_ids: Optional[Sequence[str]] = None, f: Optional[PublicationFilter] = None
+    db: Session,
+    *,
+    item_ids: Optional[Sequence[str]] = None,
+    f: Optional[PublicationFilter] = None,
+    tp: Optional[CostosTp] = None,
 ) -> dict[str, PublicationInputs]:
     """Inputs of the given publications, or of every publication of a (PM-resolved) filter; ids that do not
     exist are absent. Exactly one of `item_ids` / `f`. Four statements, plus one for the linked products' cost (none
-    without a linked product) and one when some unit has no price of its own, whatever the size of the set."""
+    without a linked product) and one when some unit has no price of its own, whatever the size of the set. `tp`
+    ("Costos TP", only a request of the screen): see `_with_costos_tp`."""
     if (item_ids is None) == (f is None):
         raise ValueError("pass exactly one of `item_ids` or `f`")
     if item_ids is not None and not item_ids:
@@ -374,4 +425,6 @@ def fetch_inputs(
             link = links.get((item_id, variation_id))
             own.append(None if link is None else variation_unit(item_unit, *link[2:]))
         inputs[item_id] = PublicationInputs(item_id, item_unit, tuple(own), tuple(variation_ids))
+    if tp is not None:
+        _with_costos_tp(db, inputs, tp)
     return inputs

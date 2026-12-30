@@ -169,7 +169,9 @@ export function auditoriaRedirect(params) {
 // They are Métricas ML's five, in its order (`DIMENSION_OPTIONS`).
 export const AGRUPAR_DIMENSIONS = ['marca', 'categoria', 'subcategoria', 'tienda', 'pm'];
 // How the result is shown, not what it is made of: kept by "Limpiar filtros".
-const SHAPE_KEYS = ['vista', 'familias', 'agrupar'];
+// `costos_tp` ("Costos TP") changes the cost the TP store's markups are over: which rows the markup filters keep and
+// their order, so it restarts the list like the others.
+const SHAPE_KEYS = ['vista', 'familias', 'agrupar', 'costos_tp'];
 // The team whose color layer paints the rows ('' = the global layer, as in Productos): how the rows are looked at,
 // so it neither resets the page nor goes away with "Limpiar filtros".
 const LAYER_KEY = 'equipo';
@@ -396,6 +398,9 @@ function currentStockValues(values) {
   return [...new Set(values.filter((value) => !RETIRED_STOCK.has(value)))];
 }
 
+/** "Costos TP" in the URL: off by default, and only with `ml_metricas.ver_ganancia` (a shared link opens without it). */
+export const isCostosTpOn = (params, canSeeMargin) => canSeeMargin && ['1', 'true'].includes(params.get('costos_tp'));
+
 function readFilters(params, { canSeeMargin = false } = {}) {
   const filters = {};
   for (const key of TEXT_KEYS) filters[key] = params.get(key) ?? '';
@@ -427,6 +432,7 @@ function readFilters(params, { canSeeMargin = false } = {}) {
   filters.mla = filters.vista === 'producto' && params.get(MLA_KEY) === SIN_MLA ? SIN_MLA : '';
   // The tree's family nodes: '1' or '' (a toggle, off by default).
   filters.familias = ['1', 'true'].includes(params.get('familias')) ? '1' : '';
+  filters.costos_tp = isCostosTpOn(params, canSeeMargin) ? '1' : '';
   const agrupar = params.get('agrupar');
   filters.agrupar = AGRUPAR_DIMENSIONS.includes(agrupar) ? agrupar : AGRUPAR_DIMENSIONS[0];
   filters.orden = params.get('orden') ?? '';
@@ -482,6 +488,7 @@ export function buildItemsParams(
     params.dir = keys.map(({ dir }) => dir).join(',');
   }
   if (canSeeMargin) {
+    if (filters.costos_tp) params.costos_tp = true;
     if (filters.markup_neg) params.markup_neg = true;
     for (const key of ['markup_min', 'markup_max']) {
       // The operator may type a decimal comma; the backend reads a point.

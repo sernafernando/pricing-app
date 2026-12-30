@@ -12,6 +12,7 @@ import PanelShell from './panel/PanelShell';
 import PanelTabs from './panel/PanelTabs';
 import { PANEL_TABS, visibleTabs } from './panel/panelTabs';
 import { canViewProductPrices } from '../pricing/productPricePermissions';
+import { CostosTpContext, useCostosTp } from './costosTp';
 import { usePublicationDetail } from './panel/usePublicationDetail';
 import PanelFigures from './panel/PanelFigures';
 import MejoresCandidatasBlock from './panel/MejoresCandidatasBlock';
@@ -67,6 +68,7 @@ export default function PublicationPanel({
   onCompetenciaShownChange,
 }) {
   const { tienePermiso } = usePermisos();
+  const costosTp = useCostosTp();
   const canSeeMargin = tienePermiso('ml_metricas.ver_ganancia');
   const canSeeSales = tienePermiso('ml_metricas.ver');
   const canManage = tienePermiso('ml_ops.gestionar');
@@ -149,7 +151,7 @@ export default function PublicationPanel({
         </>
       }
       figures={
-        detail && <PanelFigures label="Cifras de la publicación" figures={publicationFigures(row, { canSeeMargin, canSeeSales, breakdown: detail.markupBreakdown, sellInOut: detail.sellInOut })} />
+        detail && <PanelFigures label="Cifras de la publicación" figures={publicationFigures(row, { canSeeMargin, canSeeSales, breakdown: detail.markupBreakdown, sellInOut: detail.sellInOut, costosTp })} />
       }
       onClose={onClose}
       phoneActions={phone ? <PhonePanelActions itemId={itemId} mlUrl={mlUrl} /> : null}
@@ -166,14 +168,20 @@ export default function PublicationPanel({
       )}
 
       {status === 'ready' && showMejoresBlock && (
-        <MejoresCandidatasBlock
-          key={`mejores-${itemId}`}
-          itemId={itemId}
-          baselinePrice={row?.price?.amount}
-          onWritten={handleWritten}
-          onDismissed={closeMejoresBlock}
-          onSuggested={setSuggestedIds}
-        />
+        // The automatic process picks these over the costo SI, with "Costos TP" on too: so do the figures here.
+        <CostosTpContext.Provider value={false}>
+          {costosTp && (
+            <p className={styles.note}>«Hay mejores» se elige y se muestra con el markup s/ Costo SI, también con «Costos TP» tildado.</p>
+          )}
+          <MejoresCandidatasBlock
+            key={`mejores-${itemId}`}
+            itemId={itemId}
+            baselinePrice={row?.price?.amount}
+            onWritten={handleWritten}
+            onDismissed={closeMejoresBlock}
+            onSuggested={setSuggestedIds}
+          />
+        </CostosTpContext.Provider>
       )}
 
       {status === 'ready' && active && (

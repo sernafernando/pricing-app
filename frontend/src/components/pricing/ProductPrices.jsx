@@ -3,7 +3,7 @@ import { Check, Info, Pencil, Percent, X } from 'lucide-react';
 import { preciosAPI } from '../../services/api';
 import { useOffsetsVigentes } from '../../hooks/useOffsetsVigentes';
 import { useUsdRate } from '../../hooks/useUsdRate';
-import { costoConOffset, markupConOffset, requiereTipoCambio } from '../../utils/offsetsGanancia';
+import { costoConOffset, markupConOffset, markupSobreCostoTp, requiereTipoCambio } from '../../utils/offsetsGanancia';
 import { formatMarkupInput, formatPrecioInput, parseMarkupInput, parsePrecioInput } from '../../utils/precioInput';
 import { formatAmount } from '../../utils/ventasMlFormat';
 import { Empty, MarkupChip } from './PriceParts';
@@ -11,6 +11,7 @@ import { formatRate, isBlank } from './priceFormat';
 import { LISTS, errorText, warningText, writePrice } from './priceWrites';
 import ProductToggles from './ProductToggles';
 import CostoSiCell from '../CostoSiCell';
+import { COSTO_TP_ESTADOS, SIN_SO } from '../publicacionesMl/costosTp';
 import styles from './ProductPrices.module.css';
 
 /** The typed value as editable text again, for the editor's mode. */
@@ -19,9 +20,9 @@ const editorValue = (row, product, mode) =>
 
 
 /** "-": the product has no sell out today. */
-const NoSellInOut = ({ title }) => (
+const NoSellInOut = ({ title, label = '-' }) => (
   <span className={styles.muted} title={title}>
-    -
+    {label}
   </span>
 );
 
@@ -41,14 +42,16 @@ function SellOutAmount({ sellOut }) {
 /**
  * The row's "c/ SO" markup: the sell out added to the profit, over the costo SI
  * (D1: the sell in is already inside the costo SI, so there is no markup with
- * sell in). "-" without sell out; "Pendiente" when the sell out's amount is
+ * sell in), or over the Costo TP when `sobre` turns the figure into it. "-" without
+ * sell out ("sin sell out" with "Costos TP" on, `decirSinSo`); "Pendiente" when the sell out's amount is
  * unknown (no rate or base), so it never reads like a row without price ("—").
  */
-function SellInOutMarkup({ row, price, sellInOut }) {
-  if (!sellInOut) return <NoSellInOut title="Sin sell out" />;
+function SellInOutMarkup({ row, price, sellInOut, sobre = (markup) => markup, decirSinSo = false }) {
+  const sinSellOut = decirSinSo ? <NoSellInOut {...SIN_SO} /> : <NoSellInOut title="Sin sell out" />;
   // A row without price has no markup at all: nothing is pending there.
-  if (isBlank(price)) return <Empty />;
-  const conSellOut = sellInOut.markups_sell_in_out?.[row.sellInOut];
+  if (sellInOut && isBlank(price)) return <Empty />;
+  if (!sellInOut) return sinSellOut;
+  const conSellOut = sobre(sellInOut.markups_sell_in_out?.[row.sellInOut] ?? null);
   if (!isBlank(conSellOut)) {
     return (
       <span title="Con sell out">
@@ -63,7 +66,7 @@ function SellInOutMarkup({ row, price, sellInOut }) {
       </span>
     );
   }
-  return <NoSellInOut title="Sin sell out" />;
+  return sinSellOut;
 }
 
 const costoSiAmount = (monto, moneda) => (moneda === 'ARS' ? `$ ${formatAmount(monto)}` : `${moneda} ${formatAmount(monto)}`);
@@ -88,15 +91,35 @@ function CostoSiFact({ costoSi }) {
   );
 }
 
+/** The Costo TP fact: today's, in its own currency, its pesos with their rate and the list it comes from. */
+function CostoTpFact({ costoTp }) {
+  if (costoTp.estado !== 'ok') {
+    const { label, title } = COSTO_TP_ESTADOS[costoTp.estado] ?? COSTO_TP_ESTADOS.no_leido;
+    return <span title={title}>{label}</span>;
+  }
+  const pesos = costoTp.currency !== 'ARS' && !isBlank(costoTp.costo_ars);
+  const lista = costoTp.es_lista_gbp ? 'lista GBP' : 'lista TP-Link de hoy';
+  return (
+    <>
+      <span>{costoSiAmount(costoTp.amount, costoTp.currency)}</span>{' '}
+      <span className={styles.muted}>
+        {pesos && `$ ${formatAmount(costoTp.costo_ars)} · `}
+        {lista}
+        {pesos && !isBlank(costoTp.tipo_cambio) && `, dólar $ ${formatAmount(costoTp.tipo_cambio)}`}
+      </span>
+    </>
+  );
+}
+
 /**
  * What to keep in mind while setting a price: the product's IVA rate
  * (anyone who sees the prices) and, only for `showCost` (the caller's
  * ml_metricas.ver_ganancia), its cost in its own currency. A USD cost shows
  * its pesos at the current rate (`rate`, venta) as a small secondary figure.
  * Beside it, the costo SI and the sell out per unit, as the backend computes
- * them (`costo_si`, `sell_in_out`). `action` (the panel's Calcular) closes the line.
+ * them (`costo_si`, `sell_in_out`), and the Costo TP when the caller asks for it (`costoTp`). `action` (the panel's Calcular) closes the line.
  */
-function ProductFacts({ product, showCost, isUsd, rate, action }) {
+function ProductFacts({ product, showCost, isUsd, rate, action, costoTp }) {
 
   let cost = <Empty />;
   if (isUsd) {
@@ -133,6 +156,14 @@ function ProductFacts({ product, showCost, isUsd, rate, action }) {
                 <CostoSiFact costoSi={product.costo_si} />
               </dd>
             </div>
+            {costoTp && (
+              <div className={styles.fact}>
+                <dt className={`${styles.factLabel} ${styles.nowrap}`}>Costo TP</dt>
+                <dd className={styles.factValue}>
+                  <CostoTpFact costoTp={costoTp} />
+                </dd>
+              </div>
+            )}
             <div className={styles.fact}>
               <dt className={styles.factLabel}>Sell out por unidad</dt>
               <dd className={styles.factValue}>
@@ -155,11 +186,16 @@ function ProductFacts({ product, showCost, isUsd, rate, action }) {
  * One price of a plan (S2): the amount and its markup under it, then -- for `showCost` -- the markup with offset and
  * with sell out ("c/ SO"), each with its own small label. The amount never wraps. Its editor replaces the amount in place.
  */
-function PriceEntry({ row, product, costo, showCost, canEdit, editing, saving, onStart, onChange, onToggleMode, onSave, onCancel }) {
+function PriceEntry({ row, product, costo, costoTp, rate, showCost, canEdit, editing, saving, onStart, onChange, onToggleMode, onSave, onCancel }) {
   const price = product[row.precio];
   const markup = product[row.markup];
   const isEditing = editing?.id === row.id;
   const byMarkup = isEditing && editing.mode === 'markup';
+  // The same price over the Costo TP, for the caller that shows it; its "c/ SO" is the same sell out over that cost.
+  const sobreTp = (value) => (showCost && costoTp?.estado === 'ok' ? markupSobreCostoTp(value, product, costoTp.costo_ars, rate) : null);
+  const markupTp = sobreTp(markup);
+  // With "Costos TP" on, every line names the cost it is over.
+  const si = costoTp ? 's/ SI ' : '';
 
   const handleKeyDown = (event) => {
     if (event.key === 'Enter') {
@@ -238,12 +274,29 @@ function PriceEntry({ row, product, costo, showCost, canEdit, editing, saving, o
           )}
         </div>
       )}
-      <div className={styles.markup} data-col="markup" data-negative={!isBlank(markup) && Number(markup) < 0 ? '' : undefined}>
-        <MarkupChip value={markup} />
+      {markupTp !== null && (
+        <div className={styles.markup} data-col="markup-tp" data-negative={markupTp < 0 ? '' : undefined}>
+          <span className={styles.extraLabel}>s/ TP</span> <MarkupChip value={markupTp} />
+        </div>
+      )}
+      {markupTp !== null && (
+        <div className={styles.markupExtra}>
+          <span className={styles.extraLabel}>s/ TP c/ SO</span>
+          <span data-col="markup-tp-sell-in-out">
+            <SellInOutMarkup row={row} price={price} sellInOut={product.sell_in_out} sobre={sobreTp} decirSinSo />
+          </span>
+        </div>
+      )}
+      <div
+        className={markupTp === null ? styles.markup : styles.markupExtra}
+        data-col="markup"
+        data-negative={!isBlank(markup) && Number(markup) < 0 ? '' : undefined}
+      >
+        {showCost && costoTp && <span className={styles.extraLabel}>s/ SI</span>} <MarkupChip value={markup} />
       </div>
       {showCost && (
         <div className={styles.markupExtra}>
-          <span className={styles.extraLabel}>c/ offset</span>
+          <span className={styles.extraLabel}>{si}c/ offset</span>
           <span data-col="markup-offset">
             <MarkupChip value={markupConOffset(markup, costo)} />
           </span>
@@ -251,9 +304,9 @@ function PriceEntry({ row, product, costo, showCost, canEdit, editing, saving, o
       )}
       {showCost && (
         <div className={styles.markupExtra}>
-          <span className={styles.extraLabel}>c/ SO</span>
+          <span className={styles.extraLabel}>{si}c/ SO</span>
           <span data-col="markup-sell-in-out">
-            <SellInOutMarkup row={row} price={price} sellInOut={product.sell_in_out} />
+            <SellInOutMarkup row={row} price={price} sellInOut={product.sell_in_out} decirSinSo={Boolean(costoTp)} />
           </span>
         </div>
       )}
@@ -293,12 +346,14 @@ const PLANS = ML_LIST.rows.map((ml) => ({
  * @param {ReturnType<typeof import('./productPricePermissions').pricePermissions>} [props.permissions]
  * @param {() => void} [props.onWritten] Called after every successful write.
  * @param {boolean} [props.showCost] Show the product cost (ml_metricas.ver_ganancia).
+ * @param {object | null} [props.costoTp] The product's Costo TP of today (`costo_tp`, "Costos TP" of Publicaciones ML):
+ *   each markup is shown over it too. Prices are still set over the costo SI.
  * @param {number} [props.readAgain] Changing it reads the prices again (something else wrote them), keeping an open
  *   edit as it was typed.
  * @param {import('react').ReactNode} [props.referenceAction] Closes the reference line (a panel's Calcular).
  * @param {import('react').ReactNode} [props.webTransferNote] Under the web transfer (a panel's Tienda Nube price).
  */
-export default function ProductPrices({ productItemId, permissions, onWritten, showCost = false, readAgain = 0, referenceAction = null, webTransferNote = null }) {
+export default function ProductPrices({ productItemId, permissions, onWritten, showCost = false, costoTp = null, readAgain = 0, referenceAction = null, webTransferNote = null }) {
   const [state, setState] = useState({ status: 'loading', product: null, error: null });
   const [editing, setEditing] = useState(null);
   const [pending, setPending] = useState(null);
@@ -536,11 +591,19 @@ export default function ProductPrices({ productItemId, permissions, onWritten, s
             <span className={styles.code}>{product.codigo}</span>
             <span>{product.descripcion}</span>
           </div>
-          <ProductFacts product={product} showCost={showCost} isUsd={isUsd} rate={rate} action={referenceAction} />
+          <ProductFacts product={product} showCost={showCost} isUsd={isUsd} rate={rate} action={referenceAction} costoTp={costoTp} />
           {editable && (
             <p className={styles.hint}>
               <Percent size={14} aria-hidden="true" />
               <span>Cada precio se edita por monto o al fijar su markup: el precio resultante se calcula y se confirma antes de guardarlo.</span>
+            </p>
+          )}
+          {showCost && costoTp && (
+            <p className={styles.hint}>
+              <Info size={14} aria-hidden="true" />
+              <span>
+                Con «Costos TP» ves el markup de cada precio s/ TP y s/ SI, sin y con sell out («c/ SO»). El markup que fijás y «c/ offset» son s/ Costo SI.
+              </span>
             </p>
           )}
           {/* A table wider than the panel scrolls on its own instead of widening the panel. */}
@@ -578,6 +641,8 @@ export default function ProductPrices({ productItemId, permissions, onWritten, s
                           row={row}
                           product={product}
                           costo={costo}
+                          costoTp={costoTp}
+                          rate={rate ?? null}
                           showCost={showCost}
                           canEdit={Boolean(permissions?.[row.perm])}
                           editing={editing}

@@ -374,6 +374,10 @@
   color: var(--cf-text-secondary);
 }
 
+.sobreNote {
+  margin-bottom: var(--spacing-sm);
+}
+
 .cards {
   display: flex;
   flex-direction: column;

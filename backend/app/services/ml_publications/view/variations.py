@@ -31,6 +31,7 @@ from app.services.ml_publications.view.display import round_display
 from app.services.ml_publications.view.filters import LINK_CONFLICT, LINK_ITEM_LEVEL, LINK_LINKED, LINK_SOURCE_MANUAL
 from app.services.ml_publications.view.markup import UnitMarkup
 from app.services.ml_publications.view.markup_inputs import currency_of
+from app.services.ml_publications.view.costo_tp import costo_tp_de_variacion
 from app.services.ml_publications.view.markup_service import ItemMarkup, MarkupQuery
 
 STALE_REASON = "desactualizado"  # the variation is not among those the markup priced: it changed in between
@@ -183,20 +184,29 @@ def list_variations(db: Session, item_id: str, markup: Optional[MarkupQuery] = N
     sub_rows = [_sub_row(row, markup is not None) for row in live]
     if markup is None or not live:
         return VariationsResult(sub_rows)
-    computed = markup_service.compute_markups(db, markup.pricing_db, item_ids=[item_id], ads=markup.ads)
+    computed = markup_service.compute_markups(db, markup.pricing_db, item_ids=[item_id], ads=markup.ads, tp=markup.tp)
     item = computed.items.get(item_id)
     # Matched by variation id, never by position: a variation may have been replaced between the two reads.
     units: Mapping[int, UnitMarkup] = {}
+    products: Mapping[int, Optional[int]] = {}
     if item is not None and len(item.variation_ids) == len(item.markup.variations):
         units = dict(zip(item.variation_ids, item.markup.variations))
+        products = dict(zip(item.variation_ids, item.unit_products))
     # The markup c/ SISO of each unit, the ones the list's `markup_siso` range summarizes (pubml-markup-siso).
     siso_units: Mapping[int, UnitMarkup] = {}
+    siso_applies: Mapping[int, bool] = {}
     found = siso_markups(markup.pricing_db, {item_id: item}) if units else None
     if found and item_id in found and len(found[item_id].markup.variations) == len(item.variation_ids):
         siso_units = dict(zip(item.variation_ids, found[item_id].markup.variations))
+        siso_applies = dict(zip(item.variation_ids, found[item_id].unit_applies))
     for sub_row in sub_rows:
         unit = units.get(sub_row["variation_id"])
         sub_row["markup"] = _markup_out(unit) if unit is not None else {"value": None, "reason": STALE_REASON}
+        if unit is not None and item is not None and item.tp is not None:  # "Costos TP": the cost of its markup
+            product = products.get(sub_row["variation_id"])
+            sub_row["costo_tp"] = costo_tp_de_variacion(item.tp, product)
         siso = siso_units.get(sub_row["variation_id"])
         sub_row["markup_siso"] = _markup_out(siso) if siso is not None else {"value": None, "reason": STALE_REASON}
+        if item is not None and markup.tp is not None:  # "Costos TP": the cell says when there is no sell out
+            sub_row["markup_siso"]["applies"] = siso_applies.get(sub_row["variation_id"], False)
     return VariationsResult(sub_rows, _publication_ads(item) if item is not None else None, computed.ads_failed)

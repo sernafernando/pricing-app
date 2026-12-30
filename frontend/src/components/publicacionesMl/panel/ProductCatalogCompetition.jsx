@@ -1,6 +1,7 @@
 import { useRef } from 'react';
 import { usePermisos } from '../../../contexts/PermisosContext';
 import CatalogCompetitionPanel from '../../promociones/CatalogCompetitionPanel';
+import MarkupSobreNote from './MarkupSobreNote';
 import PublicationDisclosures from './PublicationDisclosures';
 
 const VIEW_PERMISSION = 'promos.ver';
@@ -29,7 +30,12 @@ export default function ProductCatalogCompetition({ publications }) {
     <PublicationDisclosures
       title="Competencia de catálogo"
       publications={publications.filter((publication) => publication.catalog_listing)}
-      renderOpen={(itemId) => <CatalogCompetitionPanel mla={itemId} catalogCompetitionCacheRef={snapshotsRef} />}
+      renderOpen={(itemId, publication) => (
+        <>
+          <MarkupSobreNote costoTp={publication.costo_tp} />
+          <CatalogCompetitionPanel mla={itemId} catalogCompetitionCacheRef={snapshotsRef} />
+        </>
+      )}
     />
   );
 }

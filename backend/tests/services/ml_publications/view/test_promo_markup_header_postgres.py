@@ -18,15 +18,19 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.orm import sessionmaker
 
+from app.routers import ml_promotions
+from app.routers.ml_promotions import CatalogCompetitorPrice, _enrich_competitors_markup_sell_in_out
 from app.services.envio_real_service import CostosEnvio
+from app.services.ml_orders_ingestion.tp_cost_resolver import CostoTpHoy
 from app.services.ml_promotions_pricing import (
     MarkupsDePrecio,
     enriquecer_markup_por_promo,
     markup_para_precio,
     markup_para_precio_con_sell_in_out,
     markups_baseline_vigente,
+    resolver_contexto_promos,
 )
-from app.services.ml_publications.view import markup_service
+from app.services.ml_publications.view import costo_tp, markup_service
 from tests.services.ml_publications.conftest import env, mlpub_pg  # noqa: F401
 from tests.services.ml_publications.view import seed
 from tests.services.ml_publications.view.test_unit_markup import make_ctx
@@ -283,3 +287,73 @@ def test_a_price_asked_in_the_panel_is_priced_as_asked(conn, db) -> None:
     _store_promotions(conn, SMART_STARTED)
 
     assert markup_para_precio(db, MLA, HEADER_PRICE) == pytest.approx(before)
+
+
+class TestCostosTp:
+    """Owner, 30/12: "hiciste que costo tp aplique también a las promos de los productos de tienda tp si se tilda?"."""
+
+    TP_STORE = 471846
+    TP_COST = 60000.0
+
+    @pytest.fixture()
+    def tick(self, monkeypatch):
+        cost = CostoTpHoy(self.TP_COST, "ARS", None, self.TP_COST, "lista8")
+        monkeypatch.setattr(costo_tp, "costos_hoy", lambda db, ids: {PRODUCT: cost})
+        return costo_tp.CostosTp(frozenset({self.TP_STORE, 2645}))
+
+    def test_a_tp_store_promo_goes_over_the_costo_tp_like_the_header(self, conn, db, tick) -> None:
+        _seed(conn, {**LISTS["nine_by_tag"], "official_store_id": self.TP_STORE})
+        over_si = _header(db)[1]
+        over_tp = markup_service.compute_detail(db, db, MLA, tp=tick).breakdown.markup
+
+        context = resolver_contexto_promos(db, MLA, tp=tick)
+        promo = enriquecer_markup_por_promo(db, MLA, [_seller_campaign(HEADER_PRICE)], context=context)[0]
+
+        assert over_tp < over_si
+        assert promo["nuestro_markup"] == pytest.approx(over_tp)
+        typed = markup_para_precio_con_sell_in_out(db, MLA, HEADER_PRICE, context=context)
+        assert typed.nuestro_markup == pytest.approx(over_tp)
+
+    def test_another_stores_promo_stays_over_the_costo_si(self, conn, db, tick) -> None:
+        _seed(conn, {**LISTS["nine_by_tag"], "official_store_id": 57997})
+        context = resolver_contexto_promos(db, MLA, tp=tick)
+        promo = enriquecer_markup_por_promo(db, MLA, [_seller_campaign(HEADER_PRICE)], context=context)[0]
+        assert promo["nuestro_markup"] == pytest.approx(_header(db)[1])
+
+    def test_the_automatic_status_quo_never_takes_the_costo_tp(self, conn, db, tick) -> None:
+        """`markups_baseline_vigente` is what "Hay mejores" compares with: no tick reaches it."""
+        _seed(conn, {**LISTS["nine_by_tag"], "official_store_id": self.TP_STORE})
+        assert markups_baseline_vigente(db, MLA, HEADER_PRICE).nuestro_markup == pytest.approx(_header(db)[1])
+
+    @pytest.mark.parametrize("cost", [TP_COST, None], ids=["with_costo_tp", "without_costo_tp"])
+    def test_catalog_competition_is_priced_on_read_not_from_the_stored_costo_si_markup(
+        self, conn, db, tick, monkeypatch, cost
+    ) -> None:
+        if cost is None:
+            monkeypatch.setattr(costo_tp, "costos_hoy", lambda db, ids: {})
+        _seed(conn, {**LISTS["nine_by_tag"], "official_store_id": self.TP_STORE})
+        stored = CatalogCompetitorPrice(price=HEADER_PRICE, price_ars=HEADER_PRICE, markup=99.0)
+        _enrich_competitors_markup_sell_in_out(db, MLA, [stored], tick)
+        if cost is None:
+            assert stored.markup is None and stored.markup_sell_in_out is None
+        else:
+            assert stored.markup == pytest.approx(markup_service.compute_detail(db, db, MLA, tp=tick).breakdown.markup)
+
+    def test_a_store_that_cannot_be_read_leaves_no_markup_and_the_session_usable(
+        self, conn, db, tick, monkeypatch
+    ) -> None:
+        def broken(db, item_ids, tp):
+            db.execute(text("SELECT * FROM no_such_table"))
+
+        monkeypatch.setattr(ml_promotions, "tp_store_items", broken)
+        _seed(conn, {**LISTS["nine_by_tag"], "official_store_id": self.TP_STORE})
+        stored = CatalogCompetitorPrice(price=HEADER_PRICE, price_ars=HEADER_PRICE, markup=99.0)
+        _enrich_competitors_markup_sell_in_out(db, MLA, [stored], tick)
+        assert stored.markup is None and stored.markup_sell_in_out is None  # never the costo SI one under the tick
+        assert db.execute(text("SELECT 1")).scalar() == 1
+
+    def test_catalog_competition_of_another_store_keeps_its_stored_markup(self, conn, db, tick) -> None:
+        _seed(conn, {**LISTS["nine_by_tag"], "official_store_id": 57997})
+        stored = CatalogCompetitorPrice(price=HEADER_PRICE, price_ars=HEADER_PRICE, markup=99.0)
+        _enrich_competitors_markup_sell_in_out(db, MLA, [stored], tick)
+        assert stored.markup == 99.0

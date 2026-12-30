@@ -66,6 +66,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_vali
 from sqlalchemy.exc import DBAPIError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
+from app.api.costos_tp import costos_tp_ask
 from app.api.deps import get_current_user, require_algun_permiso, require_permiso
 from app.core.constants import PERMISOS_PUBLICACIONES_ML
 from app.core.database import get_background_db, get_db
@@ -117,6 +118,7 @@ from app.services.ml_publications.view.filters import (
     parse_filter,
     parse_markup_filter,
 )
+from app.services.ml_publications.view.costo_tp import CostosTp
 from app.services.ml_publications.view.markup_service import AdsPlan, MarkupQuery
 from app.services.ml_publications.view.metrics_sort import METRIC_SORTS, needs_margin
 from app.services.ml_publications.view.timing import Timer
@@ -330,6 +332,20 @@ class LastEventOut(BaseModel):
     observed_at: datetime
 
 
+class CostoTpOut(BaseModel):
+    """Today's Costo TP of a TP store publication's product ("Costos TP" on), the cost its markups use: the amount in
+    its currency, or why there is none (`sin_costo`: the product has no Costo TP; `no_leido`: it could not be read;
+    `por_variacion`: its variations are of several products, each with its own; `sin_producto`: not linked).
+    `es_lista_gbp`: GBP's list cost stands in for a product never on the TP-Link list."""
+
+    estado: Literal["ok", "sin_costo", "no_leido", "por_variacion", "sin_producto"]
+    amount: Optional[float] = None
+    currency: Optional[str] = None
+    tipo_cambio: Optional[float] = None
+    costo_ars: Optional[float] = None
+    es_lista_gbp: bool = False
+
+
 class ItemRowOut(BaseModel):
     item_id: str
     # The row's effective color (Productos' team layers, `equipo_id`): the publication's own, otherwise its linked
@@ -381,6 +397,8 @@ class ItemRowOut(BaseModel):
     # present only with ml_metricas.ver_ganancia; null when it could not be read
     markup_siso: Optional[SisoMarkupOut] = None
     costo: Optional[ItemCostOut] = None  # present only with ml_metricas.ver_ganancia; null without a product cost
+    # only with "Costos TP" on (ver_ganancia) and on a TP store publication: the cost its markups use
+    costo_tp: Optional[CostoTpOut] = None
     # the lines Productos draws under the cost (same gate as `costo`): null without a product or a PPP row / sell in
     ppp: Optional[PppPayload] = None
     costo_si: Optional[CostoSiPayload] = None  # the costo SI next to the list cost (same gate)
@@ -472,6 +490,12 @@ class VariationMarkupOut(BaseModel):
     reason: str
 
 
+class VariationSisoOut(VariationMarkupOut):
+    """The variation's markup with its sell out; `applies` (only with "Costos TP" on): whether it has one."""
+
+    applies: Optional[bool] = None
+
+
 class VariationOut(BaseModel):
     variation_id: int
     seller_sku: Optional[str] = None
@@ -482,8 +506,9 @@ class VariationOut(BaseModel):
     link: VariationLinkOut
     costo: Optional[VariationCostOut] = None  # present only with ml_metricas.ver_ganancia
     markup: Optional[VariationMarkupOut] = None  # present only with ml_metricas.ver_ganancia
+    costo_tp: Optional[CostoTpOut] = None  # as the row's: "Costos TP" on, a TP store publication
     # the variation's Markup actual c/ SISO (reason `siso_pendiente`: a missing rate or base); same gate
-    markup_siso: Optional[VariationMarkupOut] = None
+    markup_siso: Optional[VariationSisoOut] = None
 
 
 class VariationsAdsOut(AdsOut):
@@ -737,6 +762,7 @@ class GroupNodeOut(BaseModel):
     # the range of its publications' markup c/ SISO (`SisoMarkupOut`), same rule; same gate
     markup_siso_min: Optional[float] = None
     markup_siso_max: Optional[float] = None
+    markup_siso_applies: Optional[bool] = None  # only with "Costos TP" on: whether any unit has a sell out
     # S6: the node's Tipo, Estado and Precio, over ALL its publications under the filters (`listing.Summary`)
     kind_counts: dict[str, int] = {}  # listing kind -> publications (one with no listing type is left out)
     status_counts: dict[str, int] = {}  # status token -> publications (`gone` for a deleted one)
@@ -1578,12 +1604,13 @@ class ItemsAsk:
     markup_filter: Optional[MarkupFilter] = None  # set only when the caller may see margins
     ads_status: Optional[AdsStatus] = None
     ads_plan: Optional[AdsPlan] = None
+    costos_tp: Optional[CostosTp] = None  # the "Costos TP" tick, set only when on
 
     def markup(self, pricing_db: Session, ads: Optional[AdsPlan] = None) -> Optional[MarkupQuery]:
         """The markup query over `pricing_db` (None for a caller who may not see margins); `ads` replaces the plan."""
         if self.markup_filter is None:
             return None
-        return MarkupQuery(pricing_db, self.markup_filter, ads if ads is not None else self.ads_plan)
+        return MarkupQuery(pricing_db, self.markup_filter, ads if ads is not None else self.ads_plan, self.costos_tp)
 
 
 def items_ask(
@@ -1615,6 +1642,7 @@ def items_ask(
     # The application session, for the permission check (see `get_items`).
     auth_db: Session = Depends(get_db),
     ads_provider: AdsCostProvider = Depends(get_ads_provider),
+    costos_tp: Optional[CostosTp] = Depends(costos_tp_ask),
 ) -> ItemsAsk:
     """The permission checks (403) and the parsing (422) of a publications request's sort, markup and Ads."""
     permisos = PermisosService(auth_db)
@@ -1654,7 +1682,9 @@ def items_ask(
         ads_status = _ads_status(ads_provider, bool(restar_publicidad), *parse_ads_period(ads_desde, ads_hasta))
     except FilterError as exc:
         raise _unprocessable(exc) from exc
-    return ItemsAsk(can_see_margin, can_see_sales, sort, markup_filter, ads_status, _ads_plan(ads_provider, ads_status))
+    return ItemsAsk(
+        can_see_margin, can_see_sales, sort, markup_filter, ads_status, _ads_plan(ads_provider, ads_status), costos_tp
+    )
 
 
 @dataclass(frozen=True)
@@ -1929,6 +1959,8 @@ def _node_out(node: groups.Node) -> dict[str, Any]:
         out["markup_max"] = None if node.markup_max is None else round(node.markup_max, 2)
         out["markup_siso_min"] = None if node.markup_siso_min is None else round(node.markup_siso_min, 2)
         out["markup_siso_max"] = None if node.markup_siso_max is None else round(node.markup_siso_max, 2)
+        if node.markup_siso_applies is not None:
+            out["markup_siso_applies"] = node.markup_siso_applies
     return out
 
 
@@ -1951,6 +1983,7 @@ def get_groups(
     db: Session = Depends(get_view_db),
     auth_db: Session = Depends(get_db),  # the permission check and the pricing tables (see `get_items`)
     ads_provider: AdsCostProvider = Depends(get_ads_provider),
+    costos_tp: Optional[CostosTp] = Depends(costos_tp_ask),
 ) -> dict[str, Any]:
     """The children of one node of the Agrupado tree, a page of them, with their publication counts. The counts
     follow the same filters as `/items` (the store included), and each node's `params` select its publications there.
@@ -1970,7 +2003,7 @@ def get_groups(
         markup, ads_status = None, None
         if can_see_margin:
             ads_status = _ads_status(ads_provider, bool(restar_publicidad), *parse_ads_period(ads_desde, ads_hasta))
-            markup = MarkupQuery(auth_db, MarkupFilter(), _ads_plan(ads_provider, ads_status))
+            markup = MarkupQuery(auth_db, MarkupFilter(), _ads_plan(ads_provider, ads_status), costos_tp)
         if f.needs_events and settings_store.get_setting("events.enabled").value is not True:
             raise FilterError("evento", "requires the events flag (events.enabled) to be on")
         listing.bound(db)
@@ -2851,10 +2884,14 @@ def _check_markup_filter(
 
 
 def _markup_query(
-    auth_db: Session, markup_neg: Optional[bool], markup_min: Optional[str], markup_max: Optional[str]
+    auth_db: Session,
+    markup_neg: Optional[bool],
+    markup_min: Optional[str],
+    markup_max: Optional[str],
+    costos_tp: Optional[CostosTp] = None,
 ) -> MarkupQuery:
     markup_filter = parse_markup_filter(markup_neg=markup_neg, markup_min=markup_min, markup_max=markup_max)
-    return MarkupQuery(auth_db, markup_filter)
+    return MarkupQuery(auth_db, markup_filter, tp=costos_tp)
 
 
 @router.get("/product-ids", response_model=ProductIdsResponse)
@@ -2868,13 +2905,14 @@ def get_product_ids(
     markup_max: Optional[str] = Query(None, description="worst variation <= this percent (ver_ganancia)"),
     db: Session = Depends(get_view_db),
     auth_db: Session = Depends(get_db),  # the permission check and the pricing tables (see `get_items`)
+    costos_tp: Optional[CostosTp] = Depends(costos_tp_ask),
 ) -> dict[str, Any]:
     """The linked products of the publications the filters select -- the markup filters included, applied as
     `/items` applies them: the set a bulk pricing action acts on. Over `products.MAX_PRODUCT_IDS` it is a 422
     naming the count, never a truncated list."""
     asks_for_margin = _check_markup_filter(user, auth_db, markup_neg, markup_min, markup_max)
     try:
-        markup = _markup_query(auth_db, markup_neg, markup_min, markup_max) if asks_for_margin else None
+        markup = _markup_query(auth_db, markup_neg, markup_min, markup_max, costos_tp) if asks_for_margin else None
         if f.needs_events and settings_store.get_setting("events.enabled").value is not True:
             raise FilterError("evento", "requires the events flag (events.enabled) to be on")
         listing.bound(db)
@@ -2938,6 +2976,7 @@ def get_status_item_ids(
     markup_max: Optional[str] = Query(None, description="worst variation <= this percent (ver_ganancia)"),
     db: Session = Depends(get_view_db),
     auth_db: Session = Depends(get_db),  # the permission checks and the pricing tables (see `get_items`)
+    costos_tp: Optional[CostosTp] = Depends(costos_tp_ask),
 ) -> dict[str, Any]:
     """The publications of the filtered set -- the markup filters included, applied as `/items` applies them -- that
     a bulk pause / activate acts on: only active ones are paused, only paused ones activated, never a deleted one.
@@ -2945,7 +2984,7 @@ def get_status_item_ids(
     truncated list."""
     asks_for_margin = _check_markup_filter(user, auth_db, markup_neg, markup_min, markup_max)
     try:
-        markup = _markup_query(auth_db, markup_neg, markup_min, markup_max) if asks_for_margin else None
+        markup = _markup_query(auth_db, markup_neg, markup_min, markup_max, costos_tp) if asks_for_margin else None
         if f.needs_events and settings_store.get_setting("events.enabled").value is not True:
             raise FilterError("evento", "requires the events flag (events.enabled) to be on")
         listing.bound(db)
@@ -3038,13 +3077,14 @@ def get_hay_mejores_exclusion_item_ids(
     markup_max: Optional[str] = Query(None, description="worst variation <= this percent (ver_ganancia)"),
     db: Session = Depends(get_view_db),
     auth_db: Session = Depends(get_db),
+    costos_tp: Optional[CostosTp] = Depends(costos_tp_ask),
 ) -> dict[str, Any]:
     """Filtered MLAs for bulk hay_mejores exclude/include. Needs `promos.escribir`. Cap as status bulk."""
     from app.services.ml_publications.view import exclusion_targets
 
     asks_for_margin = _check_markup_filter(user, auth_db, markup_neg, markup_min, markup_max)
     try:
-        markup = _markup_query(auth_db, markup_neg, markup_min, markup_max) if asks_for_margin else None
+        markup = _markup_query(auth_db, markup_neg, markup_min, markup_max, costos_tp) if asks_for_margin else None
         if f.needs_events and settings_store.get_setting("events.enabled").value is not True:
             raise FilterError("evento", "requires the events flag (events.enabled) to be on")
         listing.bound(db)
@@ -3111,13 +3151,14 @@ def get_hay_mejores_criterios_item_ids(
     markup_max: Optional[str] = Query(None, description="worst variation <= this percent (ver_ganancia)"),
     db: Session = Depends(get_view_db),
     auth_db: Session = Depends(get_db),
+    costos_tp: Optional[CostosTp] = Depends(costos_tp_ask),
 ) -> dict[str, Any]:
     """Filtered MLAs for bulk hay_mejores criterios apply. Needs `promos.escribir`. Cap as status bulk."""
     from app.services.ml_publications.view import criterios_targets
 
     asks_for_margin = _check_markup_filter(user, auth_db, markup_neg, markup_min, markup_max)
     try:
-        markup = _markup_query(auth_db, markup_neg, markup_min, markup_max) if asks_for_margin else None
+        markup = _markup_query(auth_db, markup_neg, markup_min, markup_max, costos_tp) if asks_for_margin else None
         if f.needs_events and settings_store.get_setting("events.enabled").value is not True:
             raise FilterError("evento", "requires the events flag (events.enabled) to be on")
         listing.bound(db)
@@ -3300,7 +3341,12 @@ def export_items(
     never repeat or drop a row (a row that stopped matching the filters is skipped). The request sessions are closed
     before the first byte: a session held for the whole download pins a pooled connection while the client reads
     (QueuePool incident, PR #811). A page failing mid-stream ends the file with an explicit error line."""
-    columns = export.visible(export.ITEM_COLUMNS, sales=ask.can_see_sales, margin=ask.can_see_margin)
+    columns = export.visible(
+        export.ITEM_COLUMNS,
+        sales=ask.can_see_sales,
+        margin=ask.can_see_margin,
+        costos_tp=ask.costos_tp is not None,
+    )
     page_size = export.EXPORT_PAGE_SIZE
     try:
         events = settings_store.get_setting("events.enabled").value is True
@@ -3426,6 +3472,7 @@ def get_item_variations(
     db: Session = Depends(get_view_db),
     auth_db: Session = Depends(get_db),
     ads_provider: AdsCostProvider = Depends(get_ads_provider),
+    costos_tp: Optional[CostosTp] = Depends(costos_tp_ask),
 ) -> dict[str, Any]:
     """The sub-rows of an expanded publication: per live variation its SKU, quantities, attributes and the product
     it is priced with; with `ml_metricas.ver_ganancia`, also that product's cost and the variation's markup (the
@@ -3442,7 +3489,7 @@ def get_item_variations(
         markup, ads_status = None, None
         if can_see_margin:
             ads_status = _ads_status(ads_provider, bool(restar_publicidad), *parse_ads_period(ads_desde, ads_hasta))
-            markup = MarkupQuery(auth_db, MarkupFilter(), _ads_plan(ads_provider, ads_status))
+            markup = MarkupQuery(auth_db, MarkupFilter(), _ads_plan(ads_provider, ads_status), costos_tp)
         listing.bound(db)
         with timer.stage("variations"):
             found = variations.list_variations(db, item_id, markup)
@@ -3475,6 +3522,7 @@ def get_item_detail(
     user: Usuario = Depends(require_algun_permiso(PERMISOS_PUBLICACIONES_ML)),
     db: Session = Depends(get_view_db),
     auth_db: Session = Depends(get_db),  # the permission checks and the pricing tables (see `get_items`)
+    costos_tp: Optional[CostosTp] = Depends(costos_tp_ask),
 ) -> dict[str, Any]:
     """The Resumen of one publication: its row, every stored field, stock per location, Full replenishment, all
     links and the product, how fresh each resource is and whether the caller may resynchronize it. With
@@ -3490,7 +3538,7 @@ def get_item_detail(
     try:
         with timer.stage("flags"):
             events_enabled = settings_store.get_setting("events.enabled").value is True
-        markup = MarkupQuery(auth_db) if can_see_margin else None
+        markup = MarkupQuery(auth_db, tp=costos_tp) if can_see_margin else None
         with timer.stage("detail"):
             found = detail.get_detail(db, item_id, events=events_enabled, markup=markup)
         if found is not None and can_see_sales:

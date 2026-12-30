@@ -1,3 +1,4 @@
+import { markupSobre } from '../costosTp';
 import HeaderMarkup from './HeaderMarkup';
 import { amount, count, units } from './format';
 import { costoEnMoneda, formatMoneda, sinTipoDeCambio } from './costoMoneda';
@@ -16,14 +17,14 @@ const money = (value) => {
  * markup only with `ml_metricas.ver_ganancia`. Then Stock, and Ventas 30 días only
  * with `ml_metricas.ver` (the table's own figures), and only once the detail sends
  * them (`sales_30d`, absent from an older backend). With `ml_metricas.ver_ganancia`, the markup with sell out
- * under the markup (S9) and a Costo card (S6) from the detail's `markup_breakdown` and `sell_in_out`.
+ * under the markup (S9); with "Costos TP" on (`costosTp`) the markup says which cost it is over; and a Costo card (S6) from the detail's `markup_breakdown` and `sell_in_out`.
  */
 /** Which unit the breakdown explains (L11): the cost and the sell out markup are that unit's, the markup above is
  * the publication's range. Same wording as Rentabilidad's "Unidad calculada". */
 const unitHint = (breakdown) =>
   breakdown?.variation_id == null ? 'Unidad calculada: la publicación' : `Unidad calculada: variación ${breakdown.variation_id}, la de peor markup`;
 
-export function publicationFigures(row, { canSeeMargin, canSeeSales, breakdown = null, sellInOut = null }) {
+export function publicationFigures(row, { canSeeMargin, canSeeSales, breakdown = null, sellInOut = null, costosTp = false }) {
   const price = money(row.price?.amount);
   const hint = unitHint(breakdown);
   const figures = [
@@ -33,9 +34,11 @@ export function publicationFigures(row, { canSeeMargin, canSeeSales, breakdown =
       value: price && <span title="Precio">{price}</span>,
       note: canSeeMargin ? (
         <>
-          <HeaderMarkup markup={row.markup} />
+          <HeaderMarkup markup={row.markup} sobre={markupSobre(costosTp, row.costo_tp)} />
           {/* S9: the markup with the product's sell out today, as Rentabilidad shows it. */}
-          <SellInOutMarkupLine sellInOut={sellInOut} className={styles.figureSubnote} labelClassName={styles.figureMarkupWord} labelTitle={hint} />
+          {(sellInOut || breakdown?.markup != null) && (
+            <SellInOutMarkupLine sellInOut={sellInOut} className={styles.figureSubnote} labelClassName={styles.figureMarkupWord} labelTitle={hint} />
+          )}
         </>
       ) : null,
     },
@@ -50,9 +53,9 @@ export function publicationFigures(row, { canSeeMargin, canSeeSales, breakdown =
       costo.moneda === 'ARS' ? `Costo del producto en pesos. ${hint}` : `Costo del producto en ${costo.moneda} (${pesos}). ${hint}`;
     figures.push({
       key: 'cost',
-      label: 'Costo',
+      label: row.costo_tp ? 'Costo TP' : 'Costo',
       value: <span title={title}>{formatMoneda(costo.monto, costo.moneda, money)}</span>,
-      note: null,
+      note: row.costo_tp?.es_lista_gbp ? 'lista GBP' : null,
     });
   }
   figures.push(

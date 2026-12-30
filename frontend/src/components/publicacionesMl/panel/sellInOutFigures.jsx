@@ -1,4 +1,5 @@
 import { formatPct } from '../../../utils/metricasMlFormat';
+import { SIN_SO, useCostosTp } from '../costosTp';
 import cellStyles from '../cells.module.css';
 import { amount } from './format';
 
@@ -27,7 +28,8 @@ export const MarkupValue = ({ value }) => (
 );
 
 /**
- * The publication's "c/ SO" markup: its sell out added to the profit, over the costo SI; nothing without sell out
+ * The publication's "c/ SO" markup: its sell out added to the profit, over the cost of the markup next to it (the costo SI, or
+ * the Costo TP with "Costos TP" on); nothing without sell out
  * (D1: the sell in is already inside the costo SI). "Pendiente" when the sell out's amount is unknown (no rate or
  * base): never a made-up figure.
  */
@@ -37,11 +39,19 @@ export function SellInOutMarkup({ sellInOut }) {
 
 /**
  * `SellInOutMarkup` with its "c/ SO" label, or nothing at all when there is nothing to show (no sell out
- * today), so the label never stands alone.
+ * today), so the label never stands alone. With "Costos TP" on, that is said: "sin sell out".
  */
 export function SellInOutMarkupLine({ sellInOut, className, labelClassName, labelTitle }) {
+  const costosTp = useCostosTp();
   const value = sellInOutMarkup(sellInOut);
-  if (value == null) return null;
+  if (value == null) {
+    if (!costosTp) return null;
+    return (
+      <span className={className} title={SIN_SO.title}>
+        {SIN_SO.label}
+      </span>
+    );
+  }
   return (
     <span className={className}>
       <span className={labelClassName} title={labelTitle}>

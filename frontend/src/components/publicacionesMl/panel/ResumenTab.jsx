@@ -178,7 +178,7 @@ function computedOn(breakdown) {
  * result band (the one repeat of the header, allowed because they are the ends of the sum), then what it was
  * computed on as one caption.
  */
-function RentabilidadSection({ breakdown, reason, sellInOut, publicationPriceSource }) {
+function RentabilidadSection({ costLabel = 'Costo', breakdown, reason, sellInOut, publicationPriceSource }) {
   if (breakdown == null) {
     return (
       <Block title="Rentabilidad">
@@ -208,7 +208,7 @@ function RentabilidadSection({ breakdown, reason, sellInOut, publicationPriceSou
           <Step label="Precio limpio" op="=">
             {money(breakdown.limpio)}
           </Step>
-          <Step label="Costo" className={styles.stepCost}>
+          <Step label={costLabel} className={styles.stepCost}>
             {/* S10: the cost in its own currency (USD 17,04), the pesos the markup divides by small under it. */}
             {costo.moneda === 'ARS' ? (
               money(breakdown.costo_ars)
@@ -226,7 +226,7 @@ function RentabilidadSection({ breakdown, reason, sellInOut, publicationPriceSou
             <span className={styles.markupMain}>
               {breakdown.markup == null ? <span className={cellStyles.empty}>—</span> : <MarkupValue value={breakdown.markup} />}
             </span>
-            {sellInOut && <SellInOutMarkupLine sellInOut={sellInOut} className={styles.markupSecondaryLine} />}
+            {(sellInOut || breakdown.markup != null) && <SellInOutMarkupLine sellInOut={sellInOut} className={styles.markupSecondaryLine} />}
           </dd>
         </dl>
       </div>
@@ -248,6 +248,8 @@ export default function ResumenTab({ detail, canSeeMargin, canViewPromos = false
       <AttentionSection detail={detail} canSeeMargin={canSeeMargin} />
       {canSeeMargin && (
         <RentabilidadSection
+          // "Costos TP" on, a TP store publication: the sum divides by its Costo TP.
+          costLabel={row.costo_tp ? 'Costo TP' : 'Costo'}
           breakdown={detail.markupBreakdown}
           reason={row.markup?.reason}
           sellInOut={detail.sellInOut}

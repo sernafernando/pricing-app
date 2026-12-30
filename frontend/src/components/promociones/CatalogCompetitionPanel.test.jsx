@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, waitFor, fireEvent } from '@testing-library/react';
 import CatalogCompetitionPanel from './CatalogCompetitionPanel';
 import { promocionesAPI } from '../../services/api';
+import { CostosTpContext } from '../publicacionesMl/costosTp';
 
 // setup.js stubs PermisosContext globally with tienePermiso() => true, so the
 // write gate is invisible unless this test overrides it locally.
@@ -44,6 +45,19 @@ describe('CatalogCompetitionPanel', () => {
     promocionesAPI.putHayMejoresCriterios.mockResolvedValue({
       data: { sellers_excluidos: ['seller-barato'] },
     });
+  });
+
+  it.each([
+    [false, []],
+    [true, [{ costos_tp: true }]],
+  ])('reads over the Costo TP only with "Costos TP" on (%s)', async (on, args) => {
+    promocionesAPI.getCompetenciaCatalogo.mockResolvedValue({ data: { mla: 'MLA001', fetch_status: 'never', undercutting: [] } });
+    render(
+      <CostosTpContext.Provider value={on}>
+        <CatalogCompetitionPanel mla="MLA001" catalogCompetitionCacheRef={{ current: new Map() }} />
+      </CostosTpContext.Provider>,
+    );
+    await waitFor(() => expect(promocionesAPI.getCompetenciaCatalogo).toHaveBeenCalledWith('MLA001', ...args));
   });
 
   it('shows a loading state while the read fetch is in flight', async () => {

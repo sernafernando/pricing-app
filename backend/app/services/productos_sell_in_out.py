@@ -123,7 +123,8 @@ class SellInOutMarkups:
     """Per-product accumulator, the `PppMarkups` interface: `.record()` per markup site, `.payload()`."""
 
     def __init__(self, sell_out: Optional[SellOutProducto], costo: Optional[float]):
-        """`costo`: the product's costo SI in pesos (None when unknown)."""
+        """`costo`: the cost in pesos the markup goes over, the product's costo SI unless the caller names another
+        (`SellInOutBatch.markups`); None when unknown."""
         self._sell_out = sell_out
         self._costo = costo
         self._credito = sell_out.monto_unit if sell_out else None
@@ -184,26 +185,35 @@ class SellInOutBatch:
         en_pesos = en_pesos if en_pesos is not None else resuelto.costo_ars
         return None if en_pesos is None else float(en_pesos)
 
-    def markups(self, producto, *, precio_lista_ml=None, tipo_cambio: Optional[float] = None) -> SellInOutMarkups:
+    def markups(
+        self,
+        producto,
+        *,
+        precio_lista_ml=None,
+        tipo_cambio: Optional[float] = None,
+        sobre_costo: Optional[float] = None,
+    ) -> SellInOutMarkups:
         """`producto` is a `ProductoERP`; `tipo_cambio` the USD rate its cost converts at, as `PppMarkups`. The cost
         is the product's costo SI in pesos when the batch resolved it (every product it was asked for), else the
-        product's own cost (a product outside the batch)."""
+        product's own cost (a product outside the batch). `sobre_costo`: another cost in pesos the markup goes over
+        (Publicaciones ML's Costo TP); the sell out is the same one, a percentage of the cost included."""
         moneda = moneda_de(producto.moneda_costo)
         costo = None
         if producto.item_id in self.costos:
             costo = self._costo_pesos(producto.item_id, tipo_cambio)
         elif producto.costo is not None and (moneda == "ARS" or tipo_cambio):
             costo = float(convertir_a_pesos(producto.costo, moneda, tipo_cambio))
+        sobre = costo if sobre_costo is None else sobre_costo
         iva = Decimal(str(producto.iva)) if producto.iva is not None else None
         neto = None
         if precio_lista_ml and iva is not None:
             neto = Decimal(str(precio_lista_ml)) / (1 + iva / 100)
         partes = self.combos.get(producto.item_id)
         if partes:
-            return SellInOutMarkups(self._sell_out_pack(partes, neto, tipo_cambio), costo)
+            return SellInOutMarkups(self._sell_out_pack(partes, neto, tipo_cambio), sobre)
         base = {"costo": None if costo is None else Decimal(str(costo)), "precio_neto": neto}
         sell_out = self._sell_out(producto.item_id, self.campanas.get(producto.item_id, []), iva, base)
-        return SellInOutMarkups(sell_out, costo)
+        return SellInOutMarkups(sell_out, sobre)
 
     def _sell_out_pack(
         self, partes: Dict[int, Decimal], neto: Optional[Decimal], tipo_cambio: Optional[float]
