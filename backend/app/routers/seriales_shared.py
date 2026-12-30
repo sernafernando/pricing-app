@@ -156,6 +156,12 @@ class ClaimReturn(BaseModel):
     shipments: list[ClaimReturnShipment] = []
     date_created: Optional[str] = None
     date_closed: Optional[str] = None
+    last_updated: Optional[str] = None
+    # As ML sends them: [{order_id, item_id, variation_id, context_type, total_quantity: "2.0", return_quantity: "1.0"}]
+    orders: Optional[list[dict]] = None
+    intermediate_check: Optional[bool] = None  # the parcel goes through ML's warehouse first
+    # ML's review of what came back (product_condition, benefited, missing_quantity...). None = there is none, or not read
+    reviews: Optional[list[dict]] = None
 
 
 class ClaimChange(BaseModel):
