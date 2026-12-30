@@ -1,11 +1,11 @@
 """ml_order_metrics: which sales were given back through a claim, and what recomputes them
 
-Revision ID: 20270223_claims_in_total_gauss
+Revision ID: 20270224_claims_in_total_gauss
 Revises: 20270221_flex_cancelled_visit
 Create Date: 2026-12-30
 
 down_revision must be the single alembic head of origin/main at merge; re-chain it if main advanced
-(`20270222_cancelled_parcel_marks` also hangs from 20270221).
+(`20270222_cancelled_parcel_marks` and the 20270223 of `feat/claims-read-mark` may land first).
 
 claims-in-total-gauss. One column in `ml_order_metrics` (false = not a return: a constant default, so no row is
 rewritten) and four triggers that recompute a sale when ML's coverage, a cancellation, the delivery of a cancelled one
@@ -22,7 +22,7 @@ from typing import Sequence, Union
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "20270223_claims_in_total_gauss"
+revision: str = "20270224_claims_in_total_gauss"
 down_revision: Union[str, None] = "20270221_flex_cancelled_visit"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None

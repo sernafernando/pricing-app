@@ -1,4 +1,4 @@
-"""`20270223_claims_in_total_gauss`: up and down on Postgres, and its frozen copy (claims-in-total-gauss)."""
+"""`20270224_claims_in_total_gauss`: up and down on Postgres, and its frozen copy (claims-in-total-gauss)."""
 
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ from app.services.order_metrics import triggers_devoluciones as vivo
 from tests.conftest import POSTGRES_TEST_URL, _postgres_reachable
 from tests.services.ml_ads.test_account_level_migration import _script_directory
 
-_REVISION = "20270223_claims_in_total_gauss"
+_REVISION = "20270224_claims_in_total_gauss"
 _FILE = next(p for p in Path(__file__).resolve().parents if (p / "alembic" / "versions").is_dir())
 _FILE = _FILE / "alembic" / "versions" / f"{_REVISION}.py"
 COLUMNAS = {"devuelta"}

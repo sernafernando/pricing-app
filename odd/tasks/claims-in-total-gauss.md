@@ -29,3 +29,4 @@ Diagnosis and measures: `handoffs/ml-billing-flex-400.md`.
 - ASSUMPTION (S6): the losses do not move the average markup, as the cancelled ones do not today. The owner only spoke of Total Gauss.
 - T5 waits for two sources: piconf's stored returns (whether it came back) and, for "que lo cubra la mensajería", `cancelled_parcel_marks` with `kind='covered'` and `undone_at IS NULL` (pubml2, `feat/cancelled-in-transit`, migration 20270222; orchestrator, 30/12). Size measured by gbs: 22 sales, $941,810 since October.
 - ML's Flex bonus stays in the net of a returned sale, as in a partial return: ML took it back in 18 of 36 and nothing we store says in which.
+- (30/12) Orchestrator: "Numero de migracion: 20270223 es de piconf (feat/claims-read-mark). Usa 20270224 en PR 2; el encadenado se ajusta al hacer push."

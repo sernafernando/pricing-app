@@ -9,7 +9,7 @@ Coverage is compared as true or not: the first ingestion after `covered_by_marke
 false in every order, and that changes no number.
 
 Migration immutability contract (`triggers.py`): this module is the LIVE definition; the migration
-`20270223_claims_in_total_gauss.py` inlines its own FROZEN copy.
+`20270224_claims_in_total_gauss.py` inlines its own FROZEN copy.
 """
 
 from __future__ import annotations
