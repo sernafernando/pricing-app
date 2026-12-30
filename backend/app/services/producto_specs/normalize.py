@@ -138,10 +138,12 @@ def panel(value: Optional[str]) -> Optional[str]:
         return "OLED"
     if re.search(r"\bIPS\b", text):
         return "IPS"
-    if re.search(r"\bS?VA\b", text):
+    if re.search(r"\bVA\b", text):
         return "VA"
     if re.search(r"\bTN\b", text):
         return "TN"
+    if re.search(r"\bSVA\b", text):  # HP's "standard viewing angle": it does not say which panel it is
+        return None
     if "LED" in text:
         return "LED"
     if "LCD" in text:
@@ -515,6 +517,8 @@ def _cpu_from_name(text: str) -> dict:
     elif match := re.search(r"\bCELERON\s*(N?\d{4})?\b", text):
         specs.update(cpu_marca="Intel", cpu_linea="Celeron")
         _put(specs, "cpu_modelo", match.group(1))
+    elif match := re.search(r"\bI3[\s-](N30[05])\b", text):
+        specs.update(cpu_marca="Intel", cpu_linea="Core i3", cpu_modelo=match.group(1))
     elif match := re.search(r"\bN(\d{3,4})\b", text):
         specs.update(cpu_marca="Intel", cpu_modelo=f"N{match.group(1)}")
     elif "MACBOOK" in text and (match := re.search(r"\b(A\d{2})\s*(PRO)?", text)):
@@ -528,11 +532,12 @@ _LE_FALTA_UN_DIGITO = re.compile(r"11\dG\d|[5-7][2-8]\dU")
 
 
 def mismo_modelo(uno: str, otro: str) -> bool:
-    """The two name the same processor, one of them maybe written short: "1115" is the 1115G4 (not 12450H / 12450HX)."""
+    """The two name the same processor, one of them maybe written short: "1115" is the 1115G4 and "210" the 210H, but
+    a 12450H is not a 12450HX."""
     corto, largo = sorted((_upper(uno) or "", _upper(otro) or ""), key=len)
     if corto == largo:
         return True
-    if len(corto) >= 4 and corto.isdigit() and largo.startswith(corto):
+    if len(corto) >= 3 and corto.isdigit() and largo.startswith(corto):
         return largo[len(corto)].isalpha()
     return _LE_FALTA_UN_DIGITO.fullmatch(corto) is not None and any(
         largo[i].isdigit() and largo[:i] + largo[i + 1 :] == corto for i in range(len(largo))
@@ -737,25 +742,7 @@ class CandidatoMl:
     mla: str
     actualizado: Optional[datetime]
     specs: dict
-    cerrada: bool = False  # closed or deleted: where it contradicts the product's name, the name wins
-
-
-_PROCESADOR = ("cpu_marca", "cpu_linea", "cpu_modelo")
-_REDONDEAN_15_6 = (Decimal(15), Decimal("15.5"))
-
-
-def sin_contradecir(ml: dict, nombre: dict) -> dict:
-    """A closed publication's specs without what the product's name contradicts; all the rest stays."""
-    distintos = {c for c, v in ml.items() if nombre.get(c) is not None and nombre[c] != v}
-    if ml.get("pantalla_pulgadas") == Decimal("15.6") and nombre.get("pantalla_pulgadas") in _REDONDEAN_15_6:
-        distintos.discard("pantalla_pulgadas")
-    if ml.get("cpu_modelo") and nombre.get("cpu_modelo") and mismo_modelo(ml["cpu_modelo"], nombre["cpu_modelo"]):
-        distintos.discard("cpu_modelo")
-        if linea_mejor(ml, nombre):
-            distintos.discard("cpu_linea")
-    elif distintos & {"cpu_linea", "cpu_modelo"}:
-        distintos.update(_PROCESADOR)  # another processor: not half of each
-    return {c: v for c, v in ml.items() if c not in distintos}
+    cerrada: bool = False  # closed or deleted
 
 
 def ganador(candidatos: Iterable[CandidatoMl]) -> Optional[CandidatoMl]:

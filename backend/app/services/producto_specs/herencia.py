@@ -3,8 +3,8 @@
 What comes after the "-" of its code is what differs from the base; everything else, Windows included, is the base's.
   * a field the code names: the code's value (origin `codigo`);
   * any other field: the base's, a "no aplica" too (origin `base`: complete even when it is empty);
-  * a field the base has empty: the variant keeps its own, unless its own component is another one (an edition of
-    another system, a model of another processor);
+  * a field the base has empty, or a screen datum it says less precisely (`mas_preciso`): the variant keeps its own,
+    unless its own component is another one (an edition of another system, a model of another processor);
   * the product's own GBP title says FreeDOS: it is FreeDOS, whatever the base says; and when its code says Windows the
     two contradict each other: the system stays empty until a person loads it;
   * a code that is not understood: RAM, disk and system are only what a person loaded, else empty.
@@ -21,6 +21,7 @@ from app.services.producto_specs.campos import (
     ORIGEN_CODIGO,
     ORIGENES_A_MANO,
     ORIGEN_NO_APLICA,
+    PANTALLA,
     PLACA_DE_VIDEO,
     PROCESADOR,
     SISTEMA_OPERATIVO,
@@ -28,6 +29,7 @@ from app.services.producto_specs.campos import (
     clave,
 )
 from app.services.producto_specs.familias import CAMPOS_DEL_CODIGO, CAMPOS_DEL_SISTEMA, Vinculo
+from app.services.producto_specs.precedencia import mas_preciso
 
 # Groups whose fields describe one component: an own value fills a gap of the base only when it is the same one.
 _UN_COMPONENTE = (PROCESADOR, SISTEMA_OPERATIVO, PLACA_DE_VIDEO)
@@ -76,6 +78,10 @@ def heredar(
             values[nombre], out[nombre] = dice[nombre], ORIGEN_CODIGO
             continue
         if nombre in CAMPOS_DEL_CODIGO and vinculo.dice is None and not (freedos and nombre in CAMPOS_DEL_SISTEMA):
+            continue
+        propio_mejor = nombre in origenes and mas_preciso(nombre, valores.get(nombre), base_valores.get(nombre))
+        if campo.grupo == PANTALLA and propio_mejor:
+            values[nombre], out[nombre] = valores[nombre], origenes[nombre]
             continue
         if base_valores.get(nombre) is not None or no_aplica(None, base_origenes.get(nombre)):
             values[nombre], out[nombre] = base_valores.get(nombre), ORIGEN_BASE

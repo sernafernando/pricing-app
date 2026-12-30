@@ -3,13 +3,20 @@
 The products are the ERP items of category 46 (notebooks, minus the FUNDAS and BASE REFRIGERANTE subcategories) and
 47 (PCs), read from `tb_item`. Their specs live in `producto_specs`, one typed column per field.
 
-Pre-load, per field, first source with a readable value wins:
-  1. `ml`: the attributes of the product's winning linked ML publication (`normalize.ganador`: most fields read,
-     then most recently updated on ML, then lowest MLA id);
-  2. `erp_name`: the ERP product name;
-  3. `combo` (PCs): the combo components whose category is a PC part (48-55).
-Where a closed or deleted publication contradicts the name, the name wins (owner, 28/12).
-The one exception to that order (owner, 28/12): a GBP title that says FDOS / FreeDOS is FreeDOS, over whatever ML says.
+Pre-load, per field, the first source that says it wins (owner, 29/12; `precedencia`):
+  1. what a person loaded, an empty value too;
+  2. in a variant, what its own code names (`codigo`) and its base's screen (`base`), never the screen of its own ads;
+  3. `ml`: the attributes of the product's winning linked ML publication (`normalize.ganador`: most fields read, then
+     most recently updated on ML, then lowest MLA id), without what the title decides or another ad contradicts;
+  4. what the row already took from ML, without what the title decides;
+  5. `erp_name`: the ERP product name;
+  6. `combo` (PCs): the combo components whose category is a PC part (48-55);
+  7. anything else the row already has: a pre-load never empties a value because its source stopped saying it;
+  8. the winning ad again, for a field its ads contradict each other on and nothing above says.
+The title decides, against the ads, the RAM and disk size, the system, and any other field the ads contradict each other
+on; every field against an ad that is closed or deleted, unless a live one says the same (owner, 28/12). Where the ads
+agree, the rest is theirs.
+A GBP title that says FDOS / FreeDOS is FreeDOS, over the rest of the sources (owner, 28/12).
 A 15" screen with a 16:9 resolution is stored as 15.6 (`normalize.pulgadas_reales`).
 A notebook variant then follows its base (`herencia`): pre-loading or editing a base also updates its variants, in the
 same transaction. Rows with `hereda` false (older than the rule) stay out of it.
@@ -27,14 +34,14 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
-from typing import Any, Iterable, Optional, Sequence
+from typing import Any, Iterable, Mapping, Optional, Sequence
 
 from sqlalchemy import bindparam, text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
 from app.models.producto_spec import MAX_VALOR_LENGTH, ProductoSpec, ProductoSpecValor
-from app.services.producto_specs import normalize
+from app.services.producto_specs import normalize, precedencia
 from app.services.producto_specs.familias import CAMPOS_DEL_CODIGO, CAMPOS_DEL_SISTEMA, Familias, Vinculo
 from app.services.producto_specs.familias import cargar as cargar_familias
 from app.services.producto_specs.herencia import heredar
@@ -51,6 +58,7 @@ from app.services.producto_specs.campos import (
     ORIGEN_NO_APLICA,
     ORIGENES_A_MANO,
     ORIGEN_NOMBRE_ERP,
+    PANTALLA,
     PC,
     POR_NOMBRE,
     SUBCATEGORIAS_EXCLUIDAS,
@@ -61,6 +69,7 @@ from app.services.producto_specs.campos import (
 
 _SPECS = ProductoSpec.__table__
 _VALORES = ProductoSpecValor.__table__
+_PANTALLA = tuple(c.nombre for c in campos_de(NOTEBOOK) if c.grupo == PANTALLA)
 
 _PRODUCTOS_SQL = """
     SELECT t.item_id, t.cat_id, COALESCE(p.descripcion, t.item_desc) AS descripcion, p.codigo, p.marca, p.stock
@@ -254,38 +263,93 @@ def numero_json(value):
 # ---------------------------------------------------------------------------------------------------------------
 
 
-def _merge(
+def _propios(
     prod: Producto,
     actual: Optional[dict],
-    ml: dict,
-    nombre: dict,
-    combo: dict,
+    candidatos: list[normalize.CandidatoMl],
+    componentes: list[normalize.Componente],
+    vinculo: Optional[Vinculo],
+    base: Mapping[str, Any],
+    hereda: bool,
     listas: Listas,
-) -> tuple[dict, dict]:
-    origenes_actuales = (actual or {}).get("origenes") or {}
-    values: dict[str, Any] = {}
-    origenes: dict[str, str] = {}
-    aplicables = {c.nombre for c in campos_de(prod.tipo)}
-    if normalize.titulo_freedos(prod.descripcion):
-        ml, combo = ({k: v for k, v in s.items() if k not in CAMPOS_DEL_SISTEMA} for s in (ml, combo))
-    for campo in NOMBRES:
-        if origenes_actuales.get(campo) in ORIGENES_A_MANO:
-            values[campo] = actual.get(campo)
-            origenes[campo] = origenes_actuales[campo]
-            continue
-        values[campo] = None
-        if campo not in aplicables:
-            continue
-        for origen, source in ((ORIGEN_ML, ml), (ORIGEN_NOMBRE_ERP, nombre), (ORIGEN_COMBO, combo)):
-            value = source.get(campo)
-            if value is None:
-                continue
-            if POR_NOMBRE[campo].tipo == CATEGORICO:
-                value = listas.resolver(campo, str(value)[:MAX_VALOR_LENGTH])
-            values[campo] = value
-            origenes[campo] = origen
-            break
-    return values, origenes
+) -> tuple[dict[str, Any], dict[str, str]]:
+    """The product's own (values, origins), from its sources in the order this module's docstring gives. `base`: the
+    values of the base it is a variant of; `hereda`: it follows it, so what it had from it is not its own."""
+    fila = {c: (actual or {}).get(c) for c in NOMBRES}
+    guardados = (actual or {}).get("origenes") or {}
+    a_mano = {c: o for c, o in guardados.items() if o in ORIGENES_A_MANO}
+    nombre = normalize.nombre_erp_specs(prod.descripcion, prod.tipo)
+    combo = normalize.combo_specs(componentes) if prod.tipo == PC else {}
+    freedos = normalize.titulo_freedos(prod.descripcion)
+
+    codigo, pantalla, ajenos = {}, {}, set(CAMPOS_DEL_SISTEMA) if freedos else set()
+    if vinculo is not None:
+        codigo = {c: v for c, v in (vinculo.dice or {}).items() if c not in ajenos}
+        pantalla = {c: base.get(c) for c in _PANTALLA if base.get(c) is not None}
+
+    def sin_ajenos(specs: dict) -> dict:
+        return {c: v for c, v in specs.items() if c not in ajenos}
+
+    decide = precedencia.lo_que_decide(nombre, [sin_ajenos(c.specs) for c in candidatos])
+
+    vivas = [sin_ajenos(c.specs) for c in candidatos if not c.cerrada]
+
+    def leido(aviso: normalize.CandidatoMl) -> dict:
+        specs, manda = sin_ajenos(aviso.specs), decide
+        if aviso.cerrada:
+            manda = precedencia.lo_que_decide_ante_una_cerrada(nombre, decide, specs, vivas)
+        return precedencia.sin_contradecir_el_titulo(specs, manda)
+
+    winner = normalize.ganador(candidatos)
+    ml = leido(winner) if winner else {}
+    disputa = precedencia.en_disputa(leido(c) for c in candidatos)
+    firme = {c: v for c, v in ml.items() if c not in disputa}
+    de_ml = precedencia.sin_contradecir_el_titulo(
+        sin_ajenos({c: fila[c] for c, o in guardados.items() if o == ORIGEN_ML and fila.get(c) is not None}),
+        decide if vivas or not candidatos else nombre,
+    )
+    de_la_familia = (ORIGEN_BASE, ORIGEN_CODIGO) if vinculo is not None and hereda else ()
+    resto = {
+        c: o
+        for c, o in guardados.items()
+        if fila.get(c) is not None and c not in ajenos and o not in (*ORIGENES_A_MANO, *de_la_familia)
+    }
+    if vinculo is not None:
+        ml, firme = ({c: v for c, v in s.items() if c not in _PANTALLA} for s in (ml, firme))
+
+    def de(origen: str, specs: dict) -> precedencia.Fuente:
+        return {c: origen for c, v in specs.items() if v is not None}, specs
+
+    values, origenes = precedencia.elegir(
+        (
+            (a_mano, {c: fila.get(c) for c in a_mano}),
+            de(ORIGEN_CODIGO, codigo),
+            de(ORIGEN_BASE, pantalla),
+            de(ORIGEN_ML, firme),
+            de(ORIGEN_ML, de_ml),
+            de(ORIGEN_NOMBRE_ERP, nombre),
+            de(ORIGEN_COMBO, {c: v for c, v in combo.items() if c not in ajenos}),
+            (resto, {**{c: fila[c] for c in resto}, **{c: fila[c] for c in a_mano}}),
+        ),
+        de(ORIGEN_ML, ml),
+        [c.nombre for c in campos_de(prod.tipo)],
+    )
+    for campo, value in values.items():
+        if value is not None and campo not in a_mano and POR_NOMBRE[campo].tipo == CATEGORICO:
+            values[campo] = listas.resolver(campo, str(value)[:MAX_VALOR_LENGTH])
+    return {c: values.get(c) for c in NOMBRES}, origenes
+
+
+def _para_sus_variantes(
+    values: Mapping[str, Any], origenes: Mapping[str, str], ads: list[normalize.CandidatoMl]
+) -> tuple[Mapping[str, Any], Mapping[str, str]]:
+    """What a base passes on: all but a VA panel none of its ads says. HP's "SVA" used to be read as VA, and what a
+    base already has stays there until a person corrects it (owner, 29/12)."""
+    if values.get("pantalla_panel") != "VA" or origenes.get("pantalla_panel") != ORIGEN_ML:
+        return values, origenes
+    if any(ad.specs.get("pantalla_panel") == "VA" for ad in ads):
+        return values, origenes
+    return {**values, "pantalla_panel": None}, origenes
 
 
 def _pulgadas(values: dict, completo: dict) -> None:
@@ -377,36 +441,40 @@ def calcular(
     actuales = filas(db, pedidos | {v.base for v in vinculos.values()}, bloquear=not solo_lectura)
 
     prods = [todos[i] for i in sorted(pedidos, key=lambda i: (familias.profundidad(i), i))]
-    candidatos = _ml_candidatos(db, prods)
+    # Their bases' ads too: `_para_sus_variantes` looks at them.
+    candidatos = _ml_candidatos(db, [*prods, *(todos[b] for b in {v.base for v in vinculos.values()} - pedidos)])
     componentes = _componentes(db, prods)
     listas = Listas(db, solo_lectura=solo_lectura)
     hechos: dict[int, Calculo] = {}
     for prod in prods:
-        winner = normalize.ganador(candidatos.get(prod.item_id, []))
-        ml = winner.specs if winner else {}
-        nombre = normalize.nombre_erp_specs(prod.descripcion, prod.tipo)
-        if winner and winner.cerrada:
-            ml = normalize.sin_contradecir(ml, nombre)
-        combo = normalize.combo_specs(componentes.get(prod.item_id, [])) if prod.tipo == PC else {}
         actual = actuales.get(prod.item_id)
-        values, origenes = _merge(prod, actual, ml, nombre, combo, listas)
         vinculo = vinculos.get(prod.item_id)
         aprobada = prod.item_id in heredan
         hereda = actual is None or actual["hereda"] or aprobada
+        base: tuple[dict, dict] = ({}, {})
+        if vinculo is not None and vinculo.base in hechos:
+            base = (hechos[vinculo.base].values, hechos[vinculo.base].origenes)
+        elif vinculo is not None:
+            base = (actuales[vinculo.base], actuales[vinculo.base].get("origenes") or {})
+        if vinculo is not None:
+            base = _para_sus_variantes(*base, candidatos.get(vinculo.base, []))
+        ads = candidatos.get(prod.item_id, [])
+        values, origenes = _propios(
+            prod, actual, ads, componentes.get(prod.item_id, []), vinculo, base[0], hereda, listas
+        )
         if vinculo is not None and hereda:
-            if vinculo.base in hechos:
-                base = (hechos[vinculo.base].values, hechos[vinculo.base].origenes)
-            else:
-                fila = actuales[vinculo.base]
-                base = (fila, fila.get("origenes") or {})
             heredado = heredar(vinculo, base, (values, origenes), freedos=normalize.titulo_freedos(prod.descripcion))
-            guardados = (actual or {}).get("origenes") or {}  # `origenes` is computed anew: it never says it follows
+            guardados = (actual or {}).get("origenes") or {}
             if aprobada or not _pierde_lo_manual(guardados, heredado[1]):
                 values, origenes = heredado
             else:
                 hereda = False
         _pulgadas(values, values)
-        fuente_mla = winner.mla if winner and any(o == ORIGEN_ML for o in origenes.values()) else None
+        winner = normalize.ganador(ads)
+        de_ml = [c for c, o in origenes.items() if o == ORIGEN_ML]
+        fuente_mla = (actual or {}).get("fuente_mla") if de_ml else None  # what stayed was read from that ad
+        if winner and any(winner.specs.get(c) is not None for c in de_ml):
+            fuente_mla = winner.mla
         hechos[prod.item_id] = Calculo(prod, vinculo, actual, values, origenes, fuente_mla, hereda)
     return list(hechos.values())
 

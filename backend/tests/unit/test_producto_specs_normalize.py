@@ -78,12 +78,18 @@ class TestMlCategories:
 
     @pytest.mark.parametrize(
         ("raw", "panel"),
-        [("IPS LCD", "IPS"), ("LCD/LED", "LED"), ("LCD LED SVA", "VA"), ("TN", "TN"), ("OLED", "OLED")],
+        [
+            ("IPS LCD", "IPS"),
+            ("LCD/LED", "LED"),
+            ("LCD VA", "VA"),
+            ("TN", "TN"),
+            ("OLED", "OLED"),
+        ],
     )
     def test_panel_types(self, raw, panel):
         assert ml(attr("DISPLAY_TYPE", raw))["pantalla_panel"] == panel
 
-    @pytest.mark.parametrize("raw", ["FHD", "pantalla panorámica 16:9"])
+    @pytest.mark.parametrize("raw", ["FHD", "pantalla panorámica 16:9", "LCD LED SVA"])
     def test_a_panel_that_is_not_a_panel_type_is_left_empty(self, raw):
         assert "pantalla_panel" not in ml(attr("DISPLAY_TYPE", raw))
 
@@ -455,6 +461,11 @@ def test_a_disk_without_its_unit():
     assert (specs["ram_gb"], specs["disco_gb"], specs["disco_tipo"]) == (8, 256, "SSD")
 
 
+def test_an_i3_n305_names_its_line():
+    specs = n.nombre_erp_specs("NB HP 250 G10 I3-N305 8GB D4 256GB FDOS", NOTEBOOK)
+    assert (specs["cpu_marca"], specs["cpu_linea"], specs["cpu_modelo"]) == ("Intel", "Core i3", "N305")
+
+
 def test_there_is_no_rtx_1650():
     assert n.nombre_erp_specs("NB BANGHO I5-12500H RTX1650 16GB", NOTEBOOK)["gpu_modelo"] == "GTX 1650"
     assert n.nombre_erp_specs("NB X I5-12500H RTX3050 16GB", NOTEBOOK)["gpu_modelo"] == "RTX 3050"
@@ -464,6 +475,7 @@ def test_there_is_no_rtx_1650():
     ("uno", "otro", "mismo"),
     [
         ("1115", "1115G4", True),
+        ("210", "210H", True),
         ("111G4", "1115G4", True),  # a digit missing
         ("562U", "5625U", True),
         ("225U", "225U", True),
