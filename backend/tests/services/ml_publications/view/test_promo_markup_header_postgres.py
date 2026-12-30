@@ -18,6 +18,7 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.orm import sessionmaker
 
+from app.routers import ml_promotions
 from app.routers.ml_promotions import CatalogCompetitorPrice, _enrich_competitors_markup_sell_in_out
 from app.services.envio_real_service import CostosEnvio
 from app.services.ml_orders_ingestion.tp_cost_resolver import CostoTpHoy
@@ -337,6 +338,19 @@ class TestCostosTp:
             assert stored.markup is None and stored.markup_sell_in_out is None
         else:
             assert stored.markup == pytest.approx(markup_service.compute_detail(db, db, MLA, tp=tick).breakdown.markup)
+
+    def test_a_store_that_cannot_be_read_leaves_no_markup_and_the_session_usable(
+        self, conn, db, tick, monkeypatch
+    ) -> None:
+        def broken(db, item_ids, tp):
+            db.execute(text("SELECT * FROM no_such_table"))
+
+        monkeypatch.setattr(ml_promotions, "publicaciones_tp", broken)
+        _seed(conn, {**LISTS["nine_by_tag"], "official_store_id": self.TP_STORE})
+        stored = CatalogCompetitorPrice(price=HEADER_PRICE, price_ars=HEADER_PRICE, markup=99.0)
+        _enrich_competitors_markup_sell_in_out(db, MLA, [stored], tick)
+        assert stored.markup is None and stored.markup_sell_in_out is None  # never the costo SI one under the tick
+        assert db.execute(text("SELECT 1")).scalar() == 1
 
     def test_catalog_competition_of_another_store_keeps_its_stored_markup(self, conn, db, tick) -> None:
         _seed(conn, {**LISTS["nine_by_tag"], "official_store_id": 57997})

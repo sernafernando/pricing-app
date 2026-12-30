@@ -76,6 +76,9 @@ class UnitInputs:
     tipo_cambio: Optional[float] = None
     # Why the unit has no markup when it has no cost ("Costos TP": which cost is missing).
     reason_sin_costo: str = REASON_SIN_COSTO
+    # The rate a USD Costo TP was converted to pesos with ("Costos TP"): ahead of the screen's, so the markup is over
+    # the very pesos its cell shows. None for a costo SI.
+    tipo_cambio_costo_tp: Optional[float] = None
 
 
 @dataclass(frozen=True)
@@ -144,11 +147,11 @@ class UnitBreakdown:
 
 
 def usd_rate(ctx: PricingContext, inputs: UnitInputs) -> Optional[float]:
-    """The rate a USD unit cost converts at: the screen's (`ctx`, the rest of it converts at it), else the costo SI
-    reader's; None for an ARS cost or when neither has one."""
+    """The rate a USD unit cost converts at: a Costo TP's own, else the screen's (`ctx`, the rest of it converts at it),
+    else the costo SI reader's; None for an ARS cost or when none has one."""
     if moneda_de(inputs.moneda_costo) != "USD":
         return None
-    return ctx.tipo_cambio_usd or inputs.tipo_cambio or None
+    return inputs.tipo_cambio_costo_tp or ctx.tipo_cambio_usd or inputs.tipo_cambio or None
 
 
 @lru_cache(maxsize=4096)

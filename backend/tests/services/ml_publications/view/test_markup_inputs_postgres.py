@@ -200,6 +200,7 @@ class TestUnitInputsLayout:
             "promo_revenue",
             "tipo_cambio",
             "reason_sin_costo",
+            "tipo_cambio_costo_tp",
         )
 
 

@@ -34,6 +34,7 @@ from pydantic import (
     field_validator,
     model_validator,
 )
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.api.costos_tp import costos_tp_ask
@@ -462,11 +463,20 @@ def _enrich_competitors_markup_sell_in_out(
 
     The stored `markup` is over the costo SI. With "Costos TP" on, a TP store
     publication's is computed here over its Costo TP, and none is shown when it
-    cannot be (never the stored one under the tick).
+    cannot be, its store unread included (never the stored one under the tick).
     """
     if not competitors:
         return
-    sobre_tp = costos_tp is not None and mla in publicaciones_tp(db, [mla], costos_tp)
+    sobre_tp = False
+    if costos_tp is not None:
+        try:
+            with db.begin_nested():  # a failed read leaves the request session usable
+                sobre_tp = mla in publicaciones_tp(db, [mla], costos_tp)
+        except SQLAlchemyError:
+            logger.exception("Costos TP: the store of %s could not be read", mla)
+            for competitor in competitors:
+                competitor.markup = competitor.markup_sell_in_out = None
+            return
     context = _resolve_pricing_context(db, mla, costos_tp if sobre_tp else None)
     if sobre_tp:
         for competitor in competitors:

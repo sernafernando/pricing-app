@@ -274,7 +274,8 @@ def _over_costo_tp(unit: UnitInputs, costos: Optional[Mapping[int, CostoTp]]) ->
         unit,
         costo=None if cost is None else cost.amount,
         moneda_costo=None if cost is None else cost.currency,
-        tipo_cambio=None if cost is None else cost.tipo_cambio,
+        tipo_cambio=None,
+        tipo_cambio_costo_tp=None if cost is None else cost.tipo_cambio,
         reason_sin_costo=REASON_SIN_COSTO_TP,
     )
 

@@ -98,11 +98,26 @@ def test_only_the_tp_store_goes_over_its_costo_tp(client, pg, analyst, pricing, 
         "costo_ars": TP_COST,
         "es_lista_gbp": True,
     }
+    assert off["MLA1"]["markup_siso"]["worst"] == _markup(SI[70])  # no sell in / sell out here: the plain markup
+    assert on["MLA1"]["markup_siso"]["worst"] == _markup(TP_COST)
     assert on["MLA1"]["costo"] == off["MLA1"]["costo"]  # the costo SI stays in view
     for mla in ("MLA2", "MLA4"):  # the same product in Gauss's store, and without a store
         assert on[mla] == off[mla]
         assert "costo_tp" not in on[mla]
     assert len(costos) == 1  # one read for the page
+
+
+def test_a_usd_costo_tp_is_priced_at_the_rate_its_cell_shows(client, pg, analyst, pricing, costos, monkeypatch) -> None:
+    usd = CostoTpHoy(40, "USD", 1500, 60000, "lista8")  # the screen's own rate is another one
+    monkeypatch.setattr(costo_tp, "costos_hoy", lambda db, ids: {70: usd})
+    seed_rows(pg, fill)
+    seed_rows(pg, lambda conn: seed.add_usd_rate(conn, 900, "2026-01-01"))
+    row = rows(client, analyst, costos_tp="true")["MLA1"]
+    assert (row["costo_tp"]["tipo_cambio"], row["costo_tp"]["costo_ars"]) == (1500, 60000)
+    assert row["markup"]["worst"] == _markup(60000)
+    detail = client.get(f"{VIEW}/items/MLA1", headers=analyst, params={"costos_tp": "true"}).json()
+    breakdown = detail["markup_breakdown"]
+    assert (breakdown["costo_ars"], breakdown["tipo_cambio"], breakdown["moneda_costo"]) == (60000, 1500, "USD")
 
 
 def test_without_the_tick_nothing_changes_nor_is_read(client, pg, analyst, pricing, costos) -> None:
