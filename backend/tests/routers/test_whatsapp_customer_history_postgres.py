@@ -938,5 +938,22 @@ def test_a_pm_reads_only_their_part_of_a_note(db, ask, grant, active_user):
     assert ([r["amount"] for r in page["rows"]], page["total"]) == ([1000.0], 1000.0)
     _gbp(db, 7003, date(2026, 11, 20), "7500", "Nc", items=(1, 2))
     page = ask("ml")
-    assert "7500" not in str(page) and "8000" not in str(page)
+    # Not the note of the other brand, nor the whole amount of the one that mixes both.
+    assert [r["amount"] for r in page["rows"]] == [-1000.0, 1000.0]
     assert _summary(page) == (0.0, 0, None)
+
+
+def test_a_pm_reads_their_own_note_and_the_rest_of_their_part(db, ask, grant, active_user):
+    grant("ml")
+    _product(db, 1, "MIA")
+    _product(db, 2, "AJENA")
+    db.add(MarcaPM(marca="MIA", categoria="CAT", usuario_id=active_user.id))
+    db.flush()
+    n = _ml(db, items=((1, 1, "1000"), (2, 1, "7000")), invoice_to=None)
+    _gbp(db, 7001, date(2026, 11, 16), "8000", items=(1, 2), mlo_id=n)
+    _gbp(db, 7002, date(2026, 11, 18), "300", "Nc", items=(1,))
+    page = ask("ml")
+    assert ([r["amount"] for r in page["rows"]], page["total"]) == ([-300.0, 1000.0], 700.0)
+    _gbp(db, 7003, date(2026, 11, 20), "7700", "Nc", items=(1, 2))
+    page = ask("ml")
+    assert ([r["amount"] for r in page["rows"]], _summary(page)) == ([-700.0, -300.0, 1000.0], (0.0, 0, None))

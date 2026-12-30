@@ -501,7 +501,7 @@ def _with_credits(r: _Reading, source: Source, rows: list[Row]) -> list[Row]:
         rows = [x for x in rows if x.key not in taken]
         rows += _documents(r, group, mine, bool(adding)) if whole else _partly(r, group, mine, adding, limited)
     for n in alone:
-        if source != "ml" or r.brands is None or _all_visible(r, n):
+        if source != "ml" or r.brands is None or _visible_items(r, n) == n.items != set():
             rows.append(_note_row(n, sums=_lowers(n)))
     return rows
 
@@ -556,27 +556,30 @@ def _partly(r: _Reading, group: list[credits.Document], mine: list[Row], adding:
     full = off >= billed - credits.CENTS
     seen = sum((x.amount or zero for x in mine), zero)
     adds = sum((x.amount or zero for x in adding), zero)
-    if limited and not full:
-        notes = [n for n in notes if _all_visible(r, n)]
-        off = min(off, sum((n.total for n in notes), zero))
+    own = [n for n in notes if limited and _visible_items(r, n) == n.items != set()]
+    of_own = sum((n.total for n in own), zero)
+    if limited:
+        # A PM never reads the amount of other brands: of a note that mixes them, only what is left of their part, and
+        # only when the sale is credited in full.
+        mixed = [n for n in notes if n not in own and (not n.items or _visible_items(r, n))]
+        notes = own + (mixed[:1] if full and of_own < seen else [])
+        off = min(off, of_own)
     lower = adds if full else min(adds, max(zero, off - (seen - adds)))
     rows = [replace(x, credited=full, tags=(*x.tags, _credit_tag(group[0]))) for x in mine]
     for n in notes:
-        # A PM never reads the amount of other brands.
-        amount = min(n.total, seen) if limited else n.total
-        row = _note_row(n, sums=lower > 0)
-        rows.append(replace(row, amount=-amount, adds=-lower))
-        lower = zero
+        amount = n.total if not limited or n in own else seen - of_own
+        part = lower if n is notes[-1] else min(lower, amount)
+        rows.append(replace(_note_row(n, sums=part > 0), amount=-amount, adds=-part))
+        lower -= part
     return rows
 
 
-def _all_visible(r: _Reading, note: credits.Document) -> bool:
-    """Every product of the note is of the PM's brands."""
+def _visible_items(r: _Reading, note: credits.Document) -> set[int]:
+    """The products of the note that are of the PM's brands."""
     products = r.db.execute(
         select(ProductoERP.item_id, ProductoERP.marca, ProductoERP.categoria).where(ProductoERP.item_id.in_(note.items))
     )
-    mine = {i for i, brand, category in products if ((brand or "").upper(), (category or "").upper()) in r.brands}
-    return bool(note.items) and note.items <= mine
+    return {i for i, brand, category in products if ((brand or "").upper(), (category or "").upper()) in r.brands}
 
 
 # --- Mercado Libre ---
