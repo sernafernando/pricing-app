@@ -46,7 +46,7 @@ const ANSWERS = {
   '/whatsapp/chats/1/history': { generic: false, sources: ['fuera'] },
   '/whatsapp/chats/1/history/fuera': {
     rows: [
-      { key: 'fuera:2', day: '2026-12-18', title: 'Factura A 0001-00001234', amount: 1245300, detail: ['5 productos'], tags: [{ text: 'Misma venta, refacturada', tone: 'neutro' }], doubt: null, void: false },
+      { key: 'fuera:2', day: '2026-12-18', title: 'Factura A 0001-00001234', amount: 1245300, detail: ['5 productos', 'Reemplaza a la Factura A 0001-00001200'], tags: [{ text: 'Misma venta, refacturada', tone: 'neutro' }], doubt: null, void: false },
       { key: 'fuera:1', day: '2026-11-27', title: 'Factura A 0001-00001190', amount: 386900, detail: ['1 producto'], tags: [], doubt: null, void: false },
     ],
     count: 2, total: 1632200, purchases: 2, last_purchase: '2026-12-18',
@@ -136,6 +136,18 @@ describe.each([[1366, 768, 'light'], [1440, 900, 'dark'], [390, 844, 'light'], [
     await expect.element(customer.getByText('Factura A 0001-00001234')).toBeInTheDocument();
     for (const el of customer.element().querySelectorAll('*')) expect(el.getBoundingClientRect().right).toBeLessThanOrEqual(outer.right);
     await shot('3-cliente');
+    await customer.getByRole('button', { name: 'Ver todo' }).click();
+    await expect.element(page.getByText('Reemplaza a la Factura A 0001-00001200')).toBeVisible();
+    const all = document.querySelector('.modal-tesla');
+    const at = all.getBoundingClientRect();
+    expect(at.right).toBeLessThanOrEqual(window.innerWidth);
+    // Over the floating window, not under it: what is touched at its corners and centre is the modal itself.
+    for (const [x, y] of [[at.left + 20, at.top + 20], [at.right - 20, at.bottom - 20], [(at.left + at.right) / 2, (at.top + at.bottom) / 2]]) {
+      expect(all.contains(document.elementFromPoint(x, y))).toBe(true);
+    }
+    await shot('3b-ver-todo');
+    all.querySelector('button').click();
+    await expect.poll(() => document.querySelector('.modal-tesla')).toBeNull();
     await customer.getByRole('button', { name: 'Cerrar panel del cliente' }).click();
 
     await win().getByRole('button', { name: 'Minimizar' }).click();
