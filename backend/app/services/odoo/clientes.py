@@ -17,12 +17,12 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
 
-from sqlalchemy import text
+from sqlalchemy import ColumnElement, or_, text, update
 from sqlalchemy.orm import Session
 
 from app.core.database import get_background_db
 from app.models.notificacion import SeveridadNotificacion
-from app.models.odoo_cliente import OdooCliente
+from app.models.odoo_cliente import ODOO_PENDIENTE, OdooCliente
 from app.services.notificacion_service import crear_notificaciones_para_permisos
 from app.services.odoo import own_key
 from app.services.odoo.credenciales import PERMISO_GESTIONAR
@@ -68,10 +68,33 @@ def valores_partner(fila: OdooCliente) -> dict[str, Any]:
     return valores
 
 
+def of_a_person() -> ColumnElement[bool]:
+    """A person created it, also one who was deleted since (`leave_without_person`), and not the orders of Tienda Nube."""
+    return or_(
+        OdooCliente.creado_por_usuario_id.is_not(None),
+        OdooCliente.odoo_ultimo_error == own_key.WithoutKey.__name__,
+    )
+
+
+def leave_without_person(db: Session, usuario_id: int) -> None:
+    """Before deleting this user: the customers they created that are not in Odoo yet wait for somebody to take them
+    (`customer_edits.take`). Without this mark, no creator would read as nobody's. Does not commit."""
+    db.execute(
+        update(OdooCliente)
+        .where(OdooCliente.creado_por_usuario_id == usuario_id, OdooCliente.odoo_estado == ODOO_PENDIENTE)
+        .values(odoo_ultimo_error=own_key.WithoutKey.__name__)
+        .execution_options(synchronize_session=False)
+    )
+
+
 def person_for(fila: OdooCliente) -> Optional[int]:
     """Who created this customer: it goes to Odoo with their key. None, the system operator's: `own_key` is off, or nobody
-    created it (the orders of Tienda Nube)."""
-    return fila.creado_por_usuario_id if own_key.is_on() else None
+    created it (the orders of Tienda Nube). `WithoutKey` when that person was deleted."""
+    if not own_key.is_on():
+        return None
+    if fila.creado_por_usuario_id is None and fila.odoo_ultimo_error == own_key.WithoutKey.__name__:
+        raise own_key.WithoutKey(own_key.LOST)
+    return fila.creado_por_usuario_id
 
 
 def pasar(valores: dict[str, Any], usuario_id: Optional[int]) -> int:
@@ -112,7 +135,8 @@ def registrar_fallo(db: Session, fila: OdooCliente, exc: Exception) -> None:
                 tipo=TIPO_AVISO,
                 mensaje=(
                     f"El cliente {fila.pricing_cust_id} no pasa a Odoo: la clave de Odoo de quien lo creó dejó de "
-                    "funcionar. Pasa solo, a su nombre, cuando tenga una nueva."
+                    "funcionar. Pasa solo, a su nombre, cuando tenga una nueva, o alguien que cree clientes abre la ficha y "
+                    "toca Pasarlo a mi nombre."
                 ),
                 severidad=SeveridadNotificacion.WARNING,
             )

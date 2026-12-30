@@ -20,7 +20,8 @@ first full load turns it on (`is_on`).
 - The addon never changes the email of a contact with an Odoo user, whose password is reset with it. The bell tells it once
   (`KEPT_EMAIL`), and each run asks again, until an administrator makes both equal in Odoo.
 - With `own_key` on, one that a person created in Pricing is made in Odoo by its own queue (`odoo.clientes`), with that
-  person's key, never by the load.
+  person's key, never by the load. And what a person changed in one that is there waits for that person's key
+  (`customer_edits`): meanwhile the rest of that customer goes without it.
 """
 
 from __future__ import annotations
@@ -29,8 +30,8 @@ import logging
 import time
 from array import array
 from collections import Counter
-from collections.abc import Callable, Iterable, Iterator, Sequence, Set
-from contextlib import contextmanager
+from collections.abc import Callable, Container, Iterable, Iterator, Sequence, Set
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from enum import IntEnum
@@ -46,13 +47,22 @@ from app.models.cliente_contacto import ClienteContacto
 from app.models.configuracion import Configuracion
 from app.models.notificacion import SeveridadNotificacion
 from app.models.odoo_cliente import ODOO_CREADO, ODOO_PENDIENTE, AltaClienteEnCurso, OdooCliente
+from app.models.odoo_customer_edit import OdooCustomerEdit
 from app.models.tb_customer import TBCustomer
 from app.models.venta_pedido import VentaPedido
 from app.services.clientes_condicion_iva import COMP_ID, condicion_iva_efectiva
 from app.services.odoo import own_key
 from app.services.notificacion_service import crear_notificaciones_para_permisos
-from app.services.odoo.clientes import MODELO, TIPO_AVISO
-from app.services.odoo.clientes_reglas import Customer, FiscalIds, block, fingerprint, odoo_values, read_document
+from app.services.odoo.clientes import MODELO, TIPO_AVISO, of_a_person
+from app.services.odoo.clientes_reglas import (
+    Customer,
+    FiscalIds,
+    block,
+    contact_values,
+    fingerprint,
+    odoo_values,
+    read_document,
+)
 from app.services.odoo.credenciales import PERMISO_GESTIONAR
 from app.services.odoo.cumpleanos import identidad_sistema
 from app.services.odoo.facturas import CODIGO_CONDICION, CODIGO_DOCUMENTO
@@ -69,6 +79,9 @@ TIMEOUT = 120.0
 # Odoo is one process: between batches the people using it get their turn.
 PAUSE = 0.5
 RUN_LOCK_KEY = 84_217_043  # next free key of the project's 84_217_xxx series
+TURN_LOCK_KEY = 84_217_044  # next free key of the same series
+# `sent_hash` of one that went without what a person changed: like no other, so it is compared again.
+IN_PART = "in_part"
 SWITCH = "odoo.clientes_carga"
 ON = "activa"
 # More changes than this at once in customers already in Odoo are a broken source, not work to do.
@@ -254,10 +267,26 @@ def _of_a_person(db: Session, ids: Sequence[int]) -> set[int]:
     theirs = select(_O.c.pricing_cust_id).where(
         _O.c.pricing_cust_id.in_(ids),
         _O.c.origen == "alta",
-        _O.c.creado_por_usuario_id.is_not(None),
+        of_a_person(),
         _O.c.odoo_partner_id.is_(None),
     )
     return set(db.scalars(theirs))
+
+
+def _changed_by_a_person(db: Session, customers: Sequence[Customer]) -> dict[int, set[str]]:
+    """The fields that go with the key of who changed them, of each of these that is in Odoo. Not one that has another
+    value by now: GBP changed it afterwards."""
+    if not own_key.edits_on():
+        return {}
+    values = {c.pricing_cust_id: contact_values(c) for c in customers}
+    edits = select(OdooCustomerEdit.pricing_cust_id, OdooCustomerEdit.field, OdooCustomerEdit.value).join(
+        _O, and_(_O.c.pricing_cust_id == OdooCustomerEdit.pricing_cust_id, _O.c.odoo_partner_id.is_not(None))
+    )
+    found: dict[int, set[str]] = {}
+    for number, name, value in db.execute(edits.where(OdooCustomerEdit.pricing_cust_id.in_(values))):
+        if (values[number][name] or "") == value:
+            found.setdefault(number, set()).add(name)
+    return found
 
 
 # --- Odoo side -----------------------------------------------------------------------------------------------------
@@ -337,6 +366,17 @@ def _lock() -> Iterator[None]:
         if not db.execute(text("SELECT pg_try_advisory_xact_lock(:key)"), {"key": RUN_LOCK_KEY}).scalar():
             raise AnotherRun("another odoo.clientes_carga run is in progress")
         yield
+
+
+@contextmanager
+def turn() -> Iterator[Session]:
+    """One at a time, a batch of the load or what a person changed: each one reads and sends within its turn, so an older
+    value never arrives after a newer one. Its session waits through the call to Odoo, as in `_lock`."""
+    with get_background_db() as db:
+        db.execute(text("SET LOCAL idle_in_transaction_session_timeout = 0"))
+        db.execute(text(f"SET LOCAL statement_timeout = '{int(TIMEOUT) + 60}s'"))
+        db.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": TURN_LOCK_KEY})
+        yield db
 
 
 def is_on(db: Session) -> bool:
@@ -449,9 +489,13 @@ def _record(customer: Customer) -> dict[str, Any]:
 
 
 def _save(
-    sent: Sequence[tuple[Customer, int, bool]], started: Optional[datetime], kept_email: Set[int] = frozenset()
+    sent: Sequence[tuple[Customer, int, bool]],
+    started: Optional[datetime],
+    in_part: Container[int],
+    kept_email: Set[int] = frozenset(),
 ) -> None:
-    """The customers Odoo accepted: `(customer, contact id, whether it was created now)`; `kept_email`, all but that."""
+    """The customers Odoo accepted: `(customer, contact id, whether it was created now)`. `in_part`: the ones that went
+    without something; `kept_email`: the ones whose email Odoo did not change."""
     now = datetime.now(UTC)
     rows = [
         {
@@ -459,8 +503,12 @@ def _save(
             "odoo_partner_id": contact_id,
             "odoo_estado": ODOO_CREADO,
             "odoo_ultimo_error": KEPT_EMAIL if customer.pricing_cust_id in kept_email else None,
-            # Never equal to what it has now, so the next run asks again.
-            "sent_hash": KEPT_EMAIL if customer.pricing_cust_id in kept_email else _hash(customer),
+            # Neither mark is ever equal to what it has now, so the next run asks again.
+            "sent_hash": KEPT_EMAIL
+            if customer.pricing_cust_id in kept_email
+            else IN_PART
+            if customer.pricing_cust_id in in_part
+            else _hash(customer),
             "synced_at": now,
             "load_run": started,
             "created_by_load": created,
@@ -519,16 +567,31 @@ def _tell_kept_email(db: Session, numbers: Set[int]) -> None:
 
 def _send(odoo: _Odoo, ids: Sequence[int], fiscal: FiscalIds, started: Optional[datetime], summary: Summary) -> None:
     """`started`: the run they are of, None for one that goes alone, which undoing a run leaves."""
+    with turn() if own_key.edits_on() else nullcontext():
+        _send_now(odoo, ids, fiscal, started, summary)
+
+
+def _send_now(
+    odoo: _Odoo, ids: Sequence[int], fiscal: FiscalIds, started: Optional[datetime], summary: Summary
+) -> None:
     with get_background_db() as db:
         customers = read_customers(db, ids)  # again: the plan may be hours old
         being_created = _being_created(db, customers)
-        of_a_person = _of_a_person(db, ids)
+        by_a_person = _of_a_person(db, ids)
+        changed = _changed_by_a_person(db, customers)
     summary.waiting |= being_created
-    summary.of_a_person |= of_a_person
-    customers = [c for c in customers if c.pricing_cust_id not in being_created | of_a_person]
+    summary.of_a_person |= by_a_person
+    customers = [c for c in customers if c.pricing_cust_id not in being_created | by_a_person]
     if not customers:
         return
-    values = [odoo_values(c, fiscal) for c in customers]
+    values = [
+        {
+            name: value
+            for name, value in odoo_values(c, fiscal).items()
+            if name not in changed.get(c.pricing_cust_id, ())
+        }
+        for c in customers
+    ]
     answers = odoo.load(values)
     accepted, kept_email = [], set()
     for customer, answer in zip(customers, answers, strict=True):
@@ -541,7 +604,7 @@ def _send(odoo: _Odoo, ids: Sequence[int], fiscal: FiscalIds, started: Optional[
         summary.created += bool(answer["created"])
         summary.updated += not answer["created"]
     if accepted:
-        _save(accepted, started, kept_email)
+        _save(accepted, started, changed, kept_email)
     summary.kept_email |= kept_email
 
 

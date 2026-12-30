@@ -190,6 +190,10 @@ class Settings(BaseSettings):
     # (`services/odoo/own_key`) instead of the system operator's. It needs `pricing_bridge_invoice` 18.0.1.3.0 and
     # `pricing_bridge_links` 18.0.1.6.0. Turned on or off, restart the worker too, for the same.
     ODOO_SALES_OWN_KEYS_ON: bool = False
+    # What a person changes in a customer goes the same way (`services/odoo/customer_edits`). It needs the one above on,
+    # and `pricing_bridge_links` 18.0.1.7.0: before it, Odoo would refuse its group, and with it the whole sync of each
+    # person. The same script afterwards.
+    ODOO_CUSTOMER_EDITS_OWN_KEYS_ON: bool = False
 
     # ML Webhook Database (para consultar ml_previews directamente)
     ML_WEBHOOK_DB_URL: Optional[str] = None

@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict
 from typing import List, Optional
 from datetime import UTC, datetime, date
 import io
+from contextlib import nullcontext
 from dataclasses import asdict
 from openpyxl import Workbook
 from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
@@ -25,6 +26,7 @@ from app.models.tb_salesman import TBSalesman
 from app.schemas.cliente_contacto import VendedorClienteOut
 from app.services import cliente_contacto, clientes_condicion_iva, clientes_correcciones, clientes_gbp_sync
 from app.services.clientes_busqueda import condicion_busqueda
+from app.services.odoo import customer_edits
 from app.services.partner_tax import refresh as partner_tax_refresh
 from app.services.partner_tax import registry as partner_tax_registry
 
@@ -50,6 +52,17 @@ class CorreccionReemplazadaOut(BaseModel):
     editado_el: datetime
     editado_por: Optional[str] = None
     reemplazada_el: datetime
+
+
+class WaitingChangeOut(BaseModel):
+    # A field of the contact (name, email, phone, street, city, zip), or `creation`: the whole customer.
+    what: str
+    by: Optional[str] = None
+    # The key of who did it stopped working (or they were deleted): it waits until they have one, or somebody takes it.
+    without_key: bool
+    can_take: bool
+
+    model_config = ConfigDict(from_attributes=True)
 
 
 class ClienteResponse(BaseModel):
@@ -89,6 +102,8 @@ class ClienteResponse(BaseModel):
     correcciones_reemplazadas: list[CorreccionReemplazadaOut] = []
     # The card only: the IVA condition GBP has, when the one of this customer is ours (`fc_desc`) and not GBP's.
     condicion_en_gbp: Optional[str] = None
+    # The card only: what is not in Odoo yet, while each person's changes go with their own key.
+    waiting_changes: list[WaitingChangeOut] = []
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -346,6 +361,26 @@ def _vendedor_cliente(db: Session, cust_id: int, usuario: Usuario) -> Optional[V
     return VendedorClienteOut(**asdict(datos.vendedor)) if datos and datos.vendedor else None
 
 
+def _waiting_changes(db: Session, cust_id: int, usuario: Usuario) -> list[WaitingChangeOut]:
+    return [WaitingChangeOut.model_validate(w) for w in customer_edits.waiting(db, cust_id, usuario)]
+
+
+@router.post("/{cust_id}/waiting-changes/take", response_model=list[WaitingChangeOut])
+def take_waiting_changes(
+    cust_id: int,
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(require_algun_permiso([PERMISO_EDITAR, customer_edits.MAY_CREATE])),
+) -> list[WaitingChangeOut]:
+    """What waits for an Odoo key that stopped working goes in the caller's name: the changes with `clientes.editar`, the
+    creation with `clientes.crear`. Answers what still waits. 409 when there is nothing to take, 403 or 503
+    `sin_clave_odoo` without a key of their own."""
+    try:
+        customer_edits.take(db, cust_id, current_user)
+    except customer_edits.NothingToTake as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
+    return _waiting_changes(db, cust_id, current_user)
+
+
 @router.get("/{cust_id}", response_model=ClienteResponse)
 def obtener_cliente(
     cust_id: int,
@@ -433,6 +468,7 @@ def obtener_cliente(
         prli_id=result.prli_id,
         vendedor_cliente=_vendedor_cliente(db, result.cust_id, current_user) if comp_id == 1 else None,
         correcciones_reemplazadas=clientes_correcciones.reemplazadas(db, cust_id) if comp_id == 1 else [],
+        waiting_changes=_waiting_changes(db, cust_id, current_user) if comp_id == 1 else [],
     )
     _aplicar_condicion(db, respuesta)
     cuit = None
@@ -736,6 +772,8 @@ def actualizar_cliente(
     Solo permite editar: nombre, email, teléfonos, dirección, ciudad, código postal
     Cada campo corregido queda mientras GBP conserve el valor que tenía (`clientes_correcciones`)
     """
+    if comp_id == clientes_correcciones.COMP_ID:
+        customer_edits.require(db, current_user)
     corte = clientes_gbp_sync.leer_corte(db)  # commits: before locking the customer
     al_dia = clientes_gbp_sync.copia_al_dia(db)
     cliente = (
@@ -749,7 +787,10 @@ def actualizar_cliente(
         raise HTTPException(status_code=404, detail="Cliente no encontrado")
 
     # Actualizar solo los campos que vienen en el request
-    clientes_correcciones.registrar(db, cliente, datos.model_dump(exclude_unset=True), current_user.id, corte, al_dia)
+    recording = customer_edits.recording(db, cust_id, current_user.id)
+    with recording if comp_id == clientes_correcciones.COMP_ID else nullcontext():
+        cambios = datos.model_dump(exclude_unset=True)
+        clientes_correcciones.registrar(db, cliente, cambios, current_user.id, corte, al_dia)
     db.commit()
     db.refresh(cliente)
 
@@ -816,6 +857,7 @@ def actualizar_cliente(
         sm_name=result.sm_name,
         vendedor_cliente=_vendedor_cliente(db, result.cust_id, current_user) if comp_id == 1 else None,
         correcciones_reemplazadas=clientes_correcciones.reemplazadas(db, cust_id) if comp_id == 1 else [],
+        waiting_changes=_waiting_changes(db, cust_id, current_user) if comp_id == 1 else [],
     )
     _aplicar_condicion(db, respuesta)
     return respuesta

@@ -30,6 +30,8 @@ A failure records only the error's type and Odoo operation and backs off like th
 at most 6 h). The `MAX_INTENTOS`-th failure warns the `usuarios.gestionar_odoo`
 holders once (bell) and the row stops. With `own_key` on, one that a person created goes with their key: it does not
 stop, and while the key does not work it waits without counting.
+
+Third phase: what a person changed in a customer that is in Odoo, with their key (`services/odoo/customer_edits`).
 The Odoo phase does not run while Odoo or the system operator (`ODOO_SISTEMA_UID` / `ODOO_SISTEMA_KEY`) is not
 configured; the GBP phase still does.
 """
@@ -50,7 +52,7 @@ from app.services import clientes_alta as servicio_alta
 from app.services import whatsapp_alta
 from app.services.notificacion_service import crear_notificaciones_para_permisos
 from app.services.odoo import clientes as partner
-from app.services.odoo import own_key
+from app.services.odoo import customer_edits, own_key
 from app.services.odoo.credenciales import PERMISO_GESTIONAR
 from app.workers.context import JobResult, WorkerContext
 from app.workers.handlers.odoo_sync import LOTE, MAX_INTENTOS, _descripcion_error, backoff
@@ -74,7 +76,7 @@ def _postgres(db) -> bool:
 
 def _pendientes(db, ahora: datetime):
     # The hourly load leaves the ones a person created to this queue: those never stop.
-    goes_on = OdooCliente.creado_por_usuario_id.is_not(None) if own_key.is_on() else false()
+    goes_on = partner.of_a_person() if own_key.is_on() else false()
     return db.query(OdooCliente).filter(
         OdooCliente.odoo_estado == ODOO_PENDIENTE,
         OdooCliente.origen == "alta",  # one of GBP goes whole, by `odoo.on_choice`
@@ -121,7 +123,7 @@ def _cobrar(cust_id: int, exc: Exception) -> None:
         counted = fila.odoo_intentos
         partner.registrar_fallo(db, fila, exc)
         if fila.odoo_intentos == MAX_INTENTOS and counted != MAX_INTENTOS:
-            goes_on = partner.person_for(fila) is not None
+            goes_on = own_key.is_on() and fila.creado_por_usuario_id is not None
             crear_notificaciones_para_permisos(
                 db,
                 permisos_requeridos=[PERMISO_GESTIONAR],
@@ -358,7 +360,11 @@ class OdooClientesHandler:
                     hechos += 1
         if hechos or fallidos:
             logger.info("%s: created=%s failed=%s", HANDLER_NAME, hechos, fallidos)
-        return {"created": hechos, "failed": fallidos}
+        detalle = {"created": hechos, "failed": fallidos}
+        if own_key.edits_on():
+            seguir = lambda: datetime.now(timezone.utc) < ctx.deadline and not ctx.stop_requested()  # noqa: E731
+            detalle["edits"], detalle["edits_failed"] = customer_edits.drain(datetime.now(timezone.utc), LOTE, seguir)
+        return detalle
 
 
 handler = OdooClientesHandler()
