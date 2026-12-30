@@ -24,7 +24,7 @@ export default function VariableManager({ vars, people, usesOf, onChange }) {
       <div className={mail.actions}>
         <button type="button" className={mail.primaryButton} onClick={() => setView('new')}><Plus size={14} aria-hidden="true" /> Nueva variable</button>
       </div>
-      <p className={mail.hint}>Un nombre y un texto fijo. Escribí {'{'} en el chat, o ponela en una respuesta, y entra su texto. Si lo cambiás acá, cambia en todas.</p>
+      <p className={mail.hint}>Un nombre y un texto fijo. Escribí {'{'} en un chat o en un mail, o ponela en una respuesta rápida o en una plantilla, y entra su texto. Si lo cambiás acá, cambia en todas.</p>
       {error && <p className={styles.warn} role="alert">No se pudo borrar. Probá de nuevo.</p>}
       {vars.unread && (
         <p className={styles.warn} role="alert">

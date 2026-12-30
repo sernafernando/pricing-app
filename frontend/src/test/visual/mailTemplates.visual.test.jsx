@@ -28,6 +28,11 @@ vi.mock('../../hooks/useSSEChannel', () => ({ useSSEChannel: () => {} }));
 const SHOTS_DIR = import.meta.env.VITE_MAIL_CHIPS_SHOTS_DIR;
 const ROOT_ID = 'capturas-root';
 const plantilla = (t) => ({ subject: '', mine: true, for_me: true, can_edit: true, shared_by: null, user_ids: [], role_ids: [], ...t });
+const own = (v) => ({ mine: true, for_me: true, can_edit: true, shared_by: null, user_ids: [], role_ids: [], ...v });
+const VARIABLES = [
+  own({ id: 6, name: 'direccion', value: 'Av. Siempreviva 742, Planta Baja' }),
+  own({ id: 7, name: 'horario', value: 'Lunes a viernes de 9 a 18' }),
+];
 const PLANTILLAS = [
   plantilla({
     id: 1,
@@ -35,7 +40,8 @@ const PLANTILLAS = [
     subject: 'Presupuesto {numero_presupuesto}',
     body: 'Hola {nombre}:\n\nTe paso el presupuesto {numero_presupuesto} para {empresa}. Vale hasta el {vencimiento}.\n\nSaludos,\n{mi_nombre}',
   }),
-  plantilla({ id: 2, name: 'Pedido listo para retirar por el depósito, con horarios y dirección de entrega', body: 'x', role_ids: [4], user_ids: [7] }),
+  plantilla({ id: 2, name: 'Pedido listo para retirar por el depósito, con horarios y dirección de entrega', body: 'Te esperamos en {direccion}.', role_ids: [4], user_ids: [7], variables: [VARIABLES[0]],
+    own_variables: [{ id: 6, name: 'direccion', shared: null, to: ['Bruno Demo', 'rol Ventas'], user_ids: [7], role_ids: [4] }] }),
   plantilla({ id: 3, name: 'Bienvenida', body: 'x', mine: false, can_edit: false, shared_by: 'Marta Ríos' }),
 ];
 const DESTINOS = {
@@ -51,7 +57,9 @@ beforeEach(() => {
     if (url === '/mail/mis-buzones') return Promise.resolve({ data: [{ id: 1, direccion: 'ventas@example.com', nombre: 'Ventas' }] });
     if (url === '/mail/mensajes') return Promise.resolve({ data: { total: 0, no_leidos: 0, mensajes: [] } });
     if (url === '/mail/templates') return Promise.resolve({ data: PLANTILLAS });
-    if (url === '/mail/templates/recipients') return Promise.resolve({ data: DESTINOS });
+    if (url === '/text-variables') return Promise.resolve({ data: { my_name: null, variables: VARIABLES } });
+    if (url === '/mail/text-values') return Promise.resolve({ data: { contact: 'Laura Gómez', company: 'López SA', nombre: null, variables: {} } });
+    if (url === '/mail/templates/recipients' || url === '/text-variables/recipients') return Promise.resolve({ data: DESTINOS });
     return Promise.resolve({ data: [] });
   });
 });
@@ -66,7 +74,7 @@ describe.each([
   const shot = (name) => SHOTS_DIR && page.screenshot({ path: `${SHOTS_DIR}/plantillas-${name}-${width}-${theme}.png` });
   const fitsSideways = (el) => expect(el.scrollWidth).toBeLessThanOrEqual(el.clientWidth);
 
-  it('the fields fit in the composer and the manager in its window', async () => {
+  const open = async () => {
     await page.viewport(width, height);
     setTheme(theme);
     render(
@@ -82,13 +90,51 @@ describe.each([
       </MemoryRouter>,
     );
     await userEvent.click(page.getByRole('button', { name: 'Nuevo mail' }));
+    await userEvent.fill(page.getByRole('combobox', { name: 'Para' }), 'laura@example.org,');
+  };
+  const inside = (el) => {
+    const { top, left, bottom, right } = el.getBoundingClientRect();
+    expect(Math.min(top, left)).toBeGreaterThanOrEqual(0);
+    expect(bottom).toBeLessThanOrEqual(height);
+    expect(right).toBeLessThanOrEqual(width);
+  };
+
+  it('"{" opens the list next to what is being typed, in the message and in the subject', async () => {
+    await open();
+    const list = page.getByRole('listbox', { name: 'Variables' });
+    await userEvent.click(page.getByLabelText('Asunto', { exact: true }));
+    await userEvent.keyboard('Para {{empr');
+    await expect.element(list).toBeVisible();
+    await shot('lista-asunto');
+    inside(list.element());
+    await userEvent.keyboard('{Enter}');
+    await expect.element(page.getByLabelText('Asunto', { exact: true })).toHaveValue('Para López SA');
+    await userEvent.click(page.getByLabelText('Mensaje', { exact: true }));
+    await userEvent.keyboard('Hola {{nombre}, te esperamos en {{');
+    await expect.element(list).toBeVisible();
+    await shot('lista-mensaje');
+    inside(list.element());
+    await userEvent.click(page.getByRole('option', { name: /direccion/ }));
+    await expect.element(list).not.toBeInTheDocument();
+    expect(page.getByLabelText('Mensaje', { exact: true }).element().textContent).toBe('Hola Laura Gómez, te esperamos en Av. Siempreviva 742, Planta Baja');
+    expect(document.activeElement).toBe(page.getByLabelText('Mensaje', { exact: true }).element());
+    const name = page.getByRole('textbox', { name: 'Nombre', exact: true });
+    expect(name.element().offsetWidth).toBeGreaterThan(130); // a name fits in one line
+    await userEvent.fill(name, 'Lau');
+    await shot('panel');
+    expect(page.getByLabelText('Mensaje', { exact: true }).element().textContent).toContain('Hola Lau, te');
+    fitsSideways(page.getByRole('form', { name: 'Redactar mail' }).element());
+  });
+
+  it('the fields fit in the composer and the manager in its window', async () => {
+    await open();
     await userEvent.selectOptions(page.getByLabelText('Plantilla', { exact: true }), 'Presupuesto');
-    await userEvent.fill(page.getByLabelText('numero presupuesto'), '0012');
+    await userEvent.fill(page.getByRole('textbox', { name: 'Numero presupuesto' }), '0012');
     await expect.element(page.getByLabelText('Asunto', { exact: true })).toHaveValue('Presupuesto 0012');
     await shot('redactar');
     const dock = page.getByRole('form', { name: 'Redactar mail' }).element();
     fitsSideways(dock);
-    const picker = page.getByRole('group', { name: 'Campos de la plantilla' }).element();
+    const picker = page.getByRole('group', { name: 'Datos del mensaje' }).element();
     fitsSideways(picker.parentElement);
     // The first line of the message is in view while the fields are filled in.
     const linea = page.getByLabelText('Mensaje', { exact: true }).element().querySelector('p').getBoundingClientRect();
@@ -105,6 +151,11 @@ describe.each([
     await userEvent.click(page.getByRole('button', { name: /^Editar Pedido listo/ }));
     await expect.element(page.getByLabelText('Rol Ventas')).toBeChecked();
     await shot('editar');
+    fitsSideways(modal);
+    await userEvent.click(page.getByRole('button', { name: 'Cancelar' }));
+    await userEvent.click(page.getByRole('tab', { name: 'Variables' }));
+    await expect.element(page.getByText('Lunes a viernes de 9 a 18')).toBeVisible();
+    await shot('variables');
     fitsSideways(modal);
   });
 });

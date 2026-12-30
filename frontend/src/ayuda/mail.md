@@ -57,12 +57,24 @@ Con el permiso **Enviar mail** (mail.escribir):
 ### Plantillas
 
 - Arriba del mensaje está **Plantilla**: elegí una y se escriben el asunto y el mensaje. Aparecen las tuyas (**Mías**) y las que te compartieron (**Compartidas conmigo**). Si ya habías escrito algo, te pregunta antes de reemplazarlo.
-- Los **campos** de la plantilla aparecen al lado del mensaje (arriba, en el celular): completalos y el texto se arma mientras escribís. Los marcados **auto** se llenan solos y también los podés cambiar: tu nombre, la dirección desde la que escribís, la fecha y la dirección de **Para**. El nombre y la empresa del destinatario se llenan si lo elegiste de las sugerencias.
-- También podés escribir directo en el mensaje: lo que ya completaste queda como texto común y los campos que faltan se siguen completando en su lugar.
+- Los datos de la plantilla aparecen al lado del mensaje (arriba, en el celular): completalos y el texto se arma mientras escribís. Muchos se completan solos y también los podés cambiar. Se explica en **Variables**.
 - Si quedan campos sin completar, el mail no sale y el aviso te dice cuáles son. Completalos o borralos del texto; si las llaves van a propósito, tocá **Enviar igual**. También lo podés guardar como borrador y seguir después; en un borrador reabierto los campos no se llenan solos.
 - En una respuesta la plantilla no toca el asunto.
-- **Mis plantillas** abre la lista. **Nueva plantilla** pide **Nombre**, **Asunto (opcional)** y **Mensaje**. Para crear un campo, escribilo entre llaves en un mismo renglón: `{número de pedido}`. El lápiz la edita y el tacho la borra, con confirmación. La plantilla guarda solo texto; el formato se lo das en cada mail.
+- **Mis plantillas** abre la lista. **Nueva plantilla** pide **Nombre**, **Asunto (opcional)** y **Mensaje**. Debajo están los datos que se completan solos: tocá uno y entra donde estabas escribiendo, en el asunto o en el mensaje. **Crear una variable** agrega una tuya sin salir. Cualquier otro nombre entre llaves, en un mismo renglón, te lo pide al usarla: `{número de pedido}`. El lápiz la edita y el tacho la borra, con confirmación. La plantilla guarda solo texto; el formato se lo das en cada mail.
 - Cada plantilla es solo tuya. Con el permiso **Compartir plantillas de mail** aparece **Compartir con**: marcá usuarios, roles o los dos. Quien la recibe la usa pero no la cambia; quienes tienen ese permiso pueden editar o borrar cualquier plantilla compartida.
+
+### Variables
+
+- Al escribir **{** en el **Asunto** o en el **Mensaje** se abre la lista de variables con lo que pone cada una. Elegís con las flechas y Enter, o tocándola. También podés escribirla entera. Sirve en un mail nuevo, en una respuesta y en un borrador.
+- Se completan solas **{nombre}** y **{empresa}** (de quien recibe el mail), **{mail}**, **{mi_nombre}**, **{mi_mail}** y **{fecha}**. El nombre sale de la sugerencia que elegiste, del contacto o del cliente al que está vinculada la dirección. Si no hay nombre, usa el de la empresa.
+- **Tus variables** son las mismas de WhatsApp: se crean en **Mis plantillas**, pestaña **Variables**. Por ejemplo, **{direccion}** con la dirección del local.
+- **El panel de datos** muestra cada variable del mail. Al cambiar una, cambia en el asunto y en el mensaje, sin tocar lo que escribiste a mano.
+- **{nombre}** y tus variables, cambiados en el panel, quedan así para **esa dirección**, en todos los mails que le escriban. **{mi_nombre}** cambiado queda para todos tus mensajes, también en WhatsApp. Lo demás vale solo para ese mail.
+- Con varias direcciones en **Para**, los datos son los de la primera. El panel lo dice.
+- Lo que ya estaba escrito no cambia: ni el mail que respondés, ni la firma, ni un borrador que reabrís. Las llaves que no son una variable quedan como están.
+- Si no se pudieron leer las variables, o el nombre corregido de esa dirección, avisa arriba de los botones. **Reintentar** los lee de nuevo; **Enviar igual** manda el mail como está escrito.
+- **Tus variables en una plantilla compartida**: lo que pone una variable tuya no lo ve nadie más hasta que vos digas que sí. Te lo pregunta en **Mis plantillas**, y arriba del mensaje aparece **1 dato tuyo por confirmar**. Mientras tanto, a quienes reciben la plantilla se les pide el dato. La respuesta se cambia ahí mismo.
+- Compartir una variable pide el permiso **Compartir respuestas rápidas de WhatsApp**.
 
 ### Firmas
 

@@ -156,7 +156,7 @@ Son textos guardados con un atajo. **Nunca se envían solos**: el texto queda en
 **El panel de datos**: aparece al lado de la caja (arriba, si la conversación es angosta) con cada variable del mensaje. Al cambiar una, cambia en el texto sin tocar lo que escribiste a mano. En **Nombre** se puede elegir el del chat o el del cliente con un toque.
 
 - **{nombre}** y tus variables, cambiados en el panel, quedan así **para ese chat**, conteste quien conteste. No cambian el cliente, el contacto ni la variable guardada.
-- **{mi_nombre}** cambiado queda **para vos**, en todos los chats.
+- **{mi_nombre}** cambiado queda **para vos**, en todos los chats y mails.
 - **{fecha}** y los datos que te pide valen solo para ese mensaje.
 - **Volver al original** deshace el cambio.
 

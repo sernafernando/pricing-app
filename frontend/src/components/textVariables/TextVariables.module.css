@@ -296,6 +296,22 @@
   }
 }
 
+/* Beside a mail's message: each name over its value. */
+@container (max-width: 260px) {
+  .panel {
+    max-height: 300px;
+  }
+
+  .rowField {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+  }
+
+  .rowFrom {
+    padding-left: 0;
+  }
+}
+
 @media (max-width: 768px) {
   .popup {
     right: 8px;
@@ -372,4 +388,14 @@
   border-bottom-color: var(--cf-accent-blue);
   color: var(--text-primary);
   font-weight: var(--font-medium);
+}
+
+/* Over the window where a mail is written (z-index 990), and under the app's dialogs. */
+.floating {
+  position: fixed;
+  z-index: 995;
+}
+
+.floating > .popup {
+  position: static;
 }

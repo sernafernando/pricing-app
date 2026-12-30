@@ -5,7 +5,7 @@
  * A datum: {key, name, help, original, from, saves, options?}. `original`: its value before anybody changes it; `saves`:
  * a changed value is kept for the next messages; `options`: other values offered at a touch.
  */
-const today = () =>
+export const today = () =>
   new Date().toLocaleDateString('es-AR', { timeZone: 'America/Argentina/Buenos_Aires', day: '2-digit', month: '2-digit', year: 'numeric' });
 
 export const plain = (s) => s.trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');

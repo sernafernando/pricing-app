@@ -76,14 +76,12 @@
 }
 
 .fields {
-  display: grid;
-  flex: 1 1 170px;
-  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
-  align-content: start;
-  gap: var(--spacing-sm);
+  container-type: inline-size;
+  box-sizing: border-box;
+  flex: 1 1 210px;
+  min-width: 0;
   padding: var(--spacing-md) var(--spacing-md) 0;
 }
-
 
 .field {
   display: flex;

@@ -7,9 +7,10 @@ import styles from './TextVariables.module.css';
 
 /**
  * The valid {data}, next to the text they go in: touching one puts it where the cursor is. `short`: without the title.
+ * `what`: what the text is.
  * `onCreated`: a new variable can be made here too, and goes into the text.
  */
-export default function DataHelp({ box, text, onText, data, system, valueOf, onCreated = null, short = false }) {
+export default function DataHelp({ box, text, onText, data, system, valueOf, onCreated = null, short = false, what = 'la respuesta' }) {
   const [creating, setCreating] = useState(false);
   const insert = (name) => {
     if (!box.current) return; // the text was left while the variable was being saved
@@ -50,7 +51,7 @@ export default function DataHelp({ box, text, onText, data, system, valueOf, onC
       {creating && (
         <VariableForm system={system} onSaved={(v) => { setCreating(false); onCreated(); insert(v.name); }} onCancel={() => setCreating(false)} />
       )}
-      <span className={styles.dataTitle}>Cualquier otro entre llaves, como <code>{'{número de pedido}'}</code>, te lo pide al usar la respuesta.</span>
+      <span className={styles.dataTitle}>Cualquier otro entre llaves, como <code>{'{número de pedido}'}</code>, te lo pide al usar {what}.</span>
     </div>
   );
 }
