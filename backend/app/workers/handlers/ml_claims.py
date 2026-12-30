@@ -12,8 +12,11 @@ minutes, then doubling up to once a day, for ever, or as soon as there is a newe
 ever appears it has to be stored). What did come is stored. It is no failure of the job: `waiting_retry` and
 `return_unanswered` count them.
 
+When ML says "too many requests" the run stops there and the next one waits `SLOW_DOWN`.
+
 The room a run has left goes to closed claims stored without their return (`pending.closed_without_return`): one or two
-calls each, only for the return. When ML says there is none, it waits in the same way (`no_return`).
+calls each, only for the return. When ML says there is none, it is asked again after a day, then doubling up to once a week, for ever (`no_return`). If it is
+its review that is not answered, nothing is stored until it is.
 
 The job fails only when ML is down: `STOP_AFTER` different claims failed since ML last answered one, and neither does
 it answer the last claim read whole. Then the waits go up to an hour at most, and end when ML answers again.
@@ -44,12 +47,14 @@ WHOLE, UNANSWERED, NO_RETURN, FAILED = "whole", "unanswered", "no_return", "fail
 RETRY_BASE = timedelta(minutes=5)
 RETRY_CAP = timedelta(days=1)
 OUTAGE_CAP = timedelta(hours=1)
+SLOW_DOWN = timedelta(minutes=5)
 
 
 class Waits:
     """Claims to ask for again later: each time in a row doubles the wait, up to a cap. A newer notice ends it."""
 
-    def __init__(self) -> None:
+    def __init__(self, base: timedelta = RETRY_BASE, cap: timedelta = RETRY_CAP) -> None:
+        self._base, self.cap = base, cap
         self._last: dict[int, tuple[int, datetime]] = {}  # claim -> times in a row, when the last reading began
 
     def __len__(self) -> int:
@@ -67,11 +72,11 @@ class Waits:
     def keep_only(self, due: set[int]) -> None:
         self._last = {claim_id: last for claim_id, last in self._last.items() if claim_id in due}
 
-    def over(self, claim_id: int, now: datetime, noticed_at: Optional[datetime], cap: timedelta) -> bool:
+    def over(self, claim_id: int, now: datetime, noticed_at: Optional[datetime]) -> bool:
         if claim_id not in self._last:
             return True
         times, last = self._last[claim_id]
-        wait = min(RETRY_BASE * 2 ** min(times - 1, 20), cap)
+        wait = min(self._base * 2 ** min(times - 1, 20), self.cap)
         return now >= last + wait or (noticed_at is not None and noticed_at > last)
 
 
@@ -108,13 +113,19 @@ class MlClaimsReadHandler:
         self._notices = pending.Notices()
         self._failing: set[int] = set()  # the claims that failed since ML last answered one, across runs
         self._down = False  # ML answers nothing, across runs
+        self._slowed_at: Optional[datetime] = None  # the reading in which ML asked to slow down
         self._failed = Waits()
         self._unanswered = Waits()  # ML answered the claim but not its return, or the return's review
-        self._no_return = Waits()  # closed claims whose return ML says does not exist
+        self._no_return = Waits(
+            timedelta(days=1), timedelta(days=7)
+        )  # closed claims whose return ML says does not exist
 
     def run(self, ctx: WorkerContext) -> JobResult:
         if not settings.ML_WEBHOOK_DB_URL:
             return JobResult(success=True, detail={"skipped": "ml_webhook_not_configured"})
+        if self._slowed_at is not None and self._now() < self._slowed_at + SLOW_DOWN:
+            return JobResult(success=True, detail={"skipped": "ml_asked_to_slow_down"})
+        self._slowed_at = None
         noticed = self._notices.read(self._engine(), settings.ML_CLAIMS_READ_SINCE)
         with self._session_factory() as db:
             due = pending.due(db, noticed, self._now())
@@ -127,16 +138,20 @@ class MlClaimsReadHandler:
         waits = (self._failed, self._unanswered, self._no_return)
         for wait in waits:
             wait.keep_only(set(due))
-        now, cap = self._now(), OUTAGE_CAP if self._down else RETRY_CAP
-        ready = [
-            claim_id for claim_id in due if all(wait.over(claim_id, now, noticed.get(claim_id), cap) for wait in waits)
-        ]
+        self._failed.cap = self._unanswered.cap = OUTAGE_CAP if self._down else RETRY_CAP
+        now = self._now()
+        ready = [claim_id for claim_id in due if all(wait.over(claim_id, now, noticed.get(claim_id)) for wait in waits)]
         read, failed = 0, 0
         for claim_id in ready[:PER_RUN]:
             if ctx.stop_requested() or self._now() >= ctx.deadline or failed >= STOP_AFTER:
                 break
             started = self._now()  # a notice that comes while it is read is newer than this reading
+            if self._slowed_at is not None:
+                break
             outcome = self._read_return(claim_id) if claim_id in only_return else self._read_whole(claim_id)
+            if seriales_claims.ml_asked_to_slow_down(started):
+                logger.warning("[ml_claims.read] ML asked to slow down")
+                self._slowed_at = started
             if outcome is FAILED:
                 times = self._failed.add(claim_id, started, noticed.get(claim_id))
                 logger.warning("[ml_claims.read] claim %s not read, %s in a row", claim_id, times)
@@ -156,7 +171,9 @@ class MlClaimsReadHandler:
                 times = self._unanswered.add(claim_id, started, noticed.get(claim_id))
                 logger.warning("[ml_claims.read] the return of claim %s unanswered, %s in a row", claim_id, times)
         in_doubt = len(self._failing) >= STOP_AFTER and (failed or not self._down)
-        if in_doubt and not ctx.stop_requested() and self._now() < ctx.deadline:  # if not now, in the next run
+        if (
+            in_doubt and self._slowed_at is None and not ctx.stop_requested() and self._now() < ctx.deadline
+        ):  # if not now, in the next run
             if self._answers_another(set(due)):  # those claims are the ones without an answer, not ML
                 self._ml_answers()
             else:
@@ -168,6 +185,7 @@ class MlClaimsReadHandler:
             "failed": failed,
             "return_unanswered": len(self._unanswered),
             "no_return": len(self._no_return),
+            "slowed_down": self._slowed_at is not None,
         }
         if not self._down:
             return JobResult(success=True, detail=detail)
@@ -203,7 +221,7 @@ class MlClaimsReadHandler:
         except Exception as exc:  # noqa: BLE001 -- one claim never stops the others
             logger.warning("[ml_claims.read] claim %s: %s", claim_id, type(exc).__name__)
             return FAILED
-        if after is not None and after != before:
+        if after is not None and after not in (before, pending.TO_BE_READ):
             return WHOLE
         return UNANSWERED if claim is not None and claim.return_unanswered else FAILED
 

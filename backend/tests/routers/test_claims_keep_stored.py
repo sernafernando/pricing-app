@@ -11,11 +11,25 @@ import pytest
 
 import app.routers.seriales_claims as claims
 from app.models.rma_claim_ml import RmaClaimML
+from app.services.ml_claims.pending import TO_BE_READ
 
 CLAIM = "5000000001"
 UNITS = [{"order_id": 2000000000000001, "item_id": "MLA1", "total_quantity": "2.0", "return_quantity": "1.0"}]
 REVIEWS = [{"method": "triage", "resource_reviews": [{"product_condition": "unsaleable", "missing_quantity": 1}]}]
-ERROR = {"code": 404, "error": "not_found_error", "message": "not found", "cause": None}
+# ML's own words, always over a 200 (gbs, 30/12/2026)
+ERROR = {
+    "cause": None,
+    "code": 404,
+    "error": "not_found_error",
+    "message": f"There is no associated return for claim {CLAIM}",
+}
+NOT_OURS = {
+    "cause": None,
+    "code": 401,
+    "error": "unauthorized_request_error",
+    "message": f"You are not authorized to obtain claim {CLAIM}",
+}
+TOO_MANY = {"cause": None, "code": 429, "error": "too_many_requests_error", "message": "Too Many Requests"}
 
 
 def _answers(status: str = "opened", **changes) -> dict:
@@ -295,7 +309,8 @@ def test_when_another_has_to_act_it_stays(ml, db):
 @pytest.mark.parametrize("call", ["returns", "reviews"])
 def test_only_a_whole_reading_is_marked(ml, db, call):
     ml(**{call: 502})
-    assert _row(db).read_at is None
+    first = _row(db).read_at  # with the return but not its review, it is left to be read again
+    assert (first and first.replace(tzinfo=timezone.utc)) == (TO_BE_READ if call == "reviews" else None)
     ml()
     first = _row(db).read_at
     assert first is not None and _row(db).resource_type == "order"
@@ -349,21 +364,31 @@ def _claim(**changes) -> dict:
 
 
 @pytest.mark.parametrize(
-    "reason", ["item_returned", "warehouse_decision", "return_expired", "return_cancelled", "return_canceled"]
+    "changes",
+    [
+        {"status": "opened", "resolution": None},
+        {"resolution": {"reason": "item_returned"}},
+        {"resolution": {"reason": "coverage_decision"}},
+        {"resolution": {"reason": "one ML adds tomorrow"}},
+    ],
 )
-def test_a_return_ml_does_not_name_is_asked_for_too(ml, db, reason):
-    shown = ml(**{"": _claim(**{**NOT_NAMED, "resolution": {"reason": reason}})})
+def test_a_return_ml_does_not_name_is_asked_for_too(ml, db, changes):
+    """How the claim ended does not tell either (gbs: three endings gave one with a return and one without)."""
+    shown = ml(**{"": _claim(**{**NOT_NAMED, **changes})})
     row = _row(db)
     assert row.return_status == "delivered" and row.return_data["orders"] == UNITS
     assert row.return_data["reviews"] == REVIEWS and row.read_at is not None
     assert shown.claim_return.return_id == 77
 
 
-@pytest.mark.parametrize("resolution", [None, {"reason": "payment_refunded"}])
-def test_a_claim_with_no_sign_of_a_return_costs_no_extra_call(ml, db, resolution):
-    ml(**{"": _claim(related_entities=[], resolution=resolution)})
-    assert not [resource for resource in ml.asked if resource.endswith("/returns")]
-    assert _row(db).read_at is not None
+@pytest.mark.parametrize("call", ["", "returns", "messages"])
+def test_that_ml_asked_to_slow_down_is_remembered(ml, call, monkeypatch):
+    monkeypatch.setattr(claims, "_slow_down_at", None)
+    ml()
+    assert not claims.ml_asked_to_slow_down(datetime(2026, 1, 1, tzinfo=timezone.utc))
+    ml(**{call: TOO_MANY})
+    assert claims.ml_asked_to_slow_down(datetime(2026, 1, 1, tzinfo=timezone.utc))
+    assert not claims.ml_asked_to_slow_down(datetime(2999, 1, 1, tzinfo=timezone.utc))
 
 
 @pytest.mark.parametrize("named", [True, False])
@@ -382,6 +407,8 @@ def test_that_ml_has_no_return_is_an_answer_and_erases_nothing(ml, db, named):
         502,
         httpx.ReadTimeout("x"),
         {"message": "invalid_token", "error": "not_found", "status": 401, "cause": []},
+        NOT_OURS,
+        TOO_MANY,
         {"code": 500, "error": "internal_error", "message": "x"},
         [],
     ],
@@ -414,20 +441,22 @@ def test_completing_a_closed_claim_touches_only_its_return(ml, db, stored):
     assert claims.complete_missing_return(int(CLAIM)) is True
     after = _columns(db)
     changed = {name for name in after if after[name] != before[name]}
-    assert changed == {*RETURN_COLUMNS, "read_at"}
+    assert changed == set(RETURN_COLUMNS)
     assert after["return_status"] == "delivered" and after["return_data"]["reviews"] == REVIEWS
     assert ml.asked == [f"/post-purchase/v2/claims/{CLAIM}/returns", "/post-purchase/v1/returns/77/reviews"]
 
 
 @pytest.mark.parametrize("read_before", [None, datetime(2026, 12, 30, 15, tzinfo=timezone.utc)])
-def test_completing_is_not_a_reading_of_the_claim(ml, db, stored, read_before):
+@pytest.mark.parametrize("status, goes_on", [("shipped", True), ("delivered", False)])
+def test_completing_is_not_a_reading_of_the_claim(ml, db, stored, read_before, status, goes_on):
     """A notice that came meanwhile stays newer than `read_at`, and a return still on its way is followed."""
     stored.read_at = read_before
     db.flush()
-    ml.answer(returns={"id": 77, "status": "shipped"})
+    ml.answer(returns={"id": 77, "status": status})
     assert claims.complete_missing_return(int(CLAIM)) is True
-    read_at = _row(db).read_at.replace(tzinfo=timezone.utc)
-    assert read_at == (read_before or claims.TO_BE_READ)
+    read_at = _row(db).read_at
+    expected = read_before or (TO_BE_READ if goes_on else None)
+    assert (read_at and read_at.replace(tzinfo=timezone.utc)) == expected
 
 
 def test_a_review_that_fails_leaves_the_claim_to_be_completed_later(ml, db, stored):

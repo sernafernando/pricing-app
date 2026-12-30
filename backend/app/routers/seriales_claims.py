@@ -30,7 +30,7 @@ from app.routers.seriales_shared import (
     _HTTPX_TIMEOUT,
 )
 from app.services.adjuntos_firmados import url_adjunto_reclamo
-from app.services.ml_claims.pending import RETURN_RESOLUTIONS
+from app.services.ml_claims.pending import TO_BE_READ, goes_on
 
 logger = logging.getLogger(__name__)
 
@@ -428,12 +428,27 @@ def _build_claim_from_ml_api(
     )
 
 
+_slow_down_at: Optional[datetime] = None  # when ML last said "too many requests", in this process
+
+
+def ml_asked_to_slow_down(since: datetime) -> bool:
+    return _slow_down_at is not None and _slow_down_at >= since
+
+
+def _body(response: httpx.Response) -> Any:
+    """What came in a 200, ML's errors included: the proxy hands them over in the body. It remembers a 429."""
+    global _slow_down_at
+    data = response.json() if response.status_code == 200 else None
+    code = data.get("code") or data.get("status") if isinstance(data, dict) and "error" in data else None
+    if 429 in (response.status_code, code):
+        _slow_down_at = datetime.now(timezone.utc)
+    return data
+
+
 def _ml_json(response: httpx.Response) -> Any:
     """ML's answer, or None when it did not give one. The proxy answers 200 with ML's error in the body, so the status
     alone does not tell a failure."""
-    if response.status_code != 200:
-        return None
-    data = response.json()
+    data = _body(response)
     if isinstance(data, dict) and "error" in data and "message" in data:
         return None
     return data
@@ -449,12 +464,6 @@ def _names_entity(owner: dict, name: str) -> bool:
     return any((e if isinstance(e, str) else e.get("entity_type")) == name for e in owner.get("related_entities") or [])
 
 
-def _may_have_return(claim_data: dict) -> bool:
-    """ML names the return of a claim, or stops naming it and still has it: then how the claim ended tells."""
-    reason = (claim_data.get("resolution") or {}).get("reason")
-    return _names_entity(claim_data, "return") or reason in RETURN_RESOLUTIONS
-
-
 def _fetch_return(client: httpx.Client, claim_id: str) -> Optional[dict]:
     """The return of a claim with its review; {} when ML says there is none; None when it was not answered."""
     data = None
@@ -463,7 +472,7 @@ def _fetch_return(client: httpx.Client, claim_id: str) -> Optional[dict]:
             ML_WEBHOOK_RENDER_URL,
             params={"resource": f"/post-purchase/v2/claims/{claim_id}/returns", "format": "json"},
         )
-        data = r.json() if r.status_code == 200 else None
+        data = _body(r)
     except (httpx.HTTPError, ValueError):
         pass
     if isinstance(data, dict):
@@ -485,7 +494,7 @@ def _fetch_return_reviews(client: httpx.Client, claim_id: str, return_id: int) -
             ML_WEBHOOK_RENDER_URL,
             params={"resource": f"/post-purchase/v1/returns/{return_id}/reviews", "format": "json"},
         )
-        answer = r.json() if r.status_code == 200 else None
+        answer = _body(r)
     except (httpx.HTTPError, ValueError):
         pass
     if _says_there_is_none(answer):
@@ -556,9 +565,8 @@ def _fetch_all_ml_endpoints(
     except Exception:
         pass
 
-    # 4. /v2/claims/{id}/returns (only if there may be one)
-    if _may_have_return(claim_data):
-        return_data = _fetch_return(client, claim_id)
+    # 4. /v2/claims/{id}/returns, of every claim: neither `related_entities` nor how it ended tells whether there is one
+    return_data = _fetch_return(client, claim_id)
 
     # 5. /v1/claims/{id}/changes (only if related_entities indicates change)
     if _names_entity(claim_data, "change"):
@@ -655,10 +663,6 @@ def _return_columns(claim_return: Optional[ClaimReturn]) -> dict:
     }
 
 
-# `read_at` of a claim whose return was completed and that was never read whole: older than any notice.
-TO_BE_READ = datetime(1970, 1, 1, tzinfo=timezone.utc)
-
-
 def complete_missing_return(claim_id: int) -> Optional[bool]:
     """Asks ML only for the return of a stored claim that has none, and writes nothing else of it.
 
@@ -672,14 +676,11 @@ def complete_missing_return(claim_id: int) -> Optional[bool]:
         return None
     R = RmaClaimML
     with get_background_db() as session:
-        # This is no reading of the claim, so `read_at` does not move forward; without one, a return that has not ended
-        # would not be followed (`pending._to_recheck`). `updated_at` stays: the screens compare it with
+        # This is no reading of the claim, so `read_at` does not move forward. `updated_at` stays: the screens compare it with
         # ml-webhook's to know whether the rest of the claim is behind.
-        values = {
-            **_return_columns(claim_return),
-            "read_at": func.coalesce(R.read_at, TO_BE_READ),
-            "updated_at": R.updated_at,
-        }
+        values = {**_return_columns(claim_return), "updated_at": R.updated_at}
+        if goes_on(claim_return.status, values["return_data"]):
+            values["read_at"] = func.coalesce(R.read_at, TO_BE_READ)  # to be followed until it ends
         session.query(R).filter(R.claim_id == claim_id, R.return_status.is_(None)).update(
             values, synchronize_session=False
         )
@@ -697,10 +698,12 @@ def _save_claim_to_cache(
     messages_data: Optional[dict] = None,
     affects_rep_data: Optional[dict] = None,
     read_at: Optional[datetime] = None,
+    half_read: bool = False,
 ) -> None:
     """
     Upsert a ClaimML + raw data into the rma_claims_ml local cache table.
     `read_at`: when the reading started, only if it was whole; without it the row keeps the one it has.
+    `half_read`: the return came without its review, so a row never read whole is left to be read again.
     What ML did not answer (None) never erases what is stored: `claim` is completed with it, so the screen shows it too.
     Uses a separate session so it doesn't interfere with the request's session.
     """
@@ -727,6 +730,9 @@ def _save_claim_to_cache(
                 read_at = read_at or existing.read_at
                 if existing.reason_id == claim.reason_id:
                     raw_reason = raw_reason or existing.raw_reason
+
+            if half_read:
+                read_at = read_at or TO_BE_READ
 
             # Build change_data JSONB
             change_jsonb = None
@@ -937,9 +943,7 @@ def _enrich_claim_via_http_attempt(claim_id: str) -> Optional[ClaimML]:
             logger.info("[claims] Built ClaimML %s OK", claim_id)
 
             has_reviews = return_data is not None and _names_entity(return_data, "reviews")
-            whole = (return_data is not None or not _may_have_return(claim_data)) and (
-                not has_reviews or return_data.get("reviews") is not None
-            )
+            whole = return_data is not None and (not has_reviews or return_data.get("reviews") is not None)
 
             # Save to local cache (fire-and-forget: uses its own session)
             _save_claim_to_cache(
@@ -953,6 +957,7 @@ def _enrich_claim_via_http_attempt(claim_id: str) -> Optional[ClaimML]:
                 messages_data=messages_data,
                 affects_rep_data=affects_rep_data,
                 read_at=started if whole else None,
+                half_read=bool(return_data) and not whole,
             )
             claim.return_unanswered = not whole
 

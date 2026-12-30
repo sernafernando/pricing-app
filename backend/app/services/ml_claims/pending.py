@@ -7,17 +7,17 @@ Due, in this order:
   has not ended, or went to ML's warehouse and has no review yet (ML sends no notice of the return itself). After
   `DAILY_FOR` it is once a week, but it is never let go (owner, 30/12: the datum has to be stored if it ever appears);
 - a claim that lists a return and has none stored, whatever its date, closed or not: the reader used to lose it;
-- an open one resolved as "product returned" with none stored, though it does not list it.
+- an open one never read whole and with none stored, though it does not list it.
 
-Apart, and only with the room those leave, `closed_without_return`: ML stops listing the return of a claim it still
-has (gbs, 30/12: 16 of 16 asked), so 715 closed ones were stored without it. Of those only the return is asked.
+Apart, and only with the room those leave, `closed_without_return`. ML does not always list the return a claim has, and
+how the claim ended does not tell either (gbs, 30/12), so it is asked of every claim. Of those closed, only the return.
 
 Notices before `since` are not looked at: loading the past is moving that date back.
 """
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Iterable
 
 from sqlalchemy import Engine, and_, or_, text
@@ -28,11 +28,11 @@ from app.models.rma_claim_ml import RmaClaimML
 RECHECK_EVERY = timedelta(hours=24)
 RECHECK_LATER = timedelta(days=7)
 DAILY_FOR = timedelta(days=90)
-RETURNED = "item_returned"
-# How a claim ends when there was, or could be, a return. ML writes "cancelled" both ways.
-RETURN_RESOLUTIONS = frozenset(
-    {RETURNED, "warehouse_decision", "return_expired", "return_cancelled", "return_canceled"}
-)
+# Closed claims of the past, never read whole, that are completed with their return: how they ended. The owner agreed to
+# this one (30/12) and was asked about the rest, some 344. None = however they ended. This is the only place to change.
+PAST_ENDINGS: frozenset[str] | None = frozenset({"item_returned"})
+# `read_at` of a claim whose return is stored but that has to be read again: older than any notice.
+TO_BE_READ = datetime(1970, 1, 1, tzinfo=timezone.utc)
 ENDED_RETURNS = frozenset({"delivered", "expired", "cancelled", "failed", "closed"})
 
 # ml-webhook's log of what ML told it. Its index on (topic, id) gives only what is new; `ml_previews` has none by date
@@ -81,7 +81,7 @@ def due(db: Session, noticed: dict[int, datetime], now: datetime) -> list[int]:
         or_(
             R.related_entities.contains(["return"]),
             R.related_entities.contains([{"entity_type": "return"}]),
-            and_(R.status.is_distinct_from("closed"), R.resolution_reason == RETURNED),
+            and_(R.status.is_distinct_from("closed"), R.read_at.is_(None)),
         ),
     )
     rest = [*_to_recheck(db, now), *(claim_id for (claim_id,) in lost.order_by(R.claim_id))]
@@ -89,19 +89,11 @@ def due(db: Session, noticed: dict[int, datetime], now: datetime) -> list[int]:
 
 
 def closed_without_return(db: Session, but: set[int]) -> list[int]:
-    """Closed claims that ended with a return and have none stored, the newest first.
-
-    The owner agreed to complete the past only for the returned ones (30/12). The other endings count once they were
-    read whole, which is from 30/12 on."""
+    """Closed claims with no return stored, the newest first: of those never read whole, only `PAST_ENDINGS`."""
     R = RmaClaimML
-    rows = db.query(R.claim_id).filter(
-        R.status == "closed",
-        R.return_status.is_(None),
-        or_(
-            R.resolution_reason == RETURNED,
-            and_(R.resolution_reason.in_(sorted(RETURN_RESOLUTIONS)), R.read_at.isnot(None)),
-        ),
-    )
+    rows = db.query(R.claim_id).filter(R.status == "closed", R.return_status.is_(None))
+    if PAST_ENDINGS is not None:
+        rows = rows.filter(or_(R.read_at.isnot(None), R.resolution_reason.in_(sorted(PAST_ENDINGS))))
     return [claim_id for (claim_id,) in rows.order_by(R.claim_id.desc()) if claim_id not in but]
 
 
@@ -115,7 +107,7 @@ def last_read(db: Session, but: set[int]) -> int | None:
 def _to_recheck(db: Session, now: datetime) -> Iterable[int]:
     R = RmaClaimML
     rows = (
-        db.query(R.claim_id, R.status, R.return_status, R.return_data)
+        db.query(R.claim_id, R.status, R.return_status, R.return_data, R.read_at == TO_BE_READ)
         .filter(R.read_at < now - RECHECK_EVERY)
         .filter(
             or_(
@@ -128,7 +120,12 @@ def _to_recheck(db: Session, now: datetime) -> Iterable[int]:
         )
         .order_by(R.read_at)
     )
-    for claim_id, status, return_status, return_data in rows:
-        waits_review = (return_data or {}).get("intermediate_check") and not return_data.get("reviews")
-        if status != "closed" or return_status not in ENDED_RETURNS or waits_review:
+    for claim_id, status, return_status, return_data, half_read in rows:
+        if half_read or status != "closed" or goes_on(return_status, return_data):
             yield claim_id
+
+
+def goes_on(return_status: str | None, return_data: dict | None) -> bool:
+    """Whether a return can still change: it has not ended, or it went to ML's warehouse and has no review yet."""
+    waits_review = (return_data or {}).get("intermediate_check") and not return_data.get("reviews")
+    return return_status not in ENDED_RETURNS or bool(waits_review)

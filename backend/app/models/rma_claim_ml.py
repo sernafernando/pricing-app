@@ -116,7 +116,7 @@ class RmaClaimML(Base):
 
     # --- Sistema ---
     # Start of the last reading in which ML answered the claim, its return and its review. NULL = never read whole.
-    # 1970 = the same, with its return completed apart (`seriales_claims.complete_missing_return`)
+    # 1970 = the same, with a return stored that has to be read again (`ml_claims.pending.TO_BE_READ`)
     read_at = Column(DateTime(timezone=True), nullable=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
