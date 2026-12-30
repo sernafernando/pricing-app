@@ -12,10 +12,10 @@ Cada usuario ve:
 
 - la **línea compartida** (por ejemplo Ventas general);
 - su **línea propia**, si tiene una;
-- los chats de un cliente que el dueño de una línea le haya prestado, solo para leer;
+- los chats de un cliente, o la línea entera, que le hayan prestado para cubrir a otro vendedor (ver **Prestar chats**);
 - todas las líneas, si tiene el permiso para verlas.
 
-Con el permiso **Responder chats de WhatsApp** (whatsapp.responder) se contesta desde Pricing en la línea compartida y en la propia (ver **Responder** más abajo). Las líneas que solo podés leer, porque te prestaron un cliente o porque ves todas las líneas, siguen siendo de solo lectura.
+Con el permiso **Responder chats de WhatsApp** (whatsapp.responder) se contesta desde Pricing en la línea compartida y en la propia (ver **Responder** más abajo). También se contestan los chats prestados. Las líneas que ves solo porque tenés el permiso para ver todas siguen siendo de solo lectura.
 
 ## Vincular el celular de una línea
 
@@ -129,7 +129,7 @@ Lo puede usar quien puede responder en esa línea. Los contactos se leen del cel
 
 - Aparece **No se envió** con el motivo y el texto queda en la caja. **Reintentar** lo vuelve a mandar sin riesgo de que el cliente lo reciba dos veces.
 - Si WhatsApp tardó demasiado, el mensaje **puede haberse enviado**: Pricing vuelve a traer la conversación para que lo veas. Si ya está, borrá el texto; si no está, cambialo un poco y envialo de nuevo.
-- Si en lugar de la caja dice **No podés responder desde esta línea.**, te falta el permiso para responder, la línea no es tuya ni compartida, o la línea está apagada.
+- Si en lugar de la caja dice **No podés responder desde esta línea.**, te falta el permiso para responder, la línea no es tuya, compartida ni prestada, o la línea está apagada. Si es un chat prestado, dice el motivo y a quién avisarle.
 
 ## Pasar a mi WhatsApp
 
@@ -181,6 +181,32 @@ Cuando cada uno trabaja en Odoo a su nombre, para vincular un chat, para **Desha
 
 De cada uno se ve el precio de lista ML, el stock, las publicaciones nombradas y cuántos mensajes lo mencionaron. Al tocar el nombre se abre **Tienda** buscando el código del producto. Sin acceso a Tienda, el nombre se ve sin enlace. Si el chat no nombra ningún producto, la sección no aparece. Los mensajes eliminados no cuentan.
 
+## Prestar chats
+
+Para vacaciones o ausencias: otra persona lee y responde tus chats desde Pricing. Podés prestar **un cliente** o **la línea entera**. Lo hace el vendedor de la línea; quien tiene el permiso para prestar chats o el de configuración de WhatsApp puede prestar los de cualquier vendedor.
+
+1. Abrí un chat del cliente y, en su panel, tocá **Prestar**. Para prestar la línea entera también podés tocar **Prestados**, al lado de los filtros, y **Prestar una línea**.
+2. Elegí qué prestás, a quién, y desde y hasta qué día (el último día queda incluido), o **Sin fecha: hasta que lo quite**.
+3. Si querés que esa persona no conteste desde tu número, tildá **Responder con otra línea** y elegí cuál. Solo aparecen las líneas donde ya puede responder.
+4. Tocá **Prestar**.
+
+**Qué puede hacer quien cubre**
+
+- Lee y responde esos chats, y los marca como **Listo**. Con la línea entera, también los chats nuevos. Si prestaste un cliente, vale para todos sus números, también los que se vinculen después.
+- En la lista esos chats dicen **Cubrís a …**, y arriba de la caja se ve desde qué número sale la respuesta. Si sale por otra línea, el cliente ve ese otro número, lo que conteste entra ahí, y en ese chat no se puede citar ni editar.
+- Nunca ve los chats familiares. No puede volver a prestar los chats, desvincular la línea ni usar **Pasar a mi WhatsApp** en ellos.
+- Si la línea elegida para responder deja de servir, el mensaje no sale y Pricing dice por qué: nunca cambia de línea solo.
+
+**Quién tiene los pendientes**
+
+- Mientras dura el préstamo, lo que espera respuesta le cuenta a quien cubre, no al vendedor: ni en **Sin responder**, ni en los contadores, ni en CRM → Mi día. Lo de antes del préstamo sigue siendo del vendedor.
+- Si quien cubre contesta desde otra línea, el chat prestado sale solo de **Sin responder**. Vuelve si el cliente escribe ahí de nuevo.
+- Cuando termina, lo que siga sin contestar vuelve a contarle al vendedor desde ese momento, no por los días que no estuvo.
+
+**Al volver**: cada mensaje dice quién lo escribió. Los que salieron por otra línea dicen **Salió por …** con el nombre de esa línea.
+
+**Quitar o cambiar**: en el panel del cliente o en **Prestados** se ve todo lo prestado. **Quitar** lo corta en el momento, también si la otra persona tiene el chat abierto. Para cambiar las fechas o la línea, quitalo y prestalo de nuevo. Los préstamos viejos que dicen **Solo lee** siguen así: con **Reemplazar** pasan a leer y responder.
+
 ## Chats familiares
 
 En la línea de un vendedor, los chats personales (familia, amigos) se marcan como **familiares**: esos chats los ve **solo el dueño de la línea**. Los administradores, quien lee todas las líneas y quien cubre al vendedor por vacaciones no los ven en la bandeja, la búsqueda, los contadores, la ficha del cliente ni en ningún otro lado, y no pueden escribirles.
@@ -222,7 +248,7 @@ En pantallas anchas, cada usuario acomoda la bandeja a su gusto y la encuentra i
 - Primero se ve la lista de chats. Al tocar uno, la conversación ocupa toda la pantalla; la flecha de arriba a la izquierda vuelve a la lista.
 - Debajo del nombre hay una barra con el cliente, su vendedor y el estado. Al tocarla se abre una hoja desde abajo con el cliente:
   - **Historial**: las compras por fuera y las llamadas (solo con el permiso de Métricas por fuera);
-  - **Contacto**: teléfonos, emails y vendedor;
+  - **Contacto**: teléfonos, emails, vendedor y **Prestar chats**;
   - **Chats**: otros chats del mismo cliente.
 - Si el chat no está vinculado, la hoja muestra el buscador de clientes y las acciones Crear cliente, Prospecto, Descartar y Marcar como interno.
 - Si hay varias líneas, deslizá la barra de arriba para verlas todas.
