@@ -47,7 +47,7 @@ PENDIENTE = "ready_to_print"
 IMPRESO = "printed"
 # Tomorrow's workload includes printed labels only while the parcel is still waiting for pickup.
 PRINTED_BEFORE_DISPATCH = (IMPRESO, "ready_for_pickup")
-DISPATCHED_SUBSTATUSES = {"picked_up", "in_hub"}
+DISPATCHED_SUBSTATUSES = {"picked_up", "in_hub", "in_packing_list", "authorized_by_carrier"}
 DISPATCHED_STATUSES = {"shipped", "delivered", "not_delivered"}
 # The historical lookup/reprint path still recognizes labels already at the hub.
 IMPRESOS_ML = (*PRINTED_BEFORE_DISPATCH, "in_hub")

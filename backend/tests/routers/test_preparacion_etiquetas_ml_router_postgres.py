@@ -1130,10 +1130,23 @@ def test_las_de_manana_impresas_en_la_pagina_de_ml_salen_como_impresas(hacer_cli
     assert c.get(PROXIMO).json() == _conteo(manana, 0, 3)
 
 
-def test_tomorrow_search_omits_a_dispatched_label_even_with_a_saved_copy(hacer_cliente, pgdb, config):
+@pytest.mark.parametrize(
+    ("status", "substatus"),
+    [
+        ("ready_to_ship", "in_hub"),
+        ("ready_to_ship", "in_packing_list"),
+        ("ready_to_ship", "authorized_by_carrier"),
+        ("shipped", "printed"),
+    ],
+)
+def test_tomorrow_search_omits_a_dispatched_label_even_with_a_saved_copy(
+    hacer_cliente, pgdb, config, status, substatus
+):
     tomorrow = _hoy_ar() + timedelta(days=1)
     _producto(pgdb, 1, "CHICO1", 400, 1500)
-    _envio(pgdb, 527, "cross_docking", [("CHICO1", 1)], substatus="in_hub", despacho=_cutoff(tomorrow))
+    _envio(pgdb, 527, "cross_docking", [("CHICO1", 1)], substatus=substatus, despacho=_cutoff(tomorrow))
+    pgdb.flush()
+    pgdb.query(MlShipmentOps).filter_by(shipment_id=527).update({"status": status})
     pgdb.add(PreparacionEtiquetaCopia(shipment_id="527", zpl=b"^XA^XZ"))
     pgdb.commit()
     client = hacer_cliente()
@@ -1144,7 +1157,7 @@ def test_tomorrow_search_omits_a_dispatched_label_even_with_a_saved_copy(hacer_c
     assert set(_por_id(client.get(URL, params={"buscar": "527"}))) == {"527"}
 
 
-@pytest.mark.parametrize("substatus", ["picked_up", "in_hub"])
+@pytest.mark.parametrize("substatus", ["picked_up", "in_hub", "in_packing_list", "authorized_by_carrier"])
 def test_tomorrow_batch_omits_a_shipment_that_just_left(hacer_cliente, pgdb, config, substatus):
     tomorrow = _hoy_ar() + timedelta(days=1)
     _producto(pgdb, 1, "CHICO1", 400, 1500)
