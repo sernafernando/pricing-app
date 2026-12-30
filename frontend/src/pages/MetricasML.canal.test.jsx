@@ -237,7 +237,7 @@ describe('MetricasML canal: who sees which channel (S5 / C4)', () => {
     // The picker's options are checkboxes named after their card.
     expect(screen.getByRole('checkbox', { name: 'Markup promedio' })).toBeInTheDocument();
     expect(screen.getByRole('checkbox', { name: 'Total Gauss' })).toBeInTheDocument();
-    for (const name of ['Total TP', 'Sell out', 'Publicidad (ML Ads)']) {
+    for (const name of ['Total TP', 'Cupones', 'Publicidad (ML Ads)']) {
       expect(screen.queryByRole('checkbox', { name })).not.toBeInTheDocument();
     }
   });
@@ -380,7 +380,7 @@ describe('MetricasML canal: C5 additions', () => {
   it('Por fuera shows "Costo (Costo D)" from rows[].costo, and its label follows the cost selector', async () => {
     await renderAt('?canal=fuera');
     expect(await screen.findByRole('columnheader', { name: 'Costo (Costo D)' })).toBeInTheDocument();
-    expect(screen.getByText('$ 19.400.000,00')).toBeInTheDocument();
+    expect(screen.getByText('$ 16.036.000,00')).toBeInTheDocument();
 
     await userEvent.click(within(screen.getByRole('group', { name: 'Costo por fuera' })).getByRole('button', { name: 'Costo' }));
 
@@ -606,5 +606,65 @@ describe('MetricasML canal todo without the por fuera ganancia (S3)', () => {
     await renderAt('?canal=todo&orden=total_gauss&dir=desc');
     await waitFor(() => expect(boardCalls().length).toBeGreaterThan(0));
     expect(boardCalls().every(([, config]) => config.params.sort !== 'total_gauss')).toBe(true);
+  });
+});
+
+// Owner (30/12): "No entiendo porque está la card de cupones en ventas por fuera...": coupons are Mercado Libre's only.
+describe('coupons per channel', () => {
+  const CUPONES = BOARD_RESPONSE.kpis.cupones;
+  const COLUMNAS = ['Total c/ SO y cupones', 'Markup c/ SO y cupones'];
+  const strip = () => within(screen.getByRole('region', { name: 'Indicadores del período' }));
+  const columnas = () => screen.queryAllByRole('columnheader', { name: /y cupones/ }).map((th) => th.textContent.trim());
+
+  // Both columns saved as shown, and coupon figures in every answer: only the channel decides.
+  beforeEach(() => {
+    api.get.mockImplementation((url, config) => {
+      if (url === '/ml-metricas/board') {
+        const answer = answerFor(config?.params);
+        return Promise.resolve({ data: { ...answer, kpis: { ...answer.kpis, cupones: CUPONES } } });
+      }
+      if (url === '/ml-publications/layouts/metricas') {
+        return Promise.resolve({
+          data: { columns: { visibility: { total_gauss_cupones: true, markup_cupones: true }, order: [] }, preset_activo_id: null },
+        });
+      }
+      return Promise.resolve({ data: url === '/usuarios/pms' ? [] : {} });
+    });
+  });
+
+  it.each(['ml', 'todo'])('canal=%s has the card, the columns and the sort', async (canal) => {
+    await renderAt(`?canal=${canal}&orden=total_gauss_cupones&dir=desc`);
+
+    await waitFor(() => expect(strip().getByText('Cupones')).toBeInTheDocument());
+    await waitFor(() => expect(columnas()).toEqual(COLUMNAS));
+    expect(lastBoardParams().sort).toBe('total_gauss_cupones');
+    await userEvent.click(screen.getByRole('button', { name: /Indicadores/ }));
+    expect(screen.getByRole('checkbox', { name: 'Cupones' })).toBeInTheDocument();
+  });
+
+  it.each(['total_gauss_cupones', 'markup_cupones'])('canal=fuera has none of them and never asks the saved sort %s', async (orden) => {
+    await renderAt(`?canal=fuera&orden=${orden}&dir=desc`);
+
+    await waitFor(() => expect(strip().getByText('Total Gauss')).toBeInTheDocument());
+    await screen.findByRole('columnheader', { name: /Total c\/ SO/ });
+    expect(strip().queryByText('Cupones')).not.toBeInTheDocument();
+    expect(columnas()).toEqual([]);
+    for (const [, config] of boardCalls()) expect(config.params.sort).not.toBe(orden);
+    await userEvent.click(screen.getByRole('button', { name: /Indicadores/ }));
+    expect(screen.queryByRole('checkbox', { name: 'Cupones' })).not.toBeInTheDocument();
+  });
+
+  it('switching to Por fuera leaves a coupon sort, and going back to ML shows the saved columns again', async () => {
+    await renderAt('?orden=markup_cupones&dir=desc');
+    await waitFor(() => expect(columnas()).toEqual(COLUMNAS));
+
+    await userEvent.click(within(canalGroup()).getByRole('button', { name: 'Por fuera' }));
+    await waitFor(() => expect(lastBoardParams().canal).toBe('fuera'));
+    await waitFor(() => expect(columnas()).toEqual([]));
+    const fuera = boardCalls().filter(([, config]) => config.params.canal === 'fuera');
+    for (const [, config] of fuera) expect(config.params.sort).not.toBe('markup_cupones');
+
+    await userEvent.click(within(canalGroup()).getByRole('button', { name: 'ML' }));
+    await waitFor(() => expect(columnas()).toEqual(COLUMNAS));
   });
 });

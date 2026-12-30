@@ -1,7 +1,6 @@
 import { Fragment } from 'react';
 import {
   AlertTriangle,
-  ArrowLeftRight,
   Boxes,
   Coins,
   Hourglass,
@@ -177,47 +176,45 @@ function WithoutSellOut({ children, delta = null }) {
   );
 }
 
-/** The big figure's "c/ SO" mark and its caveats (sales left out for want of a rate, estimated rates). */
-function ConSellOutMark({ pendientes = 0, estimados = 0 }) {
+/** The big figure's "c/ SO" mark and its caveats (sales left out for want of a rate, estimated rates). `sellOut`: the
+ * period's sell out, small beside it (owner 30/12), neutral because it is an amount and not a variation. None while it is
+ * 0: with only pending sales the caveat says it, never a "$ 0". */
+function ConSellOutMark({ sellOut = null, pendientes = 0, estimados = 0 }) {
   return (
-    <span className={styles.sellFlags} data-testid="kpi-con-sell-out">
+    <span className={styles.conSo} data-testid="kpi-con-sell-out">
       <span className={styles.conSoTag}>c/ SO</span>
-      <SellOutFlags pendientes={pendientes} estimados={estimados} />
+      {sellOut ? (
+        <span className={styles.soAmount} title="Sell out del período" data-money data-testid="kpi-sell-out">
+          {formatSignedMoney(sellOut)}
+        </span>
+      ) : null}
+      {(pendientes > 0 || estimados > 0) && (
+        <span className={styles.sellFlags}>
+          <SellOutFlags pendientes={pendientes} estimados={estimados} />
+        </span>
+      )}
     </span>
   );
 }
 
-/** One figure of the sell out card; a figure that does not apply (null) leaves no line at all. */
-function SellFigure({ label, value, testId, pendientes = 0, estimados = 0 }) {
-  if (value == null) return null;
+/** One figure of the Cupones card. */
+function SellFigure({ label, value, testId }) {
   return (
     <div className={styles.sellFigure} data-testid={testId}>
       <span className={styles.subtitle}>{label}</span>
       <span className={styles.sellValue}>
         <strong data-money>{formatSignedMoney(value)}</strong>
-        <SellOutFlags pendientes={pendientes} estimados={estimados} />
       </span>
     </div>
   );
 }
 
-/** The period's sell out and the cost it is added over (sell-in-sell-out T20, Costo SI T3 D1: the cost is costo SI,
- * no sell in): only while some sale in the period has a sell out. */
-function SellInOutCard({ sell }) {
-  return (
-    <Card label="Sell out" icon={ArrowLeftRight}>
-      <div className={styles.sellFigures}>
-        <SellFigure label="Sell out" value={sell.sell_out} testId="kpi-sell-out" pendientes={sell.sell_out_pendientes} estimados={sell.sell_out_estimados} />
-        <SellFigure label="Costo" value={sell.costo} testId="kpi-costo" />
-      </div>
-    </Card>
-  );
-}
-
 /** The period's coupon campaign figures (ml-coupon-campaigns S5b): the big Total Gauss with sell out (already net
- * of the seller-funded coupon) plus the campaigns' aportes, its markup, and how much the aportes add. Never a line with
- * the coupons we paid: it would read as taking them off twice (owner 30/12). */
+ * of the seller-funded coupon) plus the campaigns' aportes, its markup, how much the aportes add and what no aporte
+ * covers (owner 30/12: "si es negativo no aporta..."). That last one is told, never taken off again: Total Gauss already
+ * has it. Each line only with an amount, never a "$ 0". */
 function CuponesCard({ cupones }) {
+  const { cupon_aportes: aportes, a_cargo_nuestro: aCargo } = cupones;
   return (
     <Card label="Cupones" icon={Coins}>
       <div className={styles.sellFigures}>
@@ -228,7 +225,14 @@ function CuponesCard({ cupones }) {
             <strong>{formatPct(cupones.markup_pct)}</strong>
           </span>
         </div>
-        <SellFigure label="Aportes de cupón" value={cupones.cupon_aportes} testId="kpi-aportes-cupones" />
+        {aportes > 0 && <SellFigure label="Aportes de cupón" value={aportes} testId="kpi-aportes-cupones" />}
+        {aCargo > 0 && (
+          <SellFigure
+            label={aportes > 0 ? 'A cargo nuestro' : 'Cupones a cargo nuestro'}
+            value={-aCargo}
+            testId="kpi-a-cargo-cupones"
+          />
+        )}
       </div>
     </Card>
   );
@@ -350,7 +354,7 @@ export default function MetricasKpiStrip({
                 {formatSignedMoney(tgShown)}
               </span>
               {tgConSo ? (
-                <ConSellOutMark pendientes={sell.sell_out_pendientes} estimados={sell.sell_out_estimados} />
+                <ConSellOutMark sellOut={sell.sell_out} pendientes={sell.sell_out_pendientes} estimados={sell.sell_out_estimados} />
               ) : (
                 <DeltaChip value={tg.delta_pct} format={formatDeltaPct} />
               )}
@@ -434,7 +438,6 @@ export default function MetricasKpiStrip({
         )}
       </Card>
     ),
-    sell_in_out: () => <SellInOutCard sell={sell} />,
     cupones: () => <CuponesCard cupones={kpis.cupones} />,
     rows_with_sales: () => (
       <Card label={`${noun} con ventas`} icon={Boxes}>
@@ -487,7 +490,7 @@ export default function MetricasKpiStrip({
       aria-label="Indicadores del período"
       aria-busy={loading}
       data-canal={canal === 'ml' ? undefined : canal}
-      style={{ '--kpi-count': shown.length }}
+      style={{ '--kpi-count': shown.length, '--kpi-half': Math.ceil(shown.length / 2) }}
     >
       {shown.map(({ id }) => (
         <Fragment key={id}>{cards[id]()}</Fragment>

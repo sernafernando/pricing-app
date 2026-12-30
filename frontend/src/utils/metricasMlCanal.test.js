@@ -77,7 +77,7 @@ describe('figurasOcultas (metricas-vendedor-scope S3)', () => {
     expect(figurasOcultas('ml', soloMarkup).size).toBe(0);
     for (const canal of ['fuera', 'todo']) {
       const ocultas = figurasOcultas(canal, soloMarkup);
-      for (const id of ['costo', 'costo_canal', 'costo_si', 'total_gauss', 'sell_out', 'total_gauss_sell', 'sell_in_out', 'ads_cost', 'ads']) {
+      for (const id of ['costo', 'costo_canal', 'costo_si', 'total_gauss', 'sell_out', 'total_gauss_sell', 'ads_cost', 'ads']) {
         expect(ocultas.has(id)).toBe(true);
       }
       for (const id of ['markup', 'markup_delta', 'markup_sell']) expect(ocultas.has(id)).toBe(false);

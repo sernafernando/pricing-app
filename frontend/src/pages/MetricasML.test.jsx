@@ -137,9 +137,9 @@ describe('MetricasML page', () => {
     const cells = within(row);
     expect(cells.getByText('EPS-L3250')).toBeInTheDocument();
     expect(cells.getByText('3 publicaciones')).toBeInTheDocument();
-    expect(cells.getByText('21,6%')).toBeInTheDocument();
+    expect(cells.getByText('27,6%')).toBeInTheDocument();
     expect(cells.getByText('▲ +2,1 pp')).toBeInTheDocument();
-    expect(cells.getByText('18,4% / 23,2%')).toBeInTheDocument();
+    expect(cells.getByText('24,4% / 29,2%')).toBeInTheDocument();
     expect(cells.getByText('$ 204.313.765,38')).toBeInTheDocument();
     expect(screen.getByText('PÉRDIDA')).toBeInTheDocument();
     expect(screen.getByText('INMOVILIZADO')).toBeInTheDocument();

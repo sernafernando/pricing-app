@@ -80,7 +80,7 @@ import {
   formatPdfStamp,
   margenBasePermitido,
   margenPermitido,
-  figurasOcultas,
+  ocultasDelTablero,
 } from '../utils/metricasMlCanal';
 import { ivaAplica, ivaLabel, ivaSortKey, ivaSubRows, ivaView } from '../utils/metricasMlIva';
 import {
@@ -454,8 +454,9 @@ export default function MetricasML({ vistaFija = null }) {
   const canal = canalInicial(canalElegido, canales);
   const esFuera = canal === 'fuera';
   const esMl = canal === 'ml';
-  // The Por fuera figures the user lacks (fuera and todo): their columns, KPIs, sorts and Publicidad stay out.
-  const ocultas = useMemo(() => figurasOcultas(canal, tienePermiso), [canal, tienePermiso]);
+  // The Por fuera figures the user lacks (fuera and todo) and the coupons on Por fuera: their columns, KPIs, sorts and
+  // Publicidad stay out.
+  const ocultas = useMemo(() => ocultasDelTablero(canal, tienePermiso), [canal, tienePermiso]);
   const verRotacion = tienePermiso('ml_metricas.ver');
   // "Restar publicidad" moves Total Gauss: in todo it needs the por fuera ganancia too (the API answers 403).
   const adsPermitido = puedeVerGanancia && !esFuera && !ocultas.has('total_gauss');
@@ -971,7 +972,7 @@ export default function MetricasML({ vistaFija = null }) {
   // `kpis.total_tp` exists only while the board shows the TP costs.
   const tpOn = margenCompleto && Boolean(board?.kpis?.total_tp);
   // The KPI cards (and the ads block) the viewer hid, from the "Indicadores" picker; numbers and requests never change.
-  // Total Gauss and markup are always in the picker; its TP, sell out and ads cards need the whole profit view.
+  // Total Gauss and markup are always in the picker; its TP, coupon and ads cards need the whole profit view.
   // The audit view's: the same ones, then its stock cards. Its KPIs count products, whatever grouping a link asks for.
   const kpiGroupBy = esAuditoria ? AUDIT_BOARD_GROUP : groupBy;
   const kpiOptions = useMemo(() => {

@@ -99,7 +99,7 @@ describe('BoardTable: the channel cost cell (C5)', () => {
     renderTable(FUERA_ROWS, 'fuera', 'costo_d');
 
     expect(screen.getByRole('columnheader', { name: 'Costo (Costo D)' })).toBeInTheDocument();
-    expect(cell(rowOf('Notebook de prueba 15" R7 16GB'), 'costo_canal')).toHaveTextContent('$ 19.400.000,00');
+    expect(cell(rowOf('Notebook de prueba 15" R7 16GB'), 'costo_canal')).toHaveTextContent('$ 16.036.000,00');
     expect(cell(rowOf('PC armada de prueba R5 16GB (Manual)'), 'costo_canal')).toHaveTextContent(/^—$/);
   });
 

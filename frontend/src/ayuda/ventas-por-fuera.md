@@ -109,7 +109,7 @@ Una venta de **Venta por fuera** aparece acá, y en Métricas, cuando se **emite
 
 Con el permiso de ver la ganancia (ventas_fuera.ver_ganancia), el sell out que las campañas le dieron a cada venta por fuera se ve en los dos lados:
 
-- En **Métricas** con el canal **Por fuera** o **Todo**: las columnas **Sell out**, **Total c/ SO** y **Markup c/ SO** y las tarjetas de arriba, igual que para las ventas de Mercado Libre.
+- En **Métricas** con el canal **Por fuera** o **Todo**: las columnas **Sell out**, **Total c/ SO** y **Markup c/ SO** y las tarjetas de arriba, igual que para las ventas de Mercado Libre. Con **Por fuera** no están la tarjeta ni las columnas de **Cupones**: son solo de Mercado Libre.
 - En **Operaciones por Fuera**: en cada línea, en cada comprobante (la suma de sus líneas con costo, como en Métricas) y en los totales.
 
 Cómo se lee:
