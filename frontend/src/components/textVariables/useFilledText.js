@@ -1,6 +1,9 @@
-import { useId, useRef, useState } from 'react';
+import { useId, useLayoutEffect, useRef, useState } from 'react';
 import { changed, dataIn, draftOf, edited, filled, missingIn, put } from './filledText';
 import { activeOption, openBrace, searchData } from './variables';
+
+/** The panel's first one without a value, else the text. */
+const firstMissing = (panel, box) => panel?.querySelector('textarea:placeholder-shown') ?? box;
 
 /**
  * A text box where variables work: typing "{" offers them, a whole {nombre} (typed or pasted) is replaced in sight, and
@@ -14,21 +17,26 @@ export default function useFilledText(vars, box, { initial = '', onPanelChange }
   const [active, setActive] = useState(0);
   const [closedAt, setClosedAt] = useState(null); // the "{" whose list was closed with Escape
   const [notSaved, setNotSaved] = useState(false);
+  const [place, setPlace] = useState(null); // where the cursor goes after changing the text: {at, focus, missing}
   const panel = useRef(null);
   const listId = useId();
   const saving = useRef({ last: Promise.resolve(), asked: {} }); // one at a time; asked: {key: value} not answered yet
   const valueOf = ({ key, original }) => typed[key] ?? vars.saved[key] ?? original;
 
-  const show = ({ draft: next, caret: at }, focus = true) => {
+  const goToMissing = () => firstMissing(panel.current, box.current)?.focus();
+  // With the text and not a frame later: a key typed in between would move the cursor.
+  useLayoutEffect(() => {
+    if (!place) return;
+    if (place.focus) box.current?.focus();
+    box.current?.setSelectionRange(place.at, place.at);
+    if (place.missing) firstMissing(panel.current, box.current)?.focus();
+  }, [place, box]);
+  const show = ({ draft: next, caret: at }, { focus = true, missing = false } = {}) => {
     setDraft(next);
     setCaret(at);
     setActive(0);
-    requestAnimationFrame(() => {
-      if (focus) box.current?.focus();
-      box.current?.setSelectionRange(at, at);
-    });
+    setPlace({ at, focus, missing });
   };
-  const goToMissing = () => requestAnimationFrame(() => (panel.current?.querySelector('textarea:placeholder-shown') ?? box.current)?.focus());
 
   const brace = openBrace(draft.text, caret);
   const inValue = brace && draft.slots.some((s) => s.start <= brace.start && s.end > brace.start);
@@ -36,8 +44,7 @@ export default function useFilledText(vars, box, { initial = '', onPanelChange }
 
   const pick = (datum) => {
     const end = draft.text[caret] === '}' ? caret + 1 : caret;
-    show(put(draft, brace.start, end, `{${datum.name}}`, [datum], valueOf));
-    if (!valueOf(datum).trim()) goToMissing();
+    show(put(draft, brace.start, end, `{${datum.name}}`, [datum], valueOf), { missing: !valueOf(datum).trim() });
   };
   const set = (datum, value) => {
     setTyped((t) => ({ ...t, [datum.key]: value }));
@@ -99,7 +106,7 @@ export default function useFilledText(vars, box, { initial = '', onPanelChange }
         setDraft(next.draft);
         setCaret(selectionStart);
         setActive(0);
-      } else show(next, false);
+      } else show(next, { focus: false });
       if (openBrace(value, selectionStart)?.start !== closedAt) setClosedAt(null);
     },
     onSelect: (e) => setCaret(e.target.selectionStart),
@@ -116,8 +123,7 @@ export default function useFilledText(vars, box, { initial = '', onPanelChange }
     },
     /** A saved text, with its own `data`, in place of [start, end): what it lacks is asked for. */
     putText: (start, end, body, data) => {
-      show(put(draft, start, end, body, data, valueOf, { ask: true }));
-      goToMissing();
+      show(put(draft, start, end, body, data, valueOf, { ask: true }), { missing: true });
     },
     clear: () => {
       setDraft(draftOf(''));
