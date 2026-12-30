@@ -174,6 +174,15 @@ def _ml(
     return n
 
 
+def _fuera_naming(db, sale: int, kind: str = "Fc") -> None:
+    """A por fuera document whose line's note names the Mercado Libre order, without its `mlo_id`."""
+    _fuera(db, date(2026, 11, 15), "2000", kind=kind)
+    db.query(VentaFueraOperacion).one().ct_transaction = 9001
+    db.add(CommercialTransaction(ct_transaction=9001, comp_id=1, cust_id=CUSTOMER))
+    db.add(ItemTransaction(comp_id=1, it_transaction=1, ct_transaction=9001, it_note2=f"Orden#{2 * 10**15 + sale}"))
+    db.flush()
+
+
 def _tn(db, number: int, source: str = "doc", **extra) -> None:
     db.add(
         TnOrder(
@@ -370,6 +379,18 @@ class TestMercadoLibre:
         page = ask("ml")
         assert (page["count"], _summary(page)) == (2, (2000.0, 1, "2026-11-14"))
 
+    def test_an_order_of_that_cart_with_its_own_invoice_is_added(self, db, ask, grant):
+        grant("fuera")
+        n = _ml(db, invoice_to=None, ml_pack_id="77")
+        _ml(db, ml_pack_id="77")
+        _fuera_naming(db, n)
+        assert _summary(ask("ml")) == (1000.0, 1, "2026-11-14")
+
+    def test_a_credit_note_of_por_fuera_covers_no_sale(self, db, ask, grant):
+        grant("fuera")
+        _fuera_naming(db, _ml(db), kind="Nc")
+        assert _summary(ask("ml")) == (1000.0, 1, "2026-11-14")
+
     @pytest.mark.parametrize("sees_fuera", [True, False])
     def test_a_sale_whose_invoice_is_a_por_fuera_document_is_added_once(self, db, ask, grant, sees_fuera):
         """The invoice names one order of the cart in its line's note and carries no `mlo_id`."""
@@ -377,11 +398,7 @@ class TestMercadoLibre:
             grant("fuera")
         n = _ml(db, invoice_to=None, ml_pack_id="77")
         _ml(db, invoice_to=None, ml_pack_id="77")
-        _fuera(db, date(2026, 11, 15), "2000")
-        db.query(VentaFueraOperacion).one().ct_transaction = 9001
-        db.add(CommercialTransaction(ct_transaction=9001, comp_id=1, cust_id=CUSTOMER))
-        db.add(ItemTransaction(comp_id=1, it_transaction=1, ct_transaction=9001, it_note2=f"Orden#{2 * 10**15 + n}"))
-        db.flush()
+        _fuera_naming(db, n)
         page = ask("ml")
         assert page["count"] == 2
         if sees_fuera:
@@ -424,6 +441,19 @@ def test_a_pm_sees_only_the_lines_of_their_brands(db, ask, grant, active_user):
     page = ask("ml")
     assert [(r["title"], r["amount"]) for r in page["rows"]] == [("Item 1", 1000.0)]
     assert _summary(page) == (1000.0, 1, "2026-11-14")
+
+
+def test_a_cart_is_covered_by_an_order_the_pm_does_not_see(db, ask, grant, active_user):
+    grant("ml", "fuera")
+    _product(db, 1, "MIA")
+    _product(db, 2, "AJENA")
+    db.add(MarcaPM(marca="MIA", categoria="CAT", usuario_id=active_user.id))
+    db.flush()
+    _ml(db, invoice_to=None, ml_pack_id="77")
+    _fuera_naming(db, _ml(db, invoice_to=None, ml_pack_id="77", items=((2, 1, "1000"),)))
+    page = ask("ml")
+    assert [_texts(r) for r in page["rows"]] == [["Ya suma en Por fuera"]]
+    assert _summary(page) == (0.0, 0, None)
 
 
 def test_tienda_nube_adds_the_paid_ones_joined_by_document(db, ask, grant):

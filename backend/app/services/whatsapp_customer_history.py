@@ -262,17 +262,26 @@ def _ml(db: Session, user: Usuario, allowed: Access, cust_id: int) -> list[Row]:
         if visible is None or ((brand or "").upper(), (category or "").upper()) in visible:
             sales[line.mlo_id].lines.append((line, line.mlo_title or name))
     states = _ml_states(db, [s.header.mlorder_id for s in sales.values()])
-    # A PM sees a sale by the lines of their brands: without one, not at all.
     in_fuera = _orders_in_fuera(db, allowed, cust_id)
-    shown = []
+    found = []
     for s in sales.values():
-        if s.lines or visible is None:
-            state = states.get(str(s.header.mlorder_id), _MlState())
-            pack = state.pack or s.header.ml_pack_id
-            shown.append((s, state, f"pack:{pack}" if pack else f"ml:{s.header.mlo_id}"))
-    # One invoice covers the whole cart, although it may name only one of its orders.
-    covered = {purchase for s, _, purchase in shown if str(s.header.mlorder_id) in in_fuera}
-    return [_ml_row(s, customer, state, purchase, purchase in covered) for s, state, purchase in shown]
+        state = states.get(str(s.header.mlorder_id), _MlState())
+        pack = state.pack or s.header.ml_pack_id
+        found.append((s, state, f"pack:{pack}" if pack else f"ml:{s.header.mlo_id}"))
+    # An invoice may cover the whole cart and name only one of its orders: the others without their own go with it.
+    covered = {purchase for s, _, purchase in found if str(s.header.mlorder_id) in in_fuera}
+    # A PM sees a sale by the lines of their brands: without one, not at all.
+    return [
+        _ml_row(
+            s,
+            customer,
+            state,
+            purchase,
+            str(s.header.mlorder_id) in in_fuera or (purchase in covered and not s.invoiced),
+        )
+        for s, state, purchase in found
+        if s.lines or visible is None
+    ]
 
 
 def _orders_in_fuera(db: Session, allowed: Access, cust_id: int) -> set[str]:
@@ -281,7 +290,9 @@ def _orders_in_fuera(db: Session, allowed: Access, cust_id: int) -> set[str]:
     if "fuera" not in allowed.sources:
         return set()
     documents = select(VentaFueraOperacion.ct_transaction).where(
-        VentaFueraOperacion.cliente_codigo == str(cust_id), VentaFueraOperacion.ct_transaction.is_not(None)
+        VentaFueraOperacion.cliente_codigo == str(cust_id),
+        VentaFueraOperacion.tipo == "Fc",  # a credit note adds no sale
+        VentaFueraOperacion.ct_transaction.is_not(None),
     )
     if allowed.fuera_sellers is not None:
         documents = documents.where(VentaFueraOperacion.vendedor.in_(allowed.fuera_sellers))
