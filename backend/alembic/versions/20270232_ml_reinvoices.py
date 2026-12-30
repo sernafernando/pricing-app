@@ -1,7 +1,7 @@
 """A por fuera invoice that repeats a Mercado Libre sale already invoiced and credited counts once (owner 30/12).
 
 Revision ID: 20270232_ml_reinvoices
-Revises: 20270229_ml_buyer_document_index
+Revises: 20270231_mail_text_values
 
 Two columns on `ventas_fuera_operaciones`: which sale it repeats, and whether Mercado Libre counts that sale now. Both
 are written by the live load (`app.services.ventas_fuera_gbp.ml_reinvoices`), so the figures only change when it runs.
@@ -17,7 +17,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 
 # revision identifiers, used by Alembic.
 revision: str = "20270232_ml_reinvoices"
-down_revision: Union[str, None] = "20270229_ml_buyer_document_index"
+down_revision: Union[str, None] = "20270231_mail_text_values"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
