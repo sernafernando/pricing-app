@@ -22,3 +22,5 @@ Branch `fix/claims-return-not-named` from main; one PR, no migration. Tests: `ha
 - "There is none" is asked again after 1 day, doubling up to 7. The waits live in memory: a restart asks once more for all of them.
 - A return stored without its review leaves `read_at` = 1970, so it is read again also when no notice comes.
 - Native review @ac99d6ca5 (resilience, reliability; granted): approved. Fixed after it: an endless 429 is reported as an outage, also in the runs it skips; a 429 while asking whether ML is down counts; the closed ones never read whole go before those ML has no return for, so restarts cannot starve them.
+- (30/12 13:00) Orchestrator: "NINGÚN reclamo puede quedar «abierto» en Pricing si ML lo cerró, tenga o no devolución guardada." It was not so: an open claim that already had its return stored and was never read whole was left out. Now every claim not closed is due, read or not, with or without a return, and then every day. Test per status, return and `read_at`.
+- CORRECTION of the correction: `ml_operation_links` is empty in prod, so Ventas ML's "in dispute" does not change with this.

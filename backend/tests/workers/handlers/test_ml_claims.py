@@ -64,13 +64,25 @@ def test_what_is_due_and_in_which_order(pg_session):
     row(14, None, related=["change"])
     row(15, 35 * HOUR, ret="delivered", intermediate_check=True, reviews=[])
     row(10, None, status="opened")  # open, never read whole, with no notice and no return
-    row(22, None, status="opened", ret="shipped")  # it has one, from before: the past load, not this
+    row(22, None, status="opened", ret="shipped")  # the same, though it has one
     row(23, None, ret="delivered")
     pg_session.query(RmaClaimML).filter_by(claim_id=23).update({"read_at": pending.TO_BE_READ})  # left half read
     pg_session.flush()
     noticed = {1: NOW - HOUR, 2: NOW - 2 * HOUR, 3: NOW - 3 * HOUR, 99: NOW}
-    assert pending.due(pg_session, noticed, NOW) == [99, 1, 3, 23, 17, 16, 11, 5, 15, 4, 10, 13, 19, 21]
+    assert pending.due(pg_session, noticed, NOW) == [99, 1, 3, 23, 17, 16, 11, 5, 15, 4, 10, 13, 19, 21, 22]
     assert pending.last_read(pg_session, {9}) == 2 and pending.last_read(pg_session, set(range(30))) is None
+
+
+@pytest.mark.postgres
+@pytest.mark.parametrize("ret", [None, "pending", "delivered", "expired"])
+@pytest.mark.parametrize("read_at", [None, pending.TO_BE_READ, NOW - timedelta(days=400), NOW - 25 * HOUR])
+@pytest.mark.parametrize("status", ["opened", None, "one ML adds tomorrow"])
+def test_every_claim_that_is_not_closed_is_read_again_without_a_notice(pg_session, status, read_at, ret):
+    """ML closes claims whose notice never came: 9 of 10 open ones asked on 30/12 were closed."""
+    long_ago = NOW - timedelta(days=400)
+    pg_session.add(RmaClaimML(claim_id=1, status=status, read_at=read_at, return_status=ret, created_at=long_ago))
+    pg_session.flush()
+    assert pending.due(pg_session, {}, NOW) == [1]
 
 
 @pytest.mark.postgres

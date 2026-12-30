@@ -7,7 +7,8 @@ Due, in this order:
   has not ended, or went to ML's warehouse and has no review yet (ML sends no notice of the return itself). After
   `DAILY_FOR` it is once a week, but it is never let go (owner, 30/12: the datum has to be stored if it ever appears);
 - a claim that lists a return and has none stored, whatever its date, closed or not: the reader used to lose it;
-- an open one never read whole and with none stored, though it does not list it.
+- any not closed that was never read whole, whatever it has stored. With the daily rereading above, no claim ML closed
+  stays open here because its notice was lost (gbs, 30/12: 9 of 10 "open" ones were closed at ML).
 
 Apart, and only with the room those leave, `closed_without_return`. ML does not always list the return a claim has, and
 how the claim ended does not tell either (gbs, 30/12), so it is asked of every claim. Of those closed, only the return.
@@ -76,13 +77,17 @@ def due(db: Session, noticed: dict[int, datetime], now: datetime) -> list[int]:
     new.sort(key=lambda claim_id: noticed[claim_id], reverse=True)
     already = set(new)
     lost = db.query(R.claim_id).filter(
-        or_(R.read_at.is_(None), R.read_at < now - RECHECK_EVERY),
-        R.return_status.is_(None),
         or_(
-            R.related_entities.contains(["return"]),
-            R.related_entities.contains([{"entity_type": "return"}]),
             and_(R.status.is_distinct_from("closed"), R.read_at.is_(None)),
-        ),
+            and_(
+                or_(R.read_at.is_(None), R.read_at < now - RECHECK_EVERY),
+                R.return_status.is_(None),
+                or_(
+                    R.related_entities.contains(["return"]),
+                    R.related_entities.contains([{"entity_type": "return"}]),
+                ),
+            ),
+        )
     )
     rest = [*_to_recheck(db, now), *(claim_id for (claim_id,) in lost.order_by(R.claim_id))]
     return new + list(dict.fromkeys(claim_id for claim_id in rest if claim_id not in already))

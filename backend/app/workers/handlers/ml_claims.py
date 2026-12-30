@@ -14,9 +14,9 @@ ever appears it has to be stored). What did come is stored. It is no failure of 
 
 When ML says "too many requests" the run stops there and the next one waits `SLOW_DOWN`.
 
-The room a run has left goes to closed claims stored without their return (`pending.closed_without_return`): one or two
-calls each, only for the return. When ML says there is none, it is asked again after a day, then doubling up to once a week, for ever (`no_return`). If it is
-its review that is not answered, nothing is stored until it is.
+The room a run has left goes to closed claims stored without their return (`pending.closed_without_return`): one or
+two calls each, only for the return. When ML says there is none, it is asked again after a day, then doubling up to
+once a week, for ever (`no_return`). If it is its review that is not answered, nothing is stored until it is.
 
 The job fails only when ML is down: `STOP_AFTER` different claims failed since ML last answered one, and neither does
 it answer the last claim read whole. Then the waits go up to an hour at most, and end when ML answers again.

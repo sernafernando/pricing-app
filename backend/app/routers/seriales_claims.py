@@ -676,8 +676,8 @@ def complete_missing_return(claim_id: int) -> Optional[bool]:
         return None
     R = RmaClaimML
     with get_background_db() as session:
-        # This is no reading of the claim, so `read_at` does not move forward. `updated_at` stays: the screens compare it with
-        # ml-webhook's to know whether the rest of the claim is behind.
+        # This is no reading of the claim, so `read_at` does not move forward. `updated_at` stays:
+        # the screens compare it with ml-webhook's to know whether the rest of the claim is behind.
         values = {**_return_columns(claim_return), "updated_at": R.updated_at}
         if goes_on(claim_return.status, values["return_data"]):
             values["read_at"] = func.coalesce(R.read_at, TO_BE_READ)  # to be followed until it ends
