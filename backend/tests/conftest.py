@@ -1227,6 +1227,10 @@ def pg_order_metrics_config_triggers_engine():
     from app.services.order_metrics.triggers_pack import create_pack_triggers
     from app.services.order_metrics.triggers_shipment_costs import create_shipment_costs_trigger
     from app.services.order_metrics.triggers_config import create_config_triggers, drop_config_triggers
+    from app.services.order_metrics.triggers_flex_cancelado import (
+        create_flex_cancelled_triggers,
+        drop_flex_cancelled_triggers,
+    )
     from app.services.order_metrics.triggers_tax_treatment import (
         create_tax_treatment_triggers,
         drop_tax_treatment_triggers,
@@ -1297,6 +1301,7 @@ def pg_order_metrics_config_triggers_engine():
         "creado_por_usuario_id",
         "flag_envio_usuario_id",
         "retornado_usuario_id",
+        "visita_cobrada_usuario_id",
         "pistoleado_operador_id",
         "proveedor_id",
         "proveedor_direccion_id",
@@ -1314,6 +1319,7 @@ def pg_order_metrics_config_triggers_engine():
 
     eng = create_engine(POSTGRES_TEST_URL)
     with eng.begin() as conn:
+        drop_flex_cancelled_triggers(conn)
         drop_tax_treatment_triggers(conn)
         drop_config_triggers(conn)
         drop_triggers(conn)
@@ -1335,9 +1341,11 @@ def pg_order_metrics_config_triggers_engine():
         create_shipment_costs_trigger(conn)
         create_config_triggers(conn)
         create_tax_treatment_triggers(conn)
+        create_flex_cancelled_triggers(conn)
     _patch_pg_types_for_sqlite()
     yield eng
     with eng.begin() as conn:
+        drop_flex_cancelled_triggers(conn)
         drop_tax_treatment_triggers(conn)
         drop_config_triggers(conn)
         drop_triggers(conn)

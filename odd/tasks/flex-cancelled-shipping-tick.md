@@ -17,7 +17,7 @@ Tests: `handoffs/run_tests.sh backend|frontend <files>` on CT109; full suites in
 
 ## Tasks
 - [x] T1 The one rule, Neto, Total Gauss (S1-S4, S9, S11) - inline
-- [ ] T2 Columns, triggers, migration (S4, S7) - inline
+- [x] T2 Columns, triggers, migration (S4, S7) - inline
 - [ ] T3 Envíos Flex: cost in the three places, endpoint (S2, S3, S5, S6) - inline
 - [ ] T4 Script (S8) - inline
 - [ ] T5 Screen, help, novedad, capture (S3, S10) - inline
