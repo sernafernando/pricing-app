@@ -76,6 +76,7 @@ const MENSAJES = '/whatsapp/chats/1/mensajes';
 beforeEach(() => {
   api.get.mockReset();
   api.post.mockReset();
+  api.put.mockReset().mockResolvedValue({ data: null });
   sse.listeners.clear();
   server = {
     chats: [chat(1, 'Martín'), chat(2, 'Lucía'), chat(3, 'Pedro')],
@@ -236,7 +237,7 @@ describe('WhatsappBandeja live', () => {
 
   it('a chat that left the filter goes from the list, and the open one keeps its header up to date', async () => {
     const { user, conv } = await abrir();
-    server.chats = [chat(1, 'Martín', { sin_responder_desde: '2026-12-03T13:42:00Z' })];
+    server.chats = [chat(1, 'Martín', { sin_responder_desde: '2026-12-03T13:42:00Z', cerrable: true })];
     server.filtra = (c) => c.sin_responder_desde;
     await user.click(screen.getByRole('button', { name: /Sin responder/ }));
     const lista = screen.getByRole('region', { name: 'Chats' });
@@ -311,12 +312,17 @@ describe('WhatsappBandeja live', () => {
     expect(await within(lista).findByRole('button', { name: /Martín cerrado/ })).toBeInTheDocument();
   });
 
-  it('a new customer message offers the closing buttons at once, without the hour', async () => {
-    const { conv } = await abrir();
-    expect(within(conv).queryByRole('button', { name: 'Contactado por mail' })).not.toBeInTheDocument();
-    server.chats[0] = { ...server.chats[0], cerrable: true };
-    await emit({ chats: [{ chat_id: 1, message_ids: [13], new: true }] });
-    expect(await within(conv).findByRole('button', { name: 'Contactado por mail' })).toBeInTheDocument();
+  it('a new customer message offers the closing buttons at once, also when the filter leaves the chat out', async () => {
+    server.filtra = (c) => c.sin_responder_desde;
+    const { user, conv } = await abrir();
+    const listo = { name: /Listo \(no requiere respuesta\)/ };
+    expect(within(conv).queryByRole('button', listo)).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /Sin responder/ }));
+    const lista = screen.getByRole('region', { name: 'Chats' });
+    await waitFor(() => expect(lista.querySelectorAll('li')).toHaveLength(0));
+    server.chats[0] = { ...server.chats[0], cerrable: true }; // under the hour: not "Sin responder" yet
+    await llega(mensaje(13, 'Gracias'));
+    expect(await within(conv).findByRole('button', listo, { timeout: 4000 })).toBeInTheDocument();
   });
 
   it('a reconnection also drops the last chat that no longer matches', async () => {

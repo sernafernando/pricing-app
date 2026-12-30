@@ -474,14 +474,16 @@
 
 .convCabecera {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 12px;
+  gap: 8px 12px;
   padding: 12px 16px;
   border-bottom: 1px solid var(--cf-border-default);
   background: var(--cf-bg-card);
 }
 
 .convDatos {
+  flex: 1 1 180px; /* the name keeps its room: the buttons go down a row before it shrinks */
   min-width: 0;
 }
 
@@ -2099,6 +2101,7 @@ button.etiquetaOn:hover {
 
 /* "Contactado por mail" / "Listo (no requiere respuesta)" and Deshacer in the conversation header. */
 .cierre {
+  flex: 1 1 100%; /* its own row of the header */
   display: flex;
   flex-wrap: wrap;
   align-items: center;

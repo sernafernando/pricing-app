@@ -433,7 +433,6 @@ export default function Conversacion({ chatId, ahora, fila = null, onCambio, onV
                     </span>
                   </div>
                 </div>
-                {detalle.puede_responder && <CierreChat chat={chat} onCambio={recargar} />}
                 <PasarAMiWhatsapp
                   chatId={chatId}
                   linea={chat.linea}
@@ -464,6 +463,7 @@ export default function Conversacion({ chatId, ahora, fila = null, onCambio, onV
                     <PanelRightOpen size={18} aria-hidden="true" />
                   </button>
                 )}
+                {detalle.puede_responder && <CierreChat chat={chat} onCambio={recargar} />}
               </>
             )}
           </header>
