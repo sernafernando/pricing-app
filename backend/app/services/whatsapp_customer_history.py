@@ -20,7 +20,8 @@ returned, not paid, an order or doubtful.
 Credit notes (owner 30/12: "tiene que traer fc nc fc el historial"): every one of the customer is shown and lowers the
 total. `whatsapp_customer_credits` tells which invoice each one credits; the note goes with that invoice's source, so
 who does not see the sale does not see its note. A Mercado Libre or Tienda Nube sale with a note is shown by its
-documents. A sale already returned on its channel adds nothing, so its note lowers nothing. An invoice credited in full
+documents, also when our copy does not have the sale. A note lowers only what this history added: not a sale already
+returned on its channel, nor an invoice we do not find, nor one older than the period shown. An invoice credited in full
 is no purchase; the one that replaces it is. A sale of this very buyer that was first invoiced under another customer
 number and credited there comes with its invoice and its note.
 """
@@ -116,6 +117,8 @@ class Row:
     bought: Optional[date] = None
     # A Mercado Libre order with no invoice of its own: its cart's covers it.
     loose: bool = False
+    # Of a credit note, the day of the row it lowers.
+    lowers: Optional[date] = None
     # GBP's document number: the order of one day's.
     order: int = 0
 
@@ -177,6 +180,9 @@ def read(
     if recent:
         since = board.today_business() - timedelta(days=RECENT_DAYS)
         rows = [r for r in rows if r.day and r.day >= since]
+        # The purchase is out of the period: its note would lower what is not added here.
+        old = {r.key for r in rows if r.refund and r.sums and r.lowers and r.lowers < since}
+        rows = [replace(r, sums=False, tags=(*r.tags, _OLDER)) if r.key in old else r for r in rows]
     rows.sort(key=lambda r: (r.doubt is None, r.day or date.min, r.order, r.key), reverse=True)
     added = [r for r in rows if r.sums and not r.doubt]
     bought = [r for r in added if not r.refund and not r.credited]
@@ -371,8 +377,8 @@ class _Reading:
         found = {}
         elsewhere = [n for d in self.credited_elsewhere for n in d.notes]
         for n in [*(d for d in self.documents if d.kind == "Nc"), *elsewhere]:
-            if n.invoice is not None:
-                source = self.source_of(n.invoice)
+            if (invoice := n.invoice or n.likely) is not None:
+                source = self.source_of(invoice)
                 if source == "fuera" and n.operations and not n.operations & self.fuera.keys():
                     source = "fuera" if self._sees_all_fuera else None  # another seller's
             elif n.operations:
@@ -401,7 +407,8 @@ def _fuera(r: _Reading) -> list[Row]:
     rows = dict(r.fuera)
     # The note of a sale of another channel goes there.
     for source, note in r.notes.values():
-        if source != "fuera" and note.invoice is not None and note.invoice.sales:
+        invoice = note.invoice or note.likely
+        if source != "fuera" and invoice is not None and invoice.sales:
             for operation in note.operations & rows.keys():
                 del rows[operation]
     invoices, alone = r.credits_in("fuera")
@@ -416,16 +423,30 @@ def _fuera(r: _Reading) -> list[Row]:
             rows[operation] = replace(row, **{**changes, **extra, "order": d.ct or 0})
         return bool(found)
 
+    def seen(d: Optional[credits.Document]) -> tuple[Optional[date], Decimal]:
+        """The day and the amount por fuera adds of an invoice."""
+        found = [r.fuera[operation] for operation in (d.operations & r.fuera.keys() if d else ())]
+        return max((row.day for row in found), default=None), sum((row.amount for row in found), Decimal(0))
+
     for d in invoices:
         counted = shown(d, tags=(_credit_tag(d),), credited=d.credited)
         if not counted:
             added.append(replace(_invoice_row(d, sums=False), void=True))
-        for n in d.notes:
-            if r.notes[id(n)][0] == "fuera" and not shown(n, detail=(_credits(n),), sums=counted, void=not counted):
-                added.append(replace(_note_row(n, sums=counted), void=not counted))
+        here = [n for n in d.notes if r.notes[id(n)][0] == "fuera"]
+        day, amount = seen(d)
+        for n, part in _shares(here, amount, d.credited):
+            changes = {"sums": counted, "void": not counted, "adds": -part, "lowers": day}
+            if not shown(n, detail=(_credits(n),), **changes):
+                added.append(replace(_note_row(n, sums=counted), **changes))
+    spent: dict[int, Decimal] = defaultdict(Decimal)
     for n in alone:
-        if not shown(n, detail=(_NO_INVOICE,)):
-            added.append(_note_row(n, sums=_lowers(n)))
+        day, amount = seen(n.likely)
+        amount = _rest(n, amount, spent)
+        changes = {"sums": amount > 0, "adds": -amount, "lowers": day}
+        if not shown(
+            n, detail=(_why_alone(n),), tags=() if amount else (_ALREADY if n.likely else _NOT_FOUND,), **changes
+        ):
+            added.append(replace(_note_row(n, sums=amount > 0), **changes))
     for d in r.replacing.values():
         shown(d, detail=(f"Reemplaza a la Factura {d.replaces.number}",), tags=(_REINVOICED,))
     return [*rows.values(), *added]
@@ -435,7 +456,8 @@ def _fuera(r: _Reading) -> list[Row]:
 
 _REFUND = Tag("Devolución", "neutro")
 _REINVOICED = Tag("Misma venta, refacturada", "neutro")
-_NO_INVOICE = "Sin factura identificada"
+_NOT_FOUND = Tag("No encontramos la factura", "aviso")
+_OLDER = Tag("De una compra anterior", "neutro")
 _ALREADY = Tag("Ya descontada", "neutro")
 
 
@@ -450,9 +472,30 @@ def _credits(note: credits.Document) -> str:
     return f"{'Anula' if whole else 'Descuenta de'} la Factura {note.invoice.number}"
 
 
-def _lowers(note: credits.Document) -> bool:
-    """A note without an invoice lowers the total, unless every sale it may credit adds nothing already."""
-    return not note.earlier or any(i.adds for i in note.earlier)
+def _why_alone(note: credits.Document) -> str:
+    return "Puede ser de más de una factura" if note.likely else "No resta"
+
+
+def _rest(note: credits.Document, amount: Decimal, spent: dict[int, Decimal]) -> Decimal:
+    """What a note without a certain invoice lowers of the `amount` its likely one added, after every other note."""
+    if note.likely is None:
+        return Decimal(0)
+    key = id(note.likely)
+    taken = sum((n.total for n in note.likely.notes), Decimal(0)) + spent[key]
+    lower = max(Decimal(0), min(note.total, amount - taken))
+    spent[key] += lower
+    return lower
+
+
+def _shares(notes: list[credits.Document], amount: Decimal, credited: bool) -> list[tuple[credits.Document, Decimal]]:
+    """What each note of an invoice lowers: together never more than the amount the invoice added, and all of it when
+    they credit it in full."""
+    shares = []
+    for n in notes:
+        part = amount if credited and n is notes[-1] else min(n.total, amount)
+        shares.append((n, part))
+        amount -= part
+    return shares
 
 
 def _invoice_row(d: credits.Document, *, sums: bool) -> Row:
@@ -474,8 +517,8 @@ def _note_row(n: credits.Document, *, sums: bool) -> Row:
         day=n.day,
         title=f"Nota de crédito {n.number}",
         amount=-n.total,
-        detail=(_NO_INVOICE if n.invoice is None else _credits(n),),
-        tags=(_REFUND,) if sums else (_REFUND, _ALREADY),
+        detail=(_why_alone(n) if n.invoice is None else _credits(n),),
+        tags=(_REFUND,) if sums else (_REFUND, _ALREADY if n.invoice or n.likely else _NOT_FOUND),
         sums=sums,
         refund=True,
         order=n.ct or 0,
@@ -486,6 +529,7 @@ def _with_credits(r: _Reading, source: Source, rows: list[Row]) -> list[Row]:
     """The sales of a channel with their credit notes. A sale with one is shown by its documents, each with its date,
     number and amount; a cart returned in part, or one a PM sees in part, keeps its rows and gets the notes under them."""
     credited, alone = r.credits_in(source)
+    sold = {x.key: x for x in rows}
     rows = list(rows)
     for group in _by_sale(r, source, credited):
         keys = frozenset().union(*(d.sales for d in group))
@@ -500,9 +544,14 @@ def _with_credits(r: _Reading, source: Source, rows: list[Row]) -> list[Row]:
         taken = {x.key for x in mine}
         rows = [x for x in rows if x.key not in taken]
         rows += _documents(r, group, mine, bool(adding)) if whole else _partly(r, group, mine, adding, limited)
+    spent: dict[int, Decimal] = defaultdict(Decimal)
     for n in alone:
         if source != "ml" or r.brands is None or _visible_items(r, n) == n.items != set():
-            rows.append(_note_row(n, sums=_lowers(n)))
+            found = [sold[k] for k in (n.likely.sales if n.likely else ()) if k in sold]
+            found = [x for x in found if x.sums and not x.doubt]
+            amount = _rest(n, sum((x.amount or Decimal(0) for x in found), Decimal(0)), spent)
+            note = _note_row(n, sums=amount > 0)
+            rows.append(replace(note, adds=-amount, lowers=max((x.day for x in found if x.day), default=None)))
     return rows
 
 
@@ -523,7 +572,10 @@ def _by_sale(r: _Reading, source: Source, credited: list[credits.Document]) -> l
 
 
 def _documents(r: _Reading, group: list[credits.Document], mine: list[Row], sums: bool) -> list[Row]:
-    first = mine[0] if mine else Row(key="", day=None, title="", void=True)
+    if not mine:  # our copy does not have the sale: it adds by its invoice, unless we know it was returned
+        sums = any(d.adds for d in group)
+        mine = [Row(key="", day=None, title="Solo tenemos la factura", void=not sums)]
+    first = mine[0]
     doubt = next((x.doubt for x in mine if x.doubt), None)
     names = tuple(dict.fromkeys(t for x in mine for t in (*x.detail, x.title)))
     common = {
@@ -540,8 +592,8 @@ def _documents(r: _Reading, group: list[credits.Document], mine: list[Row], sums
         replaces = (f"Reemplaza a la Factura {d.replaces.number}",) if again else ()
         tags = tuple(dict.fromkeys((*state, *row.tags, *again)))
         rows.append(replace(row, detail=names + replaces, tags=tags, **common))
-        for n in d.notes:
-            note = replace(_note_row(n, sums=sums), doubt=doubt, void=first.void)
+        for n, part in _shares(d.notes, d.total, d.credited):
+            note = replace(_note_row(n, sums=sums), doubt=doubt, void=first.void, adds=-part, lowers=d.day)
             rows.append(replace(note, tags=(_REFUND,)) if doubt else note)
     return rows
 
@@ -565,11 +617,12 @@ def _partly(r: _Reading, group: list[credits.Document], mine: list[Row], adding:
         notes = own + (mixed[:1] if full and of_own < seen else [])
         off = min(off, of_own)
     lower = adds if full else min(adds, max(zero, off - (seen - adds)))
+    day = max((x.day for x in adding if x.day), default=None)
     rows = [replace(x, credited=full, tags=(*x.tags, _credit_tag(group[0]))) for x in mine]
     for n in notes:
         amount = n.total if not limited or n in own else seen - of_own
         part = lower if n is notes[-1] else min(lower, amount)
-        rows.append(replace(_note_row(n, sums=part > 0), amount=-amount, adds=-part))
+        rows.append(replace(_note_row(n, sums=part > 0), amount=-amount, adds=-part, lowers=day))
         lower -= part
     return rows
 

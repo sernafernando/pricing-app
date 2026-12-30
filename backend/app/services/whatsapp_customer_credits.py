@@ -6,7 +6,8 @@ GBP hardly ever keeps which invoice a note credits (39 of 488 by its line; never
 2. an invoice of that customer, not after the note, of the same total. Of several: the one with a product of the note,
    then one that adds nothing by itself (returned on its channel, or left out of por fuera), then the latest;
 3. a partial note: the only earlier invoice with a product of it, or the only earlier invoice.
-Otherwise the note stays without an invoice, and still counts. A note never credits more than its invoice."""
+Otherwise it has no invoice, only a `likely` one when several fit: that is where its amount is held. All the notes of an
+invoice never take more than its total."""
 
 from __future__ import annotations
 
@@ -27,7 +28,7 @@ from app.models.mercadolibre_order_header import MercadoLibreOrderHeader
 from app.models.sale_order_header import SaleOrderHeader
 from app.models.venta_fuera_pdf import VentaFueraOperacion
 from app.services.cliente_contacto import COMP_ID
-from app.services.ventas_fuera_gbp.canales import canales
+from app.services.ventas_fuera_gbp.canales import DF_SERIES_ML, canales
 from app.services.ventas_fuera_pdf import tn_envio
 
 INVOICE, NOTE = "Fc", "Nc"
@@ -46,12 +47,15 @@ class Document:
     ct: Optional[int] = None
     operations: set[int] = field(default_factory=set)  # of por fuera
     items: set[int] = field(default_factory=set)
-    sales: frozenset[str] = frozenset()  # of another channel: "ml:<mlo_id>", "tn:<order>"
+    # Of another channel: "ml:<mlo_id>", "tn:<order>"; "ml#..." a Mercado Libre one that our copy does not have.
+    sales: frozenset[str] = frozenset()
     adds: bool = True  # an invoice whose sale was not returned nor left out
     left: Decimal = Decimal(0)  # of an invoice, what no note credits
+    held: Decimal = Decimal(0)  # of an invoice, what notes that may be of another one would take
     notes: list[Document] = field(default_factory=list)
     invoice: Optional[Document] = None  # of a note
-    earlier: list[Document] = field(default_factory=list)  # of a note without an invoice: the ones it may credit
+    likely: Optional[Document] = None  # of a note that fits several invoices
+    earlier: list[Document] = field(default_factory=list)  # of a note that fits none: the customer's until then
     replaces: Optional[Document] = None
 
     def __post_init__(self) -> None:
@@ -97,6 +101,10 @@ def sale_links(db: Session, transactions: Iterable[Any]) -> dict[int, frozenset[
         # GBP keeps the Tienda Nube order in its own order too.
         if header and (header.ws_internalid or "").isdecimal():
             sales.add(f"tn:{int(header.ws_internalid)}")
+        if not any(s.startswith("ml:") for s in sales):
+            sales |= {f"ml#{number}" for number in named[ct].ordenes}
+            if not sales and t.df_id in DF_SERIES_ML:
+                sales.add(f"ml#ct{ct}")
         links[ct] = frozenset(sales)
     return links
 
@@ -114,7 +122,7 @@ def read(
     in_gbp = db.execute(
         select(
             T.ct_transaction, T.sd_id, T.ct_kindOf, T.ct_pointOfSale, T.ct_docNumber, T.ct_date, T.ct_total, T.mlo_id,
-            T.ct_soh_id, T.ct_soh_bra_id,
+            T.ct_soh_id, T.ct_soh_bra_id, T.df_id,
         ).where(
             T.comp_id == COMP_ID,
             T.cust_id == cust_id,
@@ -190,7 +198,9 @@ def _tie(note: Document, invoices: list[Document], original: Optional[Document])
     before = [
         i
         for i in invoices
-        if i.day <= note.day and (i.ct is None or note.ct is None or i.ct < note.ct) and i.left >= note.total - CENTS
+        if i.day <= note.day
+        and (i.ct is None or note.ct is None or i.ct < note.ct)
+        and i.left - i.held >= note.total - CENTS
     ]
     same = [i for i in before if abs(i.total - note.total) <= CENTS]
     alike = [i for i in before if i.items & note.items] or before
@@ -206,6 +216,10 @@ def _tie(note: Document, invoices: list[Document], original: Optional[Document])
         )
     elif original is None and len(alike) == 1:
         original = alike[0]
+    if original is None and alike:
+        note.likely = max(alike, key=lambda i: (i.adds, i.day, i.ct or 0))
+        note.likely.held += note.total
+        return
     if original is None:
         note.earlier = [i for i in invoices if i.day <= note.day]
         return

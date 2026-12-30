@@ -6,7 +6,8 @@ apart and is never added; nothing twice. On Postgres. Every name, number, docume
 
 from __future__ import annotations
 
-from datetime import UTC, date, datetime
+import random
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from itertools import count
 
@@ -876,15 +877,99 @@ class TestCreditNotes:
         assert (page["count"], _summary(page)) == (3, (1210.0, 1, "2026-10-27"))
         assert [r["void"] for r in page["rows"]] == [True, True, False]
 
-    def test_a_note_without_an_invoice_is_shown_and_lowers_the_total(self, db, ask, grant):
+    def test_a_note_that_fits_two_invoices_lowers_the_total(self, db, ask, grant):
         grant("fuera")
         for ct in (7001, 7002):
             _gbp(db, ct, OCT_16, "1210")
             _in_por_fuera(db, ct, OCT_16, "1210")
         _gbp(db, 7003, OCT_27, "200", "Nc")
         page = ask("fuera")
-        assert page["rows"][0]["detail"] == ["Sin factura identificada"]
+        assert page["rows"][0]["detail"] == ["Puede ser de más de una factura"]
         assert _summary(page) == (2220.0, 2, "2026-10-16")
+        # Never more than what those invoices added, however many notes there are.
+        for ct in (7004, 7005, 7006):
+            _gbp(db, ct, OCT_27, "1100", "Nc")
+        assert ask("fuera")["total"] >= 0
+
+    @pytest.mark.parametrize("loaded", [True, False])
+    def test_a_note_whose_invoice_is_nowhere_is_shown_and_lowers_nothing(self, db, ask, grant, loaded):
+        grant("fuera")
+        _product(db, 1)
+        _gbp(db, 7003, OCT_27, "1210", "Nc")
+        if loaded:
+            _in_por_fuera(db, 7003, OCT_27, "1210", "Nc")
+        page = ask("fuera")
+        assert _texts(page["rows"][0]) == ["Devolución", "No encontramos la factura"]
+        assert (page["rows"][0]["amount"], _summary(page)) == (-1210.0, (0.0, 0, None))
+        # Nor from another purchase, too small to be the one.
+        _gbp(db, 7001, OCT_16, "605")
+        _in_por_fuera(db, 7001, OCT_16, "605")
+        assert _summary(ask("fuera")) == (605.0, 1, "2026-10-16")
+
+    @pytest.mark.parametrize("link", [{"mlo_id": 999}, {"df_id": 131}, "line"])
+    def test_a_sale_our_copy_does_not_have_comes_with_its_invoice(self, db, ask, grant, link):
+        """Mercado Libre's sales of early 2025: GBP has the invoice and the note, the sales table does not start yet."""
+        grant("ml", "fuera")
+        _gbp(db, 7001, date(2025, 2, 3), "1000", items=(1,), **({} if link == "line" else link))
+        if link == "line":
+            db.query(ItemTransaction).one().it_note2 = "Orden#2000000000000999"
+        _gbp(db, 7002, date(2025, 2, 20), "300", "Nc", items=(1,))
+        page = ask("ml")
+        assert [r["amount"] for r in page["rows"]] == [-300.0, 1000.0]
+        assert _summary(page) == (700.0, 1, "2025-02-03")
+        _gbp(db, 7003, date(2025, 3, 1), "700", "Nc", items=(1,))
+        page = ask("ml")
+        assert (page["count"], _summary(page)) == (3, (0.0, 0, None))
+        assert ask("fuera")["rows"] == []
+
+    def test_a_sale_our_copy_does_not_have_and_without_a_note_is_not_added(self, db, ask, grant):
+        grant("ml")
+        _gbp(db, 7001, date(2025, 2, 3), "1000", mlo_id=999)
+        _gbp(db, 7002, date(2025, 2, 3), "50", mlo_id=998)
+        _gbp(db, 7003, date(2025, 2, 20), "50", "Nc")
+        page = ask("ml")
+        assert "7001" not in str(page)
+        assert _summary(page) == (0.0, 0, None)
+
+    @pytest.mark.parametrize("seed", range(12))
+    def test_no_total_is_ever_negative(self, db, ask, grant, seed):
+        """Any mix of invoices and notes: in the copy or not, returned or not, tied or not, old or recent."""
+        grant("ml", "fuera")
+        pick = random.Random(seed)
+        for ct in range(7001, 7021):
+            day = date(2025, 10, 1) + timedelta(days=(ct - 7001) * 20 + pick.randrange(20))
+            total, items = pick.choice(["500", "800", "1000", "1000"]), pick.choice([(), (1,), (2,), (1, 2)])
+            if pick.random() < 0.5:
+                _gbp(db, ct, day, total, "Nc", items=items)
+                if pick.random() < 0.4:
+                    _in_por_fuera(db, ct, day, total, "Nc")
+                continue
+            where = pick.choice(["fuera", "nowhere", "missing", "sale", "returned"])
+            sold = str(int(total) - pick.choice([0, 90]))  # the invoice may add the shipping
+            state = {"payment_status": "refunded"} if where == "returned" else None
+            moment = datetime(day.year, day.month, day.day)
+            mlo_id = {"missing": 10**6 + ct}.get(where)
+            if where in ("sale", "returned"):
+                mlo_id = _ml(db, invoice_to=None, items=((1, 1, sold),), ops=state, ml_date_created=moment)
+            _gbp(db, ct, day, total, items=items, mlo_id=mlo_id)
+            if where == "fuera":
+                _in_por_fuera(db, ct, day, total)
+        for source in ("ml", "fuera"):
+            for recent in (True, False):
+                assert ask(source, recent=recent)["total"] >= 0
+
+    @pytest.mark.parametrize("source", ["fuera", "ml"])
+    def test_in_the_last_12_months_a_note_of_an_older_purchase_lowers_nothing(self, db, ask, grant, source):
+        grant(source)
+        old, new = date(2025, 12, 1), date(2026, 1, 20)
+        _gbp(db, 7001, old, "1210", mlo_id=999 if source == "ml" else None)
+        if source == "fuera":
+            _in_por_fuera(db, 7001, old, "1210")
+        _gbp(db, 7002, new, "1210", "Nc")
+        assert _summary(ask(source)) == (0.0, 0, None)
+        page = ask(source, recent=True)
+        assert _texts(page["rows"][0]) == ["Devolución", "De una compra anterior"]
+        assert (page["count"], _summary(page)) == (1, (0.0, 0, None))
 
     def test_a_deleted_or_cancelled_note_is_no_note(self, db, ask, grant):
         grant("fuera")
