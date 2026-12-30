@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import time
 import uuid
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from typing import Iterator
 
@@ -16,8 +16,9 @@ from sqlalchemy.orm import Session, sessionmaker
 from app.models.auditoria import Auditoria
 from app.models.crm_clasificacion import CrmClasificacion
 from app.models.whatsapp import WhatsappChat, WhatsappMessage, WhatsappPhone
-from app.services import crm_clasificaciones, whatsapp_bandeja
+from app.services import crm_actividad, crm_clasificaciones, whatsapp_bandeja
 from app.services.crm_actividad import ActividadError
+from app.services.crm_whatsapp_conversaciones import Conversacion
 from app.services.whatsapp.messages import MappedMessage
 from app.services.whatsapp.reconcile import store_messages
 from tests.conftest import POSTGRES_TEST_URL, _postgres_reachable, _restore_pristine_pg_types
@@ -102,6 +103,51 @@ def _mark(sessions: sessionmaker, ready=lambda pid: None) -> str:
         return "marked"
 
 
+def _mark_in_mi_dia(sessions: sessionmaker, ready=lambda pid: None, tipo: str | None = "no_correspondia") -> str:
+    """The same mark, set by the seller on their own day."""
+    with sessions() as db:
+        ready(db.scalar(text("SELECT pg_backend_pid()")))
+        chat_id = db.scalar(select(WhatsappChat.id))
+        db.commit()
+        try:
+            crm_clasificaciones.clasificar(db, 1, crm_actividad.hoy(), "whatsapp", chat_id, tipo, None)
+        except ActividadError as error:
+            return str(error.status)
+        return "marked"
+
+
+@pytest.fixture()
+def mi_dia(sessions, monkeypatch) -> None:
+    """The seller's day holds the chat, unanswered (its reader needs many more tables)."""
+    with sessions() as db:
+        chat_id = db.scalar(select(WhatsappChat.id))
+    monkeypatch.setattr(
+        crm_clasificaciones.whatsapp,
+        "conversaciones",
+        lambda db, ids, desde, hasta: [
+            Conversacion(
+                usuario_id=1,
+                fecha=desde,
+                whatsapp_chat_id=chat_id,
+                cust_id=None,
+                nombre="Demo",
+                tuvo_respuesta=False,
+                primer_entrante=datetime.now(UTC),
+            )
+        ],
+    )
+
+
+def _until_blocked(watching: Session, pids: list[int], running: Future) -> None:
+    """Waits until the other connection is held by a lock (or ended without waiting for one)."""
+    waits = text("SELECT cardinality(pg_blocking_pids(:pid)) > 0")
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline and not running.done():
+        if pids and watching.scalar(waits, {"pid": pids[0]}):
+            return
+        time.sleep(0.02)
+
+
 def _closed(db: Session) -> bool:
     cierre = whatsapp_bandeja._cierre_vigente().correlate(WhatsappChat).scalar_subquery()
     return db.scalar(select(cierre).select_from(WhatsappChat)) is not None
@@ -120,19 +166,39 @@ def test_a_message_whose_transaction_began_before_the_mark_reopens_the_chat(sess
         assert not _closed(db)
 
 
-def test_a_message_being_saved_is_waited_for_and_refuses_the_mark(sessions):
+@pytest.mark.parametrize("mark", [_mark, _mark_in_mi_dia])
+def test_a_message_being_saved_is_waited_for_and_refuses_the_mark(sessions, mi_dia, mark):
     pids: list[int] = []
     with sessions() as storing, sessions() as watching, ThreadPoolExecutor(1) as pool:
         store_messages(storing, 1, [_message("in flight", datetime.now(UTC))])
-        marking = pool.submit(_mark, sessions, pids.append)
-        waits = text("SELECT cardinality(pg_blocking_pids(:pid)) > 0")
-        deadline = time.monotonic() + 10
-        while time.monotonic() < deadline and not marking.done():
-            if pids and watching.scalar(waits, {"pid": pids[0]}):
-                break
-            time.sleep(0.02)
+        marking = pool.submit(mark, sessions, pids.append)
+        _until_blocked(watching, pids, marking)
         storing.commit()
         assert marking.result(timeout=15) == "409"
     with sessions() as db:
         assert not _closed(db)
         assert db.scalars(select(CrmClasificacion)).all() == []
+
+
+@pytest.mark.parametrize("second", ["no_correspondia", None])
+def test_the_inbox_and_mi_dia_mark_the_same_chat_at_once(sessions, mi_dia, monkeypatch, second):
+    """menu on #2990: the inbox holds the chat, Mi día inserts its mark and waits for the chat, the inbox inserts the
+    same mark and waits for Mi día's: a deadlock, a 500 on one screen. `second`: or Mi día undoes it meanwhile."""
+    pids: list[int] = []
+    find = crm_clasificaciones.fila_del_chat
+    with sessions() as watching, ThreadPoolExecutor(1) as pool:
+        other: list[Future] = []
+
+        def find_and_let_the_other_in(db, chat_id, fecha, *, cierre):
+            row = find(db, chat_id, fecha, cierre=cierre)
+            if not other:  # the inbox: it has the chat and looked for the mark, but has not inserted it
+                other.append(pool.submit(_mark_in_mi_dia, sessions, pids.append, second))
+                _until_blocked(watching, pids, other[0])
+            return row
+
+        monkeypatch.setattr(crm_clasificaciones, "fila_del_chat", find_and_let_the_other_in)
+        assert _mark(sessions) == "marked"
+        assert other[0].result(timeout=15) == "marked"
+    with sessions() as db:
+        assert [c.tipo for c in db.scalars(select(CrmClasificacion))] == ([second] if second else [])
+        assert _closed(db) is (second is not None)

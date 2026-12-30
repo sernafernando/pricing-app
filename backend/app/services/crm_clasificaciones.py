@@ -172,6 +172,48 @@ def _guardar(
     return clase
 
 
+def _tomar_chat(db: Session, chat_id: int) -> WhatsappChat:
+    """The chat, fresh and held until the commit. Whoever writes its class or its mark takes it before looking for the
+    row, so the inbox and Mi día go one after the other; storing a message updates the chat first, so it waits too, or
+    is waited for. `key_share`: rows that only point to the chat (a send, a label) are not held up."""
+    return db.scalars(
+        select(WhatsappChat)
+        .where(WhatsappChat.id == chat_id)
+        .with_for_update(key_share=True)
+        .execution_options(populate_existing=True)
+    ).one()
+
+
+def _ultimo_del_cliente(db: Session, chat_id: int) -> int:
+    ultimo = select(func.max(WhatsappMessage.id)).where(
+        WhatsappMessage.chat_id == chat_id, WhatsappMessage.from_me.is_(False)
+    )
+    return db.scalar(ultimo) or 0
+
+
+def _rechazar_si_llego_otro(db: Session, chat_id: int, fecha: date, ultimo_visto: int) -> None:
+    """A mark never closes a customer message nobody saw: one stored after `ultimo_visto`, unless it is old history
+    loaded later (409)."""
+    if db.scalar(
+        select(WhatsappMessage.id)
+        .where(
+            WhatsappMessage.chat_id == chat_id,
+            WhatsappMessage.id > ultimo_visto,
+            WhatsappMessage.from_me.is_(False),
+            WhatsappMessage.ts >= actividad.limites(fecha, fecha)[0],
+        )
+        .limit(1)
+    ):
+        raise actividad.ActividadError(409, "Llegó un mensaje nuevo del cliente: miralo antes de marcar el chat")
+
+
+def _ahora_de_la_base(db: Session) -> datetime:
+    """The clock that stamps the stored messages the mark is compared with (the tests' SQLite has none)."""
+    if db.get_bind().dialect.name != "postgresql":
+        return datetime.now(UTC)
+    return db.scalar(select(func.clock_timestamp()))
+
+
 def clasificar(
     db: Session,
     usuario_id: int,
@@ -185,7 +227,8 @@ def clasificar(
 ) -> dict[str, Any]:
     """Set (or with `tipo` None, clear) the class of one of the user's own items of `fecha`. Someone else's item, or
     one of another day, is a 404 (it is not on this day of yours); an unanswered call, a class on an unanswered chat,
-    `no_correspondia` on a call or on an answered chat, or a day outside the correction window is a 422. `actor` is who
+    `no_correspondia` on a call or on an answered chat, or a day outside the correction window is a 422; closing a chat
+    while a message of the customer is being stored is a 409 (nobody saw it). `actor` is who
     does it when it is not the seller (crm.ver_equipo acting on their Mi día): the mark stays the seller's and the
     audit names the actor."""
     actor = actor if actor is not None else usuario_id
@@ -230,6 +273,10 @@ def clasificar(
             return _item_chat(conversacion, clase)
 
         cust_id = cust_id if cust_id is not None else conversacion.cust_id  # the chat's linked customer by default
+        antes_de_tomarlo = _ultimo_del_cliente(db, item_id)
+        _tomar_chat(db, item_id)
+        if tipo in CIERRES:  # a message that was being stored at this very moment
+            _rechazar_si_llego_otro(db, item_id, fecha, antes_de_tomarlo)
 
     if tipo is None:
         clase = buscar()
@@ -249,7 +296,7 @@ def clasificar(
     _auditar(db, actor, usuario_id, origen, item_id, fecha, antes, tipo)
     # The current owner of the item and its day; the audit keeps who classified it and when.
     clase.usuario_id, clase.fecha, clase.tipo, clase.cust_id = usuario_id, fecha, tipo, cust_id
-    clase.clasificado_por, clase.clasificado_at = actor, datetime.now(UTC)
+    clase.clasificado_por, clase.clasificado_at = actor, _ahora_de_la_base(db)
     db.commit()
     return item(clase)
 
@@ -361,13 +408,6 @@ def auditar_cierre(
     )
 
 
-def _ahora_de_la_base(db: Session) -> datetime:
-    """The clock that stamps the stored messages the mark is compared with (the tests' SQLite has none)."""
-    if db.get_bind().dialect.name != "postgresql":
-        return datetime.now(UTC)
-    return db.scalar(select(func.clock_timestamp()))
-
-
 def marcar_cierre(
     db: Session, chat: WhatsappChat, quien: int, tipo: str | None, *, ultimo_visto: int | None = None
 ) -> CrmClasificacion | None:
@@ -380,8 +420,7 @@ def marcar_cierre(
     seller gave that day is another row: the mark neither changes nor needs it. The chat's row is locked first: a
     message being stored right now is waited for and seen, and one that comes next is stored after the mark and
     reopens the chat. Commits."""
-    if tipo is not None:
-        db.refresh(chat, with_for_update=True)
+    chat = _tomar_chat(db, chat.id)
     if chat.last_inbound_at is not None:
         fecha = actividad.dia_de(chat.last_inbound_at)
     else:
@@ -397,17 +436,8 @@ def marcar_cierre(
             db.delete(clase)
             db.commit()
         return None
-    if ultimo_visto is not None and db.scalar(
-        select(WhatsappMessage.id)
-        .where(
-            WhatsappMessage.chat_id == chat.id,
-            WhatsappMessage.id > ultimo_visto,
-            WhatsappMessage.from_me.is_(False),
-            WhatsappMessage.ts >= actividad.limites(fecha, fecha)[0],  # not old history loaded later
-        )
-        .limit(1)
-    ):
-        raise actividad.ActividadError(409, "Llegó un mensaje nuevo del cliente: miralo antes de marcar el chat")
+    if ultimo_visto is not None:
+        _rechazar_si_llego_otro(db, chat.id, fecha, ultimo_visto)
     antes = clase.tipo if clase is not None else None
     if clase is None:
         clase = _guardar(
