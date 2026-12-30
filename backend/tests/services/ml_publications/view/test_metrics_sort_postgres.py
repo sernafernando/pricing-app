@@ -266,7 +266,7 @@ class TestWithTheMarkupFilter:
 
         worst = {"MLA1": 5.0, "MLA2": -1.0, "MLA3": 1.0, "MLA4": 9.0, "MLA5": None, "MLA6": 2.0}
 
-        def priced(_db, _pricing, *, f=None, item_ids=None, ads=None):
+        def priced(_db, _pricing, *, f=None, item_ids=None, ads=None, tp=None):
             def one(value):
                 markup = SimpleNamespace(
                     value_min=value,
@@ -277,7 +277,7 @@ class TestWithTheMarkupFilter:
                     partial=0,
                     variations=(),  # no unit: the markup c/ SISO has nothing to price
                 )
-                return SimpleNamespace(markup=markup, ads=None, unit_products=())
+                return SimpleNamespace(markup=markup, ads=None, unit_products=(), tp=None)
 
             return MarkupResult({k: one(v) for k, v in worst.items()}, MarkupStats(5, {}, 0.0))
 

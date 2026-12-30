@@ -138,7 +138,7 @@ def _promos() -> list[dict]:
 HEADER_PRICE = 60500.0  # the publication's sale price: the header prices it, the seller promo matches it
 
 
-def _store_inputs(db: Session, item_ids: Optional[list[str]] = None, f=None) -> dict[str, PublicationInputs]:
+def _store_inputs(db: Session, item_ids: Optional[list[str]] = None, f=None, tp=None) -> dict[str, PublicationInputs]:
     """Stands in for the publication store read (`fetch_inputs`, S11): each `publicaciones_ml` row of this world is
     a classic-list publication of its product, at `HEADER_PRICE`, with the product's own ERP fields and, as
     `fetch_inputs` (C1), its current cost from `costo_si.lote.actuales`: costo SI, or the list cost without a step."""
