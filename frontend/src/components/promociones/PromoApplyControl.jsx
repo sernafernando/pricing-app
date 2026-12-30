@@ -152,8 +152,6 @@ function feedbackForError(err, actionLabel = 'aplicar') {
 function PromoApplyControl({ mla, promotion, onApplied, onReloadNeeded, label, initialStock }) {
   const { tienePermiso } = usePermisos();
   const tpArgs = useCostosTpArgs();
-  // A write answers with the markup over the costo SI, also with "Costos TP" on: then it says so.
-  const writeSobre = tpArgs.length > 0 ? ' s/ Costo SI' : '';
   const [phase, setPhase] = useState('idle'); // idle | confirming | submitting | done
   const [feedback, setFeedback] = useState(null); // { tone, message } | null
   const [unavailable, setUnavailable] = useState(false);
@@ -414,7 +412,7 @@ function PromoApplyControl({ mla, promotion, onApplied, onReloadNeeded, label, i
                     ...(seen.markup !== null && seen.markup !== undefined ? { markup_visto: seen.markup } : {}),
                   }
                 : {}),
-            })
+            }, ...tpArgs)
             .then((res) => res.data);
       setFeedback(feedbackFor(data?.status, isEnrolled));
       setPriceAlert(isEnrolled ? null : priceAlertFrom(data, Number(seen.precio)));
@@ -447,7 +445,7 @@ function PromoApplyControl({ mla, promotion, onApplied, onReloadNeeded, label, i
 
   if (phase === 'repricing' && reprice) {
     const nuevoPrecio = formatMoney(reprice.precioActual);
-    const nuevoMarkup = `${formatMarkupPct(reprice.markupActual)}${writeSobre}`;
+    const nuevoMarkup = `${formatMarkupPct(reprice.markupActual)}`;
     return (
       <span className={styles.applyConfirm}>
         <span className={styles.feedbackWarn}>
@@ -706,7 +704,7 @@ function PromoApplyControl({ mla, promotion, onApplied, onReloadNeeded, label, i
         <span role="alert" className={styles.priceAlert}>
           ML aplicó {formatMoney(priceAlert.precioAplicado)}{' '}
           <span className={markupClass(priceAlert.markupAplicado)}>
-            (markup {formatMarkupPct(priceAlert.markupAplicado)}{writeSobre})
+            (markup {formatMarkupPct(priceAlert.markupAplicado)})
           </span>
           , distinto del precio que confirmaste ({formatMoney(priceAlert.precioConfirmado)}).
           <button type="button" className={styles.priceAlertBtn} onClick={handleQuitarPromo}>

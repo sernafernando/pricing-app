@@ -3,6 +3,7 @@ import { Sparkles, Loader2 } from 'lucide-react';
 import api from '../services/api';
 import BulkSkipped from './BulkSkipped';
 import ModalTesla, { ModalFooterButtons } from './ModalTesla';
+import AvisoCostoSi from './pricing/AvisoCostoSi';
 import styles from './CalcularWebModal.module.css'; // Reutilizar el mismo CSS
 import { ingresoParams } from './exportFilterParams';
 
@@ -229,6 +230,8 @@ export default function CalcularPVPModal({ onClose, onSuccess, filtrosActivos, s
           <p className={styles.description}>
             Calcula automáticamente los precios de <strong>PVP Clásica y PVP Cuotas (3/6/9/12)</strong> usando cálculo convergente (goal-seek) para alcanzar los markups objetivo.
           </p>
+
+          <AvisoCostoSi />
 
           {explicito && (
             <div className={styles.filterCheckbox}>

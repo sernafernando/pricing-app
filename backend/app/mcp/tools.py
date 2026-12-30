@@ -214,6 +214,10 @@ EXCLUDED_ROUTES: dict[str, str] = {
     "/api/rentabilidad/filtros": "no screen reads it any more (TabRentabilidad was removed; Métricas ML is the curated metricas_* tools)",
     "/api/rentabilidad/buscar-productos": "no screen reads it any more (TabRentabilidad was removed; Métricas ML is the curated metricas_* tools)",
     "/api/calculos/exportar/excel": "xlsx file; same rows as productos_calculos",
+    "/api/precios/alcance": (
+        "what saving a price over the Costo TP would move: only the notice the panel shows before that save, "
+        "which the MCP does not offer"
+    ),
     "/api/precios/historial/{item_id}": "no screen reads it (screen parity: the MCP reads what the app shows)",
     "/api/precios/variantes-envio": "no screen reads it (screen parity: the MCP reads what the app shows)",
     "/api/exportar-clasica": "file export (ExportModal); same data as the productos query",

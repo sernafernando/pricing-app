@@ -214,3 +214,15 @@
 .btnSecundario {
   composes: btn-tesla secondary from '../styles/buttons-tesla.css';
 }
+
+/* What a markup over the Costo TP calculates and leaves out. */
+.alcanceTp {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-sm);
+  margin-top: var(--spacing-md);
+}
+
+.alcanceTp .descripcion {
+  margin: 0;
+}

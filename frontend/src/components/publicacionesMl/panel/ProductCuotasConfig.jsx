@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { usePermisos } from '../../../contexts/PermisosContext';
 import { preciosAPI, productosAPI } from '../../../services/api';
+import AvisoCostoSi from '../../pricing/AvisoCostoSi';
 import { Field, Fields, Section } from './PanelParts';
 import styles from './panel.module.css';
 
@@ -231,6 +232,7 @@ export default function ProductCuotasConfig({ productItemId, onRecalculated }) {
           />
         </label>
         <p className={styles.note}>Vacío: el markup adicional global.</p>
+        <AvisoCostoSi />
         <div className={styles.statusConfirm}>
           <button type="submit" className="btn-tesla primary sm" disabled={saving}>
             Guardar

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { formatPrecioInput } from '../../utils/precioInput';
 import { formatAmount } from '../../utils/ventasMlFormat';
+import { useCostosTp } from './costosTp';
 import styles from './cells.module.css';
 
 /**
@@ -25,6 +26,7 @@ function cycleFocus(event, root) {
 
 export default function PriceEditCell({ label, value, onSave, saving = false, children }) {
   const [draft, setDraft] = useState(null);
+  const costosTp = useCostosTp();
   const priced = value != null && Number(value) > 0;
   const button = useRef(null);
   const editor = useRef(null);
@@ -83,6 +85,7 @@ export default function PriceEditCell({ label, value, onSave, saving = false, ch
         onKeyDown={handleKeyDown}
         onBlur={() => setDraft(null)}
       />
+      {costosTp && <span className={styles.note}>Markup s/ Costo SI</span>}
     </span>
   );
 }

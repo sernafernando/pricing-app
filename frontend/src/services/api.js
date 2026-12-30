@@ -328,7 +328,8 @@ export const promocionesAPI = {
   //   precio_visto, markup_visto? } — backend derives offer_id and refuses
   //   (409 {status: 'rejected_price_changed', precio_actual, markup_actual})
   //   if ML's live offer is no longer at precio_visto.
-  postPromocionItem: (mlaId, body) => api.post(`/promociones/item/${mlaId}`, body),
+  // `params`: { costos_tp } -- which cost the markups it answers are over; what is sent to ML does not change.
+  postPromocionItem: (mlaId, body, params) => api.post(`/promociones/item/${mlaId}`, body, ...(params ? [{ params }] : [])),
   // Clear hay_mejores_ofertas for this MLA (promos.escribir). Fingerprint blocks instant re-flag.
   descartarHayMejores: (mlaId) => api.post(`/promociones/item/${mlaId}/descartar-hay-mejores`),
   // Permanent opt-out / re-include for hay_mejores (promos.escribir). Default participates.
@@ -441,6 +442,8 @@ export const preciosAPI = {
   // { item_id, pricelist_id, markup_objetivo, adicional_markup } -> { precio, markup_real, ... }
   // adicional_markup defaults to 4 in the backend: send 0 to get the typed markup.
   calcularPorMarkup: (data) => api.post('/precios/calcular-por-markup', data),
+  // What saving a price moves, by store: { item_id, lista_tipo, tipo_cuota, recalcular_cuotas } -> { tiendas, otras_tiendas, ... }
+  alcance: (params) => api.get('/precios/alcance', { params }),
   // { item_id, precio, recalcular_cuotas, lista_tipo? } -- precio 0 clears the list.
   setRapido: (params) => api.post('/precios/set-rapido', null, { params }),
   // { item_id, tipo_cuota, precio, lista_tipo }

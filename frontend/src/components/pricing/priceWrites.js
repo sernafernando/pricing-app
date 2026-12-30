@@ -111,28 +111,39 @@ export function setRecalcularCuotasPreference(value) {
 export const recalcularCuotas = (product) =>
   isBlank(product.recalcular_cuotas_auto) ? recalcularCuotasPreference() : product.recalcular_cuotas_auto;
 
-export function writePrice(row, itemId, precio, product) {
+/** `extra` rides in the request (the cost it is calculated over and its confirmation). */
+export function writePrice(row, itemId, precio, product, extra = {}) {
   if (row.write === 'rapido') {
-    const params = { item_id: itemId, precio, recalcular_cuotas: recalcularCuotas(product) };
+    const params = { item_id: itemId, precio, recalcular_cuotas: recalcularCuotas(product), ...extra };
     return preciosAPI.setRapido(row.listaTipo === 'pvp' ? { ...params, lista_tipo: 'pvp' } : params);
   }
-  return preciosAPI.setCuota({ item_id: itemId, tipo_cuota: row.cuota, precio, lista_tipo: row.listaTipo });
+  return preciosAPI.setCuota({ item_id: itemId, tipo_cuota: row.cuota, precio, lista_tipo: row.listaTipo, ...extra });
 }
 
 /**
  * What the inline confirmation says before a price is saved: a cleared price,
- * a negative markup, or the price a target markup resolved to.
+ * a negative markup, or the price a target markup resolved to. `sobre` names the cost of the markup when there is a
+ * choice; 'alcance' says only the new price, its notice (`AvisoAlcance`) the rest.
  */
 export function warningText(pending) {
+  // Asked, never taken as a good one.
+  return `${pendingText(pending)}${pending.sinMarkup ? ' No se pudo calcular con qué markup queda: puede dar pérdida.' : ''}`;
+}
+
+function pendingText(pending) {
   const { row } = pending;
   const resulting = pending.precio === undefined ? '' : ` Precio resultante: $ ${formatAmount(pending.precio)}.`;
+  const sobre = pending.sobre ? ` ${pending.sobre}` : '';
+  if (pending.kind === 'alcance') {
+    return `${row.label}: $ ${formatAmount(pending.precio)}.`;
+  }
   if (pending.kind === 'markup') {
-    return `Precio resultante para ${row.label} con markup ${formatAmount(pending.markup)}%: $ ${formatAmount(pending.precio)}.`;
+    return `Precio resultante para ${row.label} con markup ${formatAmount(pending.markup)}%${sobre}: $ ${formatAmount(pending.precio)}.`;
   }
   if (pending.kind === 'zero') {
     return row.write === 'rapido'
       ? `Esto borra el precio de la lista ${row.listaTipo === 'pvp' ? 'PVP' : 'ML'} y todas sus cuotas.`
       : `Esto borra el precio de ${row.label}.`;
   }
-  return `Markup negativo en ${row.label}: ${formatAmount(pending.markup)}%. El precio queda por debajo del costo más comisiones.${resulting}`;
+  return `Markup negativo en ${row.label}${sobre}: ${formatAmount(pending.markup)}%. El precio queda por debajo del costo más comisiones.${resulting}`;
 }

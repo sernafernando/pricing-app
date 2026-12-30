@@ -654,6 +654,7 @@ def markup_de_oferta_live(
     promotion_type: str,
     live_entry: Dict[str, Any],
     price: Optional[float] = None,
+    tp: Optional[CostosTp] = None,
 ) -> Optional[float]:
     """Seller markup for a LIVE proxy offer entry, computed with exactly the
     chain the panel shows (`enriquecer_markup_por_promo`: effective price +
@@ -663,7 +664,8 @@ def markup_de_oferta_live(
     object the mirror stores as `payload` — so it is passed as the payload:
     `meli_percentage` / boost fields live there for the co-funding math.
     `price` overrides the entry's price (used to price what ML says it
-    actually applied after an enroll).
+    actually applied after an enroll). `tp`: over the Costo TP when the
+    publication is of the TP store ("Costos TP" of the screen).
 
     Never raises: None when the markup cannot be computed.
     """
@@ -679,7 +681,8 @@ def markup_de_oferta_live(
         "payload": live_entry,
     }
     try:
-        enriquecer_markup_por_promo(db, mla, [promo])
+        contexto = {} if tp is None else {"context": resolver_contexto_promos(db, mla, tp=tp)}
+        enriquecer_markup_por_promo(db, mla, [promo], **contexto)
     except Exception as e:
         logger.warning("Error calculando markup de oferta live mla %s: %s", mla, e)
         return None
@@ -741,12 +744,16 @@ def _sell_out_estado(
     context: _PricingContext, batch: Optional[SellInOutBatch], con_sell_out: Optional[float]
 ) -> Optional[str]:
     """Why a price has or lacks its markup with sell out: "ok", "sin_sell_out" (the product has none today) or
-    "pendiente" (it has one whose amount is unknown). None when it could not be read."""
+    "pendiente" (it has one whose amount is unknown). None when it could not be read. Never raises."""
     if con_sell_out is not None:
         return "ok"
     if batch is None:
         return None
-    return "sin_sell_out" if batch.markups(context.producto).payload() is None else "pendiente"
+    try:
+        return "sin_sell_out" if batch.markups(context.producto).payload() is None else "pendiente"
+    except Exception as e:
+        logger.warning("Error leyendo el sell out del producto %s: %s", context.unit.producto_item_id, e)
+        return None
 
 
 def _markup_sell_in_out_seguro(

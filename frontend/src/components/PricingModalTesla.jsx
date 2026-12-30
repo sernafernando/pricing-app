@@ -17,6 +17,7 @@ import { usePermisos } from '../contexts/PermisosContext';
 import { formatDateOnly } from '../utils/dateUtils';
 import { formatMoney } from '../utils/formatMoney';
 import ModalTesla, { ModalSection, ModalAlert, ModalFooterButtons } from './ModalTesla';
+import AvisoCostoSi from './pricing/AvisoCostoSi';
 import './PricingModalTesla.css';
 
 /** A figure in the Argentine format with two decimals: 95.5 -> "95,50"; a missing one is "—". */
@@ -251,6 +252,8 @@ export default function PricingModalTesla({ producto, onClose, onSave, isOpen })
           {error}
         </ModalAlert>
       )}
+
+      <AvisoCostoSi />
 
       {/* Selector de modo */}
       <ModalSection title="Modo de cálculo">

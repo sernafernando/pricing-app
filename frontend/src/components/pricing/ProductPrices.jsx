@@ -8,16 +8,28 @@ import { formatMarkupInput, formatPrecioInput, parseMarkupInput, parsePrecioInpu
 import { formatAmount } from '../../utils/ventasMlFormat';
 import { Empty, MarkupChip } from './PriceParts';
 import { formatRate, isBlank } from './priceFormat';
-import { LISTS, errorText, warningText, writePrice } from './priceWrites';
+import { LISTS, errorText, recalcularCuotas, warningText, writePrice } from './priceWrites';
+import AvisoAlcance from './AvisoAlcance';
+import ElegirCosto from './ElegirCosto';
 import ProductToggles from './ProductToggles';
 import CostoSiCell from '../CostoSiCell';
 import { COSTO_TP_ESTADOS, SIN_SO } from '../publicacionesMl/costosTp';
 import styles from './ProductPrices.module.css';
 
 /** The typed value as editable text again, for the editor's mode. */
-const editorValue = (row, product, mode) =>
-  mode === 'markup' ? formatMarkupInput(product[row.markup]) : formatPrecioInput(product[row.precio]);
+const editorValue = (row, product, mode, markupDe = (value) => value) =>
+  mode === 'markup' ? formatMarkupInput(markupDe(product[row.markup])) : formatPrecioInput(product[row.precio]);
 
+
+const SIN_ALCANCE = 'No se pudo leer qué publicaciones cambian con este precio, así que no se guardó. Probá de nuevo.';
+
+/** The confirmation's button: what it does, and in how many stores when it is more than one. */
+function confirmarTexto({ kind, tp }) {
+  if (kind === 'zero') return 'Borrar el precio';
+  if (kind === 'negative') return 'Guardar de todas formas';
+  if (!tp || tp.alcance.otras_tiendas === 0) return 'Guardar precio';
+  return tp.alcance.tiendas.length === 2 ? 'Cambiar en las dos tiendas' : 'Cambiar en todas';
+}
 
 /** "-": the product has no sell out today. */
 const NoSellInOut = ({ title, label = '-' }) => (
@@ -105,7 +117,11 @@ function CostoTpFact({ costoTp }) {
       <span className={styles.muted}>
         {pesos && `$ ${formatAmount(costoTp.costo_ars)} · `}
         {lista}
-        {pesos && !isBlank(costoTp.tipo_cambio) && `, dólar $ ${formatAmount(costoTp.tipo_cambio)}`}
+        {pesos && !isBlank(costoTp.tipo_cambio) && (
+          <>
+            , <span className={styles.nowrap}>dólar $ {formatAmount(costoTp.tipo_cambio)}</span>
+          </>
+        )}
       </span>
     </>
   );
@@ -117,9 +133,10 @@ function CostoTpFact({ costoTp }) {
  * ml_metricas.ver_ganancia), its cost in its own currency. A USD cost shows
  * its pesos at the current rate (`rate`, venta) as a small secondary figure.
  * Beside it, the costo SI and the sell out per unit, as the backend computes
- * them (`costo_si`, `sell_in_out`), and the Costo TP when the caller asks for it (`costoTp`). `action` (the panel's Calcular) closes the line.
+ * them (`costo_si`, `sell_in_out`), and the Costo TP when the caller asks for it (`costoTp`). `eligeCosto`: both are
+ * in the choice of cost instead. `action` (the panel's Calcular) closes the line.
  */
-function ProductFacts({ product, showCost, isUsd, rate, action, costoTp }) {
+function ProductFacts({ product, showCost, isUsd, rate, action, costoTp, eligeCosto }) {
 
   let cost = <Empty />;
   if (isUsd) {
@@ -150,13 +167,15 @@ function ProductFacts({ product, showCost, isUsd, rate, action, costoTp }) {
               <dt className={styles.factLabel}>Costo</dt>
               <dd className={styles.factValue}>{cost}</dd>
             </div>
-            <div className={styles.fact}>
-              <dt className={styles.factLabel}>Costo SI</dt>
-              <dd className={styles.factValue}>
-                <CostoSiFact costoSi={product.costo_si} />
-              </dd>
-            </div>
-            {costoTp && (
+            {!eligeCosto && (
+              <div className={styles.fact}>
+                <dt className={styles.factLabel}>Costo SI</dt>
+                <dd className={styles.factValue}>
+                  <CostoSiFact costoSi={product.costo_si} />
+                </dd>
+              </div>
+            )}
+            {costoTp && !eligeCosto && (
               <div className={styles.fact}>
                 <dt className={`${styles.factLabel} ${styles.nowrap}`}>Costo TP</dt>
                 <dd className={styles.factValue}>
@@ -347,7 +366,8 @@ const PLANS = ML_LIST.rows.map((ml) => ({
  * @param {() => void} [props.onWritten] Called after every successful write.
  * @param {boolean} [props.showCost] Show the product cost (ml_metricas.ver_ganancia).
  * @param {object | null} [props.costoTp] The product's Costo TP of today (`costo_tp`, "Costos TP" of Publicaciones ML):
- *   each markup is shown over it too. Prices are still set over the costo SI.
+ *   each markup is shown over it too, and the user chooses which cost a price is set over. Over the Costo TP a save
+ *   that moves another store's publications says which and waits for its confirmation.
  * @param {number} [props.readAgain] Changing it reads the prices again (something else wrote them), keeping an open
  *   edit as it was typed.
  * @param {import('react').ReactNode} [props.referenceAction] Closes the reference line (a panel's Calcular).
@@ -359,6 +379,8 @@ export default function ProductPrices({ productItemId, permissions, onWritten, s
   const [pending, setPending] = useState(null);
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState(null);
+  // The cost the user chose to set prices over; none chosen: the Costo TP when there is one.
+  const [costoElegido, setCostoElegido] = useState(null);
   // The product on screen: a write that finishes after a switch must not
   // re-read, report or show anything for the previous one.
   const shownItemRef = useRef(productItemId);
@@ -379,6 +401,7 @@ export default function ProductPrices({ productItemId, permissions, onWritten, s
     setPending(null);
     setSaving(false);
     setMessage(null);
+    setCostoElegido(null);
     load()
       .then((product) => active && setState({ status: 'ready', product, error: null }))
       .catch((error) => active && setState({ status: 'error', product: null, error: errorText(error, 'No se pudieron cargar los precios del producto.') }));
@@ -425,6 +448,17 @@ export default function ProductPrices({ productItemId, permissions, onWritten, s
       ? costoConOffset(product, { ...contexto, tipoCambio: offsetNeedsRate ? rate : null })
       : null;
 
+  const eligeCosto = Boolean(costoTp && showCost && editable);
+  const sobreTp = eligeCosto && costoTp.estado === 'ok' && costoElegido !== 'si';
+  const markupSobreTp = (markup) => markupSobreCostoTp(markup, product, costoTp.costo_ars, rate ?? null);
+  const markupInicial = sobreTp ? markupSobreTp : undefined;
+  // Another cost, chosen or read late: what was typed or waits for a confirmation was for the previous one.
+  useEffect(() => {
+    editorVersionRef.current += 1;
+    setEditing(null);
+    setPending(null);
+  }, [sobreTp]);
+
   // After a write the stored prices and markups are the backend's: read them again.
   const isShown = (itemId) => shownItemRef.current === itemId;
 
@@ -462,10 +496,84 @@ export default function ProductPrices({ productItemId, permissions, onWritten, s
     }
   };
 
+  /**
+   * What saving this price over the Costo TP needs first: everything it moves (`tp`, for the notice and the write) and
+   * the lowest markup it leaves, over the Costo TP and -- when other stores share it -- over the costo SI. Rejects
+   * when what it moves could not be read: it is never saved without saying it.
+   */
+  const revisarSobreTp = async (row, itemId, precio, markupTp = null) => {
+    const markupCon = (extra) =>
+      precio === 0
+        ? null
+        : preciosAPI
+            .calcularMarkup({ item_id: itemId, precio, pricelist_id: row.pricelist, ...extra })
+            .then(({ data }) => data?.markup ?? null)
+            .catch(() => null);
+    const recalcular = precio === 0 || recalcularCuotas(product);
+    const [alcance, conTp, conSi] = await Promise.all([
+      preciosAPI
+        .alcance({
+          item_id: itemId,
+          lista_tipo: row.listaTipo ?? 'web',
+          tipo_cuota: row.cuota ?? 'clasica',
+          recalcular_cuotas: recalcular,
+        })
+        .then(({ data }) => data),
+      markupTp ?? markupCon({ sobre_costo: 'tp' }), // known when the price came from a markup
+      markupCon({}),
+    ]);
+    const markups = {
+      tp: { hoy: markupSobreTp(product[row.markup]), despues: conTp },
+      si: { hoy: product[row.markup], despues: conSi },
+    };
+    const negativo = [
+      { sobre: 's/ Costo TP', markup: conTp },
+      { sobre: 's/ Costo SI', markup: alcance.otras_tiendas > 0 ? conSi : null },
+    ].find(({ markup }) => markup !== null && markup < 0);
+    // The markup could not be checked: it is said and asked, never taken as a good one.
+    const sinMarkup = precio !== 0 && (conTp === null || (alcance.otras_tiendas > 0 && conSi === null));
+    return { tp: { alcance, markups, antes: product[row.precio], borra: precio === 0, recalcular }, negativo, sinMarkup };
+  };
+
+  /** Saves a price over the Costo TP: at once when only the TP store uses it, else after saying what it moves. */
+  const saveSobreTp = async (row, precio) => {
+    const itemId = productItemId;
+    const version = editorVersionRef.current;
+    const isCurrent = () => isShown(itemId) && editorVersionRef.current === version;
+    setSaving(true);
+    setMessage(null);
+    try {
+      let revision;
+      try {
+        revision = await revisarSobreTp(row, itemId, precio);
+      } catch (error) {
+        if (isCurrent()) setMessage({ tone: 'error', text: errorText(error, SIN_ALCANCE) });
+        return;
+      }
+      if (!isCurrent()) return;
+      const { tp, negativo, sinMarkup } = revision;
+      const mueveMas = tp.alcance.otras_tiendas > 0 || tp.alcance.web_transferencia;
+      if (precio === 0 || negativo || mueveMas || sinMarkup) {
+        const kind = precio === 0 ? 'zero' : negativo ? 'negative' : 'alcance';
+        setPending({ kind, resolved: true, row, precio, tp, sinMarkup, ...negativo });
+        return;
+      }
+      await commit(row, itemId, precio, tp);
+    } catch (error) {
+      if (isShown(itemId)) setMessage({ tone: 'error', text: errorText(error, 'No se pudo guardar el precio.') });
+    } finally {
+      if (isShown(itemId)) setSaving(false);
+    }
+  };
+
   const save = async (row, value, force = false) => {
     const precio = parsePrecioInput(value);
     if (precio === null) {
       setMessage({ tone: 'error', text: 'El precio debe ser un número válido mayor o igual a 0 (ej. 120.000,50).' });
+      return;
+    }
+    if (sobreTp) {
+      await saveSobreTp(row, precio);
       return;
     }
     if (!force && precio === 0) {
@@ -495,9 +603,12 @@ export default function ProductPrices({ productItemId, permissions, onWritten, s
     }
   };
 
-  /** The write itself, shared by a typed price and a price resolved from a markup. */
-  const commit = async (row, itemId, precio) => {
-    await writePrice(row, itemId, precio, product);
+  /** The write itself, shared by a typed price and a price resolved from a markup; `tp`: over the Costo TP, with what
+   * the user was told it moves (`revisarSobreTp`). */
+  const commit = async (row, itemId, precio, tp = null) => {
+    // The cuotas are rewritten or not as the notice said, whatever the setting is by now.
+    const extra = tp ? { sobre_costo: 'tp', ...(row.write === 'rapido' && { recalcular_cuotas: tp.recalcular }), ...(tp.alcance.otras_tiendas > 0 && { otras_tiendas_confirmadas: tp.alcance.otras_tiendas }) } : {};
+    await writePrice(row, itemId, precio, product, extra);
     if (!isShown(itemId)) return;
     setEditing(null);
     setPending(null);
@@ -505,12 +616,12 @@ export default function ProductPrices({ productItemId, permissions, onWritten, s
   };
 
   /** Saves the price a confirmed markup preview resolved to (no second markup check). */
-  const saveResolved = async ({ row, precio }) => {
+  const saveResolved = async ({ row, precio, tp }) => {
     const itemId = productItemId;
     setSaving(true);
     setMessage(null);
     try {
-      await commit(row, itemId, precio);
+      await commit(row, itemId, precio, tp);
     } catch (error) {
       if (isShown(itemId)) setMessage({ tone: 'error', text: errorText(error, 'No se pudo guardar el precio.') });
     } finally {
@@ -540,6 +651,7 @@ export default function ProductPrices({ productItemId, permissions, onWritten, s
         pricelist_id: row.pricelist,
         markup_objetivo: markupObjetivo,
         adicional_markup: 0,
+        ...(sobreTp && { sobre_costo: 'tp' }),
       });
       // A late answer for a markup the editor no longer holds is dropped.
       if (!isCurrent()) return;
@@ -550,7 +662,19 @@ export default function ProductPrices({ productItemId, permissions, onWritten, s
       }
       const markup = typeof data.markup_real === 'number' ? data.markup_real : markupObjetivo;
       const negative = markupObjetivo < 0 || markup < 0;
-      setPending({ kind: negative ? 'negative' : 'markup', resolved: true, row, value, markup, precio });
+      let conTp = {};
+      if (sobreTp) {
+        let revision;
+        try {
+          revision = await revisarSobreTp(row, itemId, precio, markup);
+        } catch (error) {
+          if (isCurrent()) setMessage({ tone: 'error', text: errorText(error, SIN_ALCANCE) });
+          return;
+        }
+        if (!isCurrent()) return;
+        conTp = { sobre: 's/ Costo TP', tp: revision.tp, sinMarkup: revision.sinMarkup, ...(!negative && revision.negativo) };
+      }
+      setPending({ kind: negative || conTp.markup < 0 ? 'negative' : 'markup', resolved: true, row, value, markup, precio, ...conTp });
     } catch (error) {
       if (isCurrent()) setMessage({ tone: 'error', text: errorText(error, 'No se pudo calcular un precio para ese markup.') });
     } finally {
@@ -564,6 +688,14 @@ export default function ProductPrices({ productItemId, permissions, onWritten, s
     touchEditor();
     setEditing(null);
     setPending(null);
+  };
+
+  // A plain preview only informs; anything that moves more than the price asked for, clears it or loses money warns.
+  const avisa = pending && (pending.kind !== 'markup' || pending.tp?.alcance.otras_tiendas > 0);
+
+  const elegirCosto = (costoNuevo) => {
+    setMessage(null);
+    setCostoElegido(costoNuevo);
   };
 
   return (
@@ -591,7 +723,17 @@ export default function ProductPrices({ productItemId, permissions, onWritten, s
             <span className={styles.code}>{product.codigo}</span>
             <span>{product.descripcion}</span>
           </div>
-          <ProductFacts product={product} showCost={showCost} isUsd={isUsd} rate={rate} action={referenceAction} costoTp={costoTp} />
+          <ProductFacts product={product} showCost={showCost} isUsd={isUsd} rate={rate} action={referenceAction} costoTp={costoTp} eligeCosto={eligeCosto} />
+          {eligeCosto && (
+            <ElegirCosto
+              value={sobreTp ? 'tp' : 'si'}
+              onChange={elegirCosto}
+              estado={costoTp.estado}
+              si={<CostoSiFact costoSi={product.costo_si} />}
+              tp={<CostoTpFact costoTp={costoTp} />}
+              disabled={saving}
+            />
+          )}
           {editable && (
             <p className={styles.hint}>
               <Percent size={14} aria-hidden="true" />
@@ -602,7 +744,7 @@ export default function ProductPrices({ productItemId, permissions, onWritten, s
             <p className={styles.hint}>
               <Info size={14} aria-hidden="true" />
               <span>
-                Con «Costos TP» ves el markup de cada precio s/ TP y s/ SI, sin y con sell out («c/ SO»). El markup que fijás y «c/ offset» son s/ Costo SI.
+                Con «Costos TP» ves el markup de cada precio s/ TP y s/ SI, sin y con sell out («c/ SO»). El markup que fijás es s/ {sobreTp ? 'Costo TP' : 'Costo SI'}; «c/ offset» es s/ Costo SI.
               </span>
             </p>
           )}
@@ -651,7 +793,7 @@ export default function ProductPrices({ productItemId, permissions, onWritten, s
                             touchEditor();
                             setPending(null);
                             setMessage(null);
-                            setEditing({ id: row.id, mode, value: editorValue(row, product, mode) });
+                            setEditing({ id: row.id, mode, value: editorValue(row, product, mode, markupInicial) });
                           }}
                           onToggleMode={() => {
                             touchEditor();
@@ -659,7 +801,7 @@ export default function ProductPrices({ productItemId, permissions, onWritten, s
                             setMessage(null);
                             setEditing((current) => {
                               const mode = current.mode === 'markup' ? 'precio' : 'markup';
-                              return { ...current, mode, value: editorValue(row, product, mode) };
+                              return { ...current, mode, value: editorValue(row, product, mode, markupInicial) };
                             });
                           }}
                           onChange={(value) => {
@@ -690,19 +832,20 @@ export default function ProductPrices({ productItemId, permissions, onWritten, s
           />
 
           {pending && (
-            <div className={pending.kind === 'markup' ? styles.preview : styles.warning} role={pending.kind === 'markup' ? 'status' : 'alert'}>
+            <div className={!avisa ? styles.preview : ['markup', 'alcance'].includes(pending.kind) ? styles.notice : styles.warning} role={avisa ? 'alert' : 'status'}>
               <span>{warningText(pending)}</span>
+              {pending.tp && <AvisoAlcance {...pending.tp} />}
               <div className={styles.warningActions}>
                 <button type="button" className="btn-tesla outline sm" onClick={() => setPending(null)} disabled={saving}>
                   Cancelar
                 </button>
                 <button
                   type="button"
-                  className={pending.kind === 'markup' ? 'btn-tesla primary sm' : 'btn-tesla outline-subtle-danger sm'}
+                  className={['markup', 'alcance'].includes(pending.kind) ? 'btn-tesla primary sm' : 'btn-tesla outline-subtle-danger sm'}
                   onClick={() => confirm(pending)}
                   disabled={saving}
                 >
-                  {pending.kind === 'zero' ? 'Borrar el precio' : pending.kind === 'markup' ? 'Guardar precio' : 'Guardar de todas formas'}
+                  {confirmarTexto(pending)}
                 </button>
               </div>
             </div>
