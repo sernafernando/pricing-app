@@ -1,7 +1,7 @@
 """The users' own variables and the values changed while writing (owner 30/12). Who sees and changes a variable:
 `shared_texts`. The system's (`{nombre}`, `{mi_nombre}`, `{fecha}`) are filled in by the screen, which knows the chat;
-their names are reserved. Shared by whatever writes texts with variables: the changed values are
-kept per WhatsApp chat or per mail address."""
+their names are reserved. Shared by whatever writes texts with variables: the changed values are kept per WhatsApp chat
+or per mail address."""
 
 from __future__ import annotations
 

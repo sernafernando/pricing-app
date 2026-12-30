@@ -48,8 +48,9 @@ class View:
 class SharedTexts:
     """The rules over one pair of tables. `text`: with `created_by` and `updated_by`. `assignment`: one user or role per
     row, and `parent`, the name of its column with the text's id. `order`: how they are listed. `answers`: what the owners
-    of the private variables in these texts said about giving them (`services/shared_variables`). `columns`: where they have `{data}`. `screen_names`: the data that the screen of these
-    texts fills in by itself, besides the reserved ones: a user's variable with that name doesn't take its place there."""
+    of the private variables in these texts said about giving them (`services/shared_variables`). `columns`: where they
+    have `{data}`. `screen_names`: the data that the screen of these texts fills in by itself, besides the reserved
+    ones: a user's variable with that name doesn't take its place there."""
 
     text: Any
     assignment: Any
