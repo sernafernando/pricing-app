@@ -162,6 +162,20 @@ describe('quick replies', () => {
     expect(saves()).toEqual([]);
   });
 
+  it('after a failed send, a change in the panel is another message: a new attempt and no old error', async () => {
+    const { user, box } = await open();
+    await pick(user, box, 'precio');
+    api.post.mockRejectedValue({ response: { status: 503, data: { detail: 'Sin conexión' } } });
+    await user.click(screen.getByRole('button', { name: 'Enviar' }));
+    expect(await screen.findByText(/No se envió/)).toBeInTheDocument();
+    await change(user, 'Nombre', 'Martina');
+    expect(screen.queryByText(/No se envió/)).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Enviar' }));
+    expect(sent()).toEqual(['Hola Martín, es con IVA.', 'Hola Martina, es con IVA.']);
+    const [first, second] = api.post.mock.calls.map(([, body]) => body.client_id);
+    expect(second).not.toBe(first);
+  });
+
   it('a shared reply uses its author’s variable, and mine uses mine', async () => {
     const { user, box } = await open();
     await pick(user, box, 'local');

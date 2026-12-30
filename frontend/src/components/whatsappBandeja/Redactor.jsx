@@ -65,7 +65,7 @@ export default function Redactor({ chatId, cita, esTelefono, vendedorAjeno, onQu
   const listId = useId();
   const myName = useAuthStore((st) => st.user?.nombre);
   const vars = useVariables(chatId, { contact: nombre, customer: cliente, me: myName });
-  const filled = useFilledText(vars, box);
+  const filled = useFilledText(vars, box, { onPanelChange: () => otroIntento() }); // another text, another attempt
   const texto = filled.text;
   const loadReplies = () => api.get('/whatsapp/quick-replies').then(({ data }) => setReplies(Array.isArray(data) ? data : [])).catch(() => {});
   useEffect(() => { loadReplies(); }, []);

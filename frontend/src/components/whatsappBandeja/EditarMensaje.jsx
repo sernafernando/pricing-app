@@ -30,7 +30,10 @@ export default function EditarMensaje({ chatId, nombre, cliente, mensaje, esTele
   const caja = useRef(null);
   const [asking, setAsking] = useState(false);
   const me = useAuthStore((st) => st.user?.nombre);
-  const filled = useFilledText(useVariables(chatId, { contact: nombre, customer: cliente, me }), caja, mensaje.texto);
+  const filled = useFilledText(useVariables(chatId, { contact: nombre, customer: cliente, me }), caja, {
+    initial: mensaje.texto,
+    onPanelChange: () => setAviso(null),
+  });
   const texto = filled.text;
   const enCurso = useRef(false); // set synchronously: a second Enter before the re-render saves nothing
   const nuevo = texto.trim();

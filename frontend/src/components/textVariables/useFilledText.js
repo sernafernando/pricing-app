@@ -4,9 +4,10 @@ import { openBrace, searchData } from './variables';
 
 /**
  * A text box where variables work: typing "{" offers them, a whole {nombre} (typed or pasted) is replaced in sight, and
- * `rows` is what the panel shows. `vars`: from `useVariables`. `box`: the textarea's ref.
+ * `rows` is what the panel shows. `vars`: from `useVariables`. `box`: the textarea's ref. `onPanelChange`: the text changed
+ * from the panel, not from the box.
  */
-export default function useFilledText(vars, box, initial = '') {
+export default function useFilledText(vars, box, { initial = '', onPanelChange } = {}) {
   const [draft, setDraft] = useState(() => draftOf(initial));
   const [typed, setTyped] = useState({}); // {key: value} being changed, or only for this message
   const [caret, setCaret] = useState(0);
@@ -39,6 +40,7 @@ export default function useFilledText(vars, box, initial = '') {
   const set = (datum, value) => {
     setTyped((t) => ({ ...t, [datum.key]: value }));
     setDraft((d) => changed(d, datum.key, value));
+    onPanelChange?.();
   };
   /** Keeps what was changed for the next messages. An empty one is not kept: this message still lacks it. */
   const confirm = async (datum, value = typed[datum.key]) => {
