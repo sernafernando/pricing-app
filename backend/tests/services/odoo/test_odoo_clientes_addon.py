@@ -35,6 +35,7 @@ class Odoo:
         self.calls: list[str] = []
         self.next_id = 100
         self.forbidden = False
+        self.accounts: set[int] = set()  # the contacts with an Odoo user
 
     @contextmanager
     def savepoint(self) -> Iterator[None]:
@@ -79,7 +80,14 @@ class Odoo:
     def load(self, *batch: dict[str, Any]) -> list[dict[str, Any]]:
         self.calls = []
         return customers.load(
-            list(batch), self.read, self.create, self.write, self.savepoint, (Refused,), stops=(Forbidden,)
+            list(batch),
+            self.read,
+            self.create,
+            self.write,
+            self.accounts.intersection,
+            self.savepoint,
+            (Refused,),
+            stops=(Forbidden,),
         )
 
 
@@ -126,6 +134,31 @@ def test_a_refused_customer_does_not_stop_the_others_nor_tells_its_data(odoo) ->
     assert [r["pricing_cust_id"] for r in results] == [1, 2, 3, 4]
     assert odoo.read([1])[1]["name"] == "New" and odoo.read([2])[2]["vat"] is False
     assert set(odoo.read([3, 4])) == {3}
+
+
+@pytest.mark.parametrize("email", ["new@example.com", ""])
+def test_the_email_of_a_contact_with_an_odoo_user_is_never_written_and_it_is_told(odoo, email) -> None:
+    """With that email anybody resets the account's password."""
+    odoo.load(customer(1, email="own@example.com"), customer(2, email="own@example.com"))
+    odoo.accounts = {101}
+    batch = [customer(1, name="New", email=email), customer(2, email=email)]
+    first, second = odoo.load(*batch)
+    assert first == {
+        "pricing_cust_id": 1, "id": 101, "created": False, "changed": True, "loaded": True, "kept": ["email"]
+    }  # fmt: skip
+    assert "kept" not in second and second["changed"]
+    assert odoo.calls == ["write 101 ['name']", "write 102 ['email']"]
+    again = odoo.load(*batch)
+    assert (again[0]["changed"], again[0]["kept"], odoo.calls) == (False, ["email"], [])  # told until it is solved
+    assert "kept" not in odoo.load(customer(1, email="own@example.com"))[0]
+
+
+def test_nor_when_each_customer_goes_alone(odoo) -> None:
+    odoo.load(customer(1, email="own@example.com"), customer(2))
+    odoo.accounts = {101}
+    results = odoo.load(customer(1, email="new@example.com"), customer(2, vat="bad"))
+    assert (results[0]["kept"], results[1]["error"]) == (["email"], "Refused")
+    assert odoo.read([1])[1]["email"] == "own@example.com"
 
 
 def test_without_permission_the_whole_call_fails(odoo) -> None:

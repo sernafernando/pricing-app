@@ -365,6 +365,36 @@ def test_a_refused_customer_is_told_and_the_rest_go(opened, odoo, monkeypatch) -
     assert load.run().to_create == 1  # tried again in the next run
 
 
+def test_the_email_of_who_signs_in_to_odoo_stays_and_a_person_is_told_once(opened, odoo, monkeypatch, capsys) -> None:
+    told: list[str] = []
+    monkeypatch.setattr(
+        load, "crear_notificaciones_para_permisos", lambda _db, **notice: told.append(notice["mensaje"])
+    )
+    load.run(apply=True)
+    contact = _row(opened, COMPANY).odoo_partner_id
+    odoo.accounts = {contact}
+    _edit(opened, COMPANY, cust_email="new@example.com", cust_city="Rosario")
+    first = _row(opened, COMPANY)
+
+    summary = load.run(apply=True)
+    assert (summary.kept_email, summary.refused, summary.counts()["kept_email"]) == ({COMPANY}, {}, 1)
+    assert (odoo.contacts[contact]["email"], odoo.contacts[contact]["city"]) == ("demo@example.com", "Rosario")
+    row = _row(opened, COMPANY)
+    assert row.odoo_ultimo_error == load.KEPT_EMAIL
+    assert (row.odoo_estado, row.load_run, row.created_by_load) == (ODOO_CREADO, first.load_run, True)
+    assert len(told) == 1 and f": {COMPANY}." in told[0] and "example.com" not in told[0]
+
+    assert script.main(["--aplicar"]) == 0  # it is tried again in each run, and not told again
+    out = capsys.readouterr().out
+    assert f"el contacto tiene un usuario de Odoo, lo cambia un administrador en Odoo: {COMPANY}" in out
+    assert len(told) == 1 and odoo.contacts[contact]["email"] == "demo@example.com"
+
+    odoo.contacts[contact]["email"] = "new@example.com"  # an administrator, in Odoo
+    assert load.run(apply=True).kept_email == set()
+    assert _row(opened, COMPANY).odoo_ultimo_error is None
+    assert load.run().to_update == 0
+
+
 def test_a_contact_without_its_number_waits_for_a_person(opened, odoo) -> None:
     contact = odoo.add(name="A mano", vat=CUIT)
     summary = load.run(apply=True)

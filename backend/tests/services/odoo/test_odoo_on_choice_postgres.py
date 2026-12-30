@@ -171,10 +171,10 @@ def test_one_that_breaks_the_run_does_not_hold_the_others(opened, odoo, bells, m
     _choose(opened, PERSON)
     save = load._save
 
-    def broken(sent, started) -> None:
+    def broken(sent, *rest) -> None:
         if any(customer.pricing_cust_id == COMPANY for customer, *_ in sent):
             raise ValueError("demo")
-        save(sent, started)
+        save(sent, *rest)
 
     monkeypatch.setattr(load, "_save", broken)
     _pass(monkeypatch, opened)

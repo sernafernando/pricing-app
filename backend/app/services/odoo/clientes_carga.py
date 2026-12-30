@@ -17,6 +17,8 @@ first full load turns it on (`is_on`).
   number already has.
 - One whose create from Pricing is not confirmed yet (`clientes_altas_en_curso`) waits for it: that create saves the
   row, with its seller, and one of the load's would leave it for a person to solve.
+- The addon never changes the email of a contact with an Odoo user, whose password is reset with it. The bell tells it once
+  (`KEPT_EMAIL`), and each run asks again, until an administrator makes both equal in Odoo.
 - With `own_key` on, one that a person created in Pricing is made in Odoo by its own queue (`odoo.clientes`), with that
   person's key, never by the load.
 """
@@ -27,7 +29,7 @@ import logging
 import time
 from array import array
 from collections import Counter
-from collections.abc import Callable, Iterable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence, Set
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -42,13 +44,16 @@ from app.core.config import settings
 from app.core.database import get_background_db
 from app.models.cliente_contacto import ClienteContacto
 from app.models.configuracion import Configuracion
+from app.models.notificacion import SeveridadNotificacion
 from app.models.odoo_cliente import ODOO_CREADO, ODOO_PENDIENTE, AltaClienteEnCurso, OdooCliente
 from app.models.tb_customer import TBCustomer
 from app.models.venta_pedido import VentaPedido
 from app.services.clientes_condicion_iva import COMP_ID, condicion_iva_efectiva
 from app.services.odoo import own_key
-from app.services.odoo.clientes import MODELO
+from app.services.notificacion_service import crear_notificaciones_para_permisos
+from app.services.odoo.clientes import MODELO, TIPO_AVISO
 from app.services.odoo.clientes_reglas import Customer, FiscalIds, block, fingerprint, odoo_values, read_document
+from app.services.odoo.credenciales import PERMISO_GESTIONAR
 from app.services.odoo.cumpleanos import identidad_sistema
 from app.services.odoo.facturas import CODIGO_CONDICION, CODIGO_DOCUMENTO
 from app.services.odoo.rpc import OdooError, OdooNoConfigurado, cliente
@@ -73,6 +78,8 @@ WITH_ARCHIVED = {"active_test": False}
 HELD = "held"
 REFUSED = "refused"
 NOT_IN_PRICING = "not_in_pricing"
+# On one that is in Odoo with another email (`odoo_ultimo_error`).
+KEPT_EMAIL = "kept_email"
 
 _T = TBCustomer.__table__
 _O = OdooCliente.__table__
@@ -119,6 +126,7 @@ class Summary:
     waiting: set[int] = field(default_factory=set)  # their create from Pricing is not confirmed yet
     of_a_person: set[int] = field(default_factory=set)  # they go with the key of who created them
     refused: dict[int, str] = field(default_factory=dict)
+    kept_email: set[int] = field(default_factory=set)  # their contact has an Odoo user: a person changes it there
 
     def counts(self) -> dict[str, Any]:
         """Numbers only, for the job's detail and the log."""
@@ -132,6 +140,7 @@ class Summary:
             "waiting": len(self.waiting),
             "of_a_person": len(self.of_a_person),
             "refused": len(self.refused),
+            "kept_email": len(self.kept_email),
         }
 
 
@@ -439,16 +448,19 @@ def _record(customer: Customer) -> dict[str, Any]:
     return row
 
 
-def _save(sent: Sequence[tuple[Customer, int, bool]], started: Optional[datetime]) -> None:
-    """The customers Odoo accepted: `(customer, contact id, whether it was created now)`."""
+def _save(
+    sent: Sequence[tuple[Customer, int, bool]], started: Optional[datetime], kept_email: Set[int] = frozenset()
+) -> None:
+    """The customers Odoo accepted: `(customer, contact id, whether it was created now)`; `kept_email`, all but that."""
     now = datetime.now(UTC)
     rows = [
         {
             **_record(customer),
             "odoo_partner_id": contact_id,
             "odoo_estado": ODOO_CREADO,
-            "odoo_ultimo_error": None,
-            "sent_hash": _hash(customer),
+            "odoo_ultimo_error": KEPT_EMAIL if customer.pricing_cust_id in kept_email else None,
+            # Never equal to what it has now, so the next run asks again.
+            "sent_hash": KEPT_EMAIL if customer.pricing_cust_id in kept_email else _hash(customer),
             "synced_at": now,
             "load_run": started,
             "created_by_load": created,
@@ -470,6 +482,7 @@ def _save(sent: Sequence[tuple[Customer, int, bool]], started: Optional[datetime
         "actualizado_el": now,
     }
     with get_background_db() as db:
+        _tell_kept_email(db, kept_email)
         # After a restore Odoo may give one customer the id another one had here.
         db.execute(
             update(_O)
@@ -486,6 +499,24 @@ def _save(sent: Sequence[tuple[Customer, int, bool]], started: Optional[datetime
         db.execute(statement.on_conflict_do_update(index_elements=[_O.c.pricing_cust_id], set_=changes))
 
 
+def _tell_kept_email(db: Session, numbers: Set[int]) -> None:
+    """Ring the bell for the ones not told yet. Before saving their rows."""
+    told = select(_O.c.pricing_cust_id).where(_O.c.pricing_cust_id.in_(numbers), _O.c.odoo_ultimo_error == KEPT_EMAIL)
+    if not numbers or not (new := numbers - set(db.scalars(told))):
+        return
+    crear_notificaciones_para_permisos(
+        db,
+        permisos_requeridos=[PERMISO_GESTIONAR],
+        tipo=TIPO_AVISO,
+        mensaje=(
+            "El email de estos clientes cambió en Pricing y en Odoo quedó el anterior, porque su contacto tiene un "
+            "usuario de Odoo y con ese email se recupera la contraseña. Si el nuevo es correcto, lo cambia un "
+            f"administrador en Odoo: {', '.join(map(str, sorted(new)))}."
+        ),
+        severidad=SeveridadNotificacion.WARNING,
+    )
+
+
 def _send(odoo: _Odoo, ids: Sequence[int], fiscal: FiscalIds, started: Optional[datetime], summary: Summary) -> None:
     """`started`: the run they are of, None for one that goes alone, which undoing a run leaves."""
     with get_background_db() as db:
@@ -499,16 +530,19 @@ def _send(odoo: _Odoo, ids: Sequence[int], fiscal: FiscalIds, started: Optional[
         return
     values = [odoo_values(c, fiscal) for c in customers]
     answers = odoo.load(values)
-    accepted = []
+    accepted, kept_email = [], set()
     for customer, answer in zip(customers, answers, strict=True):
         if "error" in answer:
             summary.refused[customer.pricing_cust_id] = str(answer["error"])
             continue
+        if "email" in answer.get("kept", ()):
+            kept_email.add(customer.pricing_cust_id)
         accepted.append((customer, int(answer["id"]), bool(answer["loaded"])))
         summary.created += bool(answer["created"])
         summary.updated += not answer["created"]
     if accepted:
-        _save(accepted, started)
+        _save(accepted, started, kept_email)
+    summary.kept_email |= kept_email
 
 
 def run(
