@@ -6,7 +6,7 @@ screen. No existing data changes. Runs with `lock_timeout = '5s'` (as 20270187):
 `roles` and `whatsapp_chats` for a moment.
 
 Revision ID: 20270227_whatsapp_quick_replies
-Revises: 20270225_odoo_customer_edits
+Revises: 20270228_customer_phone_index
 """
 
 from typing import Sequence, Union
@@ -15,7 +15,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "20270227_whatsapp_quick_replies"
-down_revision: Union[str, None] = "20270225_odoo_customer_edits"
+down_revision: Union[str, None] = "20270228_customer_phone_index"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
