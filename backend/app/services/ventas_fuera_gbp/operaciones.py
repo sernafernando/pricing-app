@@ -52,6 +52,7 @@ from app.models.venta_fuera_pdf import (
     VentaFueraOperacionLinea,
 )
 from app.scripts import agregar_metricas_fuera_ml as cron_fuera
+from app.services.ventas_fuera_gbp import ml_reinvoices
 from app.services.ventas_fuera_gbp.borrado_en_gbp import documento_presente
 from app.services.ventas_fuera_gbp.guardia import descuadres
 from app.services.ventas_fuera_gbp.lineas import filas_de_documento
@@ -676,7 +677,7 @@ def aplicar(db: Session, plan: Plan, desde: date, hasta: date, *, tomar_pdf: boo
 
     The write runs in a savepoint and is checked (study §8.3, `_descuadrados`) before it stays: when a written document
     does not add up, the savepoint is rolled back, the document is left out as NO_CUADRA_AGREGADO (keeping what it had)
-    and the plan is written again."""
+    and the plan is written again. Last, the invoices that repeat a Mercado Libre sale are marked (`ml_reinvoices`)."""
     bloquear(db)
     for _ in range(len(plan.ok) + 1):
         punto = db.begin_nested()
@@ -689,6 +690,7 @@ def aplicar(db: Session, plan: Plan, desde: date, hasta: date, *, tomar_pdf: boo
         for doc in malos:
             doc.estado = NO_CUADRA_AGREGADO
     resultado.quitadas += _quitar_borradas(db)
+    ml_reinvoices.sync(db, desde, hasta)
     return resultado
 
 

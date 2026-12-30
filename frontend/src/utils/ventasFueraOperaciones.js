@@ -51,6 +51,7 @@ export function buildListadoParams({
   sinProducto = false,
   revisar = false,
   envioPorConfirmar = false,
+  mlReinvoiceDoubt = false,
   costo = 'costo_d',
   page = 1,
   pageSize = PAGE_SIZE,
@@ -64,6 +65,7 @@ export function buildListadoParams({
   if (sinProducto) params.sin_producto = true;
   if (revisar) params.revisar = true;
   if (envioPorConfirmar) params.envio_por_confirmar = true;
+  if (mlReinvoiceDoubt) params.ml_reinvoice_doubt = true;
   return { ...params, costo, page, page_size: pageSize, sort };
 }
 
@@ -213,4 +215,31 @@ export function usdSellOut(registro) {
   const valor = registro.sell_out_usd;
   if (valor == null) return null;
   return `${valor < 0 ? '-' : ''}USD ${USD.format(Math.abs(valor))}`;
+}
+
+const ML_DOUBTS = {
+  other_customer: 'la factura nueva está a nombre de otro cliente',
+  other_total: 'el importe no es el mismo',
+  several_candidates: 'hay más de una factura o nota de crédito que puede ser',
+  own_order: 'la factura nueva tiene su propio pedido',
+  late: 'pasaron más de 7 días desde la nota de crédito',
+};
+
+/** What to say of an invoice that repeats a Mercado Libre sale (`ml_reinvoice`), or null. */
+export function mlReinvoiceOf({ ml_reinvoice: link }) {
+  if (!link) return null;
+  const sale = `${link.orders.length === 1 ? 'la venta' : 'las ventas'} de Mercado Libre ${link.orders.join(', ')}`;
+  if (link.doubt) {
+    return {
+      tone: 'warning',
+      label: '¿Refactura de ML?',
+      title: `¿Es la refactura de ${sale}?`,
+      detail: `No es seguro: ${ML_DOUBTS[link.doubt] ?? 'falta un dato'}. Mientras tanto suma acá.`,
+    };
+  }
+  const title = `Es la refactura de ${sale}`;
+  if (link.counted_in_ml) {
+    return { tone: 'info', label: 'Ya suma en ML', title, detail: 'Esa venta ya suma en Mercado Libre: esta factura no suma en los totales ni en Métricas.' };
+  }
+  return { tone: 'neutral', label: 'Refactura de ML', title, detail: 'Esa venta está cancelada, devuelta o no está en Mercado Libre: suma esta factura.' };
 }

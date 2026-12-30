@@ -1,6 +1,6 @@
 /** Operaciones por Fuera: a document of a sale loaded in Pricing (odoo-roadmap G). Invented data. */
 import { expect, it, vi } from 'vitest';
-import { render, screen, within } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import api from '../services/api';
@@ -20,9 +20,9 @@ const SALE = {
   lineas: [product, { ...shipping, envio_vinculado: { ...shipping.envio_vinculado, via: 'venta' } }],
 };
 
-async function open(number) {
+async function open(number, sale = SALE) {
   api.get.mockImplementation((url) =>
-    Promise.resolve({ data: url.endsWith('/listado') ? { ...LISTADO, operaciones: [SALE, OPERACION_MIXTA] } : {} }),
+    Promise.resolve({ data: url.endsWith('/listado') ? { ...LISTADO, operaciones: [sale, OPERACION_MIXTA] } : {} }),
   );
   render(<VentasFueraOperaciones />, { wrapper: MemoryRouter });
   await userEvent.click(await screen.findByText(number));
@@ -47,4 +47,24 @@ it('has none of it on a document that is not of a sale of Pricing', async () => 
   expect(panel.queryByRole('link')).not.toBeInTheDocument();
   expect(panel.queryByRole('region', { name: 'Posible doble' })).not.toBeInTheDocument();
   expect(within(screen.getByRole('row', { name: /00018044/ })).queryByText('Posible doble')).not.toBeInTheDocument();
+});
+
+const ORDER = '2000000000000555';
+it.each([
+  [{ counted_in_ml: true, doubt: null }, 'Ya suma en ML', `Es la refactura de la venta de Mercado Libre ${ORDER}`, 'no suma en los totales'],
+  [{ counted_in_ml: false, doubt: null }, 'Refactura de ML', `Es la refactura de la venta de Mercado Libre ${ORDER}`, 'suma esta factura'],
+  [{ counted_in_ml: false, doubt: 'late' }, '¿Refactura de ML?', `¿Es la refactura de la venta de Mercado Libre ${ORDER}?`, 'pasaron más de 7 días'],
+])('an invoice that repeats a Mercado Libre sale says whether it adds: %o', async (link, label, title, detail) => {
+  const panel = await open('Fc A 00008-00018051', { ...SALE, ml_reinvoice: { orders: [ORDER], ...link } });
+  expect(within(screen.getByRole('row', { name: /00018051/ })).getByText(label)).toHaveAttribute('title', expect.stringContaining(title));
+  const notice = panel.getByRole('region', { name: 'Refactura de Mercado Libre' });
+  expect(notice).toHaveTextContent(title);
+  expect(notice).toHaveTextContent(detail);
+});
+
+it('lists only the ones a person has to decide', async () => {
+  const panel = await open('Fc A 00008-00018051');
+  expect(panel.queryByRole('region', { name: 'Refactura de Mercado Libre' })).not.toBeInTheDocument();
+  await userEvent.click(screen.getByRole('switch', { name: '¿Refactura de ML?' }));
+  await waitFor(() => expect(api.get).toHaveBeenCalledWith(expect.stringContaining('/listado'), expect.objectContaining({ params: expect.objectContaining({ ml_reinvoice_doubt: true }) })));
 });

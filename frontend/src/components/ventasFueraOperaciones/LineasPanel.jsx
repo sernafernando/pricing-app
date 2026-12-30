@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { StatusPill, TableShell } from '../kit';
 import { formatPct } from '../kit/kpiFormat';
 import { comprobante, dinero, entero, fecha } from '../ventasFueraPdf/formato';
-import { CAUSAS_SIN_PRODUCTO, ORIGEN_PRODUCTO, tituloCosto, VIAS_ENVIO } from '../../utils/ventasFueraOperaciones';
+import { CAUSAS_SIN_PRODUCTO, mlReinvoiceOf, ORIGEN_PRODUCTO, tituloCosto, VIAS_ENVIO } from '../../utils/ventasFueraOperaciones';
 import SellOutCelda from './SellOutCelda';
 import styles from './LineasPanel.module.css';
 
@@ -146,6 +146,7 @@ export default function LineasPanel({
   onConfirmar,
   onEnvio,
 }) {
+  const reinvoice = mlReinvoiceOf(operacion);
   const columns = [
     { key: 'renglon', fit: true, header: '#', width: 40, align: 'right', render: (l) => l.renglon ?? '—' },
     {
@@ -228,6 +229,14 @@ export default function LineasPanel({
             <strong>{`¿Es la misma venta que ${operacion.possible_double}?`}</strong>
             <span>Tienen el mismo cliente, la misma fecha y el mismo importe, y hoy cuentan las dos.</span>
             <span className={styles.suave}>Si es la misma, hay que hacer la nota de crédito de una. Nada se quita solo.</span>
+          </p>
+        </section>
+      )}
+      {reinvoice && (
+        <section className={styles.envio} aria-label="Refactura de Mercado Libre">
+          <p className={styles.envioTexto}>
+            <strong>{reinvoice.title}</strong>
+            <span>{reinvoice.detail}</span>
           </p>
         </section>
       )}

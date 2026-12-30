@@ -277,6 +277,7 @@ describe('Operaciones por Fuera: a sale of Pricing (visual)', () => {
       ...OPERACION_CON_ENVIO,
       sale_id: 53,
       possible_double: 'Fc A 00008-00018060',
+      ml_reinvoice: { orders: ['2000000000000555'], counted_in_ml: true, doubt: null },
       lineas: [product, { ...shipping, envio_vinculado: { ...shipping.envio_vinculado, via: 'venta' } }],
     };
     api.get.mockReset();
@@ -293,6 +294,7 @@ describe('Operaciones por Fuera: a sale of Pricing (visual)', () => {
       const panel = screen.getByRole('complementary', { name: 'Líneas del comprobante' });
       await expect.element(panel.getByRole('link', { name: 'Ver el pedido N° 53' })).toBeVisible();
       await expect.element(panel.getByText('¿Es la misma venta que Fc A 00008-00018060?')).toBeVisible();
+      await expect.element(panel.getByText('Es la refactura de la venta de Mercado Libre 2000000000000555')).toBeVisible();
       expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(size.width);
       await shot(`venta-de-pricing-${size.name}`, size);
       screen.unmount();

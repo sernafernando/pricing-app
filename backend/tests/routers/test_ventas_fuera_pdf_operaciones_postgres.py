@@ -248,6 +248,38 @@ class TestListado:
         }
         assert body["facets"] == {"empresas": [EMPRESA], "vendedores": [DOS, UNO]}
 
+    def test_an_invoice_mercado_libre_already_counts_is_listed_and_adds_nothing(
+        self, engine: Engine, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Owner 30/12: a Mercado Libre sale invoiced again counts once, and is still seen here."""
+        _subir(engine, monkeypatch)
+        sin_producto = _client(engine, TODOS).get(f"{BASE}/sin-producto/resumen", params=RANGO).json()
+        assert sum(c["lineas"] for c in sin_producto) == 3
+        link = '{"orders": ["2000000000000555"], "invoice": 1, "note": 2, "doubt": %s}'
+        with engine.begin() as conn:
+            mark = text(
+                "UPDATE ventas_fuera_operaciones SET ml_reinvoice = CAST(:l AS jsonb), counted_in_ml = :c WHERE numero = :n"
+            )
+            conn.execute(mark, {"l": link % "null", "c": True, "n": 101})
+            conn.execute(mark, {"l": link % '"late"', "c": False, "n": 104})
+
+        body = _listado(engine)
+
+        assert [o["numero"] for o in body["operaciones"]] == [104, 103, 102, 101]
+        assert body["total"] == 4
+        again = _op(body, 101)
+        assert again["ml_reinvoice"] == {"orders": ["2000000000000555"], "counted_in_ml": True, "doubt": None}
+        assert (again["venta"], again["total_gauss"]) == (2400.0, 296.0)
+        assert _op(body, 103)["ml_reinvoice"] is None
+        totals = body["totales"]
+        assert (totals["documentos"], totals["lineas"], totals["unidades"]) == (3, 4, 2.0)
+        assert (totals["venta"], totals["costo"]) == (1400.0, 745.5)
+        assert totals["sin_producto_lineas"] == 2
+        sin_producto = _client(engine, TODOS).get(f"{BASE}/sin-producto/resumen", params=RANGO).json()
+        assert sum(c["lineas"] for c in sin_producto) == 2
+
+        assert [o["numero"] for o in _listado(engine, ml_reinvoice_doubt=True)["operaciones"]] == [104]
+
     def test_costo_basis_is_precio_costo_without_the_6_5_percent(
         self, engine: Engine, monkeypatch: pytest.MonkeyPatch
     ) -> None:

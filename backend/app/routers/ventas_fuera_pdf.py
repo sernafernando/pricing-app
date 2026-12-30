@@ -696,6 +696,16 @@ class EnvioRespondido(BaseModel):
     estado: Literal["confirmado", "rechazado"]
 
 
+class MlReinvoice(BaseModel):
+    """The Mercado Libre sale this invoice repeats (`ventas_fuera_gbp.ml_reinvoices`)."""
+
+    orders: list[str]
+    # That sale counts in Mercado Libre: this invoice adds to no figure.
+    counted_in_ml: bool
+    # Why it is not sure (it adds until a person decides), or null.
+    doubt: Optional[Literal["other_customer", "other_total", "several_candidates", "own_order", "late"]]
+
+
 class OperacionListadoResponse(SellOutListado):
     id: int
     fecha: date
@@ -724,6 +734,7 @@ class OperacionListadoResponse(SellOutListado):
     # (`sale_operations.annotate`).
     sale_id: Optional[int] = None
     possible_double: Optional[str] = None
+    ml_reinvoice: Optional[MlReinvoice] = None
     lineas: list[LineaListadoResponse]
 
 
@@ -796,6 +807,7 @@ def listado_operaciones(
     sin_producto: bool = Query(False),
     revisar: bool = Query(False),
     envio_por_confirmar: bool = Query(False, description="Solo los que tienen un envío por confirmar"),
+    ml_reinvoice_doubt: bool = Query(False, description="Solo los que pueden repetir una venta de Mercado Libre"),
     costo: Literal["costo_d", "costo"] = Query("costo_d"),
     page: int = Query(1, ge=1),
     page_size: int = Query(50, ge=1, le=200),
@@ -823,6 +835,7 @@ def listado_operaciones(
         sin_producto=sin_producto,
         revisar=revisar,
         envio_por_confirmar=envio_por_confirmar,
+        ml_reinvoice_doubt=ml_reinvoice_doubt,
         costo=costo,
         page=page,
         page_size=page_size,
