@@ -293,12 +293,18 @@ it('an EAN after a label can be read as another box', async () => {
   await scan('49000000102');
   await screen.findByText('Volvió el envío 49000000102');
   const { data } = await demoApi.post('/scan', { code: '49000000102' });
-  api.post.mockResolvedValueOnce({ data: { ...data, title: 'Es el producto correcto', maybe_another_box: true } });
+  api.post.mockResolvedValueOnce({ data: { ...data, title: 'Es el producto correcto', maybe_another_box: true, unit_id: 55 } });
   await scan('7790000000101');
-  await userEvent.click(await screen.findByRole('button', { name: 'Es otra caja' }));
+  await screen.findByText('Es el producto correcto');
+  // If it fails, it can be pressed again: the unit is still on the first box.
+  api.post.mockRejectedValueOnce(new Error('Network Error'));
+  await press('Es otra caja');
+  expect(await screen.findByText('No se anotó')).toBeVisible();
+  await press('Es otra caja');
   expect(sent('/scan').slice(1)).toEqual([
     { code: '7790000000101', current: '49000000102' },
-    { code: '7790000000101', current: null },
+    { code: '7790000000101', of_another_box: 55 },
+    { code: '7790000000101', of_another_box: 55 },
   ]);
   expect(await screen.findByText(/en 2 envíos cancelados/)).toBeVisible();
 });

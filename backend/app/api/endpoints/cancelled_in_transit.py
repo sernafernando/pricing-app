@@ -107,7 +107,7 @@ def read_board(
 
 @router.post("/scan", response_model=AnswerOut, summary="Pistolear lo que volvió: etiqueta, serie o EAN")
 def scan_code(data: ScanIn, db: Session = Depends(get_db), user: Usuario = Depends(_writer)) -> AnswerOut:
-    return _do(db, lambda: scan.scan(db, data.code, user, data.current))
+    return _do(db, lambda: scan.scan(db, data.code, user, data.current, data.of_another_box))
 
 
 @router.post("/lost", response_model=DoneOut, summary="Marcar como extraviados")

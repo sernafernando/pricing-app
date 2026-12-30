@@ -130,8 +130,16 @@ def from_shipments(db: Session, shipping_ids: Collection[str], is_returned: bool
             _add(db, shipping_id, RETURNED, user_id, method=SHIPMENTS)
 
 
-def unit(db: Session, shipping_id: str, user_id: int, **what) -> None:
-    _add(db, shipping_id, UNIT, user_id, **what)
+def unit(db: Session, shipping_id: str, user_id: int, **what) -> CancelledParcelMark:
+    return _add(db, shipping_id, UNIT, user_id, **what)
+
+
+def not_unit(db: Session, mark_id: int, code: str, user_id: int) -> None:
+    """What was read was of another box. Only that reading: the parcel stays back, with its other units."""
+    of_it = (CancelledParcelMark.id == mark_id, CancelledParcelMark.kind == UNIT, CancelledParcelMark.code_read == code)
+    if shipping_id := db.scalar(select(CancelledParcelMark.shipping_id).where(*of_it)):
+        take(db, [shipping_id])
+        _undo(db, user_id, *of_it)
 
 
 def restate(

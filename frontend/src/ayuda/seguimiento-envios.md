@@ -39,7 +39,7 @@ Muestra los paquetes de ventas canceladas que tiene la mensajería y tienen que 
 2. **La serie del producto.** También queda anotado en el momento. Si el envío lleva varias unidades, dice **Van 1 de 2** y sigue en la lista hasta que leas todas.
 3. **El EAN.** Dice qué producto es, pero no de qué venta vino: siempre tenés que elegir el envío. Podés filtrar por **¿Quién lo trajo?**
 
-Si después de la etiqueta pistoleás la serie, la app confirma que es la misma unidad que salió. Si después de la etiqueta leés un EAN, la app lo toma como de ese mismo paquete: si ya estás con otra caja, tocá **Es otra caja** y elegí el envío.
+Si después de la etiqueta pistoleás la serie, la app confirma que es la misma unidad que salió. Si después de la etiqueta leés un EAN, la app lo toma como de ese mismo paquete: si ya estás con otra caja, tocá **Es otra caja** y elegí el envío. La app saca del primer paquete lo que había anotado con ese EAN.
 
 Si la serie es otra, avisa en rojo y no anota nada hasta que toques **Volvió con otra serie**.
 

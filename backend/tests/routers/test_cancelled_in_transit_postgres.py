@@ -463,6 +463,50 @@ def test_an_ean_after_a_label_may_be_of_the_next_box(world) -> None:
     assert (again["kind"], [c["shipping_id"] for c in again["choices"]]) == ("choose", [str(B)])
 
 
+def _units_read(w, sid=A) -> int:
+    return next(p["units_read"] for p in _list(w, "back")["parcels"] if p["shipping_id"] == str(sid))
+
+
+def _another_box(w, answer) -> dict:
+    """What the button "Es otra caja" sends."""
+    r = w.client.post(f"{URL}/scan", json={"code": f"C{CABLE}", "of_another_box": answer["unit_id"]})
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def test_another_box_takes_off_only_the_unit_that_reading_wrote(world) -> None:
+    _parcel(world, items=((CABLE, 2),))
+    _parcel(world, B)
+    _scan(world, A)
+    _scan(world, f"C{CABLE}", current=A)
+    of_b = _scan(world, f"C{CABLE}", current=A)
+    assert _units_read(world) == 2
+    assert [c["shipping_id"] for c in _another_box(world, of_b)["choices"]] == [str(B)]
+    assert _units_read(world) == 1
+    # Pressed twice, nothing more goes.
+    _another_box(world, of_b)
+    assert _units_read(world) == 1
+    # With all of them read, this reading wrote nothing: there is nothing to take off.
+    assert _scan(world, f"C{CABLE}", current=A)["unit_id"] is not None
+    full = _scan(world, f"C{CABLE}", current=A)
+    assert (full["title"], full["unit_id"]) == ("De Cable demo ya están todas", None)
+    _another_box(world, full)
+    assert _units_read(world) == 2
+
+
+def test_another_box_takes_off_nothing_but_a_unit_of_that_code(world) -> None:
+    _parcel(world)
+    _parcel(world, B, items=((MOUSE, 1),))
+    _scan(world, A)
+    _scan(world, B)
+    of_mouse = _scan(world, f"C{MOUSE}", current=B)
+    back = world.db.scalar(select(CancelledParcelMark.id).where(CancelledParcelMark.shipping_id == str(A)))
+    before = _marks(world)
+    for wrong in (back, of_mouse["unit_id"], 999_999):
+        _another_box(world, {"unit_id": wrong})
+    assert _marks(world) == before
+
+
 @pytest.mark.parametrize("code", ["²" * 9, "٤" * 9])
 def test_digits_that_are_not_ours_are_no_number(world, code) -> None:
     assert _scan(world, code)["kind"] == "unknown"

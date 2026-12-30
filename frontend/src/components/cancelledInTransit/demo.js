@@ -99,7 +99,7 @@ export function board({ view = 'waiting', search = '', unsure, invoiced: withInv
   };
 }
 
-const answer = (kind, tone, title, text, more) => ({ kind, tone, title, text, settle: null, parcel: null, choices: [], method: null, can_mark: false, maybe_another_box: false, shipping_id: null, ...more });
+const answer = (kind, tone, title, text, more) => ({ kind, tone, title, text, settle: null, parcel: null, choices: [], method: null, can_mark: false, maybe_another_box: false, unit_id: null, shipping_id: null, ...more });
 const came = (parcel, more) => ({ ...parcel, back: back('05/02 10:05', USER_1, 'label', more) });
 /** What the server answers to each code. */
 export const ANSWERS = {

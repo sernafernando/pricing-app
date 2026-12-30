@@ -56,13 +56,14 @@ export default function Scanner({ onChanged }) {
   const { kind, parcel, code } = answer ?? {};
   const id = parcel?.shipping_id;
 
-  const run = async (request, read) => {
+  // `still`: what can be done stays the same if it fails.
+  const run = async (request, read, still) => {
     setBusy(true);
     try {
       setAnswer({ ...(await request()), code: read });
       onChanged();
     } catch (err) {
-      setAnswer({ ...failed(err), code: read });
+      setAnswer({ ...still, ...failed(err), ...(still && { kind: still.kind }), code: read });
     } finally {
       setBusy(false);
       field.current?.focus();
@@ -93,7 +94,7 @@ export default function Scanner({ onChanged }) {
   const actions = {
     back: () => (
       <>
-        {answer.maybe_another_box && <Button primary disabled={busy} onClick={() => run(() => requests.scan(code, null), code)}>Es otra caja</Button>}
+        {answer.maybe_another_box && <Button primary disabled={busy} onClick={() => run(() => requests.scanAnotherBox(code, answer.unit_id), code, answer)}>Es otra caja</Button>}
         {!parcel?.back?.condition && parcel && <Button disabled={busy} onClick={() => setDialog({ condition: parcel })}>Vino vacía, rota o incompleta</Button>}
         {parcel && takeOff('Deshacer')}
       </>

@@ -6,6 +6,8 @@ const of = (id) => `/${encodeURIComponent(id)}`;
 
 export const readBoard = (params) => api.get(URL, { params }).then((r) => r.data);
 export const scan = (code, current) => post('/scan', { code, current });
+/** The same code, which was of another box: `unitId` is what it had written on the first one. */
+export const scanAnotherBox = (code, unitId) => post('/scan', { code, of_another_box: unitId });
 export const markReturned = (id, data = {}) => post(`${of(id)}/return`, data);
 export const undo = (id, kind) => post(`${of(id)}/undo`, { kind });
 export const markLost = (ids, note) => post('/lost', { shipping_ids: ids, note });

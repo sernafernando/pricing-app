@@ -109,6 +109,9 @@ class BoardOut(BaseModel):
 class ScanIn(BaseModel):
     code: Code
     current: Optional[ShippingId] = Field(None, description="The parcel just read: a serial now is one of its units")
+    of_another_box: Optional[int] = Field(
+        None, description="`unit_id` of the same reading, written on the wrong parcel"
+    )
 
 
 class ReturnIn(BaseModel):
@@ -132,6 +135,7 @@ class AnswerOut(BaseModel):
     choices: list[ParcelOut] = []
     method: Optional[Method] = Field(None, description="To send back with the choice")
     maybe_another_box: bool = Field(False, description="An EAN taken for the parcel just read; alone, it asks which")
+    unit_id: Optional[int] = Field(None, description="maybe_another_box: the unit it wrote, if it wrote one")
     can_mark: bool = Field(False, description="not_cancelled: it has a label to mark as Retornado")
     shipping_id: Optional[str] = Field(None, description="not_cancelled: which one")
 

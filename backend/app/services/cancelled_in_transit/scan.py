@@ -55,7 +55,11 @@ _STATES = {
 }
 
 
-def scan(db: Session, code: str, user: Usuario, current: Optional[str] = None) -> AnswerOut:
+def scan(
+    db: Session, code: str, user: Usuario, current: Optional[str] = None, of_another_box: Optional[int] = None
+) -> AnswerOut:
+    if of_another_box is not None:
+        marks.not_unit(db, of_another_box, code, user.id)
     shipping_id, method = _label_of(code)
     if shipping_id is not None:
         answer = _scan_label(db, shipping_id, code, method, user)
@@ -307,14 +311,14 @@ def _check(db: Session, shipping_id: str, code: str, user: Usuario, *, is_of_ano
     method = SERIAL if by_serial else EAN
     read = [m for m in marks.live(db, [shipping_id]).get(shipping_id, []) if m.kind == UNIT]
     # The next box may have the same product: nothing in an EAN says it.
-    other_box = {"maybe_another_box": method == EAN}
+    other_box: dict[str, Any] = {"maybe_another_box": method == EAN}
     ask = f"Se tomó como del envío {shipping_id}. Si es otra caja, tocá «Es otra caja»."
     if (refused := _read_twice(db, parcel, inside, product, code, method, read)) is not None:
         # That parcel is back already: what can be done is the same as after its label.
         text = f"{refused.text} {ask}" if method == EAN else refused.text
         return refused.model_copy(update={"kind": "back", "text": text, **other_box})
     serial = code if by_serial else None
-    marks.unit(db, shipping_id, user.id, method=method, code_read=code, item_id=product.sold_as, serial=serial)
+    unit = marks.unit(db, shipping_id, user.id, method=method, code_read=code, item_id=product.sold_as, serial=serial)
     [shown] = board.show(db, [parcel])
     title = "Serie correcta" if by_serial else "Es el producto correcto"
     text = f"{product.name}, envío {shipping_id}."
@@ -323,7 +327,7 @@ def _check(db: Session, shipping_id: str, code: str, user: Usuario, *, is_of_ano
     elif len(read) + 1 < inside.units:
         text = f"{text} Van {len(read) + 1} de {inside.units}."
     if method == EAN:
-        text = f"{text} {ask}"
+        text, other_box["unit_id"] = f"{text} {ask}", unit.id
     return AnswerOut(
         kind="back", tone="success", title=title, text=text, settle=_settle(shown), parcel=shown, **other_box
     )
