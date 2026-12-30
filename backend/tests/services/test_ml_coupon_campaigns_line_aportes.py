@@ -106,16 +106,17 @@ def test_only_the_coupon_sales_are_read_and_once(db, monkeypatch) -> None:
 
 def test_the_rounding_remainder_goes_to_the_last_order_however_they_were_stored(db) -> None:
     seed(db)
-    for order_id in (9, 7, 8):
+    for order_id in (10, 7, 9, 8):
         sale(db, order_id, "100000", "15000")
     db.commit()
     _aporte(db, 1996251, "fixed_amount", "100.01", settlement="full")
 
     got = line_aportes(db, DESDE, HASTA)
 
-    assert sum(got.values()) == Decimal("100.01")
+    # 100.01 over six equal lines: 16.668333 each, and the last order holds the two millionths left.
     assert {order_id: value for (order_id, _), value in got.items()} == {
-        **{order_id: Decimal("20.002") for order_id in (1, 2, 7, 8, 9)},
+        **{order_id: Decimal("16.668333") for order_id in (1, 2, 7, 8, 9)},
+        10: Decimal("16.668335"),
     }
 
 
