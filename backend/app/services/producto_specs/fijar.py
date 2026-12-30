@@ -36,6 +36,11 @@ def _dato(row: Mapping[str, Any], campo: str) -> list:
     return [store.numero_json(row.get(campo)), (row.get("origenes") or {}).get(campo)]
 
 
+def _mismo(campo: str, registrado: list, hoy: list) -> bool:
+    """A 15" screen is the 15.6 one: a resolution that came later only corrected how it is written."""
+    return registrado == hoy or (campo == "pantalla_pulgadas" and registrado == [15, hoy[1]] and hoy[0] == 15.6)
+
+
 def _anotar(
     db: Session, tipo: TipoAccion, item_id: int, usuario_id: int, antes: Mapping[str, Any], campos: set[str]
 ) -> None:
@@ -71,9 +76,7 @@ def editar(
 ) -> None:
     """`store.editar` by a person, on record. The caller commits."""
     antes = store.editar(db, item_id, cambios, usuario_id, no_aplica)
-    # The size too: a new resolution corrects it (`store._pulgadas`).
-    campos = {*cambios, *(no_aplica or {}), "pantalla_pulgadas"}
-    _anotar(db, TipoAccion.SPECS_DATO_EDITADO, item_id, usuario_id, antes, campos)
+    _anotar(db, TipoAccion.SPECS_DATO_EDITADO, item_id, usuario_id, antes, {*cambios, *(no_aplica or {})})
 
 
 def fijos(db: Session, item_id: int, row: Mapping[str, Any]) -> dict[str, Fijo]:
@@ -85,7 +88,7 @@ def fijos(db: Session, item_id: int, row: Mapping[str, Any]) -> dict[str, Fijo]:
     for a, usuario in _registro(db, item_id):
         for campo in faltan & set(a.valores_nuevos):
             faltan.discard(campo)
-            if a.valores_nuevos[campo] == _dato(row, campo):
+            if _mismo(campo, a.valores_nuevos[campo], _dato(row, campo)):
                 out[campo] = Fijo(usuario, a.fecha.replace(tzinfo=UTC))
     return out
 

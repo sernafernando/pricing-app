@@ -92,11 +92,20 @@ class TestFix:
         fijo = campo(client, editor, 10, PANEL)
         assert (fijo["valor"], fijo["origen"], fijo["fijo"]) == ("TN", "manual", None)
 
-    def test_a_fixed_15_corrected_to_15_6_with_its_resolution_keeps_who_fixed_it(self, client, notebook_ips, editor):
+    @pytest.mark.parametrize("por", ["a person", "the automatic load"])
+    def test_a_fixed_15_corrected_to_15_6_with_its_resolution_keeps_who_fixed_it(
+        self, client, notebook_ips, editor, por
+    ):
         put(client, editor, 10, {"pantalla_pulgadas": 15})
 
-        client.post(f"{BASE}/valores/pantalla_resolucion", headers=editor, json={"valor": "1920x1080"})
-        assert put(client, editor, 10, {"pantalla_resolucion": "1920x1080"}).status_code == 200
+        if por == "a person":
+            client.post(f"{BASE}/valores/pantalla_resolucion", headers=editor, json={"valor": "1920x1080"})
+            assert put(client, editor, 10, {"pantalla_resolucion": "1920x1080"}).status_code == 200
+        else:
+            with notebook_ips.begin() as conn:
+                conn.execute(text("UPDATE tb_item SET item_desc = 'NB FHD' WHERE item_id = 10"))
+                conn.execute(text("UPDATE productos_erp SET descripcion = 'NB FHD' WHERE item_id = 10"))
+            preload_all(notebook_ips)
 
         fijo = campo(client, editor, 10, "pantalla_pulgadas")
         assert (fijo["valor"], fijo["origen"], fijo["fijo"]["usuario"]) == (15.6, "manual", "Ana")
