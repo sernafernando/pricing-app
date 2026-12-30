@@ -62,6 +62,7 @@ class MlNoticesWatch:
     channels: tuple[str, ...] = ()
     interval: timedelta | None = timedelta(minutes=1)
     run_at_local: time | None = None
+    own_thread = True  # a hung ml-webhook takes 10 s to give up: the sales pass must not wait for it
 
     def __init__(
         self,
