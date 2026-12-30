@@ -12,6 +12,8 @@ import app.routers.seriales_claims as claims
 from app.models.rma_claim_ml import RmaClaimML
 
 CLAIM = "5000000001"
+UNITS = [{"order_id": 2000000000000001, "item_id": "MLA1", "total_quantity": "2.0", "return_quantity": "1.0"}]
+REVIEWS = [{"method": "triage", "resource_reviews": [{"product_condition": "unsaleable", "missing_quantity": 1}]}]
 ERROR = {"code": 404, "error": "not_found_error", "message": "not found", "cause": None}
 
 
@@ -27,7 +29,13 @@ def _answers(status: str = "opened", **changes) -> dict:
             "related_entities": ["return", "change"],
             "last_updated": "2026-12-01T10:00:00.000-03:00",
         },
-        "detail": {"title": "Title", "description": "Text", "problem": "Problem", "action_responsible": "seller"},
+        "detail": {
+            "title": "Title",
+            "description": "Text",
+            "problem": "Problem",
+            "action_responsible": "seller",
+            "due_date": "2026-12-09",
+        },
         "reason": {
             "name": "broken",
             "detail": "It arrived broken",
@@ -40,8 +48,20 @@ def _answers(status: str = "opened", **changes) -> dict:
             "subtype": "return_total",
             "status_money": "refunded",
             "refund_at": "shipped",
-            "shipments": [{"status": "delivered", "tracking_number": "T1", "destination": {"name": "seller_address"}}],
+            "shipments": [
+                {
+                    "shipment_id": 900,
+                    "status": "delivered",
+                    "tracking_number": "T1",
+                    "destination": {"name": "seller_address"},
+                }
+            ],
+            "last_updated": "2026-12-01T09:00:00.000-03:00",
+            "orders": UNITS,
+            "intermediate_check": True,
+            "related_entities": ["reviews"],
         },
+        "reviews": {"reviews": REVIEWS},
         "changes": {"change_type": "replace", "status": "opened"},
         "messages": [
             {"message": "Hello", "date_created": "2026-12-01"},
@@ -56,6 +76,7 @@ def _answers(status: str = "opened", **changes) -> dict:
 def ml(monkeypatch, db):
     """`ml(...)` sets ML's answers and reads the claim, as opening it on the screen does."""
     current: dict = {}
+    asked: list[str] = []
 
     class FakeClient:
         def __init__(self, *args, **kwargs):
@@ -69,7 +90,10 @@ def ml(monkeypatch, db):
 
         def get(self, url, params=None):
             resource = params["resource"]
+            asked.append(resource)
             key = "reason" if "/reasons/" in resource else resource.split(f"/claims/{CLAIM}")[-1].strip("/")
+            if resource == "/post-purchase/v1/returns/77/reviews":
+                key = "reviews"
             answer = current[key]
             if isinstance(answer, Exception):
                 raise answer
@@ -90,6 +114,7 @@ def ml(monkeypatch, db):
         current.update(_answers(**changes))
         return claims._enrich_claim_via_http_attempt(CLAIM)
 
+    read.asked = asked
     return read
 
 
@@ -120,7 +145,17 @@ def test_an_unanswered_return_keeps_the_stored_one(ml, db, failure):
 @pytest.mark.parametrize(
     "call, columns",
     [
-        ("detail", ("detail_title", "detail_description", "detail_problem", "action_responsible", "raw_detail")),
+        (
+            "detail",
+            (
+                "detail_title",
+                "detail_description",
+                "detail_problem",
+                "action_responsible",
+                "nearest_due_date",
+                "raw_detail",
+            ),
+        ),
         ("reason", ("reason_detail", "triage_tags", "expected_resolutions", "raw_reason")),
         ("expected-resolutions", ("expected_resolutions_detail",)),
         ("changes", ("change_data",)),
@@ -154,7 +189,7 @@ def test_a_closed_claim_does_not_keep_who_had_to_act(ml, db):
     ml()
     ml(status="closed", detail=502)
     row = _row(db)
-    assert row.action_responsible is None and row.detail_title == "Title"
+    assert row.action_responsible is None and row.nearest_due_date is None and row.detail_title == "Title"
 
 
 def test_the_texts_of_another_reason_are_not_kept(ml, db):
@@ -187,3 +222,40 @@ def test_a_claim_ml_does_not_answer_is_not_a_claim(ml, db, failure):
 def test_a_new_claim_whose_return_fails_is_saved_without_it(ml, db):
     assert ml(returns=502).claim_return is None
     assert _row(db).return_data is None
+
+
+def test_the_units_given_back_and_the_review_are_kept(ml, db):
+    shown = ml().claim_return
+    stored = _row(db).return_data
+    assert stored["orders"] == UNITS and stored["reviews"] == REVIEWS
+    assert stored["intermediate_check"] is True and stored["last_updated"] == "2026-12-01T09:00:00.000-03:00"
+    assert stored["shipments"][0]["shipment_id"] == 900
+    assert claims._build_claim_from_db_cache(_row(db)).claim_return == shown
+
+
+@pytest.mark.parametrize("failure", [*FAILURES, pytest.param(httpx.ReadTimeout("x"), id="timeout")])
+def test_an_unanswered_review_keeps_the_stored_one(ml, db, failure):
+    ml()
+    ml(reviews=failure)
+    row = _row(db)
+    assert row.return_data["reviews"] == REVIEWS and row.return_data["orders"] == UNITS
+
+
+def test_the_review_of_another_return_is_not_kept(ml, db):
+    ml()
+    ml(returns={"id": 78, "status": "pending"})
+    assert _row(db).return_data["reviews"] is None
+
+
+def test_the_review_is_asked_only_when_ml_names_it(ml, db):
+    ml(returns={"id": 77, "status": "shipped", "related_entities": []})
+    assert not [resource for resource in ml.asked if "/returns/77" in resource]
+
+
+def test_a_return_stored_before_the_units_still_reads(ml, db):
+    ml()
+    row = _row(db)
+    row.return_data = {"return_id": 77, "status": "delivered", "shipments": []}
+    db.flush()
+    read = claims._build_claim_from_db_cache(_row(db)).claim_return
+    assert read.status == "delivered" and read.orders is None and read.reviews is None

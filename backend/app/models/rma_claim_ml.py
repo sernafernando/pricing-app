@@ -82,7 +82,8 @@ class RmaClaimML(Base):
     expected_resolutions_detail = Column(JSONB, nullable=True)  # array completo
 
     # --- Devolución (de /v2/claims/{id}/returns) ---
-    return_data = Column(JSONB, nullable=True)  # objeto completo de la devolución
+    # ClaimReturn (seriales_shared): state, money, parcels, units given back (`orders`) and ML's review (`reviews`)
+    return_data = Column(JSONB, nullable=True)
 
     # --- Campos desnormalizados de return_data (para filtrar sin parsear JSONB) ---
     return_status = Column(
