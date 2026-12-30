@@ -1,5 +1,5 @@
 """Coupon-campaign aportes per sold line (ml-coupon-campaigns S4, S5b): what Métricas ML adds to Total Gauss for
-"Ganancia con cupones".
+the total "c/ SO y cupones".
 
 Each coupon campaign live in `[desde, hasta]` gets its aportes over that range cut to its life
 (`contributions.coupon_aportes`, the Product Ads rule, as `report.campaigns_report` counts them), and they are spread

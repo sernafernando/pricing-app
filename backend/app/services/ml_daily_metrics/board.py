@@ -214,7 +214,7 @@ ROW_AXES = ("alerts", "stock", "ageing")
 # Sell out (sell-in-sell-out T11): only with `sell_in_out` on. Costo SI T3 D1 / T5 PR B: the board has no sell in; the
 # keys `total_gauss_sell` / `markup_sell` keep their names and are the figures c/ SO (`ConSo`).
 SELL_SORTS = ("sell_out", "total_gauss_sell", "markup_sell")
-# Coupon campaigns (ml-coupon-campaigns S5b): "Ganancia con cupones" and "Markup con cupones" (`ConCupones`), read with
+# Coupon campaigns (ml-coupon-campaigns S5b): the total and the markup c/ SO y cupones (`ConCupones`), read with
 # the sell out figures (the profit view, `sell_in_out`).
 COUPON_SORTS = ("total_gauss_cupones", "markup_cupones")
 SORTS = (
@@ -671,22 +671,28 @@ class ConSo:
 
 
 class ConCupones:
-    """The figures "con cupones" of a `Row` or `Kpis` (ml-coupon-campaigns S4, S5b).
+    """The figures "c/ SO y cupones" of a `Row` or `Kpis` (ml-coupon-campaigns S4, S5b).
+
+    They start from the figure the board shows big (owner 30/12: "tenemos que tener el total con sell out - cupones en
+    cupones"): Total Gauss plus the sell out, `ConSo.total_gauss` where one applies (else the sell out is 0). In the
+    KPIs that includes the sell out no product carries (`Kpis.sell_out_remanente`), so the rows add up to it less.
 
     Total Gauss already has the seller-funded coupon taken off (ML's net received amount, `order_metrics` v6), so the
-    coupon is never subtracted again. What the coupon campaigns' aportes cover is income and is ADDED: Ganancia con
-    cupones = Total Gauss + aportes (`cupon_aportes`, `line_aportes`); Markup con cupones = (the markup population's
-    profit + its aportes, `m_cupon_aportes`) / its cost. Both follow Total Gauss in every mode ("Publicidad", "Costos
-    TP"). A row with no aportes shows its Total Gauss and its markup. None with `sell_in_out` OFF.
+    coupon is never subtracted again. What the coupon campaigns' aportes cover is income and is ADDED: total = Total
+    Gauss + sell out + aportes (`cupon_aportes`, `line_aportes`); markup = (the markup population's profit + its sell
+    out + its aportes, `m_cupon_aportes`) / its cost. Both follow Total Gauss in every mode ("Publicidad", "Costos
+    TP"). A row with no aportes shows its figures c/ SO, or its Total Gauss and markup. None with `sell_in_out` OFF.
     The sorts `total_gauss_cupones` / `markup_cupones` mirror these in SQL (`Board._sell_sort_columns`)."""
 
     @staticmethod
     def total_gauss(r: Any) -> Optional[Decimal]:
-        return None if r.cupon_aportes is None else r.tg + r.cupon_aportes
+        return None if r.cupon_aportes is None else r.tg + r.sell_out + r.cupon_aportes
 
     @staticmethod
     def markup(r: Any) -> Optional[Decimal]:
-        return None if r.m_cupon_aportes is None else markup_of(r.mtg + r.m_cupon_aportes, r.costo)
+        if r.m_cupon_aportes is None:
+            return None
+        return markup_of(r.mtg + r.m_sell_out + r.m_cupon_aportes, r.costo)
 
 
 @dataclass
@@ -2424,10 +2430,13 @@ class Board:
         )
         if not self.cupones:
             return columns
-        # `ConCupones` in SQL: Total Gauss plus the aportes, and the markup with the aportes on its population.
-        columns.append((g.c.tg + g.c.cupon_aportes).label("total_gauss_cupones"))
+        # `ConCupones` in SQL: Total Gauss plus the sell out and the aportes, and the markup with both.
+        columns.append((g.c.tg + g.c.sell_out + g.c.cupon_aportes).label("total_gauss_cupones"))
         columns.append(
-            case((costo != 0, (g.c.mtg + g.c.m_cupon_aportes) * 100 / costo), else_=None).label("markup_cupones")
+            case(
+                (costo != 0, (g.c.mtg + g.c.m_sell_out + g.c.m_cupon_aportes) * 100 / costo),
+                else_=None,
+            ).label("markup_cupones")
         )
         return columns
 

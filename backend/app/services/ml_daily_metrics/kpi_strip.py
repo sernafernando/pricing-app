@@ -240,8 +240,8 @@ def sell_in_out_of(x: Union[board.Row, board.Kpis]) -> Optional[SellInOutFigures
 
 class CuponesFigures(BaseModel):
     """The coupon campaigns' figures of a board row or of the KPI strip (ml-coupon-campaigns S4, S5b, see
-    `board.ConCupones`): what their aportes add (`cupon_aportes`, income), "Ganancia con cupones" (`total_gauss` =
-    Total Gauss + aportes; Total Gauss already has the seller-funded coupon taken off) and "Markup con cupones"
+    `board.ConCupones`): what their aportes add (`cupon_aportes`, income), the total c/ SO y cupones (`total_gauss` =
+    Total Gauss + sell out + aportes; Total Gauss already has the seller-funded coupon taken off) and its markup
     (`markup_pct`, null without a cost)."""
 
     cupon_aportes: float
