@@ -26,7 +26,7 @@ export default function AlcanceMasivoTp({ alcance, incluir, onIncluir, disabled 
   ];
   const avisos = compartidos.reduce((n, p) => n + p.otras_tiendas, 0);
   return (
-    <>
+    <div className={styles.alcanceTp}>
       <table className={styles.tabla} aria-label="Qué productos se calculan con Costo TP">
         <tbody>
           {filas.map(([label, n, destino]) => (
@@ -48,6 +48,6 @@ export default function AlcanceMasivoTp({ alcance, incluir, onIncluir, disabled 
       <p className={styles.descripcion}>
         Si un producto tiene Web Transferencia, ese precio y el de Tienda Nube también cambian.
       </p>
-    </>
+    </div>
   );
 }

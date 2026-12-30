@@ -117,7 +117,11 @@ function CostoTpFact({ costoTp }) {
       <span className={styles.muted}>
         {pesos && `$ ${formatAmount(costoTp.costo_ars)} · `}
         {lista}
-        {pesos && !isBlank(costoTp.tipo_cambio) && `, dólar $ ${formatAmount(costoTp.tipo_cambio)}`}
+        {pesos && !isBlank(costoTp.tipo_cambio) && (
+          <>
+            , <span className={styles.nowrap}>dólar $ {formatAmount(costoTp.tipo_cambio)}</span>
+          </>
+        )}
       </span>
     </>
   );
@@ -820,7 +824,7 @@ export default function ProductPrices({ productItemId, permissions, onWritten, s
           />
 
           {pending && (
-            <div className={avisa ? styles.warning : styles.preview} role={avisa ? 'alert' : 'status'}>
+            <div className={!avisa ? styles.preview : ['markup', 'alcance'].includes(pending.kind) ? styles.notice : styles.warning} role={avisa ? 'alert' : 'status'}>
               <span>{warningText(pending)}</span>
               {pending.tp && <AvisoAlcance {...pending.tp} />}
               <div className={styles.warningActions}>

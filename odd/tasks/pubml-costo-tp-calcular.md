@@ -19,10 +19,10 @@ Test runner: `../../handoffs/run_tests.sh backend|frontend <touched files>` from
 ## Tasks
 
 - T1 S2,S3,S5,S7,S8 — Server: calculate and save one price over the chosen cost, and what a save moves — route: inline — status: done (15 tests; 710 in the files that use the price endpoints)
-- T2 S4,S5,S7,S8 — Server: bulk over the Costo TP — route: inline — status: pending
-- T3 S2,S3,S5 — Panel: choice of cost, notice and confirmation — route: inline — status: pending
-- T4 S4 — Bulk dialog — route: inline — status: pending
-- T5 S6,S7 — Promos by hand — route: inline — status: pending
+- T2 S4,S5,S7,S8 — Server: bulk over the Costo TP — route: inline — status: done (1f15c1a85, 21 tests + 1102 in the neighbour files)
+- T3 S2,S3,S5 — Panel: choice of cost, notice and confirmation — route: inline — status: done (9b55699a6, 10 tests)
+- T4 S4 — Bulk dialog — route: inline — status: done (6 tests + the dialog's old ones)
+- T5 S6,S7 — Promos by hand — route: inline — status: done (place 4b and 6)
 - T6 — Help, news, captures next to the mock-up, independent verification — route: verifier (high risk) — status: pending
 
 ## Log
@@ -31,3 +31,6 @@ Test runner: `../../handoffs/run_tests.sh backend|frontend <touched files>` from
 - L2 (30/12, owner): «está bien la maqueta.» / «hiciste que costo tp aplique también a las promos de los productos de tienda tp si se tilda?»
 - L3: Risk: item 3 (shared price endpoints) and money. gbs's count: 25 of 137 TP products share a list with Gauss.
 - L4: T1: `sobre_costo=tp` + `confirmar_otras_tiendas` on calcular-por-markup, calcular-markup, set-rapido, recalcular-cuotas, set-cuota; `GET /precios/alcance`. Not counted: active publications in `ml_items` missing from `publicaciones_ml` (25 of TP): their list is unknown.
+- L5: T3 decisions: the choice lives in the panel's Precios tab (mock-up). The price typed in the Precios view, Recalcular cuotas, the cuotas settings and the calculator show markups over the costo SI and stay there; `sobre_costo` was taken out of recalcular-cuotas (no caller). "Recalcular cuotas" over the Costo TP was not asked.
+- L6: T5: the pick of "candidatas mejores" cannot differ between costs (same net over another cost of the same product keeps the order), so it stays over the costo SI with the C1/C2 limits and only its figures follow the tick.
+- L7: Test order: T2 seen RED first (5 failing); T3-T5 written with their tests, not seen RED separately.

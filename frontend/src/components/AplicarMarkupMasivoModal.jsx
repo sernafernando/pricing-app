@@ -470,7 +470,9 @@ export default function AplicarMarkupMasivoModal({
               )}
 
               <div className={styles.infoBox}>
-                {explicito
+                {sobreTp && !aplicarConfig
+                  ? `Calcula ${idsTp.length} de ${total} producto${total !== 1 ? 's' : ''}.`
+                  : explicito
                   ? `Opera sobre ${total} producto${total !== 1 ? 's' : ''}.`
                   : `Opera sobre todos los productos del filtro actual (Total ${total}).`}
                 {explicito && itemIdsNota && <div>{itemIdsNota}</div>}

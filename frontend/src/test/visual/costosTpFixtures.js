@@ -63,8 +63,25 @@ const rowOf = (pub, tick) => {
 
 export const costosTpItems = (tick) => PUBLICACIONES.map((pub) => rowOf(pub, tick));
 
-const PANEL = { [PUBLICACIONES[0].id]: PUBLICACIONES[0], [PUBLICACIONES[2].id]: PUBLICACIONES[2] };
-export const [CON_SO, SIN_SO] = Object.keys(PANEL);
+const PANEL = { [PUBLICACIONES[0].id]: PUBLICACIONES[0], [PUBLICACIONES[2].id]: PUBLICACIONES[2], [PUBLICACIONES[3].id]: PUBLICACIONES[3] };
+export const [CON_SO, SIN_SO, SIN_TP] = Object.keys(PANEL);
+
+/** The router's Clásica at a markup of 60 over the Costo TP: that price, what it leaves over each cost and who shares it. */
+export const NUEVA_CLASICA = { precio: 124906, limpio: 83904 };
+export const nuevoMarkup = (sobreTp) => markupDe(NUEVA_CLASICA.limpio, sobreTp ? ROUTER.tp : ROUTER.si);
+export const ALCANCE_ROUTER = {
+  listas: [4, 17, 14, 13, 23],
+  tiendas: [
+    { store_id: 471846, nombre: 'TP-Link', es_tp: true, avisos: 1 },
+    { store_id: 57997, nombre: 'Gauss', es_tp: false, avisos: 2 },
+  ],
+  otras_tiendas: 2,
+  web_transferencia: true,
+};
+/** 40 products of a bulk: 18 only in the TP store, 9 that share their price, 3 without Costo TP, 10 of other stores. */
+export const ALCANCE_MASIVO = [['solo_tp', 18, 0], ['compartido', 9, 2], ['sin_costo_tp', 3, 0], ['otras_tiendas', 10, 1]]
+  .flatMap(([grupo, n, otras_tiendas]) => Array.from({ length: n }, () => ({ grupo, otras_tiendas })))
+  .map((producto, i) => ({ item_id: 5000 + i, ...producto }));
 
 const sellInOut = (pub, markups) => (pub.so ? { sell_out: { monto_unit: pub.so, campana_ids: [3], topes: [] }, markups_sell_in: {}, markups_sell_in_out: markups } : null);
 
@@ -76,7 +93,7 @@ export const costosTpDetail = (tick, id = CON_SO) => {
     ...DETAIL_LINKED_MARGIN,
     row: costosTpItems(tick).find((row) => row.item_id === id),
     product: { ...PRODUCT, item_id: productoDe(pub), codigo: pub.codigo, descripcion: pub.title, costo: pub.si, moneda_costo: 'USD', iva: 10.5 },
-    markup_breakdown: { ...MARKUP_BREAKDOWN, price: pub.precio, price_source: 'item_price', pricelist_id: 4, installments: null, limpio: pub.limpio, costo_ars: enPesos(usd), costo: usd, moneda_costo: 'USD', tipo_cambio: DOLAR, markup: markupDe(pub.limpio, usd) },
+    markup_breakdown: { ...MARKUP_BREAKDOWN, price: pub.precio, price_source: 'item_price', pricelist_id: 4, installments: null, limpio: pub.limpio, costo_ars: usd && enPesos(usd), costo: usd, moneda_costo: 'USD', tipo_cambio: DOLAR, markup: usd && markupDe(pub.limpio, usd) },
     sell_in_out: sellInOut(pub, { publicacion: markupDe(pub.limpio + pub.so, usd) }),
   };
 };

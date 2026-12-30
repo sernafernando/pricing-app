@@ -22,7 +22,7 @@ import PublicacionesML from '../../pages/PublicacionesML';
 import { useTreeViewStore } from '../../store/treeViewStore';
 import { usePromoFilterStore } from '../../store/promoFilterStore';
 import { resetPromoPulls } from '../../components/promociones/promoPullTtl';
-import { equiposAPI, mlItemOverridesAPI, offsetsGananciaAPI, preciosAPI, productosAPI, productosPropiosAPI, promocionesAPI, publicacionesMlAPI, pxqAPI } from '../../services/api';
+import api, { equiposAPI, mlItemOverridesAPI, offsetsGananciaAPI, preciosAPI, productosAPI, productosPropiosAPI, promocionesAPI, publicacionesMlAPI, pxqAPI } from '../../services/api';
 import { PRODUCTO_CON_REBATE_Y_OFERTA, SELL_IN_OUT } from '../../components/pricing/ProductPrices.fixtures';
 import {
   BRAND_NODES,
@@ -51,7 +51,7 @@ import {
   SIN_MLA_ROWS,
 } from './publicacionesMlFixtures';
 import { resetTiendasOficiales, seedTiendasOficiales } from '../tiendasOficialesFixtures';
-import { CON_SO, COSTOS_TP_FACETS, SIN_SO, costosTpDetail, costosTpItems, costosTpProducto, costosTpPromos } from './costosTpFixtures';
+import { ALCANCE_MASIVO, SIN_TP, ALCANCE_ROUTER, NUEVA_CLASICA, nuevoMarkup, CON_SO, COSTOS_TP_FACETS, SIN_SO, costosTpDetail, costosTpItems, costosTpProducto, costosTpPromos } from './costosTpFixtures';
 
 // The markup column, its filters and the sub-rows' cost are for `ver_ganancia` only.
 let canSeeMargin = false;
@@ -245,6 +245,7 @@ vi.mock('../../services/api', () => ({
     obtenerProducto: vi.fn(() => new Promise(() => {})),
     tipoCambioActual: vi.fn(() => new Promise(() => {})),
     calcularMarkup: vi.fn(),
+    alcance: vi.fn(),
     calcularPorMarkup: vi.fn(),
     setRapido: vi.fn(),
     setCuota: vi.fn(),
@@ -859,6 +860,71 @@ describe('Publicaciones ML with markup and an expanded row (visual)', () => {
           promocionesAPI.getPromocionesItem.mockReset();
           promocionesAPI.refreshItemPromociones.mockReset();
           resetTiendasOficiales();
+        }
+      });
+
+      it(`${width}x${height} ${theme}: "Costos TP" sets prices over the Costo TP and says what they move before saving`, async () => {
+        const shot = async (name, element) => {
+          if (!PRODUCT_SHOTS_DIR) return;
+          await page.viewport(width, 2300);
+          await new Promise((resolve) => setTimeout(resolve, 300));
+          await page.screenshot({ path: `${PRODUCT_SHOTS_DIR}/costos-tp-${name}-${width}-${theme}.png`, element });
+        };
+        const fits = (element) => {
+          for (const cell of element.querySelectorAll('td, th, button, label')) expect(cell.scrollWidth).toBeLessThanOrEqual(cell.clientWidth + 1);
+          expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(width);
+        };
+        preciosAPI.tipoCambioActual.mockResolvedValue({ data: { venta: 1520 } });
+        preciosAPI.obtenerProducto.mockResolvedValue({ data: costosTpProducto(CON_SO) });
+        preciosAPI.calcularPorMarkup.mockResolvedValue({ data: { precio: NUEVA_CLASICA.precio, markup_real: nuevoMarkup(true) } });
+        preciosAPI.calcularMarkup.mockImplementation(({ sobre_costo }) => Promise.resolve({ data: { markup: nuevoMarkup(sobre_costo === 'tp') } }));
+        preciosAPI.alcance.mockResolvedValue({ data: ALCANCE_ROUTER });
+        publicacionesMlAPI.detail.mockResolvedValue({ data: costosTpDetail(true, CON_SO) });
+        const respuestaPost = api.post.getMockImplementation();
+        const ids = publicacionesMlAPI.productIds.getMockImplementation();
+        publicacionesMlAPI.productIds.mockResolvedValue({ data: { item_ids: ALCANCE_MASIVO.map((p) => p.item_id), sin_producto: 0 } });
+        api.post.mockImplementation((url, body) => (url.endsWith('/alcance') ? Promise.resolve({ data: { productos: ALCANCE_MASIVO } }) : respuestaPost(url, body)));
+        const response = { ...MARGIN_RESPONSE, total: 5, data_state: DATA_STATE_OK, facets: COSTOS_TP_FACETS, items: costosTpItems(true) };
+        const abrir = (query) => renderMarginPage({ width, height, theme, entry: `/ml-publicaciones?costos_tp=1${query}`, response });
+        try {
+          const panel = await abrir(`&sel=${CON_SO}&tab=precios`);
+          await expect.element(panel.getByRole('radio', { name: /Costo TP/ })).toBeChecked();
+          await panel.getByRole('button', { name: 'Editar Clásica por markup' }).click();
+          await panel.getByRole('textbox', { name: 'Clásica markup objetivo' }).fill('60');
+          await panel.getByRole('button', { name: 'Guardar', exact: true }).first().click();
+          const boton = panel.getByRole('button', { name: 'Cambiar en las dos tiendas' });
+          await expect.element(boton).toBeVisible();
+          const aside = document.querySelector('[data-split-panel]');
+          const filas = [...aside.querySelectorAll('[role="alert"] tbody tr')].map((fila) => fila.textContent);
+          expect(filas).toEqual(['TP-Link s/ Costo TP153,28%60,00%', 'Gauss s/ Costo SI239,16%45,26%']);
+          fits(aside.querySelector('[role="alert"]'));
+          fits(aside.querySelector('[role="radiogroup"]'));
+          await shot('5-guardar', aside);
+          panel.unmount();
+
+          publicacionesMlAPI.detail.mockResolvedValue({ data: costosTpDetail(true, SIN_TP) });
+          preciosAPI.obtenerProducto.mockResolvedValue({ data: costosTpProducto(SIN_TP) });
+          const sin = await abrir(`&sel=${SIN_TP}&tab=precios`);
+          await expect.element(sin.getByText(/No se usa otro costo en su lugar/)).toBeVisible();
+          await expect.element(sin.getByRole('radio', { name: /Costo TP/ })).toBeDisabled();
+          await shot('6-sin-costo', document.querySelector('[data-split-panel]'));
+          sin.unmount();
+
+          if (width >= 1024) {
+            const masivo = await abrir('');
+            await masivo.getByRole('button', { name: /^Acciones masivas/ }).click();
+            await masivo.getByRole('menuitem', { name: 'Markup y cuotas' }).click();
+            await expect.element(masivo.getByRole('button', { name: 'Calcular 18' })).toBeEnabled();
+            const dialogo = masivo.getByRole('dialog', { name: /Acciones masivas/ }).element();
+            fits(dialogo);
+            await shot('7-en-masa', dialogo);
+            masivo.unmount();
+          }
+        } finally {
+          api.post.mockImplementation(respuestaPost);
+          publicacionesMlAPI.productIds.mockImplementation(ids);
+          preciosAPI.tipoCambioActual.mockImplementation(() => new Promise(() => {}));
+          for (const mock of [preciosAPI.calcularMarkup, preciosAPI.calcularPorMarkup, preciosAPI.alcance]) mock.mockReset();
         }
       });
 
