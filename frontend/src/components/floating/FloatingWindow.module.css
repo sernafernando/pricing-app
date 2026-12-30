@@ -87,16 +87,19 @@
     flex-direction: column;
     gap: 0;
     max-width: none;
+    max-height: calc(100dvh - var(--cf-topbar-height)); /* an open one leaves room for the others' bars */
   }
 
   .window {
-    flex-shrink: 0;
+    flex-shrink: 1;
     min-width: 0;
+    min-height: 0;
     width: 100%;
     height: calc(100dvh - var(--cf-topbar-height));
   }
 
   .window[data-minimized='true'] {
+    flex-shrink: 0;
     width: 100%;
     border-top: 1px solid var(--border-color);
   }

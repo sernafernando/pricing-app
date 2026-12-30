@@ -17,7 +17,7 @@ vi.mock('../services/api', () => ({ default: { get: vi.fn(), put: vi.fn() } }));
 vi.mock('../hooks/useDebounce', () => ({ useDebounce: (v) => v }));
 vi.mock('../contexts/PermisosContext', () => ({ usePermisos: () => ({ tienePermiso: () => false }) }));
 let usuario = { id: 7 };
-vi.mock('../store/authStore', () => ({ useAuthStore: (elegir) => elegir({ user: usuario }) }));
+vi.mock('../store/authStore', () => ({ useAuthStore: Object.assign((elegir) => elegir({ user: usuario }), { subscribe: () => () => {} }) }));
 
 const LAYOUT = '/ml-publications/layouts/whatsapp';
 const CLAVE = 'whatsapp.secciones.7';

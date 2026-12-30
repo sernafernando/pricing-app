@@ -9,6 +9,7 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import api from '../services/api';
 import WhatsappBandeja from './WhatsappBandeja';
+import { useChatDrafts } from '../store/whatsappDraftsStore';
 
 vi.mock('../hooks/useSSEChannel', () => ({ useSSEChannel: vi.fn() }));
 vi.mock('../services/api', () => ({ default: { get: vi.fn(), post: vi.fn(), put: vi.fn(async () => ({ data: null })) } }));
@@ -104,6 +105,7 @@ const enviado = () => api.post.mock.calls.at(-1);
 const burbuja = (conv, texto) => within(conv).getByText(texto).closest('[data-mensaje]');
 
 beforeEach(() => {
+  useChatDrafts.setState({ chats: {} }); // what is written stays with its chat, also between tests
   api.get.mockReset();
   api.post.mockReset();
   respuestas();

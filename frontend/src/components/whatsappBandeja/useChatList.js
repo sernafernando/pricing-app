@@ -136,6 +136,7 @@ export function useChatList({ filtroInicial = null, organizacion = {}, elegido =
     marcas.current.n += 1;
     marcas.current.porChat.set(chatId, { n: marcas.current.n, cambios });
     setDatos((actual) => actual && { ...actual, items: actual.items.map((c) => (c.chat_id === chatId ? { ...c, ...cambios } : c)) });
+    setFilaViva((actual) => (actual?.chat_id === chatId ? { ...actual, ...cambios } : actual));
   };
 
   const vivo = useLiveReader({ read: leer, gapMs: LIVE_GAP_MS, maxIds: MAX_PAGINA, ready: datos != null && !cargando });

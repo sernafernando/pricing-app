@@ -10,10 +10,13 @@ const firstMissing = (panel, box) => panel?.querySelector('textarea:placeholder-
  * A text box where variables work: typing "{" offers them, a whole {nombre} (typed or pasted) is replaced in sight, and
  * `rows` is what the panel shows. `vars`: from `useVariables`. `box`: the textarea's ref. `onPanelChange`: the text changed
  * from the panel, or with what was read late, not from the box. `paused`: it is being sent, and doesn't change.
+ * `held`: `{draft, setDraft, typed, setTyped}` of who keeps them after the box goes away; without it they go with it.
  */
-export default function useFilledText(vars, box, { initial = '', onPanelChange, paused = false } = {}) {
-  const [draft, setDraft] = useState(() => draftOf(initial));
-  const [typed, setTyped] = useState({}); // {key: value} being changed, or only for this message
+export default function useFilledText(vars, box, { initial = '', onPanelChange, paused = false, held = null } = {}) {
+  const [ownDraft, setOwnDraft] = useState(() => draftOf(initial));
+  const [ownTyped, setOwnTyped] = useState({});
+  // `typed`: {key: value} being changed, or only for this message
+  const { draft, setDraft, typed, setTyped } = held ?? { draft: ownDraft, setDraft: setOwnDraft, typed: ownTyped, setTyped: setOwnTyped };
   const [caret, setCaret] = useState(0);
   const [active, setActive] = useState(0);
   const [closedAt, setClosedAt] = useState(null); // the "{" whose list was closed with Escape

@@ -1,0 +1,74 @@
+/* The place, the size and the layer are FloatingWindow's; the header is like Mail's. */
+.size {
+  --floating-width: 400px;
+}
+
+.window {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-xl) var(--radius-xl) 0 0;
+  background: var(--cf-bg-app);
+  color: var(--cf-text-primary);
+  box-shadow: var(--cf-shadow-modal);
+  overflow: hidden;
+}
+
+.head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-sm);
+  height: 44px;
+  padding: 0 var(--spacing-sm) 0 var(--spacing-md);
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  font-weight: var(--font-medium);
+}
+
+.glyph {
+  display: flex;
+  color: var(--cf-accent-green);
+}
+
+.title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.window[data-minimized='true'] .title {
+  cursor: pointer;
+}
+
+.unread {
+  min-width: 20px;
+  padding: 0 6px;
+  border-radius: var(--radius-full);
+  background: var(--danger);
+  color: var(--text-inverse);
+  font-size: var(--font-xs);
+  font-weight: 700;
+  line-height: 20px;
+  text-align: center;
+}
+
+.button {
+  composes: botonIconoFantasma from '../mail/Mail.module.css';
+}
+
+.body {
+  position: relative;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.window[data-minimized='true'] .body {
+  display: none;
+}
