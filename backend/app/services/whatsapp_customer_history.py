@@ -20,7 +20,10 @@ returned, not paid, an order or doubtful.
 Credit notes (owner 30/12: "tiene que traer fc nc fc el historial"): every one of the customer is shown and lowers the
 total. `whatsapp_customer_credits` tells which invoice each one credits; the note goes with that invoice's source, so
 who does not see the sale does not see its note. A Mercado Libre or Tienda Nube sale with a note is shown by its
-documents, also when our copy does not have the sale. A note lowers only what this history added: not a sale already
+documents.
+
+Our copy of Mercado Libre's sales has almost none before May 2025; GBP's invoices start on 01/01/2025. A sale missing
+there is shown, and added, by its invoice (owner 30/12). A note lowers only what this history added: not a sale already
 returned on its channel, nor an invoice we do not find, nor one older than the period shown. An invoice credited in full
 is no purchase; the one that replaces it is. A sale of this very buyer that was first invoiced under another customer
 number and credited there comes with its invoice and its note.
@@ -65,6 +68,7 @@ from app.services.permisos_service import PermisosService
 from app.services.sales_list import ARGENTINA
 from app.services.tn_clientes_match import doc_key, taxnumber_forms
 from app.services.tplink_solo import es_tplink_solo
+from app.services.ventas_fuera_gbp.canales import DF_SERIES_ML
 from app.services.ventas_fuera_pdf import tn_envio
 from app.services.whatsapp_alta import same_person
 
@@ -117,6 +121,7 @@ class Row:
     bought: Optional[date] = None
     # A Mercado Libre order with no invoice of its own: its cart's covers it.
     loose: bool = False
+    items: frozenset[int] = frozenset()  # its products, of a Mercado Libre sale
     # Of a credit note, the day of the row it lowers.
     lowers: Optional[date] = None
     # GBP's document number: the order of one day's.
@@ -288,9 +293,37 @@ class _Reading:
 
     @cached_property
     def documents(self) -> list[credits.Document]:
-        """The customer's invoices and credit notes; empty when no note concerns them."""
-        elsewhere = bool(self.credited_elsewhere)
-        return credits.read(self.db, self.cust_id, self._returned, without_notes=elsewhere)
+        """The customer's invoices and credit notes; empty when there is no note nor a sale to show by its invoice."""
+        needed = bool(self.credited_elsewhere) or self._has_only_invoiced
+        return credits.read(self.db, self.cust_id, self._returned, without_notes=needed)
+
+    @property
+    def _has_only_invoiced(self) -> bool:
+        """The customer may have a Mercado Libre invoice whose sale is not in our copy."""
+        if "ml" not in self.allowed.sources:
+            return False
+        T, H = CommercialTransaction, MercadoLibreOrderHeader
+        in_copy = exists().where(H.mlo_id == T.mlo_id, H.comp_id == T.comp_id)
+        invoices = exists().where(
+            T.comp_id == COMP_ID,
+            T.cust_id == self.cust_id,
+            T.sd_id == 1,
+            T.borrado_en_gbp_at.is_(None),
+            or_(and_(T.mlo_id > 0, ~in_copy), and_(func.coalesce(T.mlo_id, 0) <= 0, T.df_id.in_(DF_SERIES_ML))),
+        )
+        return bool(self.db.scalar(select(invoices)))
+
+    @cached_property
+    def visible_items(self) -> set[int]:
+        """The products of the documents that are of the PM's brands."""
+        items = {i for d in [*self.documents, *self.credited_elsewhere] for x in (d, *d.notes) for i in x.items}
+        P = ProductoERP
+        products = self.db.execute(select(P.item_id, P.marca, P.categoria).where(P.item_id.in_(items)))
+        return {i for i, brand, group in products if ((brand or "").upper(), (group or "").upper()) in self.brands}
+
+    def sees_all_of(self, document: credits.Document) -> bool:
+        """Every product of the document is of the PM's brands; one without products is not."""
+        return bool(document.items) and document.items <= self.visible_items
 
     def _returned(self, sales: set[str]) -> set[str]:
         """Which of these sales were cancelled or returned in full on their channel."""
@@ -301,8 +334,9 @@ class _Reading:
                 H.comp_id == COMP_ID, H.mlo_id.in_(ids["ml:"])
             )
         ).all()
-        states = _ml_states(self.db, [h.mlorder_id for h in headers])
-        found = set()
+        missing = {s[3:] for s in sales if s.startswith("ml#") and s[3:].isdigit()}
+        states = _ml_states(self.db, [*(h.mlorder_id for h in headers), *missing])
+        found = {f"ml#{n}" for n in missing if (s := states.get(n)) and (s.returned or s.status == "cancelled")}
         for h in headers:
             state = states.get(str(h.mlorder_id), _MlState())
             if state.returned or _ml_cancelled(h, state):
@@ -383,6 +417,8 @@ class _Reading:
                     source = "fuera" if self._sees_all_fuera else None  # another seller's
             elif n.operations:
                 source = "fuera" if n.operations & self.fuera.keys() else None
+            elif n.sales:
+                source = self.source_of(n)
             else:
                 sources = {self.source_of(i) for i in n.earlier}
                 source = sources.pop() if len(sources) == 1 else "fuera" if self._sees_all_fuera else None
@@ -401,6 +437,13 @@ class _Reading:
         documents = [*self.documents, *self.credited_elsewhere]
         credits.mark_replacements(documents)
         return {id(d): d for d in documents if d.replaces is not None and self.source_of(d.replaces) is not None}
+
+
+def _again(r: _Reading, invoices: Iterable[credits.Document]) -> list[credits.Document]:
+    """The invoices that replace any of these and that no source has (por fuera excludes some sellers): they go with the
+    one they replace, or the purchase would vanish from the history."""
+    old = {id(d) for d in invoices}
+    return [d for d in r.replacing.values() if id(d.replaces) in old and not d.operations and not d.sales]
 
 
 def _fuera(r: _Reading) -> list[Row]:
@@ -438,6 +481,9 @@ def _fuera(r: _Reading) -> list[Row]:
             changes = {"sums": counted, "void": not counted, "adds": -part, "lowers": day}
             if not shown(n, detail=(_credits(n),), **changes):
                 added.append(replace(_note_row(n, sums=counted), **changes))
+        if counted:
+            for new in _again(r, [d]):
+                added.append(replace(_invoice_row(new, sums=True), detail=(_replaces(new),), tags=(_REINVOICED,)))
     spent: dict[int, Decimal] = defaultdict(Decimal)
     for n in alone:
         day, amount = seen(n.likely)
@@ -448,7 +494,7 @@ def _fuera(r: _Reading) -> list[Row]:
         ):
             added.append(replace(_note_row(n, sums=amount > 0), **changes))
     for d in r.replacing.values():
-        shown(d, detail=(f"Reemplaza a la Factura {d.replaces.number}",), tags=(_REINVOICED,))
+        shown(d, detail=(_replaces(d),), tags=(_REINVOICED,))
     return [*rows.values(), *added]
 
 
@@ -459,6 +505,7 @@ _REINVOICED = Tag("Misma venta, refacturada", "neutro")
 _NOT_FOUND = Tag("No encontramos la factura", "aviso")
 _OLDER = Tag("De una compra anterior", "neutro")
 _ALREADY = Tag("Ya descontada", "neutro")
+_INVOICED_DAYS = timedelta(days=20)  # how long after a Mercado Libre sale its invoice may come
 
 
 def _credit_tag(invoice: credits.Document) -> Tag:
@@ -470,6 +517,10 @@ def _credit_tag(invoice: credits.Document) -> Tag:
 def _credits(note: credits.Document) -> str:
     whole = abs(note.invoice.total - note.total) <= credits.CENTS
     return f"{'Anula' if whole else 'Descuenta de'} la Factura {note.invoice.number}"
+
+
+def _replaces(invoice: credits.Document) -> str:
+    return f"Reemplaza a la Factura {invoice.replaces.number}"
 
 
 def _why_alone(note: credits.Document) -> str:
@@ -531,43 +582,90 @@ def _with_credits(r: _Reading, source: Source, rows: list[Row]) -> list[Row]:
     credited, alone = r.credits_in(source)
     sold = {x.key: x for x in rows}
     rows = list(rows)
+    added: dict[int, credits.Document] = {}
+    if source == "ml":
+        credited += [d for d in r.documents if d.kind == "Fc" and d.only_invoiced and r.source_of(d) == "ml"]
     for group in _by_sale(r, source, credited):
         keys = frozenset().union(*(d.sales for d in group))
         mine = [x for x in rows if x.key in keys]
         carts = {x.purchase for x in mine if x.purchase}
         mine += [x for x in rows if x.key not in keys and x.loose and x.purchase in carts]
+        if not mine:
+            mine = _unnamed(group, rows)
         limited = source == "ml" and r.brands is not None
-        if limited and not mine:
-            continue
+        if limited and not mine:  # there is only the invoice: all of it is theirs, or they do not see it
+            if not all(r.sees_all_of(d) for d in group):
+                continue
+            limited = False
         adding = [x for x in mine if x.sums and not x.doubt]
         whole = not limited and len(adding) in (0, len(mine))
         taken = {x.key for x in mine}
         rows = [x for x in rows if x.key not in taken]
-        rows += _documents(r, group, mine, bool(adding)) if whole else _partly(r, group, mine, adding, limited)
+        if not whole:
+            rows += _partly(r, group, mine, adding, limited)
+            continue
+        shown = _documents(r, group, mine, bool(adding))
+        rows += shown
+        if shown[0].sums:
+            added.update((id(d), d) for d in group)
     spent: dict[int, Decimal] = defaultdict(Decimal)
     for n in alone:
-        if source != "ml" or r.brands is None or _visible_items(r, n) == n.items != set():
+        if source != "ml" or r.brands is None or r.sees_all_of(n):
             found = [sold[k] for k in (n.likely.sales if n.likely else ()) if k in sold]
             found = [x for x in found if x.sums and not x.doubt]
-            amount = _rest(n, sum((x.amount or Decimal(0) for x in found), Decimal(0)), spent)
+            amount = sum((x.amount or Decimal(0) for x in found), Decimal(0))
+            day = max((x.day for x in found if x.day), default=None)
+            if invoice := added.get(id(n.likely)):  # shown by its documents
+                day, amount = invoice.day, invoice.total
+            amount = _rest(n, amount, spent)
             note = _note_row(n, sums=amount > 0)
-            rows.append(replace(note, adds=-amount, lowers=max((x.day for x in found if x.day), default=None)))
+            rows.append(replace(note, adds=-amount, lowers=day))
     return rows
+
+
+def _unnamed(group: list[credits.Document], rows: list[Row]) -> list[Row]:
+    """The Mercado Libre sale in our copy, without an invoice of its own, that these invoices are of although they do not
+    name it: they name its cart, or are for its total a few days after it, or cover a cart we have only in part."""
+    carts: dict[str, list[Row]] = defaultdict(list)
+    for x in rows:
+        if x.loose and x.sums and not x.doubt and x.purchase and x.day:
+            carts[x.purchase].append(x)
+    named = {f"pack:{s[3:]}" for d in group for s in d.sales if s.startswith("ml#")}
+    found = []
+    for d in group:
+        for purchase, cart in carts.items():
+            total = sum((x.amount or Decimal(0) for x in cart), Decimal(0))
+            late = d.day - max(x.day for x in cart)
+            if purchase in named:
+                found.append((0, late, purchase))
+            elif d.only_invoiced and timedelta(0) <= late <= _INVOICED_DAYS:
+                part = purchase.startswith("pack:") and total < d.total
+                if abs(total - d.total) <= credits.CENTS:
+                    found.append((1, late, purchase))
+                elif part and all(x.items and x.items <= d.items for x in cart):
+                    found.append((2, late, purchase))
+    return carts[min(found)[2]] if found else []
 
 
 def _by_sale(r: _Reading, source: Source, credited: list[credits.Document]) -> list[list[credits.Document]]:
     """The credited invoices with every other one of the same sale: the one that replaced it, if it is here too."""
-    pool = [d for d in [*r.documents, *r.credited_elsewhere] if d.kind == "Fc" and r.source_of(d) == source]
+    of_sale: dict[str, list[credits.Document]] = defaultdict(list)
+    for d in [*r.documents, *r.credited_elsewhere]:
+        if d.kind == "Fc" and d.sales and r.source_of(d) == source:
+            for sale in d.sales:
+                of_sale[sale].append(d)
     groups, seen = [], set()
     for first in credited:
         if id(first) in seen:
             continue
-        group, sales = [first], first.sales
-        while more := [d for d in pool if d.sales & sales and all(d is not g for g in group)]:
-            group += more
-            sales = sales.union(*(d.sales for d in more))
-        seen.update(id(d) for d in group)
-        groups.append(group)
+        seen.add(id(first))
+        group = [first]
+        for d in group:  # it grows while there are more
+            for other in (o for sale in d.sales for o in of_sale[sale]):
+                if id(other) not in seen:
+                    seen.add(id(other))
+                    group.append(other)
+        groups.append(group + _again(r, group))
     return groups
 
 
@@ -580,7 +678,7 @@ def _documents(r: _Reading, group: list[credits.Document], mine: list[Row], sums
     names = tuple(dict.fromkeys(t for x in mine for t in (*x.detail, x.title)))
     common = {
         "doubt": doubt,
-        "purchase": first.purchase or f"credited:{group[0].ct}",
+        "purchase": first.purchase or f"invoice:{group[0].ct}",
         "void": first.void,
         "bought": min((x.day for x in mine if x.day), default=None),
     }
@@ -589,7 +687,7 @@ def _documents(r: _Reading, group: list[credits.Document], mine: list[Row], sums
     for d in group:
         row = _invoice_row(d, sums=sums)
         again = (_REINVOICED,) if id(d) in r.replacing else ()
-        replaces = (f"Reemplaza a la Factura {d.replaces.number}",) if again else ()
+        replaces = (_replaces(d),) if again else ()
         tags = tuple(dict.fromkeys((*state, *row.tags, *again)))
         rows.append(replace(row, detail=names + replaces, tags=tags, **common))
         for n, part in _shares(d.notes, d.total, d.credited):
@@ -608,12 +706,12 @@ def _partly(r: _Reading, group: list[credits.Document], mine: list[Row], adding:
     full = off >= billed - credits.CENTS
     seen = sum((x.amount or zero for x in mine), zero)
     adds = sum((x.amount or zero for x in adding), zero)
-    own = [n for n in notes if limited and _visible_items(r, n) == n.items != set()]
+    own = [n for n in notes if limited and r.sees_all_of(n)]
     of_own = sum((n.total for n in own), zero)
     if limited:
         # A PM never reads the amount of other brands: of a note that mixes them, only what is left of their part, and
         # only when the sale is credited in full.
-        mixed = [n for n in notes if n not in own and (not n.items or _visible_items(r, n))]
+        mixed = [n for n in notes if n not in own and (not n.items or n.items & r.visible_items)]
         notes = own + (mixed[:1] if full and of_own < seen else [])
         off = min(off, of_own)
     lower = adds if full else min(adds, max(zero, off - (seen - adds)))
@@ -625,14 +723,6 @@ def _partly(r: _Reading, group: list[credits.Document], mine: list[Row], adding:
         rows.append(replace(_note_row(n, sums=part > 0), amount=-amount, adds=-part, lowers=day))
         lower -= part
     return rows
-
-
-def _visible_items(r: _Reading, note: credits.Document) -> set[int]:
-    """The products of the note that are of the PM's brands."""
-    products = r.db.execute(
-        select(ProductoERP.item_id, ProductoERP.marca, ProductoERP.categoria).where(ProductoERP.item_id.in_(note.items))
-    )
-    return {i for i, brand, category in products if ((brand or "").upper(), (category or "").upper()) in r.brands}
 
 
 # --- Mercado Libre ---
@@ -833,6 +923,7 @@ def _ml_row(sale: _MlSale, customer: Optional[tuple[str, str]], state: _MlState,
         purchase=purchase,
         void=void,
         loose=not sale.invoiced,
+        items=frozenset(x.item_id for x, _ in sale.lines if x.item_id is not None),
     )
 
 

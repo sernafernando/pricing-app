@@ -766,6 +766,45 @@ class TestCreditNotes:
         assert _panel(ask, "ml", "fuera") == (362691.0, 1)
         assert (ml["last_purchase"], fuera["last_purchase"]) == (None, "2026-10-27")
 
+    def test_order_minus_one_is_no_order(self, db, ask, grant, reinvoiced):
+        """GBP writes -1 in a document without an order: it joins no sale, whatever hangs from that number."""
+        grant("ml", "fuera", "tn")
+        _tn(db, 4471, total=Decimal("362691"))
+        _tn_mirror(db, -1, 4471)
+        db.add(SaleOrderHeader(comp_id=1, bra_id=1, soh_id=-1, cust_id=CUSTOMER, mlo_id=555, ws_internalid="4471"))
+        for t in db.query(CommercialTransaction).filter(CommercialTransaction.ct_transaction > 7000):
+            t.ct_soh_id, t.ct_soh_bra_id = -1, 1
+        db.query(CommercialTransaction).filter_by(ct_transaction=7910).one().mlo_id = -1
+        db.flush()
+        assert _texts(ask("fuera")["rows"][0]) == ["Misma venta, refacturada"]
+        assert _texts(ask("tn")["rows"][0]) == ["Enviado"]
+        assert (ask("ml")["count"], _panel(ask, "ml", "fuera")) == (2, (362691.0, 1))
+        assert ask("tn")["total"] == 362691.0
+
+    @pytest.mark.parametrize("customer", [CUSTOMER, ELSEWHERE])
+    def test_a_new_invoice_that_por_fuera_leaves_out_is_shown_with_its_sale(self, db, ask, grant, customer):
+        """Its seller is one por fuera excludes (44 of the 49 cases in prod): without it the purchase would vanish."""
+        n = _ml(db, invoice_to=None)
+        _gbp(db, 7001, date(2026, 11, 16), "1000", customer=customer, mlo_id=n)
+        _gbp(db, 7002, date(2026, 11, 20), "1000", "Nc", customer=customer)
+        _gbp(db, 7003, date(2026, 11, 20), "1000", ct_soh_id=-1, ct_soh_bra_id=1)
+        grant("ml")
+        assert [r["amount"] for r in ask("ml")["rows"]] == [1000.0, -1000.0, 1000.0]
+        assert _texts(ask("ml")["rows"][0]) == ["Misma venta, refacturada"]
+        assert _summary(ask("ml")) == (1000.0, 1, "2026-11-14")
+        grant("fuera")
+        assert _panel(ask, "ml", "fuera") == (1000.0, 1)
+
+    def test_a_new_por_fuera_invoice_that_it_leaves_out_too(self, db, ask, grant):
+        grant("fuera")
+        _gbp(db, 7001, OCT_16, "1210")
+        _in_por_fuera(db, 7001, OCT_16, "1210")
+        _gbp(db, 7002, OCT_27, "1210", "Nc")
+        _gbp(db, 7003, OCT_27, "1210")
+        page = ask("fuera")
+        assert [r["amount"] for r in page["rows"]] == [1210.0, -1210.0, 1210.0]
+        assert _summary(page) == (1210.0, 1, "2026-10-27")
+
     def test_each_one_only_with_the_permission_of_its_source(self, ask, grant, reinvoiced):
         grant("fuera")
         page = ask("fuera")
@@ -933,14 +972,118 @@ class TestCreditNotes:
         assert (page["count"], _summary(page)) == (3, (0.0, 0, None))
         assert ask("fuera")["rows"] == []
 
-    def test_a_sale_our_copy_does_not_have_and_without_a_note_is_not_added(self, db, ask, grant):
+    @pytest.mark.parametrize("link", [{"mlo_id": 999}, {"df_id": 131}])
+    def test_a_sale_our_copy_does_not_have_is_added_by_its_invoice(self, db, ask, grant, link):
+        """Owner 30/12: also without a note."""
+        grant("fuera")
+        _gbp(db, 7001, date(2025, 2, 3), "1000", **link)
+        assert ask("fuera")["rows"] == []
         grant("ml")
-        _gbp(db, 7001, date(2025, 2, 3), "1000", mlo_id=999)
-        _gbp(db, 7002, date(2025, 2, 3), "50", mlo_id=998)
-        _gbp(db, 7003, date(2025, 2, 20), "50", "Nc")
         page = ask("ml")
+        assert _rows(page) == [("2025-02-03", "Factura A 0003-00007001", 1000.0)]
+        assert (page["rows"][0]["detail"], _texts(page["rows"][0])) == (["Solo tenemos la factura"], [])
+        assert _summary(page) == (1000.0, 1, "2025-02-03")
+        assert ask("fuera")["rows"] == []
+        assert ask("ml", recent=True)["count"] == 0
+
+    @pytest.mark.parametrize("buyer,rows,total", [(CUIT, 1, 1000.0), (OTHER_CUIT, 0, 0.0)])
+    def test_a_sale_our_copy_has_is_never_shown_by_its_invoice_too(self, db, ask, grant, buyer, rows, total):
+        """The invoice carries no `mlo_id`, only the order in its line; a buyer with another document is not joined."""
+        grant("ml")
+        n = _ml(db, buyer=buyer, invoice_to=None)
+        _gbp(db, 7001, date(2026, 11, 15), "1000", items=(1,), df_id=131)
+        db.query(ItemTransaction).one().it_note2 = f"Orden#{2 * 10**15 + n}"
+        db.flush()
+        page = ask("ml")
+        assert (page["count"], page["total"]) == (rows, total)
         assert "7001" not in str(page)
-        assert _summary(page) == (0.0, 0, None)
+
+    def test_a_cart_with_an_order_in_our_copy_is_added_once(self, db, ask, grant):
+        grant("ml")
+        n = _ml(db, invoice_to=None, ml_pack_id="77")
+        _gbp(db, 7001, date(2026, 11, 15), "1400", items=(1,), mlo_id=n)
+        db.query(ItemTransaction).one().it_note2 = f"Orden#{2 * 10**15 + n} Orden#2000000000000999"
+        db.flush()
+        page = ask("ml")
+        assert (page["count"], page["purchases"]) == (1, 1) and "7001" not in str(page)
+
+    @pytest.mark.parametrize("names", [None, "Orden#77"])
+    @pytest.mark.parametrize("note", [True, False])
+    def test_a_loose_sale_and_an_invoice_that_does_not_lead_to_it_are_one(self, db, ask, grant, names, note):
+        """The invoice names nothing, or the cart: same total and a few days after, it is that sale's."""
+        grant("ml")
+        _ml(db, invoice_to=None, ml_pack_id="77" if names else None)
+        _gbp(db, 7001, date(2026, 11, 16), "1000", items=(1,), df_id=131)
+        db.query(ItemTransaction).one().it_note2 = names
+        if note:
+            _gbp(db, 7002, date(2026, 11, 20), "300", "Nc", items=(1,))
+        db.flush()
+        assert _summary(ask("ml")) == (700.0 if note else 1000.0, 1, "2026-11-14")
+
+    def test_a_cart_partly_in_our_copy_is_its_invoice(self, db, ask, grant):
+        """The invoice names the order we don't have; the other one of the cart is among its products."""
+        grant("ml")
+        _ml(db, invoice_to=None, ml_pack_id="77", items=((1, 1, "400"),))
+        _gbp(db, 7001, date(2026, 11, 16), "1400", items=(1, 2), df_id=131)
+        db.query(ItemTransaction).filter_by(item_id=2).one().it_note2 = "Orden#2000000000000999"
+        _gbp(db, 7002, date(2026, 11, 20), "300", "Nc", items=(1,))
+        assert _summary(ask("ml")) == (1100.0, 1, "2026-11-14")
+
+    @pytest.mark.parametrize(
+        "day,total,sale",
+        [
+            (date(2026, 12, 10), "1000", {}),  # weeks later
+            (date(2026, 11, 10), "1000", {}),  # invoiced before the sale
+            (date(2026, 11, 16), "1500", {}),  # another amount, no cart
+            (date(2026, 11, 16), "1500", {"ml_pack_id": "77", "items": ((9, 1, "1000"),)}),  # a cart of other products
+        ],
+    )
+    def test_an_invoice_of_another_purchase_still_adds(self, db, ask, grant, day, total, sale):
+        grant("ml")
+        _ml(db, invoice_to=None, **sale)
+        _gbp(db, 7001, day, total, items=(1,), df_id=131)
+        page = ask("ml")
+        assert (page["total"], page["purchases"]) == (1000.0 + float(total), 2)
+
+    def test_each_loose_sale_takes_one_invoice(self, db, ask, grant):
+        grant("ml")
+        _ml(db, invoice_to=None)
+        for ct in (7001, 7002):
+            _gbp(db, ct, date(2026, 11, 16), "1000", items=(1,), df_id=131)
+        page = ask("ml")
+        assert (page["total"], page["purchases"]) == (2000.0, 2)
+
+    @pytest.mark.parametrize("link", [{"mlo_id": 999}, {"df_id": 131}])
+    def test_a_mercado_libre_note_without_its_invoice_asks_for_that_permission(self, db, ask, grant, link):
+        grant("fuera")
+        _gbp(db, 7002, date(2026, 11, 20), "300", "Nc", **link)
+        assert ask("fuera")["rows"] == []
+        grant("ml")
+        assert ask("fuera")["rows"] == []
+        page = ask("ml")
+        assert (page["count"], page["total"]) == (1, 0.0)
+
+    def test_two_invoices_of_one_sale_our_copy_does_not_have_are_one_purchase(self, db, ask, grant):
+        grant("ml")
+        for ct in (7001, 7002):
+            _gbp(db, ct, date(2025, 2, 3), "500", mlo_id=999)
+        assert _summary(ask("ml")) == (1000.0, 1, "2025-02-03")
+
+    def test_one_that_mercado_libre_gave_back_is_not_added(self, db, ask, grant):
+        grant("ml")
+        _gbp(db, 7001, date(2026, 4, 3), "1000", items=(1,), df_id=131)
+        db.query(ItemTransaction).one().it_note2 = "Orden#2000000000000999"
+        db.add(MlOrdersOps(order_id=2000000000000999, seller_id=1, ml_last_updated=NOW, status="cancelled"))
+        db.flush()
+        page = ask("ml")
+        assert (page["rows"][0]["void"], _summary(page)) == (True, (0.0, 0, None))
+
+    def test_one_already_in_por_fuera_is_added_there_only(self, db, ask, grant):
+        grant("ml", "fuera")
+        _gbp(db, 7001, OCT_16, "1210", df_id=131)
+        _in_por_fuera(db, 7001, OCT_16, "1210")
+        assert _panel(ask, "ml", "fuera") == (1210.0, 1)
+        assert ask("ml")["rows"] == []
 
     @pytest.mark.parametrize("seed", range(12))
     def test_no_total_is_ever_negative(self, db, ask, grant, seed):
@@ -1019,6 +1162,19 @@ class TestCreditNotes:
         _gbp(db, 7002, OCT_27, "1210", "Nc")
         _gbp(db, 7003, OCT_27, "99", "Nc")
         assert ask("fuera")["rows"] == []
+
+
+def test_a_pm_sees_an_invoice_without_its_sale_only_if_all_of_it_is_theirs(db, ask, grant, active_user):
+    grant("ml")
+    _product(db, 1, "MIA")
+    _product(db, 2, "AJENA")
+    db.add(MarcaPM(marca="MIA", categoria="CAT", usuario_id=active_user.id))
+    db.flush()
+    for ct, items in ((7001, (1,)), (7002, (2,)), (7003, (1, 2)), (7004, ())):
+        _gbp(db, ct, date(2025, 2, 3), "1000", items=items, mlo_id=ct)
+    page = ask("ml")
+    assert [r["title"] for r in page["rows"]] == ["Factura A 0003-00007001"]
+    assert _summary(page) == (1000.0, 1, "2025-02-03")
 
 
 def test_a_pm_reads_only_their_part_of_a_note(db, ask, grant, active_user):

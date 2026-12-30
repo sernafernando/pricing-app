@@ -47,7 +47,8 @@ class Document:
     ct: Optional[int] = None
     operations: set[int] = field(default_factory=set)  # of por fuera
     items: set[int] = field(default_factory=set)
-    # Of another channel: "ml:<mlo_id>", "tn:<order>"; "ml#..." a Mercado Libre one that our copy does not have.
+    # Of another channel: "ml:<mlo_id>", "tn:<order>"; "ml#<order>" (or "ml#id..", "ml#ct..") a Mercado Libre one that
+    # our copy of the sales does not have.
     sales: frozenset[str] = frozenset()
     adds: bool = True  # an invoice whose sale was not returned nor left out
     left: Decimal = Decimal(0)  # of an invoice, what no note credits
@@ -62,8 +63,18 @@ class Document:
         self.left = self.total
 
     @property
+    def only_invoiced(self) -> bool:
+        """Of a Mercado Libre sale that our copy does not have: this invoice is all there is of it."""
+        return any(s.startswith("ml#") for s in self.sales)
+
+    @property
     def credited(self) -> bool:
         return self.left <= CENTS
+
+
+def _real(number: Optional[int]) -> bool:
+    """GBP writes -1 (or 0) where a document has no order or no sale."""
+    return number is not None and number > 0
 
 
 def sale_links(db: Session, transactions: Iterable[Any]) -> dict[int, frozenset[str]]:
@@ -73,7 +84,7 @@ def sale_links(db: Session, transactions: Iterable[Any]) -> dict[int, frozenset[
     if not found:
         return {}
     H, M = SaleOrderHeader, MercadoLibreOrderHeader
-    orders = {(t.ct_soh_id, t.ct_soh_bra_id) for t in found.values() if t.ct_soh_id is not None}
+    orders = {(t.ct_soh_id, t.ct_soh_bra_id) for t in found.values() if _real(t.ct_soh_id)}
     headers = {
         (h.soh_id, h.bra_id): h
         for h in db.execute(
@@ -82,9 +93,11 @@ def sale_links(db: Session, transactions: Iterable[Any]) -> dict[int, frozenset[
             )
         )
     }
-    tn = tn_envio.ordenes_tn(db, found.values())
+    tn = tn_envio.ordenes_tn(db, (t for t in found.values() if _real(t.ct_soh_id)))
     named = canales(db, found)
     numbers = {number for c in named.values() for number in c.ordenes}
+    ids = {t.mlo_id for t in found.values()} | {h.mlo_id for h in headers.values()}
+    in_copy = set(db.scalars(select(M.mlo_id).where(M.comp_id == COMP_ID, M.mlo_id.in_(ids - {None}))))
     ml: dict[str, set[int]] = defaultdict(set)
     for mlo_id, number in db.execute(
         select(M.mlo_id, M.mlorder_id).where(M.comp_id == COMP_ID, M.mlorder_id.in_(numbers))
@@ -95,16 +108,17 @@ def sale_links(db: Session, transactions: Iterable[Any]) -> dict[int, frozenset[
         order = (t.ct_soh_id, t.ct_soh_bra_id)
         header = headers.get(order)
         sales = {f"ml:{mlo_id}" for number in named[ct].ordenes for mlo_id in ml[number]}
-        sales |= {f"ml:{mlo_id}" for mlo_id in (t.mlo_id, header and header.mlo_id) if mlo_id is not None}
+        own = {mlo_id for mlo_id in (t.mlo_id, header and header.mlo_id) if _real(mlo_id)}
+        sales |= {f"ml:{mlo_id}" for mlo_id in own & in_copy}
+        if not sales:
+            sales = {f"ml#{number}" for number in named[ct].ordenes} or {f"ml#id{mlo_id}" for mlo_id in own}
         if order in tn:
             sales.add(f"tn:{tn[order].tn_order_id}")
         # GBP keeps the Tienda Nube order in its own order too.
         if header and (header.ws_internalid or "").isdecimal():
             sales.add(f"tn:{int(header.ws_internalid)}")
-        if not any(s.startswith("ml:") for s in sales):
-            sales |= {f"ml#{number}" for number in named[ct].ordenes}
-            if not sales and t.df_id in DF_SERIES_ML:
-                sales.add(f"ml#ct{ct}")
+        if not sales and t.df_id in DF_SERIES_ML:
+            sales.add(f"ml#ct{ct}")
         links[ct] = frozenset(sales)
     return links
 
@@ -183,11 +197,12 @@ def read(
         for note in originals[line]
     }
 
-    links = sale_links(db, (t for t in in_gbp if t.sd_id == 1))
+    links = sale_links(db, in_gbp)
     void = returned({sale for sales in links.values() for sale in sales})
     invoices = [d for d in documents if d.kind == INVOICE]
-    for d in invoices:
+    for d in documents:
         d.sales = links.get(d.ct, frozenset())
+    for d in invoices:
         d.adds = bool(d.operations) or bool(d.sales - void)
     notes = sorted((d for d in documents if d.kind == NOTE), key=lambda d: (d.day, d.ct or 0))
     for note in notes:
