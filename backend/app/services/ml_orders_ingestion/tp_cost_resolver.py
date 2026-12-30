@@ -63,6 +63,9 @@ from app.services.combos.componentes import CombosNoSincronizados, exigir_combos
 from app.services.ml_orders_ingestion.costeo_service import (
     _MONEDA_POR_CURR_ID,
     TPLINK_COSLIS_ID,
+    _precios_lista8,
+    _resolve_tp_cost,
+    _resolve_usd_rate,
     componentes_por_combo,
 )
 from app.services.ml_orders_ingestion.list_history import (
@@ -707,6 +710,75 @@ def corregir_primer_precio(db: Session, rows: Iterable[Any], datos: DatosLote, r
         result.resolved_by_fuente[fuente] += 1
         result.written += 1
         result.written_by_fuente[fuente] += 1
+
+
+@dataclass(frozen=True)
+class CostoTpHoy:
+    """A product's unit TP cost today, in the currency it is loaded in."""
+
+    costo: Decimal
+    moneda: str
+    tipo_cambio: Optional[Decimal]
+    costo_ars: Decimal
+    fuente: str
+
+    @property
+    def es_lista_gbp(self) -> bool:
+        return self.fuente == FUENTE_TP_LISTA_GBP
+
+
+def costos_hoy(db: Session, item_ids: Iterable[int]) -> Dict[int, CostoTpHoy]:
+    """`{item: the TP cost a sale of today would get}`, for showing it: nothing is written. No rule of its own, the
+    steps of a real sale in their order: the current list 8 (`congelar`'s `_resolve_tp_cost`), then the history (the
+    late-load worker's `_resolver`), then, for an item never on list 8 with a publication in the TP store, the GBP
+    list (`_lista_gbp`) at today's rate. An item without a TP cost is absent. A fixed number of statements whatever
+    the number of items. Raises `CombosNoSincronizados` while the combos are not synced: "no cost" would be a guess."""
+    ids = {item_id for item_id in item_ids if item_id is not None}
+    if not ids:
+        return {}
+    exigir_combos_disponibles(db)
+    combos = componentes_por_combo(db, ids)
+    todos = ids | {componente_id for componentes in combos.values() for componente_id, _ in componentes}
+    precios, rechazados = _precios_lista8(db, todos)
+    tc: Dict[str, Any] = {}
+    costos: Dict[int, CostoTpHoy] = {}
+    for item_id in ids:
+        tp = _resolve_tp_cost(db, item_id, precios, rechazados, combos, tc)
+        if tp is not None:
+            costos[item_id] = CostoTpHoy(tp.costo_origen, tp.moneda, tp.tipo_cambio, tp.costo_unitario_ars, tp.fuente)
+    faltan = ids - costos.keys()
+    if not faltan:
+        return costos
+
+    hoy = ahora_local().date()
+    historia = _historia_lista8(db, sorted(todos))
+    rates = usd_rates_by_date(db, [hoy])
+    nunca = set()
+    for item_id in faltan:
+        valores, motivo = _resolver(item_id, hoy, historia, combos, rates)
+        if valores is not None:
+            costos[item_id] = CostoTpHoy(*valores)
+        elif motivo == SKIP_FUERA_CATALOGO:
+            nunca.add(item_id)
+    en_tienda = _items_en_tienda_tp(db, nunca)
+    if en_tienda:
+        lista_gbp = _historia_lista8(db, sorted(en_tienda), GBP_LIST_COSLIS_ID)
+        rate = _resolve_usd_rate(db, tc)
+        for item_id in en_tienda:
+            valores, _ = _lista_gbp(lista_gbp.get(item_id, []), hoy, rate[0] if rate else None)
+            if valores is not None:
+                costos[item_id] = CostoTpHoy(*valores)
+    return costos
+
+
+def _items_en_tienda_tp(db: Session, item_ids: Set[int]) -> Set[int]:
+    """The items with a publication in the TP store (`mlas_en_tienda_tp`): the only ones the GBP list fallback reaches."""
+    if not item_ids:
+        return set()
+    P = MercadoLibreItemPublicado
+    pares = db.query(P.item_id, P.mlp_publicationID).filter(P.item_id.in_(sorted(item_ids))).distinct().all()
+    en_tienda = mlas_en_tienda_tp(db, [mla for _, mla in pares])
+    return {item_id for item_id, mla in pares if mla in en_tienda}
 
 
 def pendiente_tp() -> Any:
