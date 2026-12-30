@@ -106,6 +106,11 @@ def test_every_written_form_finds_the_same_customers_as_reading_them_all(db: Ses
     assert _ids(db, NUMERO) == list(range(1, 12))
 
 
+def test_a_new_separator_of_phones_must_reach_the_index_too() -> None:
+    """`SEVERAL_PHONES` and its index repeat these: with another one here, a phone before it would not be found."""
+    assert telefonos._SEPARADORES.pattern == r"[/;,|]|\s+[yo]\s+"
+
+
 def test_our_own_contact_still_counts(db: Session) -> None:
     db.execute(
         text("INSERT INTO clientes_contactos (cust_id, tipo, valor) VALUES (15, 'telefono', '+54 9 351 000-0004')")
