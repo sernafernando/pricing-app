@@ -20,7 +20,7 @@ Tests: `handoffs/run_tests.sh backend|frontend <files>` on CT109; full suites in
 - [x] T2 Columns, triggers, migration (S4, S7) - inline
 - [x] T3 Envíos Flex: cost in the three places, endpoint (S2, S3, S5, S6) - inline
 - [x] T4 Script (S8) - inline
-- [ ] T5 Screen, help, novedad, capture (S3, S10) - inline
+- [x] T5 Screen, help, novedad, capture (S3, S10) - inline
 
 ## Log
 - L1 (30/12) Owner: «No siempre, si salió pero no se fue al domicilio del cliente no se cobra tampoco, yo lo daría todos por cancelada, pero con la posibilidad de ponerle un tilde desde el panel de envíos que diga fueron hasta la casa del cliente la logística lo cobra igual.» / «1 si hacelo, deben ser los menos casos que ocurra eso.» Orchestrator: "GO for PR 1 (the tick) ... code PR 1 on a new branch in your worktree, usual review flow."

@@ -34,6 +34,7 @@ import PhoneTable from './kit/PhoneTable';
 import AvisoFueraDeZona from './enviosFlex/AvisoFueraDeZona';
 import { useAsignarIgual } from '../hooks/useAsignarIgual';
 import phone from '../styles/phone.module.css';
+import VisitaCobrada from './VisitaCobrada';
 import styles from './TabEnviosFlex.module.css';
 
 const CORDONES = ['CABA', 'Cordón 1', 'Cordón 2', 'Cordón 3'];
@@ -112,6 +113,13 @@ const getMlStatusClass = (status) => {
 // ────────────────────────────────────────────────────────────────
 
 /** `fecha` y `envio`: con los que abre, cuando se llega desde el envío de una venta. */
+// A cancelled Flex sale nobody took to the buyer's home: its $0 is not a cost to edit.
+const noSeCobra = (e) => e.flex_cancelado && !e.visita_cobrada;
+const tituloCosto = (e) => {
+  if (noSeCobra(e)) return 'Venta cancelada sin entregar: no se cobra';
+  return e.costo_override != null ? 'Costo manual (click para editar)' : 'Click para editar costo';
+};
+
 export default function TabEnviosFlex({ operador = null, fecha = '', envio = '' }) {
   const { tienePermiso } = usePermisos();
 
@@ -868,6 +876,32 @@ export default function TabEnviosFlex({ operador = null, fecha = '', envio = '' 
         )
       );
 
+    } catch (err) {
+      mostrarError(err);
+    } finally {
+      setActualizando(prev => {
+        const next = new Set(prev);
+        next.delete(shippingId);
+        return next;
+      });
+    }
+  };
+
+  // Cancelled Flex sale: did they go to the buyer's home? Then the logistics charges it all the same.
+  const guardarVisitaCobrada = async (shippingId, visitaCobrada) => {
+    setActualizando(prev => new Set([...prev, shippingId]));
+    try {
+      await api.put(`/etiquetas-envio/${shippingId}/visita-cobrada`, {
+        visita_cobrada: visitaCobrada,
+        operador_id: operador?.operadorActivo?.id,
+      });
+      setEtiquetas(prev =>
+        prev.map(e =>
+          e.shipping_id === shippingId
+            ? { ...e, visita_cobrada: visitaCobrada, costo_envio: visitaCobrada ? e.costo_si_se_cobra : 0 }
+            : e
+        )
+      );
     } catch (err) {
       mostrarError(err);
     } finally {
@@ -2903,14 +2937,14 @@ export default function TabEnviosFlex({ operador = null, fecha = '', envio = '' 
                     </td>
                     {puedeVerCostos && (
                       <td
-                        className={`${e.costo_envio != null ? styles.cellCosto : styles.cellMuted} ${e.costo_override != null ? styles.cellCostoOverride : ''} ${puedeVerCostos ? styles.cellCostoEditable : ''}`}
+                        className={`${e.costo_envio != null ? styles.cellCosto : styles.cellMuted} ${e.costo_override != null && !noSeCobra(e) ? styles.cellCostoOverride : ''} ${noSeCobra(e) ? '' : styles.cellCostoEditable}`}
                         data-tap=""
                         onClick={() => {
-                          if (puedeVerCostos && editandoCosto !== e.shipping_id && !actualizando.has(e.shipping_id)) {
+                          if (!noSeCobra(e) && editandoCosto !== e.shipping_id && !actualizando.has(e.shipping_id)) {
                             iniciarEdicionCosto(e.shipping_id, e.costo_override ?? e.costo_envio);
                           }
                         }}
-                        title={e.costo_override != null ? 'Costo manual (click para editar)' : puedeVerCostos ? 'Click para editar costo' : undefined}
+                        title={tituloCosto(e)}
                       >
                         {editandoCosto === e.shipping_id ? (
                           <input
@@ -2931,6 +2965,13 @@ export default function TabEnviosFlex({ operador = null, fecha = '', envio = '' 
                           `$${e.costo_envio.toLocaleString('es-AR', { minimumFractionDigits: 0, maximumFractionDigits: 0 })}`
                         ) : (
                           '—'
+                        )}
+                        {e.flex_cancelado && (
+                          <VisitaCobrada
+                            envio={e}
+                            guardando={actualizando.has(e.shipping_id)}
+                            onCambiar={(visito) => guardarVisitaCobrada(e.shipping_id, visito)}
+                          />
                         )}
                       </td>
                     )}
