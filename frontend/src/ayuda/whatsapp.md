@@ -153,6 +153,8 @@ Sirve para seguir la conversación desde tu propio WhatsApp. Pricing le avisa al
 - con el permiso de Métricas por fuera: sus **compras por fuera de los últimos 12 meses** (total con IVA, cantidad de operaciones, última compra y los últimos comprobantes) y sus llamadas;
 - **Otros chats** del mismo cliente o del mismo número en otra línea; al tocar uno se abre.
 
+Cuando cada uno trabaja en Odoo a su nombre, para vincular o desvincular un chat y para agregar o quitar contactos hace falta tu clave de Odoo: si no tenés una activa, tocá **Activar mi clave** en el aviso y probá de nuevo.
+
 **Si el chat no está vinculado** (con el permiso para vincular chats):
 
 - **Buscar cliente** por DNI, CUIT, nombre, dirección o código, y tocar **Elegir** para vincularlo. El número se agrega a los teléfonos del cliente. Justo después aparece **Deshacer**.

@@ -1,7 +1,7 @@
 import logging
 
-from odoo import _, api, fields, models
 from markupsafe import Markup
+from odoo import _, api, fields, models
 from odoo.exceptions import AccessError, RedirectWarning, UserError
 from psycopg2 import DataError, IntegrityError
 
@@ -163,8 +163,8 @@ class ResPartner(models.Model):
     def pricing_edit_customer(self, pricing_cust_id, values):
         """Leave the contact of this customer, archived too, with these `values`, and a note of what changed in the name of
         the caller, that notifies nobody. Safe to repeat. Answers `{changed, kept}`: whether something changed, and, as in
-        the load, what was not changed because the contact has an Odoo user: an administrator does it, in Odoo. The caller needs no right over
-        contacts, only the group."""
+        the load, what was not changed because the contact has an Odoo user: an administrator does it, in Odoo. The
+        caller needs no right over contacts, only the group."""
         if not self.env.user.has_group(EDIT_GROUP):
             raise AccessError("Tu usuario de Odoo no tiene habilitado editar clientes de Pricing.")
         if not isinstance(values, dict) or customers.NUMBER in values:

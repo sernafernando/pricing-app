@@ -21,7 +21,7 @@ Muestra **todas** las llamadas de la central telefónica (Anura): entrantes, sal
 
 - **Una llamada es una fila**, aunque haya pasado por el preatendedor, un grupo y un interno. El camino se ve debajo de **Quién**: por ejemplo, Preatendedor → VENTAS → la persona que atendió.
 - **Quién:** la persona del legajo que tiene ese interno. Si el interno no es de nadie, se ve su nombre en Anura. Con permiso sobre los legajos, **Vincular a una persona** lo suma al legajo.
-- **Con quién:** el cliente, con enlace a su ficha; si no es de un cliente, el número. **Vincular a un cliente** suma el número a sus teléfonos, y todas las llamadas de ese número quedan a su nombre.
+- **Con quién:** el cliente, con enlace a su ficha; si no es de un cliente, el número. **Vincular a un cliente** suma el número a sus teléfonos, y todas las llamadas de ese número quedan a su nombre. Cuando cada uno trabaja en Odoo a su nombre, hace falta tu clave de Odoo: si no tenés una activa, tocá **Activar mi clave** en el aviso y vinculá de nuevo.
 - **Número privado:** quien llamó ocultó su número.
 - **Interna:** entre dos internos. **Quién** es el que llamó y **Con quién** el que recibió.
 - **Resultado:** **Atendida** es una conversación con una persona. **Menú/preatendedor** solo escuchó el menú, y **Buzón** cayó en el correo de voz: ninguna de las dos suma tiempo hablado.

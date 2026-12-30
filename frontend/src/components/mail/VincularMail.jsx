@@ -143,7 +143,7 @@ export default function VincularMail({ mensaje, onVinculado }) {
               </p>
             </>
           )}
-      {clave && <SinClaveOdoo clave={clave} />}
+          {clave && <SinClaveOdoo clave={clave} />}
           {error && (
             <div role="alert" className={styles.error}>
               {error}

@@ -449,6 +449,7 @@ def test_the_chat_a_customer_was_created_from_is_linked_and_its_phone_waits_for_
     db.commit()
     assert db.query(ClienteContacto).filter_by(cust_id=CUSTOMER).count() == 1
     assert [(row.field, row.sender_id) for row in db.query(OdooCustomerEdit)] == [("phone", creator.id)]
+    assert "1100000001" in db.query(OdooCustomerEdit).one().value
     _work(db)
     assert odoo.wrote == []
 

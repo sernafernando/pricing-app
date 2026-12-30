@@ -76,7 +76,7 @@ export default function Buscador({ texto, titulo, nota, etiqueta, buscar, vincul
             setError(null);
           }}
         />
-      {clave && <SinClaveOdoo clave={clave} />}
+        {clave && <SinClaveOdoo clave={clave} />}
         {error && (
           <p role="alert" className={styles.error}>
             {error}
