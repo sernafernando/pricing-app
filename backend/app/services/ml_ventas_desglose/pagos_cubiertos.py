@@ -34,16 +34,19 @@ class _SinReembolso:
         return Decimal("0") if name == self._en_cero else getattr(self._fila, name)
 
 
+def pagos_que_cubrio_ml(pagos: Any) -> List[Any]:
+    """The payments of an order, as ML sends them, that ML refunded with its own money. THE rule: the ingestion, the
+    formulas and the script that marks the stored orders read it here."""
+    if not isinstance(pagos, list):
+        return []
+    return [p for p in pagos if isinstance(p, dict) and p.get("status_detail") == CUBIERTO_POR_ML]
+
+
 def _ids_cubiertos(db: Session, order_ids: Set[int]) -> Set[str]:
     filas = db.query(MlOrdersOps.raw_order).filter(
         MlOrdersOps.order_id.in_(sorted(order_ids)), MlOrdersOps.covered_by_marketplace.is_(True)
     )
-    return {
-        str(pago.get("id"))
-        for (raw,) in filas
-        for pago in (raw or {}).get("payments") or []
-        if isinstance(pago, dict) and pago.get("status_detail") == CUBIERTO_POR_ML
-    }
+    return {str(pago.get("id")) for (raw,) in filas for pago in pagos_que_cubrio_ml((raw or {}).get("payments"))}
 
 
 def como_quedaron(

@@ -13,14 +13,19 @@ Diagnosis and measures: `handoffs/ml-billing-flex-400.md`.
 - S8 One rule: `situacion_de_venta`, with a test per case (#2974 S11). Help and novedad in this PR.
 
 ## Tasks
-- [ ] T1 ML-covered payments count as not refunded (S4): flag (piconf's 7143b09bf) + net - inline
-- [ ] T2 Returned after delivery: the normal chain, not 0 (S1, S2, S8) - inline
-- [ ] T3 ML's return charge: line and triggers (S3) - inline
-- [ ] T4 Métricas: loss lines without units (S6) - inline
-- [ ] T5 Lost product, from the proof Pricing stores (S5) - inline
-- [ ] T6 Script (S7), help, novedad, label in the sale's panel (S8) - inline
+- [x] T1 ML-covered payments count as not refunded (S4): flag (piconf's 7143b09bf) + net - inline
+- [x] T2 Returned after delivery: the normal chain, not 0 (S1, S2, S8) - inline
+- [x] T3 ML's return charge: line and triggers (S3) - inline
+- [x] T4 Métricas: loss lines without units (S6) - inline
+- [ ] T5 Lost product (S5) - its own PR: the proof is not in Pricing yet (see Log)
+- [x] T6 Script (S7), help, novedad, label in the sale's panel (S8) - inline
 
 ## Log
 - L1 (30/12) Orchestrator: "PR 2 queda sin pendientes: arrancalo, apilado sobre #2974 si hace falta." / "toma el commit de piconf 7143b09bf (...) y que entre JUNTO con el monto neto; la marca sola haria mostrar el costo entero como perdida. Revisa que mas lee covered_by_marketplace (Metricas incluida). Volver a marcar las ventas guardadas = script, se pide aparte."
 - Readers of `covered_by_marketplace`: Métricas `_is_a_sale` (sale lines, last sales, so sell in / sell out / ads too), Ventas ML status filter and badge (`cancelled_ml_covered`), `compute.py`, `flex_cancelado.py` and its trigger. All want the same answer: a covered sale IS a sale.
 - Risk: items 1, 3 and 4 (stored money, shared resolvers, triggers): independent verifier before the review.
+- T1: a covered payment is read with no refund (`pagos_cubiertos.py`, where every formula reads payments). Test: a covered sale equals itself before the refund by every path. 897 existing tests green.
+- T2-T4: `ml_order_metrics.devuelta` tells Métricas which stored sales are returns, so `situacion_de_venta` is not written again in SQL. Their lines have no units and no gross: operations, last sale, sell in and sell out leave them out.
+- ASSUMPTION (S6): the losses do not move the average markup, as the cancelled ones do not today. The owner only spoke of Total Gauss.
+- T5 waits for two sources: piconf's stored returns (whether it came back) and, for "que lo cubra la mensajería", `cancelled_parcel_marks` with `kind='covered'` and `undone_at IS NULL` (pubml2, `feat/cancelled-in-transit`, migration 20270222; orchestrator, 30/12). Size measured by gbs: 22 sales, $941,810 since October.
+- ML's Flex bonus stays in the net of a returned sale, as in a partial return: ML took it back in 18 of 36 and nothing we store says in which.

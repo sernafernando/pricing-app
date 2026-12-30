@@ -18,6 +18,7 @@ from typing import Any, Dict, List, Optional, Union
 from dateutil.parser import isoparse
 
 from app.models.ml_orders_ops import PAYMENT_STATUSES
+from app.services.ml_ventas_desglose.pagos_cubiertos import pagos_que_cubrio_ml
 
 logger = logging.getLogger(__name__)
 
@@ -299,9 +300,7 @@ def map_order(payload: Dict[str, Any]) -> Union[OrderOpsDTO, MappingError]:
     # None: the order brings no payment to look at.
     covered_by_marketplace: Optional[bool] = None
     if isinstance(raw_payments, list) and raw_payments:
-        covered_by_marketplace = any(
-            isinstance(payment, dict) and payment.get("status_detail") == "bpp_covered" for payment in raw_payments
-        )
+        covered_by_marketplace = bool(pagos_que_cubrio_ml(raw_payments))
 
     return OrderOpsDTO(
         order_id=order_id,
