@@ -2,7 +2,7 @@
 conversation (one chat on one day). The day's classified counters are counts of these rows, never typed."""
 
 from sqlalchemy import BigInteger, CheckConstraint, Column, Date, DateTime, ForeignKey, Index, Integer, String
-from sqlalchemy import UniqueConstraint
+from sqlalchemy import UniqueConstraint, text
 from sqlalchemy.sql import func
 
 from app.core.database import Base
@@ -19,10 +19,18 @@ NO_CORRESPONDIA = "no_correspondia"  # shown as "Listo (no requiere respuesta)"
 # Owner (2026-12-11): an unanswered chat the seller answered by mail instead. It leaves the pending items too, and the
 # team view counts it apart ("respondidas por mail"), so it is not hidden work.
 CONTACTADO_MAIL = "contactado_mail"
-# The marks that close an unanswered chat without a WhatsApp reply. Shared by Mi día and the WhatsApp inbox: a mark
-# newer than the customer's last message takes the chat out of "sin responder" everywhere; a new message reopens it.
+# The marks that close a chat without a WhatsApp reply. Shared by Mi día and the WhatsApp inbox: a mark newer than the
+# customer's last message takes the chat out of "sin responder" everywhere; a new message reopens it. A chat's day has
+# at most one class and at most one mark, in two rows: a query by chat and day must say which one it wants.
 CIERRES = (NO_CORRESPONDIA, CONTACTADO_MAIL)
 MARCAS = TIPOS + CIERRES
+_ES_CIERRE = f"tipo IN ({', '.join(repr(t) for t in CIERRES)})"
+_ES_CLASE = f"tipo NOT IN ({', '.join(repr(t) for t in CIERRES)})"
+
+
+def _uno_por_chat_y_dia(nombre: str, cuales: str) -> Index:
+    donde = text(cuales)
+    return Index(nombre, "whatsapp_chat_id", "fecha", unique=True, postgresql_where=donde, sqlite_where=donde)
 
 
 class CrmClasificacion(Base):
@@ -47,7 +55,8 @@ class CrmClasificacion(Base):
 
     __table_args__ = (
         UniqueConstraint("anura_llamada_id", name="uq_crm_clasificaciones_llamada"),
-        UniqueConstraint("whatsapp_chat_id", "fecha", name="uq_crm_clasificaciones_chat_fecha"),
+        _uno_por_chat_y_dia("uq_crm_clasificaciones_chat_fecha_clase", _ES_CLASE),
+        _uno_por_chat_y_dia("uq_crm_clasificaciones_chat_fecha_cierre", _ES_CIERRE),
         UniqueConstraint("mail_mensaje_id", "fecha", name="uq_crm_clasificaciones_mail_fecha"),
         CheckConstraint(f"tipo IN ({', '.join(repr(t) for t in MARCAS)})", name="ck_crm_clasificaciones_tipo"),
         CheckConstraint(

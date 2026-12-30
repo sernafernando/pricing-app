@@ -228,6 +228,6 @@ En pantallas anchas, cada usuario acomoda la bandeja a su gusto y la encuentra i
 
 Arriba de la conversación están siempre **Contactado por mail** (lo resolviste por mail) y **Listo (no requiere respuesta)** (un "gracias", un "ok"), sin esperar la hora de **Sin responder** y también si el último mensaje es tuyo. El chat marcado no entra en **Sin responder**; si ya estaba, sale. En la lista queda la etiqueta con la marca. **Deshacer** lo vuelve atrás. Es la misma marca que en CRM → Mi día y queda registrado quién y cuándo la puso. En un chat ya respondido, la marca no cambia nada en Mi día.
 
-Si el cliente vuelve a escribir, la marca se va sola y podés volver a ponerla. Si justo llegó un mensaje que todavía no se veía en tu pantalla, avisa y no marca el chat, para que no quede cerrado sin leer. Tampoco lo marca si ese día ya lo clasificaste en Mi día: esa clase no se pisa.
+Si el cliente vuelve a escribir, la marca se va sola y podés volver a ponerla. Si justo llegó un mensaje que todavía no se veía en tu pantalla, avisa y no marca el chat, para que no quede cerrado sin leer. Si ese día ya clasificaste el chat en Mi día, podés marcarlo igual: la clase queda como estaba.
 
 No aparecen en la línea de otro vendedor. Hace falta el permiso para responder.
