@@ -8,6 +8,7 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import api from '../services/api';
 import WhatsappBandeja from './WhatsappBandeja';
+import { useChatDrafts } from '../store/whatsappDraftsStore';
 
 vi.mock('../hooks/useSSEChannel', () => ({ useSSEChannel: vi.fn() }));
 vi.mock('../services/api', () => ({ default: { get: vi.fn(), post: vi.fn(), put: vi.fn() } }));
@@ -62,6 +63,7 @@ async function editando() {
 }
 
 beforeEach(() => {
+  useChatDrafts.setState({ chats: {} }); // what is written stays with its chat, also between tests
   telefono.es = false;
   puede = true;
   guardar = () => Promise.resolve({ status: 200, data: { ...mensajes[1], texto: NUEVO, editado: true } });

@@ -8,6 +8,7 @@ import WhatsappBandeja from '../../pages/WhatsappBandeja';
 import Sidebar from '../../components/Sidebar';
 import layout from '../../components/AppLayout.module.css';
 import { useAuthStore } from '../../store/authStore';
+import { useChatDrafts } from '../../store/whatsappDraftsStore';
 
 vi.mock('../../contexts/PermisosContext', () => ({
   usePermisos: () => ({
@@ -90,6 +91,7 @@ let replies;
 let values;
 let broken;
 beforeEach(() => {
+  useChatDrafts.setState({ chats: {} }); // what is written stays with its chat, also between cases
   localStorage.clear();
   replies = REPLIES;
   values = { nombre: null, variables: {} };

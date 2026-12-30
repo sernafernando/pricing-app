@@ -15,15 +15,17 @@ const firstMissing = (panel, box) => panel?.querySelector('textarea:placeholder-
  * `values`: when the message has more boxes (`useValues`). `onlyWritten`: the text was not all written here (a mail's
  * reply), so only what the person writes is replaced. `ask`: the {data} nobody has is asked for from the start.
  * `reopened`: in what it starts with, only the variables are asked for (a reopened reply: the customer's braces stay).
+ * `held`: `{draft, setDraft, typed, setTyped}` of who keeps them after the box goes away; without it they go with it.
  */
-export default function useFilledText(vars, box, { initial = '', onPanelChange, paused = false, values: shared, onlyWritten = false, ask = false, reopened = false } = {}) {
+export default function useFilledText(vars, box, { initial = '', onPanelChange, paused = false, values: shared, onlyWritten = false, ask = false, reopened = false, held = null } = {}) {
   const unread = onlyWritten && vars.read.variables !== true;
-  const [draft, setDraft] = useState(() => {
+  const [ownDraft, setOwnDraft] = useState(() => {
     const start = draftOf(initial);
     if (reopened) return filled(start, vars.data, () => '', { unread, reopened: true }).draft;
     return ask ? filled(start, [], () => '', { ask }).draft : start;
   });
-  const own = useValues(vars);
+  const { draft, setDraft } = held ?? { draft: ownDraft, setDraft: setOwnDraft };
+  const own = useValues(vars, held);
   const values = shared ?? own;
   const { typed, valueOf } = values;
   const [caret, setCaret] = useState(0);

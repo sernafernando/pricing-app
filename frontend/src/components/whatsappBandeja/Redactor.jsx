@@ -3,6 +3,7 @@ import { FileText, Send, X, Zap } from 'lucide-react';
 import api from '../../services/api';
 import ModalTesla from '../ModalTesla';
 import { useAuthStore } from '../../store/authStore';
+import { emptyDraft, useChatDrafts } from '../../store/whatsappDraftsStore';
 import QuickReplyList from './quickReplies/QuickReplyList';
 import QuickReplyManager from './quickReplies/QuickReplyManager';
 import { search, slashQuery } from './quickReplies/quickReplies';
@@ -42,16 +43,15 @@ const conArchivos = (dt) => dt?.types && [...dt.types].includes('Files');
  * stays, and a quote goes with them.
  * Quick replies (owner 30/12): "/" at the start, or the button, puts one in the box; it never sends by itself. "{" offers
  * the variables, with or without a reply, and the panel beside the box changes them (`useFilledText`).
+ * What is written stays with its chat (`whatsappDraftsStore`), and so does a send still on its way.
  * `enPausa`: a sent message is being edited in its place (`EditarMensaje`); hidden, it keeps what was being written.
  */
 export default function Redactor({ chatId, cita, esTelefono, vendedorAjeno, onQuitarCita, onEnviado, onIncierto, maxMb = MAX_MB, enPausa = false, nombre, cliente }) {
-  const [estado, setEstado] = useState(null); // null | enviando | enviado | error
-  const [aviso, setAviso] = useState(null);
-  const [reintentable, setReintentable] = useState(false);
-  const [pregunta, setPregunta] = useState(null); // the other seller's name while asking
-  const [confirmado, setConfirmado] = useState(false);
-  const [archivo, setArchivo] = useState(null);
-  const [progreso, setProgreso] = useState(null);
+  const borrador = useChatDrafts((s) => s.of(chatId));
+  const { file: archivo, status: estado, notice: aviso, canRetry: reintentable, question: pregunta, progress: progreso } = borrador;
+  const { of, change, report } = useChatDrafts.getState();
+  const guardar = (cambio) => change(chatId, cambio);
+  const [confirmado, setConfirmado] = useState(false); // until the chat is opened again
   const [arrastrando, setArrastrando] = useState(false);
   const [compartiendo, setCompartiendo] = useState(false);
   const selector = useRef(null);
@@ -70,7 +70,12 @@ export default function Redactor({ chatId, cita, esTelefono, vendedorAjeno, onQu
   const listId = useId();
   const myName = useAuthStore((st) => st.user?.nombre);
   const vars = useVariables(`/whatsapp/chats/${chatId}/text-values`, systemData({ contact: nombre, customer: cliente, me: myName }));
-  const filled = useFilledText(vars, box, { onPanelChange: () => otroIntento(), paused: estado === 'enviando' }); // another text, another attempt
+  const poner = (campo) => (valor) => guardar((b) => ({ [campo]: typeof valor === 'function' ? valor(b[campo]) : valor }));
+  const filled = useFilledText(vars, box, {
+    onPanelChange: () => otroIntento(), // another text, another attempt
+    paused: estado === 'enviando',
+    held: { draft: borrador.draft, setDraft: poner('draft'), typed: borrador.typed, setTyped: poner('typed') },
+  });
   const texto = filled.text;
   const loadReplies = () => api.get('/whatsapp/quick-replies').then(({ data }) => { setReplies(Array.isArray(data) ? data : []); setUnread(false); }).catch(() => setUnread(true));
   useEffect(() => { loadReplies(); }, []);
@@ -80,8 +85,10 @@ export default function Redactor({ chatId, cita, esTelefono, vendedorAjeno, onQu
   const choosing = query !== null || filled.options.length > 0;
   const { reload } = vars;
   useEffect(() => { if (choosing) reload(); }, [choosing, reload]);
-  const intento = useRef(null);
-  const enCurso = useRef(false); // set synchronously: a second Enter before the re-render sends nothing
+  // "Enviado" was for who saw it leave.
+  useEffect(() => {
+    if (of(chatId).status === 'enviado') change(chatId, { status: null, notice: null });
+  }, [chatId, of, change]);
   const enviando = estado === 'enviando';
   const listo = (texto.trim().length > 0 || archivo != null) && !enviando;
 
@@ -111,14 +118,10 @@ export default function Redactor({ chatId, cita, esTelefono, vendedorAjeno, onQu
   };
 
   const otroIntento = () => {
-    intento.current = null;
     setIncomplete(false);
     setHeld(false);
     setAsItReads(false);
-    if (estado !== 'enviando') {
-      setEstado(null);
-      setAviso(null);
-    }
+    guardar((b) => (b.sending ? {} : { attempt: null, status: null, notice: null }));
   };
 
   const adjuntar = (lista) => {
@@ -126,16 +129,14 @@ export default function Redactor({ chatId, cita, esTelefono, vendedorAjeno, onQu
     if (!elegido || enviando) return;
     otroIntento();
     if (elegido.size > maxMb * 1024 * 1024) {
-      setEstado('error');
-      setReintentable(false);
-      setAviso(grande(maxMb));
+      guardar({ status: 'error', canRetry: false, notice: grande(maxMb) });
       return;
     }
-    setArchivo(elegido);
+    guardar({ file: elegido });
   };
 
   const enviar = (confirmar = confirmado, asItIs = incomplete, unsure = asItReads) => {
-    if (!listo || enCurso.current) return;
+    if (!listo || of(chatId).sending) return; // read now: a second Enter before the re-render sends nothing
     if (filled.isUnsure && !unsure) {
       setHeld(true);
       return;
@@ -146,44 +147,40 @@ export default function Redactor({ chatId, cita, esTelefono, vendedorAjeno, onQu
     }
     setAsking(false);
     const citaId = cita?.id ?? null;
-    if (intento.current?.citaId !== citaId || intento.current?.archivo !== archivo) {
-      intento.current = { id: nuevoId(), citaId, archivo };
-    }
+    let intento = of(chatId).attempt;
+    if (intento?.citaId !== citaId || intento?.archivo !== archivo) intento = { id: nuevoId(), citaId, archivo };
+    guardar({ attempt: intento });
     if (vendedorAjeno && !confirmar) {
-      setPregunta(vendedorAjeno);
+      guardar({ question: vendedorAjeno });
       return;
     }
-    enCurso.current = true;
+    guardar({ sending: intento.id, status: 'enviando', notice: null, progress: archivo ? 0 : null });
+    const contar = (cambio) => report(chatId, intento.id, cambio);
     let pedido;
     if (archivo) {
       const cuerpo = new FormData();
       cuerpo.append('archivo', archivo);
       cuerpo.append('texto', texto.trim());
-      cuerpo.append('client_id', intento.current.id);
+      cuerpo.append('client_id', intento.id);
       if (citaId != null) cuerpo.append('cita_id', String(citaId));
       if (confirmar) cuerpo.append('confirmar_cliente_ajeno', 'true');
-      setProgreso(0);
       pedido = api.post(`/whatsapp/chats/${chatId}/adjuntos`, cuerpo, {
-        onUploadProgress: (e) => e.total && setProgreso(Math.round((e.loaded / e.total) * 100)),
+        onUploadProgress: (e) => e.total && contar({ progress: Math.round((e.loaded / e.total) * 100) }),
       });
     } else {
-      const cuerpo = { texto: texto.trim(), client_id: intento.current.id };
+      const cuerpo = { texto: texto.trim(), client_id: intento.id };
       if (citaId != null) cuerpo.cita_id = citaId;
       if (confirmar) cuerpo.confirmar_cliente_ajeno = true;
       pedido = api.post(`/whatsapp/chats/${chatId}/mensajes`, cuerpo);
     }
-    setEstado('enviando');
-    setAviso(null);
     pedido
       .then(({ status, data }) => {
         // The box is read-only while sending, so clearing it never drops text typed after "Enviar".
-        intento.current = null;
+        // 202: WhatsApp took it but the copy is not stored yet; the 5-minute reconcile brings it.
+        const nota = status === 202 ? 'Enviado. Aparece en el chat en unos minutos.' : null;
+        if (!contar((b) => ({ ...emptyDraft, quote: b.quote, status: 'enviado', notice: nota }))) return;
         setIncomplete(false);
         filled.clear();
-        setArchivo(null);
-        setEstado('enviado');
-        // 202: WhatsApp took it but the copy is not stored yet; the 5-minute reconcile brings it.
-        setAviso(status === 202 ? 'Enviado. Aparece en el chat en unos minutos.' : null);
         onQuitarCita(citaId);
         onEnviado(status === 202 ? null : data);
       })
@@ -192,35 +189,26 @@ export default function Redactor({ chatId, cita, esTelefono, vendedorAjeno, onQu
         // W1: `{codigo, vendedor, detail}` at the body's root.
         const info = e?.response?.data;
         if (status === 409 && info?.codigo === 'cliente_de_otro_vendedor') {
-          setEstado(null); // nothing was sent and the client_id is still free
-          setPregunta(info.vendedor || 'otro vendedor');
+          // Nothing was sent and the client_id is still free. Asked on coming back if the chat was left.
+          contar({ sending: null, progress: null, status: null, question: info.vendedor || 'otro vendedor' });
           return;
         }
-        setEstado('error');
+        const fallo = (notice, canRetry = false) => contar({ sending: null, progress: null, status: 'error', notice, canRetry });
         if (status === 413) {
-          // Ours, or the proxy's own HTML page above its body cap: either way the file is too large.
-          setReintentable(false);
-          setAviso(grande(maxMb));
+          fallo(grande(maxMb)); // ours, or the proxy's own HTML page above its body cap: either way the file is too large
           return;
         }
         if (envioIncierto(e)) {
-          setReintentable(false);
-          setAviso(INCIERTO);
-          onIncierto();
+          if (fallo(INCIERTO)) onIncierto();
           return;
         }
-        setReintentable(status !== 409 && status !== 403 && status !== 404 && status !== 422);
         const detalle = motivo(e, 'No se pudo enviar el mensaje.');
-        setAviso(status === 409 ? detalle : `No se envió: ${detalle}`);
-      })
-      .finally(() => {
-        enCurso.current = false;
-        setProgreso(null);
+        fallo(status === 409 ? detalle : `No se envió: ${detalle}`, ![409, 403, 404, 422].includes(status));
       });
   };
 
   const escribirIgual = () => {
-    setPregunta(null);
+    guardar({ question: null });
     setConfirmado(true);
     enviar(true);
   };
@@ -292,7 +280,7 @@ export default function Redactor({ chatId, cita, esTelefono, vendedorAjeno, onQu
             disabled={enviando}
             onClick={() => {
               otroIntento();
-              setArchivo(null);
+              guardar({ file: null });
             }}
           >
             <X size={16} aria-hidden="true" />
@@ -392,7 +380,7 @@ export default function Redactor({ chatId, cita, esTelefono, vendedorAjeno, onQu
               : ''}
         </p>
       )}
-      <PreguntaAjeno vendedor={pregunta} onCancelar={() => setPregunta(null)} onEscribir={escribirIgual} />
+      <PreguntaAjeno vendedor={pregunta} onCancelar={() => guardar({ question: null })} onEscribir={escribirIgual} />
       <ModalTesla
         isOpen={managing !== null}
         onClose={() => setManaging(null)}
@@ -415,8 +403,7 @@ export default function Redactor({ chatId, cita, esTelefono, vendedorAjeno, onQu
           onCerrar={() => setCompartiendo(false)}
           onEnviado={(mensaje) => {
             setCompartiendo(false);
-            setEstado('enviado');
-            setAviso(mensaje ? null : 'Enviado. Aparece en el chat en unos minutos.');
+            guardar({ status: 'enviado', notice: mensaje ? null : 'Enviado. Aparece en el chat en unos minutos.' });
             onQuitarCita(cita?.id ?? null);
             onEnviado(mensaje);
           }}

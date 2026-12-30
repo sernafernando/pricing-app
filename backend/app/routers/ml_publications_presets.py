@@ -18,7 +18,8 @@ Tienda: handoffs/tienda-a-pubml-plan.md P1).
 
 Access to each view is its screen's: `PERMISOS_PUBLICACIONES_ML` for the Publicaciones ML views, `ml_metricas.ver` or
 `ventas_fuera.ver_metricas_pdf` for `metricas`, `productos.ver_tienda` for `tienda`,
-`ventas_fuera.ver_metricas_pdf` only for `metricas_clientes`, `whatsapp.ver` for `whatsapp` (the inbox's sections),
+`ventas_fuera.ver_metricas_pdf` only for `metricas_clientes`, `whatsapp.ver` for `whatsapp` (the inbox's sections) and
+`whatsapp_ventana` (its floating window, yes or no),
 `ml_publicaciones.ver_auditoria_stock` alone for `auditoria` (403). Payloads are validated by `app.schemas.ml_publicaciones_presets`
 (422, nothing stored) and kept opaquely: the backend never interprets the saved filters.
 """
@@ -76,6 +77,9 @@ PERMISOS_METRICAS_CLIENTES = ["ventas_fuera.ver_metricas_pdf"]
 # `PresetVista` leaves it out, so the presets endpoints refuse it (422) and no shared-presets permission applies.
 VISTA_WHATSAPP = "whatsapp"
 PERMISOS_WHATSAPP = ["whatsapp.ver"]
+# Whether a chat opens in the floating window (owner 30/12), apart from the inbox's sections: "Restablecer" there does
+# not touch it.
+VISTA_WHATSAPP_VENTANA = "whatsapp_ventana"
 # Preparación → Etiquetas ML: the tab's permission opens its presets; they are shared only and written with the
 # config permission of the labels (etiquetas-presets-mensajeria S1).
 VISTA_ETIQUETAS_ML = "etiquetas_ml"
@@ -106,6 +110,7 @@ _PANTALLAS = {
     VISTA_TIENDA: (PERMISOS_TIENDA, PERMISO_PRESETS_COMPARTIDOS_TIENDA),
     VISTA_METRICAS_CLIENTES: (PERMISOS_METRICAS_CLIENTES, PERMISO_PRESETS_COMPARTIDOS_METRICAS),
     VISTA_WHATSAPP: (PERMISOS_WHATSAPP, None),  # no presets: never asked for a shared-presets permission
+    VISTA_WHATSAPP_VENTANA: (PERMISOS_WHATSAPP, None),
     VISTA_ETIQUETAS_ML: (PERMISOS_ETIQUETAS_ML, PERMISO_PRESETS_ETIQUETAS_ML),
     VISTA_PANELES_METRICAS: (PERMISOS_PANELES_METRICAS, None),
     VISTA_PANELES_TIENDA_NUBE: (PERMISOS_PANELES_TIENDA_NUBE, None),

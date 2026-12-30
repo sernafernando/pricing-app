@@ -6,10 +6,13 @@ const only = (typed, keep) => Object.fromEntries(Object.entries(typed).filter(([
 
 /**
  * The values of the variables of what is being written: the ones changed in the panel, on top of the kept ones. `vars`:
- * from `useVariables`. One for all the boxes of a message (a mail's subject and text).
+ * from `useVariables`. One for all the boxes of a message (a mail's subject and text). `held`: `{typed, setTyped}` of who
+ * keeps them after the box goes away.
  */
-export default function useValues(vars) {
-  const [typed, setTyped] = useState({}); // {key: value} being changed, or only for this message
+export default function useValues(vars, held = null) {
+  const [ownTyped, setOwnTyped] = useState({});
+  // `typed`: {key: value} being changed, or only for this message
+  const { typed, setTyped } = held ?? { typed: ownTyped, setTyped: setOwnTyped };
   const [notSaved, setNotSaved] = useState(false);
   const [place, setPlace] = useState(vars.place);
   if (place !== vars.place) {
