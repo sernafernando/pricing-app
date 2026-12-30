@@ -1081,8 +1081,11 @@ class TestEnvioVinculado:
 
 @pytest.mark.parametrize("canal", ["ml", "fuera", "todo"])
 @pytest.mark.parametrize("sort", ["operations", "gross", "units", "total_gauss", "markup"])
-def test_the_ranking_alone_answers_the_same_rows(client, db, canal, sort):
-    """`only_rows` (owner 29/12, Métricas slow) leaves out the KPIs and the chip counts, never a figure of a brand."""
+def test_the_ranking_alone_answers_the_same_rows(client, db, monkeypatch, canal, sort):
+    """`only_rows` (owner 29/12, Métricas slow) leaves out the KPIs, the chip counts and the coupon figures the ranking
+    never shows (30/12: the board already works them out), never another figure of a brand."""
+    aportes = []
+    monkeypatch.setattr(board, "line_aportes", lambda db, *period: aportes.append(period) or {})
     _products(db)
     _doc(db, date(2026, 9, 10), "2420", [_monitor("2000", "1600", cantidad="2")])
     _doc(db, date(2026, 9, 12), "2210", [_libro("2000", "1500")])
@@ -1091,10 +1094,13 @@ def test_the_ranking_alone_answers_the_same_rows(client, db, canal, sort):
     params = {"canal": canal, "sort": sort, "sort_dir": "desc"}
 
     whole = _get(client, f"{URL}/ranking-marcas", **params)
+    assert len(aportes) == (0 if canal == "fuera" else 1)
+    aportes.clear()
     alone = _get(client, f"{URL}/ranking-marcas", only_rows="true", **params)
 
     assert whole["rows"]
-    assert alone == {"rows": whole["rows"]}
+    assert alone == {"rows": [{**row, "cupones": None} for row in whole["rows"]]}
+    assert aportes == []
 
 
 def test_the_ranking_alone_hides_the_same_figures(conn, db, monkeypatch):
