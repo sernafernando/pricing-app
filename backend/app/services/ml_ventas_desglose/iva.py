@@ -132,6 +132,7 @@ from app.services.ml_ventas_desglose.devoluciones import (
     leer_devolucion,
     linea_venta,
 )
+from app.services.ml_ventas_desglose.flex_cancelado import reembolso_entero
 from app.services.ml_ventas_desglose.tax_treatment import TaxTreatment
 from app.services.ml_ventas_desglose.envio_comprador import (
     EnvioCompradorOrden,
@@ -500,12 +501,7 @@ def descomponer_neto(db: Session, order_ids: Sequence[int]) -> Dict[int, Descomp
             Decimal("0"),
         )
         con_devolucion = reembolsado > 0
-        reembolso_total = con_devolucion and all(
-            p.transaction_amount is not None
-            and p.transaction_amount_refunded is not None
-            and Decimal(str(p.transaction_amount_refunded)) >= Decimal(str(p.transaction_amount))
-            for p in order_relevant
-        )
+        reembolso_total = con_devolucion and reembolso_entero(order_relevant)
         base_bienes_devueltos = Decimal("0")
         if con_devolucion:
             lectura = leer_devolucion(reembolsado, lineas_venta, envio_bruto)

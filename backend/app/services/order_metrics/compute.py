@@ -18,8 +18,13 @@ from app.models.ml_order_item_costo import MlOrderItemCosto
 from app.models.ml_orders_ops import MlOrderItemOps, MlOrdersOps
 from app.services.ml_daily_metrics.sales import frozen_cost_of_item
 from app.services.ml_ventas_desglose.breakdown_service import compute_neto_by_order_ids
-from app.services.ml_ventas_desglose.deducciones import CostoMercaderiaDeduccion, calcular_total_gauss
+from app.services.ml_ventas_desglose.deducciones import (
+    CostoMercaderiaDeduccion,
+    EnvioFlexDeduccion,
+    calcular_total_gauss,
+)
 from app.services.ml_ventas_desglose.devoluciones import unidades_conservadas, unidades_devueltas_by_order
+from app.services.ml_ventas_desglose.flex_cancelado import envios_flex_cancelados
 from app.services.ml_ventas_desglose.iva import (
     RAZON_DEVOLUCION_SIN_PRODUCTO,
     RAZON_VENTA_CON_DEVOLUCION,
@@ -183,7 +188,9 @@ def compute_order_metrics(db: Session, order_ids: Sequence[int]) -> Dict[int, Or
 
     orders_by_id = {
         row.order_id: row
-        for row in db.query(MlOrdersOps.order_id, MlOrdersOps.status, MlOrdersOps.covered_by_marketplace)
+        for row in db.query(
+            MlOrdersOps.order_id, MlOrdersOps.status, MlOrdersOps.covered_by_marketplace, MlOrdersOps.shipping_id
+        )
         .filter(MlOrdersOps.order_id.in_(order_ids))
         .all()
     }
@@ -199,6 +206,9 @@ def compute_order_metrics(db: Session, order_ids: Sequence[int]) -> Dict[int, Or
 
     resultados = calcular_total_gauss(db, order_ids, neto_sin_iva_by_order, base_varios_by_order=base_varios_by_order)
     costo_tp_by_id = costo_tp_by_order(db, order_ids)
+    flex_cancelados = envios_flex_cancelados(
+        db, [orders_by_id[oid].shipping_id for oid in order_ids if orders_by_id[oid].status == "cancelled"]
+    )
 
     computed_at = datetime.now(timezone.utc)
 
@@ -292,6 +302,18 @@ def compute_order_metrics(db: Session, order_ids: Sequence[int]) -> Dict[int, Or
             total_gauss = Decimal("0")
             lineas = []
             provisional_falta = None
+            envio_cancelado = flex_cancelados.get(orden.shipping_id)
+            if envio_cancelado is not None and envio_cancelado.se_cobra:
+                # They went to the buyer's home before the cancellation: our
+                # logistics charges it all the same (owner, 2026-12-30). An
+                # unknown cost is provisional, as in a live Flex sale.
+                lineas = [linea for linea in resultado.lineas if linea[0] == EnvioFlexDeduccion.code]
+                costo_envio = next((monto for _code, monto, _concepto in lineas), None)
+                if costo_envio is None:
+                    gauss_status = GaussStatus.PROVISIONAL
+                    provisional_falta = EnvioFlexDeduccion.concepto
+                else:
+                    total_gauss = -costo_envio
             costo_mercaderia = None
             markup_pct = None
             total_tp, markup_tp = None, None
