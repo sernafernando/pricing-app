@@ -306,8 +306,8 @@ export default function Conversacion({ chatId, ahora, fila = null, onCambio, onV
   // asked for. Its link and state stay as `recargar` left them: a row read just before an unlink must not undo it.
   useEffect(() => {
     if (fila?.chat_id !== chatId) return;
-    const { ultimo_mensaje, ultimo, sin_responder_desde, volvio_a_escribir, cerrable, cierre } = fila;
-    const nuevo = { ultimo_mensaje, ultimo, sin_responder_desde, volvio_a_escribir, cerrable, cierre };
+    const { ultimo_mensaje, ultimo, sin_responder_desde, volvio_a_escribir, cierre } = fila;
+    const nuevo = { ultimo_mensaje, ultimo, sin_responder_desde, volvio_a_escribir, cierre };
     setDetalle((actual) => (actual ? { ...actual, chat: { ...actual.chat, ...nuevo } } : actual));
   }, [fila, chatId]);
 
@@ -407,6 +407,7 @@ export default function Conversacion({ chatId, ahora, fila = null, onCambio, onV
   const chat = detalle?.chat;
   const estado = chat && (ESTADOS[chat.estado] || ESTADOS.pendiente);
   const puedeResponder = detalle?.puede_responder === true;
+  const ultimoVisto = mensajes.length > 0 ? Math.max(...mensajes.map((m) => m.id)) : null;
   const infoMensaje = info != null && mensajes.find((m) => m.id === info); // the live one: its times arrive while open
   return (
     <>
@@ -463,7 +464,7 @@ export default function Conversacion({ chatId, ahora, fila = null, onCambio, onV
                     <PanelRightOpen size={18} aria-hidden="true" />
                   </button>
                 )}
-                {detalle.puede_responder && <CierreChat chat={chat} onCambio={recargar} />}
+                {detalle.puede_responder && <CierreChat chat={chat} ultimoVisto={ultimoVisto} onCambio={recargar} />}
               </>
             )}
           </header>

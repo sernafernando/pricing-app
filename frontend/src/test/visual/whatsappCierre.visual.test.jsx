@@ -46,7 +46,7 @@ const chat = (extra) => ({
   ...extra,
 });
 const CHATS = [
-  chat({ chat_id: 1, nombre: 'Martín Rodríguez Demo', linea: 'Línea de Carla', cerrable: true }),
+  chat({ chat_id: 1, nombre: 'Martín Rodríguez Demo', linea: 'Línea de Carla' }),
   chat({ chat_id: 2, telefono: '5491100000718', nombre: 'Lucía', cliente: null, cust_id: null, estado: 'pendiente' }),
   chat({ chat_id: 3, telefono: '5491100000333', nombre: 'Taller Norte', cliente: 'Taller Norte SA', cust_id: 101 }),
 ];
