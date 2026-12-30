@@ -102,9 +102,9 @@ def test_closed_claims_without_their_return(pg_session, monkeypatch):
     row(10)  # just told of: read whole
     pg_session.flush()
     assert pending.due(pg_session, {10: NOW}, NOW) == [10, 3, 9]
-    assert pending.closed_without_return(pg_session, but={10, 3, 9}) == [8, 2, 1]
+    assert pending.closed_without_return(pg_session, but={10, 3, 9}) == [1, 8, 2]
     monkeypatch.setattr(pending, "PAST_ENDINGS", None)  # what changes if the owner says yes to all of them
-    assert pending.closed_without_return(pg_session, but={10, 3, 9}) == [12, 8, 7, 6, 2, 1]
+    assert pending.closed_without_return(pg_session, but={10, 3, 9}) == [12, 7, 6, 1, 8, 2]
 
 
 @pytest.mark.postgres
@@ -257,6 +257,38 @@ def test_when_ml_asks_to_slow_down_the_run_stops_and_waits(job, monkeypatch):
     assert job["run"]().detail == {"skipped": "ml_asked_to_slow_down"} and job["read"] == []
     job["now"] += timedelta(minutes=1)
     assert job["run"]().success and len(job["read"]) == 8
+
+
+@pytest.fixture
+def throttled(job, monkeypatch):
+    """ML answers "too many requests" to every claim in `job["down"]`."""
+    monkeypatch.setattr(
+        module.seriales_claims, "ml_asked_to_slow_down", lambda since: bool(set(job["read"][-1:]) & set(job["down"]))
+    )
+    return job
+
+
+def test_an_endless_slow_down_is_an_outage_and_the_runs_it_skips_say_so_too(throttled):
+    job = throttled
+    job["due"] = job["down"] = list(range(1, 9))
+    outcomes = []
+    for _ in range(120):
+        outcomes.append(job["run"]().success)
+        assert len(job["read"]) <= 1
+        job["now"] += timedelta(minutes=1)
+    assert outcomes.index(False) <= 60 and not any(outcomes[outcomes.index(False) :])
+    job["down"], job["now"] = [], job["now"] + HOUR
+    assert job["run"]().success and len(job["read"]) == 8
+
+
+def test_a_slow_down_while_asking_whether_ml_is_down_counts(job, monkeypatch):
+    job["due"], job["down"], job["control"] = [1, 2, 3], {1, 2, 3}, 50
+    monkeypatch.setattr(module.seriales_claims, "ml_asked_to_slow_down", lambda since: job["read"][-1:] == [50])
+    result = job["run"]()
+    assert job["read"] == [1, 2, 3, 50] and result.detail["slowed_down"] is True
+    job["now"] += timedelta(minutes=1)
+    job["run"]()
+    assert job["read"] == []
 
 
 def test_ml_down_while_completing_the_closed_ones_is_an_outage(job):

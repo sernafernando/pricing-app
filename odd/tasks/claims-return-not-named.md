@@ -21,3 +21,4 @@ Branch `fix/claims-return-not-named` from main; one PR, no migration. Tests: `ha
 - CORRECTION: the open ones are read whole, so a claim ML already closed is stored as closed. That moves the cards of Reclamos ML and, in Ventas ML, takes the sale out of "in dispute" (`operation_status.SETTLED_CLAIM_STATUSES`). Said to the orchestrator before offering.
 - "There is none" is asked again after 1 day, doubling up to 7. The waits live in memory: a restart asks once more for all of them.
 - A return stored without its review leaves `read_at` = 1970, so it is read again also when no notice comes.
+- Native review @ac99d6ca5 (resilience, reliability; granted): approved. Fixed after it: an endless 429 is reported as an outage, also in the runs it skips; a 429 while asking whether ML is down counts; the closed ones never read whole go before those ML has no return for, so restarts cannot starve them.

@@ -124,7 +124,8 @@ class MlClaimsReadHandler:
         if not settings.ML_WEBHOOK_DB_URL:
             return JobResult(success=True, detail={"skipped": "ml_webhook_not_configured"})
         if self._slowed_at is not None and self._now() < self._slowed_at + SLOW_DOWN:
-            return JobResult(success=True, detail={"skipped": "ml_asked_to_slow_down"})
+            detail = {"skipped": "ml_asked_to_slow_down"}
+            return JobResult(success=not self._down, detail=detail, error=self._outage() if self._down else None)
         self._slowed_at = None
         noticed = self._notices.read(self._engine(), settings.ML_CLAIMS_READ_SINCE)
         with self._session_factory() as db:
@@ -171,13 +172,16 @@ class MlClaimsReadHandler:
                 times = self._unanswered.add(claim_id, started, noticed.get(claim_id))
                 logger.warning("[ml_claims.read] the return of claim %s unanswered, %s in a row", claim_id, times)
         in_doubt = len(self._failing) >= STOP_AFTER and (failed or not self._down)
-        if (
-            in_doubt and self._slowed_at is None and not ctx.stop_requested() and self._now() < ctx.deadline
-        ):  # if not now, in the next run
+        if in_doubt and self._slowed_at is not None:  # nothing answered since, and it is no time to ask for more
+            self._down = True
+        elif in_doubt and not ctx.stop_requested() and self._now() < ctx.deadline:  # if not now, in the next run
+            started = self._now()
             if self._answers_another(set(due)):  # those claims are the ones without an answer, not ML
                 self._ml_answers()
             else:
                 self._down = True
+            if seriales_claims.ml_asked_to_slow_down(started):
+                self._slowed_at = started
         detail = {
             "due": len(due),
             "waiting_retry": len(due) - len(ready),
@@ -189,9 +193,10 @@ class MlClaimsReadHandler:
         }
         if not self._down:
             return JobResult(success=True, detail=detail)
-        return JobResult(
-            success=False, detail=detail, error=f"{len(self._failing)} claims not read, none answered since"
-        )
+        return JobResult(success=False, detail=detail, error=self._outage())
+
+    def _outage(self) -> str:
+        return f"{len(self._failing)} claims not read, none answered since"
 
     def _ml_answers(self) -> None:
         if self._down:

@@ -89,12 +89,13 @@ def due(db: Session, noticed: dict[int, datetime], now: datetime) -> list[int]:
 
 
 def closed_without_return(db: Session, but: set[int]) -> list[int]:
-    """Closed claims with no return stored, the newest first: of those never read whole, only `PAST_ENDINGS`."""
+    """Closed claims with no return stored. First those never read whole, only `PAST_ENDINGS`: they run out, while the
+    ones ML has no return for only grow, and are all asked again after a restart. Of each, the newest first."""
     R = RmaClaimML
     rows = db.query(R.claim_id).filter(R.status == "closed", R.return_status.is_(None))
     if PAST_ENDINGS is not None:
         rows = rows.filter(or_(R.read_at.isnot(None), R.resolution_reason.in_(sorted(PAST_ENDINGS))))
-    return [claim_id for (claim_id,) in rows.order_by(R.claim_id.desc()) if claim_id not in but]
+    return [claim_id for (claim_id,) in rows.order_by(R.read_at.isnot(None), R.claim_id.desc()) if claim_id not in but]
 
 
 def last_read(db: Session, but: set[int]) -> int | None:
