@@ -891,14 +891,20 @@ export default function TabEnviosFlex({ operador = null, fecha = '', envio = '' 
   const guardarVisitaCobrada = async (shippingId, visitaCobrada) => {
     setActualizando(prev => new Set([...prev, shippingId]));
     try {
-      await api.put(`/etiquetas-envio/${shippingId}/visita-cobrada`, {
+      const { data } = await api.put(`/etiquetas-envio/${shippingId}/visita-cobrada`, {
         visita_cobrada: visitaCobrada,
         operador_id: operador?.operadorActivo?.id,
       });
       setEtiquetas(prev =>
         prev.map(e =>
           e.shipping_id === shippingId
-            ? { ...e, visita_cobrada: visitaCobrada, costo_envio: visitaCobrada ? e.costo_si_se_cobra : 0 }
+            ? {
+                ...e,
+                visita_cobrada: visitaCobrada,
+                visita_cobrada_at: data.visita_cobrada_at,
+                visita_cobrada_usuario_nombre: data.visita_cobrada_usuario_nombre,
+                costo_envio: visitaCobrada ? e.costo_si_se_cobra : 0,
+              }
             : e
         )
       );

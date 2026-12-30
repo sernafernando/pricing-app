@@ -11,6 +11,7 @@ import pytest
 from openpyxl import load_workbook
 
 from app.mcp.lectura import LECTURA
+from app.mcp.tools import drop_costs
 from app.models.etiqueta_envio import EtiquetaEnvio
 from app.models.ml_orders_ops import MlOrdersOps, MlShipmentOps
 from app.models.ml_payments import MlPaymentOps
@@ -150,10 +151,12 @@ def test_tick_change_and_back_to_what_ml_says(client, auth_headers, envios, db) 
     r = _tildar(client, auth_headers, SIN_VISITA, True, envios)
     assert r.status_code == 200, r.text
     assert r.json()["visita_cobrada"] is True
+    dicho = {c: r.json()[c] for c in ("visita_cobrada_at", "visita_cobrada_usuario_nombre")}
     assert guardado(SIN_VISITA) == (True, True, True)
     assert _costos(client, auth_headers)[SIN_VISITA] == COSTO
     fila = _lista(client, auth_headers)[SIN_VISITA]
     assert fila["visita_cobrada_at"] and fila["visita_cobrada_usuario_nombre"]
+    assert {c: fila[c] for c in dicho} == dicho
 
     # Back to ML's own answer: nobody decided, so a later visit counts by itself.
     assert _tildar(client, auth_headers, SIN_VISITA, False, envios).json()["visita_cobrada"] is False
@@ -195,6 +198,9 @@ def test_who_can_tick(client, auth_headers, envios, permisos, db) -> None:
 
 
 def test_the_mcp_tool_hides_the_same_money_and_people() -> None:
+    assert drop_costs([{"costo_envio": 0, "costo_si_se_cobra": 1500, "flex_cancelado": True}]) == [
+        {"flex_cancelado": True}
+    ]
     entrada = LECTURA["logistica_etiquetas_envio"]
     assert entrada.permiso_costos == "envios_flex.config"
     assert "visita_cobrada_usuario_nombre" in entrada.drop_keys

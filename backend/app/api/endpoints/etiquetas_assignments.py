@@ -406,7 +406,18 @@ def set_visita_cobrada(
         db.commit()
         sse_publish_bg("etiquetas:changed", {"hint": "reload"})
 
-    return {"ok": True, "shipping_id": shipping_id, "visita_cobrada": nuevo}
+    de_una_persona = etiqueta.visita_cobrada is not None
+    return {
+        "ok": True,
+        "shipping_id": shipping_id,
+        "visita_cobrada": nuevo,
+        "visita_cobrada_at": str(etiqueta.visita_cobrada_at) if de_una_persona else None,
+        "visita_cobrada_usuario_nombre": db.query(Usuario.nombre)
+        .filter(Usuario.id == etiqueta.visita_cobrada_usuario_id)
+        .scalar()
+        if de_una_persona
+        else None,
+    }
 
 
 @router.put(

@@ -235,7 +235,6 @@ def listar_etiquetas(
     if upload_batch_id is not None:
         del_rango.append(EtiquetaEnvio.upload_batch_id == upload_batch_id)
     ids_fecha_sub = db.query(EtiquetaEnvio.shipping_id).filter(*del_rango).scalar_subquery()
-    cancelados = cancelados_de_etiquetas(db, *del_rango)
 
     soh_sub = _soh_status_subquery(db, shipping_ids_sub=ids_fecha_sub)
     manual_soh_sub = _manual_soh_status_subquery(db, shipping_ids_sub=ids_fecha_sub)
@@ -639,9 +638,11 @@ def listar_etiquetas(
         query = query.limit(page_size).offset(offset)
 
     if page is None:
-        return _lista_completa(query, cancelados)
+        return _lista_completa(query, cancelados_de_etiquetas(db, *del_rango))
 
-    items = [_etiqueta_response(row, cancelados) for row in query.all()]
+    rows = query.all()
+    cancelados = cancelados_de_etiquetas(db, EtiquetaEnvio.shipping_id.in_([row.shipping_id for row in rows]))
+    items = [_etiqueta_response(row, cancelados) for row in rows]
 
     return EtiquetaPaginatedResponse(
         items=items,

@@ -66,6 +66,7 @@ describe('Envíos Flex: cancelled and not delivered', () => {
   });
 
   it('ticking counts the cost in the row and in the total, and says who did it', async () => {
+    api.put.mockResolvedValue({ data: { ok: true, visita_cobrada_at: '2026-12-30T10:00:00-03:00', visita_cobrada_usuario_nombre: 'Persona Admin' } });
     abrir();
     fireEvent.click(await tilde(SIN_VISITA));
     await waitFor(() => expect(api.put).toHaveBeenCalledWith(
@@ -74,6 +75,7 @@ describe('Envíos Flex: cancelled and not delivered', () => {
     await waitFor(async () => expect(within(await fila(SIN_VISITA)).getByText('$4.280')).toBeInTheDocument());
     expect(await tilde(SIN_VISITA)).toBeChecked();
     expect(screen.getByText('$13.560')).toBeInTheDocument();
+    expect((await tilde(SIN_VISITA)).closest('label')).toHaveAttribute('title', expect.stringMatching(/^Lo decidió Persona Admin el 30\/12/));
   });
 
   it('leaves the row as it was when the server refuses', async () => {
