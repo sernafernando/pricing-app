@@ -226,4 +226,6 @@ En pantallas anchas, cada usuario acomoda la bandeja a su gusto y la encuentra i
 
 ## Cerrar un chat sin responder
 
-En un chat sin responder, arriba de la conversación están **Contactado por mail** (lo resolviste por mail) y **Listo (no requiere respuesta)** (un "gracias", un "ok"). Cualquiera de los dos lo saca de **Sin responder** y en la lista queda la etiqueta con la marca. **Deshacer** lo vuelve atrás. Es la misma marca que en CRM → Mi día: se ve en las dos pantallas y queda registrado quién y cuándo la puso. Si el cliente vuelve a escribir, el chat vuelve a quedar sin responder.
+Cuando el último mensaje es del cliente, arriba de la conversación están **Contactado por mail** (lo resolviste por mail) y **Listo (no requiere respuesta)** (un "gracias", un "ok"). Aparecen apenas escribe, sin esperar la hora de **Sin responder**. Si lo marcás antes de esa hora, no entra en **Sin responder**; si ya estaba, sale. En la lista queda la etiqueta con la marca. **Deshacer** lo vuelve atrás. Es la misma marca que en CRM → Mi día: se ve en las dos pantallas y queda registrado quién y cuándo la puso. Si el cliente vuelve a escribir, la marca se va y podés volver a cerrarlo.
+
+No aparecen en los chats internos ni en los descartados, ni en la línea de otro vendedor. Hace falta el permiso para responder.

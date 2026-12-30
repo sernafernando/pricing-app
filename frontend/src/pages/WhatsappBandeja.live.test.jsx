@@ -299,9 +299,9 @@ describe('WhatsappBandeja live', () => {
       chat(i + 1, i === 0 ? 'Martín' : `Demo ${i}`, { ultimo_mensaje: new Date(Date.UTC(2026, 11, 3) - i * 60000).toISOString() }),
     );
     server.chats[0].ultimo_mensaje = '2026-11-01T00:00:00Z'; // the open chat is the last row
-    server.chats[0].sin_responder_desde = '2026-11-01T00:00:00Z';
+    server.chats[0].cerrable = true;
     api.put.mockImplementation(async () => {
-      server.chats[0] = { ...server.chats[0], sin_responder_desde: null, nombre: 'Martín cerrado' };
+      server.chats[0] = { ...server.chats[0], cerrable: false, cierre: 'no_correspondia', nombre: 'Martín cerrado' };
       return { data: {} };
     });
     const { user, conv } = await abrir();
@@ -309,6 +309,14 @@ describe('WhatsappBandeja live', () => {
     await user.click(within(conv).getByRole('button', { name: /Listo \(no requiere respuesta\)/ }));
     const lista = screen.getByRole('region', { name: 'Chats' });
     expect(await within(lista).findByRole('button', { name: /Martín cerrado/ })).toBeInTheDocument();
+  });
+
+  it('a new customer message offers the closing buttons at once, without the hour', async () => {
+    const { conv } = await abrir();
+    expect(within(conv).queryByRole('button', { name: 'Contactado por mail' })).not.toBeInTheDocument();
+    server.chats[0] = { ...server.chats[0], cerrable: true };
+    await emit({ chats: [{ chat_id: 1, message_ids: [13], new: true }] });
+    expect(await within(conv).findByRole('button', { name: 'Contactado por mail' })).toBeInTheDocument();
   });
 
   it('a reconnection also drops the last chat that no longer matches', async () => {

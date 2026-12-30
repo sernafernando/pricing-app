@@ -5,14 +5,15 @@ import styles from './WhatsappBandeja.module.css';
 
 
 /**
- * "Contactado por mail" / "Listo (no requiere respuesta)" on an unanswered chat, or its mark and "Deshacer" once
+ * "Contactado por mail" / "Listo (no requiere respuesta)" on a chat whose last message is the customer's
+ * (`cerrable`: from the first minute, before it counts as "Sin responder"), or its mark and "Deshacer" once
  * closed (`PUT /whatsapp/chats/{id}/cierre`). The same mark Mi día sets: closing it here takes it out of "Sin
  * responder" in both; a new message from the customer reopens it.
  */
 export default function CierreChat({ chat, onCambio }) {
   const [guardando, setGuardando] = useState(false);
   const [error, setError] = useState(null);
-  if (!chat.cierre && !chat.sin_responder_desde) return null;
+  if (!chat.cierre && !chat.cerrable) return null;
 
   const marcar = (tipo) => {
     setGuardando(true);

@@ -10,6 +10,7 @@ import pytest
 
 from app.models.auditoria import Auditoria, TipoAccion
 from app.models.crm_clasificacion import CrmClasificacion
+from app.services import whatsapp_bandeja as bandeja_service
 from tests.routers.test_whatsapp_bandeja import CHATS, _ids, bandeja, solo_ver, ver  # noqa: F401 -- fixtures
 
 CIERRE = "/api/whatsapp/chats/{}/cierre"
@@ -115,3 +116,54 @@ def test_a_past_day_marked_from_mi_dia_never_closes_a_newer_message(
     )
     db.flush()
     assert gbp.id in _sin_responder(client, auth_headers)[0]
+
+
+def _row(client, headers, chat):
+    return next(i for i in client.get(CHATS, headers=headers).json()["items"] if i["chat_id"] == chat.id)
+
+
+def _wrote(db, chat, ago: timedelta):
+    chat.last_inbound_at = chat.last_message_at = datetime.now(UTC) - ago
+    db.flush()
+
+
+def test_the_buttons_do_not_wait_an_hour_and_the_marked_chat_never_waits(
+    client, db, auth_headers, bandeja, responde, monkeypatch
+):
+    """Owner (30/12): the last message is the customer's and it cannot be marked. It can, from the first minute; "sin
+    responder" keeps its hour, and a chat marked before it does not enter when the hour passes."""
+    gbp = bandeja["gbp"]
+    _wrote(db, gbp, timedelta(minutes=5))
+    row = _row(client, auth_headers, gbp)
+    assert (row["cerrable"], row["sin_responder_desde"], row["cierre"]) == (True, None, None)
+    assert gbp.id not in _sin_responder(client, auth_headers)[0]
+    assert client.put(CIERRE.format(gbp.id), json={"tipo": "no_correspondia"}, headers=auth_headers).status_code == 200
+    row = _row(client, auth_headers, gbp)
+    assert (row["cerrable"], row["cierre"]) == (False, "no_correspondia")
+    assert client.get(f"{CHATS}/{gbp.id}", headers=auth_headers).json()["chat"]["cerrable"] is False
+    monkeypatch.setattr(bandeja_service, "SIN_RESPONDER", timedelta(0))  # the hour passes
+    ids, count = _sin_responder(client, auth_headers)
+    assert gbp.id not in ids and count == len(ids)
+    # The customer writes again: open, and waiting once its own hour passes.
+    clase = db.query(CrmClasificacion).one()
+    clase.clasificado_at = gbp.last_inbound_at - timedelta(seconds=1)
+    db.flush()
+    row = _row(client, auth_headers, gbp)
+    assert (row["cerrable"], row["cierre"]) == (True, None)
+    assert gbp.id in _sin_responder(client, auth_headers)[0]
+
+
+def test_an_answered_chat_is_not_offered_the_buttons(client, db, auth_headers, bandeja, responde):
+    gbp = bandeja["gbp"]
+    _wrote(db, gbp, timedelta(minutes=5))
+    for answered in (gbp.last_inbound_at, gbp.last_inbound_at + timedelta(minutes=1)):  # the same second counts as ours
+        gbp.last_outbound_at = answered
+        db.flush()
+        assert _row(client, auth_headers, gbp)["cerrable"] is False
+
+
+def test_an_interno_or_a_discarded_chat_is_not_offered_the_buttons(client, auth_headers, bandeja, responde):
+    """As before: neither is ever "sin responder"."""
+    for key in ("interno", "descartado"):
+        assert _row(client, auth_headers, bandeja[key])["cerrable"] is False, key
+    assert _row(client, auth_headers, bandeja["suelto"])["cerrable"] is True

@@ -7,7 +7,7 @@ import CierreChat from './CierreChat';
 
 vi.mock('../../services/api', () => ({ default: { put: vi.fn() } }));
 
-const SIN_RESPONDER = { chat_id: 7, sin_responder_desde: '2026-12-10T12:00:00Z', cierre: null };
+const SIN_RESPONDER = { chat_id: 7, sin_responder_desde: '2026-12-10T12:00:00Z', cerrable: true, cierre: null };
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -29,15 +29,21 @@ describe('CierreChat', () => {
     expect(api.put).toHaveBeenCalledWith('/whatsapp/chats/7/cierre', { tipo: 'no_correspondia' });
   });
 
+  it('offers both before the hour passes, as soon as the customer wrote last', () => {
+    render(<CierreChat chat={{ chat_id: 7, sin_responder_desde: null, cerrable: true, cierre: null }} onCambio={vi.fn()} />);
+    expect(screen.getByRole('button', { name: 'Contactado por mail' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Listo (no requiere respuesta)' })).toBeInTheDocument();
+  });
+
   it('shows the mark of a closed chat and undoes it', async () => {
-    render(<CierreChat chat={{ chat_id: 7, sin_responder_desde: null, cierre: 'no_correspondia' }} onCambio={vi.fn()} />);
+    render(<CierreChat chat={{ chat_id: 7, sin_responder_desde: null, cerrable: false, cierre: 'no_correspondia' }} onCambio={vi.fn()} />);
     expect(screen.getByText('Listo (no requiere respuesta)')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Deshacer' }));
     expect(api.put).toHaveBeenCalledWith('/whatsapp/chats/7/cierre', { tipo: null });
   });
 
   it('shows nothing on an answered chat', () => {
-    const { container } = render(<CierreChat chat={{ chat_id: 7, sin_responder_desde: null, cierre: null }} onCambio={vi.fn()} />);
+    const { container } = render(<CierreChat chat={{ chat_id: 7, sin_responder_desde: null, cerrable: false, cierre: null }} onCambio={vi.fn()} />);
     expect(container).toBeEmptyDOMElement();
   });
 

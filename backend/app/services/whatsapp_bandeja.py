@@ -116,6 +116,7 @@ class ChatBandeja:
     vendedor: Vendedor
     carpeta_id: Optional[int] = None  # the reader's folder (carpetas PR 2); None = the inbox
     etiquetas: List[EtiquetaChat] = field(default_factory=list)  # the globals on it plus the reader's own
+    cerrable: bool = False  # it takes a closing mark: the customer wrote last (no hour to wait) and it has none
     cierre: Optional[str] = None  # contactado_mail / no_correspondia while newer than the customer's last message
     unread: int = 0  # the customer's messages the reader has not seen (up to 100)
     marked_unread: bool = False  # the reader marked it as unread by hand
@@ -229,16 +230,21 @@ def _cierre_vigente():
     )
 
 
-def _condiciones(
-    estado, sm_id, sm_usuario: Optional[int], ahora: datetime, usuario_id: Optional[int] = None
-) -> Dict[str, object]:
-    sin_responder = and_(
+def _closable(estado):
+    """The customer wrote last and nobody closed it: the chat takes "Contactado por mail" / "Listo" from the first
+    minute (owner 30/12). It is "sin responder" once `SIN_RESPONDER` passes; internos and descartados never are."""
+    return and_(
         C.last_inbound_at.isnot(None),
         or_(C.last_outbound_at.is_(None), C.last_inbound_at > C.last_outbound_at),
-        C.last_inbound_at <= ahora - SIN_RESPONDER,
         estado.notin_(("interno", "no_cliente")),
         ~exists(_cierre_vigente()),
     )
+
+
+def _condiciones(
+    estado, sm_id, sm_usuario: Optional[int], ahora: datetime, usuario_id: Optional[int] = None
+) -> Dict[str, object]:
+    sin_responder = and_(_closable(estado), C.last_inbound_at <= ahora - SIN_RESPONDER)
     return {
         # The user's customers and line (his GBP vendedor), plus the chats last handed off to him (W4).
         "mios": or_(
@@ -509,6 +515,7 @@ def _chats(db: Session, filtros, ahora: datetime, *, limit: Optional[int] = None
                 C.last_message_at,
                 C.last_inbound_at,
                 sin_responder.label("sin_responder"),
+                _closable(estado).label("cerrable"),
                 _cierre_vigente().order_by(K.clasificado_at.desc()).limit(1).scalar_subquery().label("cierre"),
                 M.id.label("m_id"),
                 M.from_me,
@@ -541,6 +548,7 @@ def _chats(db: Session, filtros, ahora: datetime, *, limit: Optional[int] = None
             volvio_a_escribir=bool(r.volvio),
             ultimo_mensaje=r.last_message_at,
             sin_responder_desde=r.last_inbound_at if r.sin_responder else None,
+            cerrable=bool(r.cerrable),
             cierre=r.cierre,
             ultimo=_ultimo(r) if r.m_id is not None else None,
             cust_id=r.cust_id,
