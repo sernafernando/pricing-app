@@ -22,6 +22,7 @@ import pytest
 from app.models.ml_ads import MlAdsCampaignContribution
 from app.models.ml_coupon_campaign import MlCouponCampaign
 from app.models.ml_order_discounts import MlOrderDiscountLine
+from app.models.ml_order_items_ops import MlOrderItemOps
 from app.models.ml_order_metrics import MlOrderMetrics
 from app.models.ml_payments import MlPaymentCharge
 from app.models.ml_tienda_oficial import MlTiendaOficial
@@ -33,6 +34,7 @@ from tests.integration.test_ml_metricas_board_router import (  # noqa: F401 -- f
     _pub,
     bg_sessions,
 )
+from tests.integration import test_ml_metricas_board_sell_in_out_router as sell_seed
 from tests.integration.test_ml_metricas_board_tplink_solo_router import _all_keys
 from tests.services.ml_daily_metrics.seed import Line, seed_sale
 
@@ -176,6 +178,27 @@ class TestWithTheProfitView:
         assert rows["11"]["total_gauss"] == 70.0
         assert rows["11"]["cupones"] == {"cupon_aportes": 10.0, "total_gauss": 80.0, "markup_pct": 160.0}
         assert rows["12"]["cupones"]["total_gauss"] == 35.0
+
+    def test_the_total_starts_from_the_one_with_sell_out_in_both_cost_modes(
+        self, client, admin_auth_headers, db, admin_user
+    ) -> None:
+        """Owner 30/12: "el total con sell out - cupones en cupones": 11 also has a sell out of 5."""
+        sell_seed._USUARIO[0] = admin_user.id
+        ref = db.query(MlOrderItemOps.id).filter(MlOrderItemOps.mla_id == "MLA1").scalar()
+        sell_seed._consumos(db, ref, sell_out=[(sell_seed._campana(db, "ARS"), "5", None)])
+        db.commit()
+
+        for params, row, kpis in (
+            # Our costs: 30 + 5 + 10 over 100; both sales, 80 over 200.
+            ({}, (45.0, 45.0), (80.0, 40.0)),
+            # "Costos TP": 11 is a TP sale, 70 + 5 + 10 over its TP cost of 50; both, 120 over 150.
+            ({"costos_tp": "true"}, (85.0, 170.0), (120.0, 80.0)),
+        ):
+            body = _get(client, admin_auth_headers, **params)
+            for shown, expected in ((_by_key(body)["11"], row), (body["kpis"], kpis)):
+                card = shown["cupones"]
+                assert (card["total_gauss"], card["markup_pct"]) == expected
+                assert card["total_gauss"] == shown["sell_in_out"]["total_gauss"] + card["cupon_aportes"]
 
     @pytest.mark.parametrize(
         ("sort", "params"),

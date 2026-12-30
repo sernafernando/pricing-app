@@ -179,8 +179,9 @@ class TestBoardCupones:
 
         # 31 sells in the Gauss store: unchanged.
         assert rows["31"].total_gauss_cupones == _d("31.00")
-        # 32 sells in the TP store without a TP cost: no TP profit is counted, so its aporte is not either.
+        # 32 sells in the TP store without a TP cost: no TP profit is counted, so neither are its sell out nor its aporte.
         assert (rows["32"].tg, rows["32"].cupon_aportes) == (_d("0"), _d("0"))
+        assert (rows["32"].total_gauss_cupones, rows["32"].markup_cupones) == (_d("0"), None)
 
 
 @pytest.mark.postgres
