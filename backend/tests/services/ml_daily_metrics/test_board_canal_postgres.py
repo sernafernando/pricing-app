@@ -1096,7 +1096,11 @@ def test_the_ranking_alone_answers_the_same_rows(client, db, monkeypatch, canal,
     params = {"canal": canal, "sort": sort, "sort_dir": "desc"}
 
     whole = _get(client, f"{URL}/ranking-marcas", **params)
-    assert len(aportes) == (0 if canal == "fuera" else 1)
+    # Two different reads, each made once: the period compared with, for the KPIs' "c/ SO y cupones" change against it
+    # (#2999), and the period asked for, for its figures.
+    since, until = (date.fromisoformat(whole["period"][key]) for key in ("date_from", "date_to"))
+    compared = (since - (until - since) - timedelta(days=1), since - timedelta(days=1))
+    assert aportes == ([] if canal == "fuera" else [compared, (since, until)])
     if canal != "fuera":
         assert sum(row["cupones"]["cupon_aportes"] for row in whole["rows"]) == 5
     aportes.clear()
