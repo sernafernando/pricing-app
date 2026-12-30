@@ -1,0 +1,189 @@
+"""What ML does not answer never erases what `rma_claims_ml` already has.
+
+The claims reader makes one call for the claim and up to seven more. Any of them can fail, and ml-webhook's proxy answers
+200 with ML's error in the body, so a failure can look like an answer."""
+
+from contextlib import contextmanager
+
+import httpx
+import pytest
+
+import app.routers.seriales_claims as claims
+from app.models.rma_claim_ml import RmaClaimML
+
+CLAIM = "5000000001"
+ERROR = {"code": 404, "error": "not_found_error", "message": "not found", "cause": None}
+
+
+def _answers(status: str = "opened", **changes) -> dict:
+    base = {
+        "": {
+            "id": int(CLAIM),
+            "type": "returns",
+            "stage": "claim",
+            "status": status,
+            "reason_id": "PDD1",
+            "resource_id": 2000000000000001,
+            "related_entities": ["return", "change"],
+            "last_updated": "2026-12-01T10:00:00.000-03:00",
+        },
+        "detail": {"title": "Title", "description": "Text", "problem": "Problem", "action_responsible": "seller"},
+        "reason": {
+            "name": "broken",
+            "detail": "It arrived broken",
+            "settings": {"rules_engine_triage": ["defective"], "expected_resolutions": ["refund"]},
+        },
+        "expected-resolutions": [{"player_role": "complainant", "expected_resolution": "refund"}],
+        "returns": {
+            "id": 77,
+            "status": "delivered",
+            "subtype": "return_total",
+            "status_money": "refunded",
+            "refund_at": "shipped",
+            "shipments": [{"status": "delivered", "tracking_number": "T1", "destination": {"name": "seller_address"}}],
+        },
+        "changes": {"change_type": "replace", "status": "opened"},
+        "messages": [
+            {"message": "Hello", "date_created": "2026-12-01"},
+            {"message": "Bye", "date_created": "2026-12-02"},
+        ],
+        "affects-reputation": {"affects_reputation": "affected", "has_incentive": True},
+    }
+    return {**base, **changes}
+
+
+@pytest.fixture
+def ml(monkeypatch, db):
+    """`ml(...)` sets ML's answers and reads the claim, as opening it on the screen does."""
+    current: dict = {}
+
+    class FakeClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def get(self, url, params=None):
+            resource = params["resource"]
+            key = "reason" if "/reasons/" in resource else resource.split(f"/claims/{CLAIM}")[-1].strip("/")
+            answer = current[key]
+            if isinstance(answer, Exception):
+                raise answer
+            if isinstance(answer, int):
+                return httpx.Response(answer, text="error")
+            return httpx.Response(200, json=answer)
+
+    @contextmanager
+    def session():
+        yield db
+        db.flush()
+
+    monkeypatch.setattr(claims.httpx, "Client", FakeClient)
+    monkeypatch.setattr(claims, "get_background_db", session)
+
+    def read(**changes):
+        current.clear()
+        current.update(_answers(**changes))
+        return claims._enrich_claim_via_http_attempt(CLAIM)
+
+    return read
+
+
+def _row(db) -> RmaClaimML:
+    db.expire_all()
+    return db.query(RmaClaimML).filter(RmaClaimML.claim_id == int(CLAIM)).one()
+
+
+RETURN_COLUMNS = ("return_data", "return_status", "return_shipment_status", "return_destination", "return_tracking")
+FAILURES = [pytest.param(502, id="status"), pytest.param(ERROR, id="error-in-a-200")]
+
+
+@pytest.mark.parametrize("failure", [*FAILURES, pytest.param(ValueError("x"), id="exception")])
+def test_an_unanswered_return_keeps_the_stored_one(ml, db, failure):
+    ml()
+    before = {column: getattr(_row(db), column) for column in RETURN_COLUMNS}
+    assert before["return_data"]["status_money"] == "refunded" and before["return_tracking"] == "T1"
+
+    shown = ml(status="closed", returns=failure)
+
+    row = _row(db)
+    assert {column: getattr(row, column) for column in RETURN_COLUMNS} == before
+    assert row.status == "closed"  # what ML did answer is saved
+    assert shown.claim_return.status_money == "refunded"  # and the screen shows the return too
+
+
+@pytest.mark.parametrize("failure", FAILURES)
+@pytest.mark.parametrize(
+    "call, columns",
+    [
+        ("detail", ("detail_title", "detail_description", "detail_problem", "action_responsible", "raw_detail")),
+        ("reason", ("reason_detail", "triage_tags", "expected_resolutions", "raw_reason")),
+        ("expected-resolutions", ("expected_resolutions_detail",)),
+        ("changes", ("change_data",)),
+        ("messages", ("messages_total",)),
+        ("affects-reputation", ("affects_reputation", "has_incentive")),
+    ],
+)
+def test_no_other_unanswered_call_erases(ml, db, call, columns, failure):
+    ml()
+    before = {column: getattr(_row(db), column) for column in columns}
+    assert None not in before.values()
+    ml(**{call: failure})
+    assert {column: getattr(_row(db), column) for column in columns} == before
+
+
+def test_an_answer_still_replaces_what_was_stored(ml, db):
+    ml()
+    ml(
+        returns={"id": 77, "status": "cancelled", "status_money": "available", "shipments": []},
+        detail={"title": "New", "description": None, "problem": None, "action_responsible": None},
+        messages=[],
+    )
+    row = _row(db)
+    assert row.return_data["status_money"] == "available" and row.return_status == "cancelled"
+    assert row.return_tracking is None
+    assert (row.detail_title, row.detail_description, row.action_responsible) == ("New", None, None)
+    assert row.messages_total == 0
+
+
+def test_a_closed_claim_does_not_keep_who_had_to_act(ml, db):
+    ml()
+    ml(status="closed", detail=502)
+    row = _row(db)
+    assert row.action_responsible is None and row.detail_title == "Title"
+
+
+def test_the_texts_of_another_reason_are_not_kept(ml, db):
+    ml()
+    ml(**{"": {**_answers()[""], "reason_id": "PNR2"}, "reason": 502})
+    row = _row(db)
+    assert row.reason_id == "PNR2" and row.triage_tags is None and row.raw_reason is None
+    assert row.reason_detail == "Problem"
+
+
+def test_the_summary_of_ml_webhook_does_not_erase_the_full_reading(ml, db):
+    ml()
+    claims._save_claim_to_cache(
+        claims._build_claim_from_enriched_extra(
+            {"claim_id": int(CLAIM), "status": "closed", "reason_id": "PDD1", "resource_id": 2000000000000001}
+        )
+    )
+    row = _row(db)
+    assert row.status == "closed" and row.return_status == "delivered"
+    assert row.raw_claim["id"] == int(CLAIM) and row.raw_detail["title"] == "Title"
+
+
+@pytest.mark.parametrize("failure", FAILURES)
+def test_a_claim_ml_does_not_answer_is_not_a_claim(ml, db, failure):
+    ml()
+    assert ml(**{"": failure}) is None
+    assert _row(db).status == "opened"
+
+
+def test_a_new_claim_whose_return_fails_is_saved_without_it(ml, db):
+    assert ml(returns=502).claim_return is None
+    assert _row(db).return_data is None
