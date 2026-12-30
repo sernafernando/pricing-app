@@ -8,6 +8,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import ProductPanel from './ProductPanel';
+import { CostosTpContext } from './costosTp';
 import useProductPanel from './panel/useProductPanel';
 import ProductoMLAsPanel from '../promociones/ProductoMLAsPanel';
 import { productosAPI } from '../../services/api';
@@ -44,12 +45,12 @@ const pricesMounts = vi.hoisted(() => ({ count: 0 }));
 vi.mock('../pricing/ProductPrices', async () => {
   const { useEffect } = await import('react');
   return {
-    default: function ProductPricesMock({ productItemId, permissions, showCost, readAgain }) {
+    default: function ProductPricesMock({ productItemId, permissions, showCost, readAgain, costoTp }) {
       useEffect(() => {
         pricesMounts.count += 1;
       }, []);
       return (
-        <div data-testid="product-prices" data-read-again={readAgain}>
+        <div data-testid="product-prices" data-read-again={readAgain} data-costo-tp={costoTp?.estado}>
           {`prices of ${productItemId}, cost ${showCost ? 'shown' : 'hidden'}, clasica ${permissions.canEditClasica ? 'editable' : 'read-only'}`}
         </div>
       );
@@ -178,6 +179,36 @@ function renderPanel({ state = hookState(), productKey = '4101', ...props } = {}
 }
 
 const figures = () => screen.queryByRole('region', { name: 'Cifras' });
+
+describe('Precios with "Costos TP" on', () => {
+  const NOTE = /Ninguna de las publicaciones cargadas es de la tienda TP-Link/;
+  const open = (items, on = true) => {
+    granted = new Set(['productos.ver', 'productos.editar_precio_clasica']);
+    productosAPI.getProductoTree.mockResolvedValue({ data: { item_id: 4101, tree: { level: 0, kind: 'producto', children: [] } } });
+    useProductPanel.mockReturnValue(hookState({ items }));
+    render(
+      <CostosTpContext.Provider value={on}>
+        <ProductPanel filters={FILTERS} productKey="4101" canSeeSales canSeeMargin onClose={vi.fn()} onSelectItem={vi.fn()} />
+      </CostosTpContext.Provider>,
+    );
+    return screen.getByTestId('product-prices');
+  };
+
+  it.each(['ok', 'sin_costo', 'no_leido'])('gives the prices the cost its TP store publication brings (%s)', (estado) => {
+    expect(open([ITEMS[0], { ...ITEMS[1], costo_tp: { estado } }])).toHaveAttribute('data-costo-tp', estado);
+    expect(screen.queryByText(NOTE)).not.toBeInTheDocument();
+  });
+
+  it('says why there is no Costo TP when no loaded publication is of the TP store', () => {
+    expect(open(ITEMS)).not.toHaveAttribute('data-costo-tp');
+    expect(screen.getByText(NOTE)).toBeInTheDocument();
+  });
+
+  it('off, says nothing', () => {
+    open(ITEMS, false);
+    expect(screen.queryByText(NOTE)).not.toBeInTheDocument();
+  });
+});
 
 describe('ProductPanel', () => {
   beforeEach(() => {

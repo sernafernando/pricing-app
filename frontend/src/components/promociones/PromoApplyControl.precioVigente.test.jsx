@@ -9,6 +9,7 @@ import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import PromoApplyControl from './PromoApplyControl';
 import { promocionesAPI } from '../../services/api';
+import { CostosTpContext } from '../publicacionesMl/costosTp';
 
 vi.mock('../../services/api', () => ({
   promocionesAPI: {
@@ -63,6 +64,21 @@ async function clickApplyAndConfirm(user) {
 describe('PromoApplyControl — apply at the price the operator saw', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+  });
+
+  it.each([
+    [false, /-7[.,]5\d*\s?%(?! s\/ Costo SI)/],
+    [true, /-7[.,]5\d*\s?% s\/ Costo SI/],
+  ])('the markup of a changed price names the costo SI only with "Costos TP" on (%s)', async (on, text) => {
+    const user = userEvent.setup();
+    promocionesAPI.postPromocionItem.mockRejectedValue(priceChanged409());
+    const { container } = render(
+      <CostosTpContext.Provider value={on}>
+        <PromoApplyControl mla="MLA1" promotion={smartPromo()} />
+      </CostosTpContext.Provider>,
+    );
+    await clickApplyAndConfirm(user);
+    await waitFor(() => expect(container.textContent).toMatch(text));
   });
 
   it.each(['SMART', 'PRE_NEGOTIATED', 'PRICE_MATCHING'])(

@@ -197,6 +197,11 @@ export default function ProductPanel({
   const { summary, items, loading, error, reload, loadMore, hasMore } = useProductPanel(filters, productKey);
   const { tienePermiso } = usePermisos();
   const costosTp = useCostosTp();
+  // "Costos TP" on: the cost its TP store publications bring (same product, same cost), a known one first.
+  const costoTp = ['ok', 'sin_costo', 'no_leido'].reduce(
+    (found, estado) => found ?? items.find((item) => item.costo_tp?.estado === estado)?.costo_tp ?? null,
+    null,
+  );
   // The tree's caches, as Productos keeps them: per panel, keyed by product and filters.
   const mlasCacheRef = useRef(new Map());
   const promosCacheRef = useRef(new Map());
@@ -293,6 +298,11 @@ export default function ProductPanel({
             </>
           ) : activeKey === PRECIOS.key ? (
             <>
+              {costosTp && canSeeMargin && !costoTp && !loading && (
+                <p className={panelStyles.note}>
+                  Ninguna de las publicaciones cargadas es de la tienda TP-Link: acá van solo los markups s/ Costo SI.
+                </p>
+              )}
               <PanelPrices
                 productItemId={productItemId}
                 priceGroup={priceGroup}
@@ -303,7 +313,7 @@ export default function ProductPanel({
                 onWritten={onListReload}
                 showCost={canSeeMargin}
                 // "Costos TP" on: the one its TP store publications bring (same product, same cost).
-                costoTp={items.find((item) => item.costo_tp?.estado === 'ok' || item.costo_tp?.estado === 'sin_costo')?.costo_tp ?? null}
+                costoTp={costoTp}
               />
               {productItemId != null && <ProductEnvioChoice key={`envio-${productItemId}`} productItemId={productItemId} onSaved={onListReload} />}
               <ProductCuotasConfig key={productItemId} productItemId={productItemId} onRecalculated={onPricesChanged} />

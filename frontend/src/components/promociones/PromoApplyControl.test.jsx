@@ -3,6 +3,7 @@ import { render, screen, waitFor, act, fireEvent as fireEventClick } from '@test
 import userEvent from '@testing-library/user-event';
 import PromoApplyControl from './PromoApplyControl';
 import { promocionesAPI } from '../../services/api';
+import { CostosTpContext } from '../publicacionesMl/costosTp';
 
 const mockTienePermiso = vi.fn(() => true);
 
@@ -547,6 +548,24 @@ describe('PromoApplyControl', () => {
       await user.click(screen.getByRole('button', { name: /^aplicar$/i }));
 
       expect(screen.getByLabelText(/precio/i)).toHaveValue(57920.55);
+    });
+
+    it('with "Costos TP" on, asks the preview over it and says the write answers over the costo SI', async () => {
+      const user = userEvent.setup({ delay: null });
+      promocionesAPI.getMarkupParaPrecio.mockResolvedValue({ data: { price: 850, nuestro_markup: 22.5 } });
+      render(
+        <CostosTpContext.Provider value>
+          <PromoApplyControl mla="MLA1" promotion={rangePromo()} />
+        </CostosTpContext.Provider>,
+      );
+
+      await user.click(screen.getByRole('button', { name: /^aplicar$/i }));
+      const input = screen.getByLabelText(/precio/i);
+      await user.clear(input);
+      await user.type(input, '850');
+      await vi.advanceTimersByTimeAsync(400);
+
+      await waitFor(() => expect(promocionesAPI.getMarkupParaPrecio).toHaveBeenCalledWith('MLA1', 850, { costos_tp: true }));
     });
 
     it('fetches and shows the markup for the entered price (debounced)', async () => {
