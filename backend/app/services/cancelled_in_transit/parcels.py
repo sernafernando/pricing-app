@@ -23,7 +23,7 @@ from sqlalchemy import ColumnElement, String, cast, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.core.constants import BUSINESS_TIMEZONE
-from app.models.cancelled_parcel_mark import RETURNED, CancelledParcelMark
+from app.models.cancelled_parcel_mark import COVERED, INVOICED, RETURNED, CancelledParcelMark
 from app.models.document_message import EVENT, DocumentMessage
 from app.models.etiqueta_envio import EtiquetaEnvio
 from app.models.etiqueta_envio_logistica_historial import EtiquetaEnvioLogisticaHistorial
@@ -39,6 +39,7 @@ ZONE = ZoneInfo(BUSINESS_TIMEZONE)
 START = datetime(2026, 12, 28, tzinfo=ZONE)
 
 Exit = Literal["visited", "shipped", "sent", "scan"]
+Delivered = Literal["ml", "shipments"]
 
 
 @dataclass(frozen=True)
@@ -55,6 +56,8 @@ class Parcel:
     left_at: Optional[datetime]
     cancelled_at: Optional[datetime]
     exit: Exit
+    # Who says it was delivered in the end. Only of those already charged: see `find`.
+    delivered: Optional[Delivered]
     # What `etiquetas_envio` says.
     returned_at: Optional[datetime]
     returned_by_id: Optional[int]
@@ -72,12 +75,24 @@ class Parcel:
         return (now.astimezone(ZONE).date() - self.since.astimezone(ZONE).date()).days
 
 
-def find(db: Session, only: Optional[Collection[str]] = None, *, returned: Optional[bool] = None) -> list[Parcel]:
+def is_number(text: str) -> bool:
+    """Of a shipment of ML. `isdigit` alone takes digits that are not 0-9."""
+    return text.isascii() and text.isdigit() and len(text) <= 18
+
+
+def find(
+    db: Session,
+    only: Optional[Collection[str]] = None,
+    *,
+    returned: Optional[bool] = None,
+    delivered: bool = False,
+) -> list[Parcel]:
     """The oldest first. `only`: just those shipments. `returned`: those that came back since `START`, or those that
-    did not."""
+    did not. `delivered`: with those delivered in the end that the messenger was invoiced for, or paid: they do not have
+    to come back, but money already claimed is never hidden."""
     if only is not None and not only:
         return []
-    found = [*_of_ml(db, only, returned), *_of_sales(db, only, returned)]
+    found = [*_of_ml(db, only, returned, delivered), *_of_sales(db, only, returned, delivered)]
     return sorted(found, key=lambda p: (p.since, p.shipping_id))
 
 
@@ -98,6 +113,18 @@ def _came_back(shipping_id: ColumnElement[str], returned: Optional[bool]) -> lis
     return [~marked, EtiquetaEnvio.retornado.is_not(True)]
 
 
+def _not_delivered(
+    shipping_id: ColumnElement[str], status: ColumnElement[Optional[str]], delivered: bool
+) -> ColumnElement[bool]:
+    out = status.is_distinct_from(ENTREGADO)
+    if not delivered:
+        return out
+    charged = select(CancelledParcelMark.shipping_id).where(
+        CancelledParcelMark.kind.in_([INVOICED, COVERED]), CancelledParcelMark.undone_at.is_(None)
+    )
+    return or_(out, shipping_id.in_(charged))
+
+
 # --- ML ------------------------------------------------------------------------------------------------------------
 
 
@@ -105,7 +132,7 @@ def _date(column: ColumnElement, *path: str) -> ColumnElement[Optional[str]]:
     return column[path].as_string()
 
 
-def _of_ml(db: Session, only: Optional[Collection[str]], returned: Optional[bool]) -> list[Parcel]:
+def _of_ml(db: Session, only: Optional[Collection[str]], returned: Optional[bool], delivered: bool) -> list[Parcel]:
     raw = MlShipmentOps.raw_shipment
     shipped, visited, cancelled, not_delivered = (
         _date(raw, "status_history", name)
@@ -115,6 +142,7 @@ def _of_ml(db: Session, only: Optional[Collection[str]], returned: Optional[bool
     query = (
         select(
             MlShipmentOps.shipment_id,
+            MlShipmentOps.status.label("status"),
             MlOrdersOps.order_id,
             MlOrdersOps.pack_id,
             _date(MlOrdersOps.raw_order, "cancel_detail", "date").label("order_cancelled"),
@@ -131,14 +159,14 @@ def _of_ml(db: Session, only: Optional[Collection[str]], returned: Optional[bool
         .where(
             MlOrdersOps.status == CANCELADA,
             MlShipmentOps.logistic_type == MODO_SELF_SERVICE,
-            MlShipmentOps.status.is_distinct_from(ENTREGADO),
+            _not_delivered(shipping_id, MlShipmentOps.status, delivered),
             or_(EtiquetaEnvio.pistoleado_at.is_not(None), shipped.is_not(None), visited.is_not(None)),
             *_came_back(shipping_id, returned),
         )
         .order_by(MlOrdersOps.order_id)
     )
     if only is not None:
-        ids = [int(i) for i in only if i.isdigit() and len(i) <= 18]
+        ids = [int(i) for i in only if is_number(i)]
         if not ids:
             return []
         query = query.where(MlShipmentOps.shipment_id.in_(ids))
@@ -146,7 +174,8 @@ def _of_ml(db: Session, only: Optional[Collection[str]], returned: Optional[bool
     for row in db.execute(query):
         rows.setdefault(row.shipment_id, []).append(row)
     # An order of the shipment still alive, and it has to be delivered.
-    out = envios_cancelados_sin_entregar(db, rows)
+    cancelled_out = envios_cancelados_sin_entregar(db, rows)
+    out = [i for i, of in rows.items() if i in cancelled_out or of[0].status == ENTREGADO]
     carriers = _carriers(db, [rows[i][0].EtiquetaEnvio for i in out])
     return [_parcel_of_ml(rows[i], carriers) for i in out]
 
@@ -169,6 +198,7 @@ def _parcel_of_ml(rows: list, carriers: dict[str, tuple[Optional[int], Optional[
         left_at=scanned or shipped or visited,
         cancelled_at=max(cancelled, default=None) or _moment(first.cancelled) or _moment(first.not_delivered),
         exit="visited" if visited else "shipped" if shipped else "scan",
+        delivered="ml" if first.status == ENTREGADO else None,
     )
 
 
@@ -182,7 +212,7 @@ def _moment(value: Optional[str]) -> Optional[datetime]:
 # --- Ventas por fuera ----------------------------------------------------------------------------------------------
 
 
-def _of_sales(db: Session, only: Optional[Collection[str]], returned: Optional[bool]) -> list[Parcel]:
+def _of_sales(db: Session, only: Optional[Collection[str]], returned: Optional[bool], delivered: bool) -> list[Parcel]:
     annulled = (
         select(func.max(DocumentMessage.created_at))
         .where(
@@ -199,11 +229,11 @@ def _of_sales(db: Session, only: Optional[Collection[str]], returned: Optional[b
         .outerjoin(Operador, Operador.id == EtiquetaEnvio.pistoleado_operador_id)
         .where(
             VentaPedido.estado == ANULADO,
-            func.coalesce(EtiquetaEnvio.manual_status, "") != ENTREGADO,
+            _not_delivered(EtiquetaEnvio.shipping_id, EtiquetaEnvio.manual_status, delivered),
             or_(
                 EtiquetaEnvio.pistoleado_at.is_not(None),
                 EtiquetaEnvio.pistoleado_bultos.is_not(None),
-                EtiquetaEnvio.manual_status == "shipped",
+                EtiquetaEnvio.manual_status.in_(["shipped", ENTREGADO]),
             ),
             *_came_back(EtiquetaEnvio.shipping_id, returned),
         )
@@ -221,7 +251,8 @@ def _of_sales(db: Session, only: Optional[Collection[str]], returned: Optional[b
             **_of_label(label, operator, carriers),
             left_at=aware(label.pistoleado_at),
             cancelled_at=aware(cancelled_at),
-            exit="sent" if label.manual_status == "shipped" else "scan",
+            exit="scan" if label.manual_status not in ("shipped", ENTREGADO) else "sent",
+            delivered="shipments" if label.manual_status == ENTREGADO else None,
         )
         for label, operator, cancelled_at in rows
     ]

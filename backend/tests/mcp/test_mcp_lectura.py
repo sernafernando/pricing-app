@@ -1522,6 +1522,16 @@ def test_the_envios_flex_listing_drops_staff_names(mcp_client, mcp_user, rol_adm
     assert set(personal) <= set(lectura.LECTURA["logistica_etiquetas_envio"].drop_keys)
 
 
+def test_cancelled_in_transit_drops_who_scanned_or_marked_it():
+    # The same people Envíos Flex drops, here inside each mark.
+    mark = {"at": "2026-12-30", "by": "Persona Demo"}
+    parcel = {"shipping_id": "1", "scanned_by": "Persona Demo", "lost": mark, "back": {**mark, "was_lost": mark}}
+    board = {"parcels": [parcel], "loose": [{"id": 1, **mark}], "total": 1}
+    seen = tools.drop_keys(board, lectura.LECTURA["logistica_canceladas_en_viaje"].drop_keys)
+    assert "Persona Demo" not in str(seen)
+    assert seen["parcels"][0]["back"]["was_lost"] == {"at": "2026-12-30"}
+
+
 def _colecta(n):
     return [{"shipping_id": i, "mlreceiver_name": f"Destinatario {i}"} for i in range(n)]
 

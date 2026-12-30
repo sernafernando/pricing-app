@@ -10,9 +10,11 @@ from pydantic import BaseModel, Field, StringConstraints
 View = Literal["waiting", "back", "lost", "old", "loose", "open"]
 Method = Literal["label", "typed", "serial", "ean", "by_hand", "shipments"]
 Condition = Literal["empty", "broken", "incomplete", "wrong_product", "other_serial"]
-Note = Annotated[str, StringConstraints(strip_whitespace=True, max_length=1000)]
-Code = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
-ShippingId = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=50)]
+# Postgres does not store it.
+_NO_NUL = r"^[^\x00]*$"
+Note = Annotated[str, StringConstraints(strip_whitespace=True, max_length=1000, pattern=_NO_NUL)]
+Code = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200, pattern=_NO_NUL)]
+ShippingId = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=50, pattern=_NO_NUL)]
 
 
 class CarrierOut(BaseModel):
@@ -57,6 +59,9 @@ class ParcelOut(BaseModel):
     cancelled_at: Optional[datetime] = None
     days: int
     exit: Literal["visited", "shipped", "sent", "scan"] = Field(description="scan: only our scan says it left")
+    delivered: Optional[Literal["ml", "shipments"]] = Field(
+        None, description="Delivered in the end, by ML or by Envíos, after the messenger was charged: to be settled"
+    )
     old: bool
     suggest_lost: bool
     back: Optional[BackOut] = None
@@ -126,6 +131,7 @@ class AnswerOut(BaseModel):
     parcel: Optional[ParcelOut] = None
     choices: list[ParcelOut] = []
     method: Optional[Method] = Field(None, description="To send back with the choice")
+    maybe_another_box: bool = Field(False, description="An EAN taken for the parcel just read; alone, it asks which")
     can_mark: bool = Field(False, description="not_cancelled: it has a label to mark as Retornado")
     shipping_id: Optional[str] = Field(None, description="not_cancelled: which one")
 

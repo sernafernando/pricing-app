@@ -39,7 +39,9 @@ Muestra los paquetes de ventas canceladas que tiene la mensajería y tienen que 
 2. **La serie del producto.** También queda anotado en el momento. Si el envío lleva varias unidades, dice **Van 1 de 2** y sigue en la lista hasta que leas todas.
 3. **El EAN.** Dice qué producto es, pero no de qué venta vino: siempre tenés que elegir el envío. Podés filtrar por **¿Quién lo trajo?**
 
-Si después de la etiqueta pistoleás la serie, la app confirma que es la misma unidad que salió. Si es otra, avisa en rojo y no anota nada hasta que toques **Volvió con otra serie**.
+Si después de la etiqueta pistoleás la serie, la app confirma que es la misma unidad que salió. Si después de la etiqueta leés un EAN, la app lo toma como de ese mismo paquete: si ya estás con otra caja, tocá **Es otra caja** y elegí el envío.
+
+Si la serie es otra, avisa en rojo y no anota nada hasta que toques **Volvió con otra serie**.
 
 Si pistoleás el siguiente antes de que termine de anotar el anterior, avisa **No se leyó** con ese código: pistolealo de nuevo.
 
@@ -56,6 +58,8 @@ Si el paquete vino mal, tocá **Vino vacía, rota o incompleta** después de lee
 - **Ver viejas**: lo que ya estaba afuera antes del 28/12/2026. Es solo para consultar, porque puede haber vuelto sin que nadie lo marcara. No cuenta en los totales. Si uno aparece, pistolealo igual.
 
 **Para reclamarle a la mensajería**, en **Extraviados** tildá uno o varios y marcá **Facturado a la mensajería** cuando le pasaste la factura, y **Cubierto** cuando lo pagaron. Arriba dice cuántos quedan por reclamar de cada una. Si uno ya facturado o cubierto aparece, se anota que volvió y la app avisa que hay que arreglarlo con la mensajería. Esos se ven en **Volvieron** con el filtro **A arreglar con la mensajería**, y salen de ahí cuando quitás la marca.
+
+Si Mercado Libre dice que se entregó uno que ya estaba facturado o cubierto, queda primero en **Extraviados** con ese aviso, para arreglarlo con la mensajería. Sale de la lista cuando tocás **Quitar Facturado** o **Quitar Cubierto**.
 
 ## Filtros y columnas
 

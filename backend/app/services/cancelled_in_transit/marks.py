@@ -174,7 +174,11 @@ def charge(db: Session, shipping_ids: Collection[str], kind: str, on: bool, user
         mine = CancelledParcelMark.shipping_id.in_(shipping_ids)
         return _undo(db, user_id, mine, CancelledParcelMark.kind == kind)
     marks = live(db, shipping_ids)
-    waiting = {p.shipping_id for p in parcels.find(db, set(shipping_ids), returned=False)}
+    waiting = {p.shipping_id: p for p in parcels.find(db, set(shipping_ids), returned=False, delivered=True)}
+    if done := sorted(i for i, parcel in waiting.items() if parcel.delivered):
+        raise Refused(
+            f"{', '.join(done)}: figura como entregado, no hay más que reclamar. Solo se puede quitar la marca."
+        )
     if wrong := [i for i in shipping_ids if i not in waiting or not _has(marks, i, LOST)]:
         raise Refused(f"{', '.join(sorted(wrong))}: ya no está entre los extraviados. Actualizá la lista.")
     return _once(db, shipping_ids, kind, user_id)

@@ -128,7 +128,7 @@ def _label_of(code: str) -> tuple[Optional[str], str]:
         return (str(number) if number else None), LABEL
     if code.upper().startswith("MAN_"):
         return code.upper(), TYPED
-    return (code, TYPED) if code.isdigit() and len(code) >= 8 else (None, TYPED)
+    return (code, TYPED) if code.isascii() and code.isdigit() and len(code) >= 8 else (None, TYPED)
 
 
 def _scan_label(db: Session, shipping_id: str, code: str, method: str, user: Usuario) -> Optional[AnswerOut]:
@@ -143,7 +143,7 @@ def _scan_label(db: Session, shipping_id: str, code: str, method: str, user: Usu
 
 def _not_cancelled(db: Session, shipping_id: str) -> Optional[AnswerOut]:
     label = db.scalar(select(EtiquetaEnvio).where(EtiquetaEnvio.shipping_id == shipping_id))
-    in_ml = db.get(MlShipmentOps, int(shipping_id)) if shipping_id.isdigit() and len(shipping_id) <= 18 else None
+    in_ml = db.get(MlShipmentOps, int(shipping_id)) if parcels.is_number(shipping_id) else None
     if label is None and in_ml is None:
         return None
     can_mark = label is not None and not label.retornado
@@ -298,14 +298,21 @@ def _check(db: Session, shipping_id: str, code: str, user: Usuario, *, is_of_ano
     if product is None:
         if is_of_another:
             return None
+        if again := _back_already(db, code):
+            return again
         items = _items_of_serial(db, code)
         if (sold := inside.with_item(items)) is None:
             return None
         return _other_serial(db, [parcel], sold, code)
     method = SERIAL if by_serial else EAN
     read = [m for m in marks.live(db, [shipping_id]).get(shipping_id, []) if m.kind == UNIT]
+    # The next box may have the same product: nothing in an EAN says it.
+    other_box = {"maybe_another_box": method == EAN}
+    ask = f"Se tomó como del envío {shipping_id}. Si es otra caja, tocá «Es otra caja»."
     if (refused := _read_twice(db, parcel, inside, product, code, method, read)) is not None:
-        return refused
+        # That parcel is back already: what can be done is the same as after its label.
+        text = f"{refused.text} {ask}" if method == EAN else refused.text
+        return refused.model_copy(update={"kind": "back", "text": text, **other_box})
     serial = code if by_serial else None
     marks.unit(db, shipping_id, user.id, method=method, code_read=code, item_id=product.sold_as, serial=serial)
     [shown] = board.show(db, [parcel])
@@ -315,7 +322,11 @@ def _check(db: Session, shipping_id: str, code: str, user: Usuario, *, is_of_ano
         text = f"{text} El EAN no dice si es la misma unidad: para eso, la serie."
     elif len(read) + 1 < inside.units:
         text = f"{text} Van {len(read) + 1} de {inside.units}."
-    return AnswerOut(kind="back", tone="success", title=title, text=text, settle=_settle(shown), parcel=shown)
+    if method == EAN:
+        text = f"{text} {ask}"
+    return AnswerOut(
+        kind="back", tone="success", title=title, text=text, settle=_settle(shown), parcel=shown, **other_box
+    )
 
 
 # --- What is not what was expected ---------------------------------------------------------------------------------

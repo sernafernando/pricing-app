@@ -141,7 +141,7 @@ it('marks one as lost, and what the server refuses stays written', async () => {
 
 it('marks several lost ones as invoiced to the messenger', async () => {
   await open();
-  await press('Extraviados (6)');
+  await press('Extraviados (7)');
   expect(await screen.findByText(/Mensajería Norte, 2 envíos \(3 unidades\)/)).toBeVisible();
   await userEvent.click(screen.getByLabelText('Elegir 49000000083'));
   await userEvent.click(screen.getByLabelText('Elegir 49000000084'));
@@ -276,4 +276,29 @@ it('an empty list says why', async () => {
   await userEvent.selectOptions(screen.getByLabelText('Mensajería'), 'Mensajería Sur');
   await press('Sin identificar (1)');
   expect(await screen.findByText('No hay nada sin identificar.')).toBeVisible();
+});
+
+it('one already charged that ML delivered stays in sight, and only its mark can be taken off', async () => {
+  await open();
+  await press('Extraviados (7)');
+  const row = (await screen.findByText('49000000087')).closest('tr');
+  expect(within(row).getByText(/Mercado Libre dice que se entregó/)).toBeVisible();
+  expect(within(row).queryByRole('button', { name: /Volvió|Deshacer/ })).toBeNull();
+  await userEvent.click(within(row).getByRole('button', { name: 'Quitar Facturado' }));
+  expect(sent('/charge')).toEqual([{ shipping_ids: ['49000000087'], kind: 'invoiced', on: false }]);
+});
+
+it('an EAN after a label can be read as another box', async () => {
+  await open();
+  await scan('49000000102');
+  await screen.findByText('Volvió el envío 49000000102');
+  const { data } = await demoApi.post('/scan', { code: '49000000102' });
+  api.post.mockResolvedValueOnce({ data: { ...data, title: 'Es el producto correcto', maybe_another_box: true } });
+  await scan('7790000000101');
+  await userEvent.click(await screen.findByRole('button', { name: 'Es otra caja' }));
+  expect(sent('/scan').slice(1)).toEqual([
+    { code: '7790000000101', current: '49000000102' },
+    { code: '7790000000101', current: null },
+  ]);
+  expect(await screen.findByText(/en 2 envíos cancelados/)).toBeVisible();
 });

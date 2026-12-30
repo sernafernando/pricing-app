@@ -24,6 +24,7 @@ const parcel = (n, carrier, left, by, cancelled, days, exit, name, serials, more
   exit,
   old: false,
   suggest_lost: days >= 30,
+  delivered: null,
   back: null,
   lost: null,
   invoiced: null,
@@ -61,6 +62,7 @@ export const BACK = [
 const invoiced = mark('04/02 12:10', USER_1);
 const covered = mark('05/02 10:02', USER_2);
 export const LOST = [
+  as(87, WAITING[4], { lost: mark('01/02 09:10', USER_1), invoiced, delivered: 'ml' }),
   as(81, WAITING[3], { lost: mark('04/02 11:02', USER_1, 'Avisaron que no aparece') }),
   as(82, WAITING[0], { lost: mark('03/02 09:20', USER_2), invoiced }),
   as(83, WAITING[2], { lost: mark('03/02 09:18', USER_2) }),
@@ -74,7 +76,7 @@ export const OLD = [
 ];
 export const LOOSE = [{ id: 7, ...mark('05/02 09:20', USER_1, 'Vino sin etiqueta'), code_read: 'DEMO-MS-000555', product: 'Mouse Demo inalámbrico' }];
 
-const LISTS = { waiting: WAITING, back: BACK, lost: LOST, old: OLD, open: [...WAITING, ...LOST, ...OLD] };
+const LISTS = { waiting: WAITING, back: BACK, lost: LOST, old: OLD, open: [...WAITING, ...LOST.filter((p) => !p.delivered), ...OLD] };
 export function board({ view = 'waiting', search = '', unsure, invoiced: withInvoice, covered: withCover, to_settle: settle, carrier_id: carrier } = {}) {
   const parcels = (LISTS[view] ?? []).filter(
     (p) =>
@@ -87,7 +89,7 @@ export function board({ view = 'waiting', search = '', unsure, invoiced: withInv
   );
   return {
     start: '2026-12-28T00:00:00-03:00',
-    counts: { waiting: 6, late: 3, suggest_lost: 1, back_today: 4, back: 7, to_settle: 1, lost: 6, loose: 1 },
+    counts: { waiting: 6, late: 3, suggest_lost: 1, back_today: 4, back: 7, to_settle: 1, lost: 7, loose: 1 },
     carriers: CARRIERS,
     parcels,
     total: view === 'loose' ? 1 : parcels.length,
@@ -97,7 +99,7 @@ export function board({ view = 'waiting', search = '', unsure, invoiced: withInv
   };
 }
 
-const answer = (kind, tone, title, text, more) => ({ kind, tone, title, text, settle: null, parcel: null, choices: [], method: null, can_mark: false, shipping_id: null, ...more });
+const answer = (kind, tone, title, text, more) => ({ kind, tone, title, text, settle: null, parcel: null, choices: [], method: null, can_mark: false, maybe_another_box: false, shipping_id: null, ...more });
 const came = (parcel, more) => ({ ...parcel, back: back('05/02 10:05', USER_1, 'label', more) });
 /** What the server answers to each code. */
 export const ANSWERS = {

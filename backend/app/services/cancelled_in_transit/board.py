@@ -3,7 +3,8 @@
 - `waiting`: they have to come back, since `parcels.START`. From `LATE_DAYS` on they are late, and from `LOST_DAYS` on
   the screen suggests giving them up; nothing does it by itself.
 - `old`: from before. Only to look at: in no count, never late, never lost.
-- `back`, `lost`, `loose`: what people said. A lost one ML delivers in the end is in none: there is nothing to claim.
+- `back`, `lost`, `loose`: what people said. A lost one delivered in the end is in none: there is nothing to claim. If
+  the messenger had been charged for it, it stays until somebody takes that mark off.
 - `open`: every one that can still come back, to look for one by hand.
 """
 
@@ -118,14 +119,14 @@ def read(db: Session, view: View, filters: Filters, now: Optional[datetime] = No
         ]
         out.total = len(out.loose)
         return out
-    entries = [*waiting, *lost, *lists["old"]] if view == "open" else lists[view]
+    entries = [*waiting, *(e for e in lost if not e.parcel.delivered), *lists["old"]] if view == "open" else lists[view]
     entries = [e for e in entries if _fits(e, filters, now)]
     if filters.search or view == "lost":
         found = contents.read(db, [e.parcel for e in entries])
         entries = [e for e in entries if _matches(e, found[e.parcel.shipping_id], filters.search)]
         if view == "lost":
             out.to_invoice = _claims([e for e in entries if not e.charged], found, carriers)
-            owed = [e for e in entries if e.mark(INVOICED) and not e.mark(COVERED)]
+            owed = [e for e in entries if e.mark(INVOICED) and not (e.mark(COVERED) or e.parcel.delivered)]
             out.to_cover = _claims(owed, found, carriers)
     out.total = len(entries)
     out.parcels = _show(db, entries[:MOST], carriers, now)
@@ -140,7 +141,7 @@ def show(db: Session, found: Sequence[Parcel], now: Optional[datetime] = None) -
 
 
 def _lists(db: Session) -> dict[str, list[_Entry]]:
-    out, came = parcels.find(db, returned=False), parcels.find(db, returned=True)
+    out, came = (parcels.find(db, returned=returned, delivered=True) for returned in (False, True))
     said = marks.live(db, [p.shipping_id for p in [*out, *came]])
     lists: dict[str, list[_Entry]] = {"waiting": [], "old": [], "lost": [], "back": []}
     for parcel in out:
@@ -149,7 +150,8 @@ def _lists(db: Session) -> dict[str, list[_Entry]]:
     lists["back"] = sorted(
         (_Entry(p, said.get(p.shipping_id, [])) for p in came), key=lambda e: e.back_at or START, reverse=True
     )
-    lists["lost"].sort(key=lambda e: e.mark(LOST).id, reverse=True)
+    # First those to settle: they were delivered, and the messenger was charged for them.
+    lists["lost"].sort(key=lambda e: (e.parcel.delivered is not None, e.mark(LOST).id), reverse=True)
     lists["old"].reverse()
     return lists
 
@@ -247,6 +249,7 @@ def _show(db: Session, entries: Sequence[_Entry], carriers: Mapping[int, Carrier
                 cancelled_at=parcel.cancelled_at,
                 days=days,
                 exit=parcel.exit,
+                delivered=parcel.delivered,
                 old=parcel.is_old,
                 suggest_lost=not (parcel.is_old or back or lost) and days >= LOST_DAYS,
                 back=back,

@@ -434,6 +434,39 @@ def test_the_serial_of_the_next_box_is_not_another_unit_of_the_last_one(world) -
     assert _ids(world, "back") == [A, B]
 
 
+def test_the_serial_of_one_that_came_back_is_not_another_unit_of_the_last_one(world) -> None:
+    for sid, serial in ((A, "DE-A"), (B, "DE-B")):
+        _parcel(world, sid)
+        _serial(world, sid, serial)
+    _scan(world, "DE-B")
+    _scan(world, A)
+    answer = _scan(world, "DE-B", current=A)
+    assert (answer["kind"], answer["parcel"]["shipping_id"]) == ("already", str(B))
+
+
+def test_an_ean_after_a_label_may_be_of_the_next_box(world) -> None:
+    """It says of which parcel it took it, and the screen offers to read it as another box: the same code, alone."""
+    _parcel(world)
+    _parcel(world, B)
+    _scan(world, A)
+    for title in ("Es el producto correcto", "De Cable demo ya están todas"):
+        answer = _scan(world, f"C{CABLE}", current=A)
+        assert (answer["kind"], answer["title"], answer["maybe_another_box"]) == ("back", title, True)
+        assert "Si es otra caja" in answer["text"] and str(A) in answer["text"]
+    again = _scan(world, f"C{CABLE}")
+    assert (again["kind"], [c["shipping_id"] for c in again["choices"]]) == ("choose", [str(B)])
+
+
+@pytest.mark.parametrize("code", ["²" * 9, "٤" * 9])
+def test_digits_that_are_not_ours_are_no_number(world, code) -> None:
+    assert _scan(world, code)["kind"] == "unknown"
+    _post(world, f"/{code}/return", 409)
+
+
+def test_a_code_with_a_nul_is_refused(world) -> None:
+    _post(world, "/scan", 422, code="AB\x00CD")
+
+
 def test_one_that_is_not_cancelled(world) -> None:
     _parcel(world, orders=("paid",), status="shipped")
     answer = _scan(world, A)
@@ -559,7 +592,32 @@ def test_a_lost_one_turns_up(world) -> None:
     assert _ids(world, "lost") == [A]
 
 
-def test_a_lost_one_that_ml_delivers_is_in_no_list(world) -> None:
+@pytest.mark.parametrize("came_back", [False, True])
+def test_one_already_charged_that_ml_delivers_stays_until_it_is_settled(world, came_back) -> None:
+    """Never hide money already claimed."""
+    _parcel(world)
+    _parcel(world, B)
+    _post(world, "/lost", shipping_ids=[str(A), str(B)])
+    _post(world, "/charge", shipping_ids=[str(A)], kind="invoiced")
+    if came_back:
+        _scan(world, A)
+    world.db.get(MlShipmentOps, A).status = "delivered"
+    world.db.flush()
+    view = "back" if came_back else "lost"
+    shown = _list(world, view)
+    assert (shown["parcels"][0]["shipping_id"], shown["parcels"][0]["delivered"]) == (str(A), "ml")
+    # There is nothing more to claim for it, and it cannot come back.
+    assert (shown["to_cover"], A in _ids(world, "open")) == ([], False)
+    if not came_back:
+        assert _ids(world, "lost") == [A, B]
+        assert _scan(world, A)["title"] == "Ese envío se entregó"
+        error = _post(world, "/charge", 409, shipping_ids=[str(A)], kind="covered")["error"]
+        assert "figura como entregado" in error["message"]
+    _post(world, "/charge", shipping_ids=[str(A)], kind="invoiced", on=False)
+    assert A not in _ids(world, view)
+
+
+def test_a_lost_one_nobody_charged_that_ml_delivers_is_in_no_list(world) -> None:
     _parcel(world)
     _post(world, "/lost", shipping_ids=[str(A)])
     world.db.get(MlShipmentOps, A).status = "delivered"
@@ -655,6 +713,19 @@ def test_the_shipment_of_an_annulled_sale(world, sale, annulled, status, scanned
 
 
 # --- Who can -------------------------------------------------------------------------------------------------------
+
+
+def test_a_charged_shipment_of_an_annulled_sale_marked_as_delivered_stays(world, sale) -> None:
+    label = _label(world, "MAN_DEMO_1")
+    label.manual_status = "shipped"
+    world.db.get(VentaPedido, sale).estado = ANULADO
+    world.db.flush()
+    _post(world, "/lost", shipping_ids=["MAN_DEMO_1"])
+    _post(world, "/charge", shipping_ids=["MAN_DEMO_1"], kind="invoiced")
+    label.manual_status = "delivered"
+    world.db.flush()
+    [shown] = _list(world, "lost")["parcels"]
+    assert (shown["shipping_id"], shown["delivered"]) == ("MAN_DEMO_1", "shipments")
 
 
 def test_the_permissions(world) -> None:

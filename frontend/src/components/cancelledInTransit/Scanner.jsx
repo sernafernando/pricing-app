@@ -93,6 +93,7 @@ export default function Scanner({ onChanged }) {
   const actions = {
     back: () => (
       <>
+        {answer.maybe_another_box && <Button primary disabled={busy} onClick={() => run(() => requests.scan(code, null), code)}>Es otra caja</Button>}
         {!parcel?.back?.condition && parcel && <Button disabled={busy} onClick={() => setDialog({ condition: parcel })}>Vino vacía, rota o incompleta</Button>}
         {parcel && takeOff('Deshacer')}
       </>

@@ -27,6 +27,20 @@ export function Took({ parcel, left = true }) {
 export const Mark = ({ mark, yes, no, tone = 'info' }) =>
   mark ? <><StatusPill tone={tone} variant="soft">{yes}</StatusPill><Small>{when(mark.at)} · {mark.by}</Small></> : <Small>{no}</Small>;
 
+const DELIVERED = { ml: 'Mercado Libre dice que se entregó', shipments: 'En Envíos figura como entregado' };
+export const Delivered = ({ by }) =>
+  by && <strong className={styles.settle}>{DELIVERED[by]}. Arreglalo con la mensajería y quitá la marca.</strong>;
+
+/** Taking off what the messenger was charged: it turned up, or it was delivered. */
+export function Settle({ parcel, act }) {
+  return (
+    <>
+      {parcel.invoiced && <Button disabled={act.busy} onClick={() => act.settle(parcel, 'invoiced')}>Quitar Facturado</Button>}
+      {parcel.covered && <Button disabled={act.busy} onClick={() => act.settle(parcel, 'covered')}>Quitar Cubierto</Button>}
+    </>
+  );
+}
+
 export function Exit({ parcel }) {
   if (parcel.exit !== 'scan') return EXITS[parcel.exit];
   return <><StatusPill tone="info" variant="soft">Sin confirmar</StatusPill><Small>Solo nuestro escaneo: puede estar en el depósito</Small></>;
@@ -40,6 +54,7 @@ export function Back({ parcel }) {
       <StatusPill tone={tone} variant="soft">{text}</StatusPill>
       {notes.map((note) => <Small key={note}>{note}</Small>)}
       {charged.length > 0 && <strong className={styles.settle}>Ya estaba {charged.join(' y ')}: a arreglar</strong>}
+      <Delivered by={parcel.delivered} />
     </>
   );
 }

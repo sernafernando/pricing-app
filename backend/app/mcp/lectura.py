@@ -898,6 +898,8 @@ LECTURA.update(
             "Logística",
             "Cancelled parcels the messenger has to bring back: waiting, returned or lost, with their serials",
             ("seguimiento_envios.ver",),
+            # Who scanned or marked it is staff data, not in the opt-in.
+            drop_keys=("scanned_by", "by"),
         ),
         # backend: login only. screen: Pedidos pendientes (export) tab; the pedidos-simple filters have no screen (A1).
         "logistica_pedidos_local_estadisticas": Entrada(
