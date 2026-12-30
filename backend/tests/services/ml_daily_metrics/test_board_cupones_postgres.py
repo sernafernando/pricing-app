@@ -374,7 +374,7 @@ class TestTheChangeAgainstThePreviousPeriod:
         f = dataclasses.replace(CUP, costos_tp=True, tp_store_ids=TP_STORES)
         # 32 has no TP cost: its aporte is not in Total TP. 31's is the Gauss store's.
         assert _kpis(previous, f).tp_cupon_aportes == _d("0")
-        # With every store in the group, 31 and 32 are both TP sales; none has a TP cost.
+        # Without "Costos TP" there is no Total TP to tell them of.
         assert _kpis(previous, CUP).tp_cupon_aportes is None
 
     def test_with_no_coupon_in_the_period_nothing_is_compared(self, previous, monkeypatch) -> None:

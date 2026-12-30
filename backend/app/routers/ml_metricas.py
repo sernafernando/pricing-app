@@ -1266,8 +1266,8 @@ def _board_kpis(
     k: board.Kpis, can_see_margin: bool, base: bool, tp_solo: bool = False, tp_cupones: bool = False
 ) -> BoardKpisWithAds:
     """The KPI strip; with the base margin only (`_margen_base`), Total Gauss and markup and nothing else of the
-    profit view; for `tplink.solo`, its TP cost too (`_costo_tp`), and its coupons only with their permission
-    (`tp_cupones`): figures over Total TP of its own (`kpi_cupones_tp_of`), as `cupones` is on the Gauss basis with the
+    profit view; for `tplink.solo`, its TP cost too (`_costo_tp`), and its coupons only with the profit view and
+    their permission (`tp_cupones`): figures over Total TP of its own (`kpi_cupones_tp_of`), as `cupones` is on the Gauss basis with the
     sell out and never reaches it (`TP_SOLO_DENY_KEYS`)."""
     out = build_board_kpis(k, can_see_margin)
     if base and not can_see_margin:
@@ -1275,7 +1275,7 @@ def _board_kpis(
         out = out.model_copy(update={"total_gauss": figures.total_gauss, "markup": figures.markup})
     if tp_solo:
         out = out.model_copy(update={"costo_tp": _costo_tp(k)})
-        if tp_cupones:
+        if tp_cupones and can_see_margin:
             out = out.model_copy(update={"cupones_tp": kpi_cupones_tp_of(k)})
         elif out.total_tp is not None:
             out = out.model_copy(update={"total_tp": out.total_tp.model_copy(update={"con_cupones": None})})

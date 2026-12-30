@@ -36,6 +36,7 @@ from tests.integration.test_ml_metricas_board_router import (  # noqa: F401 -- f
     _pub,
     bg_sessions,
 )
+from app.services.ml_daily_metrics import visibilidad
 from tests.integration import test_ml_metricas_board_sell_in_out_router as sell_seed
 from tests.integration.test_ml_metricas_board_tplink_solo_router import _all_keys
 from tests.services.ml_daily_metrics.seed import Line, seed_sale
@@ -314,6 +315,15 @@ class TestWithTheProfitView:
         )
 
 
+def test_the_changes_go_with_the_figure_they_are_of() -> None:
+    kpis = {"cupones": {"total_gauss_delta_pct": 1.5, "markup_delta_pp": 2.5}}
+    for permiso, left in (
+        (visibilidad.PERMISO_GANANCIA, {"total_gauss_delta_pct": None, "markup_delta_pp": 2.5}),
+        (visibilidad.PERMISO_MARKUP, {"total_gauss_delta_pct": 1.5, "markup_delta_pp": None}),
+    ):
+        assert visibilidad.ocultar(kpis, visibilidad.claves([permiso])) == {"cupones": left}
+
+
 class TestWithoutTheProfitView:
     @pytest.fixture(autouse=True)
     def _ver(self, db, rol_admin, cupones):
@@ -386,6 +396,16 @@ class TestTplinkSolo:
 
         assert kpis["total_tp"] == {"value": 70.0, "incompletos": 0}
         assert "cupones_tp" not in kpis
+
+    def test_without_the_profit_view_there_are_none(
+        self, client, admin_auth_headers, db, rol_admin, con_permiso
+    ) -> None:
+        permiso = db.query(Permiso).filter(Permiso.codigo == "ml_metricas.ver_ganancia").one()
+        db.query(RolPermisoBase).filter_by(rol_id=rol_admin.id, permiso_id=permiso.id).delete()
+        db.commit()
+
+        body = _get(client, admin_auth_headers)
+        assert body["rows"] and not {"cupones_tp", "con_cupones", "cupon_aportes"} & _all_keys(body)
 
     def test_no_gauss_nor_sell_out_figure_leaks(self, client, admin_auth_headers, con_permiso) -> None:
         for params in ({}, {"group_by": "publication"}, {"group_by": "group", "dimension": "tienda"}):
