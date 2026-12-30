@@ -56,6 +56,7 @@ export default function Redactor({ chatId, cita, esTelefono, vendedorAjeno, onQu
   const selector = useRef(null);
   // Quick replies: "/" at the start of the box, or the button (which has its own search).
   const [replies, setReplies] = useState([]);
+  const [unread, setUnread] = useState(false); // the replies could not be read
   const [fromButton, setFromButton] = useState(null); // its search, or null
   const [closed, setClosed] = useState(false); // Escape on a "/": closed until the text changes
   const [active, setActive] = useState(0);
@@ -68,7 +69,7 @@ export default function Redactor({ chatId, cita, esTelefono, vendedorAjeno, onQu
   const vars = useVariables(chatId, { contact: nombre, customer: cliente, me: myName });
   const filled = useFilledText(vars, box, { onPanelChange: () => otroIntento() }); // another text, another attempt
   const texto = filled.text;
-  const loadReplies = () => api.get('/whatsapp/quick-replies').then(({ data }) => setReplies(Array.isArray(data) ? data : [])).catch(() => {});
+  const loadReplies = () => api.get('/whatsapp/quick-replies').then(({ data }) => { setReplies(Array.isArray(data) ? data : []); setUnread(false); }).catch(() => setUnread(true));
   useEffect(() => { loadReplies(); }, []);
   const query = fromButton ?? (closed ? null : slashQuery(texto));
   const found = query === null ? [] : search(replies, query);
@@ -301,8 +302,9 @@ export default function Redactor({ chatId, cita, esTelefono, vendedorAjeno, onQu
           onPick={pick}
           onNew={() => setManaging('new')}
           onManage={() => setManaging('list')}
-          onPaste={replies.length === 0 ? () => setManaging('paste') : null}
+          onPaste={replies.length === 0 && !unread ? () => setManaging('paste') : null}
           onKeyDown={listKeys}
+          onRetry={unread && replies.length === 0 ? loadReplies : null}
         />
       )}
       <WithVariables box={filled} disabled={enviando}>

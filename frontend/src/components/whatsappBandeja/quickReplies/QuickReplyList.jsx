@@ -4,7 +4,7 @@ import { activeOption } from '../../textVariables/variables';
 import styles from './QuickReplies.module.css';
 
 /** The list over the reply box. The box (or its search, opened from the button) keeps the focus; the arrows move `active`. */
-export default function QuickReplyList({ id, replies, query, onQuery, active, onActive, onPick, onNew, onManage, onPaste, onKeyDown, focusSearch }) {
+export default function QuickReplyList({ id, replies, query, onQuery, active, onActive, onPick, onNew, onManage, onPaste, onKeyDown, focusSearch, onRetry }) {
   const list = useRef(null);
   useEffect(() => {
     list.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' });
@@ -26,7 +26,11 @@ export default function QuickReplyList({ id, replies, query, onQuery, active, on
           />
         </label>
       )}
-      {replies.length === 0 ? (
+      {onRetry ? (
+        <p className={styles.empty} role="alert">
+          No se pudieron leer tus respuestas. <button type="button" className={styles.link} onClick={onRetry}>Reintentar</button>
+        </p>
+      ) : replies.length === 0 ? (
         <p className={styles.empty}>{query ? `Ninguna respuesta con «${query}»` : 'Todavía no tenés respuestas rápidas.'}</p>
       ) : (
         <ul ref={list} id={id} role="listbox" aria-label="Respuestas rápidas" className={styles.options}>

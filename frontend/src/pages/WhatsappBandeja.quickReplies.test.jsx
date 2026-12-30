@@ -3,7 +3,7 @@
  * variable, never sending by itself; the panel changes the values, and a changed one stays for the chat. Invented data.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, within, waitFor } from '@testing-library/react';
+import { act, render, screen, within, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import api from '../services/api';
@@ -221,6 +221,41 @@ describe('quick replies', () => {
     expect(sent()).toEqual(['/nada']);
   });
 
+  it('when they could not be read it says so, and they can be read again', async () => {
+    const answer = api.get.getMockImplementation();
+    api.get.mockImplementation((url) => (url === '/whatsapp/quick-replies' ? Promise.reject(new Error('red')) : answer(url)));
+    const { user, box } = await open();
+    await user.type(box, '/');
+    expect(await screen.findByText(/No se pudieron leer tus respuestas/)).toBeInTheDocument();
+    expect(screen.queryByText(/Todavía no tenés/)).toBeNull();
+    api.get.mockImplementation(answer);
+    await user.click(screen.getByRole('button', { name: 'Reintentar' }));
+    expect(await screen.findByRole('option', { name: /precio/ })).toBeInTheDocument();
+  });
+
+  it('an old read doesn’t undo on screen what was just changed', async () => {
+    const { user, box } = await open();
+    await pick(user, box, 'precio');
+    const answer = api.get.getMockImplementation();
+    let release;
+    api.get.mockImplementation(async (url) => {
+      const old = await answer(url);
+      if (url === VALUES) await new Promise((r) => { release = r; });
+      return old;
+    });
+    await user.type(box, ' {{'); // opening the list reads again
+    await waitFor(() => expect(release).toBeTypeOf('function'));
+    await user.keyboard('{Escape}{Backspace}');
+    await change(user, 'Nombre', 'Martina');
+    await waitFor(() => expect(server.values.nombre).toBe('Martina'));
+    await user.click(screen.getByRole('button', { name: 'Enviar' }));
+    await waitFor(() => expect(box).toHaveValue('')); // the next message has only what was kept
+    api.get.mockImplementation(() => new Promise(() => {}));
+    await act(async () => release());
+    await pick(user, box, 'precio');
+    expect(box).toHaveValue('Hola Martina, es con IVA.');
+  });
+
   it('the box names the option the arrows are on', async () => {
     const { user, box } = await open();
     await user.type(box, '/');
@@ -376,6 +411,16 @@ describe('the window of replies and variables', () => {
     await user.type(screen.getByLabelText('Nombre de la variable'), 'horario{Enter}');
     expect(saves()).toEqual([]);
     expect(screen.getByLabelText('Nombre de la variable')).toHaveValue('horario');
+  });
+
+  it('saving twice in a row sends one', async () => {
+    const { user, box } = await open();
+    await manage(user, box);
+    await user.click(screen.getByRole('button', { name: 'Editar precio' }));
+    api.put.mockImplementation(() => new Promise(() => {}));
+    await user.dblClick(screen.getByRole('button', { name: 'Guardar' }));
+    expect(saves()).toHaveLength(1);
+    expect(screen.getByRole('button', { name: 'Guardar' })).toBeDisabled();
   });
 
   it('a reply that could not be deleted says so', async () => {

@@ -17,7 +17,7 @@ import styles from './QuickReplies.module.css';
 const EMPTY = { shortcut: '', body: '', user_ids: [], role_ids: [] };
 const PROBLEMS = { no_text: 'Le falta el texto', no_shortcut: 'Le falta el atajo', repeated: 'Atajo repetido en lo que pegaste' };
 
-function Form({ initial, people, vars, onSave, onCancel, onCreated, error }) {
+function Form({ initial, people, vars, onSave, onCancel, onCreated, error, saving }) {
   const [form, setForm] = useState(initial);
   const text = useRef(null);
   const set = (change) => setForm((f) => ({ ...f, ...change }));
@@ -48,14 +48,14 @@ function Form({ initial, people, vars, onSave, onCancel, onCreated, error }) {
       )}
       {error && <p className={styles.problem} role="alert">{error}</p>}
       <div className={mail.actions}>
-        <button type="submit" className={mail.primaryButton}><Save size={14} aria-hidden="true" /> Guardar</button>
+        <button type="submit" className={mail.primaryButton} disabled={saving}><Save size={14} aria-hidden="true" /> Guardar</button>
         <button type="button" className={mail.quietButton} onClick={onCancel}>Cancelar</button>
       </div>
     </form>
   );
 }
 
-function Paste({ replies, vars, onSave, onCancel, error }) {
+function Paste({ replies, vars, onSave, onCancel, error, saving }) {
   const [text, setText] = useState('');
   const [replace, setReplace] = useState([]);
   const box = useRef(null);
@@ -95,7 +95,7 @@ function Paste({ replies, vars, onSave, onCancel, error }) {
       )}
       {error && <p className={styles.problem} role="alert">{error}</p>}
       <div className={mail.actions}>
-        <button type="button" className={mail.primaryButton} disabled={good.length === 0} onClick={() => onSave(good.map(({ shortcut, body, old }) => ({ shortcut, body, replace: !!old })))}>
+        <button type="button" className={mail.primaryButton} disabled={saving || good.length === 0} onClick={() => onSave(good.map(({ shortcut, body, old }) => ({ shortcut, body, replace: !!old })))}>
           <Save size={14} aria-hidden="true" /> {good.length === 1 ? 'Guardar 1 respuesta' : `Guardar ${good.length} respuestas`}
         </button>
         <button type="button" className={mail.quietButton} onClick={onCancel}>Cancelar</button>
@@ -115,19 +115,23 @@ export default function QuickReplyManager({ replies, start, vars, onChange }) {
   const [view, setView] = useState(start === 'new' ? EMPTY : start === 'paste' ? 'paste' : null); // null: the list; 'paste'; or the one being edited
   const [deleting, setDeleting] = useState(null);
   const [error, setError] = useState(null);
+  const [saving, setSaving] = useState(false);
   useEffect(() => {
     if (canShare) api.get('/text-variables/recipients').then(({ data }) => setPeople(data)).catch(() => {});
   }, [canShare]);
   const go = (next) => { setView(next); setDeleting(null); setError(null); };
   const done = () => { go(null); onChange(); };
-  const send = (request, failed = 'No se pudo guardar. Probá de nuevo.') => request.then(done).catch((e) => setError(motivo(e, failed)));
+  const send = (request, failed = 'No se pudo guardar. Probá de nuevo.') => {
+    setSaving(true);
+    return request.then(done).catch((e) => setError(motivo(e, failed))).finally(() => setSaving(false));
+  };
   const save = ({ shortcut, body, user_ids, role_ids }) => {
     const data = { shortcut, body, user_ids, role_ids };
     return send(view.id ? api.put(`/whatsapp/quick-replies/${view.id}`, data) : api.post('/whatsapp/quick-replies', data));
   };
 
-  if (view === 'paste') return <Paste replies={replies} vars={vars} error={error} onSave={(rows) => send(api.post('/whatsapp/quick-replies/many', rows))} onCancel={() => go(null)} />;
-  if (view) return <Form initial={view} people={people} vars={vars} error={error} onSave={save} onCreated={onChange} onCancel={() => go(null)} />;
+  if (view === 'paste') return <Paste replies={replies} vars={vars} error={error} saving={saving} onSave={(rows) => send(api.post('/whatsapp/quick-replies/many', rows))} onCancel={() => go(null)} />;
+  if (view) return <Form initial={view} people={people} vars={vars} error={error} saving={saving} onSave={save} onCreated={onChange} onCancel={() => go(null)} />;
   const tabs = (
     <div className={styles.tabs} role="tablist" aria-label="Respuestas rápidas y variables">
       {TABS.map(([key, label]) => (
@@ -168,7 +172,7 @@ export default function QuickReplyManager({ replies, start, vars, onChange }) {
                 )}
                 {deleting === r.id && (
                   <span className={mail.confirm}>
-                    <button type="button" className={mail.button} onClick={() => send(api.delete(`/whatsapp/quick-replies/${r.id}`), 'No se pudo borrar. Probá de nuevo.')}>Sí, borrar</button>
+                    <button type="button" className={mail.button} disabled={saving} onClick={() => send(api.delete(`/whatsapp/quick-replies/${r.id}`), 'No se pudo borrar. Probá de nuevo.')}>Sí, borrar</button>
                     <button type="button" className={mail.quietButton} onClick={() => setDeleting(null)}>No</button>
                   </span>
                 )}
