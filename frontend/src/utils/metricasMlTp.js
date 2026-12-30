@@ -55,6 +55,6 @@ export function tpCellState(value, incompletos) {
 export function tpPeriodNotes({ units, tp_incompletos: missing, tp_cost: figures }) {
   return [
     figures.units !== units && `${formatUnits(figures.units)} de ${formatUnits(units)} u. en tienda TP`,
-    figures.period != null && missing > 0 && `faltan ${formatUnits(missing)} ${missing === 1 ? 'venta' : 'ventas'}`,
+    figures.period != null && missing > 0 && `${formatUnits(missing)} ${missing === 1 ? 'venta' : 'ventas'} sin costo TP`,
   ].filter(Boolean);
 }

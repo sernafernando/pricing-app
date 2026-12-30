@@ -318,7 +318,9 @@ class TestTpCostOfTheRow:
     ) -> None:
         db.query(ItemCostListHistory).delete()
         db.commit()
-        assert _by_key(_get(client, admin_auth_headers, **ON))["12"]["tp_cost"]["unit_read"] is True
+        row = _by_key(_get(client, admin_auth_headers, **ON))["12"]
+        assert row["tp_cost"] == {"unit": None, "unit_read": True, "period": None, "units": 1}
+        assert self._origins(client, admin_auth_headers) == {"Lista TP", "Sin costo TP"}
 
         def broken(db, ids):
             raise OperationalError("SELECT 1", {}, Exception("boom"))
@@ -326,6 +328,12 @@ class TestTpCostOfTheRow:
         monkeypatch.setattr(ml_metricas, "costos_hoy", broken)
         row = _by_key(_get(client, admin_auth_headers, **ON))["11"]
         assert row["tp_cost"] == {"unit": None, "unit_read": False, "period": 50.0, "units": 1}
+        assert self._origins(client, admin_auth_headers) == {"No leído"}
+
+    @staticmethod
+    def _origins(client, headers) -> set:
+        header, *lines = _csv(client, headers, **ON)
+        return {line[header.index("Origen costo TP unit.")] for line in lines}
 
     def test_off_and_tplink_solo_do_not_have_it(self, client, admin_auth_headers, db, rol_admin, tp_lists) -> None:
         assert all("tp_cost" not in row for row in _get(client, admin_auth_headers)["rows"])

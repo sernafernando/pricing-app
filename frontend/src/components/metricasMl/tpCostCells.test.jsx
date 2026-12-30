@@ -47,13 +47,15 @@ describe('Costo TP del período', () => {
 
   it('says which part of the row is the TP store\'s, and how many sales lack a cost', () => {
     expect(periodCell(row(342, { units: 100, period: 17760000 }))).toHaveTextContent('$ 17.760.000,00100 de 342 u. en tienda TP');
-    expect(periodCell(row(3, { units: 3, period: 177600 }, 2))).toHaveTextContent('faltan 2 ventas');
-    expect(periodCell(row(3, { units: 3, period: 177600 }, 1))).toHaveTextContent(/faltan 1 venta$/);
+    expect(periodCell(row(3, { units: 3, period: 177600 }, 2))).toHaveTextContent('2 ventas sin costo TP');
+    expect(periodCell(row(3, { units: 3, period: 177600 }, 1))).toHaveTextContent(/1 venta sin costo TP$/);
   });
 
   it('never shows 0 for what is not known', () => {
     expect(periodCell(row(1, { units: 1, period: null }, 1))).toHaveTextContent(/^sin costo TP$/);
     expect(periodCell(row(5, { units: 0, period: null }))).toHaveTextContent(/^—$/);
+    // Blanked for a user without the cost permission.
+    expect(periodCell(row(5, { units: null, period: null }))).toHaveTextContent(/^—$/);
   });
 });
 

@@ -112,12 +112,25 @@ def test_companies_that_disagree_have_no_cost(db) -> None:
 
     assert _of(db, 500) is None
 
+    # As for a sale, the price the history has stands in.
+    _history(db, 500, "9", coslis_id=8)
+    assert _of(db, 500).costo == Decimal("9")
+
 
 def test_combos_not_synced_is_not_no_cost(db) -> None:
     db.query(ComboComponente).delete()
 
     with pytest.raises(CombosNoSincronizados):
         resolver.costos_hoy(db, [500])
+
+
+def test_a_combo_off_the_current_list_takes_its_components_history(db) -> None:
+    db.add(ComboComponente(combo_item_id=600, componente_item_id=601, cantidad=2))
+    _history(db, 601, "10", coslis_id=8)
+    _current(db, 700, "3")
+
+    costos = resolver.costos_hoy(db, [600, 700])
+    assert (costos[600].costo_ars, costos[700].costo_ars) == (30000, 4500)
 
 
 def test_the_statements_do_not_grow_with_the_items(db, query_counter) -> None:

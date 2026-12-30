@@ -731,7 +731,8 @@ def costos_hoy(db: Session, item_ids: Iterable[int]) -> Dict[int, CostoTpHoy]:
     """`{item: the TP cost a sale of today would get}`, for showing it: nothing is written. No rule of its own, the
     steps of a real sale in their order: the current list 8 (`congelar`'s `_resolve_tp_cost`), then the history (the
     late-load worker's `_resolver`), then, for an item never on list 8 with a publication in the TP store, the GBP
-    list (`_lista_gbp`) at today's rate. An item without a TP cost is absent. A fixed number of statements whatever
+    list (`_lista_gbp`) at today's rate. A current price that is refused (companies that disagree) goes on to the history
+    too, as a sale's would. An item without a TP cost is absent. A fixed number of statements whatever
     the number of items. Raises `CombosNoSincronizados` while the combos are not synced: "no cost" would be a guess."""
     ids = {item_id for item_id in item_ids if item_id is not None}
     if not ids:
@@ -751,7 +752,8 @@ def costos_hoy(db: Session, item_ids: Iterable[int]) -> Dict[int, CostoTpHoy]:
         return costos
 
     hoy = ahora_local().date()
-    historia = _historia_lista8(db, sorted(todos))
+    componentes = {componente_id for item_id in faltan for componente_id, _ in combos.get(item_id, ())}
+    historia = _historia_lista8(db, sorted(faltan | componentes))
     rates = usd_rates_by_date(db, [hoy])
     nunca = set()
     for item_id in faltan:

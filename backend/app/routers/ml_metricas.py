@@ -140,7 +140,6 @@ SELL_CSV_HEADER = (
     "Total Gauss c/ SO",
     "Markup c/ SO %",
 )
-# Coupon campaigns (ml-coupon-campaigns S5b): Total Gauss plus their aportes, and the markup with them.
 # "Costos TP" (not `tplink.solo`): the figures of `TpCostFigures`, after Total TP.
 TP_COST_CSV_HEADER = (
     "Costo TP unit.",
@@ -149,6 +148,7 @@ TP_COST_CSV_HEADER = (
     "Costo TP del período",
     "Unidades tienda TP",
 )
+# Coupon campaigns (ml-coupon-campaigns S5b): Total Gauss plus their aportes, and the markup with them.
 COUPON_CSV_HEADER = ("Total Gauss c/ SO y cupones", "Markup c/ SO y cupones %")
 TP_SOLO_DENY_KEYS = frozenset({"total_gauss", "sell_in_out", "cupones", "costo_si"})
 # The TP-Link user never reads "TP": the TP columns of its file carry neutral names.
@@ -2269,12 +2269,13 @@ def _csv_line(
 
 
 def _tp_cost_csv(figures: TpCostFigures) -> list:
-    """`TP_COST_CSV_HEADER` of a row; the origin says why the unit cost is empty, or that GBP's list stands in."""
+    """`TP_COST_CSV_HEADER` of a row; the origin says why the unit cost is empty (none, or
+    not read), or that GBP's list stands in."""
     unit = figures.unit
     if unit is not None:
         origin = "Lista GBP" if unit.gbp_list else "Lista TP"
     else:
-        origin = "Sin costo TP" if figures.unit_read else ""
+        origin = "Sin costo TP" if figures.unit_read else "No leído"
     return [
         _csv_money(unit.costo if unit else None),
         unit.moneda if unit else "",
