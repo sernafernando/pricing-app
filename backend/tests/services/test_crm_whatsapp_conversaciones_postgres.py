@@ -424,6 +424,39 @@ def test_what_waits_through_two_loans_reaches_the_seller_at_the_end_of_the_secon
     assert [_dias(db, ANA, d, d) for d in range(3)] == [[], [], [(2, None)]]
 
 
+@pytest.mark.parametrize("contestado", [None, 3], ids=["unanswered", "answered-later"])
+@pytest.mark.parametrize("cambio", ["once", "twice", "customer-then-line", "then-another-person", "then-ends"])
+def test_a_loan_changed_on_a_later_day_shows_the_same_day_by_day_as_in_a_range(db, lineas, cambio, contestado):
+    """Taken away and given again days after the customer wrote (what the help says to do to change a loan): the day of
+    the message knows nothing of the later loans unless they are read too, and the chat was on nobody's day."""
+    chat = _chat(db, lineas.ana, "5491100000001", cust_id=501)
+    minuto = timedelta(minutes=2)
+    dia_2, dia_4 = MEDIODIA + 2 * UN_DIA, MEDIODIA + 4 * UN_DIA
+    if cambio == "customer-then-line":  # both at once for a while, the same person
+        _prestar(db, lineas.ana, BETO, MEDIODIA - HORA, cust_id=501, revocado_at=dia_2)
+        _prestar(db, lineas.ana, BETO, MEDIODIA + UN_DIA)
+    else:
+        _prestar(db, lineas.ana, BETO, MEDIODIA - HORA, revocado_at=dia_2)
+        fin = None if cambio == "once" else dia_4
+        _prestar(db, lineas.ana, BETO, dia_2 + minuto, revocado_at=fin)
+        if cambio in ("twice", "then-another-person"):
+            _prestar(db, lineas.ana, BETO if cambio == "twice" else CARLA, dia_4 + minuto)
+    _mensaje(db, chat, MEDIODIA)
+    if contestado:
+        _mensaje(db, chat, MEDIODIA + contestado * UN_DIA, from_me=True)
+
+    minutos = contestado * 24 * 60 if contestado else None
+    esperado = {ANA: [], BETO: [(0, minutos)], CARLA: []}
+    if contestado is None and cambio == "then-another-person":
+        esperado = {ANA: [], BETO: [], CARLA: [(4, None)]}
+    if contestado is None and cambio == "then-ends":
+        esperado = {ANA: [(4, None)], BETO: [], CARLA: []}
+    for quien, items in esperado.items():
+        assert _dias(db, quien) == items, (quien, "range")
+        assert [i for d in range(-1, 6) for i in _dias(db, quien, d, d)] == items, (quien, "day by day")
+        assert _dias(db, quien, 0, 1) + _dias(db, quien, 2, 5) == items, (quien, "two ranges")
+
+
 @pytest.mark.parametrize("respondio", [True, False])
 def test_a_live_loan_nobody_can_answer_gives_what_waits_back_to_the_seller_today(db, lineas, monkeypatch, respondio):
     """As in the inbox: who covered was deactivated, or lost a permission. What they answered stays theirs."""

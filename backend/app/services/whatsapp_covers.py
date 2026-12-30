@@ -87,8 +87,9 @@ def _timeline(periods: Sequence[Period], phone_id: int, cust_id: Optional[int], 
 
 
 def spans(db: Session, since: datetime, until: datetime, now: Optional[datetime] = None) -> List[Span]:
-    """Every span that touches [`since`, `until`]. Of the lines lent then, every earlier loan is read too: a chain of
-    loans may come from before, and its start says which messages still wait. A handful of loans: nearly always none."""
+    """Every span that touches [`since`, `until`]. Of the lines lent then, every loan is read, earlier and later: a chain
+    may come from before (its start says which messages still wait) and go on after (a loan given again later to the
+    same person did not end). A handful of loans: nearly always none."""
     now = _utc(now or datetime.now(timezone.utc))
     lines = select(A.phone_id).where(
         A.puede_responder.is_(True),
@@ -96,7 +97,7 @@ def spans(db: Session, since: datetime, until: datetime, now: Optional[datetime]
         or_(A.hasta.is_(None), A.hasta >= since - timedelta(seconds=1)),
         or_(A.revocado_at.is_(None), A.revocado_at >= since),
     )
-    loans = db.scalars(select(A).where(A.puede_responder.is_(True), A.desde < until, A.phone_id.in_(lines))).all()
+    loans = db.scalars(select(A).where(A.puede_responder.is_(True), A.phone_id.in_(lines))).all()
     live = [
         a for a in loans if a.revocado_at is None and (a.hasta is None or _utc(a.hasta) >= now) and _utc(a.desde) <= now
     ]
