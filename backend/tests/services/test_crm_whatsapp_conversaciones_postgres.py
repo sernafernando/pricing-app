@@ -306,7 +306,7 @@ def todos_pueden_responder(monkeypatch):
     monkeypatch.setattr(whatsapp_accesos, "answerable", lambda db, loans: {a.id for a in loans})
 
 
-def _prestar(db, phone, quien, desde, hasta=None, cust_id=None, revocado_at=None, responde=True):
+def _prestar(db, phone, quien, desde, hasta=None, cust_id=None, revocado_at=None, responde=True, por=None):
     prestamo = WhatsappAccesoCliente(
         usuario_id=quien,
         phone_id=phone.id,
@@ -315,6 +315,7 @@ def _prestar(db, phone, quien, desde, hasta=None, cust_id=None, revocado_at=None
         desde=desde,
         hasta=hasta,
         revocado_at=revocado_at,
+        responder_phone_id=por.id if por else None,
     )
     db.add(prestamo)
     db.flush()
@@ -515,3 +516,40 @@ def test_familiar_chats_never_count_for_who_covers_either(db, lineas):
     _mensaje(db, familiar, MEDIODIA)
 
     assert conversaciones(db, [ANA, BETO], DIA, DIA) == []
+
+
+@pytest.mark.parametrize("termino", [False, True], ids=["live", "over"])
+def test_a_familiar_of_the_line_the_answers_leave_by_stays_in_the_sellers_day(db, lineas, termino):
+    """Who covers can't answer it: only that chat stays with the seller, the others of the line move."""
+    chat = _chat(db, lineas.ana, "5491100000001", cust_id=501)
+    otro = _chat(db, lineas.ana, "5491100000002", cust_id=501)
+    db.add(WhatsappFamiliar(phone_id=lineas.beto.id, numero=chat.peer_phone, duenio_usuario_id=BETO))
+    fin = MEDIODIA + UN_DIA if termino else None
+    _prestar(db, lineas.ana, BETO, MEDIODIA - HORA, revocado_at=fin, por=lineas.beto)
+    for c in (chat, otro):
+        _mensaje(db, c, MEDIODIA)
+    _mensaje(db, otro, MEDIODIA + timedelta(minutes=5), from_me=True)
+
+    assert (_dias(db, ANA), _dias(db, BETO)) == ([(0, None)], [(0, 5)])
+
+
+def test_the_customers_loan_decides_and_another_person_may_still_cover_the_familiar_chat(db, lineas):
+    chat = _chat(db, lineas.ana, "5491100000001", cust_id=501)
+    db.add(WhatsappFamiliar(phone_id=lineas.beto.id, numero=chat.peer_phone, duenio_usuario_id=BETO))
+    _prestar(db, lineas.ana, BETO, MEDIODIA - HORA, cust_id=501, por=lineas.beto)
+    _prestar(db, lineas.ana, BETO, MEDIODIA - HORA)  # the whole line too: the customer's one decides
+    _mensaje(db, chat, MEDIODIA)
+    assert (_dias(db, ANA), _dias(db, BETO)) == ([(0, None)], [])
+
+    _prestar(db, lineas.ana, CARLA, MEDIODIA - HORA)
+    assert (_dias(db, ANA), _dias(db, BETO), _dias(db, CARLA)) == ([], [], [(0, None)])
+
+
+def test_a_customers_loan_nobody_can_answer_today_goes_to_the_seller_whatever_else_was_lent(db, lineas, monkeypatch):
+    chat = _chat(db, lineas.ana, "5491100000001", cust_id=501)
+    malo = _prestar(db, lineas.ana, BETO, MEDIODIA - HORA, cust_id=501, por=lineas.beto)
+    _prestar(db, lineas.ana, BETO, MEDIODIA - HORA)
+    _mensaje(db, chat, MEDIODIA)
+    monkeypatch.setattr(whatsapp_accesos, "answerable", lambda db, loans: {a.id for a in loans} - {malo.id})
+    ahora = MEDIODIA + 2 * UN_DIA
+    assert (_dias(db, ANA, ahora=ahora), _dias(db, BETO, ahora=ahora)) == ([(2, None)], [])

@@ -30,7 +30,7 @@ from zoneinfo import ZoneInfo
 
 from sqlalchemy import and_, exists, false, not_, or_, select, true
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, aliased
 
 from app.models.auditoria import (
     ENTIDAD_POR_TIPO,
@@ -72,8 +72,8 @@ def lector_de(db: Session, usuario: Usuario) -> Lector:
     return Lector(usuario.id, usuario.sm_id, verificar_permiso(db, usuario, TODAS_LINEAS))
 
 
-def _vigente(ahora: datetime):
-    return and_(A.revocado_at.is_(None), A.desde <= ahora, or_(A.hasta.is_(None), A.hasta > ahora))
+def _vigente(ahora: datetime, de=A):
+    return and_(de.revocado_at.is_(None), de.desde <= ahora, or_(de.hasta.is_(None), de.hasta > ahora))
 
 
 def _linea_abierta(lector: Lector):
@@ -147,13 +147,49 @@ def con_acceso(lector: Lector, ahora: datetime):
 
 
 def _contesta(ahora: datetime):
-    """The live loans that answer the chat `C`."""
+    """The live loans that answer the chat `C`, as `envios.route` decides it: a person's loan of the customer goes
+    before theirs of the whole line, and none answers a familiar of the line it answers by."""
+    B = aliased(A)
+    del_cliente = exists().where(
+        B.usuario_id == A.usuario_id,
+        B.phone_id == A.phone_id,
+        B.cust_id == C.cust_id,
+        B.puede_responder.is_(True),
+        _vigente(ahora, B),
+    )
+    familiar = exists().where(F.phone_id == A.responder_phone_id, F.numero == C.peer_phone)
     return and_(
         A.puede_responder.is_(True),
         A.phone_id == C.phone_id,
-        or_(A.cust_id.is_(None), A.cust_id == C.cust_id),
+        or_(and_(A.cust_id.is_(None), not_(del_cliente.correlate(A, C))), A.cust_id == C.cust_id),
         _vigente(ahora),
+        not_(familiar.correlate(A, C)),
     )
+
+
+@dataclass(frozen=True)
+class FamiliarElsewhere:
+    """A chat whose number is a familiar of other lines (`by`): no loan that answers by them covers it."""
+
+    chat_id: int
+    phone_id: int
+    cust_id: Optional[int]
+    by: frozenset[int]
+
+
+def familiar_elsewhere(db: Session, loans: Sequence[A]) -> List[FamiliarElsewhere]:
+    """The chats of the lent lines that are a familiar of a line some of these loans answer by. Nearly always none."""
+    by = {a.responder_phone_id for a in loans if a.responder_phone_id is not None}
+    if not by:
+        return []
+    found: Dict[tuple[int, int, Optional[int]], set[int]] = {}
+    for *chat, line in db.execute(
+        select(C.id, C.phone_id, C.cust_id, F.phone_id)
+        .join(F, F.numero == C.peer_phone)
+        .where(C.phone_id.in_({a.phone_id for a in loans}), F.phone_id.in_(by))
+    ):
+        found.setdefault(tuple(chat), set()).add(line)
+    return [FamiliarElsewhere(*chat, frozenset(lines)) for chat, lines in found.items()]
 
 
 def lo_cubre(lector: Lector, ahora: datetime):
@@ -164,8 +200,9 @@ def lo_cubre(lector: Lector, ahora: datetime):
 def cubierto_por_otro(db: Session, lector: Lector, ahora: datetime):
     """SQL condition on `C` and `P`: a chat of the user's own line that somebody else answers now (owner 30/12: "no
     debería computarse durante ese periodo"): it waits for whoever covers, not for him. Never NULL. No chat is left
-    waiting for nobody: a familiar one is never covered, and a loan whose person was deactivated, lost a permission or
-    has no good line to answer by takes nothing away from the seller."""
+    waiting for nobody: a familiar one (of this line, or of the one the answers leave by) is never covered, and a loan
+    whose person was deactivated, lost a permission or has no good line to answer by takes nothing away from the
+    seller."""
     if not lector.sm_id:
         return false()
     loans = db.scalars(
@@ -218,13 +255,15 @@ def returned_at(
             or_(A.revocado_at <= ahora, A.hasta <= ahora),
         )
     ).all()
+    never = {c.chat_id: c.by for c in familiar_elsewhere(db, lent)}
     ended: Dict[int, datetime] = {}
     for a in lent:
         fin = min(_aware(t) for t in (a.revocado_at, a.hasta) if t is not None)
         if fin <= _aware(a.desde):
             continue  # taken away before it started
         for chat_id, phone_id, cust_id in chats:
-            if a.phone_id == phone_id and a.cust_id in (None, cust_id):
+            covered = a.responder_phone_id not in never.get(chat_id, ())
+            if a.phone_id == phone_id and a.cust_id in (None, cust_id) and covered:
                 ended[chat_id] = max(fin, ended.get(chat_id, fin))
     return ended
 

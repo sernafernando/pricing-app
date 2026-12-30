@@ -173,6 +173,7 @@ def ver_chat(
     phone = db.get(WhatsappPhone, actual.phone_id)
     responde = verificar_permiso(db, usuario, RESPONDER)
     way = envios.route(db, usuario, db.get(WhatsappChat, chat_id), phone)
+    prestamo = _prestamo_out(db, usuario, actual, phone, way)
     linea = envios.motivo_sin_escritura(phone, usuario.sm_id)  # handing off is for one's own line, never a lent one
     familiar = accesos.es_familiar(db, actual.phone_id, actual.telefono)
     motivo = derivaciones.motivo_sin_derivar(db, usuario, responde, str(linea) if linea else None, familiar)
@@ -182,8 +183,8 @@ def ver_chat(
         chat=chat_out(actual),
         cliente=datos_out(datos) if datos else None,
         otros_chats=[chat_out(c) for c in otros],
-        puede_responder=responde and way.refusal is None,
-        prestamo=_prestamo_out(db, usuario, actual, phone, way),
+        puede_responder=responde and way.refusal is None and (way.loan is None or prestamo is not None),
+        prestamo=prestamo,
         puede_prestar=accesos.may_lend(db, usuario, phone),
         cliente_de_otro_vendedor=envios.cliente_de_otro_vendedor(db, usuario.sm_id, actual.cust_id, phone, datos),
         familiar=familiar,
@@ -202,7 +203,9 @@ def _prestamo_out(
     loan = accesos.loan_for(accesos.loans_of(db, usuario.id, usuario.sm_id, [phone.id]), phone.id, chat.cust_id)
     if loan is None:
         return None
-    [datos] = accesos.listar(db, usuario, acceso_id=loan.id)
+    datos = next(iter(accesos.listar(db, usuario, acceso_id=loan.id)), None)
+    if datos is None:  # it ended between the two reads
+        return None
     return PrestamoChatOut(
         id=loan.id,
         linea_entera=loan.cust_id is None,

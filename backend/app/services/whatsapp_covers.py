@@ -4,7 +4,7 @@ answers lasts, the chats it covers count for whoever covers them, never for the 
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, time, timedelta, timezone
 from typing import List, Optional, Sequence
 from zoneinfo import ZoneInfo
@@ -18,13 +18,24 @@ from app.services import whatsapp_accesos
 
 A = WhatsappAccesoCliente
 _ZONA = ZoneInfo(BUSINESS_TIMEZONE)
-Period = tuple[A, datetime, Optional[datetime]]  # a loan, when it started and when it stopped
+
+
+@dataclass(frozen=True)
+class Period:
+    """A stretch of a loan. `answers`: whether its person can answer. When not it covers nothing, nor does another loan
+    of theirs it goes before (`whatsapp_accesos.loan_for`)."""
+
+    loan: A
+    start: datetime
+    end: Optional[datetime]
+    answers: bool = True
 
 
 @dataclass
 class Span:
     """A stretch of time in which `user_id` answered for some chats of a line: those of customer `cust_id`, or with
-    None every other one (`except_custs` have spans of their own). `end` is excluded; None = until taken away.
+    None every other one (`except_custs` have spans of their own); or only chat `chat_id`, which some loan can't answer
+    (`except_chats` are the line's chats like that, with spans of their own). `end` is excluded; None = until taken away.
     `next`: who the unanswered chats pass to at the end, when somebody else covers them from that same day; without one
     they go back to the seller. `since`: the start of the first span of such a chain."""
 
@@ -36,6 +47,8 @@ class Span:
     end: Optional[datetime]
     since: datetime
     next: Optional["Span"] = None
+    chat_id: Optional[int] = None
+    except_chats: tuple[int, ...] = ()
 
     @property
     def handed_at(self) -> Optional[datetime]:
@@ -47,39 +60,55 @@ def _utc(cuando: datetime) -> datetime:
     return cuando.replace(tzinfo=timezone.utc) if cuando.tzinfo is None else cuando.astimezone(timezone.utc)
 
 
-def _end(loan: A, today: datetime, unanswerable: set[int]) -> Optional[datetime]:
-    """When it stopped. `hasta` is stored as the last second of its day: that day is still covered whole. A live one that
-    nobody can answer now (`unanswerable`) covers until today: from then on what waits is the seller's, as in the inbox."""
+def _end(loan: A) -> Optional[datetime]:
+    """When it stopped. `hasta` is stored as the last second of its day: that day is still covered whole."""
     ends = [_utc(loan.revocado_at)] if loan.revocado_at is not None else []
     if loan.hasta is not None:
         ends.append(_utc(loan.hasta) + timedelta(seconds=1))
-    if loan.id in unanswerable:
-        ends.append(today)
     return min(ends, default=None)
+
+
+def _periods(loan: A, today: datetime, unanswerable: set[int]) -> List[Period]:
+    """A live loan nobody can answer now (`unanswerable`) covers until today: from then on what waits is the seller's,
+    as in the inbox."""
+    start, end = _utc(loan.desde), _end(loan)
+    parts = [Period(loan, start, end)]
+    if loan.id in unanswerable:
+        parts = [Period(loan, start, today), Period(loan, max(start, today), end, answers=False)]
+    return [p for p in parts if p.end is None or p.end > p.start]
+
+
+def _covers(live: Sequence[Period]) -> Optional[int]:
+    """Who answers with these loans at once: the customer's wins over the whole line's, then the newest. First each
+    person's own, the one that decides whether they can."""
+    ordered = sorted(live, key=lambda p: (p.loan.cust_id is not None, _utc(p.loan.desde), p.loan.id), reverse=True)
+    decides: dict[int, Period] = {}
+    for p in ordered:
+        decides.setdefault(p.loan.usuario_id, p)
+    return next((user_id for user_id, p in decides.items() if p.answers), None)
 
 
 def _same_day(a: datetime, b: datetime) -> bool:
     return a.astimezone(_ZONA).date() == b.astimezone(_ZONA).date()
 
 
-def _timeline(periods: Sequence[Period], phone_id: int, cust_id: Optional[int], except_custs: tuple) -> List[Span]:
-    """The spans of one group of chats, in order and without overlaps. Two loans at once: the customer's wins over the
-    whole line's, then the newest (as `whatsapp_accesos.loan_for`). One taken away and given again to the same person
+def _timeline(periods: Sequence[Period], phone_id: int, cust_id: Optional[int], **chats) -> List[Span]:
+    """The spans of one group of chats, in order and without overlaps (two loans at once: `_covers`). One taken away and given again to the same person
     that day (how a loan is changed) is one span."""
-    marks = sorted({t for _, start, end in periods for t in (start, end) if t is not None})
+    marks = sorted({t for p in periods for t in (p.start, p.end) if t is not None})
     spans: List[Span] = []
     for i, start in enumerate(marks):
-        live = [loan for loan, desde, end in periods if desde <= start and (end is None or end > start)]
-        if not live:
+        user_id = _covers([p for p in periods if p.start <= start and (p.end is None or p.end > start)])
+        if user_id is None:
             continue
-        user_id = max(live, key=lambda a: (a.cust_id is not None, _utc(a.desde), a.id)).usuario_id
         end = marks[i + 1] if i + 1 < len(marks) else None
         last = spans[-1] if spans else None
         follows = last is not None and last.end is not None and _same_day(last.end, start)
         if follows and last.user_id == user_id:
             last.end = end
             continue
-        span = Span(phone_id, cust_id, except_custs, user_id, start, end, last.since if follows else start)
+        since = last.since if follows else start
+        span = Span(phone_id=phone_id, cust_id=cust_id, user_id=user_id, start=start, end=end, since=since, **chats)
         if follows:
             last.next = span
         spans.append(span)
@@ -105,13 +134,24 @@ def spans(db: Session, since: datetime, until: datetime, now: Optional[datetime]
     today = datetime.combine(now.astimezone(_ZONA).date(), time.min, tzinfo=_ZONA)
     by_line: dict[int, List[Period]] = {}
     for loan in loans:
-        start, end = _utc(loan.desde), _end(loan, today, unanswerable)
-        if end is None or end > start:
-            by_line.setdefault(loan.phone_id, []).append((loan, start, end))
+        by_line.setdefault(loan.phone_id, []).extend(_periods(loan, today, unanswerable))
+    apart = whatsapp_accesos.familiar_elsewhere(db, loans)
     found: List[Span] = []
     for phone_id, own in by_line.items():
-        custs = tuple(sorted({a.cust_id for a, _, _ in own if a.cust_id is not None}))
+        custs = tuple(sorted({p.loan.cust_id for p in own if p.loan.cust_id is not None}))
+        chats = [c for c in apart if c.phone_id == phone_id]
+        ids = tuple(sorted(c.chat_id for c in chats))
+        for c in chats:
+            theirs = [
+                replace(p, answers=p.answers and p.loan.responder_phone_id not in c.by) for p in _of(own, c.cust_id)
+            ]
+            found += _timeline(theirs, phone_id, c.cust_id, except_custs=(), chat_id=c.chat_id)
         for cust_id in custs:
-            found += _timeline([p for p in own if p[0].cust_id in (None, cust_id)], phone_id, cust_id, ())
-        found += _timeline([p for p in own if p[0].cust_id is None], phone_id, None, custs)
+            found += _timeline(_of(own, cust_id), phone_id, cust_id, except_custs=(), except_chats=ids)
+        found += _timeline(_of(own, None), phone_id, None, except_custs=custs, except_chats=ids)
     return [t for t in found if t.start < until and (t.end is None or t.end >= since)]
+
+
+def _of(periods: Sequence[Period], cust_id: Optional[int]) -> List[Period]:
+    """The loans that open this customer's chats: theirs and the whole line's."""
+    return [p for p in periods if p.loan.cust_id in (None, cust_id)]

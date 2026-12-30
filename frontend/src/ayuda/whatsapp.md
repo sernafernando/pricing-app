@@ -252,6 +252,7 @@ Para vacaciones o ausencias: otra persona lee y responde tus chats desde Pricing
 **Quién tiene los pendientes**
 
 - Mientras dura el préstamo, lo que espera respuesta le cuenta a quien cubre, no al vendedor: ni en **Sin responder**, ni en los contadores, ni en CRM → Mi día. Lo que ya esperaba respuesta de antes también le aparece a quien cubre en **Sin responder**, para que alguien lo conteste; en Mi día, los días de antes del préstamo siguen siendo del vendedor.
+- Si quien cubre no puede contestar un chat, por ejemplo porque la línea elegida no sirve para ese cliente, le sigue contando al vendedor.
 - Si quien cubre contesta desde otra línea, el chat prestado sale solo de **Sin responder**. Vuelve si el cliente escribe ahí de nuevo.
 - Cuando termina, lo que siga sin contestar vuelve a contarle al vendedor desde ese momento, no por los días que no estuvo.
 

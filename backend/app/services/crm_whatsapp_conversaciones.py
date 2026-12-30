@@ -124,9 +124,11 @@ def _es_de_vendedores():
 
 def _del_tramo(t: Span):
     """The chats a span is about."""
+    if t.chat_id is not None:
+        return C.id == t.chat_id
     cust = func.coalesce(C.cust_id, 0)
     cuales = cust == t.cust_id if t.cust_id is not None else cust.notin_(t.except_custs)
-    return and_(C.phone_id == t.phone_id, cuales)
+    return and_(C.phone_id == t.phone_id, cuales, C.id.notin_(t.except_chats))
 
 
 def _en_tramo(t: Span):

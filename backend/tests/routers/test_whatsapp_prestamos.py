@@ -114,7 +114,10 @@ def prestar(db, active_user, ana):
     def _prestar(linea_entera=False, **cambios):
         datos = {"puede_responder": True, "desde": _ahora() - timedelta(days=1), "motivo": "Vacaciones", **cambios}
         acceso = WhatsappAccesoCliente(
-            usuario_id=active_user.id, cust_id=None if linea_entera else 100, phone_id=ana.phone_id, **datos
+            usuario_id=datos.pop("usuario_id", active_user.id),
+            cust_id=None if linea_entera else 100,
+            phone_id=ana.phone_id,
+            **datos,
         )
         db.add(acceso)
         db.commit()
@@ -736,6 +739,70 @@ def test_a_loan_nobody_can_answer_leaves_it_waiting_for_the_seller(
         db.add(WhatsappFamiliar(phone_id=linea.id, numero=esperando.peer_phone, duenio_usuario_id=vendedora.id))
     db.commit()
     assert esperando.id in _ve(db, vendedora)["filtro"]
+
+
+@pytest.mark.parametrize("dos_prestamos", [False, True], ids=["one-loan", "and-the-whole-line"])
+@pytest.mark.parametrize("motivo", ["familiar", "line_off"])
+def test_a_chat_that_cannot_be_answered_by_the_chosen_line_waits_for_the_seller(
+    client, auth_headers, db, responder, active_user, vendedora, esperando, prestar, lineas, waha, motivo, dos_prestamos
+):
+    """A familiar of the line the answers leave by: the send is refused, so it can't be who covers who has it pending.
+    The customer's loan decides (`route`), whatever else that person was lent."""
+    antes, pendientes = _ve(db, vendedora), _ve(db, active_user)["mis_pendientes"] or 0
+    beto = db.get(WhatsappPhone, lineas["beto"].phone_id)
+    prestar(responder_phone_id=beto.id)
+    if dos_prestamos:
+        prestar(True)
+    assert esperando.id not in _ve(db, vendedora)["filtro"]  # so far it is covered
+
+    if motivo == "familiar":
+        db.add(WhatsappFamiliar(phone_id=beto.id, numero=esperando.peer_phone))
+    else:
+        beto.active = False
+    db.commit()
+    assert _hacer("text", client, auth_headers, db, esperando).status_code == 409
+    ella = _ve(db, vendedora)
+    assert esperando.id in ella["filtro"]
+    assert (ella["mis_pendientes"], ella["bandeja"]) == (antes["mis_pendientes"], antes["bandeja"])
+    assert ella["desde"][esperando.id] == antes["desde"][esperando.id]
+    if motivo == "familiar":
+        assert (_ve(db, active_user)["mis_pendientes"] or 0) == pendientes
+
+
+def test_only_the_familiar_chat_goes_back_and_not_from_another_person_who_can_answer(
+    db, responder, active_user, vendedora, esperando, prestar, lineas, colega
+):
+    beto = lineas["beto"].phone_id
+    otro = WhatsappChat(
+        phone_id=esperando.phone_id, chat_key="5491100000777", jid="5491100000777@c.us", peer_phone="5491100000777",
+        is_group=False, last_message_at=esperando.last_message_at, last_inbound_at=esperando.last_inbound_at,
+    )  # fmt: skip
+    db.add_all([otro, WhatsappFamiliar(phone_id=beto, numero=esperando.peer_phone)])
+    db.commit()
+    prestar(True, responder_phone_id=beto)
+    assert {esperando.id, otro.id} & _ve(db, vendedora)["filtro"] == {esperando.id}
+
+    prestar(True, usuario_id=colega.id)  # by the lent line itself: this one can
+    assert not {esperando.id, otro.id} & _ve(db, vendedora)["filtro"]
+
+
+def test_a_familiar_chat_of_the_other_line_waited_for_the_seller_all_along(
+    db, responder, vendedora, esperando, prestar, lineas
+):
+    beto = lineas["beto"].phone_id
+    antes = _ve(db, vendedora)["desde"][esperando.id]
+    db.add(WhatsappFamiliar(phone_id=beto, numero=esperando.peer_phone))
+    prestar(True, responder_phone_id=beto, revocado_at=_ahora() - timedelta(minutes=30))
+    assert _ve(db, vendedora)["desde"][esperando.id] == antes
+
+
+def test_a_loan_that_ends_while_the_chat_opens_is_no_error(client, auth_headers, responder, ana, prestar, monkeypatch):
+    """Read live, and over by the time its details are read."""
+    prestar()
+    monkeypatch.setattr("app.services.whatsapp_accesos.listar", lambda *a, **k: [])
+    r = client.get(f"{API}/chats/{ana.id}", headers=auth_headers)
+    assert r.status_code == 200, r.text
+    assert r.json()["prestamo"] is None and r.json()["puede_responder"] is False
 
 
 @pytest.mark.parametrize("como", ["expired", "removed"])
