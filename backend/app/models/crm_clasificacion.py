@@ -21,16 +21,18 @@ NO_CORRESPONDIA = "no_correspondia"  # shown as "Listo (no requiere respuesta)"
 CONTACTADO_MAIL = "contactado_mail"
 # The marks that close a chat without a WhatsApp reply. Shared by Mi día and the WhatsApp inbox: a mark newer than the
 # customer's last message takes the chat out of "sin responder" everywhere; a new message reopens it. A chat's day has
-# at most one class and at most one mark, in two rows: a query by chat and day must say which one it wants.
+# at most one class (per seller, when it was lent that day) and at most one mark, in separate rows: a query by chat and day must say which one it wants.
 CIERRES = (NO_CORRESPONDIA, CONTACTADO_MAIL)
 MARCAS = TIPOS + CIERRES
 _ES_CIERRE = f"tipo IN ({', '.join(repr(t) for t in CIERRES)})"
 _ES_CLASE = f"tipo NOT IN ({', '.join(repr(t) for t in CIERRES)})"
 
 
-def _uno_por_chat_y_dia(nombre: str, cuales: str) -> Index:
+def _uno_por_chat_y_dia(nombre: str, cuales: str, *de_quien: str) -> Index:
     donde = text(cuales)
-    return Index(nombre, "whatsapp_chat_id", "fecha", unique=True, postgresql_where=donde, sqlite_where=donde)
+    return Index(
+        nombre, "whatsapp_chat_id", "fecha", *de_quien, unique=True, postgresql_where=donde, sqlite_where=donde
+    )
 
 
 class CrmClasificacion(Base):
@@ -55,7 +57,8 @@ class CrmClasificacion(Base):
 
     __table_args__ = (
         UniqueConstraint("anura_llamada_id", name="uq_crm_clasificaciones_llamada"),
-        _uno_por_chat_y_dia("uq_crm_clasificaciones_chat_fecha_clase", _ES_CLASE),
+        # A class each: a chat lent in the middle of a day has a conversation of both sellers.
+        _uno_por_chat_y_dia("uq_crm_clasificaciones_chat_fecha_clase", _ES_CLASE, "usuario_id"),
         _uno_por_chat_y_dia("uq_crm_clasificaciones_chat_fecha_cierre", _ES_CIERRE),
         UniqueConstraint("mail_mensaje_id", "fecha", name="uq_crm_clasificaciones_mail_fecha"),
         CheckConstraint(f"tipo IN ({', '.join(repr(t) for t in MARCAS)})", name="ck_crm_clasificaciones_tipo"),

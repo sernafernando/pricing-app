@@ -88,14 +88,14 @@ describe.each([
     const caja = page.getByRole('textbox', { name: 'Editar mensaje' });
     await caja.fill(NUEVO);
     expect(document.querySelectorAll('footer textarea').length).toBe(2);
-    await expect.element(page.getByPlaceholder('Escribí una respuesta…')).not.toBeVisible();
+    await expect.element(page.getByPlaceholder('Escribí una respuesta o / para elegir una…')).not.toBeVisible();
     const { bottom, right } = page.getByRole('button', { name: 'Guardar cambios' }).element().getBoundingClientRect();
     expect(bottom).toBeLessThanOrEqual(alto);
     expect(right).toBeLessThanOrEqual(ancho);
     await foto('02-editar');
     await page.getByRole('button', { name: 'Guardar cambios' }).click();
     await expect.element(page.getByText('Editado')).toBeVisible();
-    await expect.element(page.getByPlaceholder('Escribí una respuesta…')).toBeVisible();
+    await expect.element(page.getByPlaceholder('Escribí una respuesta o / para elegir una…')).toBeVisible();
     await foto('03-editado');
   });
 });

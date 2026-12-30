@@ -19,6 +19,7 @@ import { useLiveReader } from '../components/whatsappBandeja/useLiveReader';
 import AvisoVincular from '../components/whatsappVincular/AvisoVincular';
 import Conversacion from '../components/whatsappBandeja/Conversacion';
 import { motivo } from '../components/whatsappBandeja/formato';
+import { useLoanEnd } from '../components/whatsappBandeja/lend/useLoanEnd';
 import styles from '../components/whatsappBandeja/WhatsappBandeja.module.css';
 
 const POR_PAGINA = 50;
@@ -214,6 +215,9 @@ export default function WhatsappBandeja() {
     },
     { onOpen: () => vivo.current.resync() },
   );
+
+  // A loan that ends with the inbox open takes its rows away.
+  useLoanEnd((datos?.items ?? []).map((c) => c.prestado_hasta), () => vivo.current.resync());
 
   // Without an open chat there is no customer panel: its column is left out so the empty conversation fills the rest.
   const anchoPagina = useAncho(paginaRef, escritorio);

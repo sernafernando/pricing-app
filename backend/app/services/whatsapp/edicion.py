@@ -89,11 +89,13 @@ def editar_texto(
     sender: Optional[envios.Sender] = None,
 ) -> int:
     """Change the text of message `mensaje_id` in WhatsApp and here; returns its chat's id. Commits.
-    Raises `ContactoError`: see `_editable`, `_chat_y_linea` (403/404/409) and `ClienteAjeno` (409); 409 when the line
+    Raises `ContactoError`: see `_editable`, `chat_and_route` (403/404/409) and `ClienteAjeno` (409); 409 when the line
     is not ready; 502 when WhatsApp refused (the message stays as it was); `EdicionIncierta` (502/504) when it did not
     say. The same text again changes nothing and asks WhatsApp nothing."""
     m = _editable(db, lector, mensaje_id)
-    chat, phone = envios._chat_y_linea(db, usuario, lector, m.chat_id)
+    chat, phone, way = envios.chat_and_route(db, usuario, lector, m.chat_id)
+    if way.phone.id != phone.id:  # he covers this chat by another line: this one is not his to write on
+        raise ContactoError("Respondés este chat desde otra línea: los mensajes de esta no se editan", status=403)
     ajeno = envios.cliente_de_otro_vendedor(db, usuario.sm_id, chat.cust_id, phone)
     if ajeno and not confirmar_cliente_ajeno:
         raise envios.ClienteAjeno(ajeno)
@@ -112,6 +114,7 @@ def editar_texto(
             "phone_id": phone.id,
             "linea": phone.label,
             "texto": texto,
+            **({"prestamo_id": way.loan.id} if way.loan else {}),
             **({"cliente_ajeno": True, "vendedor": ajeno} if ajeno else {}),
         },
     )

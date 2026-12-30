@@ -139,7 +139,12 @@ def pg() -> Iterator[Session]:
     session = None
     try:
         with engine.begin() as conn:
-            conn.execute(text("CREATE TABLE usuarios (id INTEGER PRIMARY KEY, nombre VARCHAR, username VARCHAR)"))
+            conn.execute(
+                text(
+                    "CREATE TABLE usuarios (id INTEGER PRIMARY KEY, nombre VARCHAR, username VARCHAR, "
+                    "activo BOOLEAN NOT NULL DEFAULT true)"
+                )
+            )
             conn.execute(
                 text(
                     "INSERT INTO usuarios (id, nombre, username) SELECT g, 'u' || g, 'u' || g FROM generate_series(1, 8) g"
@@ -487,6 +492,7 @@ _LECTORES = {
     # the lines screen (F3): marks a chat only after `visible`; pre-load and audit read chat ids, never content
     "app/services/whatsapp_lineas.py",
     # the WAHA webhook: ingest only (a LID's stored phone, an ack), it answers nobody with chat data
+    "app/models/text_variable.py",  # values changed in a chat: a foreign key to the chat, reads no chat data
     "app/models/whatsapp_unread.py",  # unread per user: a foreign key to the chat, reads no chat data
     "app/services/whatsapp/unread.py",  # counts only on chats its callers already found visible
     "app/services/whatsapp/webhook.py",
