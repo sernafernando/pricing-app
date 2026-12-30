@@ -18,11 +18,12 @@ Tests: `handoffs/run_tests.sh backend|frontend <files>` on CT109; full suites in
 ## Tasks
 - [x] T1 The one rule, Neto, Total Gauss (S1-S4, S9, S11) - inline
 - [x] T2 Columns, triggers, migration (S4, S7) - inline
-- [ ] T3 Envíos Flex: cost in the three places, endpoint (S2, S3, S5, S6) - inline
-- [ ] T4 Script (S8) - inline
+- [x] T3 Envíos Flex: cost in the three places, endpoint (S2, S3, S5, S6) - inline
+- [x] T4 Script (S8) - inline
 - [ ] T5 Screen, help, novedad, capture (S3, S10) - inline
 
 ## Log
 - L1 (30/12) Owner: «No siempre, si salió pero no se fue al domicilio del cliente no se cobra tampoco, yo lo daría todos por cancelada, pero con la posibilidad de ponerle un tilde desde el panel de envíos que diga fueron hasta la casa del cliente la logística lo cobra igual.» / «1 si hacelo, deben ser los menos casos que ocurra eso.» Orchestrator: "GO for PR 1 (the tick) ... code PR 1 on a new branch in your worktree, usual review flow."
 - L2 (30/12) Orchestrator: the rule will feed automatic invoices and credit notes in Odoo: S11.
 - Risk: items 1, 3 and 4 (stored money, shared resolvers, triggers): independent verifier before the review.
+- L3 (30/12) For PR 2, not here: RMA stores ML's claims and returns (`rma_claims_ml`; `seriales_claims.py:471`, `/v2/claims/{id}/returns`): check them before guessing units from the amount. Having no RMA is NOT enough to call a product lost.

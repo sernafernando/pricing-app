@@ -661,6 +661,15 @@ class EtiquetaEnvioResponse(BaseModel):
     retornado_at: Optional[str] = None
     retornado_usuario_nombre: Optional[str] = None
 
+    # Cancelled Flex sale, not delivered (`flex_cancelado.py`): our logistics charges it only if they went to the
+    # buyer's home. `visita_cobrada` is what counts today; with no `visita_cobrada_at` it is ML's own answer.
+    flex_cancelado: bool = False
+    visita_cobrada: Optional[bool] = None
+    visita_ml_at: Optional[str] = None
+    visita_cobrada_at: Optional[str] = None
+    visita_cobrada_usuario_nombre: Optional[str] = None
+    costo_si_se_cobra: Optional[float] = None
+
     # Creado por usuario del sistema (cuando viene de Pedidos Pendientes)
     creado_por_usuario_nombre: Optional[str] = None
 
@@ -822,6 +831,13 @@ class CostoOverrideRequest(BaseModel):
         ge=0,
         description="Costo manual. None para eliminar el override y volver al calculado.",
     )
+    operador_id: int = Field(description="Operador autenticado con PIN")
+
+
+class VisitaCobradaRequest(BaseModel):
+    """Whether they went to the buyer's home of a cancelled Flex sale."""
+
+    visita_cobrada: bool = Field(description="True: fueron hasta la casa del cliente, la logística lo cobra igual")
     operador_id: int = Field(description="Operador autenticado con PIN")
 
 

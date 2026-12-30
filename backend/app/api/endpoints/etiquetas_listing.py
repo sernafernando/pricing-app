@@ -8,7 +8,7 @@ Incluye:
 
 import io
 from datetime import date
-from typing import List, Optional
+from typing import List, Mapping, Optional
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
@@ -50,6 +50,7 @@ from app.api.endpoints.etiquetas_shared import (
 )
 from app.services import sale_shipments
 from app.services.logistica_costo_service import cordon_normalizado_sql
+from app.services.ml_ventas_desglose.flex_cancelado import EnvioFlexCancelado, cancelados_de_etiquetas
 
 
 class ItemEnvioFlexResponse(BaseModel):
@@ -69,9 +70,25 @@ router = APIRouter()
 LOTE_LISTA = 500  # rows read from the cursor at a time by the plain list
 
 
-def _etiqueta_response(row: Row) -> EtiquetaEnvioResponse:
-    """One listing row as the label the grid shows."""
+def _etiqueta_response(row: Row, cancelados: Mapping[str, EnvioFlexCancelado]) -> EtiquetaEnvioResponse:
+    """One listing row as the label the grid shows. `cancelados`: the cancelled Flex shipments of the listing."""
+    costo = float(row.costo_envio) if row.costo_envio is not None else None
+    cancelado = cancelados.get(row.shipping_id)
+    de_cancelado = {}
+    if cancelado is not None:
+        decidido = cancelado.decision is not None
+        de_cancelado = {
+            "flex_cancelado": True,
+            "visita_cobrada": cancelado.se_cobra,
+            "visita_ml_at": cancelado.visita_ml,
+            "visita_cobrada_at": str(row.visita_cobrada_at) if decidido and row.visita_cobrada_at else None,
+            "visita_cobrada_usuario_nombre": row.visita_cobrada_usuario_nombre if decidido else None,
+            "costo_si_se_cobra": costo,
+        }
+        if not cancelado.se_cobra:
+            costo = 0.0
     return EtiquetaEnvioResponse(
+        **de_cancelado,
         shipping_id=row.shipping_id,
         sender_id=row.sender_id,
         nombre_archivo=row.nombre_archivo,
@@ -99,7 +116,7 @@ def _etiqueta_response(row: Row) -> EtiquetaEnvioResponse:
         pistoleado_at=str(row.pistoleado_at) if row.pistoleado_at else None,
         pistoleado_caja=row.pistoleado_caja,
         pistoleado_operador_nombre=row.pistoleado_operador_nombre,
-        costo_envio=float(row.costo_envio) if row.costo_envio is not None else None,
+        costo_envio=costo,
         costo_override=float(row.costo_override) if row.costo_override is not None else None,
         es_manual=row.es_manual,
         manual_bra_id=row.manual_bra_id,
@@ -135,7 +152,7 @@ def _etiqueta_response(row: Row) -> EtiquetaEnvioResponse:
     )
 
 
-def _lista_completa(query: OrmQuery) -> Response:
+def _lista_completa(query: OrmQuery, cancelados: Mapping[str, EnvioFlexCancelado]) -> Response:
     """Every label of the query as one JSON list, encoded while the rows are read.
 
     A date range can hold tens of thousands of labels (an 84 MB reply seen on prod). Building it the usual way keeps
@@ -149,7 +166,7 @@ def _lista_completa(query: OrmQuery) -> Response:
     for n, row in enumerate(query.yield_per(LOTE_LISTA)):
         if n:
             buffer.write(b",")
-        buffer.write(_etiqueta_response(row).model_dump_json().encode())
+        buffer.write(_etiqueta_response(row, cancelados).model_dump_json().encode())
     buffer.write(b"]")
     return Response(content=buffer.getvalue(), media_type="application/json")
 
@@ -207,17 +224,18 @@ def listar_etiquetas(
     # Obtener solo los IDs que coinciden con el rango de fechas ANTES de
     # armar las subqueries pesadas. Esto reduce el scan de 88k+ filas a
     # ~50-200 del día, haciendo que los JOINs sean instantáneos.
-    ids_fecha_q = db.query(EtiquetaEnvio.shipping_id)
+    del_rango = []
     if fecha_envio:
-        ids_fecha_q = ids_fecha_q.filter(EtiquetaEnvio.fecha_envio == fecha_envio)
-    elif fecha_desde or fecha_hasta:
+        del_rango.append(EtiquetaEnvio.fecha_envio == fecha_envio)
+    else:
         if fecha_desde:
-            ids_fecha_q = ids_fecha_q.filter(EtiquetaEnvio.fecha_envio >= fecha_desde)
+            del_rango.append(EtiquetaEnvio.fecha_envio >= fecha_desde)
         if fecha_hasta:
-            ids_fecha_q = ids_fecha_q.filter(EtiquetaEnvio.fecha_envio <= fecha_hasta)
+            del_rango.append(EtiquetaEnvio.fecha_envio <= fecha_hasta)
     if upload_batch_id is not None:
-        ids_fecha_q = ids_fecha_q.filter(EtiquetaEnvio.upload_batch_id == upload_batch_id)
-    ids_fecha_sub = ids_fecha_q.scalar_subquery()
+        del_rango.append(EtiquetaEnvio.upload_batch_id == upload_batch_id)
+    ids_fecha_sub = db.query(EtiquetaEnvio.shipping_id).filter(*del_rango).scalar_subquery()
+    cancelados = cancelados_de_etiquetas(db, *del_rango)
 
     soh_sub = _soh_status_subquery(db, shipping_ids_sub=ids_fecha_sub)
     manual_soh_sub = _manual_soh_status_subquery(db, shipping_ids_sub=ids_fecha_sub)
@@ -285,6 +303,7 @@ def listar_etiquetas(
     FlagUsuario = aliased(Usuario)
     # Alias para tercer join a Usuario (retornado_usuario)
     RetornadoUsuario = aliased(Usuario)
+    VisitaUsuario = aliased(Usuario)
 
     query = (
         db.query(
@@ -317,6 +336,7 @@ def listar_etiquetas(
             EtiquetaEnvio.flag_envio_at,
             EtiquetaEnvio.retornado,
             EtiquetaEnvio.retornado_at,
+            EtiquetaEnvio.visita_cobrada_at,
             Operador.nombre.label("pistoleado_operador_nombre"),
             Logistica.nombre.label("logistica_nombre"),
             Logistica.color.label("logistica_color"),
@@ -385,6 +405,7 @@ def listar_etiquetas(
             Usuario.nombre.label("creado_por_usuario_nombre"),
             FlagUsuario.nombre.label("flag_envio_usuario_nombre"),
             RetornadoUsuario.nombre.label("retornado_usuario_nombre"),
+            VisitaUsuario.nombre.label("visita_cobrada_usuario_nombre"),
         )
         .outerjoin(
             Logistica,
@@ -449,6 +470,10 @@ def listar_etiquetas(
         .outerjoin(
             RetornadoUsuario,
             EtiquetaEnvio.retornado_usuario_id == RetornadoUsuario.id,
+        )
+        .outerjoin(
+            VisitaUsuario,
+            EtiquetaEnvio.visita_cobrada_usuario_id == VisitaUsuario.id,
         )
         .outerjoin(
             costo_sub,
@@ -614,9 +639,9 @@ def listar_etiquetas(
         query = query.limit(page_size).offset(offset)
 
     if page is None:
-        return _lista_completa(query)
+        return _lista_completa(query, cancelados)
 
-    items = [_etiqueta_response(row) for row in query.all()]
+    items = [_etiqueta_response(row, cancelados) for row in query.all()]
 
     return EtiquetaPaginatedResponse(
         items=items,

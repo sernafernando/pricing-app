@@ -6,6 +6,7 @@ Incluye:
 - Asignar/desasignar transporte (masivo)
 - Cambiar fecha de envío
 - Costo override
+- Visita cobrada (cancelled Flex sale)
 - Toggle turbo (individual y masivo)
 - Toggle lluvia (individual y masivo)
 - Flag de envío (individual y masivo)
@@ -37,6 +38,7 @@ from app.services.etiquetas.logistica_historial_consulta import (
 from app.services.etiquetas import logistica_deshacer_masivo, zonas_apagadas
 from app.services.etiquetas.logistica_a_designar import ids_a_designar, sin_logistica
 from app.services.etiquetas.logistica_historial_origen import marcar_origen_logistica
+from app.services.ml_ventas_desglose.flex_cancelado import cancelados_de_etiquetas
 
 from app.api.endpoints.etiquetas_shared import (
     _check_permiso,
@@ -57,6 +59,7 @@ from app.api.endpoints.etiquetas_shared import (
     OperacionMasivaLogistica,
     RetornadoMasivoRequest,
     ShippingIdsRequest,
+    VisitaCobradaRequest,
 )
 
 router = APIRouter()
@@ -349,6 +352,61 @@ def set_costo_override(
         "shipping_id": shipping_id,
         "costo_override": payload.costo,
     }
+
+
+@router.put(
+    "/etiquetas-envio/{shipping_id}/visita-cobrada",
+    response_model=dict,
+    summary="Decir si fueron hasta la casa del cliente de una venta Flex cancelada",
+)
+def set_visita_cobrada(
+    shipping_id: str,
+    payload: VisitaCobradaRequest,
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(get_current_user),
+) -> dict:
+    """Ticked, the logistics charges the shipment although the sale was cancelled. The answer ML already gives is not
+    stored: it goes back to "nobody decided", so what ML learns later still counts.
+
+    The same gate as the manual cost: envios_flex.config and an operator with PIN, with its record in
+    operador_actividad. The triggers of `etiquetas_envio` recompute the sales of the shipment.
+    """
+    _check_permiso(db, current_user, "envios_flex.config")
+
+    etiqueta = (
+        db.query(EtiquetaEnvio)
+        .filter(EtiquetaEnvio.shipping_id == shipping_id)
+        .with_for_update(of=EtiquetaEnvio)
+        .first()
+    )
+    if not etiqueta:
+        raise HTTPException(404, f"Etiqueta {shipping_id} no encontrada")
+    operador = db.query(Operador).filter(Operador.id == payload.operador_id, Operador.activo.is_(True)).first()
+    if not operador:
+        raise HTTPException(404, "Operador no encontrado o inactivo")
+    envio = cancelados_de_etiquetas(db, EtiquetaEnvio.shipping_id == shipping_id).get(shipping_id)
+    if envio is None:
+        raise HTTPException(409, "Solo se tilda un envío Flex de una venta cancelada que no se entregó")
+
+    nuevo = payload.visita_cobrada
+    if nuevo != envio.se_cobra:
+        lo_dice_ml = nuevo == (envio.visita_ml is not None)
+        etiqueta.visita_cobrada = None if lo_dice_ml else nuevo
+        etiqueta.visita_cobrada_at = None if lo_dice_ml else datetime.now(UTC)
+        etiqueta.visita_cobrada_usuario_id = None if lo_dice_ml else current_user.id
+        db.add(
+            OperadorActividad(
+                operador_id=payload.operador_id,
+                usuario_id=current_user.id,
+                tab_key="envios-flex",
+                accion="visita_cobrada",
+                detalle={"shipping_id": shipping_id, "anterior": envio.se_cobra, "nuevo": nuevo},
+            )
+        )
+        db.commit()
+        sse_publish_bg("etiquetas:changed", {"hint": "reload"})
+
+    return {"ok": True, "shipping_id": shipping_id, "visita_cobrada": nuevo}
 
 
 @router.put(

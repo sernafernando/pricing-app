@@ -1505,7 +1505,7 @@ def test_turbo_listings_show_recipients_but_not_courier_names(
 def test_the_envios_flex_listing_drops_staff_names(mcp_client, mcp_user, rol_admin, grant_permiso, monkeypatch):
     # Who scanned, flagged, returned or created a shipment is staff data, not in the customer-data opt-in.
     personal = ("pistoleado_operador_nombre", "flag_envio_usuario_nombre", "retornado_usuario_nombre")
-    personal += ("creado_por_usuario_nombre",)
+    personal += ("creado_por_usuario_nombre", "visita_cobrada_usuario_nombre")
 
     async def _get(path, params, username):
         return [{"shipping_id": 1, "mlreceiver_name": "Destinatario", **dict.fromkeys(personal, "Staff Name")}]
