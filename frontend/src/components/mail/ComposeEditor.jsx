@@ -1,7 +1,10 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react';
 import { EditorContent, useEditor, useEditorState } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
 import { Bold, Italic, Link2, List, ListOrdered } from 'lucide-react';
+import FloatingVariables from '../textVariables/FloatingVariables';
+import { askForAll, braceAt, editorVariables, pickInto, refill, replaceAll, slotsOf } from '../textVariables/editorVariables';
+import useBraceList from '../textVariables/useBraceList';
 import { hasFormatting, plainText, toDocument } from './composeDocument';
 import styles from './ComposeEditor.module.css';
 
@@ -38,7 +41,7 @@ const EXTENSIONS = [
 
 const bodyOf = (editor, byHand) => {
   const doc = editor.getJSON();
-  return { text: plainText(doc), html: hasFormatting(doc) ? editor.getHTML() : null, doc, byHand };
+  return { text: plainText(doc), html: hasFormatting(doc) ? editor.getHTML() : null, slots: slotsOf(editor.state), byHand };
 };
 
 /**
@@ -46,28 +49,71 @@ const bodyOf = (editor, byHand) => {
  *
  * @param {object} props
  * @param {string} [props.initialText] The plain text it starts with (a draft's or a reply's); loaded as text only.
- * @param {{doc: object}} [props.replacement] Each new object replaces the whole message (undo brings it back).
- * @param {(body: {text: string, html: ?string, doc: object, byHand: boolean}) => void} props.onChange Called on every
- *   edit with the plain text, the document and, only when there is formatting, the HTML. `byHand`: not a replacement.
+ * @param {{data: object[], valueOf: Function, ask: boolean, unread: boolean}} props.variables What "{" offers and what
+ *   each one puts (`textVariables/filledText.js`). `ask`: the {data} nobody has is asked for, from the start if it is.
+ * @param {(body: {text: string, html: ?string, slots: object[], byHand: boolean}) => void} props.onChange Called on every
+ *   change with the plain text, where the variables are and, only when there is formatting, the HTML. `byHand`: the
+ *   person wrote it.
+ * @param {object} [props.handle] A ref to {putText(text, data), focus()}: a saved text in place of the whole message (undo brings
+ *   the old one back).
  */
-export default function ComposeEditor({ initialText = '', replacement = null, onChange }) {
+export default function ComposeEditor({ initialText = '', variables, onChange, handle }) {
   const notify = useRef(onChange);
-  useEffect(() => {
+  const config = useRef(variables);
+  useLayoutEffect(() => {
     notify.current = onChange;
-  }, [onChange]);
+    config.current = variables;
+  });
+  const [extensions] = useState(() => [...EXTENSIONS, editorVariables(config)]);
   const [link, setLink] = useState(null); // the URL being typed, when the link box is open
   const [errorLink, setErrorLink] = useState(null);
+  const keys = useRef(() => false); // the list's, while it is open
+  const byItself = useRef(false); // what changes now, the person did not write
   const editor = useEditor({
-    extensions: EXTENSIONS,
+    extensions,
     content: toDocument(initialText),
-    editorProps: { attributes: { 'aria-label': 'Mensaje', role: 'textbox', 'aria-multiline': 'true' } },
-    onUpdate: ({ editor: e }) => notify.current(bodyOf(e, true)),
+    editorProps: { attributes: { 'aria-label': 'Mensaje', role: 'textbox', 'aria-multiline': 'true' }, handleKeyDown: (_view, e) => keys.current(e) },
+    onUpdate: ({ editor: e }) => notify.current(bodyOf(e, !byItself.current)),
   });
-  useEffect(() => {
-    if (!editor || !replacement) return;
-    editor.commands.setContent(replacement.doc, { emitUpdate: false });
+  const change = useCallback((action) => {
+    byItself.current = true;
+    try {
+      action();
+    } finally {
+      byItself.current = false;
+    }
     notify.current(bodyOf(editor, false));
-  }, [editor, replacement]);
+  }, [editor]);
+  const [asksFromTheStart] = useState(variables.ask);
+  useEffect(() => {
+    if (editor && asksFromTheStart) change(() => askForAll(editor));
+  }, [editor, asksFromTheStart, change]);
+  // What is read late, or changed in the panel, takes its place in what is already written.
+  const known = JSON.stringify([variables.data.map((d) => [d.key, d.name, d.original, variables.valueOf(d)]), variables.typed, variables.saved, variables.unread]);
+  useEffect(() => {
+    if (editor && slotsOf(editor.state).length > 0) change(() => refill(editor, config.current));
+  }, [editor, known, change]);
+  useImperativeHandle(handle, () => ({
+    putText: (text, data) => change(() => replaceAll(editor, toDocument(text), { ...config.current, data, ask: true, unread: false })),
+    focus: () => editor.commands.focus(),
+  }), [editor, change]);
+
+  const brace = useEditorState({ editor, selector: ({ editor: e }) => (e?.isFocused ? braceAt(e.state) : null) });
+  const list = useBraceList(brace, variables.data, (datum) => {
+    pickInto(editor, brace, datum, config.current);
+    if (!variables.valueOf(datum).trim()) variables.onMissing();
+  });
+  useLayoutEffect(() => { keys.current = list.onKeyDown; });
+  const start = brace?.start;
+  const at = useCallback(() => editor.view.coordsAtPos(start), [editor, start]);
+  const { 'aria-controls': controls, 'aria-activedescendant': option } = list.activeOption;
+  useEffect(() => {
+    const box = editor?.view.dom;
+    if (!box || !controls) return undefined;
+    box.setAttribute('aria-controls', controls);
+    box.setAttribute('aria-activedescendant', option);
+    return () => ['aria-controls', 'aria-activedescendant'].forEach((name) => box.removeAttribute(name));
+  }, [editor, controls, option]);
   const active = useEditorState({
     editor,
     selector: (ctx) => ({
@@ -161,6 +207,7 @@ export default function ComposeEditor({ initialText = '', replacement = null, on
         )}
       </div>
       <EditorContent editor={editor} className={styles.lienzo} />
+      <FloatingVariables box={{ ...list, valueOf: variables.valueOf }} at={at} />
     </div>
   );
 }

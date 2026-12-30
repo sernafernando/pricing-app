@@ -4,7 +4,7 @@ in it. Nothing here sends a message."""
 
 from __future__ import annotations
 
-from typing import Annotated, Dict, List, Optional
+from typing import Annotated, List
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Response
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstraints
@@ -13,8 +13,8 @@ from sqlalchemy.orm import Session
 from app.api.deps import get_current_user, require_permiso
 from app.core.database import get_db
 from app.models.usuario import Usuario
-from app.routers.text_variables import ERRORS, PERMISSION, ValueIn, can_share, http_error
-from app.schemas.shared_texts import Ids, SharedIn, SharedOut, shared_fields
+from app.routers.text_variables import ERRORS, PERMISSION, PlaceValueIn, can_share, http_error
+from app.schemas.shared_texts import Answer, CarriedOut, SharedIn, ValuesOut, carried_fields, shared_fields
 from app.services import shared_variables, text_variables
 from app.services.cliente_contacto import ContactoError
 from app.services.shared_texts import View
@@ -53,49 +53,9 @@ class PastedIn(BaseModel):
     replace: bool = False  # one of mine with this shortcut takes this text
 
 
-class CarriedVariable(BaseModel):
-    id: int
-    name: str
-    value: str
-    mine: bool
-    shared_by: Optional[str]
-
-
-class Answer(BaseModel):
-    """Whether who receives the reply gets what my variable puts. The receivers: the ones I was shown."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    share: bool
-    user_ids: Ids
-    role_ids: Ids
-
-
-class OwnVariable(BaseModel):
-    """A private variable of mine in a reply I share. `shared` null: not answered, and its value is given to nobody."""
-
-    id: int
-    name: str
-    shared: Optional[bool]
-    user_ids: List[int]
-    role_ids: List[int]
-    to: List[str]  # their names
-
-
-class ReplyOut(SharedOut):
+class ReplyOut(CarriedOut):
     shortcut: str
     body: str
-    variables: List[CarriedVariable]  # the author's, those this user gets with the reply
-    own_variables: List[OwnVariable]
-
-
-class ChatValuesOut(BaseModel):
-    nombre: Optional[str]
-    variables: Dict[int, str]  # by variable id
-
-
-class ChatValueIn(ValueIn):
-    variable_id: Optional[int] = Field(ge=1, le=2**31 - 1, description="null: {nombre}")
 
 
 def _http(error: Exception) -> HTTPException:
@@ -103,34 +63,12 @@ def _http(error: Exception) -> HTTPException:
 
 
 def _out(db: Session, user: Usuario, sharing: bool, views: List[View]) -> List[ReplyOut]:
-    carried = quick_replies.carried(db, user, sharing, views)
-    authors = {v.created_by for c in carried.values() for v in c.variables if v.created_by not in (None, user.id)}
-    names = dict(db.query(Usuario.id, Usuario.nombre).filter(Usuario.id.in_(authors)).all()) if authors else {}
+    carried = carried_fields(db, user, sharing, REPLIES, views)
     return [
         ReplyOut(
             shortcut=view.text.shortcut,
             body=view.text.body,
-            variables=[
-                CarriedVariable(
-                    id=v.id,
-                    name=v.name,
-                    value=v.value,
-                    mine=v.created_by == user.id,
-                    shared_by=names.get(v.created_by),
-                )
-                for v in carried[view.text.id].variables
-            ],
-            own_variables=[
-                OwnVariable(
-                    id=o.variable.id,
-                    name=o.variable.name,
-                    shared=o.shared,
-                    user_ids=o.user_ids,
-                    role_ids=o.role_ids,
-                    to=o.to,
-                )
-                for o in carried[view.text.id].own
-            ],
+            **carried[view.text.id],
             **shared_fields(view),
         )
         for view in views
@@ -238,25 +176,25 @@ def _writable(
     return chat_id
 
 
-@router.get("/chats/{chat_id}/text-values", response_model=ChatValuesOut)
+@router.get("/chats/{chat_id}/text-values", response_model=ValuesOut)
 def chat_values(
     chat_id: int = Depends(_writable), db: Session = Depends(get_db), user: Usuario = Depends(get_current_user)
-) -> ChatValuesOut:
+) -> ValuesOut:
     """What the variables put in this chat after somebody changed them there; only those this user can use."""
-    nombre, variables = text_variables.chat_values(db, chat_id, quick_replies.usable_variables(db, user))
-    return ChatValuesOut(nombre=nombre, variables=variables)
+    nombre, variables = text_variables.chat_values(db, chat_id, shared_variables.usable(db, user, REPLIES))
+    return ValuesOut(nombre=nombre, variables=variables)
 
 
 @router.put("/chats/{chat_id}/text-values", status_code=204)
 def set_chat_value(
-    data: ChatValueIn,
+    data: PlaceValueIn,
     chat_id: int = Depends(_writable),
     db: Session = Depends(get_db),
     user: Usuario = Depends(get_current_user),
 ) -> Response:
     """Changed while writing: from now on it is used in this chat, whoever replies. Neither the customer, nor the
     contact, nor the variable itself changes."""
-    if data.variable_id is not None and data.variable_id not in quick_replies.usable_variables(db, user):
+    if data.variable_id is not None and data.variable_id not in shared_variables.usable(db, user, REPLIES):
         raise HTTPException(status_code=404, detail="Variable no encontrada")
     text_variables.set_chat_value(db, user, chat_id, data.variable_id, data.value)
     return Response(status_code=204)

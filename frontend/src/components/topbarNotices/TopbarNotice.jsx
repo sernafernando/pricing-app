@@ -9,9 +9,10 @@ const upTo99 = (n) => (n > 99 ? '99+' : n);
  * One inbox in the top bar: its icon with the unread count, and a panel with the newest unread. Nothing unread = no
  * badge. `notice`: `{ total, shared, items, label }`; `shared` is a second count, apart from `total` and in another
  * color; `label` says both to the tooltip and the screen reader; each item: `{ id, who, text, at, to }`. `many` names
- * what is counted.
+ * what is counted. `onItem(id)` opens one here instead of following its link; `onSearch` offers to look for another;
+ * `children` go at the end of the panel.
  */
-export default function TopbarNotice({ name, many, icon, activeClass = '', notice, arrivals, allTo }) {
+export default function TopbarNotice({ name, many, icon, activeClass = '', notice, arrivals, allTo, onItem = null, onSearch = null, children }) {
   const [open, setOpen] = useState(false);
   const ref = useRef(null);
   const button = useRef(null);
@@ -41,6 +42,15 @@ export default function TopbarNotice({ name, many, icon, activeClass = '', notic
   const any = total + shared > 0;
   const label = any ? notice.label : name;
   const close = () => setOpen(false);
+  const choose = (e, item) => {
+    const elsewhere = e.ctrlKey || e.metaKey || e.shiftKey || e.altKey; // another tab: the link's own
+    if (elsewhere) return;
+    if (onItem) {
+      e.preventDefault();
+      onItem(item.id);
+    }
+    close();
+  };
 
   return (
     <div className={styles.container} ref={ref}>
@@ -70,7 +80,7 @@ export default function TopbarNotice({ name, many, icon, activeClass = '', notic
             <ul className={styles.list}>
               {items.map((item) => (
                 <li key={item.id}>
-                  <Link className={styles.item} to={item.to} onClick={close}>
+                  <Link className={styles.item} to={item.to} onClick={(e) => choose(e, item)}>
                     <span className={styles.top}>
                       <span className={styles.who}>{item.who}</span>
                       <time className={styles.time} dateTime={item.at ?? undefined}>
@@ -83,9 +93,24 @@ export default function TopbarNotice({ name, many, icon, activeClass = '', notic
               ))}
             </ul>
           )}
-          <Link className={styles.all} to={allTo} onClick={close}>
-            Ver todo
-          </Link>
+          <div className={styles.foot}>
+            {onSearch && (
+              <button
+                type="button"
+                className={styles.all}
+                onClick={() => {
+                  onSearch();
+                  close();
+                }}
+              >
+                Buscar un chat
+              </button>
+            )}
+            <Link className={styles.all} to={allTo} onClick={close}>
+              {onSearch ? 'Bandeja completa' : 'Ver todo'}
+            </Link>
+          </div>
+          {children}
         </div>
       )}
     </div>

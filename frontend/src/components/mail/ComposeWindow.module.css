@@ -1,22 +1,9 @@
-/* Bottom-right over any page. Under every fixed layer of the app, 1000 or more (composeWindowLayer.test.js) and over the pages' own bars. */
 .window {
-  position: fixed;
-  right: var(--spacing-lg);
-  bottom: 0;
-  z-index: 990;
-  display: flex;
-  flex-direction: column;
-  width: min(600px, calc(100vw - var(--spacing-lg) * 2));
-  height: min(640px, calc(100dvh - var(--cf-topbar-height) - var(--spacing-md)));
+  --floating-width: 600px;
 }
 
 .window > form {
   flex: 1;
-}
-
-.window[data-minimized='true'] {
-  width: min(320px, calc(100vw - var(--spacing-lg) * 2));
-  height: auto;
 }
 
 .ask {
@@ -39,18 +26,4 @@
 
 .quietButton {
   composes: quietButton from './Templates.module.css';
-}
-
-/* Phones: writing takes the whole page, under the app's top bar. */
-@media (max-width: 600px) {
-  .window {
-    right: 0;
-    width: 100%;
-    height: calc(100dvh - var(--cf-topbar-height));
-  }
-
-  .window[data-minimized='true'] {
-    width: 100%;
-    border-top: 1px solid var(--border-color);
-  }
 }

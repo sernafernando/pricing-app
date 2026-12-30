@@ -7,6 +7,7 @@ import NotRead from '../textVariables/NotRead';
 import WithVariables from '../textVariables/WithVariables';
 import useFilledText from '../textVariables/useFilledText';
 import useVariables from '../textVariables/useVariables';
+import { systemData } from '../textVariables/variables';
 import PreguntaAjeno from './PreguntaAjeno';
 import { motivo } from './formato';
 import styles from './WhatsappBandeja.module.css';
@@ -32,7 +33,7 @@ export default function EditarMensaje({ chatId, nombre, cliente, mensaje, esTele
   const [asking, setAsking] = useState(false);
   const [held, setHeld] = useState(false); // saving with something that was not read
   const me = useAuthStore((st) => st.user?.nombre);
-  const filled = useFilledText(useVariables(chatId, { contact: nombre, customer: cliente, me }), caja, {
+  const filled = useFilledText(useVariables(`/whatsapp/chats/${chatId}/text-values`, systemData({ contact: nombre, customer: cliente, me })), caja, {
     initial: mensaje.texto,
     onPanelChange: () => { setAviso(null); setHeld(false); },
     paused: guardando,

@@ -69,6 +69,37 @@ class TextVariableChatValue(Base):
     )
 
 
+class TextVariableMailValue(Base):
+    """The value a variable has in the mails to one address, for whoever writes there. Without `variable_id`: `{nombre}`."""
+
+    __tablename__ = "text_variable_mail_values"
+
+    id = Column(Integer, primary_key=True)
+    address = Column(String(320), nullable=False)  # lower case
+    variable_id = Column(Integer, ForeignKey("text_variables.id", ondelete="CASCADE"), nullable=True, index=True)
+    value = Column(Text, nullable=False)
+    changed_by = Column(Integer, ForeignKey("usuarios.id", ondelete="SET NULL"), nullable=True)
+    changed_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now())
+
+    __table_args__ = (
+        Index(
+            "uq_text_variable_mail_values_variable",
+            "address",
+            "variable_id",
+            unique=True,
+            postgresql_where=text("variable_id IS NOT NULL"),
+            sqlite_where=text("variable_id IS NOT NULL"),
+        ),
+        Index(
+            "uq_text_variable_mail_values_name",
+            "address",
+            unique=True,
+            postgresql_where=text("variable_id IS NULL"),
+            sqlite_where=text("variable_id IS NULL"),
+        ),
+    )
+
+
 class TextUserName(Base):
     """What `{mi_nombre}` puts for a user who changed it."""
 

@@ -267,7 +267,13 @@ from app.models.whatsapp_carpetas import (
 )
 from app.models.whatsapp_unread import WhatsappChatRead, WhatsappUnreadStart
 from app.models.whatsapp_quick_reply import WhatsappQuickReply, WhatsappQuickReplyAssignment, WhatsappQuickReplyVariable
-from app.models.text_variable import TextUserName, TextVariable, TextVariableAssignment, TextVariableChatValue
+from app.models.text_variable import (
+    TextUserName,
+    TextVariable,
+    TextVariableAssignment,
+    TextVariableChatValue,
+    TextVariableMailValue,
+)
 from app.models.sell_in import (
     SellInBonoConsumo,
     SellInBonoDirty,
@@ -376,7 +382,7 @@ from app.models.mail_envio import MailBorrador, MailEnvio
 from app.models.mail_borrado import MailBorrado
 from app.models.mail_dominio import MailDominio
 from app.models.mail_firma import MailFirma
-from app.models.mail_template import MailTemplate, MailTemplateAssignment
+from app.models.mail_template import MailTemplate, MailTemplateAssignment, MailTemplateVariable
 
 # Each seller's GBP web-service user (gbp-ws-vendedores); registered for the same reason.
 from app.models.gbp_ws_vendedor import GbpWsVendedor
@@ -763,6 +769,7 @@ __all__ = [
     "TextVariable",
     "TextVariableAssignment",
     "TextVariableChatValue",
+    "TextVariableMailValue",
     "WhatsappUnreadStart",
     "WhatsappEtiqueta",
     "NubimetricsCache",
@@ -797,6 +804,7 @@ __all__ = [
     "MailFirma",
     "MailTemplate",
     "MailTemplateAssignment",
+    "MailTemplateVariable",
     "TnVinculoVariante",
     "TnSyncCampo",
     "TnPushLog",

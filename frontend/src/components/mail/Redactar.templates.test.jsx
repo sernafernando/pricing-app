@@ -31,20 +31,26 @@ const FOREIGN = own({ id: 3, name: 'De otro equipo', subject: '', body: 'x', min
 const message = () => screen.getByLabelText('Mensaje');
 const lines = () => [...message().querySelectorAll('p')].map((p) => p.textContent);
 const subject = () => screen.getByLabelText('Asunto');
-const field = (name) => screen.getByLabelText(name, { selector: 'input' });
+const labelled = (name) => ({ name: (label) => label.toLowerCase() === name });
+const field = (name) => within(screen.getByRole('group', { name: 'Datos del mensaje' })).getByRole('textbox', labelled(name));
+const noField = (name) => expect(screen.queryByRole('textbox', labelled(name))).not.toBeInTheDocument();
 const fill = (name, value) => fireEvent.change(field(name), { target: { value } });
 const pick = (id) => fireEvent.change(screen.getByLabelText('Plantilla'), { target: { value: String(id) } });
 const write = (text) => act(() => message().editor.chain().focus('end').insertContent(text).run());
 const send = () => fireEvent.click(screen.getByRole('button', { name: 'Enviar' }));
 
+const VARIABLES = { '/text-variables': { my_name: null, variables: [] }, '/mail/text-values': { contact: null, company: null, nombre: null, variables: {} } };
+
 const compose = async (initial = {}) => {
   render(<Redactar buzones={BUZONES} inicial={{ buzon_id: 1, ...initial }} onCerrar={vi.fn()} onEnviado={vi.fn()} />);
   await screen.findByRole('option', { name: 'Presupuesto' });
+  await act(async () => {}); // the variables
 };
 
 beforeEach(() => {
   vi.clearAllMocks();
   api.get.mockImplementation((url) => {
+    if (VARIABLES[url]) return Promise.resolve({ data: VARIABLES[url] });
     if (url === '/mail/templates') return Promise.resolve({ data: [QUOTE, THANKS, NATURAL, FOREIGN] });
     if (url === '/mail/sugerencias') {
       return Promise.resolve({ data: [{ direccion: 'laura@example.org', nombre: 'Laura', empresa: 'López SA', tipo: 'cliente' }] });
@@ -130,7 +136,7 @@ describe('Redactar templates', () => {
   });
 
   it('a loose brace in the subject and another in the message are not a field; the formatting is the name\'s', async () => {
-    api.get.mockImplementation((url) => Promise.resolve({ data: url === '/mail/templates' ? [QUOTE, BRACES] : [] }));
+    api.get.mockImplementation((url) => Promise.resolve({ data: VARIABLES[url] ?? (url === '/mail/templates' ? [QUOTE, BRACES] : []) }));
     await compose({ para: ['laura@example.org'] });
     pick(5);
     send();
@@ -156,9 +162,9 @@ describe('Redactar templates', () => {
     pick(1);
     fill('nombre', 'Laura');
     write(' (Ventas)');
-    expect(screen.queryByLabelText('nombre')).not.toBeInTheDocument(); // already plain text
+    fill('nombre', 'Lau'); // what was filled in can still be changed
     fill('dias validez', '7');
-    expect(lines()).toEqual(['Hola Laura:', 'Va el {numero}, vence en 7 días.', 'Ana Vendedora (Ventas)']);
+    expect(lines()).toEqual(['Hola Lau:', 'Va el {numero}, vence en 7 días.', 'Ana Vendedora (Ventas)']);
     fireEvent.change(subject(), { target: { value: 'Otro asunto' } });
     fill('numero', '0012');
     expect(subject()).toHaveValue('Otro asunto');
@@ -190,7 +196,7 @@ describe('Redactar templates', () => {
     fill('numero', '0012');
     pick(2);
     expect(subject()).toHaveValue('Presupuesto 0012');
-    expect(screen.queryByLabelText('numero')).not.toBeInTheDocument();
+    noField('numero');
   });
 
   it('a value is only text, never HTML', async () => {
@@ -230,7 +236,7 @@ describe('Redactar templates', () => {
     await compose({ para: ['laura@example.org'], asunto: 'Re: {urgente}', en_respuesta_a: 11 });
     pick(1);
     expect(subject()).toHaveValue('Re: {urgente}');
-    expect(screen.queryByLabelText('urgente')).not.toBeInTheDocument();
+    noField('urgente');
     ['nombre', 'numero', 'dias validez'].forEach((name) => fill(name, 'X'));
     send();
     await waitFor(() => expect(api.post).toHaveBeenCalled());
@@ -280,7 +286,7 @@ describe('Redactar templates', () => {
 
   it('without templates the composer works as always', async () => {
     api.get.mockImplementation((url) =>
-      url === '/mail/templates' ? Promise.reject(new Error('caído')) : new Promise(() => {}),
+      VARIABLES[url] ? Promise.resolve({ data: VARIABLES[url] }) : url === '/mail/templates' ? Promise.reject(new Error('caído')) : new Promise(() => {}),
     );
     render(<Redactar buzones={BUZONES} inicial={{ buzon_id: 1, para: ['a@example.org'] }} onCerrar={vi.fn()} onEnviado={vi.fn()} />);
     expect(await screen.findByText('No se pudieron cargar las plantillas')).toBeInTheDocument();

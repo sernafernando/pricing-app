@@ -80,7 +80,21 @@ El **logo de WhatsApp**, al lado de la campana, te avisa desde cualquier pantall
 
 Un chat nunca cuenta en los dos, y si te lo asignan pasa solo de uno al otro. Un número en cero no se muestra; sin nada pendiente, el ícono queda en gris. Al pasar el mouse se lee en palabras: **3 tuyos · 12 de líneas compartidas**.
 
-Al tocarlo se abre la lista de los últimos: quién es, el último mensaje y la hora. Tocá uno para abrir ese chat, o **Ver todo** para ir a la bandeja. Al leer el chat, el número baja. Los chats familiares no cuentan ni aparecen. Solo lo ve quien tiene acceso a alguna línea.
+Al tocarlo se abre la lista de los últimos: quién es, el último mensaje y la hora. Tocá uno para abrir ese chat en la **ventana flotante**, **Buscar un chat** para elegir otro, o **Bandeja completa** para ir a la bandeja. Al leer el chat, el número baja. Los chats familiares no cuentan ni aparecen. Solo lo ve quien tiene acceso a alguna línea.
+
+## La ventana flotante
+
+Sirve para contestar un chat desde cualquier pantalla de Pricing, sin salir de lo que estabas haciendo. Se abre tocando un chat en el ícono de WhatsApp de la barra de arriba, y sigue abierta al cambiar de pantalla.
+
+- **Un chat a la vez**: la flecha de arriba a la izquierda vuelve a la lista para pasar a otro. Se lee, se responde y se ve el cliente igual que en la bandeja. Las carpetas y las etiquetas están solo en la bandeja.
+- **Minimizar**: queda una barra abajo con el nombre y cuántos mensajes nuevos hay. Minimizada, lo que llega queda sin leer.
+- **Cambiar el tamaño**: arrastrá el borde izquierdo, el de arriba o la esquina entre los dos. Queda guardado para tu usuario en todas tus computadoras. En una pantalla más chica se ajusta sola. En el celular ocupa toda la pantalla.
+- **Abrir en la bandeja completa** (las flechas): lleva el mismo chat a la bandeja, con lo que estabas escribiendo, y cierra la ventana. En la bandeja la ventana no aparece.
+- **Con un mail abierto**: quedan una al lado de la otra. Si no entran las dos, la que abrís minimiza a la otra.
+
+**Lo que escribís queda en su chat**, también el archivo elegido y la cita, aunque cambies de chat, minimices, cierres la ventana o pases a la bandeja. Se guarda mientras Pricing esté abierto: al recargar la página avisa antes, y al cerrar sesión se borra.
+
+**Si no la querés**: tocá el ícono de WhatsApp de la barra de arriba y destildá **Abrir los chats en ventana flotante**. El ícono te vuelve a llevar a la bandeja. Lo que tenías sin mandar no se pierde: está en ese chat de la bandeja.
 
 ## Responder
 
@@ -156,7 +170,7 @@ Son textos guardados con un atajo. **Nunca se envían solos**: el texto queda en
 **El panel de datos**: aparece al lado de la caja (arriba, si la conversación es angosta) con cada variable del mensaje. Al cambiar una, cambia en el texto sin tocar lo que escribiste a mano. En **Nombre** se puede elegir el del chat o el del cliente con un toque.
 
 - **{nombre}** y tus variables, cambiados en el panel, quedan así **para ese chat**, conteste quien conteste. No cambian el cliente, el contacto ni la variable guardada.
-- **{mi_nombre}** cambiado queda **para vos**, en todos los chats.
+- **{mi_nombre}** cambiado queda **para vos**, en todos los chats y mails.
 - **{fecha}** y los datos que te pide valen solo para ese mensaje.
 - **Volver al original** deshace el cambio.
 

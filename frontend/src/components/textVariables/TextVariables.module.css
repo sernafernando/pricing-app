@@ -296,6 +296,22 @@
   }
 }
 
+/* Beside a mail's message: each name over its value. */
+@container (max-width: 260px) {
+  .panel {
+    max-height: 300px;
+  }
+
+  .rowField {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+  }
+
+  .rowFrom {
+    padding-left: 0;
+  }
+}
+
 @media (max-width: 768px) {
   .popup {
     right: 8px;
@@ -331,4 +347,55 @@
   .keys {
     display: none;
   }
+}
+
+.question {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--cf-accent-blue);
+  border-radius: 8px;
+  color: var(--cf-text-primary);
+  font-size: 14px;
+}
+
+.question p {
+  margin: 0;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.tabs {
+  display: flex;
+  gap: var(--spacing-md);
+  border-bottom: 1px solid var(--border-color);
+}
+
+.tab {
+  min-height: 40px;
+  padding: 0 4px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: var(--font-sm);
+  cursor: pointer;
+}
+
+.tab[aria-selected='true'] {
+  border-bottom-color: var(--cf-accent-blue);
+  color: var(--text-primary);
+  font-weight: var(--font-medium);
+}
+
+/* Over the window where a mail is written (z-index 990), and under the app's dialogs. */
+.floating {
+  position: fixed;
+  z-index: 995;
+}
+
+.floating > .popup {
+  position: static;
 }

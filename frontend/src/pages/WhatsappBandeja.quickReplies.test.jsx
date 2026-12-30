@@ -8,13 +8,14 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import api from '../services/api';
 import WhatsappBandeja from './WhatsappBandeja';
+import { useChatDrafts } from '../store/whatsappDraftsStore';
 
 vi.mock('../hooks/useSSEChannel', () => ({ useSSEChannel: vi.fn() }));
 vi.mock('../services/api', () => ({ default: { get: vi.fn(), post: vi.fn(), put: vi.fn(), delete: vi.fn() } }));
 vi.mock('../hooks/useDebounce', () => ({ useDebounce: (v) => v }));
 const perms = vi.hoisted(() => ({ share: false }));
 vi.mock('../contexts/PermisosContext', () => ({ usePermisos: () => ({ tienePermiso: (c) => perms.share && c === 'whatsapp.share_quick_replies' }) }));
-vi.mock('../store/authStore', () => ({ useAuthStore: (pick) => pick({ user: { id: 5, nombre: 'Ana' } }) }));
+vi.mock('../store/authStore', () => ({ useAuthStore: Object.assign((pick) => pick({ user: { id: 5, nombre: 'Ana' } }), { subscribe: () => () => {} }) }));
 vi.mock('../hooks/useIsPhone', () => ({ default: () => false }));
 
 const VALUES = '/whatsapp/chats/1/text-values';
@@ -33,6 +34,7 @@ const MESSAGES = [
 ];
 
 beforeEach(() => {
+  useChatDrafts.setState({ chats: {} }); // what is written stays with its chat, also between tests
   perms.share = false;
   chat = {
     chat_id: 1, telefono: '5491155550142', nombre: 'Martín', phone_id: 1, linea: 'Ventas general', estado: 'vinculado', volvio_a_escribir: false,
@@ -631,6 +633,61 @@ describe('the window of replies and variables', () => {
       await waitFor(() => expect(box).toHaveValue('Hola Martina, es con IVA. Saludos'));
       expect(within(panel()).getByText('Cambiado a mano')).toBeInTheDocument();
       expect(screen.queryByRole('alert')).toBeNull();
+    });
+
+    it('one saved while the first answer was on its way is not lost with it, nor are the others it brings', async () => {
+      server.values.variables = { 1: 'La de este chat' };
+      server.myName = 'Fer';
+      const get = api.get.getMockImplementation();
+      const waiting = [];
+      api.get.mockImplementation(async (asked, ...more) => {
+        const answer = await get(asked, ...more); // as it was when asked
+        if (asked === VALUES || asked === '/text-variables') await new Promise((resolve) => waiting.push(resolve));
+        return answer;
+      });
+      const { user, box } = await open();
+      await pick(user, box, 'precio');
+      await change(user, 'Nombre', 'Tino');
+      await waitFor(() => expect(saves()).toHaveLength(1));
+      await act(async () => waiting.forEach((resolve) => resolve()));
+      await user.type(box, '{Enter}');
+      await waitFor(() => expect(box).toHaveValue(''));
+      await user.type(box, 'Hola {{nombre}, {{direccion}. {{mi_nombre}');
+      expect(box).toHaveValue('Hola Tino, La de este chat. Fer');
+    });
+
+    it('one saved and taken back before the first answer is taken back in the server too', async () => {
+      const release = hold(VALUES);
+      const { user, box } = await open();
+      await pick(user, box, 'precio');
+      await change(user, 'Nombre', 'Tino');
+      await waitFor(() => expect(server.values.nombre).toBe('Tino'));
+      await user.click(within(panel()).getByRole('button', { name: /Martín|Volver al original/ }));
+      await waitFor(() => expect(server.values.nombre).toBeNull());
+      await act(async () => release());
+      expect(box).toHaveValue('Hola Martín, es con IVA.');
+    });
+
+    it('an answer that arrives after a newer one changes nothing', async () => {
+      const get = api.get.getMockImplementation();
+      const waiting = [];
+      api.get.mockImplementation(async (asked, ...more) => {
+        const answer = await get(asked, ...more); // as it was when asked
+        if (asked === VALUES && waiting.length === 0) await new Promise((resolve) => waiting.push(resolve));
+        return answer;
+      });
+      const { user, box } = await open();
+      await pick(user, box, 'precio');
+      await change(user, 'Nombre', 'Tino');
+      await waitFor(() => expect(server.values.nombre).toBe('Tino'));
+      await user.type(box, ' {{'); // the list reads them again
+      await screen.findByRole('listbox', { name: 'Variables' });
+      await act(async () => waiting[0]());
+      fail(VALUES); // and nothing newer comes to fix it
+      await user.type(box, '{Escape}{Enter}');
+      await waitFor(() => expect(box).toHaveValue(''));
+      await user.type(box, 'Hola {{nombre}');
+      expect(box).toHaveValue('Hola Tino');
     });
 
     it('one changed before the late answer stays', async () => {

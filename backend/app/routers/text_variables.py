@@ -1,16 +1,17 @@
-"""The users' own variables (owner 30/12), used as `{name}` when writing: each user makes theirs, and
-`whatsapp.share_quick_replies` shares them, as the quick replies. The rules are in `services/text_variables`."""
+"""The users' own variables (owner 30/12), used as `{name}` when writing in WhatsApp or in Mail: who writes in either
+makes theirs, and `whatsapp.share_quick_replies` shares them, as the quick replies. The rules are in
+`services/text_variables`."""
 
 from __future__ import annotations
 
 from typing import Annotated, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Response
-from pydantic import AfterValidator, BaseModel, ConfigDict, StringConstraints
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstraints
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_current_user, require_permiso
+from app.api.deps import get_current_user, require_algun_permiso, require_permiso
 from app.core.database import get_db
 from app.models.usuario import Usuario
 from app.schemas.shared_texts import Recipients, SharedIn, SharedOut, recipients_out, shared_fields
@@ -19,9 +20,14 @@ from app.services.permisos_service import verificar_permiso
 from app.services.text_variables import RESERVED, VARIABLES, Repeated, key_of
 
 PERMISSION = "whatsapp.responder"
+MAIL_PERMISSION = "mail.ver"
 SHARE_PERMISSION = "whatsapp.share_quick_replies"
 
-router = APIRouter(prefix="/text-variables", tags=["whatsapp"], dependencies=[Depends(require_permiso(PERMISSION))])
+router = APIRouter(
+    prefix="/text-variables",
+    tags=["whatsapp", "mail"],
+    dependencies=[Depends(require_algun_permiso([PERMISSION, MAIL_PERMISSION]))],
+)
 
 
 def _free(name: str) -> str:
@@ -68,6 +74,12 @@ class ValueIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     value: Optional[Value]
+
+
+class PlaceValueIn(ValueIn):
+    """A value changed while writing in one place (a chat, a mail address)."""
+
+    variable_id: Optional[int] = Field(ge=1, le=2**31 - 1, description="null: {nombre}")
 
 
 def can_share(db: Session = Depends(get_db), user: Usuario = Depends(get_current_user)) -> bool:
@@ -128,7 +140,7 @@ def create_variable(
 
 @router.put("/my-name", status_code=204)
 def set_my_name(data: ValueIn, db: Session = Depends(get_db), user: Usuario = Depends(get_current_user)) -> Response:
-    """What `{mi_nombre}` puts for this user from now on, in every chat."""
+    """What `{mi_nombre}` puts for this user from now on, in every chat and mail."""
     text_variables.set_my_name(db, user, data.value)
     return Response(status_code=204)
 

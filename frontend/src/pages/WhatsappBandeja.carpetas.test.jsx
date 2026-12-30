@@ -16,7 +16,7 @@ vi.mock('../hooks/useSSEChannel', () => ({ useSSEChannel: vi.fn() }));
 vi.mock('../services/api', () => ({ default: { get: vi.fn(), post: vi.fn(), put: vi.fn(), delete: vi.fn() } }));
 vi.mock('../hooks/useDebounce', () => ({ useDebounce: (v) => v }));
 vi.mock('../contexts/PermisosContext', () => ({ usePermisos: () => ({ tienePermiso: () => false }) }));
-vi.mock('../store/authStore', () => ({ useAuthStore: (elegir) => elegir({ user: { id: 7 } }) }));
+vi.mock('../store/authStore', () => ({ useAuthStore: Object.assign((elegir) => elegir({ user: { id: 7 } }), { subscribe: () => () => {} }) }));
 
 const URGENTE = { id: 1, nombre: 'Urgente', color: 'rojo', global: true };
 const COTIZAR = { id: 2, nombre: 'Para cotizar', color: 'amarillo', global: true };

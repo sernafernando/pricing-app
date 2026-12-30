@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback } from 'react';
 import { Outlet, useNavigate } from 'react-router-dom';
 import Sidebar from './Sidebar';
 import TopBar from './TopBar';
+import WhatsappWindow from './whatsappVentana/WhatsappWindow';
 import AlertBanner, { AlertBannerContainer } from './AlertBanner';
 import { SSEProvider } from '../contexts/SSEContext';
 import { useSSEChannel } from '../hooks/useSSEChannel';
@@ -345,6 +346,7 @@ function AppLayoutInner() {
           <Outlet />
         </main>
       </div>
+      <WhatsappWindow />
     </div>
   );
 }

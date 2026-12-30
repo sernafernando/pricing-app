@@ -36,16 +36,19 @@ class Carried:
     own: list[Own]
 
 
-def _named(db: Session, texts: Sequence[Any]) -> dict[int, list[TextVariable]]:
+def _named(db: Session, kind: SharedTexts, texts: Sequence[Any]) -> dict[int, list[TextVariable]]:
     """What each text means by its {data}: its author's variables, whoever reads it."""
-    return text_variables.in_texts(db, [(t.id, t.created_by, t.body) for t in texts])
+    found = text_variables.in_texts(
+        db, [(t.id, t.created_by, "\n".join(getattr(t, c) for c in kind.columns)) for t in texts]
+    )
+    return {i: [v for v in variables if v.name_key not in kind.screen_names] for i, variables in found.items()}
 
 
 def carried(
     db: Session, user: Usuario, can_share: bool, kind: SharedTexts, views: Sequence[View]
 ) -> dict[int, Carried]:
     """By text id. `kind`: the texts' rules, with `answers`."""
-    named = _named(db, [v.text for v in views])
+    named = _named(db, kind, [v.text for v in views])
     seen = {v.text.id for v in text_variables.VARIABLES.visible(db, user, can_share)} if any(named.values()) else set()
     answers = kind.answers
     of_text = getattr(answers, kind.parent)
@@ -75,6 +78,14 @@ def carried(
     return result
 
 
+def usable(db: Session, user: Usuario, kind: SharedTexts) -> set[int]:
+    """The ids of the variables this user can put in what they write with `kind`: mine, the shared ones and those I get with
+    one of these texts."""
+    direct = {v.text.id for v in text_variables.VARIABLES.visible(db, user, can_share=False)}
+    texts = carried(db, user, False, kind, kind.visible(db, user, can_share=False))
+    return direct | {v.id for found in texts.values() for v in found.variables}
+
+
 def _names(db: Session, model: Any, ids: set[int]) -> dict[int, str]:
     return dict(db.query(model.id, model.nombre).filter(model.id.in_(ids)).all()) if ids else {}
 
@@ -95,7 +106,9 @@ def answer(
     text = kind.text
     row = db.query(text).filter(text.id == text_id, text.created_by == user.id).populate_existing().with_for_update()
     found = row.one_or_none()
-    if found is None or not any(v.id == variable_id and v.created_by == user.id for v in _named(db, [found])[text_id]):
+    if found is None or not any(
+        v.id == variable_id and v.created_by == user.id for v in _named(db, kind, [found])[text_id]
+    ):
         raise NotFound()
     if kind.receivers(db, [text_id])[text_id] != (set(user_ids), set(role_ids)):
         raise ReceiversChanged()
