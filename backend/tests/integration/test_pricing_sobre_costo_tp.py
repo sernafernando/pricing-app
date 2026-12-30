@@ -25,7 +25,7 @@ pytestmark = pytest.mark.usefixtures("costo_si_lista")
 
 ITEM, SIN_TP, SOLO_TP = 9841, 9842, 9843
 COSTO_SI, COSTO_TP = 50_000.0, 40_000.0
-TP, GAUSS = 2645, 57997
+TP, GAUSS = 471846, 57997
 CUOTAS = ("precio_3_cuotas", "precio_6_cuotas", "precio_9_cuotas", "precio_12_cuotas")
 
 
@@ -118,26 +118,6 @@ def test_the_cuotas_of_the_save_aim_at_the_markup_over_the_chosen_cost(client, a
     # What is stored and answered as "markup" is still the one over the costo SI.
     assert fila.markup_calculado == pytest.approx(markup_de(client, auth_headers, 120_000, 4), abs=0.01)
     assert r.json()["markup"] == pytest.approx(fila.markup_calculado, abs=0.01)
-
-
-def test_recalculating_the_cuotas_alone_uses_the_chosen_cost_too(client, auth_headers, db):
-    guardar(client, auth_headers)
-    over_si = float(guardado(db).precio_3_cuotas)
-    params = {"item_id": ITEM, "sobre_costo": "tp"}
-
-    refused = client.post("/api/precios/recalcular-cuotas", params=params, headers=auth_headers)
-    assert (refused.status_code, float(guardado(db).precio_3_cuotas)) == (409, over_si)
-
-    r = client.post(
-        "/api/precios/recalcular-cuotas", params={**params, "confirmar_otras_tiendas": True}, headers=auth_headers
-    )
-    assert r.status_code == 200, r.text
-    fila = guardado(db)
-    assert fila.precio_lista_ml == 120_000
-    objetivo = markup_de(client, auth_headers, 120_000, 4, sobre_costo="tp") + 4
-    assert markup_de(client, auth_headers, fila.precio_3_cuotas, 17, sobre_costo="tp") == pytest.approx(
-        objetivo, abs=0.1
-    )
 
 
 def test_a_save_that_moves_another_store_writes_nothing_until_it_is_confirmed(client, auth_headers, db):
@@ -242,3 +222,95 @@ def test_without_the_option_a_save_asks_for_nothing_and_prices_over_the_costo_si
     assert r.status_code == 200, r.text
     objetivo = markup_de(client, auth_headers, 120_000, 4) + 4
     assert markup_de(client, auth_headers, guardado(db).precio_3_cuotas, 17) == pytest.approx(objetivo, abs=0.1)
+
+
+class TestEnMasa:
+    """The bulk markup over the Costo TP: only the TP store's products, and the ones whose price another store shares
+    only when the user includes them."""
+
+    OTRA, IDS = 9844, [ITEM, SIN_TP, SOLO_TP, 9844]
+
+    @pytest.fixture(autouse=True)
+    def productos(self, db, rol_ventas, grant_permiso):
+        grant_permiso(rol_ventas, "productos.aplicar_markup_masivo")
+        db.add(
+            ProductoERP(
+                item_id=self.OTRA, codigo="C9844", descripcion="Solo Gauss", marca="EPSON",
+                costo=COSTO_SI, moneda_costo="ARS", iva=21.0, envio=0.0, activo=True,
+            )
+        )  # fmt: skip
+        db.flush()
+        publicar(db, "MLA9", self.OTRA, 4, GAUSS)
+        publicar(db, "MLA10", SIN_TP, 4, TP)
+        db.flush()
+
+    def alcance(self, client, headers, **extra):
+        body = {"item_ids": self.IDS, **extra}
+        return client.post("/api/precios/aplicar-markup-masivo/alcance", json=body, headers=headers)
+
+    def aplicar(self, client, headers, **extra):
+        body = {"item_ids": self.IDS, "markup_objetivo": 30, "sobre_costo": "tp", **extra}
+        r = client.post("/api/precios/aplicar-markup-masivo", json=body, headers=headers)
+        assert r.status_code == 200, r.text
+        return {x["item_id"]: x for x in r.json()["resultados"]}
+
+    def test_each_product_goes_to_its_group(self, client, auth_headers):
+        r = self.alcance(client, auth_headers)
+        assert r.status_code == 200, r.text
+        assert {x["item_id"]: x["grupo"] for x in r.json()["productos"]} == {
+            ITEM: "compartido",
+            SIN_TP: "sin_costo_tp",
+            SOLO_TP: "solo_tp",
+            self.OTRA: "otras_tiendas",
+        }
+        assert {x["item_id"]: x["otras_tiendas"] for x in r.json()["productos"]}[ITEM] == 3  # 4, 17 and 14
+        clasica = self.alcance(client, auth_headers, recalcular_cuotas=False).json()["productos"]
+        assert clasica[0]["otras_tiendas"] == 1
+
+    def test_only_the_tp_ones_are_written(self, client, auth_headers, db):
+        found = self.aplicar(client, auth_headers)
+        assert {i for i, x in found.items() if x["ok"]} == {SOLO_TP}
+        assert "otras tiendas" in found[ITEM]["error"]
+        assert "Costo TP" in found[SIN_TP]["error"]
+        assert "TP-Link" in found[self.OTRA]["error"]
+        assert [guardado(db, i) for i in (ITEM, SIN_TP, self.OTRA)] == [None, None, None]
+        assert found[SOLO_TP]["markup_real"] == pytest.approx(30, abs=0.1)
+
+    def test_including_the_shared_ones_prices_them_too_and_nothing_else(self, client, auth_headers, db):
+        found = self.aplicar(client, auth_headers, incluir_compartidas=True)
+        assert {i for i, x in found.items() if x["ok"]} == {ITEM, SOLO_TP}
+        fila = guardado(db)
+        assert markup_de(client, auth_headers, fila.precio_lista_ml, 4, sobre_costo="tp") == pytest.approx(30, abs=0.1)
+        cuota = markup_de(client, auth_headers, fila.precio_3_cuotas, 17, sobre_costo="tp")
+        assert cuota == pytest.approx(34, abs=0.1)
+        si = markup_de(client, auth_headers, fila.precio_lista_ml, 4)
+        assert fila.markup_calculado == pytest.approx(si, abs=0.01)  # stored: over the costo SI, as always
+
+    def test_without_the_option_it_is_the_one_of_always(self, client, auth_headers, monkeypatch):
+        def never(db, item_ids):
+            raise AssertionError("the Costo TP is not read")
+
+        monkeypatch.setattr(costo_tp, "costos_hoy", never)
+        found = self.aplicar(client, auth_headers, sobre_costo="si")
+        assert all(x["ok"] for x in found.values())
+        assert found[ITEM]["precio_nuevo"] == found[self.OTRA]["precio_nuevo"]
+
+    def test_an_unread_costo_tp_writes_nothing(self, client, auth_headers, db, monkeypatch):
+        def broken(db, item_ids):
+            raise CombosNoSincronizados()
+
+        monkeypatch.setattr(costo_tp, "costos_hoy", broken)
+        body = {"item_ids": [SOLO_TP], "markup_objetivo": 30, "sobre_costo": "tp"}
+        assert client.post("/api/precios/aplicar-markup-masivo", json=body, headers=auth_headers).status_code == 503
+        assert self.alcance(client, auth_headers).status_code == 503
+        assert guardado(db, SOLO_TP) is None
+
+    def test_it_needs_the_profit_permission(self, client, auth_headers, db, rol_ventas):
+        from app.models.permiso import Permiso, RolPermisoBase
+
+        permiso = db.query(Permiso).filter(Permiso.codigo == "ml_metricas.ver_ganancia").one()
+        db.query(RolPermisoBase).filter_by(rol_id=rol_ventas.id, permiso_id=permiso.id).delete()
+        db.flush()
+        body = {"item_ids": [SOLO_TP], "markup_objetivo": 30, "sobre_costo": "tp"}
+        assert client.post("/api/precios/aplicar-markup-masivo", json=body, headers=auth_headers).status_code == 403
+        assert self.alcance(client, auth_headers).status_code == 403

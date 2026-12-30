@@ -29,6 +29,7 @@ from app.services.precio_sobre_costo import (
     Alcance,
     SobreCosto,
     alcance,
+    clasificar_en_masa,
     costo_para_calcular,
     exigir_confirmacion,
 )
@@ -1066,8 +1067,6 @@ def setear_precio_rapido(
 def recalcular_cuotas_desde_clasica(
     item_id: int,
     lista_tipo: str = Query("web", pattern="^(web|pvp)$", description="Tipo de lista: web o pvp"),
-    sobre_costo: SobreCosto = "si",
-    confirmar_otras_tiendas: bool = False,
     db: Session = Depends(get_db),
     current_user=Depends(get_current_user),
 ):
@@ -1099,21 +1098,13 @@ def recalcular_cuotas_desde_clasica(
     if precio_base <= 0:
         raise HTTPException(400, "El precio clásica debe ser mayor a 0")
 
-    if sobre_costo == "tp":  # every cuota of the list: the base price does not move
-        _confirmar_alcance(
-            db, current_user, alcance(db, item_id, lista_tipo, solo_cuotas=True), confirmar_otras_tiendas
-        )
-
     # Obtener TC si es USD
     tipo_cambio = None
     if producto.moneda_costo == "USD":
         tipo_cambio = obtener_tipo_cambio_actual(db, "USD")
 
     costo_ars = costo_ars_actual(db, producto.item_id, tipo_cambio)
-    costo_cuotas = costo_ars
-    if sobre_costo == "tp":
-        costo_cuotas, _ = _costo_para_calcular(db, current_user, item_id, tipo_cambio, sobre_costo)
-    if costo_cuotas is None:  # unknown cost (interfaz §7): nothing is recalculated or written (D4)
+    if costo_ars is None:  # unknown cost (interfaz §7): nothing is recalculated or written (D4)
         raise HTTPException(400, SIN_COSTO_ERROR)
     grupo_id = obtener_grupo_subcategoria(db, producto.subcategoria_id)
 
@@ -1123,8 +1114,7 @@ def recalcular_cuotas_desde_clasica(
     calculo = limpio_y_markup(db, producto, precio_base, pricelist_clasica, grupo_id, costo_ars, costo_envio)
     if calculo is None:
         raise HTTPException(400, "No hay comisión configurada")
-    limpio, markup_porcentaje = calculo
-    markup_cuotas = markup_porcentaje if sobre_costo == "si" else pct(markup_sobre_costo(limpio, costo_cuotas))
+    markup_porcentaje = calculo[1]
 
     # Configuración de cuotas según lista_tipo
     if lista_tipo == "pvp":
@@ -1155,13 +1145,13 @@ def recalcular_cuotas_desde_clasica(
         try:
             resultado = calcular_precio_producto(
                 db=db,
-                costo=costo_cuotas,
+                costo=costo_ars,
                 moneda_costo="ARS",
                 iva=producto.iva,
                 envio=costo_envio,
                 subcategoria_id=producto.subcategoria_id,
                 pricelist_id=pricelist_id,
-                markup_objetivo=markup_cuotas,
+                markup_objetivo=markup_porcentaje,
                 tipo_cambio=tipo_cambio,
                 adicional_markup=markup_adicional,
             )
@@ -1389,6 +1379,46 @@ class AplicarMarkupMasivoRequest(BaseModel):
         False,
         description="True: only products WITHOUT a Clásica price (first load, MCP); one that has it is refused.",
     )
+    sobre_costo: SobreCosto = Field("si", description="tp: over today's Costo TP, only the TP store's products")
+    incluir_compartidas: bool = Field(
+        False, description="Over the Costo TP: also the products whose price another store's publications share"
+    )
+
+
+class AlcanceMasivoRequest(BaseModel):
+    item_ids: list[int] = Field(..., min_length=1, max_length=100)
+    recalcular_cuotas: bool = True
+
+
+class ProductoEnMasaOut(BaseModel):
+    item_id: int
+    grupo: str
+    otras_tiendas: int
+
+
+class AlcanceMasivoOut(BaseModel):
+    productos: list[ProductoEnMasaOut]
+
+
+@router.post("/precios/aplicar-markup-masivo/alcance", response_model=AlcanceMasivoOut)
+def alcance_markup_masivo(
+    request: AlcanceMasivoRequest,
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(get_current_user),
+):
+    """What a bulk markup over the Costo TP would do with each product (`precio_sobre_costo.clasificar_en_masa`):
+    calculate it, leave it out, or ask first because another store shares its price. Read only."""
+    from app.services.permisos_service import verificar_permiso
+
+    if not verificar_permiso(db, current_user, "productos.aplicar_markup_masivo"):
+        raise HTTPException(status_code=403, detail="No tienes permiso para aplicar markup masivo")
+    costos_tp_ask(costos_tp=True, user=current_user, db=db)
+    grupos = clasificar_en_masa(db, request.item_ids, request.recalcular_cuotas)
+    return AlcanceMasivoOut(
+        productos=[
+            ProductoEnMasaOut(item_id=i, grupo=g.grupo, otras_tiendas=g.otras_tiendas) for i, g in grupos.items()
+        ]
+    )
 
 
 class AplicarMarkupMasivoItemResult(BaseModel):
@@ -1420,11 +1450,17 @@ def aplicar_markup_masivo(
     Para cada producto: calcula el precio via calcular_precio_producto,
     luego lo persiste (precio + cuotas opcionales).
     Porta la lógica del script de consola aplicar-markup-visible.js.
+    Con `sobre_costo=tp` calcula sobre el Costo TP y solo los productos que `clasificar_en_masa` deja entrar.
     """
     from app.services.permisos_service import verificar_permiso
 
     if not verificar_permiso(db, current_user, "productos.aplicar_markup_masivo"):
         raise HTTPException(status_code=403, detail="No tienes permiso para aplicar markup masivo")
+
+    sobre_tp = None
+    if request.sobre_costo == "tp":
+        costos_tp_ask(costos_tp=True, user=current_user, db=db)
+        sobre_tp = clasificar_en_masa(db, request.item_ids, request.recalcular_cuotas)
 
     # Constants, groups and commissions are read once for the whole request, not per product (N+1)
     contexto = ContextoPricing(db)
@@ -1475,6 +1511,13 @@ def aplicar_markup_masivo(
                     continue
 
             costo_ars = costos_masivo.get(item_id)  # None: unknown, refused below with SIN_COSTO_ERROR
+            if sobre_tp is not None:
+                afuera = sobre_tp[item_id].motivo_afuera(request.incluir_compartidas)
+                if afuera:
+                    res["error"] = afuera
+                    resultados.append(res)
+                    continue
+                costo_ars = sobre_tp[item_id].costo_ars
             costo_envio = resolver_costo_envio(db, producto)
 
             # Calcular precio para el markup objetivo (sin adicional de cuotas)
@@ -1621,6 +1664,7 @@ def aplicar_markup_masivo(
                 "markup_objetivo": request.markup_objetivo,
                 "pricelist_id": request.pricelist_id,
                 "recalcular_cuotas": request.recalcular_cuotas,
+                **({"sobre_costo": "tp"} if sobre_tp is not None else {}),
                 "item_ids": [r["item_id"] for r in resultados if r["ok"]],
             },
             comentario="Aplicación masiva de markup ML Clásica",

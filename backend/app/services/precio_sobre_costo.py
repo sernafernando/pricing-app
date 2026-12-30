@@ -8,7 +8,7 @@ A product has one price per list, shared by every store. So a save over the Cost
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Literal, Optional
+from typing import Iterable, Literal, Optional
 
 from fastapi import HTTPException, status
 from sqlalchemy import func
@@ -63,12 +63,80 @@ def costo_para_calcular(
     none, 503 when it could not be read; it never falls back to the costo SI. The caller checks who may see it."""
     if sobre_costo == "si":
         return costo_ars_y_fuente(db, item_id, tipo_cambio)
-    costos = leer_costos_tp(db, [item_id])
-    if costos is None:
-        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "No se pudo leer el Costo TP: probá de nuevo")
+    costos = _costos_tp(db, [item_id])
     if item_id not in costos:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, SIN_COSTO_TP_ERROR)
     return costos[item_id].costo_ars, FUENTE_COSTO_TP
+
+
+def _costos_tp(db: Session, item_ids: Iterable[int]):
+    costos = leer_costos_tp(db, item_ids)
+    if costos is None:
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "No se pudo leer el Costo TP: probá de nuevo")
+    return costos
+
+
+def _avisos(db: Session, item_ids: Iterable[int], listas: Iterable[int]) -> list[tuple[int, Optional[int], int]]:
+    """(product, store, active publications) on those lists, with the list the ERP gives each publication."""
+    return (
+        db.query(PublicacionML.item_id, MlItem.official_store_id, func.count())
+        .join(MlItem, PublicacionML.mla == MlItem.item_id)
+        .filter(
+            PublicacionML.item_id.in_(list(item_ids)),
+            PublicacionML.pricelist_id.in_(list(listas)),
+            MlItem.status == "active",
+            MlItem.gone_at.is_(None),
+        )
+        .group_by(PublicacionML.item_id, MlItem.official_store_id)
+        .all()
+    )
+
+
+GrupoEnMasa = Literal["solo_tp", "compartido", "sin_costo_tp", "otras_tiendas"]
+
+
+@dataclass(frozen=True)
+class ProductoEnMasa:
+    """A product of a bulk markup over the Costo TP: whether it is calculated ("solo_tp"), only when the user includes
+    the shared ones ("compartido", its Clásica is also the price of `otras_tiendas` publications), or stays out."""
+
+    grupo: GrupoEnMasa
+    otras_tiendas: int
+    costo_ars: Optional[float]
+
+    def motivo_afuera(self, incluir_compartidas: bool) -> Optional[str]:
+        if self.grupo == "otras_tiendas":
+            return "No tiene avisos activos en la tienda TP-Link"
+        if self.grupo == "sin_costo_tp":
+            return SIN_COSTO_TP_ERROR
+        if self.grupo == "compartido" and not incluir_compartidas:
+            return f"Comparte el precio con {self.otras_tiendas} avisos de otras tiendas: no se incluyó"
+        return None
+
+
+def clasificar_en_masa(db: Session, item_ids: list[int], recalcular_cuotas: bool) -> dict[int, ProductoEnMasa]:
+    """The group of each product for a bulk Clásica over the Costo TP. 503 when that cost could not be read."""
+    costos = _costos_tp(db, item_ids)
+    por_plan = LISTAS["web"]
+    tp = set(store_ids_for_clave(db, TPLINK_CLAVE))
+    propios: dict[int, int] = {}
+    ajenos: dict[int, int] = {}
+    for item_id, store, avisos in _avisos(
+        db, item_ids, por_plan.values() if recalcular_cuotas else [por_plan["clasica"]]
+    ):
+        cuenta = propios if store in tp else ajenos
+        cuenta[item_id] = cuenta.get(item_id, 0) + avisos
+    grupos: dict[int, ProductoEnMasa] = {}
+    for item_id in item_ids:
+        otras, costo = ajenos.get(item_id, 0), costos.get(item_id)
+        if not propios.get(item_id):
+            grupo: GrupoEnMasa = "otras_tiendas"
+        elif costo is None:
+            grupo = "sin_costo_tp"
+        else:
+            grupo = "compartido" if otras else "solo_tp"
+        grupos[item_id] = ProductoEnMasa(grupo, otras, None if costo is None else costo.costo_ars)
+    return grupos
 
 
 def alcance(
@@ -77,36 +145,19 @@ def alcance(
     lista_tipo: str,
     tipo_cuota: str = "clasica",
     recalcular_cuotas: bool = True,
-    *,
-    solo_cuotas: bool = False,
 ) -> Alcance:
-    """What saving that price moves (`solo_cuotas`: recalculating the cuotas of the Clásica already saved). Active
-    publications only, with the list the ERP gives each one."""
+    """What saving that price moves."""
     por_plan = LISTAS[lista_tipo]
-    es_clasica = tipo_cuota == "clasica" and not solo_cuotas
-    if solo_cuotas:
-        listas = [lista for plan, lista in por_plan.items() if plan != "clasica"]
-    else:
-        listas = list(por_plan.values()) if es_clasica and recalcular_cuotas else [por_plan[tipo_cuota]]
-    filas = (
-        db.query(MlItem.official_store_id, func.count())
-        .join(PublicacionML, PublicacionML.mla == MlItem.item_id)
-        .filter(
-            PublicacionML.item_id == item_id,
-            PublicacionML.pricelist_id.in_(listas),
-            MlItem.status == "active",
-            MlItem.gone_at.is_(None),
-        )
-        .group_by(MlItem.official_store_id)
-        .all()
-    )
+    es_clasica = tipo_cuota == "clasica"
+    listas = list(por_plan.values()) if es_clasica and recalcular_cuotas else [por_plan[tipo_cuota]]
+    filas = _avisos(db, [item_id], listas)
     nombres = dict(db.query(MlTiendaOficial.store_id, MlTiendaOficial.nombre).all()) if filas else {}
     tp = set(store_ids_for_clave(db, TPLINK_CLAVE)) if filas else set()
     tiendas = [
         TiendaAlcanzada(
             store, "Sin tienda" if store is None else nombres.get(store, f"Tienda {store}"), store in tp, avisos
         )
-        for store, avisos in filas
+        for _, store, avisos in filas
     ]
     tiendas.sort(key=lambda t: (not t.es_tp, -t.avisos, t.nombre))
     sigue_web = False
