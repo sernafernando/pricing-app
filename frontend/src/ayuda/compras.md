@@ -34,6 +34,10 @@ En **Pedidos**, la columna **Estado** es el eje de **pago** (`pagado_en` / saldo
 
 Varían por pestaña.
 
+### Adjuntos
+
+En el detalle de un pedido, una orden de pago o una nota de crédito local podés adjuntar archivos PDF, JPG, PNG, WebP, Word o Excel de hasta **15 MB por archivo**.
+
 ## Preguntas frecuentes
 
 **¿Por qué no veo todas las pestañas?**

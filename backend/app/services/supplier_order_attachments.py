@@ -46,8 +46,9 @@ def file_path(attachment: SupplierOrderAttachment) -> Path:
 def _read(file: UploadFile) -> tuple[str, bytes, str]:
     name = nombre_seguro(file.filename)
     limit = settings.COMPRAS_MAX_FILE_SIZE_MB
-    content = file.file.read(limit * 1024 * 1024 + 1)
-    if len(content) > limit * 1024 * 1024:
+    max_bytes = limit * 1_000_000
+    content = file.file.read(max_bytes + 1)
+    if len(content) > max_bytes:
         raise _bad(f"Archivo demasiado grande. Máximo permitido: {limit} MB.")
     if not _validate_magic_compras(content, name):
         raise _bad("Formato no permitido. Formatos aceptados: PDF, JPG, PNG, WebP, DOCX, XLSX, DOC, XLS.")

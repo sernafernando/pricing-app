@@ -101,11 +101,19 @@ def test_what_is_refused_leaves_nothing(draft, call, upload, monkeypatch, folder
     upload(order, tipo="cualquiera", status=422)
     upload(order + 1, status=404)
     monkeypatch.setattr(settings, "COMPRAS_MAX_FILE_SIZE_MB", 1)
-    big = PDF.ljust(1024 * 1024, b"x")
+    big = PDF.ljust(1_000_000, b"x")
     assert "1 MB" in str(upload(order, content=big + b"x", status=400))
     assert (call("GET", f"/{order}/adjuntos"), on_disk(folder)) == ([], [])
     upload(order, content=big)  # exactly the limit fits
     call("GET", f"/{order + 1}/adjuntos", 404)
+
+
+def test_compras_nuevas_uses_the_same_15_mb_limit(draft, call, upload, folder):  # noqa: F811
+    order = draft()["id"]
+    at_limit = PDF.ljust(15_000_000, b"x")
+    assert "Máximo permitido: 15 MB." in str(upload(order, content=at_limit + b"x", status=400))
+    assert (call("GET", f"/{order}/adjuntos"), on_disk(folder)) == ([], [])
+    assert upload(order, content=at_limit)["tamano_bytes"] == len(at_limit)
 
 
 def test_a_file_that_could_not_be_saved_is_not_left_on_disk(draft, upload, db, monkeypatch, folder):  # noqa: F811

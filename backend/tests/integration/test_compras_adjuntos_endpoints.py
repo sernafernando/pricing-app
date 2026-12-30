@@ -167,6 +167,17 @@ class TestSubirAdjuntoPedido:
         assert r.status_code == 400, r.text
         assert "demasiado grande" in str(r.json()).lower()
 
+    def test_real_upload_limit_is_15_mb(self, client, auth_headers, pedido_borrador, con_todos_los_permisos):
+        url = f"{BASE}/pedidos/{pedido_borrador.id}/adjuntos"
+        at_limit = PDF_HEADER.ljust(15_000_000, b"\x00")
+        response = client.post(url, headers=auth_headers, files={"file": ("a.pdf", at_limit + b"x", "application/pdf")})
+        assert response.status_code == 400, response.text
+        assert "Máximo permitido: 15 MB." in str(response.json())
+        assert client.get(url, headers=auth_headers).json() == []
+        response = client.post(url, headers=auth_headers, files={"file": ("a.pdf", at_limit, "application/pdf")})
+        assert response.status_code == 201, response.text
+        assert response.json()["tamano_bytes"] == len(at_limit)
+
     def test_pedido_inexistente_404(self, client, auth_headers, con_todos_los_permisos):
         r = client.post(
             f"{BASE}/pedidos/999999/adjuntos",

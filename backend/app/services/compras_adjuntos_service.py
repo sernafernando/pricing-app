@@ -180,15 +180,13 @@ async def subir_adjunto(
     _validar_entidad_tipo(entidad_tipo)
     _validar_tipo(tipo)
 
-    content = await file.read()
-    max_bytes = settings.COMPRAS_MAX_FILE_SIZE_MB * 1024 * 1024
+    limit = settings.COMPRAS_MAX_FILE_SIZE_MB
+    max_bytes = limit * 1_000_000
+    content = await file.read(max_bytes + 1)
     if len(content) > max_bytes:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=(
-                f"Archivo demasiado grande ({len(content)} bytes). "
-                f"Máximo permitido: {settings.COMPRAS_MAX_FILE_SIZE_MB} MB."
-            ),
+            detail=f"Archivo demasiado grande. Máximo permitido: {limit} MB.",
         )
 
     safe_filename = _sanitize_filename(file.filename or "archivo")
