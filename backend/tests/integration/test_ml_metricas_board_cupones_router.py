@@ -351,7 +351,8 @@ class TestTplinkSolo:
         sell_seed._USUARIO[0] = admin_user.id
         ref = db.query(MlOrderItemOps.id).filter(MlOrderItemOps.item_id == "MLA1").scalar()
         sell_seed._consumos(db, ref, sell_out=[(sell_seed._campana(db, "ARS"), "5.77", None)])
-        _grant(db, rol_admin, "ml_metricas.ver", "ml_metricas.ver_ganancia", "tplink.solo")
+        # No `ver_ganancia`: `tplink.solo` sees its own TP figures without it (`_viewer`).
+        _grant(db, rol_admin, "ml_metricas.ver", "tplink.solo")
         db.commit()
 
     @pytest.fixture()
@@ -387,6 +388,8 @@ class TestTplinkSolo:
         solo = _get(client, admin_auth_headers)["kpis"]["total_tp"]
         permiso = db.query(Permiso).filter(Permiso.codigo == "tplink.solo").one()
         db.query(RolPermisoBase).filter_by(rol_id=rol_admin.id, permiso_id=permiso.id).delete()
+        # The normal view needs it for "Costos TP".
+        _grant(db, rol_admin, "ml_metricas.ver_ganancia")
         db.commit()
 
         assert _get(client, admin_auth_headers, costos_tp="true")["kpis"]["total_tp"] == solo
