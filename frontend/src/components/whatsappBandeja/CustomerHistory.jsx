@@ -8,7 +8,7 @@ import styles from './CustomerHistory.module.css';
 const LATEST = 5;
 const PANEL_PAGE = 5;
 const PAGE = 50;
-// The ones that sell: an order not invoiced yet or a guarantee adds nothing to the total.
+// The ones that sell: an order or a guarantee adds nothing to the total.
 const SELLING = ['fuera', 'ml', 'tn'];
 const ML_NOTE = 'Puede faltar alguna venta de Mercado Libre que no se pudo unir a ningún cliente.';
 
@@ -190,7 +190,7 @@ export default function CustomerHistory({ chatId, custId, customer, sources, now
       )}
       {sells && (
         <p className={bandeja.panelNota}>
-          El total no suma lo que falta facturar ni lo que no es seguro.{sources.includes('ml') && ` ${ML_NOTE}`}
+          El total no suma los pedidos sin facturar ni lo que no es seguro.{sources.includes('ml') && ` ${ML_NOTE}`}
         </p>
       )}
       {open && <AllHistory chatId={chatId} custId={custId} customer={customer} sources={sources} onClose={() => setOpen(false)} />}

@@ -17,7 +17,9 @@ from app.models.marca_pm import MarcaPM
 from app.models.mercadolibre_order_detail import MercadoLibreOrderDetail
 from app.models.mercadolibre_order_header import MercadoLibreOrderHeader
 from app.models.mercadolibre_user_data import MercadoLibreUserData
+from app.models.item_transaction import ItemTransaction
 from app.models.ml_orders_ops import MlOrdersOps, MlShipmentOps
+from app.models.ml_payments import MlPaymentOps
 from app.models.producto import ProductoERP
 from app.models.odoo_cliente import OdooCliente
 from app.models.rma_caso import RmaCaso
@@ -135,7 +137,14 @@ def _fuera(db, day: date, net: str, kind: str = "Fc", customer: int = CUSTOMER, 
 
 
 def _ml(
-    db, *, buyer: str | None = CUIT, invoice_to: int | None = CUSTOMER, items=((1, 1, "1000"),), shipping=None, **extra
+    db,
+    *,
+    buyer: str | None = CUIT,
+    invoice_to: int | None = CUSTOMER,
+    items=((1, 1, "1000"),),
+    shipping=None,
+    ops=None,
+    **extra,
 ):
     n = next(_ids)
     order_id = 2_000_000_000_000_000 + n
@@ -143,7 +152,7 @@ def _ml(
     db.add(
         MercadoLibreOrderHeader(
             **{"comp_id": 1, "mlo_id": n, "mluser_id": n, "mlorder_id": str(order_id), "mlo_iscancelled": False}
-            | {"ml_date_created": datetime(2026, 11, 14, 10)}
+            | {"ml_date_created": datetime(2026, 11, 14, 10), "mlo_status": "paid"}
             | extra
         )
     )
@@ -156,8 +165,10 @@ def _ml(
         )  # fmt: skip
     if invoice_to:
         db.add(CommercialTransaction(ct_transaction=n, comp_id=1, mlo_id=n, cust_id=invoice_to))
+    if shipping or ops:
+        state = {"status": "paid", "payment_status": "approved"} | (ops or {})
+        db.add(MlOrdersOps(order_id=order_id, seller_id=1, shipping_id=n, ml_last_updated=NOW, **state))
     if shipping:
-        db.add(MlOrdersOps(order_id=order_id, seller_id=1, status="paid", shipping_id=n, ml_last_updated=NOW))
         db.add(MlShipmentOps(shipment_id=n, order_id=order_id, status=shipping))
     db.flush()
     return n
@@ -317,7 +328,67 @@ class TestMercadoLibre:
         assert _texts(page["rows"][0]) == ["Sin factura vinculada"]
         assert page["rows"][0]["detail"][1] == "Unida por el mismo CUIT"
         assert page["rows"][0]["doubt"] is None
+        # Owner 30/12: paid, it is added although it is not invoiced.
+        assert _summary(page) == (1000.0, 1, "2026-11-14")
+
+    def test_when_it_is_invoiced_it_is_still_added_once(self, db, ask):
+        n = _ml(db, invoice_to=None)
+        before = _summary(ask("ml"))
+        db.add(CommercialTransaction(ct_transaction=n, comp_id=1, mlo_id=n, cust_id=CUSTOMER))
+        db.flush()
+        page = ask("ml")
+        assert _summary(page) == before == (1000.0, 1, "2026-11-14")
+        assert _texts(page["rows"][0]) == []
+
+    @pytest.mark.parametrize("extra", [{"mlo_status": "payment_required"}, {"mlo_status": None}])
+    def test_without_an_invoice_nor_a_payment_it_is_not_added(self, db, ask, extra):
+        _ml(db, invoice_to=None, **extra)
+        page = ask("ml")
+        assert _texts(page["rows"][0]) == ["Sin factura vinculada", "Sin pago confirmado"]
         assert _summary(page) == (0.0, 0, None)
+
+    @pytest.mark.parametrize("invoice_to", [None, CUSTOMER])
+    def test_a_returned_sale_is_not_added_and_one_returned_in_part_is(self, db, ask, invoice_to):
+        _ml(db, invoice_to=invoice_to, ops={"payment_status": "refunded"})
+        page = ask("ml")
+        assert [(_texts(r), r["void"]) for r in page["rows"]] == [(["Devuelta"], True)]
+        assert _summary(page) == (0.0, 0, None)
+        _ml(db, invoice_to=invoice_to, ops={"status": "partially_refunded"})
+        assert _summary(ask("ml")) == (1000.0, 1, "2026-11-14")
+
+    def test_a_first_payment_given_back_and_another_collected_is_no_return(self, db, ask):
+        n = _ml(db, invoice_to=None, ops={"payment_status": "refunded"})
+        for i, status in enumerate(("refunded", "approved")):
+            db.add(MlPaymentOps(payment_id=n * 10 + i, order_id=2_000_000_000_000_000 + n, status=status))
+        db.flush()
+        assert _summary(ask("ml")) == (1000.0, 1, "2026-11-14")
+
+    @pytest.mark.parametrize("cart", [{"ml_pack_id": "77"}, {"ops": {"pack_id": 77}}])
+    def test_a_cart_is_one_purchase_with_all_its_orders_added(self, db, ask, cart):
+        _ml(db, **cart)
+        _ml(db, invoice_to=None, **cart)
+        page = ask("ml")
+        assert (page["count"], _summary(page)) == (2, (2000.0, 1, "2026-11-14"))
+
+    @pytest.mark.parametrize("sees_fuera", [True, False])
+    def test_a_sale_whose_invoice_is_a_por_fuera_document_is_added_once(self, db, ask, grant, sees_fuera):
+        """The invoice names one order of the cart in its line's note and carries no `mlo_id`."""
+        if sees_fuera:
+            grant("fuera")
+        n = _ml(db, invoice_to=None, ml_pack_id="77")
+        _ml(db, invoice_to=None, ml_pack_id="77")
+        _fuera(db, date(2026, 11, 15), "2000")
+        db.query(VentaFueraOperacion).one().ct_transaction = 9001
+        db.add(CommercialTransaction(ct_transaction=9001, comp_id=1, cust_id=CUSTOMER))
+        db.add(ItemTransaction(comp_id=1, it_transaction=1, ct_transaction=9001, it_note2=f"Orden#{2 * 10**15 + n}"))
+        db.flush()
+        page = ask("ml")
+        assert page["count"] == 2
+        if sees_fuera:
+            assert {tuple(_texts(r)) for r in page["rows"]} == {("Ya suma en Por fuera",)}
+            assert (_summary(page), ask("fuera")["purchases"]) == ((0.0, 0, None), 1)
+        else:
+            assert _summary(page) == (2000.0, 1, "2026-11-14")
 
     @pytest.mark.parametrize("buyer", ["12345678", OTHER_CUIT, "", None])
     def test_without_an_invoice_only_exactly_the_same_document(self, db, ask, buyer):

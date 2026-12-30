@@ -38,9 +38,9 @@ const ANSWERS = {
     ],
     doubtful: 1,
     count: 4,
-    total: 158900,
-    purchases: 1,
-    last_purchase: '2026-11-14',
+    total: 220200,
+    purchases: 2,
+    last_purchase: '2026-11-29',
   },
   tn: {
     rows: [
@@ -96,9 +96,9 @@ describe.each([
         <CustomerHistory chatId={1} custId={48213} customer="Electricidad Demo SRL" sources={Object.keys(ANSWERS)} now={new Date('2026-12-03T15:00:00Z')} />
       </div>,
     );
-    await expect.element(screen.getByText('$ 1.098.480')).toBeVisible();
+    await expect.element(screen.getByText('$ 1.159.780')).toBeVisible();
     fits('section *', Math.min(width, 340));
-    const total = screen.getByText('$ 1.098.480').element();
+    const total = screen.getByText('$ 1.159.780').element();
     expect(total.scrollWidth).toBeLessThanOrEqual(total.clientWidth);
     if (SHOTS_DIR) await page.screenshot({ path: `${SHOTS_DIR}/panel-${width}-${theme}.png` });
     await screen.getByRole('button', { name: 'Ver todo' }).click();

@@ -9,15 +9,17 @@ How each one joins the customer, and what is not certain (`doubt`: shown apart, 
 - por fuera, orders, guarantees: by the customer number. A guarantee without one but with the same DNI is doubtful.
 - Mercado Libre: by the sale's invoice (`tb_commercial_transactions.mlo_id`; the sales table's own `cust_id` is always
   empty), doubtful when the buyer's document is missing or another one. A sale without an invoice joins by exactly the
-  same document, when only one customer has it: it is shown as "Sin factura vinculada" and never added.
+  same document, when only one customer has it: it says "Sin factura vinculada" and is added once paid (owner 30/12).
 - Tienda Nube: `tn_orders.cliente_id`, which `tn_clientes_match` keeps with the reason: certain by document.
 
 Nothing is counted twice: an order appears only while it is not invoiced and did not come from Mercado Libre or Tienda
-Nube. The totals add what was sold (`sums`): not what is cancelled, not invoiced, not paid or doubtful.
+Nube; a Mercado Libre sale whose invoice is among the por fuera documents this user sees is added there only; a cart is
+one purchase. The totals add what was sold (`sums`): not what is cancelled, returned, not paid, an order or doubtful.
 """
 
 from __future__ import annotations
 
+from collections import defaultdict
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
@@ -32,6 +34,7 @@ from app.models.mercadolibre_order_detail import MercadoLibreOrderDetail
 from app.models.mercadolibre_order_header import MercadoLibreOrderHeader
 from app.models.mercadolibre_user_data import MercadoLibreUserData
 from app.models.ml_orders_ops import MlOrdersOps, MlShipmentOps
+from app.models.ml_payments import MlPaymentOps
 from app.models.producto import ProductoERP
 from app.models.rma_caso import RmaCaso
 from app.models.sale_order_detail import SaleOrderDetail
@@ -40,15 +43,18 @@ from app.models.tb_customer import TBCustomer
 from app.models.tb_rma_header import TbRMAHeader
 from app.models.tn_order import TnOrder
 from app.models.usuario import Usuario
+from app.models.venta_fuera_pdf import VentaFueraOperacion
 from app.models.venta_pedido import EMITIDO, FACTURA, FUERA, VentaDocumento, VentaPedido
 from app.services import clientes_alta, pm_scope, sales_list
 from app.services.cliente_contacto import COMP_ID
 from app.services.ml_daily_metrics import acceso_canal, board
 from app.services.ml_daily_metrics import visibilidad as vis
+from app.services.ml_orders_ingestion.operation_status import PAID_ORDER_STATUSES
 from app.services.permisos_service import PermisosService
 from app.services.sales_list import ARGENTINA
 from app.services.tn_clientes_match import doc_key, taxnumber_forms
 from app.services.tplink_solo import es_tplink_solo
+from app.services.ventas_fuera_gbp.canales import canales
 from app.services.whatsapp_alta import same_person
 
 Source = Literal["fuera", "ml", "tn", "orders", "guarantees"]
@@ -89,6 +95,8 @@ class Row:
     sums: bool = False
     # A credit note lowers the total and is no purchase.
     refund: bool = False
+    # The rows of one purchase (a Mercado Libre cart) share it.
+    purchase: Optional[str] = None
     void: bool = False
 
 
@@ -143,7 +151,8 @@ def read(
     db: Session, user: Usuario, allowed: Access, source: Source, cust_id: int, *, recent: bool, limit: int, offset: int
 ) -> Page:
     """A page of one source, newest first and the doubtful ones after all the certain ones, so many of them never keep
-    a certain one off the page; with the figures of all of it. `recent`: only the last 12 months. The caller checked that `source` is one of `allowed` and that the customer is not generic."""
+    a certain one off the page; with the figures of all of it. `recent`: only the last 12 months. The caller checked that
+    `source` is one of `allowed` and that the customer is not generic."""
     rows = _READERS[source](db, user, allowed, cust_id)
     if recent:
         since = board.today_business() - timedelta(days=RECENT_DAYS)
@@ -155,7 +164,7 @@ def read(
         rows=rows[offset : offset + limit],
         count=len(rows),
         total=sum((r.amount or Decimal(0) for r in added), Decimal(0)),
-        purchases=len(bought),
+        purchases=len({r.purchase or r.key for r in bought}),
         last_purchase=max((r.day for r in bought if r.day), default=None),
         doubtful=sum(r.doubt is not None for r in rows),
     )
@@ -210,6 +219,11 @@ def _fuera(db: Session, user: Usuario, allowed: Access, cust_id: int) -> list[Ro
 
 _CANCELLED = Tag("Cancelada", "peligro")
 _NOT_INVOICED = Tag("Sin factura vinculada", "aviso")
+_RETURNED = Tag("Devuelta", "peligro")
+_NOT_PAID = Tag("Sin pago confirmado", "aviso")
+_IN_FUERA = Tag("Ya suma en Por fuera", "neutro")
+_COLLECTED = {"approved", "in_mediation"}
+_GIVEN_BACK = {"refunded", "charged_back"}
 _ML_SHIPPING = {"delivered": Tag("Entregada", "ok"), "shipped": Tag("En camino", "neutro")}
 
 
@@ -219,6 +233,16 @@ class _MlSale:
     buyer: Optional[tuple[str, str]]
     invoiced: bool
     lines: list[Any] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
+class _MlState:
+    """What Mercado Libre last told of a sale."""
+
+    status: Optional[str] = None
+    shipping: Optional[str] = None
+    pack: Optional[str] = None
+    returned: bool = False
 
 
 def _ml(db: Session, user: Usuario, allowed: Access, cust_id: int) -> list[Row]:
@@ -239,11 +263,29 @@ def _ml(db: Session, user: Usuario, allowed: Access, cust_id: int) -> list[Row]:
             sales[line.mlo_id].lines.append((line, line.mlo_title or name))
     states = _ml_states(db, [s.header.mlorder_id for s in sales.values()])
     # A PM sees a sale by the lines of their brands: without one, not at all.
-    return [
-        _ml_row(s, customer, *states.get(str(s.header.mlorder_id), (None, None)))
-        for s in sales.values()
-        if s.lines or visible is None
-    ]
+    in_fuera = _orders_in_fuera(db, allowed, cust_id)
+    shown = []
+    for s in sales.values():
+        if s.lines or visible is None:
+            state = states.get(str(s.header.mlorder_id), _MlState())
+            pack = state.pack or s.header.ml_pack_id
+            shown.append((s, state, f"pack:{pack}" if pack else f"ml:{s.header.mlo_id}"))
+    # One invoice covers the whole cart, although it may name only one of its orders.
+    covered = {purchase for s, _, purchase in shown if str(s.header.mlorder_id) in in_fuera}
+    return [_ml_row(s, customer, state, purchase, purchase in covered) for s, state, purchase in shown]
+
+
+def _orders_in_fuera(db: Session, allowed: Access, cust_id: int) -> set[str]:
+    """The Mercado Libre orders whose invoice this user already sees added in por fuera: GBP documents that name the
+    order, but that Métricas counts as por fuera (`canales`)."""
+    if "fuera" not in allowed.sources:
+        return set()
+    documents = select(VentaFueraOperacion.ct_transaction).where(
+        VentaFueraOperacion.cliente_codigo == str(cust_id), VentaFueraOperacion.ct_transaction.is_not(None)
+    )
+    if allowed.fuera_sellers is not None:
+        documents = documents.where(VentaFueraOperacion.vendedor.in_(allowed.fuera_sellers))
+    return {order for found in canales(db, db.scalars(documents)).values() for order in found.ordenes}
 
 
 def _ml_sales(db: Session, cust_id: int, customer: Optional[tuple[str, str]]) -> dict[int, _MlSale]:
@@ -255,6 +297,7 @@ def _ml_sales(db: Session, cust_id: int, customer: Optional[tuple[str, str]]) ->
             func.coalesce(H.ml_date_created, H.mlo_cd).label("moment"),
             H.mlo_status,
             H.mlo_iscancelled,
+            H.ml_pack_id,
             H.mlo_transaction_amount,
             U.billing_doc_number,
             U.identification_number,
@@ -302,20 +345,39 @@ def _only_customer_with(db: Session, document: tuple[str, str]) -> bool:
     return db.scalar(same) == 1
 
 
-def _ml_states(db: Session, order_ids: Iterable[Any]) -> dict[str, tuple[Optional[str], Optional[str]]]:
-    """The state of each sale and of its shipment, as Mercado Libre last told them."""
+def _ml_states(db: Session, order_ids: Iterable[Any]) -> dict[str, _MlState]:
     ids = {int(o) for o in order_ids if str(o or "").isdigit()}
+    payments: dict[int, set[str]] = defaultdict(set)
+    for order_id, status in db.execute(
+        select(MlPaymentOps.order_id, MlPaymentOps.status).where(MlPaymentOps.order_id.in_(ids))
+    ):
+        payments[order_id].add(status)
     query = (
-        select(MlOrdersOps.order_id, MlOrdersOps.status, MlShipmentOps.status)
+        select(
+            MlOrdersOps.order_id,
+            MlOrdersOps.status,
+            MlOrdersOps.pack_id,
+            MlOrdersOps.payment_status,
+            MlShipmentOps.status.label("shipping"),
+        )
         .outerjoin(MlShipmentOps, MlShipmentOps.shipment_id == MlOrdersOps.shipping_id)
         .where(MlOrdersOps.order_id.in_(ids))
     )
-    return {str(order_id): (status, shipping) for order_id, status, shipping in db.execute(query)}
+    states = {}
+    for r in db.execute(query):
+        # `payment_status` is only the first payment's: another one may have been collected.
+        paid = payments.get(r.order_id) or {r.payment_status}
+        returned = bool(paid & _GIVEN_BACK) and not paid & _COLLECTED
+        states[str(r.order_id)] = _MlState(r.status, r.shipping, str(r.pack_id) if r.pack_id else None, returned)
+    return states
 
 
-def _ml_row(sale: _MlSale, customer: Optional[tuple[str, str]], status: Optional[str], shipping: Optional[str]) -> Row:
+def _ml_row(sale: _MlSale, customer: Optional[tuple[str, str]], state: _MlState, purchase: str, in_fuera: bool) -> Row:
     h = sale.header
-    cancelled = bool(h.mlo_iscancelled) or "cancelled" in (h.mlo_status, status)
+    cancelled = bool(h.mlo_iscancelled) or "cancelled" in (h.mlo_status, state.status)
+    void = cancelled or state.returned
+    # Mercado Libre's own word when we have it; an invoiced sale was sold.
+    paid = sale.invoiced or (state.status or h.mlo_status) in PAID_ORDER_STATUSES | {"partially_refunded"}
     amount = h.mlo_transaction_amount
     title = "Venta de Mercado Libre"
     if sale.lines:
@@ -334,9 +396,16 @@ def _ml_row(sale: _MlSale, customer: Optional[tuple[str, str]], status: Optional
         doubt = f"La factura es de este cliente, pero falta el documento {whose} para confirmarlo"
     elif not same_person(sale.buyer, customer):
         doubt = "La factura es de este cliente, pero el comprador tiene otro documento"
-    tags = [_CANCELLED] if cancelled else [_ML_SHIPPING[shipping]] if shipping in _ML_SHIPPING else []
-    if not sale.invoiced and not cancelled:
-        tags.append(_NOT_INVOICED)
+    if void:
+        tags = [_CANCELLED if cancelled else _RETURNED]
+    else:
+        tags = [_ML_SHIPPING[state.shipping]] if state.shipping in _ML_SHIPPING else []
+        if in_fuera:
+            tags.append(_IN_FUERA)
+        elif not sale.invoiced:
+            tags.append(_NOT_INVOICED)
+        if not paid:
+            tags.append(_NOT_PAID)
     return Row(
         key=f"ml:{h.mlo_id}",
         day=_day(h.moment),
@@ -345,8 +414,9 @@ def _ml_row(sale: _MlSale, customer: Optional[tuple[str, str]], status: Optional
         detail=tuple(detail),
         tags=tuple(tags),
         doubt=doubt,
-        sums=sale.invoiced and not cancelled,
-        void=cancelled,
+        sums=paid and not void and not in_fuera,
+        purchase=purchase,
+        void=void,
     )
 
 
