@@ -43,6 +43,20 @@ export const variableDatum = ({ id, name, value, mine, shared_by: by }) => ({
 /** What nothing fills in ({número de pedido}): asked for, only for this message. */
 export const askedDatum = (name) => ({ key: `ask:${plain(name)}`, name, original: '', from: '', saves: false, asked: true });
 
+/** A field typed while the user's variables are not known: it may be one of them. */
+const maybeDatum = (name) => ({ ...askedDatum(name), key: `maybe:${plain(name)}`, asked: false, maybe: true });
+
+/** What a field written in a text is: one of `data`, one that is asked for (`ask`), or null, plain text. */
+export const fieldDatum = (name, data, { ask, unread } = {}) =>
+  findDatum(data, name) ?? (unread ? maybeDatum(name) : ask ? askedDatum(name) : null);
+
+/** What one already in the text is now, with what is known of `data` now. Null: plain text after all. */
+export const slotDatum = (datum, data, options) =>
+  datum.maybe ? fieldDatum(datum.name, data, options) : data.find((d) => d.key === datum.key) ?? datum;
+
+/** My private variables in a text I share, that nobody gets until I say so. */
+export const unanswered = (text) => (text.own_variables ?? []).filter((v) => v.shared === null);
+
 /** Once each: the system's names are reserved, and mine go before the shared ones. Not those only seen to manage them. */
 export function allData(system, variables) {
   const seen = new Set();

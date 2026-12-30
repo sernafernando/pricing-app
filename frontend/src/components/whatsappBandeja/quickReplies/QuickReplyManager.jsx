@@ -10,7 +10,7 @@ import SharePicker from '../../textVariables/SharePicker';
 import VariableManager from '../../textVariables/VariableManager';
 import { allData, findDatum, toggle } from '../../textVariables/variables';
 import { motivo } from '../formato';
-import { OwnVariableAnswers, OwnVariableQuestions } from './OwnVariables';
+import { OwnVariableAnswers, OwnVariableQuestions } from '../../textVariables/OwnVariables';
 import { cleanShortcut, readPasted, sameShortcut } from './quickReplies';
 import variables from '../../textVariables/TextVariables.module.css';
 import styles from './QuickReplies.module.css';
@@ -105,6 +105,7 @@ function Paste({ replies, vars, onSave, onCancel, error, saving }) {
   );
 }
 
+const nameOf = (reply) => `/${reply.shortcut}`;
 const TABS = [['replies', 'Respuestas'], ['variables', 'Variables']];
 
 /** "Mis respuestas", over the chat: mine, the shared ones, a new one, loading many by pasting them, and the variables. */
@@ -137,20 +138,20 @@ export default function QuickReplyManager({ replies, start, vars, onChange }) {
     // Refused because others receive it now: read again, to be asked about them.
     return send(api.put(`/whatsapp/quick-replies/${reply.id}/variables/${variable.id}`, { share, user_ids, role_ids }).catch((e) => { onChange(); throw e; }));
   };
-  const questions = <OwnVariableQuestions replies={replies} disabled={saving} onAnswer={answer} />;
+  const questions = <OwnVariableQuestions texts={replies} nameOf={nameOf} disabled={saving} onAnswer={answer} />;
 
   if (view === 'paste') return <Paste replies={replies} vars={vars} error={error} saving={saving} onSave={(rows) => send(api.post('/whatsapp/quick-replies/many', rows))} onCancel={() => go(null)} />;
   const notice = noPeople && <p className={styles.problem} role="status">No se pudo leer con quién se puede compartir. Lo ya compartido queda igual: cerrá y abrí de nuevo para cambiarlo.</p>;
   if (view) return <>{notice}<Form initial={view} people={people} vars={vars} error={error} saving={saving} onSave={save} onCreated={onChange} onCancel={() => go(null)} /></>;
   const tabs = (
-    <div className={styles.tabs} role="tablist" aria-label="Respuestas rápidas y variables">
+    <div className={variables.tabs} role="tablist" aria-label="Respuestas rápidas y variables">
       {TABS.map(([key, label]) => (
-        <button key={key} type="button" role="tab" aria-selected={tab === key} className={styles.tab} onClick={() => { setTab(key); go(null); }}>{label}</button>
+        <button key={key} type="button" role="tab" aria-selected={tab === key} className={variables.tab} onClick={() => { setTab(key); go(null); }}>{label}</button>
       ))}
     </div>
   );
   if (tab === 'variables') {
-    const usesOf = (v) => replies.filter((r) => r.variables.some((x) => x.id === v.id)).map((r) => `/${r.shortcut}`);
+    const usesOf = (v) => replies.filter((r) => r.variables.some((x) => x.id === v.id)).map(nameOf);
     return <div className={mail.manager}>{tabs}{notice}{questions}{error && <p className={styles.problem} role="alert">{error}</p>}<VariableManager vars={vars} people={people} usesOf={usesOf} onChange={onChange} /></div>;
   }
   const groups = [['Mías', replies.filter((r) => r.mine)], ['Compartidas', replies.filter((r) => !r.mine)]];
@@ -175,7 +176,7 @@ export default function QuickReplyManager({ replies, start, vars, onChange }) {
                   <span className={styles.preview}>{r.body}</span>
                   {!r.mine && <span className={mail.hint}>Compartida por {r.shared_by}</span>}
                   <Audience text={r} people={people} />
-                  <OwnVariableAnswers reply={r} disabled={saving} onAnswer={answer} />
+                  <OwnVariableAnswers text={r} nameOf={nameOf} disabled={saving} onAnswer={answer} />
                 </div>
                 {r.can_edit && deleting !== r.id && (
                   <>

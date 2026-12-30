@@ -1,37 +1,43 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import api from '../../services/api';
-import { allData, systemData } from './variables';
+import { allData } from './variables';
 
 /**
- * The user's variables and the values already changed for a chat ({nombre}, an own one) or for the user ({mi_nombre}).
- * `chat`: see `systemData`. Without the server's answer the system's still work, and `read` says what is not known.
+ * The user's variables and the values already changed for whoever the text is for ({nombre}, an own one) or for the user
+ * ({mi_nombre}). `url`: where those of one chat, or of one mail `address` ('': there is none yet), are kept. `system`:
+ * the ones filled in by themselves, or a function that gets them from what `url` tells of whom it is for. Without the
+ * server's answer the system's still work, and `read` says what is not known.
  */
-export default function useVariables(chatId, chat) {
+export default function useVariables(url, system, address) {
+  const place = address === '' ? '' : `${url} ${address ?? ''}`;
   const [variables, setVariables] = useState([]);
   const [myName, setMyName] = useState(null);
-  const [saved, setSaved] = useState({}); // {key: value} of this chat
-  const [read, setRead] = useState({ variables: null, values: null }); // null: being read; false: it could not be
+  const [read, setRead] = useState(null); // the variables. null: being read; false: they could not be
+  const [here, setHere] = useState({ place: null }); // of one place: {place, read, saved: {key: value}, info}
   const changes = useRef(0); // a read that started before a change is old when it arrives
+  const latest = useRef(place);
+  useEffect(() => { latest.current = place; }, [place]);
   const reload = useCallback(
     () => {
       const before = changes.current;
       const old = () => changes.current !== before;
-      const known = (what, ok) => setRead((r) => ({ ...r, [what]: ok }));
       return Promise.all([
         api.get('/text-variables').then(({ data }) => {
           setVariables(data?.variables ?? []);
-          known('variables', true);
+          setRead(true);
           if (!old()) setMyName(data?.my_name ?? null);
-        }).catch(() => known('variables', false)),
-        api.get(`/whatsapp/chats/${chatId}/text-values`).then(({ data }) => {
-          known('values', true);
-          if (old()) return;
+        }).catch(() => setRead(false)),
+        place && api.get(url, ...(address ? [{ params: { address } }] : [])).then(({ data }) => {
+          if (latest.current !== place) return;
           const values = Object.fromEntries(Object.entries(data?.variables ?? {}).map(([id, value]) => [`v${id}`, value]));
-          setSaved(data?.nombre ? { ...values, nombre: data.nombre } : values);
-        }).catch(() => known('values', false)),
+          if (data?.nombre) values.nombre = data.nombre;
+          setHere((h) => ({ place, read: true, saved: old() && h.place === place ? h.saved : values, info: data }));
+        }).catch(() => {
+          if (latest.current === place) setHere((h) => ({ saved: {}, ...(h.place === place ? h : {}), place, read: false }));
+        }),
       ]);
     },
-    [chatId],
+    [url, address, place],
   );
   useEffect(() => { reload(); }, [reload]);
 
@@ -44,15 +50,30 @@ export default function useVariables(chatId, chat) {
       setMyName(value);
       return;
     }
-    await api.put(`/whatsapp/chats/${chatId}/text-values`, { variable_id: datum.id ?? null, value });
+    await api.put(url, { variable_id: datum.id ?? null, value }, ...(address ? [{ params: { address } }] : []));
     changes.current += 1;
-    setSaved((values) => {
-      const next = { ...values, [datum.key]: value };
-      if (value === null) delete next[datum.key];
-      return next;
+    setHere((h) => {
+      if (h.place !== place) return h; // it is for somebody else by now
+      const saved = { ...h.saved, [datum.key]: value };
+      if (value === null) delete saved[datum.key];
+      return { ...h, saved };
     });
   };
-  const system = systemData(chat);
-  const values = myName ? { ...saved, mi_nombre: myName } : saved;
-  return { variables, read, unread: read.variables === false, system, data: allData(system, variables), saved: values, valueOf: ({ key, original }) => values[key] ?? original, save, reload };
+  const isHere = here.place === place;
+  const kept = (isHere && here.saved) || {};
+  const saved = myName ? { ...kept, mi_nombre: myName } : kept;
+  const known = typeof system === 'function' ? system((isHere && here.info) || {}) : system;
+  return {
+    place,
+    variables,
+    read: { variables: read, values: place ? (isHere ? here.read : null) : true },
+    unread: read === false,
+    system: known,
+    data: allData(known, variables),
+    saved,
+    valueOf: ({ key, original }) => saved[key] ?? original,
+    canSave: (datum) => Boolean(place) || datum.key === 'mi_nombre',
+    save,
+    reload,
+  };
 }
