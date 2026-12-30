@@ -13,7 +13,6 @@ from app.services.ml_hay_mejores_audit_service import (
     record_flag_transition,
 )
 from app.services.ml_hay_mejores_criterios_service import upsert_criterios
-from decimal import Decimal
 
 
 class _Nested:

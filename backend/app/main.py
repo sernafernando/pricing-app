@@ -129,6 +129,8 @@ from app.routers import (
     whatsapp_vinculos,
     whatsapp_bandeja,
     whatsapp_carpetas,
+    whatsapp_quick_replies,
+    text_variables,
     odoo_tareas,
     odoo_calendario,
     whatsapp_lineas,
@@ -525,6 +527,8 @@ app.include_router(mail_acciones.router, prefix="/api")
 app.include_router(whatsapp_vinculos.router, prefix="/api")
 app.include_router(whatsapp_bandeja.router, prefix="/api")
 app.include_router(whatsapp_carpetas.router, prefix="/api")
+app.include_router(whatsapp_quick_replies.router, prefix="/api")
+app.include_router(text_variables.router, prefix="/api")
 app.include_router(odoo_tareas.router, prefix="/api")
 app.include_router(odoo_calendario.router, prefix="/api")
 app.include_router(whatsapp_lineas.router, prefix="/api")

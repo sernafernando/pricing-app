@@ -90,6 +90,8 @@ La respuesta sale **del mismo número al que escribió el cliente**: la línea d
 2. **Enviar** (el botón azul). En la computadora también con **Enter**; **Shift+Enter** agrega una línea. En el celular, Enter agrega una línea y se envía con el botón.
 3. Debajo de la caja se ve **Enviando…** y después **Enviado**, y el mensaje aparece en la conversación. Mientras se envía, la caja no se puede editar. A veces dice **Enviado. Aparece en el chat en unos minutos.**: el cliente ya lo recibió y la copia llega a Pricing un rato después.
 
+**Respuestas rápidas**: escribir **/** al principio de la caja, o tocar el rayo (**Respuestas rápidas**), y elegir una. Se explica en **Respuestas rápidas y variables**.
+
 **Cliente de otro vendedor**: si el cliente del chat es de otro vendedor, antes de enviar Pricing pregunta **Este cliente es de … ¿Querés escribirle igual?**. **Cancelar** no envía nada y el texto queda en la caja. **Escribir igual** lo envía, y en ese chat no vuelve a preguntar hasta que lo cierres.
 
 **Quién lo mandó**: arriba de cada mensaje que salió de Pricing se ve el nombre de quien lo escribió. Los que se mandaron desde el teléfono no llevan nombre.
@@ -130,6 +132,56 @@ Lo puede usar quien puede responder en esa línea. Los contactos se leen del cel
 - Aparece **No se envió** con el motivo y el texto queda en la caja. **Reintentar** lo vuelve a mandar sin riesgo de que el cliente lo reciba dos veces.
 - Si WhatsApp tardó demasiado, el mensaje **puede haberse enviado**: Pricing vuelve a traer la conversación para que lo veas. Si ya está, borrá el texto; si no está, cambialo un poco y envialo de nuevo.
 - Si en lugar de la caja dice **No podés responder desde esta línea.**, te falta el permiso para responder, la línea no es tuya ni compartida, o la línea está apagada.
+
+## Respuestas rápidas y variables
+
+Son textos guardados con un atajo. **Nunca se envían solos**: el texto queda en la caja, lo revisás y tocás **Enviar**.
+
+**Usar una**:
+
+1. Escribir **/** al principio de la caja. Aparece la lista; al seguir escribiendo se achica (**/pre** deja las que empiezan con *pre*). Una fecha o un enlace no la abren.
+2. Elegir con las flechas y **Enter**, o tocándola. **Esc** cierra la lista.
+3. Si ya tenías algo escrito, usar el rayo (**Respuestas rápidas**): el texto entra donde está el cursor.
+
+**Variables**: lo que va entre llaves se completa solo.
+
+- **{nombre}**: el nombre del chat. Si el chat no tiene, el del cliente vinculado.
+- **{mi_nombre}**: tu nombre.
+- **{fecha}**: la fecha de hoy.
+- **Las tuyas**: un nombre y un texto fijo, por ejemplo **{direccion}** con la dirección del local.
+- **Cualquier otra**, como **{número de pedido}**, te la pide al usar la respuesta.
+
+**Sin respuesta rápida**: escribir **{** en cualquier parte de la caja muestra las variables con lo que pone cada una. Al elegirla entra su texto. También podés escribirla entera, o pegar un texto que la tenga. Sirve igual en el texto de un archivo y al editar un mensaje enviado. Las llaves que no son una variable quedan como las escribiste.
+
+**El panel de datos**: aparece al lado de la caja (arriba, si la conversación es angosta) con cada variable del mensaje. Al cambiar una, cambia en el texto sin tocar lo que escribiste a mano. En **Nombre** se puede elegir el del chat o el del cliente con un toque.
+
+- **{nombre}** y tus variables, cambiados en el panel, quedan así **para ese chat**, conteste quien conteste. No cambian el cliente, el contacto ni la variable guardada.
+- **{mi_nombre}** cambiado queda **para vos**, en todos los chats.
+- **{fecha}** y los datos que te pide valen solo para ese mensaje.
+- **Volver al original** deshace el cambio.
+
+**Si no se pudieron leer las variables**, o el nombre corregido en ese chat, avisa al lado de la caja. **Reintentar** los lee de nuevo y los pone en el texto. **Enviar igual** lo manda como está escrito.
+
+Si falta un dato, al enviar avisa **Falta completar**. **Completar** te lleva al dato. **Enviar igual** aparece solo si lo que falta es un dato que pide la respuesta.
+
+**Crear, cambiar o borrar**: en la lista, **Nueva** o **Mis respuestas**.
+
+1. Poner el **Atajo** y el **Mensaje**. Debajo están las variables que podés usar: tocá una y entra donde está el cursor.
+2. **Crear una variable** agrega una tuya sin salir de la respuesta.
+3. **Guardar**.
+
+**Pegar varias**: para traer las que tenés en WhatsApp. Copiá cada atajo en un renglón, con la barra, y abajo su texto. También sirven dos columnas de una planilla. Antes de guardar ves la lista: las que tienen un problema no se guardan, y las que ya tenés se cambian solo si marcás **Reemplazarla**.
+
+**Pestaña Variables** (en **Mis respuestas**): tus variables y las compartidas. Si cambiás lo que pone una, cambia en todas las respuestas que la usan. Al borrarla avisa en cuáles está; ahí te va a pedir el dato.
+
+**Compartir**: cada uno ve solo las suyas. Con el permiso **Compartir respuestas rápidas de WhatsApp** (de entrada lo tienen los administradores) se comparten respuestas y variables con usuarios o roles. Quien las recibe las usa, pero no las cambia.
+
+**Tus variables en una respuesta compartida**: lo que pone una variable tuya no lo ve nadie más hasta que vos digas que sí. Vale también si creaste la variable después, si pegaste el texto o si otra persona la agregó a tu respuesta.
+
+- En la lista aparece **1 dato tuyo por confirmar**, y en **Mis respuestas** la pregunta, con quiénes reciben la respuesta. Elegir **Sí, compartir** o **No**.
+- Mientras no digas que sí, a los demás se les pide que lo completen.
+- La respuesta se cambia cuando quieras, en la misma lista: **Compartir** o **Dejar de compartir**.
+- Si alguien suma otra persona u otro rol a la respuesta, se deja de compartir y te vuelve a preguntar. Quien entra a un rol que ya la recibe la usa igual que los demás.
 
 ## Pasar a mi WhatsApp
 
