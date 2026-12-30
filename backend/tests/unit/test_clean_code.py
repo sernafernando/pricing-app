@@ -11,7 +11,7 @@ import pytest
 from app.models.tb_item import TBItem
 from app.scripts.sync_ageing import _build_upsert_rows, _resolve_codigo_map
 from app.services.tb_item_row import upsert_tb_item
-from app.utils.text import clean_code
+from app.utils.text import CODE_EDGES, clean_code
 
 EAN = "7790000000017"
 
@@ -66,5 +66,5 @@ def test_the_ageing_finds_the_product_whatever_side_has_the_spaces(stored) -> No
     codigos = _resolve_codigo_map(db, {row["Código"]})
     rows, skipped = _build_upsert_rows([row], codigos, sync_ts=datetime.now(UTC))
 
-    assert db.execute.call_args.args[1] == {"codigos": [EAN]}
+    assert db.execute.call_args.args[1] == {"codigos": [EAN], "bordes": CODE_EDGES}
     assert (rows[0]["item_id"], rows[0]["ageing_dias"], skipped) == (501, 12, 0)

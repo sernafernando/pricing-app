@@ -20,13 +20,16 @@ def _codigos(db) -> dict[int, str]:
     return dict(db.query(ProductoERP.item_id, ProductoERP.codigo))
 
 
-def test_a_code_stored_with_spaces_is_rewritten_by_the_first_run_and_not_by_the_second(db) -> None:
-    con_espacio = {"Código": f"{EAN}    "}
+@pytest.mark.parametrize(
+    "con", ["{}    ", '"{}    "', "\t{}\u00a0"], ids=["spaces", "spaces inside the quotes", "other spaces"]
+)
+def test_a_code_stored_with_spaces_is_rewritten_by_the_first_run_and_not_by_the_second(db, con) -> None:
+    con_espacio = {"Código": con.format(EAN)}
     db.add_all(
         [
             ProductoERP(
                 item_id=1,
-                codigo=f"{EAN}    ",
+                codigo=con.format(EAN).replace('"', ""),
                 descripcion="PRODUCTO",
                 stock=4,
                 hash_datos=calcular_hash({**_producto(1, **con_espacio), "Stock": 4}),

@@ -61,6 +61,7 @@ from app.services.ventas_fuera_pdf.parser import (
     nombre_comprobante,
 )
 from app.services.ventas_fuera_pdf.resolucion import Resolucion, resolver
+from app.utils.text import CODE_EDGES, clean_code
 
 CONDICION_CHEQUE = "CHEQUE"
 # GBP's financing surcharge on "CHEQUE 30 D" documents, and how far (in pesos) a surcharge may be from it.
@@ -1278,7 +1279,7 @@ class ProductoDeLinea:
 def productos_por_codigo(db: Session, codigos: set[str]) -> dict[str, ProductoDeLinea]:
     """Product, brand, category and PM of each line code (code = productos_erp.codigo, unique per S21). A code that
     is not in productos_erp, and a manual line without code, are missing from the result: "sin producto" (S7). Both sides
-    are compared without the spaces at the edges, like `resolucion.resolver`: old lines keep the ones GBP had."""
+    are compared without the spaces at the edges, because old lines keep the ones GBP had."""
     if not codigos:
         return {}
     filas = db.execute(
@@ -1292,7 +1293,7 @@ def productos_por_codigo(db: Session, codigos: set[str]) -> dict[str, ProductoDe
         )
         .outerjoin(MarcaPM, and_(MarcaPM.marca == ProductoERP.marca, MarcaPM.categoria == ProductoERP.categoria))
         .outerjoin(Usuario, Usuario.id == MarcaPM.usuario_id)
-        .where(func.btrim(ProductoERP.codigo).in_({codigo.strip(" ") for codigo in codigos}))
+        .where(func.btrim(ProductoERP.codigo, CODE_EDGES).in_({clean_code(codigo) for codigo in codigos}))
     ).all()
-    productos = {fila[0].strip(" "): ProductoDeLinea(*fila[1:]) for fila in filas}
-    return {codigo: productos[limpio] for codigo in codigos if (limpio := codigo.strip(" ")) in productos}
+    productos = {clean_code(fila[0]): ProductoDeLinea(*fila[1:]) for fila in filas}
+    return {codigo: productos[limpio] for codigo in codigos if (limpio := clean_code(codigo)) in productos}

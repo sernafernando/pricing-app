@@ -534,8 +534,10 @@ async def sincronizar_erp(db: Session) -> Dict:
                     # calcular el hash para que el valor limpio sea el que se
                     # persiste y compara, sin churn de re-sync.
                     producto_data["Descripción"] = decode_html_entities(producto_data.get("Descripción"))
-                    # The code too: cleaned before the hash, a stored code with spaces is rewritten once and never again.
-                    producto_data["Código"] = clean_code(producto_data.get("Código", ""))
+                    # The code too, as it is stored: cleaned before the hash, a code with spaces (inside its quotes too) is
+                    # rewritten once and never again.
+                    if isinstance(producto_data.get("Código"), str):
+                        producto_data["Código"] = clean_code(producto_data["Código"].replace('"', ""))
                     hash_nuevo = calcular_hash(producto_data)
 
                     producto_existente = productos_dict.get(item_id)

@@ -46,7 +46,7 @@ from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.core.database import SessionLocal
 from app.models.producto_ageing import ProductoAgeing
-from app.utils.text import clean_code
+from app.utils.text import CODE_EDGES, clean_code
 
 logging.basicConfig(
     level=logging.INFO,
@@ -141,8 +141,8 @@ def _resolve_codigo_map(db: Session, codigos: set[str]) -> dict[str, int]:
         return {}
 
     result = db.execute(
-        text("SELECT codigo, item_id FROM productos_erp WHERE btrim(codigo) = ANY(:codigos)"),
-        {"codigos": sorted({clean_code(codigo) for codigo in codigos})},
+        text("SELECT codigo, item_id FROM productos_erp WHERE btrim(codigo, :bordes) = ANY(:codigos)"),
+        {"codigos": sorted({clean_code(codigo) for codigo in codigos}), "bordes": CODE_EDGES},
     ).fetchall()
 
     mapping = {clean_code(row[0]): row[1] for row in result}

@@ -20,9 +20,9 @@ def decode_html_entities(value: Optional[str]) -> Optional[str]:
     return html.unescape(value)
 
 
-# What `clean_code` takes off the edges: every space, tab and line break, the no-break space and the invisible characters
+# What `clean_code` (and `btrim(column, CODE_EDGES)` in a query) takes off the edges: every space, tab and line break, the no-break space and the invisible characters
 # `str.strip()` leaves (zero-width space and joiners, word joiner, byte order mark).
-_CODE_EDGES = (
+CODE_EDGES = (
     " \t\n\r\f\v\x85\xa0\u1680\u180e"
     "\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u200b\u200c\u200d"
     "\u2028\u2029\u202f\u205f\u2060\u3000\ufeff"
@@ -38,7 +38,7 @@ def clean_code(value: Optional[str]) -> Optional[str]:
     """
     if not isinstance(value, str):
         return value
-    return value.strip(_CODE_EDGES)
+    return value.strip(CODE_EDGES)
 
 
 # The escape character `like_contains` patterns use: pass it as `.like(pattern, escape=LIKE_ESCAPE)`.
