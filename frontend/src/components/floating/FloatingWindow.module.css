@@ -1,0 +1,48 @@
+/* Bottom-right over any page. Under every fixed layer of the app, 1000 or more (floatingWindowLayer.test.js) and over the pages' own bars. */
+.dock {
+  position: fixed;
+  right: var(--spacing-lg);
+  bottom: 0;
+  z-index: 990;
+  display: flex;
+  align-items: flex-end;
+  gap: var(--spacing-md);
+  pointer-events: none; /* the page stays usable over a minimized window beside an open one */
+}
+
+.host {
+  display: contents;
+}
+
+.window {
+  display: flex;
+  flex-direction: column;
+  width: min(var(--floating-width), calc(100vw - var(--spacing-lg) * 2));
+  height: min(640px, calc(100dvh - var(--cf-topbar-height) - var(--spacing-md)));
+  pointer-events: auto;
+}
+
+.window[data-minimized='true'] {
+  width: min(320px, calc(100vw - var(--spacing-lg) * 2));
+  height: auto;
+}
+
+/* Phones: the window takes the whole page, under the app's top bar; minimized ones are stacked bars. */
+@media (max-width: 600px) {
+  .dock {
+    right: 0;
+    left: 0;
+    flex-direction: column;
+    gap: 0;
+  }
+
+  .window {
+    width: 100%;
+    height: calc(100dvh - var(--cf-topbar-height));
+  }
+
+  .window[data-minimized='true'] {
+    width: 100%;
+    border-top: 1px solid var(--border-color);
+  }
+}
