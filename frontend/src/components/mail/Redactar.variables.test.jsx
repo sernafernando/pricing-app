@@ -241,6 +241,13 @@ describe('what could not be read', () => {
     expect(sent()).toBeUndefined();
   });
 
+  it('without an address yet, the notice says what it is about', async () => {
+    failing = ['/text-variables'];
+    await compose({ para: [] });
+    type('Soy {mi_nombre}');
+    expect(screen.getByRole('alert')).toHaveTextContent('No se pudo leer si alguien corrigió {mi_nombre} en tus mensajes. Revisá el texto.');
+  });
+
   it('braces that are nobody\'s go with one confirmation while it is not known', async () => {
     failing = ['/text-variables'];
     await compose();

@@ -8,6 +8,8 @@ from sqlalchemy import event
 
 from app.models.text_variable import TextVariableMailValue
 from tests.routers.test_mail_templates import QUOTE, SHARE, _headers, _user, rol_deposito  # noqa: F401
+from app.models.tb_customer import TBCustomer
+from app.services.mail import sugerencias
 from tests.services.mail_sugerencias_escena import armar
 
 LAURA = "laura@lopez.example.org"
@@ -86,6 +88,24 @@ class TestWhoItIsFor:
         armar(db, active_user.id)
         assert values(seller, "nadie@example.org")["contact"] is None
         assert values(other)["contact"] is None
+
+    def test_looking_up_one_address_says_what_the_whole_list_says(self, db, seller, grant_permiso, active_user):
+        grant_permiso(active_user, "clientes.ver")
+        grant_permiso(active_user, "administracion.ver_proveedores")
+        armar(db, active_user.id)
+        # written with spaces and capitals, and one that is part of a longer one
+        db.add_all(
+            TBCustomer(comp_id=1, bra_id=1, cust_id=900 + i, cust_name=f"Firma {i}", cust_email=email)
+            for i, email in enumerate(
+                ["  Ana_B@Firma.example.org ", "ana.ana_b@firma.example.org", "anaxb@firma.example.org"]
+            )
+        )
+        db.flush()
+        everyone = sugerencias._todas(db, active_user)
+        assert {s.tipo for s in everyone.values() if s} == {"mail", "cliente", "proveedor", "usuario"}
+        assert everyone["ana_b@firma.example.org"].empresa == "Firma 0"
+        for address, known in everyone.items():
+            assert sugerencias.de_direccion(db, active_user, f" {address.upper()}") == known
 
     @pytest.mark.parametrize("address", ["", "x" * 321, "laura", "a@b.co\x00"])
     def test_only_an_address(self, client, seller, address):

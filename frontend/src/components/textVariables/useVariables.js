@@ -20,11 +20,14 @@ export default function useVariables(url, system, address) {
   const [here, setHere] = useState({ place: null }); // of one place: {place, read, saved: {key: value}, info}
   // A read that started before a change is old when it arrives: what was changed here goes over what it brings.
   const changes = useRef({ names: 0, values: 0, written: {} }); // written: {place: {key: value, or null: the original}}
+  const reads = useRef({ asked: 0, answered: 0 }); // of the values: an answer older than the last one is not looked at
   const latest = useRef(place);
   useEffect(() => { latest.current = place; }, [place]);
   const reload = useCallback(
     () => {
       const { names, values: before } = changes.current;
+      reads.current.asked += 1;
+      const turn = reads.current.asked;
       return Promise.all([
         api.get('/text-variables').then(({ data }) => {
           setVariables(data?.variables ?? []);
@@ -32,13 +35,14 @@ export default function useVariables(url, system, address) {
           if (changes.current.names === names) setMyName(data?.my_name ?? null);
         }).catch(() => setRead(false)),
         place && api.get(url, ...(address ? [{ params: { address } }] : [])).then(({ data }) => {
-          if (latest.current !== place) return;
+          if (latest.current !== place || turn < reads.current.answered) return;
+          reads.current.answered = turn;
           const values = Object.fromEntries(Object.entries(data?.variables ?? {}).map(([id, value]) => [`v${id}`, value]));
           if (data?.nombre) values.nombre = data.nombre;
           if (changes.current.values === before) delete changes.current.written[place];
           setHere({ place, read: true, saved: withWritten(values, changes.current.written[place]), info: data });
         }).catch(() => {
-          if (latest.current === place) setHere((h) => ({ saved: withWritten({}, changes.current.written[place]), ...(h.place === place ? h : {}), place, read: false }));
+          if (latest.current === place && turn > reads.current.answered) setHere((h) => ({ saved: withWritten({}, changes.current.written[place]), ...(h.place === place ? h : {}), place, read: false }));
         }),
       ]);
     },

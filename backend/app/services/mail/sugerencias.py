@@ -15,7 +15,7 @@ from threading import Lock
 from typing import Optional
 
 from cachetools import TTLCache, cached
-from sqlalchemy import and_
+from sqlalchemy import ColumnElement, and_, func, true
 from sqlalchemy.orm import Session
 
 from app.models.cliente_contacto import ClienteContacto
@@ -133,17 +133,23 @@ def _empresa(s: Optional[Sugerencia], tipo: str, empresa: Optional[str], nombre:
         s.tipo, s.empresa, s.nombre = tipo, empresa, s.nombre or nombre
 
 
-def _de_clientes(db: Session, encontradas: _Encontradas) -> None:
+def _solo(columna: ColumnElement, direccion: Optional[str]) -> ColumnElement[bool]:
+    """Only the rows that can be this address, as `sumar` reads it. None: all of them."""
+    return func.lower(columna).contains(direccion, autoescape=True) if direccion else true()
+
+
+def _de_clientes(db: Session, encontradas: _Encontradas, solo: Optional[str] = None) -> None:
     nombres = (TBCustomer.cust_name, TBCustomer.cust_name1)
     # shortcut: reads every customer with an email (`ix_tb_customer_con_email`: under 4,000 of 400,000); match in SQL
     # if they are ever tens of thousands.
     del_abm = db.query(TBCustomer.cust_email, *nombres).filter(
-        TBCustomer.comp_id == COMP_ID, TBCustomer.cust_email != ""
+        TBCustomer.comp_id == COMP_ID, TBCustomer.cust_email != "", _solo(TBCustomer.cust_email, solo)
     )
     propios = (
         db.query(ClienteContacto.valor_normalizado, *nombres)
         .join(TBCustomer, and_(TBCustomer.cust_id == ClienteContacto.cust_id, TBCustomer.comp_id == COMP_ID))
         .filter(ClienteContacto.tipo == "email", ClienteContacto.borrado_at.is_(None))
+        .filter(_solo(ClienteContacto.valor_normalizado, solo))
     )
     for consulta in (del_abm, propios):
         # the lowest id names a shared address, as in `vinculos`
@@ -151,42 +157,44 @@ def _de_clientes(db: Session, encontradas: _Encontradas) -> None:
             _empresa(encontradas.sumar(direccion, nombre, nombre1), "cliente", texto(nombre) or texto(nombre1))
 
 
-def _de_proveedores(db: Session, encontradas: _Encontradas) -> None:
+def _de_proveedores(db: Session, encontradas: _Encontradas, solo: Optional[str] = None) -> None:
     for direccion, nombre in db.query(Proveedor.email, Proveedor.nombre).filter(
-        Proveedor.activo.is_(True), Proveedor.email.isnot(None)
+        Proveedor.activo.is_(True), Proveedor.email.isnot(None), _solo(Proveedor.email, solo)
     ):
         _empresa(encontradas.sumar(direccion, nombre), "proveedor", nombre)
     contactos = (
         db.query(ProveedorContacto.email, ProveedorContacto.nombre, Proveedor.nombre)
         .join(Proveedor, Proveedor.id == ProveedorContacto.proveedor_id)
         .filter(Proveedor.activo.is_(True), ProveedorContacto.activo.is_(True), ProveedorContacto.email.isnot(None))
+        .filter(_solo(ProveedorContacto.email, solo))
     )
     for direccion, nombre, empresa in contactos:
         _empresa(encontradas.sumar(direccion, nombre, empresa), "proveedor", empresa, nombre)
 
 
-def _de_usuarios(db: Session, encontradas: _Encontradas) -> None:
+def _de_usuarios(db: Session, encontradas: _Encontradas, solo: Optional[str] = None) -> None:
     for direccion, nombre in db.query(Usuario.email, Usuario.nombre).filter(
-        Usuario.activo.is_(True), Usuario.email.isnot(None)
+        Usuario.activo.is_(True), Usuario.email.isnot(None), _solo(Usuario.email, solo)
     ):
         _empresa(encontradas.sumar(direccion, nombre), "usuario", None, nombre)
 
 
-def _todas(db: Session, usuario: Usuario) -> _Encontradas:
-    """Everyone this user may be suggested."""
+def _todas(db: Session, usuario: Usuario, solo: Optional[str] = None) -> _Encontradas:
+    """Everyone this user may be suggested. `solo`: outside the mail, only who has this address."""
     encontradas = _Encontradas()
     _de_mails(db, usuario, encontradas)
     if verificar_permiso(db, usuario, PERMISO_CLIENTES):
-        _de_clientes(db, encontradas)
+        _de_clientes(db, encontradas, solo)
     if any(verificar_permiso(db, usuario, p) for p in PERMISOS_PROVEEDORES):
-        _de_proveedores(db, encontradas)
-    _de_usuarios(db, encontradas)
+        _de_proveedores(db, encontradas, solo)
+    _de_usuarios(db, encontradas, solo)
     return encontradas
 
 
 def de_direccion(db: Session, usuario: Usuario, direccion: str) -> Optional[Sugerencia]:
     """Who an address is, as far as this user may know."""
-    return _todas(db, usuario).get(direccion.strip().lower())
+    direccion = direccion.strip().lower()
+    return _todas(db, usuario, direccion).get(direccion)
 
 
 def buscar(db: Session, usuario: Usuario, q: str) -> list[Sugerencia]:

@@ -665,6 +665,28 @@ describe('the window of replies and variables', () => {
       expect(box).toHaveValue('Hola Martín, es con IVA.');
     });
 
+    it('an answer that arrives after a newer one changes nothing', async () => {
+      const get = api.get.getMockImplementation();
+      const waiting = [];
+      api.get.mockImplementation(async (asked, ...more) => {
+        const answer = await get(asked, ...more); // as it was when asked
+        if (asked === VALUES && waiting.length === 0) await new Promise((resolve) => waiting.push(resolve));
+        return answer;
+      });
+      const { user, box } = await open();
+      await pick(user, box, 'precio');
+      await change(user, 'Nombre', 'Tino');
+      await waitFor(() => expect(server.values.nombre).toBe('Tino'));
+      await user.type(box, ' {{'); // the list reads them again
+      await screen.findByRole('listbox', { name: 'Variables' });
+      await act(async () => waiting[0]());
+      fail(VALUES); // and nothing newer comes to fix it
+      await user.type(box, '{Escape}{Enter}');
+      await waitFor(() => expect(box).toHaveValue(''));
+      await user.type(box, 'Hola {{nombre}');
+      expect(box).toHaveValue('Hola Tino');
+    });
+
     it('one changed before the late answer stays', async () => {
       server.values.nombre = 'Martina';
       const release = hold(VALUES);

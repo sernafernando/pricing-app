@@ -365,7 +365,7 @@ export default function Redactar({
       )}
       {box.isUnsure && (held || box.unsure.failed) && (
         <div className={styles.avisos}>
-          <NotRead box={box} held={held} where={`en los mails a ${first}`} onSend={() => { setAccepted(doubt); enviar({ asItReads: true }); }} />
+          <NotRead box={box} held={held} where={first ? `en los mails a ${first}` : 'en tus mensajes'} onSend={() => { setAccepted(doubt); enviar({ asItReads: true }); }} />
         </div>
       )}
       {(mensaje?.tipo === 'error' || warnsPending || chats.length > 0) && (
