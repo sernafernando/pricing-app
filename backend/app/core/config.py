@@ -182,11 +182,11 @@ class Settings(BaseSettings):
     ODOO_SISTEMA_KEY: Optional[str] = None
     # The purchase orders made in Pricing, their invoice and their payments go to Odoo (odoo-roadmap N,
     # `services/supplier_order_odoo`), each one with the key of the person who does it. Off: those orders work without
-    # Odoo. After turning it on or off, run `python -m app.scripts.odoo_resync_gemelos`: it gives or takes the group.
+    # Odoo. Turned on or off, restart the worker: when it starts it gives or takes the group (`services/odoo/groups`).
     ODOO_PURCHASES_ON: bool = False
     # The invoices, credit notes and new customers that a person asks for go to Odoo with that person's own key
     # (`services/odoo/own_key`) instead of the system operator's. It needs `pricing_bridge_invoice` 18.0.1.3.0 and
-    # `pricing_bridge_links` 18.0.1.6.0. After turning it on or off, run `python -m app.scripts.odoo_resync_gemelos`.
+    # `pricing_bridge_links` 18.0.1.6.0. Turned on or off, restart the worker too, for the same.
     ODOO_SALES_OWN_KEYS_ON: bool = False
 
     # ML Webhook Database (para consultar ml_previews directamente)

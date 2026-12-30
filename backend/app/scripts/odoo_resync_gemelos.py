@@ -2,7 +2,8 @@
 
 The permission and role screens enqueue the twins they change. A migration that seeds a permission of
 `sync.PERMISOS_DEL_GEMELO` to a role (as `20270137_odoo_proyectos_permiso` gave `odoo.proyectos` to ADMIN) does not, so
-those twins keep their old Odoo groups ("No tenés permiso en Odoo para eso."). Run this once after such a deploy:
+those twins keep their old Odoo groups ("No tenés permiso en Odoo para eso.") until the worker starts again or the
+nightly reconcile, that compare the groups. Run this to do it now, for everybody:
 
     python -m app.scripts.odoo_resync_gemelos
 

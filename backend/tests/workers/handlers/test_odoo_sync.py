@@ -249,6 +249,7 @@ class TestConciliacion:
             "gemelo_inactivo": 1,
             "clave": 1,
             "gemelo_sobrante": 2,
+            "groups": 0,
         }
         avisos = _avisos(db, "odoo.reconcile_drift")
         assert [(a.user_id, a.severidad) for a in avisos] == [(admin_odoo.id, SeveridadNotificacion.WARNING)]
@@ -265,12 +266,104 @@ class TestConciliacion:
         assert db.query(OdooSyncPendiente).count() == 0
         assert _avisos(db, "odoo.reconcile_drift") == []
 
+    def test_groups_that_are_not_those_of_the_permissions_are_enqueued(
+        self, db, rol_ventas, con_permiso, sistema, admin_odoo, bridge: FakeBridge
+    ) -> None:
+        right, less, more, foreign = (nuevo_usuario(db, rol_ventas, n) for n in ("right", "less", "more", "foreign"))
+        for user in (right, less, more, foreign):
+            sync.sincronizar_usuario(db, user.id)
+        bridge.gemelos[less.id]["groups"] = []
+        bridge.gemelos[more.id]["by_hand"] = ["pricing_bridge_invoice.group_invoices"]
+        bridge.gemelos[foreign.id]["by_hand"] = ["purchase.group_purchase_manager"]
+        db.commit()
+
+        with patch(MODULO, _Sesiones(db)):
+            result = OdooReconcileHandler().run(_ctx())
+
+        # What Pricing never gives is told by the check, not corrected here.
+        assert {row.usuario_id for row in db.query(OdooSyncPendiente)} == {less.id, more.id}
+        assert result.detail["groups"] == 2
+        assert "2 con otros grupos" in _avisos(db, "odoo.reconcile_drift")[0].mensaje
+
+    def test_when_odoo_does_not_give_the_groups_the_rest_is_still_reconciled(
+        self, db, rol_ventas, con_permiso, sistema, bridge: FakeBridge, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        without_twin = nuevo_usuario(db, rol_ventas, "withouttwin")
+        db.commit()
+        bridge.fallar["get_external_id"] = "odoo.exceptions.AccessError"
+
+        with patch(MODULO, _Sesiones(db)), caplog.at_level(logging.ERROR):
+            result = OdooReconcileHandler().run(_ctx())
+
+        assert result.success and [row.usuario_id for row in db.query(OdooSyncPendiente)] == [without_twin.id]
+        assert "groups not read" in caplog.text
+
     def test_not_configured_skips(self, db, monkeypatch: pytest.MonkeyPatch, bridge: FakeBridge) -> None:
         monkeypatch.setattr(settings, "ODOO_PROVISION_UID", None)
 
         resultado = OdooReconcileHandler().run(_ctx())
 
         assert resultado.detail == {"skipped": "not configured"} and bridge.llamadas == []
+
+
+class TestAtStart:
+    """Owner, 30/12: who ALREADY has the permission must get the group, not only who gets it from now on."""
+
+    SWITCH, PERMISSION, GROUP = (
+        "ODOO_SALES_OWN_KEYS_ON",
+        "clientes.crear",
+        "pricing_bridge_links.group_new_customers",
+    )
+
+    def _run(self, db, handler: OdooSyncUsuarioHandler) -> dict:
+        with patch(MODULO, _Sesiones(db)):
+            return handler.run(_ctx()).detail
+
+    def test_the_switch_reaches_who_already_had_the_permission(
+        self, db, active_user, rol_ventas, con_permiso, grant_permiso, sistema, bridge: FakeBridge, monkeypatch
+    ) -> None:
+        grant_permiso(rol_ventas, self.PERMISSION)
+        sync.sincronizar_usuario(db, active_user.id)
+        db.commit()
+        base = bridge.gemelos[active_user.id]["groups"]
+        assert self.GROUP not in base
+        handler = OdooSyncUsuarioHandler()
+        assert self._run(db, handler) == {"synced": 0, "failed": 0}
+
+        monkeypatch.setattr(settings, self.SWITCH, True)
+        assert self._run(db, handler)["synced"] == 0  # only when it starts, not each minute
+        assert self._run(db, OdooSyncUsuarioHandler()) == {"synced": 1, "failed": 0}
+        assert bridge.gemelos[active_user.id]["groups"] == sorted([*base, self.GROUP])
+        assert self._run(db, OdooSyncUsuarioHandler())["synced"] == 0  # nothing left to correct
+
+        monkeypatch.setattr(settings, self.SWITCH, False)
+        assert self._run(db, OdooSyncUsuarioHandler())["synced"] == 1
+        assert bridge.gemelos[active_user.id]["groups"] == base
+
+    def test_a_permission_given_by_a_migration_reaches_who_has_the_role(
+        self, db, active_user, rol_ventas, con_permiso, grant_permiso, sistema, bridge: FakeBridge
+    ) -> None:
+        sync.sincronizar_usuario(db, active_user.id)
+        grant_permiso(rol_ventas, sync.PERMISO_PROYECTOS)  # straight in the database: no screen, nothing enqueued
+        db.commit()
+
+        assert self._run(db, OdooSyncUsuarioHandler())["synced"] == 1
+        assert "project.group_project_manager" in bridge.gemelos[active_user.id]["groups"]
+
+    def test_it_is_tried_again_until_odoo_answers_and_never_stops_the_queue(
+        self, db, active_user, con_permiso, sistema, bridge: FakeBridge
+    ) -> None:
+        sync.sincronizar_usuario(db, active_user.id)
+        bridge.gemelos[active_user.id]["groups"] = []
+        sync.encolar(db, [active_user.id])
+        db.commit()
+        bridge.fallar["pricing_list_users"] = "odoo.exceptions.AccessError"
+        handler = OdooSyncUsuarioHandler()
+
+        assert self._run(db, handler)["synced"] == 1  # the one that was waiting
+        bridge.gemelos[active_user.id]["groups"] = []
+        bridge.fallar.clear()
+        assert self._run(db, handler)["synced"] == 1
 
 
 def test_permission_codes_are_the_odoo_ones() -> None:

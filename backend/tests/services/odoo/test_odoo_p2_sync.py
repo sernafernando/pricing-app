@@ -38,6 +38,9 @@ CLAVE_FERNET = Fernet.generate_key().decode()
 URL = "https://odoo.interno.test"
 
 
+FOREIGN = ("purchase.group_purchase_manager",)
+
+
 class FakeBridge:
     """Odoo's `/jsonrpc` with the `pricing_bridge` methods on `res.users` and the twins' own data calls.
 
@@ -52,6 +55,8 @@ class FakeBridge:
         self.emitidas = 0
         self.proximo_uid = 100
         self.fallar: dict[str, str] = {}
+        self.not_installed: set[str] = set()
+        self.implied = {"project.group_project_manager": ["project.group_project_user"]}
         self.rechazar_datos = 0  # how many upcoming data calls (not res.users) answer AccessDenied whatever the key
 
     def metodos(self) -> list[str]:
@@ -80,6 +85,8 @@ class FakeBridge:
             if (uid, key) != (PROV_UID, PROV_KEY):
                 return self._error(payload, "odoo.exceptions.AccessError")
             return self._puente(payload, method, args, kw)
+        if (uid, key) == (PROV_UID, PROV_KEY):
+            return self._ok(payload, self._groups(model, method, args, kw))
         gemelo = next((g for g in self.gemelos.values() if g["odoo_user_id"] == uid), None)
         if self.rechazar_datos and model != "res.users":
             self.rechazar_datos -= 1
@@ -89,6 +96,30 @@ class FakeBridge:
         if model == "res.users" and method == "read":
             return self._ok(payload, [{"id": uid, "partner_id": [uid + 1000, "Twin"]}])
         return self._ok(payload, [{"id": 1}])
+
+    def _groups(self, model: str, method: str, args: list, kw: dict) -> Any:
+        """Odoo's own reads of its groups and of who has them. A group brings others, also to its users."""
+        names = ["base.group_user", "made by hand", *sorted(sync.MANAGED_GROUPS), *self.implied, *FOREIGN]
+        names = list(dict.fromkeys(n for n in names if n not in self.not_installed))
+        if (model, method) == ("res.groups", "search_read"):
+            implied = {n: [names.index(i) + 1 for i in self.implied.get(n, [])] for n in names}
+            return [{"id": i, "implied_ids": implied[n]} for i, n in enumerate(names, 1)]
+        if (model, method) == ("res.groups", "get_external_id"):
+            return {i: "" if names[i - 1] == "made by hand" else names[i - 1] for i in args[0]}
+        assert (model, method, args) == ("res.users", "search_read", [[["pricing_user_id", ">", 0]]])
+        rows = []
+        for number, twin in self.gemelos.items():
+            held = {"base.group_user", *twin.get("groups", []), *twin.get("by_hand", [])}
+            held |= {i for n in held for i in self.implied.get(n, [])}
+            if twin["active"]:
+                rows.append(
+                    {
+                        "id": twin["odoo_user_id"],
+                        "pricing_user_id": number,
+                        "groups_id": [names.index(n) + 1 for n in held],
+                    }
+                )
+        return rows
 
     def _puente(self, payload: dict, method: str, args: list, kw: dict) -> httpx.Response:
         pid = args[0] if args else None
@@ -100,7 +131,12 @@ class FakeBridge:
                 self.gemelos[pid] = gemelo
             # like the bridge's Command.set: the groups asked for are the twin's whole set (base.group_user aside)
             gemelo.update(
-                active=True, login=args[1], name=args[2], email=kw.get("email"), groups=kw.get("group_xmlids", [])
+                active=True,
+                login=args[1],
+                name=args[2],
+                email=kw.get("email"),
+                groups=kw.get("group_xmlids", []),
+                by_hand=[],
             )
             return self._ok(payload, gemelo["odoo_user_id"])
         gemelo = self.gemelos.get(pid)

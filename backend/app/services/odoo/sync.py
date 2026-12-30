@@ -75,6 +75,10 @@ GRUPOS_VENTAS = {
     PERMISO_GESTIONAR: "pricing_bridge_invoice.group_invoices",  # they close the ones that got no answer
     "clientes.crear": "pricing_bridge_links.group_new_customers",
 }
+# Every group that Pricing gives, whatever the switches say today (`groups`).
+MANAGED_GROUPS: frozenset[str] = frozenset(
+    {*(g for groups in GRUPOS_POR_PERMISO.values() for g in groups), GRUPO_COMPRAS, *GRUPOS_VENTAS.values()}
+)
 # Every permission that changes what a user's twin must be (whether it exists, or its groups): granting or removing
 # one of them must enqueue a re-sync (the permission and role hooks).
 PERMISOS_DEL_GEMELO: frozenset[str] = frozenset({PERMISO_USAR, PERMISO_COMPRAS, *GRUPOS_POR_PERMISO, *GRUPOS_VENTAS})
