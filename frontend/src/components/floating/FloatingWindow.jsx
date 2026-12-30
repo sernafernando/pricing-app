@@ -1,5 +1,6 @@
-import { useLayoutEffect, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import ResizeHandles from './ResizeHandles';
 import styles from './FloatingWindow.module.css';
 
 // Pages have shortcuts on `window`, and some only skip inputs: typed in a message, a "1" would classify a customer in
@@ -31,8 +32,11 @@ const leaveDock = (host) => {
  * whoever uses it draws the header and hides the rest while `minimized`.
  * `inPage` false takes it out of the page and keeps `children` alive with what the user wrote (an expired session:
  * whoever sits at the login page has nothing to look at).
+ * `onResize` lets the user drag its size (owner 30/12); `size` is the one saved: it is painted as far as it fits, and
+ * gives way to the other windows, but stays as it was saved.
  */
-export default function FloatingWindow({ className = '', minimized = false, inPage = true, children }) {
+export default function FloatingWindow({ className = '', minimized = false, inPage = true, size, onResize, children }) {
+  const windowRef = useRef(null);
   const [host] = useState(() => {
     const element = document.createElement('div');
     element.className = styles.host;
@@ -45,8 +49,15 @@ export default function FloatingWindow({ className = '', minimized = false, inPa
   }, [host, inPage]);
 
   return createPortal(
-    <div className={`${styles.window} ${className}`} data-minimized={minimized} onKeyDown={keepKeys}>
+    <div
+      ref={windowRef}
+      className={`${styles.window} ${onResize ? styles.resizable : ''} ${className}`}
+      style={{ '--width': size?.width && `${size.width}px`, '--height': size?.height && `${size.height}px` }}
+      data-minimized={minimized}
+      onKeyDown={keepKeys}
+    >
       {children}
+      {onResize && !minimized && <ResizeHandles windowRef={windowRef} onResize={onResize} />}
     </div>,
     host,
   );

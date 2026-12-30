@@ -7,6 +7,7 @@
   display: flex;
   align-items: flex-end;
   gap: var(--spacing-md);
+  max-width: calc(100vw - var(--spacing-lg) * 2);
   pointer-events: none; /* the page stays usable over a minimized window beside an open one */
 }
 
@@ -15,14 +16,65 @@
 }
 
 .window {
+  position: relative;
   display: flex;
   flex-direction: column;
+  flex-shrink: 0;
   width: min(var(--floating-width), calc(100vw - var(--spacing-lg) * 2));
   height: min(640px, calc(100dvh - var(--cf-topbar-height) - var(--spacing-md)));
   pointer-events: auto;
 }
 
+/* The size the user gave it, as far as it fits the screen and beside the others. 2000 px is the most the account keeps. */
+.resizable {
+  --most: min(2000px, calc(100dvh - var(--cf-topbar-height) - var(--spacing-md)));
+
+  flex-shrink: 1;
+  min-width: 340px;
+  width: min(2000px, var(--width, var(--floating-width)), calc(100vw - var(--spacing-lg) * 2));
+  height: clamp(min(480px, var(--most)), var(--height, 640px), var(--most));
+}
+
+.leftEdge,
+.topEdge,
+.corner {
+  position: absolute;
+  top: -4px;
+  left: -4px;
+  z-index: 1;
+  touch-action: none;
+  user-select: none;
+}
+
+.leftEdge {
+  bottom: 0;
+  width: 8px;
+  cursor: ew-resize;
+}
+
+.topEdge {
+  right: 0;
+  height: 8px;
+  cursor: ns-resize;
+}
+
+.corner {
+  width: 16px;
+  height: 16px;
+  cursor: nwse-resize;
+}
+
+.leftEdge:hover,
+.topEdge:hover,
+.leftEdge:focus-visible,
+.topEdge:focus-visible {
+  background: var(--cf-accent-blue);
+  outline: none;
+}
+
 .window[data-minimized='true'] {
+  flex-shrink: 0;
+  min-width: 0;
   width: min(320px, calc(100vw - var(--spacing-lg) * 2));
   height: auto;
 }
@@ -34,9 +86,12 @@
     left: 0;
     flex-direction: column;
     gap: 0;
+    max-width: none;
   }
 
   .window {
+    flex-shrink: 0;
+    min-width: 0;
     width: 100%;
     height: calc(100dvh - var(--cf-topbar-height));
   }
@@ -44,5 +99,11 @@
   .window[data-minimized='true'] {
     width: 100%;
     border-top: 1px solid var(--border-color);
+  }
+
+  .leftEdge,
+  .topEdge,
+  .corner {
+    display: none;
   }
 }

@@ -990,7 +990,9 @@ class TestWhatsapp:
         assert client.get(url, headers=wanda).json() == ticked
         sections = {"columns": WHATSAPP_COLUMNS, "preset_activo_id": None}
         client.put(f"{LAYOUTS}/whatsapp", headers=wanda, json=sections)
-        off = {"columns": {"visibility": {"flotante": False}, "order": []}, "preset_activo_id": None}
+        # With the size he dragged it to (owner 30/12: "que lo ajuste cada uno a su gusto y guarde eso").
+        size = {"ancho": 520, "alto": 700}
+        off = {"columns": {"visibility": {"flotante": False}, "order": [], "widths": size}, "preset_activo_id": None}
         assert client.put(url, headers=wanda, json=off).status_code == 200
         assert client.get(url, headers=wanda).json() == off
         assert client.get(f"{LAYOUTS}/whatsapp", headers=wanda).json() == sections

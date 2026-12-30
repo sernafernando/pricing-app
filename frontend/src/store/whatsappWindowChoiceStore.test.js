@@ -117,4 +117,64 @@ describe('floating window choice', () => {
     await saving;
     expect(choice().floating).toBe(false);
   });
+
+  // Owner 30/12: "que se pueda resizear el flotante, para que lo ajuste cada uno a su gusto y guarde eso".
+  const sized = (flotante, ancho, alto) => ({
+    columns: { visibility: { flotante }, order: [], widths: { ancho, alto } },
+    preset_activo_id: null,
+  });
+
+  it('has no size of its own until the user gives it one, which is saved with the tick', async () => {
+    expect(choice().size).toEqual({});
+    await choice().setSize({ width: 520 });
+    expect(api.put).toHaveBeenLastCalledWith(URL, {
+      columns: { visibility: { flotante: true }, order: [], widths: { ancho: 520 } },
+      preset_activo_id: null,
+    });
+    await choice().setSize({ height: 700 }); // the other side keeps its own
+    expect(choice().size).toEqual({ width: 520, height: 700 });
+    expect(api.put).toHaveBeenLastCalledWith(URL, sized(true, 520, 700));
+    await choice().setFloating(false);
+    expect(api.put).toHaveBeenLastCalledWith(URL, sized(false, 520, 700));
+    await choice().setFloating(true);
+    expect(choice().size).toEqual({ width: 520, height: 700 });
+    expect(api.put).toHaveBeenLastCalledWith(URL, sized(true, 520, 700));
+  });
+
+  it('comes back with the size saved, and another user starts without it', async () => {
+    api.get.mockResolvedValue({ data: sized(true, 520, 700) });
+    await choice().load();
+    expect(choice()).toMatchObject({ floating: true, size: { width: 520, height: 700 } });
+    login(8);
+    expect(choice().size).toEqual({});
+  });
+
+  it('a size that could not be saved stays on screen and goes with the next change', async () => {
+    api.put.mockRejectedValueOnce(new Error('red'));
+    expect(await choice().setSize({ width: 520, height: 700 })).toBe(false);
+    expect(choice().size).toEqual({ width: 520, height: 700 });
+    await choice().setFloating(false);
+    expect(api.put).toHaveBeenLastCalledWith(URL, sized(false, 520, 700));
+  });
+
+  it('resizing before the account answers does not lose the tick saved there, nor unticking the size', async () => {
+    const slow = deferred();
+    api.get.mockReturnValueOnce(slow.promise);
+    const loading = choice().load();
+    await choice().setSize({ width: 600 });
+    slow.resolve({ data: sized(false, 520, 700) });
+    await loading;
+    expect(choice()).toMatchObject({ floating: false, size: { width: 600, height: 700 } });
+    await vi.waitFor(() => expect(api.put).toHaveBeenLastCalledWith(URL, sized(false, 600, 700)));
+
+    login(8);
+    const other = deferred();
+    api.get.mockReturnValueOnce(other.promise);
+    const again = choice().load();
+    await choice().setFloating(false);
+    other.resolve({ data: sized(true, 520, 700) });
+    await again;
+    expect(choice()).toMatchObject({ floating: false, size: { width: 520, height: 700 } });
+    await vi.waitFor(() => expect(api.put).toHaveBeenLastCalledWith(URL, sized(false, 520, 700)));
+  });
 });
