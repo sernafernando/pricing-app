@@ -281,6 +281,13 @@
   min-width: 0;
 }
 
+/* The period's sell out, a size under the other chips: it fits beside "c/ SO" in the seven-card row at 1366. */
+.soAmount {
+  composes: delta;
+  padding: 1px 4px;
+  font-size: 10px;
+}
+
 /* The sell out's flags (⚠ n, ≈ n) wrap as one block, so "≈ n" never wraps alone. */
 .sellFlags {
   display: inline-flex;

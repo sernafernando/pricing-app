@@ -184,7 +184,7 @@ function ConSellOutMark({ sellOut = null, pendientes = 0, estimados = 0 }) {
     <span className={styles.conSo} data-testid="kpi-con-sell-out">
       <span className={styles.conSoTag}>c/ SO</span>
       {sellOut ? (
-        <span className={styles.delta} title="Sell out del período" data-money data-testid="kpi-sell-out">
+        <span className={styles.soAmount} title="Sell out del período" data-money data-testid="kpi-sell-out">
           {formatSignedMoney(sellOut)}
         </span>
       ) : null}
