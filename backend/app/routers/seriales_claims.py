@@ -225,6 +225,16 @@ def _build_claim_from_enriched_extra(
     )
 
 
+def _reason_category(reason_id: Optional[str]) -> Optional[str]:
+    """The same names ml-webhook gives in its summary; the filters of Reclamos use them."""
+    names = {
+        "PNR": "Producto No Recibido",
+        "PDD": "Producto Diferente o Defectuoso",
+        "CS": "Compra Cancelada",
+    }
+    return next((name for prefix, name in names.items() if (reason_id or "").startswith(prefix)), reason_id)
+
+
 def _build_claim_from_ml_api(
     claim_data: dict,
     detail_data: Optional[dict] = None,
@@ -383,7 +393,7 @@ def _build_claim_from_ml_api(
         claim_stage=claim_data.get("stage"),
         status=claim_data.get("status"),
         reason_id=claim_data.get("reason_id"),
-        reason_category=None,  # populated by enriched webhook path (ed.get("reason_category"))
+        reason_category=_reason_category(claim_data.get("reason_id")),
         reason_detail=reason_detail or det.get("problem") or reason_name,
         triage_tags=triage_tags,
         expected_resolutions=expected_resolutions,
@@ -589,7 +599,9 @@ def _keep_stored(claim: ClaimML, row: RmaClaimML, unanswered: set[str]) -> None:
     fields = ["claim_return", "claim_change"]
     for call in unanswered:
         fields += _FIELDS_BY_CALL[call]
-    if "detail" in unanswered and claim.status != "closed":  # nobody has to act on a closed claim
+    # ML no longer asks us for what it did: the stored date is over
+    we_acted = stored.action_responsible == "seller" and stored.mandatory_actions and not claim.mandatory_actions
+    if "detail" in unanswered and claim.status != "closed" and not we_acted:
         fields += ["action_responsible", "nearest_due_date"]
     for field in fields:
         if getattr(claim, field) is None:

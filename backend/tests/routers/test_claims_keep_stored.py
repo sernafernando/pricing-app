@@ -27,6 +27,7 @@ def _answers(status: str = "opened", **changes) -> dict:
             "reason_id": "PDD1",
             "resource_id": 2000000000000001,
             "related_entities": ["return", "change"],
+            "players": [{"role": "respondent", "available_actions": [{"action": "refund", "mandatory": True}]}],
             "last_updated": "2026-12-01T10:00:00.000-03:00",
         },
         "detail": {
@@ -260,3 +261,41 @@ def test_a_return_stored_before_the_units_still_reads(ml, db):
     db.flush()
     read = claims._build_claim_from_db_cache(_row(db)).claim_return
     assert read.status == "delivered" and read.orders is None and read.reviews is None
+
+
+def test_once_we_acted_the_old_due_date_does_not_stay(ml, db):
+    ml()
+    ml(**{"": {**_answers()[""], "players": []}, "detail": 502})
+    row = _row(db)
+    assert row.nearest_due_date is None and row.action_responsible is None and row.detail_title
+
+
+def test_our_due_date_stays_when_ml_never_listed_a_mandatory_action(ml, db):
+    optional = {
+        **_answers()[""],
+        "players": [{"role": "respondent", "available_actions": [{"action": "refund", "mandatory": False}]}],
+    }
+    ml(**{"": optional})
+    ml(**{"": optional, "detail": 502})
+    assert _row(db).action_responsible == "seller" and _row(db).nearest_due_date == "2026-12-09"
+
+
+def test_when_another_has_to_act_it_stays(ml, db):
+    waiting = {**_answers()[""], "players": []}
+    ml(**{"": waiting, "detail": {**_answers()["detail"], "action_responsible": "mediator"}})
+    ml(**{"": waiting, "detail": 502})
+    assert _row(db).action_responsible == "mediator" and _row(db).nearest_due_date == "2026-12-09"
+
+
+@pytest.mark.parametrize(
+    "reason, category",
+    [
+        ("PNR1", "Producto No Recibido"),
+        ("PDD1", "Producto Diferente o Defectuoso"),
+        ("CS1", "Compra Cancelada"),
+        ("XX1", "XX1"),
+    ],
+)
+def test_the_reading_gives_the_category_the_screen_filters_by(ml, db, reason, category):
+    ml(**{"": {**_answers()[""], "reason_id": reason}})
+    assert _row(db).reason_category == category
