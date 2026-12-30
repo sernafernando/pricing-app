@@ -125,6 +125,10 @@ def _build_claim_from_db_cache(row: RmaClaimML) -> ClaimML:
             shipments=shipments,
             date_created=rd.get("date_created"),
             date_closed=rd.get("date_closed"),
+            last_updated=rd.get("last_updated"),
+            orders=rd.get("orders"),
+            intermediate_check=rd.get("intermediate_check"),
+            reviews=rd.get("reviews"),
         )
 
     claim_change = None
@@ -221,6 +225,16 @@ def _build_claim_from_enriched_extra(
     )
 
 
+def _reason_category(reason_id: Optional[str]) -> Optional[str]:
+    """The same names ml-webhook gives in its summary; the filters of Reclamos use them."""
+    names = {
+        "PNR": "Producto No Recibido",
+        "PDD": "Producto Diferente o Defectuoso",
+        "CS": "Compra Cancelada",
+    }
+    return next((name for prefix, name in names.items() if (reason_id or "").startswith(prefix)), reason_id)
+
+
 def _build_claim_from_ml_api(
     claim_data: dict,
     detail_data: Optional[dict] = None,
@@ -304,7 +318,7 @@ def _build_claim_from_ml_api(
     if return_data and return_data.get("id"):
         shipments = [
             ClaimReturnShipment(
-                shipment_id=s.get("id"),
+                shipment_id=s.get("shipment_id") or s.get("id"),
                 status=s.get("status"),
                 tracking_number=s.get("tracking_number"),
                 destination_name=s.get("destination", {}).get("name")
@@ -323,6 +337,10 @@ def _build_claim_from_ml_api(
             shipments=shipments,
             date_created=return_data.get("date_created"),
             date_closed=return_data.get("date_closed"),
+            last_updated=return_data.get("last_updated"),
+            orders=return_data.get("orders"),
+            intermediate_check=return_data.get("intermediate_check"),
+            reviews=return_data.get("reviews"),
         )
 
     # Change (from /v1/claims/{id}/changes endpoint)
@@ -375,7 +393,7 @@ def _build_claim_from_ml_api(
         claim_stage=claim_data.get("stage"),
         status=claim_data.get("status"),
         reason_id=claim_data.get("reason_id"),
-        reason_category=None,  # populated by enriched webhook path (ed.get("reason_category"))
+        reason_category=_reason_category(claim_data.get("reason_id")),
         reason_detail=reason_detail or det.get("problem") or reason_name,
         triage_tags=triage_tags,
         expected_resolutions=expected_resolutions,
@@ -414,6 +432,28 @@ def _ml_json(response: httpx.Response) -> Any:
     if isinstance(data, dict) and "error" in data and "message" in data:
         return None
     return data
+
+
+def _names_entity(owner: dict, name: str) -> bool:
+    """Whether a claim or a return says it has a `name`. ML sends plain names or {"entity_type": name}."""
+    return any((e if isinstance(e, str) else e.get("entity_type")) == name for e in owner.get("related_entities") or [])
+
+
+def _fetch_return_reviews(client: httpx.Client, claim_id: str, return_id: int) -> Optional[list]:
+    """ML's review of a return, or None when it was not answered."""
+    answer = None
+    try:
+        r = client.get(
+            ML_WEBHOOK_RENDER_URL,
+            params={"resource": f"/post-purchase/v1/returns/{return_id}/reviews", "format": "json"},
+        )
+        answer = _ml_json(r)
+    except (httpx.HTTPError, ValueError):
+        pass
+    reviews = answer.get("reviews") if isinstance(answer, dict) else None
+    if reviews is None:
+        logger.warning("[claims] The review of the return of claim %s was not answered", claim_id)
+    return reviews
 
 
 def _fetch_all_ml_endpoints(
@@ -477,9 +517,7 @@ def _fetch_all_ml_endpoints(
         pass
 
     # 4. /v2/claims/{id}/returns (only if related_entities indicates return)
-    related = claim_data.get("related_entities") or []
-    has_return = any((e == "return" if isinstance(e, str) else e.get("entity_type") == "return") for e in related)
-    if has_return:
+    if _names_entity(claim_data, "return"):
         try:
             r = client.get(
                 ML_WEBHOOK_RENDER_URL,
@@ -490,10 +528,12 @@ def _fetch_all_ml_endpoints(
             pass
         if return_data is None:
             logger.warning("[claims] The return of claim %s was not answered", claim_id)
+        elif return_data.get("id") and _names_entity(return_data, "reviews"):
+            reviews = _fetch_return_reviews(client, claim_id, return_data["id"])
+            return_data = {**return_data, "reviews": reviews}
 
     # 5. /v1/claims/{id}/changes (only if related_entities indicates change)
-    has_change = any((e == "change" if isinstance(e, str) else e.get("entity_type") == "change") for e in related)
-    if has_change:
+    if _names_entity(claim_data, "change"):
         try:
             r = client.get(
                 ML_WEBHOOK_RENDER_URL,
@@ -502,6 +542,8 @@ def _fetch_all_ml_endpoints(
             change_data = _ml_json(r)
         except Exception:
             pass
+        if change_data is None:
+            logger.warning("[claims] The change of claim %s was not answered", claim_id)
 
     # 6. /claims/{id}/messages (fetch all — cached in rma_claims_ml_messages)
     try:
@@ -557,11 +599,16 @@ def _keep_stored(claim: ClaimML, row: RmaClaimML, unanswered: set[str]) -> None:
     fields = ["claim_return", "claim_change"]
     for call in unanswered:
         fields += _FIELDS_BY_CALL[call]
-    if "detail" in unanswered and claim.status != "closed":  # nobody has to act on a closed claim
+    # ML no longer asks us for what it did: the stored date is over
+    we_acted = stored.action_responsible == "seller" and stored.mandatory_actions and not claim.mandatory_actions
+    if "detail" in unanswered and claim.status != "closed" and not we_acted:
         fields += ["action_responsible", "nearest_due_date"]
     for field in fields:
         if getattr(claim, field) is None:
             setattr(claim, field, getattr(stored, field))
+    new, old = claim.claim_return, stored.claim_return
+    if new and old and new.return_id == old.return_id and new.reviews is None:
+        new.reviews = old.reviews
     if "reason" in unanswered:  # without the reason, the claim comes with a poorer text in its place
         claim.reason_detail = stored.reason_detail or claim.reason_detail
 
@@ -598,6 +645,8 @@ def _save_claim_to_cache(
                     "affects_reputation": affects_rep_data,
                 }
                 _keep_stored(claim, existing, {call for call, answer in answers.items() if answer is None})
+                if raw_claim is None and claim.related_entities is None:  # ml-webhook's summary does not bring them
+                    claim.related_entities = existing.related_entities
                 raw_claim = raw_claim or existing.raw_claim
                 raw_detail = raw_detail or existing.raw_detail
                 if existing.reason_id == claim.reason_id:
@@ -625,6 +674,10 @@ def _save_claim_to_cache(
                     ],
                     "date_created": cr.date_created,
                     "date_closed": cr.date_closed,
+                    "last_updated": cr.last_updated,
+                    "orders": cr.orders,
+                    "intermediate_check": cr.intermediate_check,
+                    "reviews": cr.reviews,
                 }
 
             # Build change_data JSONB

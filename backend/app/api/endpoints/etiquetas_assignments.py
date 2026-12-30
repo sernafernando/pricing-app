@@ -30,6 +30,7 @@ from app.models.transporte import Transporte
 from app.models.operador import Operador
 from app.models.operador_actividad import OperadorActividad
 from app.services import sale_shipments
+from app.services.cancelled_in_transit import marks
 from app.services.etiquetas.logistica_historial_consulta import (
     historial_de_etiqueta,
     motivo_no_deshacer,
@@ -849,6 +850,8 @@ def toggle_retornado(
     """
     _check_any_permiso(db, current_user, ["envios_flex.config", "seguimiento_envios.marcar_retornado"])
 
+    # Before its label: «Canceladas en viaje» takes them in that order, and the other way round would block both.
+    marks.take(db, [shipping_id])
     etiqueta = db.query(EtiquetaEnvio).filter(EtiquetaEnvio.shipping_id == shipping_id).first()
     if not etiqueta:
         raise HTTPException(404, f"Etiqueta {shipping_id} no encontrada")
@@ -864,6 +867,7 @@ def toggle_retornado(
         etiqueta.retornado_at = None
         etiqueta.retornado_usuario_id = None
 
+    marks.from_shipments(db, [shipping_id], retornado, current_user.id)
     db.commit()
     sse_publish_bg("etiquetas:changed", {"hint": "reload"})
 
@@ -905,11 +909,13 @@ def toggle_retornado_masivo(
             EtiquetaEnvio.retornado_usuario_id: None,
         }
 
+    marks.take(db, payload.shipping_ids)
     updated = (
         db.query(EtiquetaEnvio)
         .filter(EtiquetaEnvio.shipping_id.in_(payload.shipping_ids))
         .update(update_values, synchronize_session="fetch")
     )
+    marks.from_shipments(db, payload.shipping_ids, payload.retornado, current_user.id)
     db.commit()
     sse_publish_bg("etiquetas:changed", {"hint": "reload"})
 

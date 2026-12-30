@@ -1,0 +1,44 @@
+.page { composes: container from '../TabEnviosFlex.module.css'; }
+.stats { composes: statsGrid from '../TabEnviosFlex.module.css'; }
+.stat { composes: statCard statCardClickable from '../TabEnviosFlex.module.css'; }
+.value { composes: statValue from '../TabEnviosFlex.module.css'; }
+.label { composes: statLabel from '../TabEnviosFlex.module.css'; }
+.stat .late { color: var(--tone-warning-fg); }
+.stat .wrong { color: var(--tone-danger-fg); }
+.stat .ok { color: var(--tone-success-fg); }
+.scan { margin: 0; }
+.filters { display: flex; flex-wrap: wrap; align-items: center; gap: var(--spacing-sm); }
+.select { composes: selectSm from '../TabEnviosFlex.module.css'; }
+.search { flex: 1 1 240px; max-width: 360px; }
+.old { display: inline-flex; align-items: center; gap: var(--spacing-xs); margin-left: auto; color: var(--cf-text-secondary); font-size: 13px; }
+.box { composes: tableContainer from '../TabEnviosFlex.module.css'; --phone-table-fixed: 120px; }
+.table { composes: table from '../TabEnviosFlex.module.css'; }
+.table.table td { vertical-align: top; }
+.id { font-family: var(--font-mono, monospace); font-size: 13px; }
+.small { display: block; color: var(--cf-text-tertiary); font-size: var(--font-xs); }
+.serial { display: block; font-family: var(--font-mono, monospace); font-size: 13px; white-space: nowrap; }
+.carrier { composes: logisticaBadge from '../TabEnviosFlex.module.css'; }
+.actions { display: flex; gap: var(--spacing-xs); white-space: nowrap; }
+.row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--spacing-sm); }
+.row > :first-child { flex: 1 1 240px; }
+.line { display: flex; flex-wrap: wrap; align-items: center; gap: var(--spacing-sm); margin-top: var(--spacing-xs); }
+.settle { display: block; margin-top: var(--spacing-xs); color: var(--tone-danger-fg); font-size: 12px; }
+.pick { margin-right: var(--spacing-xs); vertical-align: middle; }
+.bulk { display: flex; flex-wrap: wrap; align-items: center; gap: var(--spacing-sm); padding: var(--spacing-sm); border: 1px solid var(--cf-border-default); border-radius: var(--radius-md); background: var(--cf-bg-card); }
+.sum { margin: 0; color: var(--cf-text-secondary); font-size: 13px; }
+.options { display: flex; flex-wrap: wrap; gap: var(--spacing-sm); margin-top: var(--spacing-sm); }
+.choice { display: block; width: 100%; margin-top: var(--spacing-sm); padding: var(--spacing-sm) var(--spacing-md); border: 1px solid var(--cf-border-default); border-radius: var(--radius-md); background: var(--cf-bg-card); color: var(--cf-text-primary); font: inherit; text-align: left; cursor: pointer; }
+.dialog { display: grid; gap: var(--spacing-md); }
+.dialog label { display: grid; gap: var(--spacing-xs); font-size: 13px; }
+.input { composes: input from '../../styles/forms-tesla.css'; width: 100%; box-sizing: border-box; }
+@media (max-width: 768px) {
+  .old { margin-left: 0; }
+  .search { max-width: none; }
+}
+.dialog .found { grid-template-columns: auto 1fr; align-items: start; gap: var(--spacing-sm); padding: var(--spacing-sm) var(--spacing-md); border: 1px solid var(--cf-border-default); border-radius: var(--radius-md); }
+.hint { margin: 0; color: var(--cf-text-secondary); font-size: 13px; }
+.empty { padding: var(--spacing-lg); color: var(--cf-text-secondary); text-align: center; }
+.results { display: grid; gap: var(--spacing-sm); max-height: 40vh; overflow-y: auto; }
+.stat.pressed { border-color: var(--cf-accent-blue); }
+.when { white-space: nowrap; }
+.check { display: inline-flex; align-items: center; gap: var(--spacing-xs); color: var(--cf-text-secondary); font-size: 13px; }
