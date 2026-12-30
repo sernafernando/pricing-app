@@ -7,10 +7,14 @@ import {
   ResolveFilteredIdsError,
   chunkIds,
 } from './resolveFilteredItemIds';
+import AlcanceMasivoTp from './AlcanceMasivoTp';
+import ElegirCosto from './pricing/ElegirCosto';
+import useAlcanceMasivoTp from './useAlcanceMasivoTp';
 import styles from './AplicarMarkupMasivoModal.module.css';
 
 const MAX_ITEMS_POR_REQUEST = 100;
 const CONFIRM_THRESHOLD = 50;
+const SIN_IDS = [];
 /** Matches AplicarMarkupMasivoRequest.ge=-100 (goalseek floor). */
 const MARKUP_OBJETIVO_MIN = -100;
 
@@ -26,10 +30,15 @@ export default function AplicarMarkupMasivoModal({
   itemIdsNota,
   showToast,
   puedeEditarCuotas = false,
+  /** "Costos TP" of Publicaciones ML on: the markup can be over the Costo TP (needs `itemIds`). */
+  costosTp = false,
 }) {
   const [aplicarMarkup, setAplicarMarkup] = useState(true);
   const [markupObjetivo, setMarkupObjetivo] = useState('5.0');
   const [recalcularCuotas, setRecalcularCuotas] = useState(true);
+
+  const [sobreCosto, setSobreCosto] = useState('tp');
+  const [incluirCompartidas, setIncluirCompartidas] = useState(false);
 
   const [aplicarConfig, setAplicarConfig] = useState(false);
   const [recalcularAuto, setRecalcularAuto] = useState('');
@@ -45,6 +54,13 @@ export default function AplicarMarkupMasivoModal({
 
   const pricelistId = 4;
   const explicito = Array.isArray(itemIds);
+  const eligeCosto = costosTp && explicito;
+  const sobreTp = eligeCosto && aplicarMarkup && sobreCosto === 'tp';
+  const alcance = useAlcanceMasivoTp(itemIds ?? SIN_IDS, recalcularCuotas, sobreTp);
+  // Over the Costo TP: the TP store's products, and the ones that share their price only when included.
+  const compartidas = sobreTp && incluirCompartidas ? alcance.productos.filter((p) => p.grupo === 'compartido') : SIN_IDS;
+  const idsTp = [...alcance.productos.filter((p) => p.grupo === 'solo_tp'), ...compartidas].map((p) => p.item_id);
+  const avisosOtras = compartidas.reduce((n, p) => n + p.otras_tiendas, 0);
   const sinProductosMsg = explicito ? 'No hay productos seleccionados' : 'No hay productos en el conjunto filtrado';
   // The set a confirmation names: the given products, or the products of the current filter.
   const conjuntoConfirmado = (n) =>
@@ -68,13 +84,14 @@ export default function AplicarMarkupMasivoModal({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [onClose, aplicando, confirmacion]);
 
-  const ejecutarAplicacion = async ({ itemIds, markup, configBodyBase }) => {
+  const ejecutarAplicacion = async ({ itemIds, idsMarkup, markup, configBodyBase }) => {
     setAplicando(true);
     setResultados(null);
     setProgresoLote(null);
 
     const lotes = chunkIds(itemIds, MAX_ITEMS_POR_REQUEST);
     const totalLotes = lotes.length;
+    const lotesDeMarkup = chunkIds(idsMarkup, MAX_ITEMS_POR_REQUEST);
     const acumulado = { total: 0, ok: 0, errores: 0, resultados: [] };
     let lotesConfig = 0;
     let lotesMarkup = 0;
@@ -93,13 +110,14 @@ export default function AplicarMarkupMasivoModal({
       }
 
       if (aplicarMarkup) {
-        for (let i = 0; i < lotes.length; i++) {
-          setProgresoLote({ actual: i + 1, total: totalLotes, accion: 'markup' });
+        for (let i = 0; i < lotesDeMarkup.length; i++) {
+          setProgresoLote({ actual: i + 1, total: lotesDeMarkup.length, accion: 'markup' });
           const response = await api.post('/precios/aplicar-markup-masivo', {
             markup_objetivo: markup,
             pricelist_id: pricelistId,
             recalcular_cuotas: recalcularCuotas,
-            item_ids: lotes[i],
+            item_ids: lotesDeMarkup[i],
+            ...(sobreTp && { sobre_costo: 'tp', incluir_compartidas: incluirCompartidas }),
           });
           acumulado.total += response.data.total;
           acumulado.ok += response.data.ok;
@@ -121,7 +139,7 @@ export default function AplicarMarkupMasivoModal({
     if (interrumpido) {
       const fases = [];
       if (aplicarConfig) fases.push(`config ${lotesConfig}/${totalLotes}`);
-      if (aplicarMarkup) fases.push(`markup ${lotesMarkup}/${totalLotes}`);
+      if (aplicarMarkup) fases.push(`markup ${lotesMarkup}/${lotesDeMarkup.length}`);
       showToast(
         `Error al aplicar. Completados ${fases.join(', ')}${
           acumulado.ok ? ` (${acumulado.ok} productos con markup ya actualizado)` : ''
@@ -228,14 +246,16 @@ export default function AplicarMarkupMasivoModal({
       return;
     }
 
-    const job = { itemIds: ids, markup, configBodyBase };
+    const idsMarkup = sobreTp ? idsTp : ids;
+    // Every product some action writes: the confirmation names this many.
+    const job = { itemIds: aplicarConfig ? ids : idsMarkup, idsMarkup, markup, configBodyBase };
     // Chicho/#1260: zero is also margin-wipe risk — same Tesla pane as negative.
     if (aplicarMarkup && markup <= 0) {
       setAplicando(false);
       setConfirmacion({ ...job, gate: 'negative' });
       return;
     }
-    if (ids.length > CONFIRM_THRESHOLD) {
+    if (job.itemIds.length > CONFIRM_THRESHOLD || avisosOtras > 0) {
       setAplicando(false);
       setConfirmacion({ ...job, gate: 'threshold' });
       return;
@@ -247,7 +267,7 @@ export default function AplicarMarkupMasivoModal({
   const handleConfirmarAplicacion = async () => {
     if (!confirmacion) return;
     const job = confirmacion;
-    if (job.gate === 'negative' && job.itemIds.length > CONFIRM_THRESHOLD) {
+    if (job.gate === 'negative' && (job.itemIds.length > CONFIRM_THRESHOLD || avisosOtras > 0)) {
       setConfirmacion({ ...job, gate: 'threshold' });
       return;
     }
@@ -261,7 +281,7 @@ export default function AplicarMarkupMasivoModal({
   const tieneConfigParaEnviar =
     recalcularAuto !== '' || markupAdicionalGlobal || markupAdicional !== '';
   const puedeAplicar =
-    total > 0 && (aplicarMarkup || aplicarConfig) && (!aplicarConfig || tieneConfigParaEnviar);
+    total > 0 && (!sobreTp || (alcance.status === 'ready' && idsTp.length > 0)) && (aplicarMarkup || aplicarConfig) && (!aplicarConfig || tieneConfigParaEnviar);
 
   return (
     <div className={styles.overlay}>
@@ -296,7 +316,7 @@ export default function AplicarMarkupMasivoModal({
                     MarkUp Negativo
                   </p>
                   <p className={styles.descripcion}>
-                    Vas a guardar <strong>{conjuntoConfirmado(confirmacion.itemIds.length)}</strong>{' '}
+                    Vas a guardar <strong>{conjuntoConfirmado(confirmacion.idsMarkup.length)}</strong>{' '}
                     con un MarkUp Negativo del{' '}
                     <strong>{confirmacion.markup}%</strong>.
                   </p>
@@ -313,10 +333,17 @@ export default function AplicarMarkupMasivoModal({
                     <strong>{conjuntoConfirmado(confirmacion.itemIds.length)}</strong>.
                     Esta operación escribe precios y/o config de cuotas en lote.
                   </p>
-                  <div className={styles.infoBox}>
-                    Más de {CONFIRM_THRESHOLD} productos requieren confirmación explícita antes de
-                    escribir.
-                  </div>
+                  {avisosOtras > 0 && (
+                    <p className={styles.descripcion}>
+                      El precio es del producto: también cambia el de <strong>{avisosOtras} aviso{avisosOtras !== 1 ? 's' : ''} de otras tiendas</strong>.
+                    </p>
+                  )}
+                  {confirmacion.itemIds.length > CONFIRM_THRESHOLD && (
+                    <div className={styles.infoBox}>
+                      Más de {CONFIRM_THRESHOLD} productos requieren confirmación explícita antes de
+                      escribir.
+                    </div>
+                  )}
                 </>
               )}
             </div>
@@ -364,6 +391,10 @@ export default function AplicarMarkupMasivoModal({
                         Recalcular precios de cuotas (3 / 6 / 9 / 12)
                       </label>
                     </div>
+                    {eligeCosto && <ElegirCosto value={sobreCosto} onChange={setSobreCosto} estado="ok" disabled={aplicando} />}
+                    {sobreTp && (
+                      <AlcanceMasivoTp alcance={alcance} incluir={incluirCompartidas} onIncluir={setIncluirCompartidas} disabled={aplicando} />
+                    )}
                   </>
                 )}
               </section>
@@ -550,7 +581,9 @@ export default function AplicarMarkupMasivoModal({
                   ? progresoLote
                     ? `Aplicando lote ${progresoLote.actual}/${progresoLote.total}...`
                     : 'Aplicando...'
-                  : `Aplicar a ${total} producto${total !== 1 ? 's' : ''}`}
+                  : sobreTp && !aplicarConfig
+                    ? `Calcular ${idsTp.length}`
+                    : `Aplicar a ${total} producto${total !== 1 ? 's' : ''}`}
               </button>
             </>
           ) : (

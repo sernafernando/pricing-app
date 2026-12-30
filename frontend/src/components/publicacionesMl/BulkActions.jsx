@@ -12,6 +12,7 @@ import useBulkProductSet from './useBulkProductSet';
 import BulkHayMejoresExclusion from './BulkHayMejoresExclusion';
 import BulkCriteriosAplicacion from './BulkCriteriosAplicacion';
 import { resolverParams } from './bulkParams';
+import { useCostosTp } from './costosTp';
 import styles from './BulkActions.module.css';
 import buttonStyles from './toolbarButton.module.css';
 
@@ -63,6 +64,7 @@ export default function BulkActions({
   hayMejores = false,
 }) {
   const { tienePermiso } = usePermisos();
+  const costosTp = useCostosTp();
   const { toast, showToast, hideToast } = useToast();
   const actions = ACTIONS.filter((action) => tienePermiso(action.permiso));
   const showHayMejores = hayMejores && tienePermiso('promos.escribir');
@@ -257,7 +259,11 @@ export default function BulkActions({
       {modal?.key === 'web' && <CalcularWebModal {...modalProps} />}
       {modal?.key === 'pvp' && <CalcularPVPModal {...modalProps} />}
       {modal?.key === 'markup' && (
-        <AplicarMarkupMasivoModal {...modalProps} puedeEditarCuotas={tienePermiso('productos.editar_precio_cuotas')} />
+        <AplicarMarkupMasivoModal
+          {...modalProps}
+          puedeEditarCuotas={tienePermiso('productos.editar_precio_cuotas')}
+          costosTp={costosTp && Boolean(canSeeMargin)}
+        />
       )}
       {modal?.key === 'cuotas-web' && <RecalcularCuotasModal {...modalProps} listaTipo="web" />}
       {modal?.key === 'cuotas-pvp' && <RecalcularCuotasModal {...modalProps} listaTipo="pvp" />}

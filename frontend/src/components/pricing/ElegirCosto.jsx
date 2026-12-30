@@ -1,3 +1,4 @@
+import { useId } from 'react';
 import { COSTO_TP_ESTADOS } from '../publicacionesMl/costosTp';
 import styles from './SobreCosto.module.css';
 
@@ -13,6 +14,7 @@ import styles from './SobreCosto.module.css';
  * @param {import('react').ReactNode} props.tp The Costo TP's.
  */
 export default function ElegirCosto({ value, onChange, estado, si, tp, disabled }) {
+  const id = useId();
   const conTp = estado === 'ok';
   const opciones = [
     { id: 'si', label: 'Costo SI', figures: si },
@@ -20,13 +22,13 @@ export default function ElegirCosto({ value, onChange, estado, si, tp, disabled 
   ];
   return (
     <div className={styles.elegir}>
-      <span className={styles.titulo} id="calcular-con">
+      <span className={styles.titulo} id={id}>
         Calcular con
       </span>
-      <div className={styles.opciones} role="radiogroup" aria-labelledby="calcular-con">
-        {opciones.map(({ id, label, figures, off }) => (
-          <label key={id} className={styles.opcion} data-checked={value === id ? '' : undefined} data-off={off ? '' : undefined}>
-            <input type="radio" name="calcular-con" checked={value === id} disabled={disabled || off} onChange={() => onChange(id)} />
+      <div className={styles.opciones} role="radiogroup" aria-labelledby={id}>
+        {opciones.map(({ id: opcion, label, figures, off }) => (
+          <label key={opcion} className={styles.opcion} data-checked={value === opcion ? '' : undefined} data-off={off ? '' : undefined}>
+            <input type="radio" name={id} checked={value === opcion} disabled={disabled || off} onChange={() => onChange(opcion)} />
             <span className={styles.nombre}>{label}</span>
             <span className={styles.cifras}>{figures}</span>
           </label>

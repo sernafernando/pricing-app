@@ -7,7 +7,7 @@ const avisos = (n) => `${n} aviso${n === 1 ? '' : 's'}`;
 const unir = (partes) => (partes.length < 2 ? partes.join('') : `${partes.slice(0, -1).join(', ')} y ${partes.at(-1)}`);
 
 /** "2 avisos de Gauss y 1 aviso sin tienda": the publications a save moves outside the TP store. */
-export const textoOtrasTiendas = (tiendas) =>
+const textoOtrasTiendas = (tiendas) =>
   unir(tiendas.filter((t) => !t.es_tp).map((t) => (t.store_id === null ? `${avisos(t.avisos)} sin tienda` : `${avisos(t.avisos)} de ${t.nombre}`)));
 
 /**
