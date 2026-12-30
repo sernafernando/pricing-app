@@ -1,10 +1,10 @@
 """Shapes of the WhatsApp inbox (WAHA bandeja B1): one chat of the list, the list with its filter counts and lines."""
 
 from dataclasses import asdict
-from datetime import datetime
+from datetime import date, datetime
 from typing import Annotated, Dict, List, Literal, Optional
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.schemas.cliente_contacto import DatosClienteOut
 from app.schemas.whatsapp_vinculos import AltaPendienteChatOut
@@ -66,6 +66,9 @@ class ChatOut(BaseModel):
     # by the list.
     unread: int = 0
     marked_unread: bool = False
+    # I cover it for a colleague, until then (None = until it is taken away). Filled by the list.
+    prestado: bool = False
+    prestado_hasta: Optional[datetime] = None
 
 
 class CarpetaConteoOut(BaseModel):
@@ -169,6 +172,8 @@ class MensajeOut(BaseModel):
     cita: Optional[CitaOut] = None
     # Sent from Pricing: by whom (owner L4). None for the customer's messages and those sent from the phone.
     enviado_por: Optional[EnviadoPorOut] = None
+    # The line it left by when it was not this chat's own: the chat was lent and answered by another line.
+    via_linea: Optional[str] = None
     # Ours only: when the customer's phone received and read it. None = not yet, or not known (never made up).
     delivered_at: Optional[datetime] = None
     read_at: Optional[datetime] = None
@@ -219,6 +224,26 @@ class DerivarEstadoOut(BaseModel):
     motivo: Optional[str] = None
 
 
+class PrestamoChatOut(BaseModel):
+    """The loan by which the user covers this chat. `responde` False = read-only. `responde_linea` and
+    `responde_numero`: the line and number the answers leave by (the lent one or the other line chosen), where the
+    customer's answer will come in; `otra_linea`: it is not the chat's own; `problema`: why nothing can be sent now."""
+
+    id: int
+    linea_entera: bool
+    otorgado_por: Optional[str] = None
+    vendedor: Optional[str] = None
+    linea: str
+    motivo: Optional[str] = None
+    desde: datetime
+    hasta: Optional[datetime] = None
+    responde: bool
+    otra_linea: bool = False
+    responde_linea: Optional[str] = None
+    responde_numero: Optional[str] = None
+    problema: Optional[str] = None
+
+
 class ChatDetalleOut(BaseModel):
     """One chat, the linked customer's effective contacts and vendedor, and the customer's other chats (same
     customer on any line, or the same number on another line)."""
@@ -228,6 +253,9 @@ class ChatDetalleOut(BaseModel):
     otros_chats: List[ChatOut]
     # W1: whatsapp.responder and a line the user may write on (the send's own check): the composer is enabled.
     puede_responder: bool = False
+    # Covering a colleague (owner 30/12): the loan that brings me here, and whether I may lend this chat's line.
+    prestamo: Optional[PrestamoChatOut] = None
+    puede_prestar: bool = False
     # The largest file the composer may attach (WHATSAPP_ADJUNTO_MAX_MB, under the proxy's body cap): checked in the
     # browser before uploading.
     adjunto_max_mb: int = 14
@@ -260,27 +288,74 @@ class ChatsDeClientesOut(BaseModel):
 
 
 class AccesoIn(BaseModel):
-    """A read-only grant: `usuario_id` reads customer `cust_id`'s chats on line `phone_id` until `hasta` (empty =
-    until it is taken away)."""
+    """A loan: `usuario_id` reads and answers customer `cust_id`'s chats on line `phone_id` (`alcance` cliente), or
+    the whole line (linea), from day `desde` (empty = now) to `hasta`, that day included (empty = until it is taken
+    away). `responder_phone_id`: the other line the answers leave by (empty = the lent one)."""
+
+    model_config = ConfigDict(extra="forbid")
 
     usuario_id: int = Field(..., ge=1)
-    cust_id: int = Field(..., ge=1)
+    alcance: Literal["cliente", "linea"] = "cliente"
+    cust_id: Optional[int] = Field(None, ge=1)
     phone_id: int = Field(..., ge=1)
+    responder_phone_id: Optional[int] = Field(None, ge=1)
     motivo: Optional[str] = Field(None, max_length=200)
-    hasta: Optional[datetime] = None
+    desde: Optional[date] = None
+    hasta: Optional[date] = None
+
+    @model_validator(mode="after")
+    def _customer_and_scope(self) -> "AccesoIn":
+        # A forgotten customer must never lend the whole line.
+        if (self.alcance == "cliente") != (self.cust_id is not None):
+            raise ValueError("Elegí un cliente, o la línea entera sin cliente")
+        return self
 
 
 class AccesoOut(BaseModel):
+    """A loan. `cust_id` None = the whole line; `responde` False = read-only (from before loans could answer);
+    `responde_linea`/`responde_numero`: the other line the answers leave by, if any."""
+
     id: int
     usuario_id: int
     usuario: Optional[str] = None
-    cust_id: int
+    cust_id: Optional[int] = None
+    cliente: Optional[str] = None
     phone_id: int
     linea: str
+    vendedor: Optional[str] = None
+    responde: bool
+    responder_phone_id: Optional[int] = None
+    responde_linea: Optional[str] = None
+    responde_numero: Optional[str] = None
     motivo: Optional[str] = None
     otorgado_por: Optional[str] = None
     desde: datetime
     hasta: Optional[datetime] = None
+    estado: Literal["activo", "por_empezar"]
+
+
+class LineaPrestableOut(BaseModel):
+    phone_id: int
+    linea: str
+    vendedor: Optional[str] = None
+    numero: Optional[str] = None
+
+
+class PersonaPrestamoOut(BaseModel):
+    """`puede_responder`: has `whatsapp.responder`, without which nobody can cover. `responder_con`: the lines they
+    already write on (one of them may be the lent one's answer line)."""
+
+    usuario_id: int
+    nombre: str
+    puede_responder: bool
+    responder_con: List[LineaPrestableOut]
+
+
+class OpcionesPrestamoOut(BaseModel):
+    """What the user may lend and who to; both empty for who lends nothing."""
+
+    lineas: List[LineaPrestableOut]
+    personas: List[PersonaPrestamoOut]
 
 
 class EstadoWahaOut(BaseModel):

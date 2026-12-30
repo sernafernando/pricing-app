@@ -20,6 +20,7 @@ from app.models.tb_customer import TBCustomer
 from app.models.tb_salesman import TBSalesman
 from app.models.whatsapp import (
     WhatsappAccesoCliente,
+    WhatsappEnvio,
     WhatsappChat,
     WhatsappFamiliar,
     WhatsappMessage,
@@ -45,6 +46,7 @@ _TABLES = [
     WhatsappMessage.__table__,
     WhatsappNumeroInterno.__table__,
     WhatsappAccesoCliente.__table__,
+    WhatsappEnvio.__table__,
     WhatsappFamiliar.__table__,
     WhatsappCarpeta.__table__,
     WhatsappChatCarpeta.__table__,

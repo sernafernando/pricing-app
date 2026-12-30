@@ -479,6 +479,11 @@ def _chat_propio(db: Session, usuario: Usuario, lector: Lector, chat_id: int) ->
     return chat, phone
 
 
+def line_of_chat(db: Session, chat_id: int) -> int:
+    """The line a chat is on."""
+    return db.scalar(select(WhatsappChat.phone_id).where(WhatsappChat.id == chat_id))
+
+
 def marcar(db: Session, usuario: Usuario, lector: Lector, chat_id: int, familiar: bool) -> bool:
     """Mark (or unmark) the chat's number as a familiar of its line: only the line's owner. Idempotent. A chat linked
     to a customer is 409 `chat_vinculado` (its number is already among the customer's contacts)."""

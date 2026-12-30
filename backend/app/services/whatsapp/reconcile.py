@@ -10,9 +10,9 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 from typing import Any, Callable, ContextManager, Optional, Protocol
 
-from sqlalchemy import func, literal_column, select
+from sqlalchemy import and_, case, func, literal_column, or_, select
 from sqlalchemy.dialects.postgresql import insert
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, aliased
 
 from app.models.whatsapp import WhatsappChat, WhatsappEnvio, WhatsappMessage, WhatsappPhone
 from app.services.whatsapp import auto_done
@@ -199,10 +199,16 @@ def _unicos_por_texto(db: Session, chat_ids: dict[str, int], mensajes: list[Mapp
     # to its message. Measured from now, so the next poll links a `pendiente` the webhook had to leave.
     tocado = func.coalesce(e.updated_at, e.created_at)
     en_curso = (e.estado == "pendiente") & (tocado > func.now() - ENVIO_EN_CURSO)
+    # The chat a send was written to: its own, or the same number's on the line it left by (a lent chat answered by
+    # another line), where its message comes in.
+    lent, written = aliased(WhatsappChat), aliased(WhatsappChat)
+    en_chat = case((e.via_phone_id.is_(None), e.chat_id), else_=written.id)
     envios = (
-        db.query(e.id, e.chat_id, e.texto, e.created_at, en_curso.label("en_curso"))
+        db.query(e.id, en_chat.label("chat_id"), e.texto, e.created_at, en_curso.label("en_curso"))
+        .join(lent, lent.id == e.chat_id)
+        .outerjoin(written, and_(written.phone_id == e.via_phone_id, written.peer_phone == lent.peer_phone))
         .filter(
-            e.chat_id.in_(chats),
+            or_(and_(e.via_phone_id.is_(None), e.chat_id.in_(chats)), written.id.in_(chats)),
             e.texto.in_(textos),
             e.waha_id.is_(None),
             e.mensaje_id.is_(None),

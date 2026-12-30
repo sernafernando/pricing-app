@@ -68,7 +68,7 @@ def _leer(linea: WhatsappPhone, ocultos: set[str], buscados: Optional[Sequence[s
 def listar(db: Session, usuario: Any, lector: Lector, chat_id: int) -> tuple[str, dict[str, str]]:
     """The line's label and its contacts, for the user to choose from. `ContactoError`: 404/403/409 as a send, or
     502/504 when WhatsApp does not answer."""
-    _, phone = envios._chat_y_linea(db, usuario, lector, chat_id)
+    phone = envios.chat_and_route(db, usuario, lector, chat_id)[2].phone
     ocultos, linea, etiqueta = familiares_ocultos(db, phone, usuario.id), envios.copia_de_linea(phone), phone.label
     release_connection(db)  # no pooled connection held while WAHA answers
     return etiqueta, _leer(linea, ocultos)
@@ -87,7 +87,7 @@ def enviar(
 ) -> envios.Resultado:
     """Send the contacts with those phones, in that order, as one message (`envios.enviar_texto`: its rules, replay and
     refusals). 422: one of them is not among the line's contacts this user sees; nothing is sent."""
-    _, phone = envios._chat_y_linea(db, usuario, lector, chat_id)
+    phone = envios.chat_and_route(db, usuario, lector, chat_id)[2].phone
     ocultos = familiares_ocultos(db, phone, usuario.id)
     elegidos = tuple(dict.fromkeys(telefonos))
 
