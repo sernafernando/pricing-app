@@ -378,16 +378,18 @@ def stuck(call, db, odoo, active_user, person) -> None:
     odoo.fails = None
 
 
-def test_without_the_group_in_odoo_somebody_else_can_take_it(call, db, odoo, active_user, person) -> None:
+@pytest.mark.parametrize("taken", [True, False])
+def test_without_the_group_in_odoo_somebody_else_can_take_it(call, db, odoo, active_user, person, taken) -> None:
     ana = person("ana", EDIT, uid=78)
     call(active_user, "PATCH", CARD, cust_city="Rosario")
     odoo.fails = OdooPermiso("res.partner.pricing_edit_customer", "secret")
     _work(db)
     assert db.query(OdooCustomerEdit).one().attempts == 0
     odoo.fails = None
-    call(ana, "POST", TAKE)
-    _work(db)
-    assert odoo.wrote == [(78, {"city": "Rosario"})]
+    if taken:
+        call(ana, "POST", TAKE)
+    _work(db)  # or they got it back
+    assert odoo.wrote == [(78 if taken else 77, {"city": "Rosario"})]
 
 
 def test_one_changed_while_it_is_being_read_is_not_taken_for_replaced(call, db, odoo, active_user, monkeypatch) -> None:

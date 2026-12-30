@@ -179,11 +179,13 @@ export default function ModalDetalleCliente({ cliente, onClose, onActualizar }) 
           )}
 
           {clave && <SinClaveOdoo clave={clave} />}
-          <CambiosEnEspera
-            custId={cliente.cust_id}
-            cambios={cliente.waiting_changes}
-            onChange={(waiting_changes) => onActualizar({ ...cliente, waiting_changes })}
-          />
+          {!editando && (
+            <CambiosEnEspera
+              custId={cliente.cust_id}
+              cambios={cliente.waiting_changes}
+              onChange={(waiting_changes) => onActualizar({ ...cliente, waiting_changes })}
+            />
+          )}
 
           {chatId && (
             <p>

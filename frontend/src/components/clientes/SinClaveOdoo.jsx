@@ -6,7 +6,7 @@ import styles from './ClienteAltaModal.module.css';
 
 /**
  * With each one's own Odoo key: this person has none that works (`clave`, from `sinClaveDe`). It can be got here, unless
- * they lack the permission that gives it. Without `onActivada` it tells them to do again what was refused.
+ * they lack the permission that gives it. Then it tells them to do again what was refused, unless `onActivada` closes it.
  */
 export default function SinClaveOdoo({ clave, onActivada }) {
   const [activando, setActivando] = useState(false);
@@ -30,7 +30,7 @@ export default function SinClaveOdoo({ clave, onActivada }) {
   if (activada) {
     return (
       <p role="status" className={styles.nota}>
-        Tu clave de Odoo ya está activa. No se había guardado nada: volvé a intentarlo.
+        Tu clave de Odoo ya está activa: volvé a intentarlo.
       </p>
     );
   }

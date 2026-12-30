@@ -14,6 +14,7 @@ Off until `ODOO_CUSTOMER_EDITS_OWN_KEYS_ON` (and `ODOO_SALES_OWN_KEYS_ON`): the 
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -39,6 +40,8 @@ from app.services.odoo.credenciales import PERMISO_GESTIONAR
 from app.services.odoo.rpc import OdooPermiso, cliente
 from app.services.permisos_service import PermisosService
 from app.workers.handlers.odoo_sync import MAX_INTENTOS, _descripcion_error, backoff
+
+logger = logging.getLogger(__name__)
 
 NEEDS_KEY = "Para cambiar los datos de un cliente necesitás tu clave de Odoo, así el cambio queda a tu nombre."
 MAY_EDIT = "clientes.editar"
@@ -296,7 +299,8 @@ def drain(now: datetime, limit: int, keep_going) -> tuple[int, int]:
             send(cust_id, sender_id)
             sent += 1
         except clientes_carga.Busy:
-            break  # they stay due
+            logger.info("customer edits: the load has the turn, they go in the next pass")
+            break
         except Exception as error:  # noqa: BLE001 - any failure is charged to its rows, never stops the queue
             failed(cust_id, sender_id, error)
             errors += 1

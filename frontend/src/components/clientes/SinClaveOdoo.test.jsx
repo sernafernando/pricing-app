@@ -98,7 +98,7 @@ describe('without an Odoo key of their own', () => {
     expect(await screen.findByText(MENSAJE)).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Activar mi clave' }));
     expect(api.post).toHaveBeenLastCalledWith('/clientes/alta/odoo-key');
-    expect(await screen.findByText(/ya está activa. No se había guardado nada/)).toBeInTheDocument();
+    expect(await screen.findByText(/ya está activa: volvé a intentarlo/)).toBeInTheDocument();
   });
 
   it('what was typed on the card stays, and is sent again', async () => {
