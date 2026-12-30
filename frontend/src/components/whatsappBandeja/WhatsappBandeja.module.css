@@ -205,6 +205,7 @@
 
 .fila:hover {
   background: var(--cf-hover-overlay);
+  transform: none; /* the app's buttons rise 1px: with the mouse on the row's edge it would shake without end */
 }
 
 .fila:focus-visible {
