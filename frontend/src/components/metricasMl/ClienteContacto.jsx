@@ -4,6 +4,8 @@ import api from '../../services/api';
 import { usePermisos } from '../../contexts/PermisosContext';
 import VincularWhatsapp from './VincularWhatsapp';
 import VendedorLegajo from '../rrhh/VendedorLegajo';
+import SinClaveOdoo from '../clientes/SinClaveOdoo';
+import { sinClaveDe } from '../clientes/claveOdoo';
 import styles from './ClienteContacto.module.css';
 
 const FUENTES = { gbp: 'GBP', manual: 'Manual', whatsapp: 'WhatsApp' };
@@ -115,6 +117,7 @@ export default function ClienteContacto({ row, onChange }) {
   const [tipo, setTipo] = useState('telefono');
   const [valor, setValor] = useState('');
   const [error, setError] = useState(null);
+  const [clave, setClave] = useState(null); // refused: no Odoo key of their own
   const [guardando, setGuardando] = useState(false);
 
   if (!row.vendedor_cliente || !row.codigo) {
@@ -126,12 +129,15 @@ export default function ClienteContacto({ row, onChange }) {
   const guardar = async (pedido) => {
     setGuardando(true);
     setError(null);
+    setClave(null);
     try {
       const { data } = await pedido();
       onChange(data);
       return true;
     } catch (e) {
-      setError(motivo(e));
+      const falta = sinClaveDe(e);
+      if (falta) setClave(falta);
+      else setError(motivo(e));
       return false;
     } finally {
       setGuardando(false);
@@ -171,6 +177,7 @@ export default function ClienteContacto({ row, onChange }) {
           <span className={styles.nota}>Se guarda en Pricing, no en GBP.</span>
         </form>
       )}
+      {clave && <SinClaveOdoo clave={clave} />}
       {error && (
         <p role="alert" className={styles.error}>
           {error}

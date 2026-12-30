@@ -18,6 +18,9 @@ import {
 import styles from './ModalDetalleCliente.module.css';
 import MailVinculados from './mail/MailVinculados';
 import CrearEnOdoo from './odoo/CrearEnOdoo';
+import CambiosEnEspera from './clientes/CambiosEnEspera';
+import SinClaveOdoo from './clientes/SinClaveOdoo';
+import { sinClaveDe } from './clientes/claveOdoo';
 import api from '../services/api';
 import { usePermisos } from '../contexts/PermisosContext';
 import { pedirChats } from './metricasMl/clientesChats';
@@ -37,6 +40,7 @@ export default function ModalDetalleCliente({ cliente, onClose, onActualizar }) 
   const [editando, setEditando] = useState(false);
   const [guardando, setGuardando] = useState(false);
   const [mensaje, setMensaje] = useState(null); // { tipo: 'success'|'error', texto: '...' }
+  const [clave, setClave] = useState(null); // refused: no Odoo key of their own
   const [datosEdit, setDatosEdit] = useState({
     cust_name: '',
     cust_email: '',
@@ -64,6 +68,7 @@ export default function ModalDetalleCliente({ cliente, onClose, onActualizar }) 
   const handleGuardar = async () => {
     setGuardando(true);
     setMensaje(null);
+    setClave(null);
     // Only what the user changed: each field sent is kept as a correction over GBP's value.
     const cambios = Object.fromEntries(
       Object.entries(datosEdit).filter(([campo, valor]) => valor !== (cliente[campo] || ''))
@@ -77,8 +82,10 @@ export default function ModalDetalleCliente({ cliente, onClose, onActualizar }) 
       setEditando(false);
       onActualizar(response.data);
       setMensaje({ tipo: 'success', texto: 'Cliente actualizado correctamente' });
-    } catch {
-      setMensaje({ tipo: 'error', texto: 'Error al actualizar cliente' });
+    } catch (e) {
+      const falta = sinClaveDe(e);
+      if (falta) setClave(falta);
+      else setMensaje({ tipo: 'error', texto: 'Error al actualizar cliente' });
     } finally {
       setGuardando(false);
     }
@@ -87,6 +94,7 @@ export default function ModalDetalleCliente({ cliente, onClose, onActualizar }) 
   const handleCancelar = () => {
     setEditando(false);
     setMensaje(null);
+    setClave(null);
     setDatosEdit({
       cust_name: cliente.cust_name || '',
       cust_email: cliente.cust_email || '',
@@ -169,6 +177,13 @@ export default function ModalDetalleCliente({ cliente, onClose, onActualizar }) 
               </button>
             </div>
           )}
+
+          {clave && <SinClaveOdoo clave={clave} />}
+          <CambiosEnEspera
+            custId={cliente.cust_id}
+            cambios={cliente.waiting_changes}
+            onChange={(waiting_changes) => onActualizar({ ...cliente, waiting_changes })}
+          />
 
           {chatId && (
             <p>

@@ -4,6 +4,8 @@ import api from '../../services/api';
 import { usePermisos } from '../../contexts/PermisosContext';
 import styles from './Mail.module.css';
 import { errorApi } from './errorApi';
+import SinClaveOdoo from '../clientes/SinClaveOdoo';
+import { sinClaveDe } from '../clientes/claveOdoo';
 
 const TIPOS = [
   { key: 'cliente', label: 'Cliente', permiso: 'clientes.editar_contacto', url: '/mail/vincular/clientes', campo: 'cliente_cust_id' },
@@ -20,6 +22,7 @@ export default function VincularMail({ mensaje, onVinculado }) {
   const [q, setQ] = useState('');
   const [opciones, setOpciones] = useState([]);
   const [error, setError] = useState(null);
+  const [clave, setClave] = useState(null); // refused: no Odoo key of their own
   const raiz = useRef(null);
 
   useEffect(() => {
@@ -68,6 +71,7 @@ export default function VincularMail({ mensaje, onVinculado }) {
 
   const elegir = async (opcion) => {
     setError(null);
+    setClave(null);
     try {
       const { data } = await api.post(`/mail/mensajes/${mensaje.id}/vincular`, { [tipo.campo]: opcion.id });
       setAbierto(false);
@@ -75,7 +79,9 @@ export default function VincularMail({ mensaje, onVinculado }) {
       setQ('');
       onVinculado(data);
     } catch (err) {
-      setError(errorApi(err, 'No se pudo vincular'));
+      const falta = sinClaveDe(err);
+      if (falta) setClave(falta);
+      else setError(errorApi(err, 'No se pudo vincular'));
     }
   };
 
@@ -137,6 +143,7 @@ export default function VincularMail({ mensaje, onVinculado }) {
               </p>
             </>
           )}
+      {clave && <SinClaveOdoo clave={clave} />}
           {error && (
             <div role="alert" className={styles.error}>
               {error}

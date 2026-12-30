@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react';
 import { Link2 } from 'lucide-react';
 import ModalTesla from '../ModalTesla';
 import { errorApi } from '../mail/errorApi';
+import SinClaveOdoo from '../clientes/SinClaveOdoo';
+import { sinClaveDe } from '../clientes/claveOdoo';
 import styles from './Llamadas.module.css';
 
 /**
@@ -13,6 +15,7 @@ export default function Buscador({ texto, titulo, nota, etiqueta, buscar, vincul
   const [q, setQ] = useState('');
   const [opciones, setOpciones] = useState(null);
   const [error, setError] = useState(null);
+  const [clave, setClave] = useState(null); // refused: no Odoo key of their own
   const [guardando, setGuardando] = useState(false);
 
   useEffect(() => {
@@ -37,16 +40,20 @@ export default function Buscador({ texto, titulo, nota, etiqueta, buscar, vincul
     setAbierto(false);
     setQ('');
     setError(null);
+    setClave(null);
   };
   const elegir = async (opcion) => {
     setGuardando(true);
     setError(null);
+    setClave(null);
     try {
       await vincular(opcion);
       cerrar();
       onVinculado();
     } catch (err) {
-      setError(errorApi(err, 'No se pudo vincular'));
+      const falta = sinClaveDe(err);
+      if (falta) setClave(falta);
+      else setError(errorApi(err, 'No se pudo vincular'));
     } finally {
       setGuardando(false);
     }
@@ -69,6 +76,7 @@ export default function Buscador({ texto, titulo, nota, etiqueta, buscar, vincul
             setError(null);
           }}
         />
+      {clave && <SinClaveOdoo clave={clave} />}
         {error && (
           <p role="alert" className={styles.error}>
             {error}

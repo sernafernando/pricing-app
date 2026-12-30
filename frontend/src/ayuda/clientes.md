@@ -107,6 +107,12 @@ Arriba de las secciones, con el permiso para ver los chats de WhatsApp, aparece 
 
 Con el permiso para editar datos de clientes (clientes.editar, que tiene todo el que ya veía Clientes), el botón **Editar** habilita para modificar **Nombre Comercial**, **Email**, **Teléfono**, **Celular**, **Dirección**, **Ciudad** y **Código Postal**. Mientras editás aparecen **Guardar** y **Cancelar**. Al guardar bien muestra **Cliente actualizado correctamente**; si falla, **Error al actualizar cliente**. Para salir de la ficha usá **Cerrar** o la cruz de arriba.
 
+Cuando cada uno trabaja en Odoo a su nombre, para cambiar los datos de un cliente hace falta tu clave de Odoo:
+
+- Vale para editar la ficha y para agregar o quitar un teléfono o un email, también al vincular un chat, una llamada o un mail. Si no tenés una clave activa, no se guarda nada y aparece el aviso: tocá **Activar mi clave** y volvé a guardar. En la ficha, lo que escribiste sigue ahí.
+- El cambio queda enseguida en Pricing y pasa solo a Odoo, a tu nombre. Mientras no pasó, la ficha dice **Falta pasar a Odoo**, qué dato es y quién lo hizo.
+- Si esa persona se quedó sin clave de Odoo, el cambio espera. Pasa solo cuando tenga una nueva, o lo pasa otra persona con **Pasarlo a mi nombre**: en Odoo queda a nombre de quien toca el botón. Hace falta el permiso para editar datos de clientes o, si lo que falta es el cliente nuevo entero, el de crear clientes.
+
 Los clientes nuevos y los cambios hechos en GBP entran solos, también los de la noche. Un dato que corregiste acá se mantiene mientras GBP conserve el que tenía en ese momento: si después lo cambian en GBP, entra el nuevo. Cada dato va por separado: corregir el email no frena los cambios de teléfono.
 
 ### Mails
