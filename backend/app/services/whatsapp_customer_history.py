@@ -13,8 +13,8 @@ How each one joins the customer, and what is not certain (`doubt`: shown apart, 
 - Tienda Nube: `tn_orders.cliente_id`, which `tn_clientes_match` keeps with the reason: certain by document.
 
 Nothing is counted twice: an order appears only while it is not invoiced and did not come from Mercado Libre or Tienda
-Nube; a Mercado Libre sale whose invoice is among the por fuera documents this user sees is added there only; a cart is
-one purchase. The totals add what was sold (`sums`): not what is cancelled, returned, not paid, an order or doubtful.
+Nube; a Mercado Libre or Tienda Nube sale whose invoice is among the por fuera documents this user sees is added there
+only (`_in_fuera`); a cart is one purchase. The totals add what was sold (`sums`): not what is cancelled, returned, not paid, an order or doubtful.
 """
 
 from __future__ import annotations
@@ -26,7 +26,7 @@ from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Any, Literal, Optional, get_args
 
-from sqlalchemy import and_, exists, func, or_, select, true
+from sqlalchemy import and_, exists, func, or_, select, true, tuple_
 from sqlalchemy.orm import Session, aliased, selectinload
 
 from app.models.commercial_transaction import CommercialTransaction
@@ -55,6 +55,7 @@ from app.services.sales_list import ARGENTINA
 from app.services.tn_clientes_match import doc_key, taxnumber_forms
 from app.services.tplink_solo import es_tplink_solo
 from app.services.ventas_fuera_gbp.canales import canales
+from app.services.ventas_fuera_pdf import tn_envio
 from app.services.whatsapp_alta import same_person
 
 Source = Literal["fuera", "ml", "tn", "orders", "guarantees"]
@@ -189,6 +190,7 @@ def _document(db: Session, cust_id: int) -> Optional[tuple[str, str]]:
 
 # --- Por fuera ---
 
+_IN_FUERA = Tag("Ya suma en Por fuera", "neutro")  # a sale of another channel
 _FUERA_TITLES = {"Fc": "Factura", "Nc": "Nota de crédito", "Nd": "Nota de débito"}
 
 
@@ -215,13 +217,62 @@ def _fuera(db: Session, user: Usuario, allowed: Access, cust_id: int) -> list[Ro
     return rows
 
 
+@dataclass(frozen=True)
+class _InFuera:
+    """The sales of other channels whose invoice is among the por fuera documents this user sees of the customer."""
+
+    ml_orders: frozenset[str] = frozenset()
+    mlo_ids: frozenset[int] = frozenset()
+    tn_orders: frozenset[int] = frozenset()
+
+    def has_ml(self, header: Any) -> bool:
+        return str(header.mlorder_id) in self.ml_orders or header.mlo_id in self.mlo_ids
+
+
+def _in_fuera(db: Session, user: Usuario, allowed: Access, cust_id: int) -> _InFuera:
+    """Por fuera also holds invoices of Mercado Libre and Tienda Nube sales. Each invoice reaches its sale by GBP's
+    transaction (a PDF has none: by letter, point of sale, number and date) and that one's order. Only the documents
+    that por fuera shows this user: who does not see the invoice still adds the sale in its own channel."""
+    if "fuera" not in allowed.sources:
+        return _InFuera()
+    invoices = db.scalars(
+        select(VentaFueraOperacion).where(
+            VentaFueraOperacion.cliente_codigo == str(cust_id),
+            VentaFueraOperacion.tipo == "Fc",  # a credit note adds no sale
+        )
+    ).all()
+    if not invoices:
+        return _InFuera()
+    shown = {row.key for row in _fuera(db, user, allowed, cust_id)}
+    invoices = [i for i in invoices if f"fuera:{i.id}" in shown]
+    known = [i.ct_transaction for i in invoices if i.ct_transaction is not None]
+    transactions = db.scalars(
+        select(CommercialTransaction).where(CommercialTransaction.ct_transaction.in_(known))
+    ).all()
+    transactions += tn_envio.transacciones_erp(db, [i for i in invoices if i.ct_transaction is None], cust_id).values()
+    orders = {(t.ct_soh_id, t.ct_soh_bra_id) for t in transactions if t.ct_soh_id is not None}
+    headers = db.execute(
+        select(SaleOrderHeader.mlo_id, SaleOrderHeader.ws_internalid).where(
+            SaleOrderHeader.comp_id == COMP_ID, tuple_(SaleOrderHeader.soh_id, SaleOrderHeader.bra_id).in_(orders)
+        )
+    ).all()
+    tn = {o.tn_order_id for o in tn_envio.ordenes_tn(db, transactions).values()}
+    # GBP keeps the Tienda Nube order in its own order too.
+    tn |= {int(h.ws_internalid) for h in headers if (h.ws_internalid or "").isdecimal()}
+    documents = canales(db, (t.ct_transaction for t in transactions)).values()
+    return _InFuera(
+        frozenset(order for found in documents for order in found.ordenes),
+        frozenset(h.mlo_id for h in headers if h.mlo_id is not None),
+        frozenset(tn),
+    )
+
+
 # --- Mercado Libre ---
 
 _CANCELLED = Tag("Cancelada", "peligro")
 _NOT_INVOICED = Tag("Sin factura vinculada", "aviso")
 _RETURNED = Tag("Devuelta", "peligro")
 _NOT_PAID = Tag("Sin pago confirmado", "aviso")
-_IN_FUERA = Tag("Ya suma en Por fuera", "neutro")
 _COLLECTED = {"approved", "in_mediation"}
 _GIVEN_BACK = {"refunded", "charged_back"}
 _ML_SHIPPING = {"delivered": Tag("Entregada", "ok"), "shipped": Tag("En camino", "neutro")}
@@ -262,14 +313,14 @@ def _ml(db: Session, user: Usuario, allowed: Access, cust_id: int) -> list[Row]:
         if visible is None or ((brand or "").upper(), (category or "").upper()) in visible:
             sales[line.mlo_id].lines.append((line, line.mlo_title or name))
     states = _ml_states(db, [s.header.mlorder_id for s in sales.values()])
-    in_fuera = _orders_in_fuera(db, allowed, cust_id)
+    in_fuera = _in_fuera(db, user, allowed, cust_id)
     found = []
     for s in sales.values():
         state = states.get(str(s.header.mlorder_id), _MlState())
         pack = state.pack or s.header.ml_pack_id
         found.append((s, state, f"pack:{pack}" if pack else f"ml:{s.header.mlo_id}"))
     # An invoice may cover the whole cart and name only one of its orders: the others without their own go with it.
-    covered = {purchase for s, _, purchase in found if str(s.header.mlorder_id) in in_fuera}
+    covered = {purchase for s, _, purchase in found if in_fuera.has_ml(s.header)}
     # A PM sees a sale by the lines of their brands: without one, not at all.
     return [
         _ml_row(
@@ -277,26 +328,11 @@ def _ml(db: Session, user: Usuario, allowed: Access, cust_id: int) -> list[Row]:
             customer,
             state,
             purchase,
-            str(s.header.mlorder_id) in in_fuera or (purchase in covered and not s.invoiced),
+            in_fuera.has_ml(s.header) or (purchase in covered and not s.invoiced),
         )
         for s, state, purchase in found
         if s.lines or visible is None
     ]
-
-
-def _orders_in_fuera(db: Session, allowed: Access, cust_id: int) -> set[str]:
-    """The Mercado Libre orders whose invoice this user already sees added in por fuera: GBP documents that name the
-    order, but that Métricas counts as por fuera (`canales`)."""
-    if "fuera" not in allowed.sources:
-        return set()
-    documents = select(VentaFueraOperacion.ct_transaction).where(
-        VentaFueraOperacion.cliente_codigo == str(cust_id),
-        VentaFueraOperacion.tipo == "Fc",  # a credit note adds no sale
-        VentaFueraOperacion.ct_transaction.is_not(None),
-    )
-    if allowed.fuera_sellers is not None:
-        documents = documents.where(VentaFueraOperacion.vendedor.in_(allowed.fuera_sellers))
-    return {order for found in canales(db, db.scalars(documents)).values() for order in found.ordenes}
 
 
 def _ml_sales(db: Session, cust_id: int, customer: Optional[tuple[str, str]]) -> dict[int, _MlSale]:
@@ -456,8 +492,10 @@ def _tn(db: Session, user: Usuario, allowed: Access, cust_id: int) -> list[Row]:
         TnOrder.total,
         TnOrder.cliente_match_source,
     ).where(TnOrder.cliente_id == cust_id)
+    orders = db.execute(query).all()
+    in_fuera = _in_fuera(db, user, allowed, cust_id).tn_orders if orders else frozenset()
     rows = []
-    for o in db.execute(query):
+    for o in orders:
         cancelled = o.cancelled_at is not None or o.status == "cancelled"
         paid = o.payment_status == "paid"
         if cancelled:
@@ -466,6 +504,8 @@ def _tn(db: Session, user: Usuario, allowed: Access, cust_id: int) -> list[Row]:
             tag = _TN_PAYMENT.get(o.payment_status, Tag("Sin pagar", "aviso"))
         else:
             tag = _TN_SHIPPING.get(o.shipping_status, Tag("Pagado", "neutro"))
+        void = cancelled or o.payment_status in _TN_VOID
+        there = o.tn_order_id in in_fuera and not void
         certain = o.cliente_match_source in _TN_CERTAIN
         rows.append(
             Row(
@@ -473,12 +513,12 @@ def _tn(db: Session, user: Usuario, allowed: Access, cust_id: int) -> list[Row]:
                 day=_day(o.tn_created_at),
                 title=f"Pedido {o.number or o.tn_order_id}",
                 amount=o.total,
-                tags=(tag,),
+                tags=(tag, _IN_FUERA) if there else (tag,),
                 doubt=None
                 if certain
                 else _TN_DOUBTS.get(o.cliente_match_source, "No quedó guardado qué dato coincide"),
-                sums=paid and not cancelled,
-                void=cancelled or o.payment_status in _TN_VOID,
+                sums=paid and not void and not there,
+                void=void,
             )
         )
     return rows

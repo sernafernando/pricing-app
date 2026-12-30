@@ -27,6 +27,7 @@ from app.models.rma_caso_item import RmaCasoItem
 from app.models.sale_order_header import SaleOrderHeader
 from app.models.tb_customer import TBCustomer
 from app.models.tb_rma_header import TbRMAHeader
+from app.models.tienda_nube_order import TiendaNubeOrder
 from app.models.tn_order import TnOrder
 from app.models.venta_fuera_pdf import VentaFueraOperacion, VentaFueraOperacionLinea, VentaFueraPdfCarga
 from app.models.venta_pedido import VentaPedido
@@ -181,6 +182,33 @@ def _fuera_naming(db, sale: int, kind: str = "Fc") -> None:
     db.add(CommercialTransaction(ct_transaction=9001, comp_id=1, cust_id=CUSTOMER))
     db.add(ItemTransaction(comp_id=1, it_transaction=1, ct_transaction=9001, it_note2=f"Orden#{2 * 10**15 + sale}"))
     db.flush()
+
+
+def _invoice_from_pdf(db, soh_id: int, seller: str = "ANA VENTAS", **transaction) -> None:
+    """A por fuera invoice loaded from a PDF: it reaches GBP's transaction only by its letter, numbers and date."""
+    _fuera(db, date(2026, 11, 15), "1000", seller=seller)
+    op = db.query(VentaFueraOperacion).order_by(VentaFueraOperacion.id.desc()).first()
+    db.add(
+        CommercialTransaction(
+            **{
+                "ct_transaction": 9000 + soh_id,
+                "comp_id": 1,
+                "cust_id": CUSTOMER,
+                "ct_kindOf": "A",
+                "ct_soh_id": soh_id,
+            }
+            | {"ct_pointOfSale": 4, "ct_docNumber": f"{op.numero:08d}", "ct_date": datetime(2026, 11, 16)}
+            | {"ct_soh_bra_id": 1}
+            | transaction
+        )
+    )
+    db.flush()
+
+
+def _panel(ask, *sources: str) -> tuple:
+    """What the panel adds: every source this user sees."""
+    pages = [ask(s) for s in sources]
+    return sum(p["total"] for p in pages), sum(p["purchases"] for p in pages)
 
 
 def _tn(db, number: int, source: str = "doc", **extra) -> None:
@@ -572,3 +600,85 @@ def test_the_doubtful_never_keep_a_certain_one_off_the_page(db, ask, grant):
     page = ask("tn", limit=2)
     assert [r["title"] for r in page["rows"]] == ["Pedido 1", "Pedido 4"]
     assert (page["count"], page["doubtful"]) == (4, 3)
+
+
+# --- One sale, with its invoice in por fuera and also in its own channel: added once ---
+
+
+def _tn_mirror(db, soh_id: int, number: int) -> None:
+    db.add(TiendaNubeOrder(comp_id=1, tno_id=number, tno_orderid=number, bra_id=1, soh_id=soh_id))
+    db.flush()
+
+
+@pytest.mark.parametrize("link", ["mirror", "order"])
+def test_a_tienda_nube_sale_invoiced_in_por_fuera_is_added_once(db, ask, grant, link):
+    _tn(db, 4471, total=Decimal("1210"))
+    _tn(db, 4472, total=Decimal("500"))
+    if link == "mirror":
+        _tn_mirror(db, 60, 4471)
+    else:
+        db.add(SaleOrderHeader(comp_id=1, bra_id=1, soh_id=60, cust_id=CUSTOMER, ws_internalid="4471"))
+    _invoice_from_pdf(db, 60)
+
+    grant("tn")  # who sees only Tienda Nube adds it there
+    assert _panel(ask, "tn") == (1710.0, 2)
+    assert _texts(_row(ask("tn"), "Pedido 4471")) == ["Enviado"]
+
+    grant("fuera")
+    assert _texts(_row(ask("tn"), "Pedido 4471")) == ["Enviado", "Ya suma en Por fuera"]
+    assert _texts(_row(ask("tn"), "Pedido 4472")) == ["Enviado"]
+    assert _panel(ask, "fuera", "tn") == (1710.0, 2)
+
+
+def test_who_sees_only_por_fuera_adds_the_tienda_nube_invoice_there(db, ask, grant):
+    grant("fuera")
+    _tn(db, 4471, total=Decimal("1210"))
+    _tn_mirror(db, 60, 4471)
+    _invoice_from_pdf(db, 60)
+    assert _panel(ask, "fuera") == (1210.0, 1)
+    ask("tn", 403)
+
+
+@pytest.mark.usefixtures("all_brands")
+@pytest.mark.parametrize("link", ["transaction", "order", "order_mlid"])
+@pytest.mark.parametrize("linked_invoice", [True, False])
+def test_a_mercado_libre_sale_invoiced_in_por_fuera_is_added_once(db, ask, grant, link, linked_invoice):
+    n = _ml(db, items=((1, 1, "1210"),), invoice_to=CUSTOMER if linked_invoice else None)
+    _ml(db, items=((1, 1, "500"),))
+    of_sale = {"order": {"mlo_id": n}, "order_mlid": {"soh_mlid": str(2 * 10**15 + n)}}.get(link)
+    if of_sale:
+        db.add(SaleOrderHeader(comp_id=1, bra_id=1, soh_id=61, cust_id=CUSTOMER, **of_sale))
+    _invoice_from_pdf(db, 61, mlo_id=None if of_sale else n)
+
+    grant("ml")  # who sees only Mercado Libre adds it there
+    assert _panel(ask, "ml") == (1710.0, 2)
+    grant("fuera")
+    assert _panel(ask, "fuera", "ml") == (1710.0, 2)
+    assert sorted(t for r in ask("ml")["rows"] for t in _texts(r)) == ["Ya suma en Por fuera"]
+
+
+@pytest.mark.usefixtures("all_brands")
+def test_a_limited_seller_keeps_the_sales_whose_invoice_is_not_theirs(db, ask, grant, active_user):
+    grant("ventas_fuera.ver_metricas_pdf", "ml", "tn")
+    active_user.sm_id = BETO
+    _tn(db, 4471, total=Decimal("1210"))
+    _tn_mirror(db, 60, 4471)
+    _invoice_from_pdf(db, 60, seller="ANA VENTAS")
+    n = _ml(db, items=((1, 1, "1210"),))
+    _invoice_from_pdf(db, 61, seller="ANA VENTAS", mlo_id=n)
+    db.commit()
+    assert _panel(ask, "fuera", "ml", "tn") == (2420.0, 2)
+
+    for op in db.query(VentaFueraOperacion):
+        op.vendedor = "BETO VENTAS"
+    db.commit()
+    assert _summary(ask("tn")) == _summary(ask("ml")) == (0.0, 0, None)
+    assert _panel(ask, "fuera", "ml", "tn") == (2420.0, 2)
+
+
+def test_an_invoice_of_another_customer_with_the_same_number_covers_nothing(db, ask, grant):
+    grant("fuera", "tn")
+    _tn(db, 4471, total=Decimal("1210"))
+    _tn_mirror(db, 60, 4471)
+    _invoice_from_pdf(db, 60, cust_id=200)
+    assert _summary(ask("tn")) == (1210.0, 1, "2026-11-02")
