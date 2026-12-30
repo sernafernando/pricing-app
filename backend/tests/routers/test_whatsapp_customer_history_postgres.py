@@ -1042,6 +1042,27 @@ class TestCreditNotes:
         _gbp(db, 7001, date(2026, 11, 16), "1000", items=(1,), df_id=131)
         assert _summary(ask("ml")) == (1000.0, 1, "2026-11-14")
 
+    @pytest.mark.parametrize(
+        "invoice,total",
+        [("1400", 1400.0), ("400", 400.0), ("500", 400.0)],  # with the order we don't have; what is left; all of it
+    )
+    @pytest.mark.parametrize("names", ["Orden#77", "Orden#2000000000000999", None])
+    def test_a_cart_with_a_cancelled_order(self, db, ask, grant, names, invoice, total):
+        grant("ml")
+        _ml(db, invoice_to=None, ml_pack_id="77", items=((1, 1, "400"),))
+        _ml(db, invoice_to=None, ml_pack_id="77", items=((3, 1, "100"),), mlo_iscancelled=True)
+        _gbp(db, 7001, date(2026, 11, 16), invoice, items=(1, 2), df_id=131)
+        db.query(ItemTransaction).filter_by(item_id=2).one().it_note2 = names
+        db.flush()
+        assert _summary(ask("ml")) == (total, 1, "2026-11-14")
+
+    def test_a_cart_in_force_goes_before_a_cancelled_sale_of_the_same_total(self, db, ask, grant):
+        grant("ml")
+        _ml(db, invoice_to=None, items=((1, 1, "1400"),), mlo_iscancelled=True)
+        _ml(db, invoice_to=None, ml_pack_id="77", items=((1, 1, "400"),))
+        _gbp(db, 7001, date(2026, 11, 16), "1400", items=(1, 2), df_id=131)
+        assert _summary(ask("ml")) == (1400.0, 1, "2026-11-14")
+
     def test_a_cart_partly_in_our_copy_is_its_invoice(self, db, ask, grant):
         """The invoice names the order we don't have; the other one of the cart is among its products."""
         grant("ml")

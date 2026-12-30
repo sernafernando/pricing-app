@@ -632,21 +632,33 @@ def _unnamed(group: list[credits.Document], rows: list[Row]) -> list[Row]:
         if x.loose and (x.sums or x.void) and not x.doubt and x.purchase and x.day:
             carts[x.purchase].append(x)
     named = {f"pack:{s[3:]}" for d in group for s in d.sales if s.startswith("ml#")}
-    found = []
+    best = None
     for d in group:
         for purchase, cart in carts.items():
             in_force = [x for x in cart if x.sums]
-            total = sum((x.amount or Decimal(0) for x in in_force or cart), Decimal(0))
+            of_all, of_these = (sum((x.amount or Decimal(0) for x in some), Decimal(0)) for some in (cart, in_force))
+            covers_all = abs(of_all - d.total) <= credits.CENTS
+            exact = covers_all or abs(of_these - d.total) <= credits.CENTS
             late = d.day - max(x.day for x in cart)
             if purchase in named:
-                found.append((0, not in_force, late, purchase))
-            elif d.only_invoiced and timedelta(0) <= late <= _INVOICED_DAYS:
-                part = in_force and purchase.startswith("pack:") and total < d.total
-                if abs(total - d.total) <= credits.CENTS:
-                    found.append((1, not in_force, late, purchase))
-                elif part and all(x.items and x.items <= d.items for x in cart):
-                    found.append((2, False, late, purchase))
-    return carts[min(found)[-1]] if found else []
+                rank = 0
+            elif not d.only_invoiced or not timedelta(0) <= late <= _INVOICED_DAYS:
+                continue
+            elif exact:
+                rank = 1 if in_force else 3
+            elif (
+                in_force
+                and purchase.startswith("pack:")
+                and of_these < d.total
+                and all(x.items and x.items <= d.items for x in in_force)
+            ):
+                rank = 2
+            else:
+                continue
+            if best is None or (rank, late, purchase) < best[0]:
+                # A cancelled order that the invoice does not cover stays as it is.
+                best = (rank, late, purchase), cart if covers_all or not in_force else in_force
+    return best[1] if best else []
 
 
 def _by_sale(r: _Reading, source: Source, credited: list[credits.Document]) -> list[list[credits.Document]]:
