@@ -625,10 +625,14 @@ def _validar(campo: str, value: Any, tipo: str, listas: Listas) -> Any:
 
 
 def bloquear_familia(db: Session, item_id: int) -> dict[int, dict]:
-    """The rows of a product and its variants, locked in order: a pre-load that has some cannot wait for the rest."""
-    prod = producto(db, item_id)
-    variantes = familias_de(db).descendientes(item_id) if prod.tipo == NOTEBOOK else []
-    return filas(db, [item_id, *variantes], bloquear=True)
+    """The rows a pre-load of this product locks, locked at once and in order: its own, its variants' and its base's."""
+    ids = [item_id]
+    if producto(db, item_id).tipo == NOTEBOOK:
+        familias = familias_de(db)
+        ids += familias.descendientes(item_id)
+        if (vinculo := familias.vinculo(item_id)) is not None:
+            ids.append(vinculo.base)
+    return filas(db, ids, bloquear=True)
 
 
 def editar(

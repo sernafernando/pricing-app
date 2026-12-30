@@ -8,7 +8,7 @@ Fixing is saving by hand the value on screen: `PUT /producto-specs/{id}` with th
 from __future__ import annotations
 
 import pytest
-from sqlalchemy import text
+from sqlalchemy import event, text
 from sqlalchemy.orm import Session
 
 from app.services.producto_specs import store
@@ -190,3 +190,25 @@ class TestFamily:
         assert soltar(client, editor, 100, PANEL).status_code == 200
         variante = campo(client, editor, 101, PANEL)
         assert (variante["valor"], variante["origen"], variante["fijo_en_la_base"]) == ("TN", "base", False)
+
+    def test_releasing_in_a_variant_locks_its_base_first_as_the_automatic_load_does(self, client, familia, editor):
+        """Locked in another order, a release and the night's load could wait for each other for ever."""
+        with familia.begin() as conn:
+            conn.execute(text("UPDATE producto_specs SET hereda = false WHERE item_id = 101"))
+        assert put(client, editor, 101, {PANEL: "TN"}).status_code == 200
+        bloqueos = []
+
+        def anotar(_conn, _cursor, statement, parameters, _context, _many):
+            if "FOR UPDATE" in statement:
+                bloqueos.append({v for v in parameters.values() if isinstance(v, int)})
+
+        event.listen(familia, "before_cursor_execute", anotar)
+        try:
+            response = soltar(client, editor, 101, PANEL)
+        finally:
+            event.remove(familia, "before_cursor_execute", anotar)
+
+        assert response.status_code == 200, response.text
+        assert campo(client, editor, 101, PANEL)["valor"] == "IPS"  # its base's screen
+        assert bloqueos[0] == {100, 101}
+        assert all(b <= bloqueos[0] for b in bloqueos)
