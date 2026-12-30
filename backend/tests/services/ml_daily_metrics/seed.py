@@ -48,6 +48,7 @@ def seed_order(
     currency: str = "ARS",
     pack_id: Optional[int] = None,
     dirty: bool = False,
+    devuelta: bool = False,
 ) -> None:
     """An order with its items, frozen costs, stored metrics (unless
     `gauss_status is None`: never computed) and an approved payment on
@@ -111,6 +112,7 @@ def seed_order(
                 gauss_status=gauss_status,
                 formula_version=2,
                 computed_at=datetime(2026, 9, 30, tzinfo=timezone.utc),
+                devuelta=devuelta,
             )
         )
     if dirty:

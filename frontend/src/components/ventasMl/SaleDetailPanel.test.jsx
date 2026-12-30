@@ -380,6 +380,7 @@ describe('IVA decomposition and Total Gauss chain (ml-ventas-modo-logistico PR6)
             { code: 'costo_mercaderia', monto: 10 },
             { code: 'envio_flex', monto: 0 },
             { code: 'varios', monto: 2 },
+            { code: 'envio_devolucion', monto: 1 },
           ],
         },
       });
@@ -388,6 +389,7 @@ describe('IVA decomposition and Total Gauss chain (ml-ventas-modo-logistico PR6)
       expect(await screen.findByText('Neto sin IVA')).toBeInTheDocument();
       expect(screen.getByText('Envío Flex')).toBeInTheDocument();
       expect(screen.getByText('% de varios')).toBeInTheDocument();
+      expect(screen.getByText('Envío de la devolución (ML)')).toBeInTheDocument();
       expect(screen.getByText('$ 70,64')).toBeInTheDocument();
     });
   });

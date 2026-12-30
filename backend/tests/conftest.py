@@ -763,6 +763,8 @@ def pg_order_metrics_engine():
 
     from app.models.ml_group_metrics import MlGroupMetrics as _MlGroupMetrics
     from app.models.ml_sale_line import MlSaleLine as _MlSaleLine
+    from app.models.ml_billing import MlBillingCharge as _MlBillingCharge
+    from app.models.ml_billing import MlBillingChargeOrder as _MlBillingChargeOrder
     from app.models.sell_dirty import SellDirty as _SellDirty
     from app.models.ml_order_item_costo import MlOrderItemCosto as _MlOrderItemCosto
     from app.models.ml_order_metrics import MlOrderMetrics as _MlOrderMetrics
@@ -797,6 +799,9 @@ def pg_order_metrics_engine():
         _MlSaleLine.__table__,
         # sell-in-sell-out T4: `store_sale_lines` queues changed lines here.
         _SellDirty.__table__,
+        # claims-in-total-gauss: ML's return charge.
+        _MlBillingCharge.__table__,
+        _MlBillingChargeOrder.__table__,
     ]
     _restore_pristine_pg_types(own_tables)
 
@@ -978,6 +983,8 @@ def pg_order_metrics_triggers_engine():
     from app.models.ml_order_item_costo import MlOrderItemCosto as _MlOrderItemCosto
     from app.models.ml_group_metrics import MlGroupMetrics as _MlGroupMetrics
     from app.models.ml_sale_line import MlSaleLine as _MlSaleLine
+    from app.models.ml_billing import MlBillingCharge as _MlBillingCharge
+    from app.models.ml_billing import MlBillingChargeOrder as _MlBillingChargeOrder
     from app.models.sell_dirty import SellDirty as _SellDirty
     from app.models.ml_order_metrics import MlOrderMetricsDirty as _MlOrderMetricsDirty
     from app.models.ml_orders_ops import MlOrderItemOps as _MlOrderItemOps
@@ -1006,6 +1013,9 @@ def pg_order_metrics_triggers_engine():
         _MlSaleLine.__table__,
         # sell-in-sell-out T4: `store_sale_lines` queues changed lines here.
         _SellDirty.__table__,
+        # claims-in-total-gauss: ML's return charge.
+        _MlBillingCharge.__table__,
+        _MlBillingChargeOrder.__table__,
         _MlOrderMetricsDirty.__table__,
     ]
     _restore_pristine_pg_types(own_tables)
@@ -1079,6 +1089,8 @@ def pg_order_metrics_divergence_engine():
 
     from app.models.ml_group_metrics import MlGroupMetrics as _MlGroupMetrics
     from app.models.ml_sale_line import MlSaleLine as _MlSaleLine
+    from app.models.ml_billing import MlBillingCharge as _MlBillingCharge
+    from app.models.ml_billing import MlBillingChargeOrder as _MlBillingChargeOrder
     from app.models.sell_dirty import SellDirty as _SellDirty
     from app.models.ml_order_item_costo import MlOrderItemCosto as _MlOrderItemCosto
     from app.models.ml_order_metrics import MlOrderMetrics as _MlOrderMetrics
@@ -1109,6 +1121,9 @@ def pg_order_metrics_divergence_engine():
         _MlSaleLine.__table__,
         # sell-in-sell-out T4: `store_sale_lines` queues changed lines here.
         _SellDirty.__table__,
+        # claims-in-total-gauss: ML's return charge.
+        _MlBillingCharge.__table__,
+        _MlBillingChargeOrder.__table__,
     ]
     _restore_pristine_pg_types(own_tables)
 
@@ -1214,6 +1229,8 @@ def pg_order_metrics_config_triggers_engine():
     from app.models.ml_order_item_costo import MlOrderItemCosto as _MlOrderItemCosto
     from app.models.ml_group_metrics import MlGroupMetrics as _MlGroupMetrics
     from app.models.ml_sale_line import MlSaleLine as _MlSaleLine
+    from app.models.ml_billing import MlBillingCharge as _MlBillingCharge
+    from app.models.ml_billing import MlBillingChargeOrder as _MlBillingChargeOrder
     from app.models.sell_dirty import SellDirty as _SellDirty
     from app.models.ml_order_metrics import MlOrderMetricsDirty as _MlOrderMetricsDirty
     from app.models.ml_orders_ops import MlOrderItemOps as _MlOrderItemOps
@@ -1227,6 +1244,7 @@ def pg_order_metrics_config_triggers_engine():
     from app.services.order_metrics.triggers_pack import create_pack_triggers
     from app.services.order_metrics.triggers_shipment_costs import create_shipment_costs_trigger
     from app.services.order_metrics.triggers_config import create_config_triggers, drop_config_triggers
+    from app.services.order_metrics.triggers_devoluciones import create_claim_triggers, drop_claim_triggers
     from app.services.order_metrics.triggers_flex_cancelado import (
         create_flex_cancelled_triggers,
         drop_flex_cancelled_triggers,
@@ -1251,6 +1269,9 @@ def pg_order_metrics_config_triggers_engine():
         _MlSaleLine.__table__,
         # sell-in-sell-out T4: `store_sale_lines` queues changed lines here.
         _SellDirty.__table__,
+        # claims-in-total-gauss: ML's return charge.
+        _MlBillingCharge.__table__,
+        _MlBillingChargeOrder.__table__,
         _MlOrderMetricsDirty.__table__,
     ]
     _restore_pristine_pg_types(own_tables)
@@ -1319,6 +1340,7 @@ def pg_order_metrics_config_triggers_engine():
 
     eng = create_engine(POSTGRES_TEST_URL)
     with eng.begin() as conn:
+        drop_claim_triggers(conn)
         drop_flex_cancelled_triggers(conn)
         drop_tax_treatment_triggers(conn)
         drop_config_triggers(conn)
@@ -1342,9 +1364,11 @@ def pg_order_metrics_config_triggers_engine():
         create_config_triggers(conn)
         create_tax_treatment_triggers(conn)
         create_flex_cancelled_triggers(conn)
+        create_claim_triggers(conn)
     _patch_pg_types_for_sqlite()
     yield eng
     with eng.begin() as conn:
+        drop_claim_triggers(conn)
         drop_flex_cancelled_triggers(conn)
         drop_tax_treatment_triggers(conn)
         drop_config_triggers(conn)

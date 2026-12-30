@@ -2622,7 +2622,7 @@ def _tp_kpis(db: Session, scope: SalesScope, members_base: Any, response: SalesK
 
 # Chain lines known to carry no Gauss figure (sale charges, not goods cost).
 # Allow-list: a line code added later stays out of the TP chain until added here.
-_TP_SAFE_LINE_CODES = frozenset({"envio_flex", "varios"})
+_TP_SAFE_LINE_CODES = frozenset({"envio_flex", "varios", "envio_devolucion"})
 
 
 # The TP cost line's label when any item of the order took the GBP list

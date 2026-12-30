@@ -1427,12 +1427,20 @@ class Board:
         ).group_by(lines.c.product, lines.c.mla, lines.c.day)
 
     def _read_lines(
-        self, ranges: List[Any], *, tp: bool = False, keyed: bool = False, ml_only: bool = False, net: bool = False
+        self,
+        ranges: List[Any],
+        *,
+        tp: bool = False,
+        keyed: bool = False,
+        ml_only: bool = False,
+        net: bool = False,
+        sold: bool = False,
     ) -> Any:
         """The sold lines of `ranges` from the request's line source, bounded as `_lines_source` explains: the ML
         ones, the fuera ones (`fuera.fuera_lines`, same columns) or both (`BoardFilter.canal`). `ml_only`: the ML
         lines whatever the canal (what only an ML sale has, e.g. its shipping). `net` (canal=fuera only): also the
-        Venta without VAT (`gross_net`)."""
+        Venta without VAT (`gross_net`). `sold`: without the ML lines that only carry the loss of a returned sale
+        (no units), for whoever counts operations."""
         canal = "ml" if ml_only else self.canal
         if canal == "fuera":
             return self._fuera_lines(ranges, tp=tp, keyed=keyed, net=net).subquery("lines")
@@ -1446,6 +1454,8 @@ class Board:
             tp=tp,
             keyed=keyed,
         )
+        if sold:
+            ml = select(*ml.c).where(ml.c.qty > 0).subquery("lines")
         if canal == "ml":
             return ml
         # "todo": each line with its own rule (S3), the money summed afterwards like any other line.
@@ -1690,7 +1700,11 @@ class Board:
             last_query = persisted_last_sales(product=self.product_item_id, ranges=history, mlas=mlas)
         else:
             last_query = last_sales(
-                sqlite=self.sqlite, product=self.product_item_id, ranges=history, groups=self._touched()
+                sqlite=self.sqlite,
+                product=self.product_item_id,
+                ranges=history,
+                groups=self._touched(),
+                losses=True,
             )
             if mlas is not None:
                 # Restricted BEFORE the aggregation: the history of the MLAs outside the set is never read, so a
@@ -2432,11 +2446,14 @@ class Board:
         return columns
 
     def _has_activity(self, c: Any) -> Any:
-        """The "solo con ventas" predicate on a summed row: a sale in the period, or (toggle ON) ads in it, or a
-        shipping cost (`_shipping_cost`).
+        """The "solo con ventas" predicate on a summed row: a sale in the period, or the loss of one given back,
+        or (toggle ON) ads in it, or a shipping cost (`_shipping_cost`).
         Ads by ML's GROSS spend: a brand contribution can take the net cost to zero or below, and that row must stay
         (its contribution is in Total Gauss and in the KPI Ads block alike)."""
         activity = [c.units > 0]
+        if self.canal != "fuera":
+            # Only the loss of a returned sale: its row must stay or Total Gauss would not subtract it.
+            activity.append(and_(c.units == 0, c.tg != 0))
         if self.ads:
             activity.append(c.ads_cost_api > 0)
         if self.canal != "ml":
@@ -2976,7 +2993,7 @@ class Board:
         f = self.f
         lines = self._held_lines(
             "board_group_ops_lines",
-            self._read_lines([day_bounds(f.date_from, f.date_to)], keyed=True),
+            self._read_lines([day_bounds(f.date_from, f.date_to)], keyed=True, sold=True),
             ("product", "mla", "day", "group_key"),
         )
         return (
@@ -3366,7 +3383,7 @@ class Board:
         lines = self._held_lines(
             "board_ops_lines",
             self._read_lines(
-                [day_bounds(f.date_from, f.date_to), day_bounds(self.prev_from, self.prev_to)], keyed=True
+                [day_bounds(f.date_from, f.date_to), day_bounds(self.prev_from, self.prev_to)], keyed=True, sold=True
             ),
             ("product", "mla", "day", "group_key"),
         )
@@ -3430,7 +3447,7 @@ class Board:
         joined, fp = self._members("", narrow=True)
         lines = self._held_lines(
             "board_shipped_lines",
-            self._read_lines([day_bounds(date_from, f.date_to)], keyed=True, ml_only=True),
+            self._read_lines([day_bounds(date_from, f.date_to)], keyed=True, ml_only=True, sold=True),
             ("product", "mla", "order_id", "day", "group_key", "qty", "gross"),
         )
         O, S = aliased(MlOrdersOps), aliased(MlShipmentOps)

@@ -39,6 +39,7 @@ from app.models.ml_orders_ops import MlOrderItemOps
 from app.models.ml_payments import MlPaymentOps
 from app.services.ml_ventas_desglose.breakdown_service import RELEVANT_PAYMENT_STATUSES
 from app.services.ml_ventas_desglose.envio_comprador import envio_comprador_de_pago
+from app.services.ml_ventas_desglose.pagos_cubiertos import como_quedaron
 
 # An order line: (item_id, variation_id).
 LineKey = Tuple[str, Optional[int]]
@@ -142,9 +143,13 @@ def unidades_devueltas_by_order(db: Session, order_ids: Sequence[int]) -> Dict[i
 
     pagos: Dict[int, List[MlPaymentOps]] = {}
     envio: Dict[int, Decimal] = {}
-    for payment in db.query(MlPaymentOps).filter(
-        MlPaymentOps.order_id.in_(order_ids), MlPaymentOps.status.in_(RELEVANT_PAYMENT_STATUSES)
-    ):
+    payments, _ = como_quedaron(
+        db,
+        db.query(MlPaymentOps)
+        .filter(MlPaymentOps.order_id.in_(order_ids), MlPaymentOps.status.in_(RELEVANT_PAYMENT_STATUSES))
+        .all(),
+    )
+    for payment in payments:
         pagos.setdefault(payment.order_id, []).append(payment)
         bruto = envio_comprador_de_pago(payment.shipping_amount, payment.payment_id)
         envio[payment.order_id] = envio.get(payment.order_id, Decimal("0")) + (bruto or Decimal("0"))

@@ -127,6 +127,7 @@ def store_order_metrics(db: Session, metrics_by_order: Dict[int, OrderMetrics]) 
                 "total_tp": metrics.total_tp,
                 "markup_tp": metrics.markup_tp,
                 "tp_incompleto": metrics.tp_incompleto,
+                "devuelta": metrics.devuelta,
             }
         )
 

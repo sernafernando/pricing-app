@@ -12,6 +12,10 @@ Rules (the Ventas ML ones, so both screens agree on the same orders):
   `NO_PRODUCT` (0) when it has none.
 - A sale cancelled WITHOUT Mercado Libre covering it is not a sale; one ML
   covered (`covered_by_marketplace`) is.
+- A sale GIVEN BACK through a claim (`ml_order_metrics.devuelta`) is not a sale
+  either, but what it cost us is real (owner, 2026-12-30): its line carries the
+  Total Gauss with no units and no gross, and takes no part in the markup. So
+  whoever reads units, sales or the last sale never sees it.
 - TOTAL GAUSS (and the markup) only from `ok`/`provisional` orders: Ventas
   ML's reader enforces "unresolved => no Total Gauss" (`OrderMetrics`), so an
   unresolved order never adds Total Gauss nor enters the markup there; the
@@ -277,6 +281,7 @@ def sale_lines(
             I.unit_price.label("unit_price"),
             func.coalesce(O.currency_id, "ARS").label("currency"),
             case((_is_a_sale(), 1), else_=0).label("is_sale"),
+            case((MT.devuelta.is_(True), 1), else_=0).label("is_return"),
             case((settled, 1), else_=0).label("settled"),
             case((has_gauss, 1), else_=0).label("has_gauss"),
             MT.total_gauss.label("order_tg"),
@@ -314,9 +319,13 @@ def sale_lines(
         x.mla,
         x.group_date,
         x.day,
-        x.qty,
+        case((x.is_sale == 1, x.qty), else_=0).label("qty"),
         case(
-            (and_(x.settled == 1, x.currency == "ARS", x.unit_price.isnot(None)), x.unit_price * x.qty), else_=0
+            (
+                and_(x.is_sale == 1, x.settled == 1, x.currency == "ARS", x.unit_price.isnot(None)),
+                x.unit_price * x.qty,
+            ),
+            else_=0,
         ).label("gross"),
         case((x.has_gauss == 1, x.order_tg * share), else_=0).label("tg"),
         # `tg` is 0 for an unknown Total Gauss AND for a real 0: this tells them apart.
@@ -324,7 +333,7 @@ def sale_lines(
         case((eligible, x.order_tg * share), else_=0).label("mtg"),
         case((eligible, x.order_costo * share), else_=0).label("mcosto"),
         *(_tp_shares(x, share) if tp else []),
-    ).where(x.is_sale == 1)
+    ).where(or_(x.is_sale == 1, x.is_return == 1))
     if product is not None:
         q = q.where(x.product == product)
     return q.subquery("lines")
@@ -353,23 +362,31 @@ def last_sales(
     product: Optional[int] = None,
     ranges: Optional[List[Range]] = None,
     groups: Optional[Any] = None,
+    losses: bool = False,
 ):
     """`product`, `mla`, `last_at`: the latest accredited sale of every pair,
     over ALL history (or only `ranges`) -- what ageing and "última venta"
     read. Same base as `sale_lines` (same day, product and cancellation
-    rules) without the money, so it needs no windows."""
+    rules) without the money, so it needs no windows. `losses`: also the pairs
+    that only had sales given back, with `last_at` NULL (they never sold)."""
     product_col = func.coalesce(C.producto_item_id, NO_PRODUCT)
-    q = _scope(
-        select(product_col.label("product"), I.item_id.label("mla"), func.max(G.group_date).label("last_at"))
+    last_at = func.max(G.group_date)
+    base = (
+        select(
+            product_col.label("product"),
+            I.item_id.label("mla"),
+            (last_at.filter(_is_a_sale()) if losses else last_at).label("last_at"),
+        )
         .select_from(G)
         .join(O, _members_of_group(narrow=product is not None))
         .join(I, I.order_id == O.order_id)
         .outerjoin(C, frozen_cost_of_item())
-        .where(_is_a_sale()),
-        ranges,
-        product,
-        groups,
     )
+    if losses:
+        base = base.outerjoin(MT, MT.order_id == O.order_id).where(or_(_is_a_sale(), MT.devuelta.is_(True)))
+    else:
+        base = base.where(_is_a_sale())
+    q = _scope(base, ranges, product, groups)
     if product is not None:
         q = q.where(product_col == product)
     return q.group_by(product_col, I.item_id)
@@ -467,10 +484,12 @@ def lines_source(
 def persisted_last_sales(
     *, product: Optional[int] = None, ranges: Optional[List[Range]] = None, mlas: Optional[Any] = None
 ):
-    """`last_sales` from the persisted lines: `product`, `mla`, `last_at`, over ALL
+    """`last_sales` (with its `losses`) from the persisted lines: `product`, `mla`, `last_at`, over ALL
     history (or only `ranges`). `mlas` (a one-column select) limits it to those MLAs."""
     L = MlSaleLine
-    q = select(L.product.label("product"), L.mla.label("mla"), func.max(L.group_date).label("last_at"))
+    # A line without units is what a returned sale lost, not a sale: its pair is here, with no date.
+    last_at = func.max(L.group_date).filter(L.qty > 0)
+    q = select(L.product.label("product"), L.mla.label("mla"), last_at.label("last_at"))
     if ranges is not None:
         q = q.where(_in_ranges(L.group_date, ranges))
     if product is not None:

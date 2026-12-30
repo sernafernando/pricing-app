@@ -43,6 +43,7 @@ from app.models.ml_payments import MlPaymentCharge, MlPaymentOps
 from app.models.ml_tienda_oficial import MlTiendaOficial
 from app.models.ml_venta_metrica import MLVentaMetrica
 from app.services.ml_ventas_desglose.breakdown_service import RELEVANT_PAYMENT_STATUSES
+from app.services.ml_ventas_desglose.pagos_cubiertos import como_quedaron
 from app.services.ml_coupon_campaigns.attribution import (
     ML_USED,
     OLDEST,
@@ -160,7 +161,9 @@ def _sales(
             func.sum(func.coalesce(MlPaymentOps.transaction_amount, 0)),
             func.sum(func.coalesce(MlPaymentOps.transaction_amount_refunded, 0)),
             func.sum(case((MlPaymentOps.status == "refunded", 0), else_=1)),
+            func.max(case((MlOrdersOps.covered_by_marketplace.is_(True), 1), else_=0)),
         )
+        .outerjoin(MlOrdersOps, MlOrdersOps.order_id == MlPaymentOps.order_id)
         .filter(
             MlPaymentOps.status.in_(sorted(RELEVANT_PAYMENT_STATUSES)),
             MlPaymentOps.date_approved.isnot(None),
@@ -183,11 +186,34 @@ def _sales(
     if hi is not None:
         q = q.having(approved_at < hi)
     out: dict[int, Sale] = {}
-    for order_id, when, paid, refunded, not_refunded in q:
+    rows = q.all()
+    lost = _refunded_by_us(db, {int(row[0]) for row in rows if row[-1]})
+    for order_id, when, paid, refunded, not_refunded, covered in rows:
         paid, refunded = Decimal(paid or 0), Decimal(refunded or 0)
+        if covered:
+            # ML refunded the buyer with its own money: only what the other payments gave back is a refund.
+            refunded, not_refunded = lost.get(int(order_id), Decimal("0")), 1
         whole = not_refunded == 0 or (paid > 0 and refunded >= paid)
         share = Decimal("1") if whole or paid <= 0 or refunded <= 0 else (paid - refunded) / paid
         out[int(order_id)] = Sale(sold_at=_utc(when), refunded=whole, net_share=share)
+    return out
+
+
+def _refunded_by_us(db: Session, order_ids: set[int]) -> dict[int, Decimal]:
+    """What each order gave back out of our money: its refunds without the payments ML covered."""
+    if not order_ids:
+        return {}
+    payments = (
+        db.query(MlPaymentOps)
+        .filter(
+            MlPaymentOps.order_id.in_(order_ids),
+            MlPaymentOps.status.in_(sorted(RELEVANT_PAYMENT_STATUSES)),
+        )
+        .all()
+    )
+    out: dict[int, Decimal] = {}
+    for p in como_quedaron(db, payments)[0]:
+        out[int(p.order_id)] = out.get(int(p.order_id), Decimal("0")) + Decimal(p.transaction_amount_refunded or 0)
     return out
 
 
@@ -340,7 +366,7 @@ def _lines(
     """The seller-funded coupon lines of the sales approved in `[lo, hi)`, and those sales. An order is seller-funded
     when its payments carry a `coupon_fee` charge; that charge is spread over its coupon lines of the discounts API
     (by their `amount_total`), or, when the API has none for it, over its items (by price × quantity: `detail_index`
-    -1). A cancelled order counts as fully refunded (apart, as ML leaves it out)."""
+    -1). A cancelled order counts as fully refunded (apart, as ML leaves it out), unless ML covered it."""
     sales = _sales(db, lo, hi, order_ids)
     if not sales:
         return [], sales
@@ -349,7 +375,7 @@ def _lines(
         return [], sales
     orders = {int(o.order_id): o for o in db.query(MlOrdersOps).filter(MlOrdersOps.order_id.in_(set(fees)))}
     for order_id, order in orders.items():
-        if order.status == CANCELLED and not sales[order_id].refunded:
+        if order.status == CANCELLED and order.covered_by_marketplace is not True and not sales[order_id].refunded:
             sales[order_id] = Sale(sold_at=sales[order_id].sold_at, refunded=True, net_share=Decimal("1"))
     items: dict[int, list[MlOrderItemOps]] = {}
     for item in db.query(MlOrderItemOps).filter(MlOrderItemOps.order_id.in_(set(fees))).order_by(MlOrderItemOps.id):

@@ -36,19 +36,24 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import date
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import ROUND_DOWN, ROUND_HALF_UP, Decimal
 from typing import Dict, List, Optional, Protocol, Sequence, Tuple, runtime_checkable
 
-from sqlalchemy import func, or_
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
+from app.models.ml_billing import MlBillingCharge, MlBillingChargeOrder
 from app.models.ml_order_item_costo import MlOrderItemCosto
 from app.models.ml_orders_ops import MlOrderItemOps, MlOrdersOps
 from app.models.varios_venta_pct import VariosVentaPct
 from app.services.ml_ventas_desglose.breakdown_service import resolve_flex_cost_by_order_ids
 from app.services.ml_ventas_desglose.devoluciones import unidades_conservadas, unidades_devueltas_by_order
+from app.services.ml_ventas_desglose.iva import IVA_ML_DIVISOR
 
 _CENT = Decimal("0.01")
+
+# ML's billing sub types of a return: "Cargo por devolución" and its reversal.
+SUBTIPOS_ENVIO_DEVOLUCION = ("CDSD", "BDSD")
 
 
 @runtime_checkable
@@ -408,6 +413,47 @@ class VariosDeduccion:
         return result
 
 
+class EnvioDevolucionDeduccion:
+    """What ML bills for bringing a returned product back (`CDSD`), less what it gave back (`BDSD`, negative, in the
+    bill or in a credit note). From ML's billing only, never from the payment, so it cannot count twice. It includes
+    21% IVA, like every ML charge. No charge, or given back whole = no line; given back MORE than what we have
+    billed is no line either (2 stored sales, 2026-12-30: a gain nothing explains)."""
+
+    code = "envio_devolucion"
+    concepto = "Envío de la devolución (ML)"
+    orden = 4
+    base = "neto"
+    es_porcentaje = False
+
+    def resolve_bulk(self, db: Session, order_ids: Sequence[int]) -> Dict[int, Optional[Decimal]]:
+        order_ids = list(order_ids)
+        if not order_ids:
+            return {}
+        pedidas = select(MlBillingChargeOrder.detail_id).where(MlBillingChargeOrder.order_id.in_(order_ids))
+        filas = (
+            db.query(MlBillingCharge.detail_id, MlBillingCharge.amount, MlBillingChargeOrder.order_id)
+            .join(MlBillingChargeOrder, MlBillingChargeOrder.detail_id == MlBillingCharge.detail_id)
+            .filter(
+                MlBillingCharge.detail_id.in_(pedidas),
+                MlBillingCharge.detail_sub_type.in_(SUBTIPOS_ENVIO_DEVOLUCION),
+                MlBillingCharge.amount.isnot(None),
+            )
+            .order_by(MlBillingCharge.detail_id, MlBillingChargeOrder.order_id)
+        )
+        # Every sale of a charge, also the ones nobody asked for: each takes its share.
+        cargos: Dict[str, Tuple[Decimal, List[int]]] = {}
+        for detail_id, amount, order_id in filas:
+            cargos.setdefault(detail_id, (Decimal(str(amount)), []))[1].append(order_id)
+        total: Dict[int, Decimal] = {}
+        for bruto, ordenes in cargos.values():
+            sin_iva = (bruto / IVA_ML_DIVISOR).quantize(_CENT, rounding=ROUND_HALF_UP)
+            parte = (sin_iva / len(ordenes)).quantize(_CENT, rounding=ROUND_DOWN)
+            for order_id in ordenes[1:]:
+                total[order_id] = total.get(order_id, Decimal("0")) + parte
+            total[ordenes[0]] = total.get(ordenes[0], Decimal("0")) + sin_iva - parte * (len(ordenes) - 1)
+        return {order_id: total[order_id] for order_id in order_ids if total.get(order_id, 0) > 0}
+
+
 # The chain, in resolution order (design D1). Extensible: `orden`/`len()`
 # are never hardcoded anywhere else in this module -- adding one
 # deduction here is the ONLY change needed to grow the chain.
@@ -415,6 +461,7 @@ DEDUCCIONES: Tuple[DeduccionResolver, ...] = (
     CostoMercaderiaDeduccion(),
     EnvioFlexDeduccion(),
     VariosDeduccion(),
+    EnvioDevolucionDeduccion(),
 )
 
 

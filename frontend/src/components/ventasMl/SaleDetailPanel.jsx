@@ -123,6 +123,7 @@ const DEDUCCION_LABELS = {
   costo_tp: 'Costo',
   envio_flex: 'Envío Flex',
   varios: '% de varios',
+  envio_devolucion: 'Envío de la devolución (ML)',
 };
 
 // The detail's Total chain, one shape for both views: `cadena_total_gauss`,

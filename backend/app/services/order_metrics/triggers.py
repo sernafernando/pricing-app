@@ -88,6 +88,9 @@ TRIGGERED_TABLES = frozenset(
         "cp_cordones",
         "configuracion",
         "transportes",
+        # claims-in-total-gauss: `triggers_devoluciones.py`.
+        "ml_billing_charges",
+        "ml_billing_charge_orders",
     }
 )
 

@@ -1,4 +1,4 @@
-"""A Flex sale cancelled before it was delivered: what counts of it.
+"""A cancelled sale: what it is, and what counts of a Flex one cancelled before it was delivered.
 
 Owner, 2026-12-30: "yo lo daría todos por cancelada, pero con la posibilidad de ponerle un tilde desde el panel de
 envíos que diga fueron hasta la casa del cliente la logística lo cobra igual". So such a sale carries neither ML's
@@ -26,6 +26,7 @@ from app.models.ml_orders_ops import MlOrdersOps, MlShipmentOps
 from app.models.ml_payments import MlPaymentOps
 from app.services.ml_orders_ingestion.mode_resolution import MODO_SELF_SERVICE
 from app.services.ml_ventas_desglose.breakdown_service import RELEVANT_PAYMENT_STATUSES
+from app.services.ml_ventas_desglose.pagos_cubiertos import pagos_cubiertos_por_orden
 
 CANCELADA = "cancelled"
 ENTREGADO = "delivered"
@@ -33,6 +34,8 @@ ENTREGADO = "delivered"
 
 class SituacionVenta(str, Enum):
     CANCELADA_SIN_ENTREGAR = "cancelada_sin_entregar"
+    # Delivered and given back through a claim: ML writes "cancelled" on it too.
+    DEVUELTA = "devuelta"
     OTRA = "otra"
 
 
@@ -54,11 +57,12 @@ def situacion_de_venta(
     reembolsada_entera: bool,
     estado_envio: Optional[str],
 ) -> SituacionVenta:
-    """What one order is. A cancellation ML covered is a sale (the money stayed), a partial refund left something with
-    the buyer, and a delivered one can only be cancelled through a claim: none of them is "cancelled, not delivered"."""
-    if estado_orden == CANCELADA and cubierta_por_ml is not True and reembolsada_entera and estado_envio != ENTREGADO:
-        return SituacionVenta.CANCELADA_SIN_ENTREGAR
-    return SituacionVenta.OTRA
+    """What one order is. A cancellation ML covered is a sale (the money stayed) and a partial refund left something
+    with the buyer. Of the rest, a delivered one can only be cancelled through a claim: it is a return, and what it
+    cost us counts; one that never got there counts nothing."""
+    if estado_orden != CANCELADA or cubierta_por_ml is True or not reembolsada_entera:
+        return SituacionVenta.OTRA
+    return SituacionVenta.DEVUELTA if estado_envio == ENTREGADO else SituacionVenta.CANCELADA_SIN_ENTREGAR
 
 
 def fecha_visita_ml(raw_shipment: Any) -> Optional[str]:
@@ -116,6 +120,7 @@ def envios_flex_cancelados(db: Session, shipping_ids: Iterable[Optional[int]]) -
     if not sin_entregar:
         return {}
     order_ids = [o.order_id for fila in sin_entregar.values() for o in fila.ordenes]
+    cubiertas = pagos_cubiertos_por_orden(db, order_ids)
     pagos: Dict[int, List[Any]] = {}
     for pago in db.query(
         MlPaymentOps.order_id, MlPaymentOps.transaction_amount, MlPaymentOps.transaction_amount_refunded
@@ -128,7 +133,7 @@ def envios_flex_cancelados(db: Session, shipping_ids: Iterable[Optional[int]]) -
         if all(
             situacion_de_venta(
                 estado_orden=o.status,
-                cubierta_por_ml=o.covered_by_marketplace,
+                cubierta_por_ml=o.covered_by_marketplace or o.order_id in cubiertas,
                 reembolsada_entera=reembolso_entero(pagos.get(o.order_id, [])),
                 estado_envio=fila.envio.status,
             )

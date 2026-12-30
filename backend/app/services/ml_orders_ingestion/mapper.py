@@ -18,6 +18,7 @@ from typing import Any, Dict, List, Optional, Union
 from dateutil.parser import isoparse
 
 from app.models.ml_orders_ops import PAYMENT_STATUSES
+from app.services.ml_ventas_desglose.pagos_cubiertos import pagos_que_cubrio_ml
 
 logger = logging.getLogger(__name__)
 
@@ -293,17 +294,13 @@ def map_order(payload: Dict[str, Any]) -> Union[OrderOpsDTO, MappingError]:
             elif raw_status is not None:
                 logger.warning("map_order: unrecognised payment status %r, stored as NULL", raw_status)
 
-    # `covered_by_marketplace`: whether Mercado Libre's Buyer Protection
-    # Programme itself refunded the buyer on a cancelled order (so the
-    # settlement is untouched even though ML shows "cancelled"). This
-    # cannot be reliably derived from the order payload available to this
-    # ingestion path today -- no confirmed field/tag was found and
-    # verified against a real payload (unlike `payment_status` above,
-    # which WAS verified). Persisted as `None` rather than guessed, per
-    # this slice's explicit instruction to fail closed instead of
-    # inventing a rule. A follow-up slice should investigate this against
-    # a real ML-covered cancellation once one is captured.
+    # `covered_by_marketplace`: ML refunded the buyer with its own money and we kept ours. It is the payment's
+    # `status_detail` `bpp_covered`, checked against Mercado Pago's report (30/12/2026): with `bpp_covered` the money
+    # stayed, with `bpp_refunded` it did not. Never the claim's `applied_coverage`, true in refunded sales too.
+    # None: the order brings no payment to look at.
     covered_by_marketplace: Optional[bool] = None
+    if isinstance(raw_payments, list) and raw_payments:
+        covered_by_marketplace = bool(pagos_que_cubrio_ml(raw_payments))
 
     return OrderOpsDTO(
         order_id=order_id,
