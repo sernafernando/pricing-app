@@ -490,6 +490,12 @@ class VariationMarkupOut(BaseModel):
     reason: str
 
 
+class VariationSisoOut(VariationMarkupOut):
+    """The variation's markup with its sell out; `applies` (only with "Costos TP" on): whether it has one."""
+
+    applies: Optional[bool] = None
+
+
 class VariationOut(BaseModel):
     variation_id: int
     seller_sku: Optional[str] = None
@@ -502,7 +508,7 @@ class VariationOut(BaseModel):
     markup: Optional[VariationMarkupOut] = None  # present only with ml_metricas.ver_ganancia
     costo_tp: Optional[CostoTpOut] = None  # as the row's: "Costos TP" on, a TP store publication
     # the variation's Markup actual c/ SISO (reason `siso_pendiente`: a missing rate or base); same gate
-    markup_siso: Optional[VariationMarkupOut] = None
+    markup_siso: Optional[VariationSisoOut] = None
 
 
 class VariationsAdsOut(AdsOut):
@@ -756,6 +762,7 @@ class GroupNodeOut(BaseModel):
     # the range of its publications' markup c/ SISO (`SisoMarkupOut`), same rule; same gate
     markup_siso_min: Optional[float] = None
     markup_siso_max: Optional[float] = None
+    markup_siso_applies: Optional[bool] = None  # only with "Costos TP" on: whether any unit has a sell out
     # S6: the node's Tipo, Estado and Precio, over ALL its publications under the filters (`listing.Summary`)
     kind_counts: dict[str, int] = {}  # listing kind -> publications (one with no listing type is left out)
     status_counts: dict[str, int] = {}  # status token -> publications (`gone` for a deleted one)
@@ -1952,6 +1959,8 @@ def _node_out(node: groups.Node) -> dict[str, Any]:
         out["markup_max"] = None if node.markup_max is None else round(node.markup_max, 2)
         out["markup_siso_min"] = None if node.markup_siso_min is None else round(node.markup_siso_min, 2)
         out["markup_siso_max"] = None if node.markup_siso_max is None else round(node.markup_siso_max, 2)
+        if node.markup_siso_applies is not None:
+            out["markup_siso_applies"] = node.markup_siso_applies
     return out
 
 

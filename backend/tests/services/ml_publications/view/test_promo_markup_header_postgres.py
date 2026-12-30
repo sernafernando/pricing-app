@@ -292,14 +292,14 @@ def test_a_price_asked_in_the_panel_is_priced_as_asked(conn, db) -> None:
 class TestCostosTp:
     """Owner, 30/12: "hiciste que costo tp aplique también a las promos de los productos de tienda tp si se tilda?"."""
 
-    TP_STORE = 2645
+    TP_STORE = 471846
     TP_COST = 60000.0
 
     @pytest.fixture()
     def tick(self, monkeypatch):
         cost = CostoTpHoy(self.TP_COST, "ARS", None, self.TP_COST, "lista8")
         monkeypatch.setattr(costo_tp, "costos_hoy", lambda db, ids: {PRODUCT: cost})
-        return costo_tp.CostosTp(frozenset({self.TP_STORE}))
+        return costo_tp.CostosTp(frozenset({self.TP_STORE, 2645}))
 
     def test_a_tp_store_promo_goes_over_the_costo_tp_like_the_header(self, conn, db, tick) -> None:
         _seed(conn, {**LISTS["nine_by_tag"], "official_store_id": self.TP_STORE})

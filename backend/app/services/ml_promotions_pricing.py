@@ -197,6 +197,7 @@ class _PricingContext:
     unit: UnitInputs
     envio: Mapping[int, float]
     envio_propio: Optional[float]
+    sobre_costo_tp: bool = False  # "Costos TP" on, a TP store publication: the unit's cost is its Costo TP
 
     @property
     def costo_ars(self) -> Optional[float]:
@@ -257,7 +258,9 @@ def _resolve_pricing_context(db: Session, mla: str, tp: Optional[CostosTp] = Non
         return None
     if found is None or found.unit is None:
         return None
-    return _PricingContext(found.ctx, found.unit, found.envio, found.envio_propio)
+    return _PricingContext(
+        found.ctx, found.unit, found.envio, found.envio_propio, sobre_costo_tp=found.publication.tp is not None
+    )
 
 
 # `context` default of the public entry points: resolve the MLA's header unit here. A caller that already resolved
@@ -343,6 +346,8 @@ def enriquecer_markup_por_promo(
             promo["markup_sell_in_out"] = (
                 None if promo["nuestro_markup"] is None else _markup_sell_in_out_de_promo(db, context, batch, promo)
             )
+            if context.sobre_costo_tp and promo["nuestro_markup"] is not None:
+                promo["sell_out_estado"] = _sell_out_estado(context, batch, promo["markup_sell_in_out"])
 
     return promociones
 
@@ -398,6 +403,7 @@ class MarkupsDePrecio(NamedTuple):
     nuestro_markup: Optional[float]
     markup_sell_in_out: Optional[float]
     precio_status_quo: Optional[float] = None
+    sell_out_estado: Optional[str] = None  # `_sell_out_estado`, only over the Costo TP
 
 
 def markup_para_precio_con_sell_in_out(
@@ -420,7 +426,9 @@ def markup_para_precio_con_sell_in_out(
         return MarkupsDePrecio(None, None)
     if batch is None:
         batch = _sell_in_out_batch(db, context, mla)
-    return MarkupsDePrecio(nuestro, _markup_sell_in_out_seguro(db, context, batch, price, mla))
+    con_sell_out = _markup_sell_in_out_seguro(db, context, batch, price, mla)
+    estado = _sell_out_estado(context, batch, con_sell_out) if context.sobre_costo_tp else None
+    return MarkupsDePrecio(nuestro, con_sell_out, sell_out_estado=estado)
 
 
 def _contextos_mlas(db: Session, mlas: list[str]) -> Optional[list[tuple[str, Optional[int]]]]:
@@ -718,13 +726,27 @@ def _markup_sell_in_out(
     if batch is None:
         return None
     # The header's product and net (`view.detail._sell_in_out`): cost in pesos, the unit's net at `revenue`.
-    acc = batch.markups(context.producto, precio_lista_ml=revenue)
+    acc = batch.markups(
+        context.producto, precio_lista_ml=revenue, sobre_costo=context.costo_ars if context.sobre_costo_tp else None
+    )
     acc.record(_SELL_IN_OUT_KEY, _limpio_para_revenue(db, context, revenue))
     payload = acc.payload()
     if payload is None:
         return None
     con_sell_out = payload.markups_sell_in_out.get(_SELL_IN_OUT_KEY)
     return con_sell_out if con_sell_out is not None else payload.markups_sell_in.get(_SELL_IN_OUT_KEY)
+
+
+def _sell_out_estado(
+    context: _PricingContext, batch: Optional[SellInOutBatch], con_sell_out: Optional[float]
+) -> Optional[str]:
+    """Why a price has or lacks its markup with sell out: "ok", "sin_sell_out" (the product has none today) or
+    "pendiente" (it has one whose amount is unknown). None when it could not be read."""
+    if con_sell_out is not None:
+        return "ok"
+    if batch is None:
+        return None
+    return "sin_sell_out" if batch.markups(context.producto).payload() is None else "pendiente"
 
 
 def _markup_sell_in_out_seguro(

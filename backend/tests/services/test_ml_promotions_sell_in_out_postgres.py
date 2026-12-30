@@ -12,6 +12,7 @@ lot) never comes off the cost, so without a sell out there is no figure (null) a
 from __future__ import annotations
 
 from contextlib import ExitStack, contextmanager
+from dataclasses import replace
 from datetime import date, timedelta
 from types import SimpleNamespace
 from typing import Iterator, Optional
@@ -37,6 +38,7 @@ from app.services.ml_promotions_pricing import (
     MarkupsDePrecio,
     enriquecer_markup_por_promo,
     markup_para_precio_con_sell_in_out,
+    resolver_contexto_promos,
     resolver_sell_in_out_para_mlas,
 )
 from app.services.ml_publications.view import detail, markup_service
@@ -413,6 +415,61 @@ class TestFallaDelSellInOut:
 
         assert markups.nuestro_markup is not None
         assert markups.markup_sell_in_out is None
+
+
+class TestSobreCostoTp:
+    """Owner, 30/12: "que traiga el markup con y sin so". With "Costos TP" a TP store publication's promos add the sell
+    out of always over the Costo TP; without a sell out they say so."""
+
+    COSTO_TP = 40000.0
+
+    def _promos(self, engine: Engine, *, sobre_tp: bool = True) -> tuple[list[dict], MarkupsDePrecio]:
+        with sessionmaker(bind=engine, autoflush=False)() as db, _tienda():
+            context = resolver_contexto_promos(db, MLA)
+            if sobre_tp:
+                unit = replace(context.unit, costo=self.COSTO_TP, moneda_costo="ARS")
+                context = replace(context, unit=unit, sobre_costo_tp=True)
+            promos = enriquecer_markup_por_promo(db, MLA, _promos(), sell_in_out=True, context=context)
+            return promos, markup_para_precio_con_sell_in_out(db, MLA, 60500.0, context=context)
+
+    def _con(self, markup: float, credito: float) -> float:
+        return pytest.approx(markup + credito / self.COSTO_TP * 100, abs=0.02)
+
+    def test_the_sell_out_goes_over_the_costo_tp(self, engine) -> None:
+        _lote_y_campana(engine)
+        promos, typed = self._promos(engine)
+        for promo in promos:
+            assert promo["markup_sell_in_out"] == self._con(promo["nuestro_markup"], 500)
+            assert promo["sell_out_estado"] == "ok"
+        assert typed.markup_sell_in_out == self._con(typed.nuestro_markup, 500)
+        assert typed.sell_out_estado == "ok"
+
+    def test_a_percentage_of_the_cost_stays_on_the_costo_si(self, engine) -> None:
+        """The money the supplier credits does not depend on the tick: 10 % of the costo SI."""
+        gid = so.grupo(engine, [{"item_id": ROUTER}])
+        so.campana(
+            engine,
+            [gid],
+            DESDE,
+            HASTA,
+            tipo="porcentaje",
+            monto_unit=None,
+            porcentaje="10",
+            base_porcentaje="costo",
+        )
+        promos, _ = self._promos(engine)
+        for promo in promos:
+            assert promo["markup_sell_in_out"] == self._con(promo["nuestro_markup"], COSTO * 0.10)
+
+    def test_without_a_sell_out_it_says_so(self, engine) -> None:
+        promos, typed = self._promos(engine)
+        assert {(p["markup_sell_in_out"], p["sell_out_estado"]) for p in promos} == {(None, "sin_sell_out")}
+        assert (typed.markup_sell_in_out, typed.sell_out_estado) == (None, "sin_sell_out")
+
+    def test_over_the_costo_si_nothing_is_added_to_the_payload(self, engine) -> None:
+        promos, typed = self._promos(engine, sobre_tp=False)
+        assert all("sell_out_estado" not in p for p in promos)
+        assert typed.sell_out_estado is None
 
 
 class TestPrecioManualYVigente:

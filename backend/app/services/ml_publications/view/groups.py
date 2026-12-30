@@ -136,6 +136,7 @@ class Node:
     # the range of its publications' markup c/ SISO (`cost_lines.siso_markups`), same rule; None = no value
     markup_siso_min: Optional[float] = None
     markup_siso_max: Optional[float] = None
+    markup_siso_applies: Optional[bool] = None  # whether any unit has a sell out; only with "Costos TP" on
     # what the node shows in Tipo, Estado and Precio, over ALL its publications (`_with_summary`)
     summary: Summary = EMPTY_SUMMARY
 
@@ -583,6 +584,9 @@ def _with_markup(
     with gc_paused():
         figures = aggregate_nodes(result.items, members, **level)
         siso_figures = aggregate_nodes(siso_items, members, **level)
+        applying: dict[str, Any] = {}
+        if siso is not None and markup.tp is not None:
+            applying = aggregate_nodes({i: s.applying(result.items[i]) for i, s in siso.items()}, members, **level)
     nodes = []
     for node in page.nodes:
         found, with_siso = figures.get(node.key), siso_figures.get(node.key)
@@ -590,6 +594,7 @@ def _with_markup(
             node,
             markup_siso_min=None if with_siso is None else with_siso.markup_min,
             markup_siso_max=None if with_siso is None else with_siso.markup_max,
+            markup_siso_applies=None if node.key not in applying else applying[node.key].markup_min is not None,
         )
         nodes.append(
             replace(node, negative_count=0, markup_min=None, markup_max=None)

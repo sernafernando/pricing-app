@@ -45,12 +45,12 @@ class Column:
     cell: Callable[[Any, Any], Any]
     sales: bool = False
     margin: bool = False
-    costos_tp: bool = False  # only with the "Costos TP" tick on
+    costos_tp: Optional[bool] = None  # only with the "Costos TP" tick on (True) or off (False)
 
 
 def visible(columns: Sequence[Column], *, sales: bool, margin: bool, costos_tp: bool = False) -> list[Column]:
     return [
-        c for c in columns if (sales or not c.sales) and (margin or not c.margin) and (costos_tp or not c.costos_tp)
+        c for c in columns if (sales or not c.sales) and (margin or not c.margin) and c.costos_tp in (None, costos_tp)
     ]
 
 
@@ -102,6 +102,12 @@ def _siso_worst(item: Mapping[str, Any]) -> str:
     return _money(siso.get("worst"))
 
 
+def _siso_or_none(item: Mapping[str, Any]) -> str:
+    """`_siso_worst` with "Costos TP" on: "sin sell out" where no sell out applies, as the list says, never the plain one."""
+    siso = item.get("markup_siso") or {}
+    return "sin sell out" if siso.get("worst") is not None and not siso.get("applies") else _siso_worst(item)
+
+
 def _sell_shown(row: Any) -> Optional[float]:
     """Markup real 30D c/ SO as the views show it (D1, `real_so.markup_so`), the plain markup where no sell out
     applies (Auditoría's rule)."""
@@ -135,7 +141,8 @@ ITEM_COLUMNS: tuple[Column, ...] = (
     ),
     Column("Markup sobre", lambda i, m: "Costo TP" if i.get("costo_tp") else "Costo SI", margin=True, costos_tp=True),
     Column("Markup actual", lambda i, m: _worst(i), margin=True),
-    Column("Markup actual c/ SO", lambda i, m: _siso_worst(i), margin=True),
+    Column("Markup actual c/ SO", lambda i, m: _siso_worst(i), margin=True, costos_tp=False),
+    Column("Markup actual c/ SO", lambda i, m: _siso_or_none(i), margin=True, costos_tp=True),
     Column("Ventas 7D", _metric(lambda m: m.windows["7d"]), sales=True),
     Column("Ventas 30D", _metric(lambda m: m.windows["30d"]), sales=True),
     Column("Markup real 30D", _metric(lambda m: _money(round_pp(m.markup))), sales=True, margin=True),

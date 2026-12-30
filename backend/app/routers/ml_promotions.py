@@ -191,6 +191,9 @@ class ItemPromotion(BaseModel):
     Precios tab rule: with sell in + sell out when there is sell out, else with sell in only), an
     extra figure for the panel. None when the product has neither. Only on
     `GET /promociones/item/{mla_id}`; `nuestro_markup` keeps ranking the offers."""
+    sell_out_estado: Optional[str] = None
+    """With "Costos TP" on, a TP store publication: "ok", "sin_sell_out" or "pendiente", so a missing
+    `markup_sell_in_out` says why. None otherwise."""
     escritura_no_aplicada: Optional[EscrituraNoAplicada] = None
     """Set only when our latest write on this promo was confirmed NOT applied by ML and the row still says
     so (an enroll not started/pending, a remove still started). Only on `GET /promociones/item/{mla_id}`."""
@@ -252,6 +255,8 @@ class MarkupParaPrecioResponse(BaseModel):
     markup_sell_in_out: Optional[float] = None
     """`nuestro_markup`'s net with the product's sell in / sell out today (same rule as the
     promo field). None when the product has neither."""
+    sell_out_estado: Optional[str] = None
+    """As the promo field: only with "Costos TP" on, for a TP store publication."""
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -852,7 +857,10 @@ def obtener_markup_para_precio(
     contexto = {} if costos_tp is None else {"context": resolver_contexto_promos(db, mla_id, tp=costos_tp)}
     markups = markup_para_precio_con_sell_in_out(db, mla_id, price, **contexto)
     return MarkupParaPrecioResponse(
-        price=price, nuestro_markup=markups.nuestro_markup, markup_sell_in_out=markups.markup_sell_in_out
+        price=price,
+        nuestro_markup=markups.nuestro_markup,
+        markup_sell_in_out=markups.markup_sell_in_out,
+        sell_out_estado=markups.sell_out_estado,
     )
 
 

@@ -156,7 +156,8 @@ class TestDetail:
         _campana(engine, todas=False, oficiales=(GAUSS,))
         todas = _campana(engine, todas=True)
         links = [SimpleNamespace(variation_id=LINK_ITEM_LEVEL, product_id=ROUTER, iva=21.0, match_status="linked")]
-        found = SimpleNamespace(variation_id=None, breakdown=SimpleNamespace(costo_ars=50000.0, price=None, limpio=0.0))
+        breakdown = SimpleNamespace(costo_ars=50000.0, price=None, limpio=0.0)
+        found = SimpleNamespace(variation_id=None, breakdown=breakdown, item=SimpleNamespace(tp=None))
 
         with sessionmaker(bind=engine, autoflush=False)() as db:
             payload = detail._sell_in_out(db, links, found, mla="MLA3")

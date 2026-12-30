@@ -28,6 +28,9 @@ by_route = pytest.mark.parametrize(
 )
 
 
+TP_STORES = (471846, 2645)  # today's and the one it had: Mercado Libre renumbered it
+
+
 @pytest.fixture()
 def denied() -> set[str]:
     return set()
@@ -70,7 +73,8 @@ def priced(monkeypatch) -> list:
 
 @pytest.fixture()
 def tp_store(db) -> None:
-    db.add(MlTiendaOficial(store_id=2645, nombre="TP-Link", clave="tplink", orden=1, activa=True))
+    for order, store in enumerate(TP_STORES, start=1):
+        db.add(MlTiendaOficial(store_id=store, nombre="TP-Link", clave="tplink", orden=order, activa=True))
     db.flush()
 
 
@@ -78,7 +82,7 @@ def tp_store(db) -> None:
 def test_the_route_prices_over_the_tick(client, tp_store, priced, method, path, params) -> None:
     response = client.request(method, path, params={**params, "costos_tp": "true"})
     assert response.status_code == 200, response.text
-    assert priced == [CostosTp(frozenset({2645}))]
+    assert priced == [CostosTp(frozenset(TP_STORES))]
 
 
 @by_route

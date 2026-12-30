@@ -137,15 +137,22 @@ class SisoMarkup:
     """A publication's markup with sell in / sell out: `markup` is its units summarized with the plain markup's rule
     (`summarize`: range, worst variation), so `markup_service.aggregate_nodes` and `product_markup` read it as they
     read the plain one; `pending` counts the units without a value because their sell in / sell out could not be
-    priced, `applies` whether any unit has one."""
+    priced, `applies` whether any unit has one and `unit_applies` which ones, unit by unit."""
 
     markup: PublicationMarkup
     pending: int
     applies: bool
+    unit_applies: tuple[bool, ...] = ()
 
     def as_item(self, plain: ItemMarkup) -> ItemMarkup:
         """`plain` with this markup in place of its own (its units' products kept), for the node aggregations."""
         return replace(plain, markup=self.markup, ads=None)
+
+    def applying(self, plain: ItemMarkup) -> ItemMarkup:
+        """`plain` with a value only on the units a sell out applies to: a node aggregating these has a range exactly
+        when some unit of its own has one (a pending one included)."""
+        units = [replace(u, value=0.0 if on else None) for u, on in zip(self.markup.variations, self.unit_applies)]
+        return replace(plain, markup=summarize(units), ads=None)
 
 
 @dataclass(frozen=True)
@@ -209,15 +216,21 @@ def _units(item: ItemMarkup) -> list[tuple[Optional[int], UnitMarkup]]:
 
 def _siso_of(item: ItemMarkup, batch: Any, iva: Mapping[int, Optional[float]]) -> SisoMarkup:
     units: list[UnitMarkup] = []
-    pending, applies = 0, False
+    unit_applies: list[bool] = []
+    pending = 0
     for product, unit in _units(item):
         if product is None or unit.limpio is None or unit.costo_ars is None:
             units.append(unit if unit.value is None else replace(unit, value=None))
+            unit_applies.append(False)
             continue
-        accumulator = batch.markups(_PricedUnit(product, unit.costo_ars, iva.get(product)), precio_lista_ml=unit.price)
+        accumulator = batch.markups(
+            _PricedUnit(product, unit.costo_ars, iva.get(product)),
+            precio_lista_ml=unit.price,
+            sobre_costo=None if item.tp is None else unit.costo_ars,  # "Costos TP": over the cost the unit is priced on
+        )
         accumulator.record(_SISO_KEY, unit.limpio)
         value, applied, waiting = siso_unit_value(unit, accumulator.payload(), _SISO_KEY)
-        applies = applies or applied
+        unit_applies.append(applied)
         pending += waiting
         units.append(replace(unit, value=value, reason=REASON_SISO_PENDIENTE if waiting else unit.reason))
-    return SisoMarkup(summarize(units), pending, applies)
+    return SisoMarkup(summarize(units), pending, any(unit_applies), tuple(unit_applies))

@@ -18,6 +18,7 @@ from app.services.ml_publications.view import costo_tp
 from app.services.ml_publications.view.markup import unit_markup
 from tests.costo_si_lista import costo_si_lista  # noqa: F401 -- the SQLite pricing db reads lote.actuales
 from tests.routers.test_ml_publications_view import seed_rows
+from tests.routers.test_ml_publications_view_sell_in_out import sell_out
 from tests.routers.test_ml_publications_view_markup import analyst, pg, pricing, reader, view_pg  # noqa: F401
 from tests.services.ml_publications.conftest import mlpub_pg  # noqa: F401
 from tests.services.ml_publications.view import seed
@@ -26,13 +27,20 @@ from tests.services.ml_publications.view.test_unit_markup import make_ctx, make_
 pytestmark = [pytest.mark.postgres, pytest.mark.usefixtures("costo_si_lista")]
 
 VIEW = "/api/ml-publications/view"
-TP, GAUSS = 2645, 57997
+TP, GAUSS = 471846, 57997  # Mercado Libre renumbered the TP store: today's, and OLD_TP the one it had
+OLD_TP = 2645
 SI = {70: 40000.0, 71: 40000.0}
 TP_COST = 60000.0  # makes a markup negative that the costo SI leaves positive
 
 
 def _markup(cost: float) -> float:
     return round(unit_markup(make_ctx(), make_inputs(producto_item_id=70, costo=cost), {}).value, 2)
+
+
+def _markup_so(cost: float, credit: float) -> float:
+    """The same net plus the sell out per unit, over `cost`."""
+    net = unit_markup(make_ctx(), make_inputs(producto_item_id=70, costo=cost), {}).limpio
+    return round(((net + credit) / cost - 1) * 100, 2)
 
 
 def fill(conn) -> None:
@@ -61,7 +69,8 @@ def fill(conn) -> None:
 
 @pytest.fixture()
 def stores(db):
-    db.add(MlTiendaOficial(store_id=TP, nombre="TP-Link", clave="tplink", orden=1, activa=True))
+    for order, store in enumerate((TP, OLD_TP), start=1):
+        db.add(MlTiendaOficial(store_id=store, nombre="TP-Link", clave="tplink", orden=order, activa=True))
     db.flush()
 
 
@@ -129,7 +138,7 @@ def test_the_store_decides_never_the_brand(client, pg, analyst, pricing, stores,
         for product, brand in ((80, "TP-LINK"), (81, "EPSON")):
             seed.add_product(conn, product, f"C{product}", f"Producto {product}", marca=brand, subcategoria_id=3845)
             seed.add_cost(conn, product, SI[70])
-            for store, name in ((TP, "TP"), (GAUSS, "GAUSS")):
+            for store, name in ((TP, "TP"), (OLD_TP, "OLD-TP"), (GAUSS, "GAUSS")):
                 mla = f"MLA-{brand}-{name}"
                 seed.add_item(
                     conn,
@@ -148,9 +157,71 @@ def test_the_store_decides_never_the_brand(client, pg, analyst, pricing, stores,
     assert over == {
         "MLA-TP-LINK-TP": (True, _markup(TP_COST)),
         "MLA-EPSON-TP": (True, _markup(TP_COST)),
+        "MLA-TP-LINK-OLD-TP": (True, _markup(TP_COST)),
+        "MLA-EPSON-OLD-TP": (True, _markup(TP_COST)),
         "MLA-TP-LINK-GAUSS": (False, _markup(SI[70])),
         "MLA-EPSON-GAUSS": (False, _markup(SI[70])),
     }
+
+
+class TestWithSellOut:
+    """Owner, 30/12: "que traiga el markup con y sin so". The sell out is the one of always; over a TP publication's
+    Costo TP, never over the costo SI under a caption that says TP."""
+
+    def test_the_row_the_panel_and_the_variation_add_it_over_the_costo_tp(
+        self, client, pg, analyst, pricing, costos, db, admin_user
+    ) -> None:
+        seed_rows(pg, fill)
+        sell_out(db, admin_user, 70)  # 500 per unit
+        off, on = rows(client, analyst), rows(client, analyst, costos_tp="true")
+
+        assert off["MLA1"]["markup_siso"]["worst"] == _markup_so(SI[70], 500)
+        assert on["MLA1"]["markup"]["worst"] == _markup(TP_COST)  # without it, as before
+        assert on["MLA1"]["markup_siso"]["worst"] == _markup_so(TP_COST, 500)
+        assert on["MLA1"]["markup_siso"]["applies"] is True
+        assert on["MLA2"] == off["MLA2"]  # Gauss: over the costo SI
+
+        params = {"costos_tp": "true"}
+        detail = client.get(f"{VIEW}/items/MLA1", headers=analyst, params=params).json()
+        assert detail["row"]["markup_siso"] == on["MLA1"]["markup_siso"]
+        assert detail["sell_in_out"]["sell_out"]["monto_unit"] == 500.0
+        breakdown = detail["markup_breakdown"]
+        expected = ((breakdown["limpio"] + 500) / TP_COST - 1) * 100
+        assert detail["sell_in_out"]["markups_sell_in_out"]["publicacion"] == pytest.approx(expected, abs=0.01)
+
+        found = client.get(f"{VIEW}/items/MLA5/variations", headers=analyst, params=params).json()["variations"]
+        siso = {v["variation_id"]: v["markup_siso"] for v in found}
+        assert (siso[11]["value"], siso[11]["applies"]) == (_markup_so(TP_COST, 500), True)
+        assert siso[12]["value"] is None
+
+    def test_where_there_is_none_every_level_says_so(self, client, pg, analyst, pricing, costos) -> None:
+        seed_rows(pg, fill)
+        on = {"costos_tp": "true"}
+        assert rows(client, analyst, **on)["MLA1"]["markup_siso"]["applies"] is False
+        found = client.get(f"{VIEW}/items/MLA5/variations", headers=analyst, params=on).json()["variations"]
+        assert [v["markup_siso"]["applies"] for v in found] == [False, False]
+        nodes = client.get(f"{VIEW}/groups", headers=analyst, params=on).json()["nodes"]
+        assert nodes and all(n["markup_siso_applies"] is False for n in nodes)
+        plain = client.get(f"{VIEW}/groups", headers=analyst).json()["nodes"]
+        assert all("markup_siso_applies" not in n for n in plain)
+
+        assert _exported(client, analyst, **on)["MLA1"]["Markup actual c/ SO"] == "sin sell out"
+        without = _exported(client, analyst)["MLA1"]
+        assert without["Markup actual c/ SO"] == without["Markup actual"]  # tick off: as always
+
+    def test_a_node_with_it_says_it_applies(self, client, pg, analyst, pricing, costos, db, admin_user) -> None:
+        seed_rows(pg, fill)
+        sell_out(db, admin_user, 70)
+        nodes = client.get(f"{VIEW}/groups", headers=analyst, params={"costos_tp": "true"}).json()["nodes"]
+        assert any(n["markup_siso_applies"] for n in nodes)
+        assert max(n["markup_siso_max"] for n in nodes) == _markup_so(SI[70], 500)
+        assert _exported(client, analyst, costos_tp="true")["MLA1"]["Markup actual c/ SO"] != "sin sell out"
+
+
+def _exported(client, headers, **params) -> dict[str, dict]:
+    text = client.get(f"{VIEW}/items/export", headers=headers, params=params).text.lstrip("\ufeff")
+    reader = csv.DictReader(io.StringIO(text), delimiter=";" if ";" in text else ",")
+    return {row["Publicación"]: row for row in reader}
 
 
 def test_without_the_tick_nothing_changes_nor_is_read(client, pg, analyst, pricing, costos) -> None:
@@ -220,10 +291,7 @@ def test_the_panel_the_variations_the_tree_and_the_export_agree_with_the_row(
     plain = client.get(f"{VIEW}/groups", headers=analyst).json()["nodes"]
     assert sum(n["negative_count"] for n in plain) == 0
 
-    text = client.get(f"{VIEW}/items/export", headers=analyst, params=on).text.lstrip("\ufeff")
-    lines = {
-        row["Publicación"]: row for row in csv.DictReader(io.StringIO(text), delimiter=";" if ";" in text else ",")
-    }
+    lines = _exported(client, analyst, **on)
     assert float(lines["MLA1"]["Markup actual"].replace(",", ".")) == _markup(TP_COST)
     assert float(lines["MLA1"]["Costo TP"].replace(",", ".")) == TP_COST
     assert (lines["MLA1"]["Moneda Costo TP"], lines["MLA1"]["Markup sobre"]) == ("ARS", "Costo TP")

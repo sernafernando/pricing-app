@@ -194,9 +194,11 @@ def list_variations(db: Session, item_id: str, markup: Optional[MarkupQuery] = N
         products = dict(zip(item.variation_ids, item.unit_products))
     # The markup c/ SISO of each unit, the ones the list's `markup_siso` range summarizes (pubml-markup-siso).
     siso_units: Mapping[int, UnitMarkup] = {}
+    siso_applies: Mapping[int, bool] = {}
     found = siso_markups(markup.pricing_db, {item_id: item}) if units else None
     if found and item_id in found and len(found[item_id].markup.variations) == len(item.variation_ids):
         siso_units = dict(zip(item.variation_ids, found[item_id].markup.variations))
+        siso_applies = dict(zip(item.variation_ids, found[item_id].unit_applies))
     for sub_row in sub_rows:
         unit = units.get(sub_row["variation_id"])
         sub_row["markup"] = _markup_out(unit) if unit is not None else {"value": None, "reason": STALE_REASON}
@@ -205,4 +207,6 @@ def list_variations(db: Session, item_id: str, markup: Optional[MarkupQuery] = N
             sub_row["costo_tp"] = costo_tp_de_variacion(item.tp, product)
         siso = siso_units.get(sub_row["variation_id"])
         sub_row["markup_siso"] = _markup_out(siso) if siso is not None else {"value": None, "reason": STALE_REASON}
+        if item is not None and markup.tp is not None:  # "Costos TP": the cell says when there is no sell out
+            sub_row["markup_siso"]["applies"] = siso_applies.get(sub_row["variation_id"], False)
     return VariationsResult(sub_rows, _publication_ads(item) if item is not None else None, computed.ads_failed)

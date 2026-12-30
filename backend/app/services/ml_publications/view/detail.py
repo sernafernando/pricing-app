@@ -503,7 +503,7 @@ def _sell_in_out(
     store_id = alcance.stores_por_mla(pricing_db, {mla}).get(mla)
     accumulator = resolver_sell_in_out_batch(
         pricing_db, [product.item_id], date.today(), contextos=[("ml", store_id)]
-    ).markups(product, precio_lista_ml=b.price)
+    ).markups(product, precio_lista_ml=b.price, sobre_costo=None if found.item.tp is None else b.costo_ars)
     accumulator.record(SELL_IN_OUT_KEY, b.limpio)
     payload = accumulator.payload()
     return None if payload is None else payload.model_dump()
