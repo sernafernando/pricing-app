@@ -5,7 +5,8 @@ import { metricasKpiOptions } from './metricasKpiOptions';
 import { BOARD_RESPONSE } from '../../test/visual/metricasMlFixtures';
 
 // The board's KPIs with every toggle off (no publicidad, no "Costos TP"); each test sets its own sell figures.
-const OFF = BOARD_RESPONSE.kpis;
+// No coupons in the period: with them the big figure adds them too (`MetricasKpiStrip.cupones.test.jsx`).
+const OFF = { ...BOARD_RESPONSE.kpis, cupones: null };
 // Costo SI T3 D1: the cost is costo SI; the sell out is added to the profit ("c/ SO"), no sell in.
 // The figures add up like the backend's: 14.120.900,10 + 1.180.000,50 = 15.300.900,60, and 23,4% of the cost.
 const SELL = { ...OFF.sell_in_out, sell_out_pendientes: 0, sell_out_estimados: 0 };

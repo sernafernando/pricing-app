@@ -79,8 +79,8 @@ describe('MetricasKpiStrip with Costos TP', () => {
 
 
 describe('MetricasKpiStrip for a tplink.solo user', () => {
-  // The board drops `total_gauss` for this user: the key is absent, not null.
-  const { total_gauss: _gauss, ...withoutGauss } = OFF;
+  // The board drops the Gauss figures for this user: the keys are absent, not null.
+  const { total_gauss: _gauss, sell_in_out: _sell, cupones: _cupones, ...withoutGauss } = OFF;
   const soloStrip = (tp = TP_KPIS) =>
     render(<MetricasKpiStrip kpis={{ ...withoutGauss, total_tp: tp }} canSeeMargin groupBy="product" tpSolo />);
 
@@ -140,5 +140,76 @@ describe('sin-costo-filtro: the "Sin costo" filter', () => {
   it('keeps the count a plain warning when the page offers no filter', () => {
     strip({ ...OFF, total_tp: TP_KPIS });
     expect(within(cardOf('Total TP')).queryByRole('button')).not.toBeInTheDocument();
+  });
+});
+
+// Owner (30/12): with the TP costs on, the order is the same; Total TP adds the coupons too, never the sell out.
+describe('MetricasKpiStrip with Costos TP and coupons', () => {
+  const conCupones = { value: 3125400.5, incompletos: 0, con_cupones: 3425400.5 };
+
+  it('shows Total TP with its coupons first, the figure without the aportes small, and says it has no sell out', () => {
+    strip({ ...OFF, total_tp: conCupones });
+
+    const card = within(cardOf('Total TP'));
+    expect(card.getByText('$ 3.425.400,50')).toHaveAttribute('data-kpi-value');
+    expect(card.getByTestId('kpi-total-tp-con')).toHaveTextContent(/^c\/ cuponesSin SO$/);
+    expect(card.getByTestId('kpi-total-tp-sin-aportes')).toHaveTextContent('Sin aportes de cupón: $ 3.125.400,50');
+    expect(within(cardOf('Markup promedio')).getByText('24,0%')).toHaveAttribute('data-kpi-value');
+    expect(within(cardOf('Markup promedio')).getByText('Usa el costo TP en las operaciones de la tienda TP-Link')).toBeInTheDocument();
+  });
+
+  it('without aportes on its sales keeps its figure of always, and still says it has no sell out', () => {
+    strip({ ...OFF, total_tp: { value: 3125400.5, incompletos: 0 } });
+
+    const card = within(cardOf('Total TP'));
+    expect(card.getByText('$ 3.125.400,50')).toHaveAttribute('data-kpi-value');
+    expect(card.getByTestId('kpi-total-tp-con')).toHaveTextContent(/^Sin SO$/);
+    expect(card.queryByTestId('kpi-total-tp-sin-aportes')).not.toBeInTheDocument();
+  });
+});
+
+// Owner (30/12): "s.o no aplica está correcto pero cupones sí".
+describe('MetricasKpiStrip for a tplink.solo user with coupons', () => {
+  const { total_gauss: _gauss, sell_in_out: _sell, cupones: _cupones, ...withoutGauss } = OFF;
+  const solo = (figures) =>
+    render(<MetricasKpiStrip kpis={{ ...withoutGauss, costo_tp: 2140000, ...figures }} canSeeMargin groupBy="product" tpSolo />);
+
+  it('shows the total and the markup with coupons first, each with its own change, and who pays them', () => {
+    solo({
+      total_tp: { value: 3125400.5, incompletos: 0, con_cupones: 3425400.5 },
+      cupones_tp: { cupon_aportes: 300000, a_cargo_nuestro: 50000, markup_pct: 160.1, markup_delta_pp: 3.2 },
+    });
+
+    const total = within(cardOf('Total'));
+    expect(total.getByText('$ 3.425.400,50')).toHaveAttribute('data-kpi-value');
+    expect(total.getByTestId('kpi-total-tp-con')).toHaveTextContent(/^c\/ cupones$/);
+    expect(total.getByTestId('kpi-total-tp-sin-aportes')).toHaveTextContent('Sin aportes de cupón: $ 3.125.400,50');
+    const markup = within(cardOf('Markup'));
+    expect(markup.getByText('160,1%')).toHaveAttribute('data-kpi-value');
+    expect(markup.getByTestId('kpi-con-sell-out')).toHaveTextContent(/^c\/ cupones▲ \+3,2 pp$|^c\/ cupones\+3,2 pp$/);
+    expect(markup.getByTestId('kpi-sin-sell-out')).toHaveTextContent(/^Sin aportes de cupón: 21,6%$/);
+    const card = within(cardOf('Cupones'));
+    expect(card.getByTestId('kpi-aportes-cupones')).toHaveTextContent('Aportes$ 300.000,00');
+    expect(card.getByTestId('kpi-a-cargo-cupones')).toHaveTextContent('A cargo nuestro-$ 50.000,00');
+    expect(document.body.textContent).not.toMatch(/TP|SO\b/);
+  });
+
+  it('with nobody paying them keeps its figures of always, and tells what is on us', () => {
+    solo({
+      total_tp: { value: 3125400.5, incompletos: 0 },
+      cupones_tp: { cupon_aportes: 0, a_cargo_nuestro: 50000, markup_pct: 21.6, markup_delta_pp: -1.4 },
+    });
+
+    expect(within(cardOf('Total')).getByText('$ 3.125.400,50')).toHaveAttribute('data-kpi-value');
+    expect(within(cardOf('Markup')).getByText('21,6%')).toHaveAttribute('data-kpi-value');
+    expect(document.body.textContent).not.toMatch(/c\/ cupones|Sin aportes/);
+    expect(within(cardOf('Cupones')).getByTestId('kpi-a-cargo-cupones')).toBeInTheDocument();
+  });
+
+  it('without the coupons permission is the view of before', () => {
+    solo({ total_tp: { value: 3125400.5, incompletos: 0 } });
+
+    expect(document.body.textContent).not.toMatch(/cup[oó]n/i);
+    expect(within(cardOf('Total')).getByText('$ 3.125.400,50')).toHaveAttribute('data-kpi-value');
   });
 });

@@ -1,3 +1,5 @@
+import { couponsOf } from './kpiHeadlines';
+
 export const nounOf = (groupBy) => ({ publication: 'Publicaciones', group: 'Grupos' }[groupBy] ?? 'Productos');
 
 /**
@@ -12,8 +14,8 @@ export function metricasKpiOptions(kpis, { canSeeMargin, groupBy, tpSolo = false
     !tpSolo && { id: 'total_gauss', label: 'Total Gauss' },
     tp && { id: 'total_tp', label: tpSolo ? 'Total' : 'Total TP' },
     { id: 'markup', label: tpSolo ? 'Markup' : 'Markup promedio' },
-    // ml-coupon-campaigns S5b: the total and markup with sell out and coupons (the backend sends them with the profit view only).
-    canSeeMargin && kpis?.cupones && { id: 'cupones', label: 'Cupones' },
+    // Who pays the period's coupons (the backend sends them with the profit view only).
+    couponsOf(kpis, canSeeMargin) && { id: 'cupones', label: 'Cupones' },
     { id: 'rows_with_sales', label: `${nounOf(groupBy)} con ventas` },
     { id: 'ageing', label: 'Ageing promedio' },
     canSeeMargin && kpis?.ads && { id: 'ads', label: 'Publicidad (ML Ads)' },

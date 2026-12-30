@@ -5,6 +5,7 @@ import { calcularRangoPreset } from '../../../utils/dateRangePresets';
 import { markupTone } from '../../../utils/ventasMlTone';
 import { deltaTone, formatDeltaPct, formatDeltaPp, formatPct, formatUnits } from '../../../utils/metricasMlFormat';
 import BoardCard from './BoardCard';
+import { kpiHeadlines } from '../kpiHeadlines';
 import { formatCompactMoney } from './phoneBoard';
 import styles from './MetricasPhone.module.css';
 
@@ -111,40 +112,49 @@ function ActionsMenu({ actions }) {
   );
 }
 
-function Kpi({ label, value, valueTone, note, noteTone }) {
+/** `mark`: what the figure adds ("c/ SO y cupones"), said with it. */
+function Kpi({ label, value, valueTone, mark = null, note, noteTone }) {
   return (
     <div className={styles.kpi}>
       <span className={styles.kpiLabel}>{label}</span>
       <span className={`${styles.kpiValue} ${toneClass(valueTone)}`} data-kpi-value>
         {value}
       </span>
+      {mark && <span className={styles.kpiNote}>{mark}</span>}
       {note && <span className={`${styles.kpiNote} ${toneClass(noteTone)}`}>{note}</span>}
     </div>
   );
 }
 
 /** The six KPI cards of the design, from the same `kpis` as the desktop strip (and the same hidden ones). */
-function KpiGrid({ kpis, canSeeMargin, tpSolo, noun, isVisible, grossLabel }) {
+export function KpiGrid({ kpis, canSeeMargin, tpSolo, noun, isVisible, grossLabel }) {
   if (!kpis) return null;
   const { units, gross, total_gauss: tg, markup, rows_with_sales: withSales, ageing } = kpis;
   const tp = kpis.total_tp ?? null;
+  // With coupons the figures are the strip's big ones, each with the change of that very figure.
+  const headlines = kpiHeadlines(kpis, canSeeMargin);
+  const shown = (headline, plain, delta, couponsDelta) => (headline.coupons ? { value: headline.value, mark: headline.mark, delta: couponsDelta } : { value: plain, mark: null, delta });
+  const total = shown(headlines.total, tg?.value, tg?.delta_pct, headlines.cupones?.total_gauss_delta_pct);
+  const mk = shown(headlines.markup, markup?.value, markup?.delta_pp, headlines.cupones?.markup_delta_pp);
+  const totalTp = headlines.totalTp;
   const delta = (value, format) => ({ note: format(value), noteTone: DELTA_TONES[deltaTone(value)] });
   const cards = [
     isVisible('units') && <Kpi key="units" label="Unidades vendidas" value={formatUnits(units.value)} {...delta(units.delta_pct, formatDeltaPct)} />,
     isVisible('gross') && <Kpi key="gross" label={grossLabel} value={formatCompactMoney(gross.value)} {...delta(gross.delta_pct, formatDeltaPct)} />,
     canSeeMargin && !tpSolo && tg && isVisible('total_gauss') && (
-      <Kpi key="tg" label="Total Gauss" value={formatCompactMoney(tg.value)} valueTone={tg.value < 0 ? 'negative' : null} {...delta(tg.delta_pct, formatDeltaPct)} />
+      <Kpi key="tg" label="Total Gauss" value={formatCompactMoney(total.value)} valueTone={total.value < 0 ? 'negative' : null} mark={total.mark} {...delta(total.delta, formatDeltaPct)} />
     ),
     canSeeMargin && tpSolo && tp && isVisible('total_tp') && (
-      <Kpi key="tp" label="Total" value={formatCompactMoney(tp.value)} valueTone={tp.value < 0 ? 'negative' : null} />
+      <Kpi key="tp" label="Total" value={formatCompactMoney(totalTp.value)} valueTone={totalTp.value < 0 ? 'negative' : null} mark={totalTp.mark} />
     ),
     canSeeMargin && markup && isVisible('markup') && (
       <Kpi
         key="markup"
         label={tpSolo ? 'Markup' : 'Markup promedio'}
-        value={formatPct(markup.value)}
-        valueTone={markupTone(markup.value) === 'negative' ? 'negative' : null}
-        {...delta(markup.delta_pp, formatDeltaPp)}
+        value={formatPct(mk.value)}
+        valueTone={markupTone(mk.value) === 'negative' ? 'negative' : null}
+        mark={mk.mark}
+        {...delta(mk.delta, formatDeltaPp)}
       />
     ),
     isVisible('rows_with_sales') && (
