@@ -198,8 +198,9 @@ def get_base_ventas_query(grupo_by: str, filtros_extra: str = "", vendedores_exc
         group_by = "subcategoria"
         where_not_null = "subcategoria IS NOT NULL"
     else:  # producto
-        select_campos = "CONCAT(codigo, ' - ', descripcion) as nombre, item_id::text as identificador"
-        group_by = "item_id, codigo, descripcion"
+        # Old sales keep the spaces GBP had: same product, one card (each card takes the product's whole offset).
+        select_campos = "CONCAT(TRIM(codigo), ' - ', descripcion) as nombre, item_id::text as identificador"
+        group_by = "item_id, TRIM(codigo), descripcion"
         where_not_null = "item_id IS NOT NULL"
 
     # A line whose cost is NULL (unknown, costo SI) or 0 (legacy unknown: a real cost is never 0) is "sin costo":

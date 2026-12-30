@@ -23,6 +23,7 @@ from app.api.endpoints import (
     rentabilidad_buscar,
     rentabilidad_dashboard,
     rentabilidad_fuera,
+    rentabilidad_tienda_nube,
     ventas_fuera_ml,
     ventas_ml,
     ventas_tienda_nube,
@@ -61,6 +62,8 @@ TABLAS = {tabla for tabla, _, _ in TODAS} | {
     "offset_grupo_filtros",
     "offset_grupo_consumo",
     "offset_individual_consumo",
+    "pricing_constants",
+    "vendedores_excluidos",
 }
 
 
@@ -136,6 +139,7 @@ def _cliente(engine: Engine, monkeypatch: pytest.MonkeyPatch) -> TestClient:
         rentabilidad_buscar,
         rentabilidad_dashboard,
         rentabilidad_fuera,
+        rentabilidad_tienda_nube,
         ventas_fuera_ml,
         ventas_ml,
         ventas_tienda_nube,
@@ -163,7 +167,10 @@ LECTURAS = {
     "/ventas-fuera-ml/top-productos": RANGO,
     "/rentabilidad": FECHAS | {"productos": "501"},
     "/rentabilidad/buscar-productos": FECHAS | {"q": EAN},
+    "/rentabilidad-fuera": FECHAS | {"productos": "501"},
     "/rentabilidad-fuera/buscar-productos": FECHAS | {"q": EAN},
+    "/rentabilidad-tienda-nube": FECHAS | {"productos": "501"},
+    "/rentabilidad-tienda-nube/buscar-productos": FECHAS | {"q": EAN},
 }
 
 
@@ -187,6 +194,21 @@ def _aplicar(db: Session, tablas=TODAS, ahora: datetime = AHORA) -> str:
 
 def test_the_rankings_say_the_same_before_during_and_after(engine: Engine, db: Session, monkeypatch) -> None:
     cliente = _cliente(engine, monkeypatch)
+    # A fixed $100 of the product: counted once, however many rows its codes would make.
+    _alta(
+        db,
+        "offsets_ganancia",
+        id=1,
+        item_id=501,
+        monto=100,
+        tipo_offset="monto_fijo",
+        moneda="ARS",
+        fecha_desde=datetime(2026, 10, 1).date(),
+        estado="activa",
+        aplica_ml=True,
+        aplica_fuera=True,
+        aplica_tienda_nube=True,
+    )
     for n in (1, 2):
         _venta(db, n, SUCIO)
     antes = _lecturas(cliente)
@@ -206,9 +228,11 @@ def test_the_rankings_say_the_same_before_during_and_after(engine: Engine, db: S
 
     assert antes == durante == despues == _lecturas(cliente)
     for path in LECTURAS:
-        filas = antes[path]["cards"] if path == "/rentabilidad" else antes[path]
+        filas = antes[path]["cards"] if "cards" in antes[path] else antes[path]
         assert len(filas) == 1, path
         assert EAN in str(filas) and SUCIO not in str(filas), path
+    for path in ("/rentabilidad", "/rentabilidad-fuera", "/rentabilidad-tienda-nube"):
+        assert antes[path]["totales"]["offset_total"] == 100, path
     assert antes["/ventas-fuera-ml/top-productos"][0]["monto_total"] == 2000
 
 
@@ -345,9 +369,10 @@ def test_it_refuses_when_two_products_would_end_with_the_same_code(engine: Engin
 @pytest.mark.parametrize(
     "tabla", ["", "ml_ventas_metricas", "codigos_gbp_backup_1; DROP TABLE x", f"codigos_gbp_backup_{'1' * 14}"]
 )
-def test_the_undo_only_takes_a_copy_of_this_script(db: Session, tabla: str) -> None:
-    with pytest.raises(limpiar.NoSePuede, match="no es una copia"):
-        limpiar.deshacer(db, tabla)
+def test_the_undo_only_takes_a_copy_of_this_script(engine: Engine, db: Session, tabla: str, capsys) -> None:
+    with pytest.raises(SystemExit):
+        limpiar.main(["--deshacer", tabla], sessionmaker(bind=engine))
+    assert "no es una copia" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize(

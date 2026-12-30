@@ -147,7 +147,7 @@ def get_ventas_tienda_nube_base_query():
     SELECT
         it_transaction as id_operacion,
         item_id,
-        codigo,
+        TRIM(codigo) AS codigo, -- old sales keep the spaces GBP had: same product, one card
         descripcion,
         marca,
         categoria,
@@ -1048,7 +1048,7 @@ def buscar_productos_tienda_nube(
     )
     SELECT DISTINCT
         item_id,
-        TRIM(codigo) AS codigo,
+        codigo,
         descripcion,
         marca,
         categoria
