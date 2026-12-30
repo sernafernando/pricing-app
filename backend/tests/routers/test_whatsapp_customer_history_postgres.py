@@ -750,7 +750,14 @@ class TestCreditNotes:
         _gbp(db, 7910, OCT_27, "362691")
         _in_por_fuera(db, 7910, OCT_27, "362691")
 
-    def test_a_sale_invoiced_again_shows_its_three_documents_and_is_one_purchase(self, ask, grant, reinvoiced):
+    @pytest.mark.parametrize("counted_in_ml", [False, True])
+    def test_a_sale_invoiced_again_shows_its_three_documents_and_is_one_purchase(
+        self, db, ask, grant, reinvoiced, counted_in_ml
+    ):
+        """Also when Métricas leaves the new invoice out because Mercado Libre counts the sale (`ml_reinvoices`): here
+        that sale and its note cancel out, and the new invoice is the purchase."""
+        db.query(VentaFueraOperacion).one().counted_in_ml = counted_in_ml
+        db.flush()
         grant("ml", "fuera")
         ml, fuera = ask("ml"), ask("fuera")
         assert _rows(ml) == [
@@ -765,6 +772,18 @@ class TestCreditNotes:
         assert fuera["rows"][0]["detail"] == ["1 producto", "Reemplaza a la Factura A 0003-00007744"]
         assert _panel(ask, "ml", "fuera") == (362691.0, 1)
         assert (ml["last_purchase"], fuera["last_purchase"]) == (None, "2026-10-27")
+
+    @pytest.mark.parametrize("seller,purchases", [("BETO VENTAS", 0), ("ANA VENTAS", 1)])
+    def test_an_invoice_counted_in_mercado_libre_keeps_its_sellers_limit(
+        self, db, ask, grant, reinvoiced, active_user, seller, purchases
+    ):
+        operation = db.query(VentaFueraOperacion).one()
+        operation.counted_in_ml, operation.vendedor = True, seller
+        grant("ventas_fuera.ver_metricas_pdf")
+        active_user.sm_id = ANA
+        db.commit()
+        page = ask("fuera")
+        assert (page["purchases"], page["total"]) == (purchases, 362691.0 * purchases)
 
     def test_order_minus_one_is_no_order(self, db, ask, grant, reinvoiced):
         """GBP writes -1 in a document without an order: it joins no sale, whatever hangs from that number."""

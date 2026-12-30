@@ -17,7 +17,7 @@ The documents that Pricing issued itself (origin 'pricing', `services/sale_opera
 marker says; the same document from GBP or a PDF is then a control only.
 
 An invoice that repeats a sale Mercado Libre counts (`ml_reinvoices`, `counted_in_ml`) never counts here: the operations
-list still shows it (`vigente`).
+list and the customer's history in WhatsApp still show it (`vigente`).
 
 A document's identity is `(tipo, letra, punto_venta, numero)` (`clave_documento`): the empresa label never splits a
 document (owner: "same invoice numbers, order by order, under 2 different empresas -> everything doubled").
