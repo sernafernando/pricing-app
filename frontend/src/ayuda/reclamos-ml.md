@@ -41,3 +41,6 @@ Reclamos muestra todos los reclamos; Devoluciones al Local muestra solo las devo
 
 **¿Cómo vinculo un reclamo a un RMA?**
 Desde el detalle del reclamo, si no tiene RMA asociado y tenés permiso de gestión, podés ir a crear el caso RMA.
+
+**¿Por qué a un reclamo cerrado le apareció la devolución?**
+MercadoLibre a veces deja de nombrar la devolución en el reclamo aunque la tenga. Ahora la app la pide igual y completa sola las que faltaban. No cambia nada más del reclamo, ni facturas ni stock.

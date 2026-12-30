@@ -63,11 +63,60 @@ def test_what_is_due_and_in_which_order(pg_session):
     row(13, None, related=["return"])  # it lists a return that was never stored
     row(14, None, related=["change"])
     row(15, 35 * HOUR, ret="delivered", intermediate_check=True, reviews=[])
-    row(10, None, status="opened")  # from before, with no notice: the past load, not this
+    row(10, None, status="opened")  # open, never read whole, with no notice and no return
+    row(22, None, status="opened", ret="shipped")  # the same, though it has one
+    row(23, None, ret="delivered")
+    pg_session.query(RmaClaimML).filter_by(claim_id=23).update({"read_at": pending.TO_BE_READ})  # left half read
     pg_session.flush()
     noticed = {1: NOW - HOUR, 2: NOW - 2 * HOUR, 3: NOW - 3 * HOUR, 99: NOW}
-    assert pending.due(pg_session, noticed, NOW) == [99, 1, 3, 17, 16, 11, 5, 15, 4, 13, 19, 21]
+    assert pending.due(pg_session, noticed, NOW) == [99, 1, 3, 23, 17, 16, 11, 5, 15, 4, 10, 13, 19, 21, 22]
     assert pending.last_read(pg_session, {9}) == 2 and pending.last_read(pg_session, set(range(30))) is None
+
+
+@pytest.mark.postgres
+@pytest.mark.parametrize("ret", [None, "pending", "delivered", "expired"])
+@pytest.mark.parametrize("read_at", [None, pending.TO_BE_READ, NOW - timedelta(days=400), NOW - 25 * HOUR])
+@pytest.mark.parametrize("status", ["opened", None, "one ML adds tomorrow"])
+def test_every_claim_that_is_not_closed_is_read_again_without_a_notice(pg_session, status, read_at, ret):
+    """ML closes claims whose notice never came: 9 of 10 open ones asked on 30/12 were closed."""
+    long_ago = NOW - timedelta(days=400)
+    pg_session.add(RmaClaimML(claim_id=1, status=status, read_at=read_at, return_status=ret, created_at=long_ago))
+    pg_session.flush()
+    assert pending.due(pg_session, {}, NOW) == [1]
+
+
+@pytest.mark.postgres
+def test_closed_claims_without_their_return(pg_session, monkeypatch):
+    def row(claim_id, status="closed", reason="item_returned", read_ago=None, ret=None, related=None):
+        read_at = None if read_ago is None else NOW - read_ago
+        pg_session.add(
+            RmaClaimML(
+                claim_id=claim_id,
+                status=status,
+                resolution_reason=reason,
+                read_at=read_at,
+                return_status=ret,
+                related_entities=related,
+            )
+        )
+
+    row(1)  # closed long ago, never read whole
+    row(2, read_ago=HOUR)  # read whole today by the reader that did not ask for it
+    row(3, status="opened")
+    row(4, status="opened", read_ago=HOUR)
+    row(5, ret="delivered")
+    row(6, reason="payment_refunded")
+    row(7, reason="return_expired")  # from the past: the owner said yes to the returned ones only
+    row(8, reason="return_expired", read_ago=30 * HOUR)
+    row(11, reason=None, status="opened", read_ago=HOUR)  # open: it is read whole once a day anyway
+    row(12, reason="coverage_decision")
+    row(9, related=["return"])  # named: read whole, as before
+    row(10)  # just told of: read whole
+    pg_session.flush()
+    assert pending.due(pg_session, {10: NOW}, NOW) == [10, 3, 9]
+    assert pending.closed_without_return(pg_session, but={10, 3, 9}) == [1, 8, 2]
+    monkeypatch.setattr(pending, "PAST_ENDINGS", None)  # what changes if the owner says yes to all of them
+    assert pending.closed_without_return(pg_session, but={10, 3, 9}) == [12, 7, 6, 1, 8, 2]
 
 
 @pytest.mark.postgres
@@ -110,6 +159,15 @@ def job(monkeypatch):
     """A handler over a made-up list of due claims; `answers` says which ones ML answers."""
     state = {"now": NOW, "due": [], "down": set(), "read": [], "stored": {}, "noticed": {}, "spends": timedelta(0)}
     state["no_return"], state["control"] = set(), None
+    state["closed"], state["completed"], state["ml_has"] = [], [], {}
+
+    def complete(claim_id):
+        state["completed"].append(claim_id)
+        state["now"] += state["spends"]
+        outcome = state["ml_has"].get(claim_id, True)
+        if outcome:
+            state["closed"].remove(claim_id)
+        return outcome
 
     def read(claim_id):
         state["read"].append(claim_id)
@@ -130,12 +188,18 @@ def job(monkeypatch):
     monkeypatch.setattr(module.pending.Notices, "read", lambda self, engine, since: state["noticed"])
     monkeypatch.setattr(module.pending, "due", lambda db, noticed, now: list(state["due"]))
     monkeypatch.setattr(module.pending, "last_read", lambda db, but: state["control"])
-    handler = MlClaimsReadHandler(read=read, engine=lambda: None, session_factory=session, now=lambda: state["now"])
+    monkeypatch.setattr(
+        module.pending, "closed_without_return", lambda db, but: [c for c in state["closed"] if c not in but]
+    )
+    handler = MlClaimsReadHandler(
+        read=read, complete=complete, engine=lambda: None, session_factory=session, now=lambda: state["now"]
+    )
     monkeypatch.setattr(handler, "_read_at", state["stored"].get)
 
     def run(spends=timedelta(0), **ctx):
         state["spends"] = spends
         state["read"].clear()
+        state["completed"].clear()
         return handler.run(WorkerContext(deadline=state["now"] + timedelta(minutes=4), **ctx))
 
     state["run"] = run
@@ -152,7 +216,99 @@ def test_each_run_reads_a_few(job):
         "read": PER_RUN,
         "failed": 0,
         "return_unanswered": 0,
+        "no_return": 0,
+        "slowed_down": False,
     }
+
+
+def test_the_closed_ones_fill_only_the_room_the_others_leave(job):
+    job["due"], job["closed"] = list(range(1, 8)), list(range(100, 105))
+    result = job["run"]()
+    assert job["read"] == list(range(1, 8)) and job["completed"] == [100, 101, 102]
+    assert result.success and result.detail["due"] == 12 and result.detail["read"] == PER_RUN
+    job["due"] = list(range(200, 230))
+    job["run"]()
+    assert len(job["read"]) == PER_RUN and job["completed"] == []
+
+
+def test_a_closed_one_without_a_return_is_asked_less_and_less_and_is_no_failure(job):
+    job["closed"], job["ml_has"] = [1, 2, 3, 4], dict.fromkeys([1, 2, 3, 4], False)
+    asked = []
+    for hour in range(24 * 60):
+        result = job["run"]()
+        assert result.success and result.detail["failed"] == 0
+        asked += [hour] * job["completed"].count(1)
+        job["now"] += HOUR
+    waits = [later - before for before, later in zip(asked, asked[1:])]
+    assert asked[:3] == [0, 24, 72] and waits == sorted(waits) and waits[-1] == 24 * 7
+    assert result.detail["return_unanswered"] == 0 and result.detail["no_return"] == 4
+    job["ml_has"] = {}
+    job["now"] += 24 * 7 * HOUR
+    job["run"]()
+    assert job["closed"] == []
+
+
+def test_one_ml_says_has_no_return_is_no_longer_unanswered(job):
+    job["due"], job["no_return"] = [1], {1}
+    assert job["run"]().detail["return_unanswered"] == 1
+    job["due"], job["closed"], job["ml_has"], job["now"] = [], [1], {1: False}, job["now"] + HOUR
+    detail = job["run"]().detail
+    assert (detail["return_unanswered"], detail["no_return"]) == (0, 1)
+
+
+def test_when_ml_asks_to_slow_down_the_run_stops_and_waits(job, monkeypatch):
+    job["due"], slow = list(range(1, 9)), {"at": None}
+    monkeypatch.setattr(
+        module.seriales_claims, "ml_asked_to_slow_down", lambda since: slow["at"] is not None and slow["at"] >= since
+    )
+    slow["at"] = job["now"]
+    result = job["run"]()
+    assert result.success and job["read"] == [1] and result.detail["slowed_down"] is True
+    slow["at"] = None
+    job["now"] += timedelta(minutes=4)
+    assert job["run"]().detail == {"skipped": "ml_asked_to_slow_down"} and job["read"] == []
+    job["now"] += timedelta(minutes=1)
+    assert job["run"]().success and len(job["read"]) == 8
+
+
+@pytest.fixture
+def throttled(job, monkeypatch):
+    """ML answers "too many requests" to every claim in `job["down"]`."""
+    monkeypatch.setattr(
+        module.seriales_claims, "ml_asked_to_slow_down", lambda since: bool(set(job["read"][-1:]) & set(job["down"]))
+    )
+    return job
+
+
+def test_an_endless_slow_down_is_an_outage_and_the_runs_it_skips_say_so_too(throttled):
+    job = throttled
+    job["due"] = job["down"] = list(range(1, 9))
+    outcomes = []
+    for _ in range(120):
+        outcomes.append(job["run"]().success)
+        assert len(job["read"]) <= 1
+        job["now"] += timedelta(minutes=1)
+    assert outcomes.index(False) <= 60 and not any(outcomes[outcomes.index(False) :])
+    job["down"], job["now"] = [], job["now"] + HOUR
+    assert job["run"]().success and len(job["read"]) == 8
+
+
+def test_a_slow_down_while_asking_whether_ml_is_down_counts(job, monkeypatch):
+    job["due"], job["down"], job["control"] = [1, 2, 3], {1, 2, 3}, 50
+    monkeypatch.setattr(module.seriales_claims, "ml_asked_to_slow_down", lambda since: job["read"][-1:] == [50])
+    result = job["run"]()
+    assert job["read"] == [1, 2, 3, 50] and result.detail["slowed_down"] is True
+    job["now"] += timedelta(minutes=1)
+    job["run"]()
+    assert job["read"] == []
+
+
+def test_ml_down_while_completing_the_closed_ones_is_an_outage(job):
+    job["closed"], job["ml_has"] = [1, 2, 3, 4], dict.fromkeys([1, 2, 3, 4], None)
+    result = job["run"]()
+    assert not result.success and job["completed"] == [1, 2, 3]
+    job["ml_has"], job["now"] = {}, job["now"] + HOUR
+    assert job["run"]().success and job["closed"] == []
 
 
 def test_one_that_fails_waits_longer_each_time_and_lets_the_others_go(job):
@@ -312,7 +468,15 @@ def test_a_newer_notice_ends_the_wait(job):
 
 def test_a_claim_that_breaks_the_reader_does_not_stop_the_others(job):
     job["due"], job["raises"] = [1, 2], 1
-    assert job["run"]().detail == {"due": 2, "waiting_retry": 0, "read": 1, "failed": 1, "return_unanswered": 0}
+    assert job["run"]().detail == {
+        "due": 2,
+        "waiting_retry": 0,
+        "read": 1,
+        "failed": 1,
+        "return_unanswered": 0,
+        "no_return": 0,
+        "slowed_down": False,
+    }
     job["run"]()
     assert job["read"] == [2]
 
@@ -336,11 +500,68 @@ def test_only_a_reading_that_was_stored_counts(pg_session):
     assert [handler._read_whole(claim_id) for claim_id in (1, 2, 3)] == ["whole", "failed", "failed"]
 
 
+@pytest.mark.postgres
+def test_a_claim_left_to_be_read_again_was_not_read_whole(pg_session):
+    @contextmanager
+    def session():
+        with Session(pg_session.get_bind()) as own:
+            yield own
+            own.commit()
+
+    def half(claim_id):
+        with session() as own:
+            own.query(RmaClaimML).update({"read_at": pending.TO_BE_READ})
+        return SimpleNamespace(return_unanswered=True)
+
+    pg_session.add(RmaClaimML(claim_id=1))
+    pg_session.commit()
+    assert MlClaimsReadHandler(read=half, session_factory=session)._read_whole(1) == "unanswered"
+
+
+@pytest.mark.postgres
+def test_a_closed_claim_gets_its_return_and_keeps_the_rest(pg_session, monkeypatch):
+    long_ago = datetime(2026, 5, 1, tzinfo=UTC)
+    pg_session.add(
+        RmaClaimML(
+            claim_id=1, status="closed", resolution_reason="item_returned", detail_title="Stored", updated_at=long_ago
+        )
+    )
+    pg_session.commit()
+
+    @contextmanager
+    def session():
+        with Session(pg_session.get_bind()) as own:
+            yield own
+            own.commit()
+
+    reader = module.seriales_claims
+    monkeypatch.setattr(reader, "get_background_db", session)
+    answer = {"id": 7, "status": "delivered", "shipments": [{"shipment_id": 9, "status": "delivered"}]}
+    monkeypatch.setattr(reader, "_fetch_return", lambda client, claim_id: answer)
+    assert pending.closed_without_return(pg_session, but=set()) == [1]
+    assert reader.complete_missing_return(1) is True
+    pg_session.expire_all()
+    row = pg_session.query(RmaClaimML).one()
+    assert (row.return_status, row.return_data["return_id"], row.detail_title) == ("delivered", 7, "Stored")
+    assert row.updated_at == long_ago
+    assert pending.closed_without_return(pg_session, but=set()) == []
+    assert pending.due(pg_session, {}, NOW) == []  # it ended: there is nothing to follow
+    row.return_status = None
+    pg_session.commit()
+    answer["status"] = "shipped"
+    assert reader.complete_missing_return(1) is True
+    pg_session.expire_all()
+    assert pending.due(pg_session, {}, NOW) == [1]  # on its way: followed until it ends
+
+
 def test_it_reads_with_the_reader_of_the_screens(monkeypatch):
     asked = []
     monkeypatch.setattr(module.seriales_claims, "_enrich_claim_via_http", asked.append)
     MlClaimsReadHandler()._read(7)
     assert asked == ["7"]
+    monkeypatch.setattr(module.seriales_claims, "complete_missing_return", asked.append)
+    MlClaimsReadHandler()._complete(8)
+    assert asked == ["7", 8]
 
 
 def test_it_stops_when_the_worker_does(job):

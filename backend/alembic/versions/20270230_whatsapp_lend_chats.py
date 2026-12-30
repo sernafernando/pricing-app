@@ -14,7 +14,7 @@ The downgrade deletes the loans of a whole line (their table required a customer
 read-only, and a lent chat no longer shows what left by another line (each message stays in its own line's chat).
 
 Revision ID: 20270230_whatsapp_lend_chats
-Revises: 20270228_customer_phone_index
+Revises: 20270227_whatsapp_quick_replies
 """
 
 from typing import Sequence, Union
@@ -23,7 +23,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "20270230_whatsapp_lend_chats"
-down_revision: Union[str, None] = "20270228_customer_phone_index"
+down_revision: Union[str, None] = "20270227_whatsapp_quick_replies"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

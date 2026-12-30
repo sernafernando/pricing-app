@@ -1,7 +1,7 @@
 """Mail templates (owner 17/12): a subject and a plain text with `{placeholders}`, as the RRHH sanctions' texts.
 
 Private to who created it until it has assignments: then the users and roles in `mail_template_assignments` (one of
-the two per row) use it too. Who may see and change what: `app.services.mail.templates`.
+the two per row) use it too. Who may see and change what: `app.services.shared_texts`.
 """
 
 from sqlalchemy import CheckConstraint, Column, DateTime, ForeignKey, Index, Integer, String, Text, text

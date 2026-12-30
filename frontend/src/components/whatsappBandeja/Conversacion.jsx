@@ -549,6 +549,9 @@ export default function Conversacion({ chatId, ahora, fila = null, onCambio, onV
         {puedeResponder && edicion && (
           <EditarMensaje
             key={edicion.id}
+            chatId={chatId}
+            nombre={detalle?.chat?.nombre}
+            cliente={detalle?.chat?.cliente}
             mensaje={edicion}
             esTelefono={esTelefono}
             guardando={guardando}
@@ -567,6 +570,8 @@ export default function Conversacion({ chatId, ahora, fila = null, onCambio, onV
               cita={cita}
               esTelefono={esTelefono}
               vendedorAjeno={detalle.cliente_de_otro_vendedor || null}
+              nombre={detalle.chat?.nombre}
+              cliente={detalle.chat?.cliente}
               maxMb={detalle.adjunto_max_mb ?? undefined}
               onQuitarCita={(id) => setCita((actual) => (actual?.id === id ? null : actual))}
               onEnviado={enviado}
