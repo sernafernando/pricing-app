@@ -2,7 +2,7 @@
 bought por fuera, on Mercado Libre and Tienda Nube, their orders not invoiced yet and their guarantees.
 
 Who sees what: reading the chat adds no permission. Each source (`SOURCES`) is offered only to who may already open its
-own screen, with that screen's limits (`visible_sources`): the seller scope of por fuera and of the sales loaded in
+own screen, with that screen's limits (`access`): the seller scope of por fuera and of the sales loaded in
 Pricing, the brands of a PM on Mercado Libre. A `tplink.solo` user gets neither por fuera nor Mercado Libre.
 
 How each one joins the customer, and what is not certain (`doubt`: shown apart, never added):
