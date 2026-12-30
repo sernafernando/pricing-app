@@ -24,6 +24,7 @@ from app.services.ml_ventas_desglose.breakdown_service import (
 from app.services.ml_ventas_desglose.flex_cancelado import (
     SituacionVenta,
     cancelados_de_etiquetas,
+    envios_cancelados_sin_entregar,
     envios_flex_cancelados,
     fecha_visita_ml,
     situacion_de_venta,
@@ -246,3 +247,21 @@ class TestTheRestStaysAsToday:
         assert antes[0] > D("4000")  # it still carries its (share of the) bonus
         if caso in ("delivered", "live sibling"):
             assert antes[2] == D("0")
+
+
+def test_the_parcel_is_out_whatever_happened_with_the_money(db) -> None:
+    """Covered by ML it counts as a sale, but the parcel has to come back the same. Delivered, or with a live order in
+    the shipment, it does not."""
+    seed_capture(db)
+    _cancelar(db, ORDER_ID)
+    db.query(MlOrdersOps).filter_by(order_id=ORDER_ID).update({"covered_by_marketplace": True})
+    db.commit()
+    assert envios_flex_cancelados(db, [SHIPMENT_ID]) == {}
+    [fila] = envios_cancelados_sin_entregar(db, [SHIPMENT_ID, None]).values()
+    assert (fila.envio.shipment_id, [o.order_id for o in fila.ordenes]) == (SHIPMENT_ID, [ORDER_ID])
+
+    _hermana(db)
+    assert envios_cancelados_sin_entregar(db, [SHIPMENT_ID]) == {}
+
+    _cancelar(db, ORDER_ID, HERMANA, estado="delivered")
+    assert envios_cancelados_sin_entregar(db, [SHIPMENT_ID]) == {}

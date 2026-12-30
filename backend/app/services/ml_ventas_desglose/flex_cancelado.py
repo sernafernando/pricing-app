@@ -80,9 +80,15 @@ class EnvioFlexCancelado:
         return self.decision if self.decision is not None else self.visita_ml is not None
 
 
-def envios_flex_cancelados(db: Session, shipping_ids: Iterable[Optional[int]]) -> Dict[int, EnvioFlexCancelado]:
-    """The shipments of `shipping_ids` that are Flex and whose orders are ALL cancelled and not delivered. One live
-    order in the shipment and the trip was needed anyway: it is not here. Bulk, and one query when none is cancelled."""
+@dataclass(frozen=True)
+class EnvioSinEntregar:
+    envio: Any
+    ordenes: List[Any]
+
+
+def envios_cancelados_sin_entregar(db: Session, shipping_ids: Iterable[Optional[int]]) -> Dict[int, EnvioSinEntregar]:
+    """The shipments of `shipping_ids` that are Flex, whose orders are ALL cancelled and that ML does not have as
+    delivered: where the PARCEL is, whatever happened with the money. Bulk, and one query when none is cancelled."""
     ids = sorted({s for s in shipping_ids if s is not None})
     if not ids:
         return {}
@@ -95,13 +101,21 @@ def envios_flex_cancelados(db: Session, shipping_ids: Iterable[Optional[int]]) -
     ordenes = {sid: filas for sid, filas in ordenes.items() if all(o.status == CANCELADA for o in filas)}
     if not ordenes:
         return {}
-
-    envios = (
-        db.query(MlShipmentOps.shipment_id, MlShipmentOps.status, MlShipmentOps.raw_shipment)
-        .filter(MlShipmentOps.shipment_id.in_(sorted(ordenes)), MlShipmentOps.logistic_type == MODO_SELF_SERVICE)
-        .all()
+    envios = db.query(MlShipmentOps.shipment_id, MlShipmentOps.status, MlShipmentOps.raw_shipment).filter(
+        MlShipmentOps.shipment_id.in_(sorted(ordenes)),
+        MlShipmentOps.logistic_type == MODO_SELF_SERVICE,
+        MlShipmentOps.status.is_distinct_from(ENTREGADO),
     )
-    order_ids = [o.order_id for envio in envios for o in ordenes[envio.shipment_id]]
+    return {envio.shipment_id: EnvioSinEntregar(envio, ordenes[envio.shipment_id]) for envio in envios}
+
+
+def envios_flex_cancelados(db: Session, shipping_ids: Iterable[Optional[int]]) -> Dict[int, EnvioFlexCancelado]:
+    """`envios_cancelados_sin_entregar` whose money was all given back: what counts nothing. One live order in the
+    shipment and the trip was needed anyway: it is not here."""
+    sin_entregar = envios_cancelados_sin_entregar(db, shipping_ids)
+    if not sin_entregar:
+        return {}
+    order_ids = [o.order_id for fila in sin_entregar.values() for o in fila.ordenes]
     pagos: Dict[int, List[Any]] = {}
     for pago in db.query(
         MlPaymentOps.order_id, MlPaymentOps.transaction_amount, MlPaymentOps.transaction_amount_refunded
@@ -109,17 +123,17 @@ def envios_flex_cancelados(db: Session, shipping_ids: Iterable[Optional[int]]) -
         pagos.setdefault(pago.order_id, []).append(pago)
 
     en_regla = [
-        envio
-        for envio in envios
+        fila.envio
+        for fila in sin_entregar.values()
         if all(
             situacion_de_venta(
                 estado_orden=o.status,
                 cubierta_por_ml=o.covered_by_marketplace,
                 reembolsada_entera=reembolso_entero(pagos.get(o.order_id, [])),
-                estado_envio=envio.status,
+                estado_envio=fila.envio.status,
             )
             is SituacionVenta.CANCELADA_SIN_ENTREGAR
-            for o in ordenes[envio.shipment_id]
+            for o in fila.ordenes
         )
     ]
     decisiones = dict(
