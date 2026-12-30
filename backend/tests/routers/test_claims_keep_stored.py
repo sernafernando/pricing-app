@@ -26,6 +26,7 @@ def _answers(status: str = "opened", **changes) -> dict:
             "status": status,
             "reason_id": "PDD1",
             "resource_id": 2000000000000001,
+            "resource": "order",
             "related_entities": ["return", "change"],
             "players": [{"role": "respondent", "available_actions": [{"action": "refund", "mandatory": True}]}],
             "last_updated": "2026-12-01T10:00:00.000-03:00",
@@ -287,6 +288,25 @@ def test_when_another_has_to_act_it_stays(ml, db):
     assert _row(db).action_responsible == "mediator" and _row(db).nearest_due_date == "2026-12-09"
 
 
+@pytest.mark.parametrize("call", ["returns", "reviews"])
+def test_only_a_whole_reading_is_marked(ml, db, call):
+    ml(**{call: 502})
+    assert _row(db).read_at is None
+    ml()
+    first = _row(db).read_at
+    assert first is not None and _row(db).resource_type == "order"
+    ml(**{call: 502})
+    assert _row(db).read_at == first
+    ml()
+    assert _row(db).read_at > first
+
+
+def test_a_claim_without_return_is_read_whole(ml, db):
+    claim = {**_answers()[""], "related_entities": []}
+    ml(**{"": claim})
+    assert _row(db).read_at is not None
+
+
 @pytest.mark.parametrize(
     "reason, category",
     [
@@ -299,3 +319,10 @@ def test_when_another_has_to_act_it_stays(ml, db):
 def test_the_reading_gives_the_category_the_screen_filters_by(ml, db, reason, category):
     ml(**{"": {**_answers()[""], "reason_id": reason}})
     assert _row(db).reason_category == category
+
+
+def test_the_sync_button_says_whether_it_is_an_order_or_a_shipment():
+    from app.routers.claims_dashboard import _parse_search_claim
+
+    assert _parse_search_claim({"id": 1, "resource": "shipment", "resource_id": 5})["resource_type"] == "shipment"
+    assert _parse_search_claim({"id": 1})["resource_type"] is None

@@ -623,9 +623,11 @@ def _save_claim_to_cache(
     expected_res_data: Optional[list] = None,
     messages_data: Optional[dict] = None,
     affects_rep_data: Optional[dict] = None,
+    read_at: Optional[datetime] = None,
 ) -> None:
     """
     Upsert a ClaimML + raw data into the rma_claims_ml local cache table.
+    `read_at`: when the reading started, only if it was whole; without it the row keeps the one it has.
     What ML did not answer (None) never erases what is stored: `claim` is completed with it, so the screen shows it too.
     Uses a separate session so it doesn't interfere with the request's session.
     """
@@ -649,6 +651,7 @@ def _save_claim_to_cache(
                     claim.related_entities = existing.related_entities
                 raw_claim = raw_claim or existing.raw_claim
                 raw_detail = raw_detail or existing.raw_detail
+                read_at = read_at or existing.read_at
                 if existing.reason_id == claim.reason_id:
                     raw_reason = raw_reason or existing.raw_reason
 
@@ -757,6 +760,8 @@ def _save_claim_to_cache(
                 "has_incentive": claim.has_incentive,
                 "ml_date_created": claim.date_created,
                 "ml_last_updated": claim.last_updated,
+                "resource_type": (raw_claim or {}).get("resource"),
+                "read_at": read_at,
                 "raw_claim": raw_claim,
                 "raw_detail": raw_detail,
                 "raw_reason": raw_reason,
@@ -867,6 +872,7 @@ def _enrich_claim_via_http(claim_id: str, _max_retries: int = 2) -> Optional[Cla
 
 def _enrich_claim_via_http_attempt(claim_id: str) -> Optional[ClaimML]:
     """Single attempt to enrich a claim. Raises on timeout/connection errors."""
+    started = datetime.now(timezone.utc)
     try:
         with httpx.Client(timeout=_HTTPX_TIMEOUT) as client:
             # 1. Claim base data (required — if this fails, abort)
@@ -907,6 +913,11 @@ def _enrich_claim_via_http_attempt(claim_id: str) -> Optional[ClaimML]:
             )
             logger.info("[claims] Built ClaimML %s OK", claim_id)
 
+            has_reviews = return_data is not None and _names_entity(return_data, "reviews")
+            whole = (return_data is not None or not _names_entity(claim_data, "return")) and (
+                not has_reviews or return_data.get("reviews") is not None
+            )
+
             # Save to local cache (fire-and-forget: uses its own session)
             _save_claim_to_cache(
                 claim,
@@ -918,6 +929,7 @@ def _enrich_claim_via_http_attempt(claim_id: str) -> Optional[ClaimML]:
                 expected_res_data=expected_res_data,
                 messages_data=messages_data,
                 affects_rep_data=affects_rep_data,
+                read_at=started if whole else None,
             )
 
             # Save messages to cache (only if we got messages)
