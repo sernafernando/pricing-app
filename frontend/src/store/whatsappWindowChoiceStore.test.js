@@ -74,7 +74,7 @@ describe('floating window choice', () => {
     api.put.mockReturnValueOnce(first.promise);
     const one = choice().setFloating(false);
     const two = choice().setFloating(true);
-    await Promise.resolve();
+    await vi.waitFor(() => expect(api.put).toHaveBeenCalled());
     expect(api.put).toHaveBeenCalledTimes(1);
     first.reject(new Error('red'));
     await Promise.all([one, two]);
@@ -176,5 +176,21 @@ describe('floating window choice', () => {
     await again;
     expect(choice()).toMatchObject({ floating: false, size: { width: 520, height: 700 } });
     await vi.waitFor(() => expect(api.put).toHaveBeenLastCalledWith(URL, sized(false, 520, 700)));
+  });
+
+  it('what could not be read is read before saving, so nothing of the account is overwritten', async () => {
+    api.get.mockRejectedValueOnce(new Error('red')).mockResolvedValue({ data: sized(false, 520, 700) });
+    await choice().load();
+    expect(await choice().setSize({ width: 600 })).toBe(true);
+    expect(api.put.mock.calls).toEqual([[URL, sized(false, 600, 700)]]);
+    expect(choice()).toMatchObject({ floating: false, size: { width: 600, height: 700 } });
+  });
+
+  it('and if it still can not be read, nothing is saved', async () => {
+    api.get.mockRejectedValue(new Error('red'));
+    await choice().load();
+    expect(await choice().setFloating(false)).toBe(false);
+    expect(choice().floating).toBe(true);
+    expect(api.put).not.toHaveBeenCalled();
   });
 });

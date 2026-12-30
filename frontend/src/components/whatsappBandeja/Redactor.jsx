@@ -48,10 +48,10 @@ const conArchivos = (dt) => dt?.types && [...dt.types].includes('Files');
  */
 export default function Redactor({ chatId, cita, esTelefono, vendedorAjeno, onQuitarCita, onEnviado, onIncierto, maxMb = MAX_MB, enPausa = false, nombre, cliente }) {
   const borrador = useChatDrafts((s) => s.of(chatId));
-  const { file: archivo, status: estado, notice: aviso, canRetry: reintentable, confirmed: confirmado, progress: progreso } = borrador;
+  const { file: archivo, status: estado, notice: aviso, canRetry: reintentable, question: pregunta, progress: progreso } = borrador;
   const { of, change, report } = useChatDrafts.getState();
   const guardar = (cambio) => change(chatId, cambio);
-  const [pregunta, setPregunta] = useState(null); // the other seller's name while asking
+  const [confirmado, setConfirmado] = useState(false); // until the chat is opened again
   const [arrastrando, setArrastrando] = useState(false);
   const [compartiendo, setCompartiendo] = useState(false);
   const selector = useRef(null);
@@ -151,7 +151,7 @@ export default function Redactor({ chatId, cita, esTelefono, vendedorAjeno, onQu
     if (intento?.citaId !== citaId || intento?.archivo !== archivo) intento = { id: nuevoId(), citaId, archivo };
     guardar({ attempt: intento });
     if (vendedorAjeno && !confirmar) {
-      setPregunta(vendedorAjeno);
+      guardar({ question: vendedorAjeno });
       return;
     }
     guardar({ sending: intento.id, status: 'enviando', notice: null, progress: archivo ? 0 : null });
@@ -178,7 +178,7 @@ export default function Redactor({ chatId, cita, esTelefono, vendedorAjeno, onQu
         // The box is read-only while sending, so clearing it never drops text typed after "Enviar".
         // 202: WhatsApp took it but the copy is not stored yet; the 5-minute reconcile brings it.
         const nota = status === 202 ? 'Enviado. Aparece en el chat en unos minutos.' : null;
-        if (!contar((b) => ({ ...emptyDraft, quote: b.quote, confirmed: b.confirmed, status: 'enviado', notice: nota }))) return;
+        if (!contar((b) => ({ ...emptyDraft, quote: b.quote, status: 'enviado', notice: nota }))) return;
         setIncomplete(false);
         filled.clear();
         onQuitarCita(citaId);
@@ -189,8 +189,8 @@ export default function Redactor({ chatId, cita, esTelefono, vendedorAjeno, onQu
         // W1: `{codigo, vendedor, detail}` at the body's root.
         const info = e?.response?.data;
         if (status === 409 && info?.codigo === 'cliente_de_otro_vendedor') {
-          if (!contar({ sending: null, progress: null, status: null })) return; // nothing was sent and the client_id is still free
-          setPregunta(info.vendedor || 'otro vendedor');
+          // Nothing was sent and the client_id is still free. Asked on coming back if the chat was left.
+          contar({ sending: null, progress: null, status: null, question: info.vendedor || 'otro vendedor' });
           return;
         }
         const fallo = (notice, canRetry = false) => contar({ sending: null, progress: null, status: 'error', notice, canRetry });
@@ -208,8 +208,8 @@ export default function Redactor({ chatId, cita, esTelefono, vendedorAjeno, onQu
   };
 
   const escribirIgual = () => {
-    setPregunta(null);
-    guardar({ confirmed: true });
+    guardar({ question: null });
+    setConfirmado(true);
     enviar(true);
   };
 
@@ -380,7 +380,7 @@ export default function Redactor({ chatId, cita, esTelefono, vendedorAjeno, onQu
               : ''}
         </p>
       )}
-      <PreguntaAjeno vendedor={pregunta} onCancelar={() => setPregunta(null)} onEscribir={escribirIgual} />
+      <PreguntaAjeno vendedor={pregunta} onCancelar={() => guardar({ question: null })} onEscribir={escribirIgual} />
       <ModalTesla
         isOpen={managing !== null}
         onClose={() => setManaging(null)}
@@ -398,7 +398,7 @@ export default function Redactor({ chatId, cita, esTelefono, vendedorAjeno, onQu
           citaId={cita?.id ?? null}
           vendedorAjeno={confirmado ? null : vendedorAjeno}
           confirmado={confirmado}
-          onConfirmado={() => guardar({ confirmed: true })}
+          onConfirmado={() => setConfirmado(true)}
           onIncierto={onIncierto}
           onCerrar={() => setCompartiendo(false)}
           onEnviado={(mensaje) => {

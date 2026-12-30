@@ -27,21 +27,45 @@ const fresh = () => ({
   ticked: false, // the user changed the tick here: a slower answer does not undo it
   resized: {}, // the sides the user changed here, same
   changes: 0,
-  loading: null,
+  loading: null, // the read, on its way or done; resolves to whether it could be read
   queue: Promise.resolve(), // one save at a time, so the account ends with the last one
 });
 let session = fresh(); // of the logged in user
 
 export const useWhatsappWindowChoice = create((set, get) => {
+  const read = () => {
+    const mine = session;
+    mine.loading ??= mlPublicationsPresetsAPI
+      .getLayout(VIEW)
+      .then((layout) => {
+        if (mine !== session) return false;
+        const account = fromLayout(layout);
+        mine.saved = account.floating;
+        set((now) => ({
+          floating: mine.ticked ? now.floating : account.floating,
+          size: { ...account.size, ...mine.resized },
+        }));
+        return true;
+      })
+      .catch(() => {
+        mine.loading = null;
+        return false;
+      });
+    return mine.loading;
+  };
+
   /** Saves what is chosen now. Resolves to whether it was saved; if not, the tick goes back to what the account has. */
   const save = () => {
     const mine = session;
     mine.changes += 1;
     const change = mine.changes;
-    const { floating, size } = get();
     const saving = mine.queue.then(async () => {
       if (mine !== session) return false;
       try {
+        // The whole layout is saved: without knowing the account's, the rest of it would be lost.
+        if (!mine.loading && !(await read())) throw new Error('unread');
+        if (mine !== session) return false;
+        const { floating, size } = get();
         await mlPublicationsPresetsAPI.saveLayout(VIEW, toLayout({ floating, size }));
         mine.saved = floating;
         return true;
@@ -62,25 +86,14 @@ export const useWhatsappWindowChoice = create((set, get) => {
     size: {}, // { width?, height? } in px
 
     /** Reads it from the account, once per user; a failure is asked again next time. */
-    load: () => {
+    load: async () => {
       const mine = session;
-      mine.loading ??= mlPublicationsPresetsAPI
-        .getLayout(VIEW)
-        .then((layout) => {
-          if (mine !== session) return;
-          const account = fromLayout(layout);
-          const touched = mine.ticked || Object.keys(mine.resized).length > 0;
-          if (!mine.ticked) mine.saved = account.floating;
-          set((now) => ({
-            floating: mine.ticked ? now.floating : account.floating,
-            size: { ...account.size, ...mine.resized },
-          }));
-          if (touched) save(); // what was saved meanwhile did not know the rest
-        })
-        .catch(() => {
-          mine.loading = null;
-        });
-      return mine.loading;
+      if (mine.loading) {
+        await mine.loading;
+        return;
+      }
+      const known = await read();
+      if (known && mine === session && mine.changes > 0) save(); // what was saved meanwhile did not know the rest
     },
 
     setFloating: (floating) => {

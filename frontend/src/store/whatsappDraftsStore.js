@@ -16,7 +16,7 @@ export const emptyDraft = {
   status: null, // null | enviando | enviado | error
   notice: null,
   canRetry: false,
-  confirmed: false, // "Escribir igual" to another seller's customer
+  question: null, // the other seller's name while asking whether to write to their customer
 };
 
 export const useChatDrafts = create((set, get) => ({

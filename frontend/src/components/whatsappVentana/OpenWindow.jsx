@@ -16,7 +16,7 @@ import styles from './WhatsappWindow.module.css';
 /** The window while it is open: the inbox's own list or one of its chats, one at a time. Minimized, the chat stays
  * mounted and live, but nothing that comes in is told as read. */
 export default function OpenWindow() {
-  const { chatId, minimized, show, close, setMinimized } = useWhatsappWindow();
+  const { chatId, minimized, show, leave, close, setMinimized } = useWhatsappWindow();
   const { size, setSize } = useWhatsappWindowChoice();
   const navigate = useNavigate();
   const [now] = useState(() => new Date());
@@ -82,7 +82,7 @@ export default function OpenWindow() {
               onVisto={chats.visto}
               onNoLeido={(id) => {
                 chats.noLeido(id);
-                show(); // open, it would be seen again
+                leave(id); // open, it would be seen again
               }}
               onElegir={show}
               onVolver={() => show()}

@@ -111,7 +111,7 @@ beforeEach(() => {
     if (url === '/ml-publications/layouts/whatsapp_ventana') return { data: server.choice };
     const [, id, messages] = url.match(/^\/whatsapp\/chats\/(\d+)(\/mensajes)?$/) ?? [];
     if (messages) return { data: { items: server.messages[id], hay_mas: false } };
-    if (id) return { data: { chat: server.chats.find((c) => c.chat_id === Number(id)), cliente: null, otros_chats: [], puede_responder: true } };
+    if (id) return { data: { chat: server.chats.find((c) => c.chat_id === Number(id)), cliente: null, otros_chats: [], puede_responder: true, cliente_de_otro_vendedor: server.seller } };
     throw new Error(url);
   });
   api.put.mockImplementation(async (_, body) => ({ data: body }));
@@ -250,6 +250,30 @@ describe('the window', () => {
     await waitFor(() => expect(inWin().queryByLabelText(/sin leer$/)).toBeNull());
   });
 
+  it('marked unread, the chat goes back to the list; if the user is elsewhere by then, they stay there', async () => {
+    mount();
+    await openWith(1);
+    click('Marcar como no leído');
+    expect(await inWin().findByRole('button', { name: /Lucía/ })).toBeInTheDocument();
+    expect(useWhatsappWindow.getState().chatId).toBeNull();
+
+    for (const [leave, stays] of [
+      [() => show(2), { open: true, chatId: 2, minimized: false }],
+      [() => click('Minimizar'), { open: true, chatId: null, minimized: true }],
+      [() => click('Cerrar'), { open: false, chatId: null, minimized: false }],
+    ]) {
+      const slow = deferred();
+      await openWith(1);
+      api.put.mockImplementation((url, body) => (url.endsWith('/unread') ? slow.promise : Promise.resolve({ data: body })));
+      click('Marcar como no leído');
+      await waitFor(() => expect(api.put).toHaveBeenCalledWith('/whatsapp/chats/1/unread', null, expect.anything()));
+      leave();
+      await act(async () => slow.resolve({ data: null }));
+      expect(useWhatsappWindow.getState()).toMatchObject(stays);
+      api.put.mockClear();
+    }
+  });
+
   it('closing the session, or another user, leaves nothing of the chat', async () => {
     mount();
     await openWith(1);
@@ -330,6 +354,42 @@ describe('what is written in each chat', () => {
     fireEvent.click(await inWin().findByRole('button', { name: 'Reintentar' }));
     await waitFor(() => expect(api.post).toHaveBeenCalledTimes(2));
     expect(api.post.mock.calls[1][1].client_id).toBe(api.post.mock.calls[0][1].client_id);
+  });
+
+  it("another seller's customer, known after leaving the chat: it is asked on coming back", async () => {
+    const slow = deferred();
+    api.post.mockReturnValueOnce(slow.promise);
+    mount();
+    await openWith(1);
+    await write('Para Martín');
+    click('Enviar');
+    show(2);
+    const data = { codigo: 'cliente_de_otro_vendedor', vendedor: 'Carla Demo' };
+    await act(async () => slow.reject(Object.assign(new Error('409'), { response: { status: 409, data } })));
+    expect(screen.queryByText(/Este cliente es de/)).toBeNull();
+    show(1);
+    expect(await screen.findByText(/Este cliente es de/)).toHaveTextContent('Carla Demo');
+    fireEvent.click(screen.getByRole('button', { name: 'Escribir igual' }));
+    await waitFor(() => expect(api.post).toHaveBeenCalledTimes(2));
+    expect(api.post.mock.calls[1][1]).toMatchObject({ texto: 'Para Martín', confirmar_cliente_ajeno: true });
+  });
+
+  it('"Escribir igual" is for as long as the chat is open, not for later', async () => {
+    server.seller = 'Carla Demo';
+    mount();
+    await openWith(1);
+    await write('Uno');
+    click('Enviar');
+    fireEvent.click(await screen.findByRole('button', { name: 'Escribir igual' }));
+    await waitFor(() => expect(api.post).toHaveBeenCalledTimes(1));
+    show(2);
+    await waitFor(async () => expect(await box()).toHaveValue(''));
+    show(1);
+    await inWin().findByText('¿Tienen stock?');
+    await write('Dos');
+    click('Enviar');
+    expect(await screen.findByRole('button', { name: 'Escribir igual' })).toBeInTheDocument();
+    expect(api.post).toHaveBeenCalledTimes(1);
   });
 
   it('a send of the user before says nothing to the next one', async () => {
