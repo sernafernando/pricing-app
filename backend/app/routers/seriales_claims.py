@@ -931,6 +931,7 @@ def _enrich_claim_via_http_attempt(claim_id: str) -> Optional[ClaimML]:
                 affects_rep_data=affects_rep_data,
                 read_at=started if whole else None,
             )
+            claim.return_unanswered = not whole
 
             # Save messages to cache (only if we got messages)
             if messages_data:

@@ -326,3 +326,11 @@ def test_the_sync_button_says_whether_it_is_an_order_or_a_shipment():
 
     assert _parse_search_claim({"id": 1, "resource": "shipment", "resource_id": 5})["resource_type"] == "shipment"
     assert _parse_search_claim({"id": 1})["resource_type"] is None
+
+
+@pytest.mark.parametrize("call, unanswered", [("returns", True), ("reviews", True), ("detail", False)])
+def test_the_reading_says_when_the_return_or_its_review_was_not_answered(ml, db, call, unanswered):
+    ml()
+    ml(**{call: 502})
+    claim = claims._enrich_claim_via_http(CLAIM)
+    assert claim.return_unanswered is unanswered and "return_unanswered" not in claim.model_dump()

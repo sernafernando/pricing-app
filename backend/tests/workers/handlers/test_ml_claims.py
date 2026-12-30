@@ -1,0 +1,354 @@
+"""`ml_claims.read`: which claims are due, and what happens when ML does not answer."""
+
+from __future__ import annotations
+
+from contextlib import contextmanager
+from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
+
+import pytest
+from sqlalchemy.orm import Session
+
+from app.models.rma_claim_ml import RmaClaimML
+from app.services.ml_claims import pending
+from app.workers.context import WorkerContext
+from app.workers.handlers import ml_claims as module
+from app.workers.handlers.ml_claims import PER_RUN, MlClaimsReadHandler
+from tests.services.sell._schema import throwaway_schema
+
+NOW = datetime(2027, 1, 10, 12, 0, tzinfo=UTC)
+HOUR = timedelta(hours=1)
+
+
+@pytest.fixture
+def pg_session():
+    with throwaway_schema("ml_claims", [RmaClaimML.__table__]) as engine, Session(engine) as session:
+        yield session
+
+
+@pytest.mark.postgres
+def test_what_is_due_and_in_which_order(pg_session):
+    def row(claim_id, read_ago, status="closed", ret=None, created=NOW, related=None, **data):
+        read_at = None if read_ago is None else NOW - read_ago
+        pg_session.add(
+            RmaClaimML(
+                claim_id=claim_id,
+                status=status,
+                read_at=read_at,
+                return_data=None if ret is None else {"status": ret, **data},
+                return_status=ret,
+                related_entities=related,
+                created_at=created,
+            )
+        )
+
+    row(1, 2 * HOUR)  # a newer notice
+    row(2, HOUR)  # read after its notice
+    row(3, None)  # stored by a screen, never read whole
+    row(4, 30 * HOUR, status="opened")
+    row(5, 40 * HOUR, ret="shipped")
+    row(6, 40 * HOUR, ret="delivered")
+    old = NOW - pending.DAILY_FOR - HOUR
+    row(7, 40 * HOUR, ret="shipped", created=old)  # past the 90 days it is asked once a week, never dropped
+    row(16, 8 * 24 * HOUR, ret="shipped", created=old)
+    row(17, 9 * 24 * HOUR, ret="delivered", intermediate_check=True, created=old)
+    row(18, 200 * 24 * HOUR, ret="delivered", created=old)
+    row(19, 30 * HOUR, related=["return"], created=old)  # ML listed a return and gave nothing
+    row(20, 3 * HOUR, related=["return"])
+    row(21, None, related=[{"entity_type": "return"}], created=old)
+    row(8, 40 * HOUR)
+    row(9, 3 * HOUR, status="opened")
+    row(11, 50 * HOUR, ret="delivered", intermediate_check=True)
+    row(12, 50 * HOUR, ret="delivered", intermediate_check=True, reviews=[{}])
+    row(13, None, related=["return"])  # it lists a return that was never stored
+    row(14, None, related=["change"])
+    row(15, 35 * HOUR, ret="delivered", intermediate_check=True, reviews=[])
+    row(10, None, status="opened")  # from before, with no notice: the past load, not this
+    pg_session.flush()
+    noticed = {1: NOW - HOUR, 2: NOW - 2 * HOUR, 3: NOW - 3 * HOUR, 99: NOW}
+    assert pending.due(pg_session, noticed, NOW) == [99, 1, 3, 17, 16, 11, 5, 15, 4, 13, 19, 21]
+    assert pending.last_read(pg_session, {9}) == 2 and pending.last_read(pg_session, set(range(30))) is None
+
+
+@pytest.mark.postgres
+def test_the_notices_of_claims_since_the_date_and_then_only_the_new_ones(pg_session):
+    connection = pg_session.connection()
+    connection.exec_driver_sql(
+        "CREATE TEMP TABLE ml_activity (id bigint, topic text, resource text, occurred_at timestamptz)"
+    )
+
+    class Engine:
+        @contextmanager
+        def connect(self):
+            yield connection
+
+    def heard(notice_id, path, at, topic="post_purchase"):
+        row = (notice_id, topic, f"/post-purchase/v1/claims/{path}", at)
+        connection.exec_driver_sql("INSERT INTO ml_activity VALUES (%s, %s, %s, %s)", row)
+
+    heard(5000, "11", NOW - HOUR)
+    heard(5001, "11", NOW)
+    heard(5002, "12", NOW - 48 * HOUR)
+    heard(5003, "13/actions-history", NOW)
+    heard(5004, "14", NOW, topic="orders_v2")
+    heard(5004, "9" * 25, NOW)  # not a claim's number
+    notices = pending.Notices()
+    assert notices.read(Engine(), NOW - HOUR) == {11: NOW}
+
+    heard(4999, "15", NOW)  # saved before, seen after
+    heard(5001 - pending.OVERLAP, "16", NOW)  # already behind: not asked again
+    heard(5005, "11", NOW + HOUR)
+    assert notices.read(Engine(), NOW - HOUR) == {11: NOW + HOUR, 15: NOW}
+
+    heard(9000, "17", NOW)  # a long stop: it goes on from the last notice it read, not from the newest there is
+    heard(90000, "18", NOW)
+    assert {17, 18} <= notices.read(Engine(), NOW - HOUR).keys()
+
+
+@pytest.fixture
+def job(monkeypatch):
+    """A handler over a made-up list of due claims; `answers` says which ones ML answers."""
+    state = {"now": NOW, "due": [], "down": set(), "read": [], "stored": {}, "noticed": {}, "spends": timedelta(0)}
+    state["no_return"], state["control"] = set(), None
+
+    def read(claim_id):
+        state["read"].append(claim_id)
+        state["now"] += state["spends"]
+        if claim_id == state.get("raises"):
+            raise ValueError("x")
+        if claim_id in state["down"]:
+            return None
+        if claim_id not in state["no_return"]:
+            state["stored"][claim_id] = state["now"]
+        return SimpleNamespace(return_unanswered=claim_id in state["no_return"])
+
+    @contextmanager
+    def session():
+        yield None
+
+    monkeypatch.setattr(module.settings, "ML_WEBHOOK_DB_URL", "postgresql://x")
+    monkeypatch.setattr(module.pending.Notices, "read", lambda self, engine, since: state["noticed"])
+    monkeypatch.setattr(module.pending, "due", lambda db, noticed, now: list(state["due"]))
+    monkeypatch.setattr(module.pending, "last_read", lambda db, but: state["control"])
+    handler = MlClaimsReadHandler(read=read, engine=lambda: None, session_factory=session, now=lambda: state["now"])
+    monkeypatch.setattr(handler, "_read_at", state["stored"].get)
+
+    def run(spends=timedelta(0), **ctx):
+        state["spends"] = spends
+        state["read"].clear()
+        return handler.run(WorkerContext(deadline=state["now"] + timedelta(minutes=4), **ctx))
+
+    state["run"] = run
+    return state
+
+
+def test_each_run_reads_a_few(job):
+    job["due"] = list(range(1, 31))
+    result = job["run"]()
+    assert job["read"] == list(range(1, PER_RUN + 1))
+    assert result.success and result.detail == {
+        "due": 30,
+        "waiting_retry": 0,
+        "read": PER_RUN,
+        "failed": 0,
+        "return_unanswered": 0,
+    }
+
+
+def test_one_that_fails_waits_longer_each_time_and_lets_the_others_go(job):
+    job["due"], job["down"] = [1, 2], {1}
+    assert job["run"]().success
+    assert job["read"] == [1, 2]
+    job["run"]()
+    assert job["read"] == [2]
+    job["now"] += timedelta(minutes=5)
+    job["run"]()
+    assert job["read"] == [1, 2]
+    job["now"] += timedelta(minutes=9)
+    job["run"]()
+    assert job["read"] == [2]
+    job["now"], job["down"] = job["now"] + timedelta(minutes=1), set()
+    job["run"]()
+    job["run"]()
+    assert job["read"] == [1, 2]
+
+
+def test_a_long_outage_is_reported_and_costs_an_hour_at_most(job):
+    job["due"] = job["down"] = [1, 2, 3, 4]
+    assert not job["run"]().success and job["read"] == [1, 2, 3]
+    job["due"] = [1, 2, 3]
+    for _ in range(12):
+        job["now"] += timedelta(hours=1)
+        result = job["run"]()
+        assert job["read"] == [1, 2, 3] and not result.success and result.error
+    job["down"], job["now"] = [], job["now"] + timedelta(hours=1)
+    assert job["run"]().success and job["read"] == [1, 2, 3]
+
+
+def test_the_outage_ends_when_its_claims_are_read_from_a_screen(job):
+    job["due"] = job["down"] = [1, 2, 3]
+    assert not job["run"]().success
+    job["due"] = []
+    assert job["run"]().success
+
+
+def test_claims_ml_never_answers_do_not_hold_the_others(job):
+    job["due"], job["down"] = list(range(1, 22)), set(range(1, 21))
+    for _ in range(30):
+        job["run"]()
+        job["now"] += timedelta(minutes=1)
+    assert 21 in job["stored"]
+
+
+def test_one_claim_ml_never_answers_is_not_an_outage(job):
+    job["due"] = job["down"] = [1]
+    for _ in range(5):
+        assert job["run"]().success and job["read"] == [1]
+        job["now"] += timedelta(hours=1)
+
+
+def _hours_read(job, claim_id, hours):
+    """In which of the next `hours` runs, one an hour, the claim was asked for; none of them may say it failed."""
+    asked = []
+    for hour in range(hours):
+        assert job["run"]().success
+        asked += [hour] * job["read"].count(claim_id)
+        job["now"] += HOUR
+    return asked
+
+
+def test_returns_ml_does_not_answer_are_asked_less_and_less_and_are_no_failure(job):
+    job["due"] = [1, 2, 3, 4]
+    job["no_return"] = {1, 2, 3, 4}
+    result = job["run"]()
+    assert result.success and result.detail["return_unanswered"] == 4 and result.detail["failed"] == 0
+    asked = _hours_read(job, 1, 24 * 60)
+    waits = [later - before for before, later in zip(asked[4:], asked[5:])]
+    assert waits == sorted(waits) and waits[-1] == 24 and len(asked) < 70
+    assert job["run"]().detail["return_unanswered"] == 4  # still told while it waits
+
+
+def test_a_newer_notice_asks_for_the_return_again_and_starts_the_waits_over(job):
+    job["due"], job["no_return"] = [1], {1}
+    _hours_read(job, 1, 24 * 20)
+    job["noticed"] = {1: job["now"]}
+    job["now"] += timedelta(minutes=1)
+    job["run"]()
+    assert job["read"] == [1]
+    job["now"] += timedelta(minutes=5)
+    job["run"]()
+    assert job["read"] == [1]
+    job["no_return"] = set()
+    job["now"] += timedelta(minutes=10)
+    assert job["run"]().detail["return_unanswered"] == 0 and 1 in job["stored"]
+
+
+@pytest.mark.parametrize("kind", ["no_return", "down"])
+def test_a_notice_that_comes_while_it_is_being_read_is_not_lost(job, kind):
+    job["due"], job[kind] = [1], {1}
+    _hours_read(job, 1, 24 * 20)
+    job["now"] += timedelta(days=8)
+    started = job["now"]
+    job["run"](spends=timedelta(minutes=1))
+    job["noticed"] = {1: started + timedelta(seconds=30)}
+    job["run"]()
+    assert job["read"] == [1]
+
+
+def test_claims_ml_never_answers_are_asked_for_ever_and_are_no_failure(job):
+    job["due"], job["down"], job["control"] = [1, 2, 3], {1, 2, 3}, 50
+    asked = _hours_read(job, 1, 24 * 60)
+    waits = [later - before for before, later in zip(asked[4:], asked[5:])]
+    assert waits == sorted(waits) and waits[-1] == 24
+    job["down"], job["now"] = set(), job["now"] + 24 * HOUR
+    job["run"]()
+    assert {1, 2, 3} <= job["stored"].keys()
+
+
+@pytest.mark.parametrize("never", [set(), {1, 2, 3}])
+def test_after_an_outage_everything_is_asked_again_at_once(job, never):
+    job["due"], job["control"] = list(range(1, 30)), 50
+    job["down"] = {*range(1, 30), 50}
+    for _ in range(24 * 60):
+        assert not job["run"]().success
+        job["now"] += timedelta(minutes=1)
+    job["down"] = never
+    for _ in range(65):
+        job["run"]()
+        job["now"] += timedelta(minutes=1)
+        job["due"] = [claim_id for claim_id in job["due"] if claim_id not in job["stored"]]
+    assert set(job["due"]) == never and job["run"]().success
+
+
+def test_whether_ml_is_down_is_asked_in_the_next_run_when_this_one_has_no_time_left(job):
+    job["due"], job["down"], job["control"] = [1, 2, 3], {1, 2, 3, 50}, 50
+    assert job["run"](spends=timedelta(seconds=90)).success and job["read"] == [1, 2, 3]
+    assert not job["run"]().success and job["read"] == [50]
+
+
+def test_a_claim_ml_answers_ends_the_outage_though_its_return_is_missing(job):
+    job["due"] = job["down"] = [1, 2, 3]
+    assert not job["run"]().success
+    job["due"], job["no_return"] = [1, 2, 3, 4], {4}
+    assert job["run"]().success
+
+
+def test_it_stops_at_the_deadline(job):
+    job["due"] = [1, 2, 3]
+    result = job["run"](spends=timedelta(minutes=3))
+    assert job["read"] == [1, 2] and result.detail["read"] == 2
+
+
+def test_a_newer_notice_ends_the_wait(job):
+    job["due"], job["down"] = [1], {1}
+    job["run"]()
+    job["now"] += timedelta(minutes=1)
+    job["run"]()
+    assert job["read"] == []
+    job["noticed"] = {1: job["now"]}
+    job["run"]()
+    assert job["read"] == [1]
+
+
+def test_a_claim_that_breaks_the_reader_does_not_stop_the_others(job):
+    job["due"], job["raises"] = [1, 2], 1
+    assert job["run"]().detail == {"due": 2, "waiting_retry": 0, "read": 1, "failed": 1, "return_unanswered": 0}
+    job["run"]()
+    assert job["read"] == [2]
+
+
+@pytest.mark.postgres
+def test_only_a_reading_that_was_stored_counts(pg_session):
+    @contextmanager
+    def session():
+        with Session(pg_session.get_bind()) as own:
+            yield own
+            own.commit()
+
+    def store(claim_id):
+        if claim_id == 1:
+            with session() as own:
+                own.query(RmaClaimML).filter_by(claim_id=1).update({"read_at": NOW})
+
+    pg_session.add_all([RmaClaimML(claim_id=1), RmaClaimML(claim_id=2, read_at=NOW - HOUR)])
+    pg_session.commit()
+    handler = MlClaimsReadHandler(read=store, session_factory=session)
+    assert [handler._read_whole(claim_id) for claim_id in (1, 2, 3)] == ["whole", "failed", "failed"]
+
+
+def test_it_reads_with_the_reader_of_the_screens(monkeypatch):
+    asked = []
+    monkeypatch.setattr(module.seriales_claims, "_enrich_claim_via_http", asked.append)
+    MlClaimsReadHandler()._read(7)
+    assert asked == ["7"]
+
+
+def test_it_stops_when_the_worker_does(job):
+    job["due"] = [1, 2]
+    job["run"](stop_requested=lambda: True)
+    assert job["read"] == []
+
+
+def test_without_the_ml_webhook_database_it_does_nothing(job, monkeypatch):
+    monkeypatch.setattr(module.settings, "ML_WEBHOOK_DB_URL", None)
+    assert job["run"]().detail == {"skipped": "ml_webhook_not_configured"}
