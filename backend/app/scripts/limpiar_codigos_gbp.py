@@ -8,7 +8,8 @@ one of these codes, `--aplicar` refuses to run, because GBP's copy would get dir
     python app/scripts/limpiar_codigos_gbp.py
         dry-run (default) of GBP's item copy and our own tables: each value before and after, and the code of the plan
     python app/scripts/limpiar_codigos_gbp.py --ventas
-        dry-run of the sales copies only (metrics and lines of past sales): a separate decision
+        dry-run of the sales copies only (metrics and lines of past sales): a separate decision, and after the first one,
+        because the new sales copy the code from GBP's item copy
     ... --aplicar --codigo <code of the dry-run>
         writes exactly that plan in one transaction, with a copy of every value in codigos_gbp_backup_<YYYYMMDDHHMMSS>;
         refuses when the data changed since the dry-run or two products would end with the same code
@@ -113,6 +114,14 @@ def impedimento(db: Session, plan: Sequence[Cambio]) -> str | None:
             f"productos_erp todavía tiene {len(sucios)} códigos con espacios: primero va el arreglo de la entrada"
             " y una sincronización de productos"
         )
+    ventas = {tabla for tabla, _, _ in VENTAS}
+    if any(c.tabla in ventas for c in plan):
+        items = {c.clave for c in plan if c.tabla == "tb_item"}
+        if sucios := [c for c in planear(db, DATOS[:1]) if c.clave not in items]:
+            return (
+                f"tb_item todavía tiene {len(sucios)} códigos con espacios y las ventas nuevas los copian de ahí:"
+                " primero va la limpieza sin --ventas"
+            )
     return None
 
 

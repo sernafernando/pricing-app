@@ -260,10 +260,15 @@ def test_the_dry_run_shows_the_plan_and_writes_nothing(engine: Engine, db: Sessi
 
     limpiar.main([], sessionmaker(bind=engine))
     datos = capsys.readouterr().out
+    assert _valores(db) == antes
+
+    db.execute(text("UPDATE tb_item SET item_code = :limpio"), {"limpio": EAN})
+    db.commit()
+    antes = _valores(db)
     limpiar.main(["--ventas"], sessionmaker(bind=engine))
     ventas = capsys.readouterr().out
-
     assert _valores(db) == antes
+
     assert "Valores a limpiar: 4" in datos and "ml_ventas_metricas" not in datos
     assert f"{SUCIO!r} -> {EAN!r}" in datos
     assert "--ventas --aplicar --codigo" in ventas and "--ventas" not in datos
@@ -311,6 +316,24 @@ def test_it_refuses_a_plan_that_is_not_the_one_shown(db: Session) -> None:
     with pytest.raises(limpiar.NoSePuede, match="cambiaron"):
         limpiar.aplicar(db, limpiar.DATOS, codigo, AHORA)
     assert _valores(db) == antes
+
+
+def test_the_sales_copies_wait_for_the_item_copy(engine: Engine, db: Session, capsys) -> None:
+    """New sales copy the code from `tb_item`: cleaned first, the sales copies would get dirty again."""
+    _datos(db, SUCIO)
+    _venta(db, 1, SUCIO)
+    antes = _valores(db)
+
+    limpiar.main(["--ventas"], sessionmaker(bind=engine))
+    salida = capsys.readouterr().out
+    assert "tb_item todavía tiene 1" in salida and "--codigo" not in salida
+    with pytest.raises(limpiar.NoSePuede, match="tb_item"):
+        _aplicar(db, limpiar.VENTAS)
+    assert _valores(db) == antes
+
+    _aplicar(db, limpiar.DATOS)
+    _aplicar(db, limpiar.VENTAS, datetime(2026, 12, 30, 16, 5, 0))
+    assert limpiar.planear(db, TODAS) == []
 
 
 def test_a_value_that_changes_while_it_writes_leaves_everything_as_it_was(db: Session, monkeypatch) -> None:

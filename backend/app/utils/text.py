@@ -20,8 +20,9 @@ def decode_html_entities(value: Optional[str]) -> Optional[str]:
     return html.unescape(value)
 
 
-# What `clean_code` (and `btrim(column, CODE_EDGES)` in a query) takes off the edges: every space, tab and line break, the no-break space and the invisible characters
-# `str.strip()` leaves (zero-width space and joiners, word joiner, byte order mark).
+# What `clean_code` (and `trim(column, CODE_EDGES)` in a query, valid in Postgres and SQLite) takes off the edges: every
+# space, tab and line break, the no-break space and the invisible characters `str.strip()` leaves (zero-width space and
+# joiners, word joiner, byte order mark).
 CODE_EDGES = (
     " \t\n\r\f\v\x85\xa0\u1680\u180e"
     "\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u200b\u200c\u200d"

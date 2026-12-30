@@ -1293,7 +1293,7 @@ def productos_por_codigo(db: Session, codigos: set[str]) -> dict[str, ProductoDe
         )
         .outerjoin(MarcaPM, and_(MarcaPM.marca == ProductoERP.marca, MarcaPM.categoria == ProductoERP.categoria))
         .outerjoin(Usuario, Usuario.id == MarcaPM.usuario_id)
-        .where(func.btrim(ProductoERP.codigo, CODE_EDGES).in_({clean_code(codigo) for codigo in codigos}))
+        .where(func.trim(ProductoERP.codigo, CODE_EDGES).in_({clean_code(codigo) for codigo in codigos}))
     ).all()
     productos = {clean_code(fila[0]): ProductoDeLinea(*fila[1:]) for fila in filas}
     return {codigo: productos[limpio] for codigo in codigos if (limpio := clean_code(codigo)) in productos}
