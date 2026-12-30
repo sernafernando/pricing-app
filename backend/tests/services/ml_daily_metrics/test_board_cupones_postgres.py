@@ -17,16 +17,17 @@ Reuses the sell out catalog (`test_board_sell_in_out_postgres.catalog`): 31 (MLA
 from __future__ import annotations
 
 import dataclasses
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
 import pytest
 from sqlalchemy import insert, select, text
+from sqlalchemy.exc import OperationalError
 
 from app.core.config import settings
 from app.models.ml_sale_line import MlSaleLine
 from app.services.ml_daily_metrics import board
-from app.services.ml_daily_metrics.kpi_strip import CuponesFigures, cupones_of
+from app.services.ml_daily_metrics.kpi_strip import CuponesFigures, cupones_of, delta_pct, kpi_cupones_of
 from app.services.ml_daily_metrics.sales import sale_lines
 from app.services.order_metrics.sale_lines_store import STORED_COLUMNS
 from tests.services.ml_daily_metrics.test_board_postgres import _group, _order
@@ -85,7 +86,7 @@ class TestBoardCupones:
     def test_the_aportes_are_read_for_the_period(self, catalog, aportes) -> None:
         _rows(catalog, CUP)
 
-        assert aportes == [(CUP.date_from, CUP.date_to)]
+        assert sorted(aportes) == sorted([(CUP.date_from, CUP.date_to), board.previous_period(CUP)])
 
     def test_aportes_add_to_the_total_and_markup_with_sell_out(self, catalog, aportes) -> None:
         row = _rows(catalog, CUP)["31"]
@@ -159,7 +160,7 @@ class TestBoardCupones:
         self, catalog, aportes, monkeypatch
     ) -> None:
         remanente = board.Remanente(monto_ars=_d("50.00"), pendientes=0, estimados=0)
-        monkeypatch.setattr(board.Board, "remanente", lambda self: remanente)
+        monkeypatch.setattr(board.Board, "remanente", lambda self, *_: remanente)
         with board.Board(catalog, CUP, scope_pairs=None) as b:
             k, rows = b.kpis(), b.page(None)
 
@@ -194,8 +195,6 @@ class TestBoardCupones:
 
 @pytest.mark.postgres
 def test_a_failing_aportes_read_leaves_total_gauss_and_the_board_up(catalog, monkeypatch) -> None:
-    from sqlalchemy.exc import OperationalError
-
     def broken(db, desde, hasta):
         raise OperationalError("SELECT 1", {}, Exception("boom"))
 
@@ -205,16 +204,16 @@ def test_a_failing_aportes_read_leaves_total_gauss_and_the_board_up(catalog, mon
 
 
 @pytest.mark.postgres
-def test_the_aportes_are_read_once_per_request_for_every_page(catalog, aportes) -> None:
+def test_each_period_s_aportes_are_read_once_per_request_for_every_page(catalog, aportes) -> None:
     _rows(catalog, CUP)
     _rows(catalog, CUP)
-    assert len(aportes) == 1
+    assert len(aportes) == 2
 
 
 @pytest.fixture()
 def no_remanente(monkeypatch) -> None:
     """A filtered board asks which monto total campaigns reach its products: those tables are not in this catalog."""
-    monkeypatch.setattr(board.Board, "remanente", lambda self: None)
+    monkeypatch.setattr(board.Board, "remanente", lambda self, *_: None)
 
 
 def _pay_coupon(db, order_id: int, payment_id: int, fee: int, status: str = "approved") -> None:
@@ -239,7 +238,7 @@ def paid_coupons(catalog):
 
 
 def _kpis(db, f):
-    with board.Board(db, f, scope_pairs=None) as b:
+    with board.Board(db, f, scope_pairs=None, compare_coupons=True) as b:
         return b.kpis()
 
 
@@ -294,3 +293,112 @@ class TestCouponCost:
 
         assert _kpis(catalog, dataclasses.replace(CUP, marcas=("Logi",))).cupon_costo == _d(logi)
         assert _kpis(catalog, CUP).cupon_costo == _d("8.00")
+
+
+@pytest.fixture()
+def previous(catalog, monkeypatch):
+    """The comparison period: one sale of 33 (tg10/c50) with an ARS sell out of 3 and an aporte of 2."""
+    order_id = ORDER + 30
+    prev_from, _ = board.previous_period(CUP)
+    at = datetime.combine(prev_from, datetime.min.time(), tzinfo=timezone.utc) + timedelta(hours=15)
+    _order(catalog, order_id, [(33, "MLA933", 1, _d("50"))], tg="10", costo="50")
+    _group(catalog, f"o:{order_id}", [order_id], at)
+    line = catalog.execute(text("SELECT id FROM ml_order_items_ops WHERE order_id = :o"), {"o": order_id}).scalar_one()
+    catalog.execute(text("INSERT INTO sell_out_consumos VALUES (1, 'ml', :line, 3, NULL)"), {"line": line})
+    if settings.METRICAS_SALE_LINES_ENABLED:
+        lines = sale_lines(sqlite=False, queue=False, keyed=True, tp=True)
+        stored = select(*(lines.c[n] for n in STORED_COLUMNS)).where(lines.c.order_id == order_id)
+        catalog.execute(insert(MlSaleLine.__table__).from_select(list(STORED_COLUMNS), stored))
+    catalog.flush()
+
+    def fake(db, desde, hasta):
+        if (desde, hasta) == (CUP.date_from, CUP.date_to):
+            return dict(APORTES)
+        return {(order_id, "MLA933"): _d("2")}
+
+    monkeypatch.setattr(board, "line_aportes", fake)
+    return catalog
+
+
+@pytest.mark.postgres
+class TestTheChangeAgainstThePreviousPeriod:
+    """Owner (30/12): the change next to the big figure compares that very figure, with sell out and coupons."""
+
+    def test_compares_the_total_and_the_markup_with_sell_out_and_coupons(self, previous) -> None:
+        k = _kpis(previous, CUP)
+        card = kpi_cupones_of(k)
+
+        assert (k.prev_tg, k.prev_costo) == (_d("10.00"), _d("50.00"))
+        assert (k.prev_total_gauss_cupones, k.prev_markup_cupones) == (_d("15.00"), _d("30"))
+        assert card.total_gauss_delta_pct == delta_pct(k.total_gauss_cupones, _d("15"))
+        assert card.markup_delta_pp == round(float(k.markup_cupones - _d("30")), 1)
+        # Not the change of the figure without them.
+        assert card.total_gauss_delta_pct != delta_pct(k.tg, k.prev_tg)
+
+    def test_is_the_figure_that_period_shows_by_itself(self, previous) -> None:
+        k = _kpis(previous, CUP)
+        prev_from, prev_to = board.previous_period(CUP)
+        previous.info.pop("ml_coupon_line_aportes", None)
+        alone = _kpis(previous, dataclasses.replace(CUP, date_from=prev_from, date_to=prev_to))
+
+        assert k.prev_total_gauss_cupones == alone.total_gauss_cupones
+        assert k.prev_markup_cupones == alone.markup_cupones
+
+    def test_follows_the_filters(self, previous, no_remanente) -> None:
+        k = _kpis(previous, dataclasses.replace(CUP, marcas=("TP-Link",)))
+
+        assert (k.prev_total_gauss_cupones, k.prev_markup_cupones) == (_d("0"), None)
+        assert kpi_cupones_of(k).total_gauss_delta_pct is None
+
+    def test_adds_that_period_s_sell_out_without_product(self, previous, monkeypatch) -> None:
+        asked = []
+
+        def remanente(self, *period):
+            asked.append(period)
+            return board.Remanente(monto_ars=_d("40.00") if period else _d("0"), pendientes=0, estimados=0)
+
+        monkeypatch.setattr(board.Board, "remanente", remanente)
+        k = _kpis(previous, CUP)
+
+        assert k.prev_total_gauss_cupones == _d("55.00")
+        assert k.prev_markup_cupones == _d("30")
+        assert board.previous_period(CUP) in asked
+
+    def test_costos_tp_compares_its_own_total(self, previous) -> None:
+        k = _kpis(previous, dataclasses.replace(CUP, costos_tp=True, tp_store_ids=TP_STORES))
+
+        # 33 sells in the Gauss store: its figures do not change.
+        assert k.prev_total_gauss_cupones == k.prev_tg + _d("5.00")
+
+    def test_costos_tp_tells_the_aportes_of_the_sales_total_tp_counts(self, previous) -> None:
+        f = dataclasses.replace(CUP, costos_tp=True, tp_store_ids=TP_STORES)
+        # 32 has no TP cost: its aporte is not in Total TP. 31's is the Gauss store's.
+        assert _kpis(previous, f).tp_cupon_aportes == _d("0")
+        # With every store in the group, 31 and 32 are both TP sales; none has a TP cost.
+        assert _kpis(previous, CUP).tp_cupon_aportes is None
+
+    def test_with_no_coupon_in_the_period_nothing_is_compared(self, previous, monkeypatch) -> None:
+        monkeypatch.setattr(board, "line_aportes", lambda db, desde, hasta: {})
+        k = _kpis(previous, CUP)
+
+        assert (k.prev_total_gauss_cupones, k.prev_markup_cupones) == (None, None)
+        assert kpi_cupones_of(k).total_gauss_delta_pct is None
+
+    def test_a_failed_read_compares_nothing(self, previous, monkeypatch) -> None:
+        def broken(db, desde, hasta):
+            if (desde, hasta) == (CUP.date_from, CUP.date_to):
+                return dict(APORTES)
+            raise OperationalError("SELECT 1", {}, Exception("boom"))
+
+        monkeypatch.setattr(board, "line_aportes", broken)
+        card = kpi_cupones_of(_kpis(previous, CUP))
+
+        assert card.cupon_aportes == 10.0
+        assert (card.total_gauss_delta_pct, card.markup_delta_pp) == (None, None)
+
+
+def test_a_smaller_loss_is_a_rise() -> None:
+    assert delta_pct(-50, -100) == 50.0
+    assert delta_pct(-150, -100) == -50.0
+    assert delta_pct(10, -100) == 110.0
+    assert delta_pct(50, 100) == -50.0

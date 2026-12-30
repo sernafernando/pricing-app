@@ -203,6 +203,9 @@ class KpiTp(BaseModel):
 
     value: Optional[float] = None
     incompletos: int = 0
+    # `value` plus the coupon aportes of those same operations (owner 30/12): only when there are any, and for
+    # `tplink.solo` only with the coupons' permission (the router).
+    con_cupones: Optional[float] = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class SellInOutFigures(BaseModel):
@@ -256,6 +259,43 @@ class KpiCupones(CuponesFigures):
 
     cupon_costo: float
     a_cargo_nuestro: Optional[float] = None
+    # The total and the markup against the same figures of the comparison period (its own sell out and aportes); null when
+    # those are unknown or there is no coupon in the period.
+    total_gauss_delta_pct: Optional[float] = None
+    markup_delta_pp: Optional[float] = None
+
+
+class KpiCuponesTp(BaseModel):
+    """The coupons of a `tplink.solo` board (owner 30/12: "s.o no aplica está correcto pero cupones sí"): who pays them
+    and the markup with the aportes. Every figure is over Total TP and its cost, never over Total Gauss, and none adds the
+    sell out. The total with them is `KpiTp.con_cupones`."""
+
+    cupon_aportes: float
+    a_cargo_nuestro: Optional[float] = None
+    markup_pct: Optional[float] = None
+    markup_delta_pp: Optional[float] = None
+
+
+def kpi_cupones_tp_of(k: board.Kpis) -> Optional[KpiCuponesTp]:
+    """The coupon figures of a board locked to the TP stores with "Costos TP" on: there `mtg` and `costo` are the TP
+    ones."""
+    figures = kpi_cupones_of(k)
+    if figures is None:
+        return None
+    markup = board.markup_of(k.mtg + k.m_cupon_aportes, k.costo)
+    before = None
+    if k.prev_mtg is not None and k.prev_m_cupon_aportes is not None:
+        before = board.markup_of(k.prev_mtg + k.prev_m_cupon_aportes, k.prev_costo)
+    return KpiCuponesTp(
+        cupon_aportes=figures.cupon_aportes,
+        a_cargo_nuestro=figures.a_cargo_nuestro,
+        markup_pct=round_pp(markup),
+        markup_delta_pp=_delta_pp(markup, before),
+    )
+
+
+def _delta_pp(now: Any, before: Any) -> Optional[float]:
+    return None if now is None or before is None else round_pp(now - before)
 
 
 def kpi_cupones_of(k: board.Kpis) -> Optional[KpiCupones]:
@@ -269,6 +309,8 @@ def kpi_cupones_of(k: board.Kpis) -> Optional[KpiCupones]:
         **figures.model_dump(),
         cupon_costo=round_money(k.cupon_costo),
         a_cargo_nuestro=round_money(rest) if rest >= 1 else None,
+        total_gauss_delta_pct=delta_pct(k.total_gauss_cupones, k.prev_total_gauss_cupones),
+        markup_delta_pp=_delta_pp(k.markup_cupones, k.prev_markup_cupones),
     )
 
 
@@ -293,6 +335,8 @@ class BoardKpisWithAds(BoardKpis):
     sell_in_out: Optional[SellInOutFigures] = None
     # Coupon campaigns (ml-coupon-campaigns S5b): null without the profit view.
     cupones: Optional[KpiCupones] = None
+    # `tplink.solo` with the coupons' permission only, in place of `cupones`.
+    cupones_tp: Optional[KpiCuponesTp] = Field(default=None, exclude_if=lambda value: value is None)
     # `tplink.solo` only: the TP cost of the period (the router's `_costo_tp`); absent for everyone else.
     costo_tp: Optional[float] = Field(default=None, exclude_if=lambda value: value is None)
     # Always present: packs or lone orders with a sale (`board.Board._operations`), Facturado per operation and
@@ -311,9 +355,10 @@ def round_pp(value) -> Optional[float]:
 
 
 def delta_pct(now, before) -> Optional[float]:
+    """The change against `before`, over its size: from a loss (`before` < 0) a better figure is still a rise."""
     if not before:
         return None
-    return round((float(now) - float(before)) / float(before) * 100, 1)
+    return round((float(now) - float(before)) / abs(float(before)) * 100, 1)
 
 
 def _ratio(numerator: Any, denominator: Any, scale: int = 1) -> Optional[float]:
@@ -426,7 +471,7 @@ def build_kpis(k: board.Kpis, can_see_margin: bool) -> BoardKpis:
         markup=(
             KpiMarkup(
                 value=round_pp(markup),
-                delta_pp=round_pp(markup - markup_prev) if markup is not None and markup_prev is not None else None,
+                delta_pp=_delta_pp(markup, markup_prev),
                 series=k.series_markup,
             )
             if can_see_margin
@@ -508,7 +553,13 @@ def build_board_kpis(k: board.Kpis, can_see_margin: bool) -> BoardKpisWithAds:
     permission; and the operations figures, always."""
     ads = _kpi_ads(k.ads, k.gross) if can_see_margin and k.ads is not None else None
     tp = (
-        KpiTp(value=round_money(k.total_tp), incompletos=k.tp_incompletos)
+        KpiTp(
+            value=round_money(k.total_tp),
+            incompletos=k.tp_incompletos,
+            con_cupones=round_money(k.total_tp + k.tp_cupon_aportes)
+            if k.total_tp is not None and k.tp_cupon_aportes
+            else None,
+        )
         if can_see_margin and k.tp_incompletos is not None
         else None
     )
