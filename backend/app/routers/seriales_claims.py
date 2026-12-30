@@ -633,6 +633,8 @@ def _save_claim_to_cache(
                     "affects_reputation": affects_rep_data,
                 }
                 _keep_stored(claim, existing, {call for call, answer in answers.items() if answer is None})
+                if raw_claim is None and claim.related_entities is None:  # ml-webhook's summary does not bring them
+                    claim.related_entities = existing.related_entities
                 raw_claim = raw_claim or existing.raw_claim
                 raw_detail = raw_detail or existing.raw_detail
                 if existing.reason_id == claim.reason_id:

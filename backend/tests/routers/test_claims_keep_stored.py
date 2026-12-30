@@ -210,6 +210,7 @@ def test_the_summary_of_ml_webhook_does_not_erase_the_full_reading(ml, db):
     row = _row(db)
     assert row.status == "closed" and row.return_status == "delivered"
     assert row.raw_claim["id"] == int(CLAIM) and row.raw_detail["title"] == "Title"
+    assert row.related_entities and "return" in row.related_entities
 
 
 @pytest.mark.parametrize("failure", FAILURES)
