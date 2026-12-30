@@ -9,7 +9,7 @@ there, never typed."""
 
 from __future__ import annotations
 
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from typing import Any, Callable
 
 from sqlalchemy import select
@@ -18,7 +18,7 @@ from sqlalchemy.orm import Session
 
 from app.models.auditoria import Auditoria, TipoAccion, de_entidad
 from app.models.crm_clasificacion import CIERRES, LLAMADA, MAIL, NO_CORRESPONDIA, WHATSAPP, CrmClasificacion
-from app.models.whatsapp import WhatsappChat
+from app.models.whatsapp import WhatsappChat, WhatsappMessage
 from app.services import crm_actividad as actividad
 from app.services import crm_llamadas
 from app.services import crm_mail_conversaciones as mail
@@ -347,27 +347,41 @@ def auditar_cierre(
     )
 
 
-def marcar_cierre(db: Session, chat: WhatsappChat, quien: int, tipo: str | None) -> CrmClasificacion | None:
+def marcar_cierre(
+    db: Session, chat: WhatsappChat, quien: int, tipo: str | None, *, ultimo_visto: int | None = None
+) -> CrmClasificacion | None:
     """The WhatsApp inbox's "Contactado por mail" / "Listo (no requiere respuesta)" (or, `tipo` None, Deshacer) on
     a chat the caller may read: the same mark Mi día sets, on the day of the customer's last message, so both screens
-    show it. Only a chat whose last message is the customer's takes a mark (422); a class the seller already gave that
-    day is never overwritten (409). Commits."""
-    entrante, saliente = chat.last_inbound_at, chat.last_outbound_at
-    fecha = actividad.dia_de(entrante) if entrante is not None else None
-    clase = None
-    if fecha is not None:
-        consulta = select(CrmClasificacion).where(
-            CrmClasificacion.whatsapp_chat_id == chat.id, CrmClasificacion.fecha == fecha
-        )
-        clase = db.scalars(consulta).one_or_none()
+    show it. Any chat takes it, also when we wrote last (owner 30/12: "que esté siempre disponible"): Mi día ignores
+    the mark of an answered conversation (`estado_chat`). A chat the customer never wrote in has no such day: its mark
+    goes on the day before we knew the chat, which has no conversation for Mi día to read as closed. `ultimo_visto`:
+    the last message the caller's screen showed; a newer one from the customer refuses the mark (409). A class the
+    seller already gave that day is never overwritten (409). Commits."""
+    if chat.last_inbound_at is not None:
+        fecha = actividad.dia_de(chat.last_inbound_at)
+    else:
+        fecha = actividad.dia_de(chat.created_at) - timedelta(days=1)
+    consulta = select(CrmClasificacion).where(
+        CrmClasificacion.whatsapp_chat_id == chat.id, CrmClasificacion.fecha == fecha
+    )
+    clase = db.scalars(consulta).one_or_none()
     if tipo is None:
         if clase is not None and clase.tipo in CIERRES:
             auditar_cierre(db, quien, chat.id, fecha, clase.tipo, None)
             db.delete(clase)
             db.commit()
         return None
-    if entrante is None or (saliente is not None and saliente >= entrante):
-        raise actividad.ActividadError(422, "Solo se cierra un chat sin responder")
+    if ultimo_visto is not None and db.scalar(
+        select(WhatsappMessage.id)
+        .where(
+            WhatsappMessage.chat_id == chat.id,
+            WhatsappMessage.id > ultimo_visto,
+            WhatsappMessage.from_me.is_(False),
+            WhatsappMessage.ts >= actividad.limites(fecha, fecha)[0],  # not old history loaded later
+        )
+        .limit(1)
+    ):
+        raise actividad.ActividadError(409, "Llegó un mensaje nuevo del cliente: miralo antes de marcar el chat")
     if clase is not None and clase.tipo not in CIERRES:
         raise actividad.ActividadError(409, "El chat ya tiene una clase de ese día en Mi día")
     antes = clase.tipo if clase is not None else None

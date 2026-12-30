@@ -220,12 +220,25 @@ def _dia_negocio_pg(element: _DiaNegocio, compiler, **kw) -> str:
 def _cierre_vigente():
     """The chat's closing mark ("Contactado por mail" / "Listo", shared with CRM Mi día) newer than the customer's
     last message, on that message's Buenos Aires day (a past day marked from Mi día never closes a newer message):
-    while it holds the chat is not "sin responder"; a new message from the customer reopens it."""
+    while it holds the chat is not "sin responder"; a new message from the customer reopens it, also one written
+    before the mark that reached us after it (nobody saw it). A chat the customer never wrote in keeps its mark."""
+    llego_despues = exists().where(
+        M.chat_id == C.id,
+        M.from_me.is_(False),
+        M.created_at > K.clasificado_at,
+        _DiaNegocio(M.ts) == K.fecha,  # not old history loaded later
+    )
     return select(K.tipo).where(
         K.whatsapp_chat_id == C.id,
         K.tipo.in_(CIERRES),
-        K.clasificado_at >= C.last_inbound_at,
-        K.fecha == _DiaNegocio(C.last_inbound_at),
+        or_(
+            C.last_inbound_at.is_(None),
+            and_(
+                K.clasificado_at >= C.last_inbound_at,
+                K.fecha == _DiaNegocio(C.last_inbound_at),
+                ~llego_despues.correlate(C, K),
+            ),
+        ),
     )
 
 

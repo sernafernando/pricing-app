@@ -76,6 +76,7 @@ const MENSAJES = '/whatsapp/chats/1/mensajes';
 beforeEach(() => {
   api.get.mockReset();
   api.post.mockReset();
+  api.put.mockReset().mockResolvedValue({ data: null });
   sse.listeners.clear();
   server = {
     chats: [chat(1, 'Martín'), chat(2, 'Lucía'), chat(3, 'Pedro')],
@@ -244,10 +245,11 @@ describe('WhatsappBandeja live', () => {
     await reopen();
     const listo = { name: /Listo \(no requiere respuesta\)/ };
     expect(await within(conv).findByRole('button', listo)).toBeInTheDocument();
-    server.chats = [chat(1, 'Martín')]; // answered from the phone
+    server.chats = [chat(1, 'Martín', { cierre: 'no_correspondia' })]; // answered from the phone and closed in Mi día
     await llega(mensaje(13, 'Ya te contesté', { de_mi: true, ack: 1 }));
     await waitFor(() => expect(lista.querySelectorAll('li')).toHaveLength(0), { timeout: 4000 });
-    await waitFor(() => expect(within(conv).queryByRole('button', listo)).not.toBeInTheDocument());
+    expect(await within(conv).findByRole('button', { name: 'Deshacer' })).toBeInTheDocument();
+    expect(within(conv).queryByRole('button', listo)).not.toBeInTheDocument();
   });
 
   it('stops asking for the list once the user may no longer read it', async () => {
@@ -299,9 +301,8 @@ describe('WhatsappBandeja live', () => {
       chat(i + 1, i === 0 ? 'Martín' : `Demo ${i}`, { ultimo_mensaje: new Date(Date.UTC(2026, 11, 3) - i * 60000).toISOString() }),
     );
     server.chats[0].ultimo_mensaje = '2026-11-01T00:00:00Z'; // the open chat is the last row
-    server.chats[0].sin_responder_desde = '2026-11-01T00:00:00Z';
     api.put.mockImplementation(async () => {
-      server.chats[0] = { ...server.chats[0], sin_responder_desde: null, nombre: 'Martín cerrado' };
+      server.chats[0] = { ...server.chats[0], cierre: 'no_correspondia', nombre: 'Martín cerrado' };
       return { data: {} };
     });
     const { user, conv } = await abrir();
@@ -309,6 +310,26 @@ describe('WhatsappBandeja live', () => {
     await user.click(within(conv).getByRole('button', { name: /Listo \(no requiere respuesta\)/ }));
     const lista = screen.getByRole('region', { name: 'Chats' });
     expect(await within(lista).findByRole('button', { name: /Martín cerrado/ })).toBeInTheDocument();
+  });
+
+  it('a chat we answered last can be closed, and a new customer message reopens it, also with the filter on', async () => {
+    server.filtra = (c) => c.sin_responder_desde;
+    api.put.mockImplementation(async (url) => {
+      if (url.endsWith('/cierre')) server.chats[0] = { ...server.chats[0], cierre: 'no_correspondia' };
+      return { data: {} };
+    });
+    const { user, conv } = await abrir();
+    const listo = { name: /Listo \(no requiere respuesta\)/ };
+    await user.click(within(conv).getByRole('button', listo));
+    expect(await within(conv).findByRole('button', { name: 'Deshacer' })).toBeInTheDocument();
+    const [, body] = api.put.mock.calls.find(([url]) => url.endsWith('/cierre'));
+    expect(body).toEqual({ tipo: 'no_correspondia', ultimo_visto: expect.any(Number) });
+    await user.click(screen.getByRole('button', { name: /Sin responder/ }));
+    const lista = screen.getByRole('region', { name: 'Chats' });
+    await waitFor(() => expect(lista.querySelectorAll('li')).toHaveLength(0));
+    server.chats[0] = { ...server.chats[0], cierre: null }; // under the hour: not "Sin responder" yet
+    await llega(mensaje(13, 'Gracias'));
+    expect(await within(conv).findByRole('button', listo, { timeout: 4000 })).toBeInTheDocument();
   });
 
   it('a reconnection also drops the last chat that no longer matches', async () => {

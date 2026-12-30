@@ -407,6 +407,7 @@ export default function Conversacion({ chatId, ahora, fila = null, onCambio, onV
   const chat = detalle?.chat;
   const estado = chat && (ESTADOS[chat.estado] || ESTADOS.pendiente);
   const puedeResponder = detalle?.puede_responder === true;
+  const ultimoVisto = mensajes.length > 0 ? Math.max(...mensajes.map((m) => m.id)) : null;
   const infoMensaje = info != null && mensajes.find((m) => m.id === info); // the live one: its times arrive while open
   return (
     <>
@@ -433,7 +434,6 @@ export default function Conversacion({ chatId, ahora, fila = null, onCambio, onV
                     </span>
                   </div>
                 </div>
-                {detalle.puede_responder && <CierreChat chat={chat} onCambio={recargar} />}
                 <PasarAMiWhatsapp
                   chatId={chatId}
                   linea={chat.linea}
@@ -464,6 +464,7 @@ export default function Conversacion({ chatId, ahora, fila = null, onCambio, onV
                     <PanelRightOpen size={18} aria-hidden="true" />
                   </button>
                 )}
+                {detalle.puede_responder && <CierreChat chat={chat} ultimoVisto={ultimoVisto} onCambio={recargar} />}
               </>
             )}
           </header>

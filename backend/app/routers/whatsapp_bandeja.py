@@ -634,6 +634,9 @@ class CierreIn(BaseModel):
     tipo: Optional[Literal["contactado_mail", "no_correspondia"]] = Field(
         ..., description="contactado_mail, no_correspondia (listo, no requiere respuesta) o null (deshacer)"
     )
+    ultimo_visto: Optional[int] = Field(
+        None, ge=1, description="Último mensaje que mostraba la pantalla: con uno más nuevo del cliente no se marca"
+    )
 
 
 class CierreOut(BaseModel):
@@ -650,10 +653,10 @@ def cerrar_chat(
     usuario: Usuario = Depends(require_permiso(RESPONDER)),
     db: Session = Depends(get_db),
 ) -> CierreOut:
-    """Close an unanswered chat without a WhatsApp reply ("Contactado por mail" / "Listo (no requiere respuesta)"),
+    """Close a chat without a WhatsApp reply ("Contactado por mail" / "Listo (no requiere respuesta)"),
     or reopen it (null, "Deshacer"). The same mark as CRM Mi día, shared, audited. Only a chat the user may read (a
-    familiar chat is never his to read: 404); a chat whose last message is not the customer's is a 422; a day the
-    seller already classified is a 409. A write: `whatsapp.responder` and a line the user may send on (403/409)."""
+    familiar chat is never his to read: 404), whoever wrote last; a customer message the screen had not shown, or a
+    day the seller already classified, is a 409. A write: `whatsapp.responder` and a line the user may send on (403/409)."""
     if not servicio.chat_legible(db, chat_id, _lector(db, usuario)):
         raise HTTPException(status_code=404, detail="Chat no encontrado")
     # A write: a line the user may write on (the send's own check), so a read-only grant never closes a chat.
@@ -662,7 +665,7 @@ def cerrar_chat(
     if linea is not None:
         raise HTTPException(status_code=linea.status, detail=str(linea))
     try:
-        clase = clasificaciones.marcar_cierre(db, chat, usuario.id, datos.tipo)
+        clase = clasificaciones.marcar_cierre(db, chat, usuario.id, datos.tipo, ultimo_visto=datos.ultimo_visto)
     except ActividadError as error:
         raise HTTPException(status_code=error.status, detail=str(error)) from error
     if clase is None:
