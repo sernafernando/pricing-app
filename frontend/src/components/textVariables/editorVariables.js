@@ -87,7 +87,7 @@ export const editorVariables = (config) =>
             if (!tr.docChanged) return slots;
             return slots
               .map((s) => ({ ...s, from: tr.mapping.map(s.from, 1), to: tr.mapping.map(s.to, -1) }))
-              .filter((s) => s.from < s.to && textIn(tr.doc, s.from, s.to) === s.text);
+              .filter((s) => s.to - s.from === s.text.length && textIn(tr.doc, s.from, s.to) === s.text); // an Enter in it only shows in its length
           },
         },
         appendTransaction: (transactions, _old, state) => {

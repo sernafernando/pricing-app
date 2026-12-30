@@ -114,6 +114,15 @@ describe('"{" in the message', () => {
     fireEvent.change(row('Nombre'), { target: { value: 'Lau' } });
     expect(lines()).toEqual(['LauraXX Gómez, Lau: gracias']);
   });
+
+  it('one split in two paragraphs is written by hand too', async () => {
+    await compose();
+    type('{nombre} de {empresa}');
+    act(() => { editor().chain().setTextSelection(7).splitBlock().run(); }); // after "Laura "
+    fireEvent.change(row('Empresa'), { target: { value: 'Otra' } });
+    expect(lines()).toEqual(['Laura ', 'Gómez de Otra']);
+    expect(within(panel()).queryByLabelText('Nombre')).not.toBeInTheDocument();
+  });
 });
 
 describe('"{" in the subject', () => {
