@@ -51,7 +51,7 @@ vi.mock('../../services/api', () => ({
   default: { get: vi.fn() },
   productoMaestroAPI: { listar: vi.fn(), leer: vi.fn(), guardar: vi.fn() },
   productoSpecsAPI: {
-    leer: vi.fn(), guardar: vi.fn(), precargar: vi.fn(), valores: vi.fn(), campos: vi.fn(),
+    leer: vi.fn(), guardar: vi.fn(), soltar: vi.fn(), precargar: vi.fn(), valores: vi.fn(), campos: vi.fn(),
     previaHerencia: vi.fn(() => Promise.resolve({ data: { codigo: 'x', variantes: [] } })), cambiarHerencia: vi.fn(), historialHerencia: vi.fn(() => Promise.resolve({ data: [] })), deshacerHerencia: vi.fn(),
   },
   productoImagenesAPI: { leer: vi.fn(), subirFoto: vi.fn(), subirLogo: vi.fn(), volverAlLogoDeFabrica: vi.fn(), marcarPantalla: vi.fn(), foto: vi.fn(), imagen: vi.fn(), zip: vi.fn() },
@@ -112,7 +112,7 @@ describe.each([
     await userEvent.click(screen.getByText('NB ASUS E1504FA 15.6" R5-40 8GB D5 512GB  FDOS (9921)').first());
     await userEvent.click(screen.getByRole('tab', { name: 'Specs técnicas 9 / 17' }));
     await expect.element(screen.getByRole('button', { name: 'Precargar de nuevo' })).toBeVisible();
-    await expect.element(screen.getByLabelText('Pantalla Tamaño')).toHaveValue('15.6');
+    await expect.element(screen.getByLabelText('Pantalla Tamaño', { exact: true })).toHaveValue('15.6');
     sinScrollHorizontal();
     if (SHOTS_DIR) await page.screenshot({ path: `${SHOTS_DIR}/real-specs-${width}-${theme}.png`, fullPage: true });
   });
@@ -129,6 +129,20 @@ describe.each([
     return screen;
   };
   const shot = (name) => (SHOTS_DIR ? page.screenshot({ path: `${SHOTS_DIR}/real-${name}-${width}-${theme}.png`, fullPage: true }) : null);
+
+  it('shows which specs are fixed, by whom, and how to fix or release each one', async () => {
+    const fijar = { pantalla_panel: { usuario: 'María Fernanda Etcheverry', fecha: '2026-12-30T15:00:00Z' }, ram_gb: null };
+    const campos = SPECS_4874.campos.map((c) =>
+      c.campo in fijar ? { ...c, valor: c.valor ?? 'IPS', origen: 'manual', fijo: fijar[c.campo] } : c,
+    );
+    const screen = await abrir({ ...SPECS_4874, campos }, /Specs técnicas/);
+    await expect.element(screen.getByText('Fijo · María Fernanda Etcheverry, 30/12/2026')).toBeVisible();
+    await expect.element(screen.getByText('Fijo · a mano').first()).toBeVisible();
+    await expect.element(screen.getByRole('button', { name: 'Soltar Pantalla Tipo de panel' })).toBeVisible();
+    await expect.element(screen.getByRole('button', { name: 'Fijar Pantalla Tamaño' })).toBeVisible();
+    sinScrollHorizontal();
+    await shot('fijar');
+  });
 
   it('shows the variants of a base, with the ones to load by hand', async () => {
     const screen = await abrir(SPECS_BASE, 'Variantes 5');
@@ -168,8 +182,8 @@ describe.each([
 
   it('shows what saving a base corrects in its variants', async () => {
     const screen = await abrir(SPECS_BASE, 'Specs técnicas 9 / 17');
-    await userEvent.fill(screen.getByLabelText('Procesador Modelo'), '7535HS');
-    await userEvent.fill(screen.getByLabelText('Memoria Capacidad'), '16');
+    await userEvent.fill(screen.getByLabelText('Procesador Modelo', { exact: true }), '7535HS');
+    await userEvent.fill(screen.getByLabelText('Memoria Capacidad', { exact: true }), '16');
     await expect.element(screen.getByRole('region', { name: 'Cambios en las variantes' })).toBeVisible();
     sinScrollHorizontal();
     await shot('base');

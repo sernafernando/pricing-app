@@ -142,6 +142,28 @@
   color: var(--cf-text-secondary);
 }
 
+.pie {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+
+/* A spec the automatic load does not touch */
+.fijo {
+  display: flex;
+  align-items: flex-start;
+  gap: 4px;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--cf-text-secondary);
+}
+
+.fijo svg {
+  flex: none;
+  margin-top: 2px;
+}
+
 .nota {
   margin: 6px 0 0;
   font-size: 12px;

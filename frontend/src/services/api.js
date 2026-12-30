@@ -978,6 +978,8 @@ export const productoSpecsAPI = {
   leer: (itemId) => api.get(`/producto-specs/${itemId}`),
   // `{ valores: { campo: valor }, no_aplica: { campo: bool } }`.
   guardar: (itemId, body) => api.put(`/producto-specs/${itemId}`, body),
+  // Gives a field a person fixed back to the automatic load. Answers the specs, with what its sources say today.
+  soltar: (itemId, campo) => api.post(`/producto-specs/${itemId}/soltar`, { campo }),
   precargar: (itemId) => api.post(`/producto-specs/${itemId}/precargar`),
   // What these variants (`seguir`: item ids) of a base would change by following it -> `{ codigo, variantes }`.
   previaHerencia: (itemId, seguir) =>
