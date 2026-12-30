@@ -235,6 +235,14 @@ class TestQuickReplies:
         kept = call("PUT", colleague, f"{REPLIES}/{made['id']}", _reply("pago", "Pagá a {alias}, {otra}", **to))
         assert [v["value"] for v in kept["variables"]] == ["demo.alias"]  # it was already in the reply
 
+    def test_who_only_receives_it_learns_nothing_by_trying(self, call, boss, seller, active_user):
+        to = {"user_ids": [active_user.id]}
+        call("POST", boss, VARIABLES, _variable("clave", "valor-1234"), 201)
+        call("POST", boss, REPLIES, _reply("reservada"), 201)
+        made = call("POST", boss, REPLIES, _reply("precio", **to), 201)
+        for body in (_reply("precio", "{clave}"), _reply("precio", "{nada}"), _reply("reservada"), _reply("libre")):
+            call("PUT", seller, f"{REPLIES}/{made['id']}", body, 403)
+
     def test_a_save_replaces_the_whole_reply_even_if_it_changed_meanwhile(self, call, db, seller, active_user):
         made = call("POST", seller, REPLIES, _reply("precio"), 201)
         row = db.get(WhatsappQuickReply, made["id"])

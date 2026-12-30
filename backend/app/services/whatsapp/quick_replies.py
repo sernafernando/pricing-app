@@ -12,7 +12,7 @@ from app.models.text_variable import TextVariable
 from app.models.usuario import Usuario
 from app.models.whatsapp_quick_reply import WhatsappQuickReply, WhatsappQuickReplyAssignment
 from app.services import text_variables
-from app.services.shared_texts import SharedTexts, View, WrongRecipients
+from app.services.shared_texts import NotAllowed, SharedTexts, View, WrongRecipients
 from app.services.text_variables import Repeated, key_of
 
 REPLIES = SharedTexts(WhatsappQuickReply, WhatsappQuickReplyAssignment, parent="reply_id", order="shortcut")
@@ -46,7 +46,12 @@ def _keep_private(db: Session, user: Usuario, can_share: bool, reply: WhatsappQu
 
 def save(db: Session, user: Usuario, can_share: bool, *, shortcut: str, reply_id: Optional[int] = None, **data) -> View:
     # The shortcut is once per author, also when somebody else who can share changes it.
-    old = None if reply_id is None else REPLIES.one(db, user, can_share, reply_id).text
+    old = None
+    if reply_id is not None:
+        view = REPLIES.one(db, user, can_share, reply_id)
+        if not view.can_edit:
+            raise NotAllowed()  # before the checks below, which tell what else its author has
+        old = view.text
     author = old.created_by if old else user.id
     if old and author != user.id:
         _keep_private(db, user, can_share, old, data["body"])

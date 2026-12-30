@@ -445,7 +445,7 @@ describe('the window of replies and variables', () => {
   it('what is written while a new variable is being saved stays', async () => {
     const { user, box } = await open();
     await manage(user, box);
-    await user.click(screen.getByRole('button', { name: 'Nueva' }));
+    await user.click(screen.getAllByRole('button', { name: 'Nueva' }).at(-1));
     await user.click(screen.getByRole('button', { name: 'Crear una variable' }));
     await user.type(screen.getByLabelText('Nombre de la variable'), 'horario');
     await user.type(screen.getByLabelText('Qué pone'), 'De 9 a 18');
