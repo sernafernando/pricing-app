@@ -136,7 +136,7 @@ def _envio(
 ):
     """`despacho`: ML's dispatch cutoff (`estimated_delivery_time.pay_before`) as ML writes it; None leaves it out."""
     order_id = order_id or shipment_id * 10
-    opcion = {"shipping_method_id": 515282 if turbo else 73328}
+    opcion: dict[str, int | dict[str, str]] = {"shipping_method_id": 515282 if turbo else 73328}
     if despacho is not None:
         opcion["estimated_delivery_time"] = {"pay_before": despacho}
     pgdb.add(
@@ -1104,21 +1104,64 @@ def test_las_de_manana_impresas_en_la_pagina_de_ml_salen_como_impresas(hacer_cli
     # Printed on ML's site a Colecta label goes on to `ready_for_pickup` (101 on 28/12): never offered as pending.
     manana = _hoy_ar() + timedelta(days=1)
     _producto(pgdb, 1, "CHICO1", 400, 1500)
-    for sid, substatus in ((521, "ready_to_print"), (522, "printed"), (523, "ready_for_pickup"), (524, "in_hub")):
+    for sid, substatus in (
+        (521, "ready_to_print"),
+        (522, "printed"),
+        (523, "ready_for_pickup"),
+        (524, "in_hub"),
+        (525, "picked_up"),
+    ):
         _envio(pgdb, sid, "cross_docking", [("CHICO1", 1)], substatus=substatus, despacho=_cutoff(manana))
     pgdb.commit()
     c = hacer_cliente()
     vista = {"fecha_despacho": manana.isoformat()}
-    assert c.get(PROXIMO).json() == _conteo(manana, 1, 3)
+    assert c.get(PROXIMO).json() == _conteo(manana, 1, 2)
     assert set(_por_id(c.get(URL, params=vista))) == {"521"}
     envios = _por_id(c.get(URL, params={**vista, "incluir_impresos": True}))
-    assert {sid: e["impreso"] for sid, e in envios.items()} == {"521": False, "522": True, "523": True, "524": True}
+    assert {sid: e["impreso"] for sid, e in envios.items()} == {"521": False, "522": True, "523": True}
     with patch(FETCH, AsyncMock(side_effect=_fetch_ok)) as ml:
-        cuerpo = pedido(["521", "522", "523"], tipo="colecta", fecha_despacho=manana.isoformat())
-        assert c.post(f"{URL}/imprimir", json=cuerpo).json()["impresos"] == ["521"]
+        cuerpo = pedido(["521", "522", "523", "524", "525"], tipo="colecta", fecha_despacho=manana.isoformat())
+        respuesta = c.post(f"{URL}/imprimir", json=cuerpo)
+    assert respuesta.status_code == 200
+    assert respuesta.json()["impresos"] == ["521"]
+    assert {error["shipment_id"] for error in respuesta.json()["errores"]} >= {"524", "525"}
     assert ml.call_args.args[0] == ["521"]
     # Printed from here: out of the count at once, before ML's sync.
-    assert c.get(PROXIMO).json() == _conteo(manana, 0, 4)
+    assert c.get(PROXIMO).json() == _conteo(manana, 0, 3)
+
+
+def test_tomorrow_search_omits_a_dispatched_label_even_with_a_saved_copy(hacer_cliente, pgdb, config):
+    tomorrow = _hoy_ar() + timedelta(days=1)
+    _producto(pgdb, 1, "CHICO1", 400, 1500)
+    _envio(pgdb, 527, "cross_docking", [("CHICO1", 1)], substatus="in_hub", despacho=_cutoff(tomorrow))
+    pgdb.add(PreparacionEtiquetaCopia(shipment_id="527", zpl=b"^XA^XZ"))
+    pgdb.commit()
+    client = hacer_cliente()
+    response = client.get(URL, params={"buscar": "527", "fecha_despacho": tomorrow.isoformat()})
+    assert response.status_code == 200
+    assert response.json() == []
+    # Today's explicit search still allows a saved label even after dispatch.
+    assert set(_por_id(client.get(URL, params={"buscar": "527"}))) == {"527"}
+
+
+@pytest.mark.parametrize("substatus", ["picked_up", "in_hub"])
+def test_tomorrow_batch_omits_a_shipment_that_just_left(hacer_cliente, pgdb, config, substatus):
+    tomorrow = _hoy_ar() + timedelta(days=1)
+    _producto(pgdb, 1, "CHICO1", 400, 1500)
+    _envio(pgdb, 528, "cross_docking", [("CHICO1", 1)], despacho=_cutoff(tomorrow))
+    pgdb.commit()
+    fresh = {"528": {"status": "ready_to_ship", "substatus": substatus}}
+    with (
+        patch("app.api.endpoints.preparacion_etiquetas_ml._leer_en_ml", return_value=fresh),
+        patch(FETCH, AsyncMock(side_effect=_fetch_ok)) as fetch,
+    ):
+        response = hacer_cliente().post(
+            f"{URL}/imprimir", json=pedido(["528"], tipo="colecta", fecha_despacho=tomorrow.isoformat())
+        )
+    assert response.status_code == 200
+    assert response.json()["impresos"] == []
+    assert response.json()["errores"] == [{"shipment_id": "528", "error": "El envío no está listo para imprimir"}]
+    fetch.assert_not_called()
 
 
 @pytest.mark.parametrize("substatus", ["printed", "ready_for_pickup", "in_hub"])
