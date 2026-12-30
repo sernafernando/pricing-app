@@ -171,7 +171,7 @@ def test_a_load_survives_every_refusal_of_odoo(module, monkeypatch) -> None:
     seen = []
     monkeypatch.setattr(module.customers, "load", lambda *args: seen.append(args) or [])
     module.ResPartner(loader=True).pricing_load_customers([{"pricing_cust_id": 1, "name": "Demo"}])
-    refused = seen[0][5]
+    refused = seen[0][6]
     assert issubclass(RedirectWarning, refused) and issubclass(UserError, refused)
 
 

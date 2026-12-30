@@ -277,6 +277,32 @@ class TestLoadCustomers(TransactionCase):
         self.assertEqual(["error" in r for r in results], [False, True, False])
         self.assertTrue(self._contact(900003))
 
+    def test_the_email_of_a_contact_with_a_user_stays(self):
+        """Odoo resets the password of an account by the email of its contact."""
+        numbers = {"base.group_user": 900001, "base.group_portal": 900002}
+        batch = [self._customer(n, email="own@example.com") for n in (*numbers.values(), 900003)]
+        self.partners.pricing_load_customers(batch)
+        for group, number in numbers.items():
+            user = new_test_user(self.env, login=f"pbl_{number}", groups=group, partner_id=self._contact(number).id)
+            user.partner_id.email = "own@example.com"
+        user.active = False  # it can be activated again
+        for customer in batch:
+            customer.update(email="other@example.com", city="Rosario")
+        results = self.partners.pricing_load_customers(batch)
+        self.assertEqual([r.get("kept") for r in results], [["email"], ["email"], None])
+        contacts = [self._contact(customer["pricing_cust_id"]) for customer in batch]
+        self.assertEqual([c.email for c in contacts], ["own@example.com", "own@example.com", "other@example.com"])
+        self.assertEqual({c.city for c in contacts}, {"Rosario"})
+
+    def test_a_contact_with_an_internal_user_does_not_stop_the_others(self):
+        """Odoo lets only who manages the users change it, and that refusal would stop the whole load."""
+        self.partners.pricing_load_customers([self._customer(900001), self._customer(900002)])
+        new_test_user(self.env, login="pbl_staff", groups="base.group_user", partner_id=self._contact(900001).id)
+        batch = [self._customer(900001, pricing_block="no_document"), self._customer(900002, city="Rosario")]
+        self.assertEqual([r.get("changed") for r in self.partners.pricing_load_customers(batch)], [True, True])
+        self.assertEqual(self._contact(900001).pricing_block, "no_document")
+        self.assertEqual(self._contact(900002).city, "Rosario")
+
     def test_only_the_loader_group(self):
         for method, argument in (("pricing_load_customers", []), ("pricing_unload_customers", [])):
             with self.assertRaises(AccessError):

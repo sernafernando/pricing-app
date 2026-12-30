@@ -20,7 +20,7 @@ categories (pricing_clave, unique).
 
 Ships the "Cumpleaños" event tag that the Pricing system user puts on the birthday events it keeps in sync.
 """,
-    "version": "18.0.1.6.0",
+    "version": "18.0.1.6.1",
     "category": "Hidden",
     "license": "LGPL-3",
     "author": "Grupo Gauss",
