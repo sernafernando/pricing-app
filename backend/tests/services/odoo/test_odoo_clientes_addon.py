@@ -36,6 +36,7 @@ class Odoo:
         self.next_id = 100
         self.forbidden = False
         self.accounts: set[int] = set()  # the contacts with an Odoo user
+        self.as_system: dict[int, bool] = {}
 
     @contextmanager
     def savepoint(self) -> Iterator[None]:
@@ -72,8 +73,9 @@ class Odoo:
             ids.append(self.next_id)
         return ids
 
-    def write(self, contact_id: int, values: dict[str, Any], _has_user: bool = False) -> None:
+    def write(self, contact_id: int, values: dict[str, Any], has_user: bool) -> None:
         self.calls.append(f"write {contact_id} {sorted(values)}")
+        self.as_system[contact_id] = has_user
         self._check(values)
         self.contacts[contact_id].update(values)
 
@@ -151,6 +153,13 @@ def test_the_email_of_a_contact_with_an_odoo_user_is_never_written_and_it_is_tol
     again = odoo.load(*batch)
     assert (again[0]["changed"], again[0]["kept"], odoo.calls) == (False, ["email"], [])  # told until it is solved
     assert "kept" not in odoo.load(customer(1, email="own@example.com"))[0]
+
+
+def test_the_contact_of_a_user_is_written_as_the_system_also_without_its_email(odoo) -> None:
+    odoo.load(customer(1), customer(2))
+    odoo.accounts = {101}
+    odoo.load(customer(1, name="New"), customer(2, name="New"))
+    assert odoo.as_system == {101: True, 102: False}
 
 
 def test_nor_when_each_customer_goes_alone(odoo) -> None:
