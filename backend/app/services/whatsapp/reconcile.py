@@ -15,6 +15,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from app.models.whatsapp import WhatsappChat, WhatsappEnvio, WhatsappMessage, WhatsappPhone
+from app.services.whatsapp import auto_done
 from app.services.whatsapp.live import Changes, publish_changes
 from app.services.whatsapp.messages import MappedMessage, map_message, unresolved_lids
 from app.services.whatsapp.numero import rechazo
@@ -305,6 +306,7 @@ def reconcile_phone(
             phone = db.get(WhatsappPhone, phone_id)
             phone.pass_offset, phone.pass_newest = offset, newest
             db.commit()
+            auto_done.review(db, changes, now=now)
             publish_changes(db, changes)  # what the webhook missed (every deploy drops some of its events)
         if len(page) < page_size:
             break
