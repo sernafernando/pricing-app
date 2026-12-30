@@ -20,6 +20,9 @@ const OTHER_KPIS = {
   units_per_sale: { value: 1.1, delta_pct: 0.4 },
 };
 
+// Por fuera adds up like the backend's: Facturado without VAT 122.744.050 - Costo D 102.457.500, 19,8% of that cost.
+const FUERA_MARGIN = 20286550;
+
 export const ULTIMO_PDF = { created_at: '2026-11-16T15:10:00Z', empresa: 'Empresa Norte', vendedor: 'Vendedora Uno' };
 
 export const FUERA_EXTRAS = {
@@ -32,7 +35,7 @@ export const FUERA_EXTRAS = {
   ],
   recargo_cheque: 412300.5,
   sin_producto: { lineas: 12, monto: 6120400.1 },
-  otro_costo: { costo: 'costo', margin: 31850000, markup_pct: 27.4 },
+  otro_costo: { costo: 'costo', margin: 26539824.65, markup_pct: 27.6 },
   ultimo_pdf: ULTIMO_PDF,
 };
 
@@ -85,8 +88,8 @@ const FUERA_ROWS_CON_IVA = [
     units_15d: 11,
     units_30d: 24,
     gross: 22410300.5,
-    total_gauss: 3010300.5,
-    costo: 19400000,
+    total_gauss: 2484909.5,
+    costo: 16036000,
     markup_pct: 15.5,
     markup_delta_pp: 0.7,
     stock: 14,
@@ -102,8 +105,8 @@ const FUERA_ROWS_CON_IVA = [
     units_15d: 18,
     units_30d: 30,
     gross: 9775400.2,
-    total_gauss: 1450400.2,
-    costo: 8325000,
+    total_gauss: 1197343.14,
+    costo: 6881500,
     markup_pct: 17.4,
     markup_delta_pp: -0.4,
     stock: 22,
@@ -120,8 +123,8 @@ const FUERA_ROWS_CON_IVA = [
     units_15d: 101,
     units_30d: 190,
     gross: 4210500.9,
-    total_gauss: 781200.9,
-    costo: 3429300,
+    total_gauss: 646052.81,
+    costo: 2833700,
     markup_pct: 22.8,
     markup_delta_pp: 0.9,
     stock: 96,
@@ -147,7 +150,7 @@ export const FUERA_BOARD_RESPONSE = {
   kpis: {
     units: { value: 1240, delta_pct: 6.2, series: FUERA_DAYS.map((v) => Math.round(v / 120000)) },
     gross: { value: 148520300.5, delta_pct: 4.1, series: FUERA_DAYS },
-    total_gauss: { value: 24310000, delta_pct: 2.2, series: FUERA_DAYS.map((v) => v * 0.16) },
+    total_gauss: { value: FUERA_MARGIN, delta_pct: 2.2, series: FUERA_DAYS.map((v) => v * 0.16) },
     markup: { value: 19.8, delta_pp: -0.6, series: FUERA_DAYS.map(() => 19.8) },
     operations: { value: 152, delta_pct: 3.1, series: FUERA_DAYS.map((v) => Math.round(v / 1_000_000)) },
     ticket: { value: 977107.24, delta_pct: 1.2, series: FUERA_DAYS },
@@ -174,10 +177,10 @@ const ML_GROSS = 84920450;
 const ML_MARGIN = 14120900.1;
 
 export const TODO_ROWS = [
-  { ...FUERA_ROWS_CON_IVA[0], canal: 'ambos', units: 41, gross: 31880400, total_gauss: 4812900, costo: 27067500 },
+  { ...FUERA_ROWS_CON_IVA[0], canal: 'ambos', units: 41, gross: 31880400, total_gauss: 4812900, costo: 27067500, markup_pct: 17.8 },
   { ...BOARD_ROWS[0], canal: 'ml', costo: 160181992.06 },
   { ...FUERA_ROWS_CON_IVA[1], canal: 'fuera' },
-  { ...FUERA_ROWS_CON_IVA[3], canal: 'ambos', units: 318, gross: 8210500, total_gauss: 1453000, costo: 6757500 },
+  { ...FUERA_ROWS_CON_IVA[3], canal: 'ambos', units: 318, gross: 8210500, total_gauss: 1453000, costo: 6757500, markup_pct: 21.5 },
   { ...SIN_PRODUCTO_ROW, canal: 'fuera' },
 ];
 
@@ -196,24 +199,24 @@ export const TODO_BOARD_RESPONSE = {
       series: FUERA_DAYS.map((v, i) => v + ML_DAYS[i]),
       series_por_canal: { ml: ML_DAYS, fuera: FUERA_DAYS },
     },
-    total_gauss: { value: ML_MARGIN + 24310000, delta_pct: 1.1, series: BOARD_RESPONSE.kpis.total_gauss.series },
-    markup: { value: 20.4, delta_pp: -0.9, series: BOARD_RESPONSE.kpis.markup.series },
+    total_gauss: { value: ML_MARGIN + FUERA_MARGIN, delta_pct: 1.1, series: BOARD_RESPONSE.kpis.total_gauss.series },
+    markup: { value: 20.5, delta_pp: -0.9, series: BOARD_RESPONSE.kpis.markup.series },
     rows_with_sales: { value: 402, of_total: 561 },
     // Over Todo's own total and cost (both channels), not ML's: with the sell out it is always more than without.
     sell_in_out: {
       sell_out: 1180000.5,
       sell_out_pendientes: 12,
       sell_out_estimados: 3,
-      costo: 188147777.78,
-      total_gauss: 39610900.6,
-      markup_pct: 21.1,
+      costo: 167827500,
+      total_gauss: 35587450.6,
+      markup_pct: 21.2,
     },
-    cupones: { cupon_aportes: 410000, total_gauss: 40020900.6, markup_pct: 21.3 },
+    cupones: { cupon_aportes: 410000, total_gauss: 35997450.6, markup_pct: 21.4 },
     venta_desconocida_lineas: 3,
     fuera: FUERA_EXTRAS,
     por_canal: {
       ml: { units: ML_UNITS, gross: ML_GROSS, margin: ML_MARGIN, markup_pct: 21.6 },
-      fuera: { units: 1240, gross: 148520300.5, margin: 24310000, markup_pct: 19.8 },
+      fuera: { units: 1240, gross: 148520300.5, margin: FUERA_MARGIN, markup_pct: 19.8 },
     },
   },
   facets: {

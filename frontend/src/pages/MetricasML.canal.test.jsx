@@ -380,7 +380,7 @@ describe('MetricasML canal: C5 additions', () => {
   it('Por fuera shows "Costo (Costo D)" from rows[].costo, and its label follows the cost selector', async () => {
     await renderAt('?canal=fuera');
     expect(await screen.findByRole('columnheader', { name: 'Costo (Costo D)' })).toBeInTheDocument();
-    expect(screen.getByText('$ 19.400.000,00')).toBeInTheDocument();
+    expect(screen.getByText('$ 16.036.000,00')).toBeInTheDocument();
 
     await userEvent.click(within(screen.getByRole('group', { name: 'Costo por fuera' })).getByRole('button', { name: 'Costo' }));
 
