@@ -9,7 +9,6 @@ const selectFile = (size) => {
   const { container } = render(<AdjuntosPanel entidadTipo="pedido_compra" entidadId={1} canManage />);
   const file = new File([new Uint8Array(size)], 'factura.pdf', { type: 'application/pdf' });
   fireEvent.change(container.querySelector('input[type="file"]'), { target: { files: [file] } });
-  return file;
 };
 
 beforeEach(() => {
@@ -22,7 +21,7 @@ describe('Compras attachment limit', () => {
   it('advertises 15 MB and rejects one byte more without uploading', async () => {
     selectFile(15_000_001);
     expect(screen.getByText(/máx 15 MB/)).toBeVisible();
-    expect(await screen.findByText(/ · Supera el máximo de 15 MB$/)).toBeVisible();
+    expect(await screen.findByText('15.00 MB · Supera el máximo de 15 MB')).toBeVisible();
     expect(api.post).not.toHaveBeenCalled();
   });
 

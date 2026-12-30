@@ -38,9 +38,9 @@ const formatBytes = (bytes) => {
   if (bytes === null || bytes === undefined) return '—';
   const num = Number(bytes);
   if (Number.isNaN(num)) return '—';
-  if (num < 1024) return `${num} B`;
-  if (num < 1024 * 1024) return `${(num / 1024).toFixed(1)} KB`;
-  return `${(num / (1024 * 1024)).toFixed(2)} MB`;
+  if (num < 1_000) return `${num} B`;
+  if (num < 1_000_000) return `${(num / 1_000).toFixed(1)} KB`;
+  return `${(num / 1_000_000).toFixed(2)} MB`;
 };
 
 const formatDate = (isoStr) => {
