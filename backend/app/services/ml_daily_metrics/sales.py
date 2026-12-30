@@ -362,23 +362,31 @@ def last_sales(
     product: Optional[int] = None,
     ranges: Optional[List[Range]] = None,
     groups: Optional[Any] = None,
+    losses: bool = False,
 ):
     """`product`, `mla`, `last_at`: the latest accredited sale of every pair,
     over ALL history (or only `ranges`) -- what ageing and "última venta"
     read. Same base as `sale_lines` (same day, product and cancellation
-    rules) without the money, so it needs no windows."""
+    rules) without the money, so it needs no windows. `losses`: also the pairs
+    that only had sales given back, with `last_at` NULL (they never sold)."""
     product_col = func.coalesce(C.producto_item_id, NO_PRODUCT)
-    q = _scope(
-        select(product_col.label("product"), I.item_id.label("mla"), func.max(G.group_date).label("last_at"))
+    last_at = func.max(G.group_date)
+    base = (
+        select(
+            product_col.label("product"),
+            I.item_id.label("mla"),
+            (last_at.filter(_is_a_sale()) if losses else last_at).label("last_at"),
+        )
         .select_from(G)
         .join(O, _members_of_group(narrow=product is not None))
         .join(I, I.order_id == O.order_id)
         .outerjoin(C, frozen_cost_of_item())
-        .where(_is_a_sale()),
-        ranges,
-        product,
-        groups,
     )
+    if losses:
+        base = base.outerjoin(MT, MT.order_id == O.order_id).where(or_(_is_a_sale(), MT.devuelta.is_(True)))
+    else:
+        base = base.where(_is_a_sale())
+    q = _scope(base, ranges, product, groups)
     if product is not None:
         q = q.where(product_col == product)
     return q.group_by(product_col, I.item_id)
@@ -476,11 +484,12 @@ def lines_source(
 def persisted_last_sales(
     *, product: Optional[int] = None, ranges: Optional[List[Range]] = None, mlas: Optional[Any] = None
 ):
-    """`last_sales` from the persisted lines: `product`, `mla`, `last_at`, over ALL
+    """`last_sales` (with its `losses`) from the persisted lines: `product`, `mla`, `last_at`, over ALL
     history (or only `ranges`). `mlas` (a one-column select) limits it to those MLAs."""
     L = MlSaleLine
-    # A line without units is what a returned sale lost, not a sale.
-    q = select(L.product.label("product"), L.mla.label("mla"), func.max(L.group_date).label("last_at")).where(L.qty > 0)
+    # A line without units is what a returned sale lost, not a sale: its pair is here, with no date.
+    last_at = func.max(L.group_date).filter(L.qty > 0)
+    q = select(L.product.label("product"), L.mla.label("mla"), last_at.label("last_at"))
     if ranges is not None:
         q = q.where(_in_ranges(L.group_date, ranges))
     if product is not None:

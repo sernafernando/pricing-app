@@ -416,7 +416,8 @@ class VariosDeduccion:
 class EnvioDevolucionDeduccion:
     """What ML bills for bringing a returned product back (`CDSD`), less what it gave back (`BDSD`, negative, in the
     bill or in a credit note). From ML's billing only, never from the payment, so it cannot count twice. It includes
-    21% IVA, like every ML charge. No charge, or given back whole = no line."""
+    21% IVA, like every ML charge. No charge, or given back whole = no line; given back MORE than what we have
+    billed is no line either (2 stored sales, 2026-12-30: a gain nothing explains)."""
 
     code = "envio_devolucion"
     concepto = "Envío de la devolución (ML)"
@@ -450,7 +451,7 @@ class EnvioDevolucionDeduccion:
             for order_id in ordenes[1:]:
                 total[order_id] = total.get(order_id, Decimal("0")) + parte
             total[ordenes[0]] = total.get(ordenes[0], Decimal("0")) + sin_iva - parte * (len(ordenes) - 1)
-        return {order_id: total[order_id] for order_id in order_ids if total.get(order_id)}
+        return {order_id: total[order_id] for order_id in order_ids if total.get(order_id, 0) > 0}
 
 
 # The chain, in resolution order (design D1). Extensible: `orden`/`len()`

@@ -1700,7 +1700,11 @@ class Board:
             last_query = persisted_last_sales(product=self.product_item_id, ranges=history, mlas=mlas)
         else:
             last_query = last_sales(
-                sqlite=self.sqlite, product=self.product_item_id, ranges=history, groups=self._touched()
+                sqlite=self.sqlite,
+                product=self.product_item_id,
+                ranges=history,
+                groups=self._touched(),
+                losses=True,
             )
             if mlas is not None:
                 # Restricted BEFORE the aggregation: the history of the MLAs outside the set is never read, so a
@@ -1715,9 +1719,6 @@ class Board:
         pair_ads = self._pair_ads() if self.ads else None
         # Por fuera alone: only the pairs it sold (the ML publications are not its universe).
         universe = [select(last.c.product, last.c.mla)] + ([] if self.canal == "fuera" else [published])
-        if self.canal != "fuera":
-            # A returned sale may be the only one of its pair: no sale, but its loss counts.
-            universe.append(select(agg.c.product, agg.c.mla).where(agg.c.units == 0, agg.c.tg != 0))
         if pair_ads is not None and self.ads_unattributed and self.product_item_id in (None, NO_PRODUCT):
             # Ad-only rows: the MLAs no product owns have no sale or publication pair to carry their ads.
             universe.append(select(pair_ads.c.product, pair_ads.c.mla).where(pair_ads.c.product == NO_PRODUCT))

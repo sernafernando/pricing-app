@@ -154,6 +154,17 @@ class TestReturnCharge:
         assert DEVOLUCION not in _lineas(metricas)
         assert metricas.total_gauss == sin_cargo.total_gauss
 
+    def test_given_back_more_than_billed_is_not_a_gain(self, db) -> None:
+        seed_capture(db)
+        _devolver(db)
+        sin_cargo = _metricas(db)
+        _facturar(db, "BDSD", "-27840")
+
+        metricas = _metricas(db)
+
+        assert DEVOLUCION not in _lineas(metricas)
+        assert metricas.total_gauss == sin_cargo.total_gauss
+
     def test_a_sale_that_was_not_cancelled_pays_it_too(self, db) -> None:
         """A partial return, or one ML covered: the charge is as real."""
         seed_capture(db)

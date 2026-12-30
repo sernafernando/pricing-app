@@ -13,7 +13,7 @@ from app.core.config import settings
 from app.models.ml_order_metrics import MlOrderMetrics
 from app.models.ml_sale_line import MlSaleLine
 from app.services.ml_daily_metrics import board
-from app.services.ml_daily_metrics.sales import persisted_last_sales, sale_lines
+from app.services.ml_daily_metrics.sales import last_sales, persisted_last_sales, sale_lines
 from app.services.order_metrics.sale_lines_store import STORED_COLUMNS
 from tests.services.ml_daily_metrics.test_board_postgres import MLA, NOW, OTHER, TODAY, _group, _order
 
@@ -88,10 +88,13 @@ def test_the_average_markup_does_not_move(ventas) -> None:
 
 
 def test_a_returned_sale_is_not_the_last_sale(ventas) -> None:
-    if not settings.METRICAS_SALE_LINES_ENABLED:
-        pytest.skip("the live last sale reads the orders, never the lines")
-    ultimas = {(r.product, r.mla): r.last_at for r in ventas.execute(persisted_last_sales())}
-    assert ultimas == {(777, MLA): NOW - timedelta(days=5)}
+    """Its pair is known, so its loss has a row, but with no date: it never sold."""
+    if settings.METRICAS_SALE_LINES_ENABLED:
+        consulta = persisted_last_sales()
+    else:
+        consulta = last_sales(sqlite=False, losses=True)
+    ultimas = {(r.product, r.mla): r.last_at for r in ventas.execute(consulta)}
+    assert ultimas == {(777, MLA): NOW - timedelta(days=5), (778, OTHER): None}
 
 
 def test_its_line_has_no_units_and_no_gross(ventas) -> None:
