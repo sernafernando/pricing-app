@@ -1,0 +1,33 @@
+# Publicaciones ML — calculate and save with Costo TP (stage 2)
+
+Objective: with "Costos TP" on, prices of TP store publications can be calculated and saved over the Costo TP, by hand and in bulk, warning about everything that moves.
+Branch: `feat/pubml-costo-tp-calcular` (on top of #3005, `feat/pubml-costo-tp-ver`). Delivery: single-pr, size:exception, draft + hold, base main once #3005 is merged.
+Test runner: `../../handoffs/run_tests.sh backend|frontend <touched files>` from the worktree's `backend`/`frontend`. Approved mock-up: `handoffs/diseno-pubml-costo-tp/maqueta-1366.png`.
+
+## Specs
+
+- S1: "calcular y guardar con costo TP, a mano y en masa, promos incluidas, con aviso de TODOS los avisos/listas que se mueven + confirmación."
+- S2: In the panel the user chooses what the calculation is over: Costo SI or Costo TP. The price is worked out from the chosen cost; the cuotas rewritten in the same save are priced over that same cost. The stored markups stay over costo SI.
+- S3: "El aviso cuenta TODOS los avisos y listas que se mueven, no solo los de la misma lista." Per store: active publications on every list the save rewrites (Clásica: 4, plus 17/14/13/23 when cuotas are recalculated; PVP: 12, plus 18/19/20/21; a cuota: its own list), and a line when Web Transferencia or Tienda Nube moves. Saving needs the confirmation when another store's publications move; the server refuses without it.
+- S4: Bulk: TP products only in the TP store are calculated; those sharing a price with Gauss stay out unless the user includes them; TP without Costo TP and other stores stay out.
+- S5: «sin costo TP»: the option is disabled and no other cost is used in its place.
+- S6: Promos: "todo cálculo hecho a mano en la pantalla (markup → precio de promo, filtros y elección por markup, inscribir a mano o en masa; etapa 2)" goes over the Costo TP for TP store publications (places 4b and 6 of the handoff's table).
+- S7: "'Hay mejores' automático y C1/C2 siguen sin tocar hasta que responda el dueño." Every caller that does not send the new option behaves exactly as before.
+- S8: Only with `ml_metricas.ver_ganancia`, checked by the server.
+- S9: Out of scope: prices of its own for the TP store.
+
+## Tasks
+
+- T1 S2,S3,S5,S7,S8 — Server: calculate and save one price over the chosen cost, and what a save moves — route: inline — status: done (15 tests; 710 in the files that use the price endpoints)
+- T2 S4,S5,S7,S8 — Server: bulk over the Costo TP — route: inline — status: pending
+- T3 S2,S3,S5 — Panel: choice of cost, notice and confirmation — route: inline — status: pending
+- T4 S4 — Bulk dialog — route: inline — status: pending
+- T5 S6,S7 — Promos by hand — route: inline — status: pending
+- T6 — Help, news, captures next to the mock-up, independent verification — route: verifier (high risk) — status: pending
+
+## Log
+
+- L1 (30/12, orchestrator): "#3005 va a menu; no la toques salvo pedido. Podés empezar la etapa 2 en rama aparte: calcular y guardar con costo TP, a mano y en masa, promos incluidas, con aviso de TODOS los avisos/listas que se mueven + confirmación. 'Hay mejores' automático y C1/C2 siguen sin tocar hasta que responda el dueño."
+- L2 (30/12, owner): «está bien la maqueta.» / «hiciste que costo tp aplique también a las promos de los productos de tienda tp si se tilda?»
+- L3: Risk: item 3 (shared price endpoints) and money. gbs's count: 25 of 137 TP products share a list with Gauss.
+- L4: T1: `sobre_costo=tp` + `confirmar_otras_tiendas` on calcular-por-markup, calcular-markup, set-rapido, recalcular-cuotas, set-cuota; `GET /precios/alcance`. Not counted: active publications in `ml_items` missing from `publicaciones_ml` (25 of TP): their list is unknown.

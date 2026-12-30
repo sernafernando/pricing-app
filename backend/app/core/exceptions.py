@@ -52,6 +52,7 @@ class ErrorCode:
     # Business logic
     MISSING_CONFIGURATION = "MISSING_CONFIGURATION"
     CALCULATION_ERROR = "CALCULATION_ERROR"
+    OTRAS_TIENDAS = "OTRAS_TIENDAS"  # a price save that also moves other stores' publications, not confirmed
 
     # Server
     INTERNAL_ERROR = "INTERNAL_ERROR"

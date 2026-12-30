@@ -5,6 +5,7 @@ from sqlalchemy.orm import Session
 from pydantic import BaseModel, Field
 from typing import Optional
 from datetime import UTC, datetime
+from app.api.costos_tp import costos_tp_ask
 from app.api.deps import get_current_user, require_algun_permiso
 from app.core.database import get_db
 from app.services.envio_real_service import resolver_costo_envio
@@ -23,6 +24,14 @@ from app.models.auditoria import Auditoria, TipoAccion
 from app.models.usuario import Usuario
 from app.services.costo_si.lote import FUENTE_COSTO_SI
 from app.services.permisos_service import PermisosService
+from app.services.precio_sobre_costo import (
+    FUENTE_COSTO_TP,
+    Alcance,
+    SobreCosto,
+    alcance,
+    costo_para_calcular,
+    exigir_confirmacion,
+)
 from app.services.pricing_calculator import (
     ContextoPricing,
     calcular_precio_producto,
@@ -78,10 +87,26 @@ def _ve_costos(db: Session, user: Usuario) -> bool:
 
 def _costo_expuesto(db: Session, user: Usuario, costo_ars: Optional[float], fuente: Optional[str]) -> Optional[float]:
     """The cost in pesos a response may show: a costo SI cost always; the list-cost fallback (fuente 'lista') only
-    with `VER_COSTOS`, else None. The prices and markups are still computed with the real cost."""
-    if costo_ars is None or fuente == FUENTE_COSTO_SI or _ve_costos(db, user):
+    with `VER_COSTOS`, else None. The prices and markups are still computed with the real cost. A Costo TP was only
+    read for a user who may see it."""
+    if costo_ars is None or fuente in (FUENTE_COSTO_SI, FUENTE_COSTO_TP) or _ve_costos(db, user):
         return costo_ars
     return None
+
+
+def _costo_para_calcular(
+    db: Session, user: Usuario, item_id: int, tipo_cambio: Optional[float], sobre_costo: SobreCosto
+) -> tuple[Optional[float], Optional[str]]:
+    """`costo_para_calcular`, with the permission the Costo TP asks for (403 without it)."""
+    if sobre_costo == "tp":
+        costos_tp_ask(costos_tp=True, user=user, db=db)
+    return costo_para_calcular(db, item_id, tipo_cambio, sobre_costo)
+
+
+def _confirmar_alcance(db: Session, user: Usuario, movido: Alcance, confirmado: bool) -> None:
+    """A save over the Costo TP: only for who may see it, and confirmed when another store's publications move."""
+    costos_tp_ask(costos_tp=True, user=user, db=db)
+    exigir_confirmacion(movido, confirmado)
 
 
 def _exigir_iva(producto: ProductoERP) -> None:
@@ -153,6 +178,7 @@ class CalcularPorMarkupRequest(BaseModel):
     pricelist_id: int
     markup_objetivo: float
     adicional_markup: Optional[float] = 4.0
+    sobre_costo: SobreCosto = "si"
 
 
 class CalcularPorPrecioRequest(BaseModel):
@@ -178,7 +204,7 @@ def calcular_por_markup(
         if not tipo_cambio:
             raise HTTPException(400, "No hay tipo de cambio disponible")
 
-    costo_ars, fuente = costo_ars_y_fuente(db, producto.item_id, tipo_cambio)
+    costo_ars, fuente = _costo_para_calcular(db, current_user, producto.item_id, tipo_cambio, request.sobre_costo)
     costo_envio = resolver_costo_envio(db, producto)
 
     resultado = calcular_precio_producto(
@@ -212,6 +238,7 @@ def calcular_markup_get(
     item_id: Optional[int] = None,
     item_code: Optional[str] = None,
     pricelist_id: int = 4,
+    sobre_costo: SobreCosto = "si",
     db: Session = Depends(get_db),
     current_user: Usuario = Depends(get_current_user),
 ):
@@ -239,7 +266,7 @@ def calcular_markup_get(
         if not tipo_cambio:
             raise HTTPException(400, "No hay tipo de cambio disponible")
 
-    costo_ars, fuente = costo_ars_y_fuente(db, producto.item_id, tipo_cambio)
+    costo_ars, fuente = _costo_para_calcular(db, current_user, producto.item_id, tipo_cambio, sobre_costo)
     grupo_id = obtener_grupo_subcategoria(db, producto.subcategoria_id)
     comision_base = obtener_comision_base(db, pricelist_id, grupo_id)
 
@@ -675,12 +702,52 @@ def calcular_precios_completos(
     return resultado
 
 
+class TiendaAlcanzadaOut(BaseModel):
+    store_id: Optional[int]
+    nombre: str
+    es_tp: bool
+    avisos: int
+
+
+class AlcanceOut(BaseModel):
+    """What saving a price moves, for the notice before it (`precio_sobre_costo.alcance`)."""
+
+    listas: list[int]
+    tiendas: list[TiendaAlcanzadaOut]
+    otras_tiendas: int
+    web_transferencia: bool
+
+
+@router.get(
+    "/precios/alcance",
+    dependencies=[Depends(require_algun_permiso(PERMISOS_PRECIOS_CALCULO))],
+    response_model=AlcanceOut,
+)
+def alcance_de_un_precio(
+    item_id: int,
+    lista_tipo: str = Query("web", pattern="^(web|pvp)$"),
+    tipo_cuota: str = Query("clasica", pattern="^(clasica|3|6|9|12)$"),
+    recalcular_cuotas: bool = True,
+    db: Session = Depends(get_db),
+):
+    """The active publications, by store, on every list that saving that price rewrites. Read only."""
+    movido = alcance(db, item_id, lista_tipo, tipo_cuota, recalcular_cuotas)
+    return AlcanceOut(
+        listas=movido.listas,
+        tiendas=[TiendaAlcanzadaOut(**vars(t)) for t in movido.tiendas],
+        otras_tiendas=movido.otras_tiendas,
+        web_transferencia=movido.web_transferencia,
+    )
+
+
 @router.post("/precios/set-rapido", dependencies=[Depends(require_algun_permiso(PERMISOS_EDITAR_PRODUCTOS))])
 def setear_precio_rapido(
     item_id: int,
     precio: float = Query(ge=0, le=999999999.99),  # Permitir 0 para borrar precios
     recalcular_cuotas: bool = Query(True, description="Si True, recalcula precios de cuotas automáticamente"),
     lista_tipo: str = Query("web", pattern="^(web|pvp)$", description="Tipo de lista: web o pvp"),
+    sobre_costo: SobreCosto = "si",
+    confirmar_otras_tiendas: bool = False,
     db: Session = Depends(get_db),
     current_user=Depends(get_current_user),
 ):
@@ -689,6 +756,13 @@ def setear_precio_rapido(
     producto = db.query(ProductoERP).filter(ProductoERP.item_id == item_id).first()
     if not producto:
         raise HTTPException(404, "Producto no encontrado")
+    if sobre_costo == "tp":
+        _confirmar_alcance(
+            db,
+            current_user,
+            alcance(db, item_id, lista_tipo, recalcular_cuotas=recalcular_cuotas or precio == 0),
+            confirmar_otras_tiendas,
+        )
 
     # Si precio es 0, borrar precios según lista_tipo
     if precio == 0:
@@ -739,6 +813,10 @@ def setear_precio_rapido(
     )
 
     costo_ars, fuente = costo_ars_y_fuente(db, producto.item_id, tipo_cambio)
+    # The cost the cuotas are priced over: the chosen one. The markups answered and stored stay over the costo SI.
+    costo_cuotas = costo_ars
+    if sobre_costo == "tp":
+        costo_cuotas, _ = _costo_para_calcular(db, current_user, item_id, tipo_cambio, sobre_costo)
     grupo_id = obtener_grupo_subcategoria(db, producto.subcategoria_id)
 
     # Seleccionar pricelist según lista_tipo
@@ -772,14 +850,15 @@ def setear_precio_rapido(
     # Obtener pricing para verificar configuración custom de cuotas
     pricing = db.query(ProductoPricing).filter(ProductoPricing.item_id == item_id).first()
 
-    if recalcular_cuotas and markup is None:
+    markup_cuotas = markup if sobre_costo == "si" else markup_sobre_costo(limpio, costo_cuotas)
+    if recalcular_cuotas and markup_cuotas is None:
         # Unknown cost (interfaz §7): the cuotas would be priced from no markup. Keep the stored ones (D4).
         logger.warning("set-rapido: item %s cuotas not recalculated: sin costo en pesos", item_id)
         recalcular_cuotas = False
 
     if recalcular_cuotas:
         # markup está en decimal (ej: 0.355 para 35.5%), convertir a porcentaje
-        markup_porcentaje = pct(markup)
+        markup_porcentaje = pct(markup_cuotas)
 
         # Configuración de cuotas según lista_tipo
         if lista_tipo == "pvp":
@@ -815,7 +894,7 @@ def setear_precio_rapido(
                 # Usar calcular_precio_producto con goalseek (funciona con markup positivo o negativo)
                 resultado = calcular_precio_producto(
                     db=db,
-                    costo=costo_ars,
+                    costo=costo_cuotas,
                     moneda_costo="ARS",
                     iva=producto.iva,
                     envio=costo_envio,
@@ -987,6 +1066,8 @@ def setear_precio_rapido(
 def recalcular_cuotas_desde_clasica(
     item_id: int,
     lista_tipo: str = Query("web", pattern="^(web|pvp)$", description="Tipo de lista: web o pvp"),
+    sobre_costo: SobreCosto = "si",
+    confirmar_otras_tiendas: bool = False,
     db: Session = Depends(get_db),
     current_user=Depends(get_current_user),
 ):
@@ -1018,13 +1099,21 @@ def recalcular_cuotas_desde_clasica(
     if precio_base <= 0:
         raise HTTPException(400, "El precio clásica debe ser mayor a 0")
 
+    if sobre_costo == "tp":  # every cuota of the list: the base price does not move
+        _confirmar_alcance(
+            db, current_user, alcance(db, item_id, lista_tipo, solo_cuotas=True), confirmar_otras_tiendas
+        )
+
     # Obtener TC si es USD
     tipo_cambio = None
     if producto.moneda_costo == "USD":
         tipo_cambio = obtener_tipo_cambio_actual(db, "USD")
 
     costo_ars = costo_ars_actual(db, producto.item_id, tipo_cambio)
-    if costo_ars is None:  # unknown cost (interfaz §7): nothing is recalculated or written (D4)
+    costo_cuotas = costo_ars
+    if sobre_costo == "tp":
+        costo_cuotas, _ = _costo_para_calcular(db, current_user, item_id, tipo_cambio, sobre_costo)
+    if costo_cuotas is None:  # unknown cost (interfaz §7): nothing is recalculated or written (D4)
         raise HTTPException(400, SIN_COSTO_ERROR)
     grupo_id = obtener_grupo_subcategoria(db, producto.subcategoria_id)
 
@@ -1034,7 +1123,8 @@ def recalcular_cuotas_desde_clasica(
     calculo = limpio_y_markup(db, producto, precio_base, pricelist_clasica, grupo_id, costo_ars, costo_envio)
     if calculo is None:
         raise HTTPException(400, "No hay comisión configurada")
-    markup_porcentaje = calculo[1]
+    limpio, markup_porcentaje = calculo
+    markup_cuotas = markup_porcentaje if sobre_costo == "si" else pct(markup_sobre_costo(limpio, costo_cuotas))
 
     # Configuración de cuotas según lista_tipo
     if lista_tipo == "pvp":
@@ -1065,13 +1155,13 @@ def recalcular_cuotas_desde_clasica(
         try:
             resultado = calcular_precio_producto(
                 db=db,
-                costo=costo_ars,
+                costo=costo_cuotas,
                 moneda_costo="ARS",
                 iva=producto.iva,
                 envio=costo_envio,
                 subcategoria_id=producto.subcategoria_id,
                 pricelist_id=pricelist_id,
-                markup_objetivo=markup_porcentaje,
+                markup_objetivo=markup_cuotas,
                 tipo_cambio=tipo_cambio,
                 adicional_markup=markup_adicional,
             )
@@ -1148,6 +1238,8 @@ def setear_precio_cuota(
     tipo_cuota: str = Query(pattern="^(clasica|3|6|9|12)$"),  # Acepta clasica, 3, 6, 9 o 12
     precio: float = Query(ge=0, le=999999999.99),  # Permitir 0 para borrar precios
     lista_tipo: str = Query("web", pattern="^(web|pvp)$", description="Tipo de lista: web o pvp"),
+    sobre_costo: SobreCosto = "si",
+    confirmar_otras_tiendas: bool = False,
     db: Session = Depends(get_db),
     current_user=Depends(get_current_user),
 ):
@@ -1166,6 +1258,11 @@ def setear_precio_cuota(
     producto = db.query(ProductoERP).filter(ProductoERP.item_id == item_id).first()
     if not producto:
         raise HTTPException(404, "Producto no encontrado")
+
+    if sobre_costo == "tp":
+        _confirmar_alcance(
+            db, current_user, alcance(db, item_id, lista_tipo, tipo_cuota, False), confirmar_otras_tiendas
+        )
 
     # Mapeo de tipo_cuota a campo en la base de datos según lista_tipo
     if lista_tipo == "pvp":
