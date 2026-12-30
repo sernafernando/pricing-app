@@ -15,5 +15,5 @@
 ## Para tener en cuenta
 
 - **Sin responder** sigue igual: cuenta los chats con más de una hora de espera.
-- Si ese día ya clasificaste el chat en **Mi día**, no se marca: esa clase no se pisa.
+- Si ese día ya clasificaste el chat en **Mi día**, podés marcarlo igual: la clase queda como estaba.
 - Hace falta el permiso para responder y que la línea sea la compartida o la tuya.

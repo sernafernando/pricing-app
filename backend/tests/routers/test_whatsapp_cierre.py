@@ -123,13 +123,17 @@ def test_the_mark_of_an_answered_chat_changes_nothing_in_mi_dia(tipo, customer_w
     assert crm_actividad.estado_chat(chat, tipo) == crm_actividad.estado_chat(chat, None)
 
 
-def test_a_class_set_in_mi_dia_is_never_overwritten(client, db, auth_headers, active_user, bandeja, responde):
+def test_a_chat_classified_in_mi_dia_takes_the_mark_too_and_neither_erases_the_other(
+    client, db, auth_headers, active_user, bandeja, responde
+):
+    """Owner (30/12): "que esté siempre disponible". The class and the mark of a chat's day are two rows."""
     gbp = bandeja["gbp"]
     gbp.last_outbound_at = gbp.last_inbound_at + timedelta(minutes=5)
+    day = crm_actividad.dia_de(gbp.last_inbound_at)
     db.add(
         CrmClasificacion(
             usuario_id=active_user.id,
-            fecha=crm_actividad.dia_de(gbp.last_inbound_at),
+            fecha=day,
             origen="whatsapp",
             whatsapp_chat_id=gbp.id,
             tipo="seguimiento",
@@ -137,8 +141,18 @@ def test_a_class_set_in_mi_dia_is_never_overwritten(client, db, auth_headers, ac
         )
     )
     db.flush()
-    assert client.put(CIERRE.format(gbp.id), json={"tipo": "no_correspondia"}, headers=auth_headers).status_code == 409
-    assert db.query(CrmClasificacion).one().tipo == "seguimiento"
+
+    def stored() -> list[tuple]:
+        return sorted((c.fecha, c.tipo) for c in db.query(CrmClasificacion).filter_by(whatsapp_chat_id=gbp.id))
+
+    for tipo in ("no_correspondia", "contactado_mail"):  # set, then changed: still one mark
+        r = client.put(CIERRE.format(gbp.id), json={"tipo": tipo}, headers=auth_headers)
+        assert (r.status_code, r.json()["cierre"]) == (200, tipo), r.text
+        assert _row(client, auth_headers, gbp)["cierre"] == tipo
+        assert stored() == sorted([(day, "seguimiento"), (day, tipo)])
+    assert client.put(CIERRE.format(gbp.id), json={"tipo": None}, headers=auth_headers).status_code == 200
+    assert _row(client, auth_headers, gbp)["cierre"] is None
+    assert stored() == [(day, "seguimiento")]
 
 
 def _message(db, chat, ts, stored_at, **extra) -> WhatsappMessage:
