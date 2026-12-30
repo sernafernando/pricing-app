@@ -8,7 +8,7 @@ Permiso: Pedile a un administrador acceso a Seguimiento Envíos.
 
 Sirve para mirar cómo vienen los envíos del día (o de un rango de fechas) y para revisar la colecta: qué etiquetas hay, a qué cordón pertenecen, en qué estado están en el sistema y en MercadoLibre, y qué se despachó.
 
-Tiene dos pestañas: **Envíos** y **Check Colecta**. Si no tenés el acceso a Seguimiento Envíos, no vas a ver ninguna de las dos y la pantalla queda vacía.
+Tiene tres pestañas: **Envíos**, **Check Colecta** y **Canceladas en viaje**. Si no tenés el acceso a Seguimiento Envíos, no vas a ver ninguna y la pantalla queda vacía.
 
 ## Cómo se usa
 
@@ -28,6 +28,34 @@ Muestra las etiquetas de colecta del rango elegido, en dos vistas:
 
 - **Tabla**: una fila por envío. Al tocar una fila se despliega el detalle de los productos que lleva.
 - **Calendario**: los envíos agrupados por día, con la cantidad total y el detalle por estado. Podés mirar por **Semana**, **Quincena** o **Mes**, moverte con las flechas y volver con **Hoy**. Si tocás un día, volvés a la vista **Tabla** filtrada por esa fecha.
+
+### Pestaña Canceladas en viaje
+
+Muestra los paquetes de ventas canceladas que tiene la mensajería y tienen que volver al depósito: los de **Flex** de MercadoLibre y los de **ventas por fuera** anuladas. Un paquete entra solo cuando ya salió y todas sus ventas se cancelaron, y sale solo si MercadoLibre dice que al final se entregó.
+
+**Cuando vuelve un paquete**, pistolealo en **Pistoleá lo que volvió**. Alcanza con una de estas tres cosas:
+
+1. **La etiqueta de envío.** Queda anotado en el momento. Si está rota, escribí los últimos 4 números, o más, y elegí cuál es.
+2. **La serie del producto.** También queda anotado en el momento. Si el envío lleva varias unidades, dice **Van 1 de 2** y sigue en la lista hasta que leas todas.
+3. **El EAN.** Dice qué producto es, pero no de qué venta vino: siempre tenés que elegir el envío. Podés filtrar por **¿Quién lo trajo?**
+
+Si después de la etiqueta pistoleás la serie, la app confirma que es la misma unidad que salió. Si es otra, avisa en rojo y no anota nada hasta que toques **Volvió con otra serie**.
+
+Si pistoleás el siguiente antes de que termine de anotar el anterior, avisa **No se leyó** con ese código: pistolealo de nuevo.
+
+Si no se lee nada, tocá **No se lee nada** y buscalo por producto, venta o parte del número. Si no aparece, elegí **No lo encuentro**: queda en **Sin identificar**, y cuando se sepa de dónde vino se le asigna con **Elegir su envío**.
+
+Si el paquete vino mal, tocá **Vino vacía, rota o incompleta** después de leerlo. Todo se puede **Deshacer**, y queda quién hizo cada cosa.
+
+**Las listas:**
+
+- **Tienen que volver**: desde cuándo se espera cada uno, contado desde que salió o desde que se canceló, lo último que haya pasado. A los 7 días se pone en ámbar y a los 14 en rojo.
+- **Volvieron**: cuándo, quién lo anotó y cómo se controló.
+- **Extraviados**: los que alguien marcó con **Extraviado**. A los 30 días la app lo sugiere con **¿Extraviado?**, pero nunca lo marca sola.
+- **Sin identificar**: lo que volvió y no se sabe de qué envío es.
+- **Ver viejas**: lo que ya estaba afuera antes del 28/12/2026. Es solo para consultar, porque puede haber vuelto sin que nadie lo marcara. No cuenta en los totales. Si uno aparece, pistolealo igual.
+
+**Para reclamarle a la mensajería**, en **Extraviados** tildá uno o varios y marcá **Facturado a la mensajería** cuando le pasaste la factura, y **Cubierto** cuando lo pagaron. Arriba dice cuántos quedan por reclamar de cada una. Si uno ya facturado o cubierto aparece, se anota que volvió y la app avisa que hay que arreglarlo con la mensajería. Esos se ven en **Volvieron** con el filtro **A arreglar con la mensajería**, y salen de ahí cuando quitás la marca.
 
 ## Filtros y columnas
 
@@ -69,6 +97,15 @@ Si el rango no tiene datos, aparece **No hay etiquetas de colecta para este rang
 
 En la vista **Calendario**, cada día muestra el total y las etiquetas por estado del sistema y por estado de MercadoLibre. Mientras carga dice **Cargando calendario...** y si falla **Error cargando datos del calendario**.
 
+### Canceladas en viaje
+
+Las tarjetas de arriba también filtran la lista. Además hay:
+
+- Selector de mensajería, con **Sin mensajería cargada**. Es la que se llevó el paquete; si después se le asignó a otra, lo dice abajo.
+- **Salida**, en **Tienen que volver**: **solo sin confirmar** o **sin las no confirmadas**. **Sin confirmar** quiere decir que lo único que dice que salió es nuestro escaneo: puede estar todavía en el depósito.
+- **Factura** y **Cobro**, en **Extraviados**.
+- Buscador con el texto **Buscar envío, venta, serie o producto...**. En **Sin identificar** busca por código, producto o nota.
+
 ## Botones y acciones
 
 ### Envíos
@@ -91,7 +128,19 @@ Al seleccionar al menos una etiqueta aparece una barra con la cantidad seleccion
 
 Esta pestaña es solo de consulta: no tiene botones para modificar envíos.
 
+### Canceladas en viaje
+
+Pistolear y marcar necesita el permiso para marcar retornados. Sin ese permiso podés ver las listas.
+
+**Volvió** y el botón **Retornado** de la pestaña **Envíos** son lo mismo: lo que marcás en una se ve en la otra.
+
 ## Preguntas frecuentes
+
+**Pistoleé un paquete y dice que ese envío no está cancelado. ¿Qué hago?**
+La app dice en qué estado figura. Si volvió igual, tocá **Marcar Retornado igual**; si no, **Dejarlo así**.
+
+**¿Por qué un paquete cancelado no aparece en Canceladas en viaje?**
+Porque no consta que haya salido, porque una de sus ventas sigue activa y se tiene que entregar, o porque ya se entregó. Si es de antes del 28/12/2026, está en **Ver viejas**.
 
 **¿Qué pasa si marco un envío como retornado por error?**
 Podés seleccionarlo de nuevo y usar **Quitar retornado**.
