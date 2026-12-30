@@ -631,10 +631,10 @@ def edits(opened, odoo, own_keys, monkeypatch) -> None:
     monkeypatch.setattr(customer_edits, "require", lambda db, user: None)
     monkeypatch.setattr(customer_edits.own_key, "act", lambda session, user_id, do: do(Identidad(user_id, "demo")))
 
-    def edit_customer(number: int, values: dict) -> bool:
+    def edit_customer(number: int, values: dict) -> dict:
         (contact,) = odoo.read([number]).values()
         contact.update(values)
-        return True
+        return {"changed": True, "kept": []}
 
     monkeypatch.setattr(odoo, "_res_partner_pricing_edit_customer", edit_customer, raising=False)
 

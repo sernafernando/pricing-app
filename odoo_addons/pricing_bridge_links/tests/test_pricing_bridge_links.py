@@ -475,7 +475,7 @@ class TestEditCustomer(TransactionCase):
         with self.assertRaises(AccessError):
             self.contact.with_user(self.person).write({"name": "Other"})
         history, mails = self.contact.message_ids, self.env["mail.mail"].search_count([])
-        self.assertTrue(self._edit({"name": "Demo <b>two</b>", "email": False, "street": "Demo 1"}))
+        self.assertTrue(self._edit({"name": "Demo <b>two</b>", "email": False, "street": "Demo 1"})["changed"])
         self.assertEqual(
             (self.contact.name, self.contact.email, self.contact.street), ("Demo <b>two</b>", False, "Demo 1")
         )
@@ -490,10 +490,10 @@ class TestEditCustomer(TransactionCase):
         # Repeated, and archived: nothing changes and there is no second note.
         self.contact.active = False
         history = self.contact.message_ids
-        self.assertFalse(self._edit({"name": "Demo <b>two</b>", "email": ""}))
+        self.assertFalse(self._edit({"name": "Demo <b>two</b>", "email": ""})["changed"])
         self.assertEqual(self.contact.message_ids, history)
         # Only one field, still archived: it changes, and the rest stays.
-        self.assertTrue(self._edit({"phone": "11 0000-0000"}))
+        self.assertTrue(self._edit({"phone": "11 0000-0000"})["changed"])
         self.assertEqual(
             (self.contact.phone, self.contact.name, self.contact.street, self.contact.active),
             ("11 0000-0000", "Demo <b>two</b>", "Demo 1", False),
@@ -501,13 +501,20 @@ class TestEditCustomer(TransactionCase):
         self.assertEqual(len(self.contact.message_ids - history), 1)
 
     def test_nobody_gets_an_account_by_changing_its_email(self):
-        user = new_test_user(self.env, login="pbl_portal", groups="base.group_portal", partner_id=self.contact.id)
-        for active in (True, False):
-            user.active = active
-            self.assertEqual(self._edit({"email": "other@example.com"}), "has_user")
-        self.assertNotEqual(self.contact.email, "other@example.com")
-        self.contact.email = "other@example.com"  # an administrator
-        self.assertIs(self._edit({"email": "other@example.com"}), False)
+        """As in the load: the rest changes, the email does not."""
+        for group in ("base.group_portal", "base.group_user"):
+            contact = self.contact.copy({"pricing_cust_id": 900210 + len(group)})
+            user = new_test_user(self.env, login=f"pbl_{group}", groups=group, partner_id=contact.id)
+            contact.email = "own@example.com"
+            for active, city in ((True, "Rosario"), (False, "Funes")):
+                user.active = active
+                with self.subTest(group=group, active=active):
+                    answer = self._edit({"email": "other@example.com", "city": city}, number=contact.pricing_cust_id)
+                    self.assertEqual(answer, {"changed": True, "kept": ["email"]})
+                    self.assertEqual((contact.email, contact.city), ("own@example.com", city))
+            contact.email = "other@example.com"  # an administrator
+            answer = self._edit({"email": "other@example.com"}, number=contact.pricing_cust_id)
+            self.assertEqual(answer, {"changed": False, "kept": []})
 
     def test_only_its_group(self):
         with self.assertRaisesRegex(AccessError, "editar clientes"):

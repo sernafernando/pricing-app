@@ -67,14 +67,15 @@ class Odoo:
         addon.check([{**values, addon.NUMBER: number}], FIELDS)
         assert number == CUSTOMER
         changed = addon.changes(self.contact, values)
-        if changed and self.has_user:
-            return "has_user"
+        kept = [f for f in addon.ACCESS if f in changed] if self.has_user else []
+        for field in kept:
+            del changed[field]
         if changed:
             self.contact |= changed
             self.wrote.append((who.uid, changed))
         if self.meanwhile:
             self.meanwhile()
-        return bool(changed)
+        return {"changed": bool(changed), "kept": kept}
 
 
 @pytest.fixture(autouse=True)
@@ -398,25 +399,45 @@ def test_without_the_group_in_odoo_somebody_else_can_take_it(call, db, odoo, act
     assert odoo.wrote == [(78 if taken else 77, {"city": "Rosario"})]
 
 
-def test_a_contact_with_an_odoo_user_waits_for_an_administrator_and_the_card_says_so(
+def test_only_the_email_of_a_contact_with_an_odoo_user_waits_for_an_administrator(
     call, db, odoo, active_user, person
 ) -> None:
     person("admin_odoo", credenciales.PERMISO_GESTIONAR, uid=None)
     ana = person("ana", EDIT, uid=78)
-    call(active_user, "PATCH", CARD, cust_city="Rosario")
+    call(active_user, "PATCH", CARD, cust_city="Rosario", cust_email="new@example.com")
     odoo.has_user = True
     for _ in range(2):
         _work(db)
-    assert (odoo.wrote, db.query(OdooCustomerEdit).one().attempts) == ([], 0)
+    assert odoo.wrote == [(77, {"city": "Rosario"})] and odoo.contact["email"] == "demo@example.com"
+    assert [(row.field, row.attempts) for row in db.query(OdooCustomerEdit)] == [("email", 0)]
     (told,) = _bells(db)  # once
-    assert "su contacto tiene un usuario de Odoo" in told and str(CUSTOMER) in told
+    assert "su contacto tiene un usuario de Odoo" in told and str(CUSTOMER) in told and "example.com" not in told
     (waits,) = call(ana, "GET", CARD)["waiting_changes"]
-    assert (waits["needs_admin"], waits["without_key"], waits["can_take"]) == (True, False, False)
+    assert (waits["what"], waits["needs_admin"], waits["without_key"], waits["can_take"]) == (
+        "email",
+        True,
+        False,
+        False,
+    )
     call(ana, "POST", TAKE, 409)
 
-    odoo.contact["city"] = "Rosario"  # the administrator, in Odoo
+    odoo.contact["email"] = "new@example.com"  # the administrator, in Odoo
     _work(db)
-    assert call(ana, "GET", CARD)["waiting_changes"] == [] and odoo.wrote == []
+    assert call(ana, "GET", CARD)["waiting_changes"] == [] and len(odoo.wrote) == 1
+
+
+def test_another_change_made_meanwhile_does_not_wait_for_the_administrator(call, db, odoo, active_user) -> None:
+    call(active_user, "PATCH", CARD, cust_city="Rosario", cust_email="new@example.com")
+    odoo.has_user = True
+
+    def once() -> None:
+        odoo.meanwhile = None
+        call(active_user, "PATCH", CARD, cust_city="Funes")
+
+    odoo.meanwhile = once
+    _work(db)
+    waits = {w["what"]: w["needs_admin"] for w in call(active_user, "GET", CARD)["waiting_changes"]}
+    assert waits == {"city": False, "email": True}
 
 
 def test_the_mcp_does_not_say_who_made_a_change(call, db, active_user) -> None:

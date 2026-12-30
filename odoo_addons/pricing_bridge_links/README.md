@@ -45,9 +45,9 @@ customers" (`group_new_customers`), which gives no right over contacts, and has 
 ## Changing one customer
 
 `pricing_edit_customer(pricing_cust_id, values)`, on `res.partner` (18.0.1.7.0): leaves that contact, archived too, with
-these `name`, `email`, `phone`, `street`, `city` and `zip`, only the ones sent. Answers whether something changed. Any
-other field is refused, and so is a customer without a contact. When the contact has an Odoo user nothing changes and it
-answers `has_user`: that email resets its password, so an administrator changes it in Odoo.
+these `name`, `email`, `phone`, `street`, `city` and `zip`, only the ones sent. Answers `{changed, kept}`. Any
+other field is refused, and so is a customer without a contact. When the contact has an Odoo user, all changes but the
+email, which resets its password: `kept` is `["email"]`, and an administrator changes it in Odoo.
 
 It is called by each person who edits a customer in Pricing, with their own user. What changed stays in the contact's
 history in their name, without notifying anybody. They need the group "Pricing: edit customers" (`group_edit_customers`),

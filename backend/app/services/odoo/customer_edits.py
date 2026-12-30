@@ -8,8 +8,8 @@
 - If GBP changes that field meanwhile, its value wins as always, and goes with the load: it is no longer the person's.
 - One whose person has no key left waits, and whoever may do the same takes it in their own name (`take`). So does a
   customer created in Pricing that is not in Odoo yet.
-- A contact with an Odoo user is changed only by an administrator, in Odoo: its email resets a password. The card and the
-  bell say so, and it stops waiting once it is equal there.
+- The email of a contact with an Odoo user resets a password, so only an administrator changes it, in Odoo, as in the load;
+  the rest goes. The card and the bell say so, and it stops waiting once it is equal there.
 
 Off until `ODOO_CUSTOMER_EDITS_OWN_KEYS_ON` (and `ODOO_SALES_OWN_KEYS_ON`): the load takes everything, as it did.
 """
@@ -17,7 +17,7 @@ Off until `ODOO_CUSTOMER_EDITS_OWN_KEYS_ON` (and `ODOO_SALES_OWN_KEYS_ON`): the 
 from __future__ import annotations
 
 import logging
-from collections.abc import Iterator
+from collections.abc import Collection, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -56,7 +56,11 @@ _E = OdooCustomerEdit
 
 
 class HasOdooUser(RuntimeError):
-    """The addon's `has_user`: the contact has an Odoo user, so only an administrator changes it, in Odoo."""
+    """The contact has an Odoo user, so only an administrator changes these `fields`, in Odoo (the addon's `kept`)."""
+
+    def __init__(self, fields: Collection[str]) -> None:
+        self.fields = fields
+        super().__init__()
 
 
 def require(db: Session, user: Usuario) -> None:
@@ -148,9 +152,10 @@ def send(cust_id: int, sender_id: Optional[int]) -> None:
             sender_id,
             lambda person: cliente().execute_kw(person, clientes.MODELO, "pricing_edit_customer", [cust_id, sent]),
         )
-        if answer == "has_user":
-            raise HasOdooUser
-        _forget((row for row in waiting if row.field in theirs), sender_id)
+        kept = answer["kept"]
+        _forget((row for row in waiting if row.field in theirs and row.field not in kept), sender_id)
+        if kept:
+            raise HasOdooUser(kept)
 
 
 def _forget(rows, sender_id: Optional[int] = None) -> None:
@@ -169,17 +174,24 @@ def failed(cust_id: int, sender_id: Optional[int], error: Exception) -> None:
         error = own_key.WithoutKey(own_key.LOST)
     described, now = _descripcion_error(error), datetime.now(UTC)
     with get_background_db() as db:
-        rows = db.scalars(select(_E).where(_of(cust_id, sender_id)).with_for_update()).all()
+        query = select(_E).where(_of(cust_id, sender_id))
+        if isinstance(error, HasOdooUser):
+            query = query.where(_E.field.in_(error.fields))
+        rows = db.scalars(query.with_for_update()).all()
         if not rows:
             return
         if isinstance(error, (own_key.WithoutKey, HasOdooUser)):
             notice = None
-            if any(row.last_error != described for row in rows):
+            if all(row.last_error == described for row in rows):
+                pass  # told already
+            elif isinstance(error, HasOdooUser):
                 notice = (
-                    f"Un cambio en el cliente {cust_id} no pasa a Odoo: su contacto tiene un usuario de Odoo, y esos datos "
-                    "los cambia un administrador, en Odoo."
-                    if isinstance(error, HasOdooUser)
-                    else f"Un cambio en el cliente {cust_id} no pasa a Odoo: quien lo hizo ya no tiene su clave o su permiso "
+                    f"El email nuevo del cliente {cust_id} no pasa a Odoo: su contacto tiene un usuario de Odoo y con ese "
+                    "email se recupera la contraseña. Lo cambia un administrador, en Odoo."
+                )
+            else:
+                notice = (
+                    f"Un cambio en el cliente {cust_id} no pasa a Odoo: quien lo hizo ya no tiene su clave o su permiso "
                     "de Odoo. Pasa solo cuando los tenga, o alguien que edite clientes abre la ficha y toca "
                     "Pasarlo a mi nombre."
                 )
