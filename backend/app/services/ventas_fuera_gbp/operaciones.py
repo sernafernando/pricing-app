@@ -677,7 +677,8 @@ def aplicar(db: Session, plan: Plan, desde: date, hasta: date, *, tomar_pdf: boo
 
     The write runs in a savepoint and is checked (study §8.3, `_descuadrados`) before it stays: when a written document
     does not add up, the savepoint is rolled back, the document is left out as NO_CUADRA_AGREGADO (keeping what it had)
-    and the plan is written again. Last, the invoices that repeat a Mercado Libre sale are marked (`ml_reinvoices`)."""
+    and the plan is written again. Last, the invoices that repeat a Mercado Libre sale are marked (`ml_reinvoices`),
+    in a savepoint of its own: a failure there keeps the previous marks and never stops the load."""
     bloquear(db)
     for _ in range(len(plan.ok) + 1):
         punto = db.begin_nested()
@@ -690,7 +691,11 @@ def aplicar(db: Session, plan: Plan, desde: date, hasta: date, *, tomar_pdf: boo
         for doc in malos:
             doc.estado = NO_CUADRA_AGREGADO
     resultado.quitadas += _quitar_borradas(db)
-    ml_reinvoices.sync(db, desde, hasta)
+    try:
+        with db.begin_nested():
+            ml_reinvoices.sync(db, desde, hasta)
+    except Exception:
+        logger.exception("ventas_fuera_gbp: the re-invoiced Mercado Libre sales could not be marked")
     return resultado
 
 

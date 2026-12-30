@@ -17,6 +17,8 @@ from app.models.ml_payments import MlPaymentOps
 from app.models.sell_dirty import SellDirty
 from app.models.venta_fuera_pdf import VentaFueraOperacion
 from app.scripts.link_ml_reinvoices import run as link_past
+from app.services.ml_daily_metrics.sales import _is_a_sale
+from app.services.ml_ventas_desglose.breakdown_service import RELEVANT_PAYMENT_STATUSES
 from app.services.ventas_fuera_gbp import ml_reinvoices
 from app.services.ventas_fuera_gbp import operaciones as vivo
 from app.services.ventas_fuera_gbp.vigencia import cuenta_en_metricas, cuenta_en_metricas_sql, vigente
@@ -68,6 +70,8 @@ def case(engine: Engine, db: Session):
             c=number,
         )
     _sale(engine, ORDER, mlo_id=555)
+    # As in GBP: the seller of the Mercado Libre invoices is not of por fuera.
+    _run(engine, "INSERT INTO vendedores_excluidos (sm_id) VALUES (99)")
 
     def build(
         *,
@@ -239,7 +243,6 @@ def test_a_stranger_with_the_same_total_later_is_no_case(engine: Engine, db: Ses
 def test_two_candidates_are_doubtful_also_when_por_fuera_leaves_one_out(engine: Engine, db: Session, case) -> None:
     _, _, new = case()
     twin, _ = _doc(engine, [{"item": MOUSE, "precio": "1000"}], sm=99, dia=CREDITED + timedelta(days=1))
-    _run(engine, "INSERT INTO vendedores_excluidos (sm_id) VALUES (99)")
     _set(engine, twin, sm_id=99)
     _cargar(db)
     assert _op(db, twin) is None
@@ -282,11 +285,66 @@ def test_the_past_ones_are_shown_first_and_stored_only_when_asked(engine: Engine
     op_id = _op(db, new).id
     _run(engine, "UPDATE ventas_fuera_operaciones SET ml_reinvoice = NULL, counted_in_ml = false")
     db.rollback()
-    line = f"operation {op_id}  2026-10-17  1210.00  sure, does not add"
+    line = f"operation {op_id}  2026-10-17  1210.00  sure: does not add"
     assert link_past(db, DESDE, date(2026, 10, 31), apply=False) == [line]
     assert _state(db, new) == (False, None, None)
     assert link_past(db, DESDE, date(2026, 10, 31), apply=True) == [line]
     assert _state(db, new)[:2] == (True, None)
+    # Applied again it changes nothing, and says so.
+    assert link_past(db, DESDE, date(2026, 10, 31), apply=False) == [f"{line}  (as it was)"]
+    # Another range still shows what it would change there.
+    _run(engine, "UPDATE ml_orders_ops SET status = 'cancelled'")
+    db.rollback()
+    [other] = link_past(db, date(2026, 12, 1), date(2026, 12, 2), apply=False)
+    assert other.endswith("sure, but its sale does not count: adds")
+
+
+def _figures(db: Session) -> tuple[int, int]:
+    """What por fuera adds and subtracts: invoices and notes that count."""
+    op = VentaFueraOperacion
+    kinds = db.scalars(select(op.tipo).where(cuenta_en_metricas(op.origen, op.fecha))).all()
+    return kinds.count("Fc"), kinds.count("Nc")
+
+
+def test_credited_again_in_por_fuera_the_two_sides_still_add_one_sale(engine: Engine, db: Session, case) -> None:
+    """The new invoice and its note cancel out there; invoiced a third time, the chain is still one sale."""
+    _, _, new = case()
+    _cargar(db)
+    assert _figures(db) == (0, 0)
+    note, _ = _doc(engine, [{"item": MOUSE, "precio": "1000"}], df=DF_NC_A, sd=3, dia=CREDITED)
+    _cargar(db)
+    assert _op(db, note) is not None
+    assert _figures(db) == (1, 1)
+    _doc(engine, [{"item": MOUSE, "precio": "1000"}], dia=CREDITED)
+    _cargar(db)
+    assert _figures(db) == (1, 1)
+    assert not _adds(db, new)
+
+
+def test_a_failure_marking_them_never_stops_the_load(engine: Engine, db: Session, case, monkeypatch) -> None:
+    _, _, new = case()
+
+    def broken(session: Session, *_: object) -> None:
+        session.execute(text("SELECT * FROM a_table_nobody_has"))
+
+    monkeypatch.setattr(ml_reinvoices, "find", broken)
+    _cargar(db)
+    assert _adds(db, new)
+
+
+@pytest.mark.parametrize("covered", [None, False, True])
+@pytest.mark.parametrize("payment", ["approved", "in_mediation", "refunded", "charged_back", "rejected"])
+@pytest.mark.parametrize("status", [None, "paid", "partially_refunded", "cancelled"])
+def test_it_never_relies_on_a_sale_metricas_leaves_out(engine: Engine, db: Session, status, payment, covered) -> None:
+    """Against Métricas' own rule: what it does not count may never keep the new invoice out."""
+    _sale(engine, ORDER, mlo_id=555, status=status, payment=payment)
+    _run(engine, "UPDATE ml_orders_ops SET covered_by_marketplace = :c", c=covered)
+    counts_there = db.scalar(select(MlOrdersOps.order_id).where(_is_a_sale())) is not None
+    dated = payment in RELEVANT_PAYMENT_STATUSES
+    counted = bool(ml_reinvoices.orders_that_count(db, [str(ORDER)]))
+    assert not counted or (counts_there and dated)
+    given_back = payment == "refunded" and not covered
+    assert counted == (counts_there and dated and not given_back)
 
 
 def test_only_a_change_queues_its_sell_in_and_sell_out(engine: Engine, db: Session, case) -> None:

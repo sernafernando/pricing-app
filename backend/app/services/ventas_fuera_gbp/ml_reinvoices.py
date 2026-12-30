@@ -7,13 +7,16 @@ THE one rule, for every reader (`vigencia.cuenta_en_metricas` leaves out what `c
 
 - A case is three GBP documents: the invoice of a Mercado Libre sale, a later credit note of that customer for the same
   total, and a later invoice (up to 30 days) with no Mercado Libre data. The new one is of the same customer, of one with
-  the same document, or of one with the buyer's exact document.
+  the same document, or of one with the buyer's exact document. One of the very next documents after the note
+  (`NEXT_DOCUMENTS`: GBP numbers what is issued in one go in a row) is also a case with another customer or another
+  total, though never a firm one.
 - FIRM only with the same total, up to 7 days after the note, a single candidate each way and no order of its own. Every
   other case keeps adding and carries the reason it is doubtful, for a person to decide.
-- A note that por fuera already has lowers it there: not a case.
+- A note that por fuera already has lowers it there: not a case, and the invoice that follows it replaces that one.
 - `counted_in_ml` only while Mercado Libre counts EVERY order of the sale, as Métricas does (`ml_daily_metrics.sales`),
   and its money was not given back. When the sale is cancelled or returned the new invoice counts again, so the two
-  never leave the figures together.
+  never leave the figures together. Neither do they when por fuera has a note of the new invoice and nothing that
+  replaces it: the invoice and its note cancel out there.
 
 `sync` runs with each load (every 5 minutes): it looks for the cases of the loaded dates and refreshes `counted_in_ml` of
 every case, whatever its date. A change queues the invoice's lines, so sell in and sell out follow.
@@ -39,6 +42,7 @@ from app.models.ml_payments import MlPaymentOps
 from app.models.tb_customer import TBCustomer
 from app.models.venta_fuera_pdf import VentaFueraOperacion
 from app.scripts.agregar_metricas_fuera_ml import CLIENTES_EXCLUIDOS
+from app.services.ml_daily_metrics.sales import _is_a_sale
 from app.services.sell.queue import enqueue_fuera_operations
 from app.services.tn_clientes_match import doc_key
 from app.services.ventas_fuera_gbp.canales import DF_SERIES_ML, canales
@@ -50,7 +54,7 @@ COMP_ID = 1
 INVOICE, NOTE = 1, 3  # `sd_id`
 SAME_TOTAL = Decimal(1)  # the notes are rounded
 FIRM_DAYS, MAX_DAYS = timedelta(days=7), timedelta(days=30)
-NEXT_DOCUMENTS = 3  # issued right after the note
+NEXT_DOCUMENTS = 3  # the note's own number and a couple issued meanwhile by somebody else
 # Why a case is doubtful.
 OTHER_CUSTOMER, OTHER_TOTAL, SEVERAL, OWN_ORDER, LATE = (
     "other_customer", "other_total", "several_candidates", "own_order", "late",
@@ -142,11 +146,21 @@ def find(db: Session, since: date, until: date) -> dict[int, _Case]:
     if not notes:
         return {}
     in_fuera = set(db.scalars(select(OP.ct_transaction).where(OP.ct_transaction.in_([n.ct for n in notes]))))
+    own_notes = [n for n in notes if n.ct in in_fuera]
     notes = [n for n in notes if n.ct not in in_fuera]
 
     # What each note credits: any invoice of its customer and total, of Mercado Libre or not.
     credited: dict[int, list[_Doc]] = defaultdict(list)
-    before = _documents(db, T.sd_id == INVOICE, T.cust_id.in_({n.customer for n in notes}))
+    if not notes:
+        return {}
+    same_totals = [func.abs(T.ct_total).between(n.total - SAME_TOTAL, n.total + SAME_TOTAL) for n in notes]
+    before = _documents(
+        db,
+        T.sd_id == INVOICE,
+        T.cust_id.in_({n.customer for n in notes}),
+        T.ct_transaction < max(n.ct for n in notes),
+        or_(*same_totals),
+    )
     for n in notes:
         credited[n.ct] = [
             d for d in before if d.customer == n.customer and d.ct < n.ct and d.day <= n.day and _same_total(d, n)
@@ -159,7 +173,7 @@ def find(db: Session, since: date, until: date) -> dict[int, _Case]:
 
     # Every later invoice that may repeat it, also those por fuera leaves out: they make the case doubtful.
     totals = or_(
-        *(func.abs(T.ct_total).between(n.total - SAME_TOTAL, n.total + SAME_TOTAL) for n in notes),
+        *same_totals,
         T.ct_transaction.in_({n.ct + i for n in notes for i in range(1, NEXT_DOCUMENTS + 1)}),
     )
     period = _dated(min(n.day for n in notes), max(n.day for n in notes) + MAX_DAYS)
@@ -185,6 +199,8 @@ def find(db: Session, since: date, until: date) -> dict[int, _Case]:
             for new in later:
                 if not _may_repeat(n, new):
                     continue
+                if any(o.customer == new.customer and n.ct < o.ct < new.ct and _same_total(o, new) for o in own_notes):
+                    continue  # it replaces the invoice that note of por fuera credits
                 same_person = new.customer == old.customer or documents.get(new.customer) in theirs
                 if not same_person and not (_same_total(n, new) and new.ct - n.ct <= NEXT_DOCUMENTS):
                     continue
@@ -229,7 +245,8 @@ def _buyers(db: Session, orders: Iterable[str]) -> dict[str, Any]:
 
 
 def orders_that_count(db: Session, orders: Iterable[str]) -> set[str]:
-    """Which of these orders Mercado Libre's side of Métricas counts and nobody gave back."""
+    """Which of these orders Mercado Libre's side of Métricas counts (`_is_a_sale`, its own rule, and an accreditation
+    date) and nobody gave back."""
     O, P = MlOrdersOps, MlPaymentOps
 
     def paid(*statuses: str) -> Any:
@@ -238,19 +255,42 @@ def orders_that_count(db: Session, orders: Iterable[str]) -> set[str]:
     rows = db.scalars(
         select(O.order_id).where(
             O.order_id.in_({int(o) for o in orders}),
-            or_(
-                # Cancelled or given back, but with Mercado Libre's own money: a sale like any other.
-                and_(O.covered_by_marketplace.is_(True), paid("approved", "in_mediation", "refunded")),
-                and_(or_(O.status.is_(None), O.status != "cancelled"), paid("approved", "in_mediation")),
-            ),
+            _is_a_sale(),
+            # Given back with Mercado Libre's own money, it is a sale like any other.
+            or_(paid("approved", "in_mediation"), and_(O.covered_by_marketplace.is_(True), paid("refunded"))),
         )
     )
     return {str(o) for o in rows}
 
 
-def sync(db: Session, since: date, until: date) -> int:
-    """Finds the cases of the invoices dated `since`..`until` and refreshes which ones Mercado Libre counts. How many
-    invoices changed. Not committed."""
+def _credited_again(db: Session, invoices: list[VentaFueraOperacion]) -> set[int]:
+    """The ids of the invoices por fuera has a full note of, without a later invoice there that replaces them."""
+    OP = VentaFueraOperacion
+    later: dict[str, list[tuple[int, str, Decimal]]] = defaultdict(list)
+    for code, ct, kind, total in db.execute(
+        select(OP.cliente_codigo, OP.ct_transaction, OP.tipo, OP.importe).where(
+            OP.cliente_codigo.in_({op.cliente_codigo for op in invoices}),
+            OP.origen == ORIGEN_GBP,
+            OP.tipo.in_(("Fc", "Nc")),
+            OP.ct_transaction.is_not(None),
+        )
+    ):
+        later[code].append((ct, kind, abs(total)))
+    found = set()
+    for op in invoices:
+        kinds = [
+            kind
+            for ct, kind, total in later[op.cliente_codigo]
+            if ct > op.ct_transaction and abs(total - abs(op.importe)) <= SAME_TOTAL
+        ]
+        if kinds.count("Nc") > kinds.count("Fc"):
+            found.add(op.id)
+    return found
+
+
+def sync(db: Session, since: date, until: date) -> list[int]:
+    """Finds the cases of the invoices dated `since`..`until` and refreshes which ones, of any date, Mercado Libre
+    counts. The ids of the operations it changed. Not committed."""
     OP = VentaFueraOperacion
     db.flush()
     found = find(db, since, until)
@@ -263,21 +303,24 @@ def sync(db: Session, since: date, until: date) -> int:
             )
         )
     ).all()
+    changed: set[int] = set()
     for op in known:
         if op.origen == ORIGEN_GBP and since <= op.fecha <= until:
             case = found.get(op.ct_transaction)
             stored = case.stored() if case else None
             if op.ml_reinvoice != stored:
                 op.ml_reinvoice = stored
+                changed.add(op.id)
     firm = {op.id: op.ml_reinvoice["orders"] for op in known if op.ml_reinvoice and not op.ml_reinvoice["doubt"]}
     counting = orders_that_count(db, {o for orders in firm.values() for o in orders}) if firm else set()
-    changed = []
+    cancelled_out = _credited_again(db, [op for op in known if op.id in firm]) if firm else set()
+    moved = []
     for op in known:
-        counted = op.id in firm and set(firm[op.id]) <= counting
+        counted = op.id in firm and set(firm[op.id]) <= counting and op.id not in cancelled_out
         if op.counted_in_ml != counted:
             op.counted_in_ml = counted
-            changed.append(op.id)
+            moved.append(op.id)
             logger.info("ventas_fuera.ml_reinvoices: operation %s counted in Mercado Libre: %s", op.id, counted)
     db.flush()
-    enqueue_fuera_operations(db, changed)
-    return len(changed)
+    enqueue_fuera_operations(db, moved)
+    return sorted(changed | set(moved))
