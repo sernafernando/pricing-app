@@ -2242,7 +2242,7 @@ def _csv_line(
             *([_csv_money(round_money(row.ads_cost))] if with_ads else []),
             *([_csv_money(_costo_tp(row))] if tp and costo_tp else []),
             *([_csv_money(round_money(row.total_tp)), row.tp_incompletos] if tp else []),
-            *(_tp_cost_csv(tp_cost) if tp_cost else []),
+            *(_tp_cost_csv(tp_cost, row.product_item_id > 0) if tp_cost else []),
             _csv_money(round_pp(row.markup)),
             _csv_money(round_pp(row.markup_prev)),
             _csv_money(round_pp(row.markup_delta)),
@@ -2268,14 +2268,16 @@ def _csv_line(
     return line
 
 
-def _tp_cost_csv(figures: TpCostFigures) -> list:
+def _tp_cost_csv(figures: TpCostFigures, has_product: bool) -> list:
     """`TP_COST_CSV_HEADER` of a row; the origin says why the unit cost is empty (none, or
-    not read), or that GBP's list stands in."""
+    not read; nothing on "sin producto"), or that GBP's list stands in."""
     unit = figures.unit
     if unit is not None:
         origin = "Lista GBP" if unit.gbp_list else "Lista TP"
-    else:
+    elif has_product:
         origin = "Sin costo TP" if figures.unit_read else "No leído"
+    else:
+        origin = ""
     return [
         _csv_money(unit.costo if unit else None),
         unit.moneda if unit else "",

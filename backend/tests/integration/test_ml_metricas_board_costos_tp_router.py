@@ -355,6 +355,11 @@ class TestTpCostOfTheRow:
             assert ["20,00", "USD", "Lista GBP", "", "1"] in cells
             assert ["9,00", "USD", "Lista TP", "50,00", "1"] in cells
 
+    def test_the_csv_says_nothing_of_a_unit_cost_without_a_product(self) -> None:
+        figures = ml_metricas.TpCostFigures(unit=None, unit_read=False, period=50.0, units=1)
+        assert ml_metricas._tp_cost_csv(figures, has_product=False)[2:] == ["", "50,00", 1]
+        assert ml_metricas._tp_cost_csv(figures, has_product=True)[2] == "No leído"
+
     def test_it_goes_with_the_cost_permission(self) -> None:
         figures = {"tp_cost": {"unit": UNIT_11, "unit_read": True, "period": 50.0, "units": 1}, "gross": 200.0}
 
