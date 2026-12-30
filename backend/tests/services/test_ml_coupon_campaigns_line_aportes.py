@@ -66,9 +66,38 @@ def test_a_sale_ml_covered_is_not_a_returned_one(db, cubierta, espera) -> None:
     db.query(MlOrdersOps).filter_by(order_id=1).update({"status": "cancelled", "covered_by_marketplace": cubierta})
     pago = db.query(MlPaymentOps).filter_by(order_id=1).one()
     pago.status, pago.transaction_amount_refunded = "refunded", pago.transaction_amount
+    detalle = "bpp_covered" if cubierta else "bpp_refunded"
+    db.query(MlOrdersOps).filter_by(order_id=1).update(
+        {"raw_order": {"payments": [{"id": pago.payment_id, "status_detail": detalle}]}}
+    )
     db.commit()
 
     assert {order_id for order_id, _mla in line_aportes(db, DESDE, HASTA)} == espera
+
+
+def test_only_the_payment_ml_covered_keeps_its_coupon(db) -> None:
+    """Two payments of the same amount, one covered: half of the sale was really given back."""
+    seed(db)
+    _aporte(db, 1996251, "percentage", "10")
+    pago = db.query(MlPaymentOps).filter_by(order_id=1).one()
+    pago.status, pago.transaction_amount_refunded = "refunded", pago.transaction_amount
+    db.add(
+        MlPaymentOps(
+            payment_id=99,
+            order_id=1,
+            status="refunded",
+            transaction_amount=pago.transaction_amount,
+            transaction_amount_refunded=pago.transaction_amount,
+            date_approved=pago.date_approved,
+        )
+    )
+    payments = [{"id": pago.payment_id, "status_detail": "bpp_covered"}, {"id": 99, "status_detail": "refunded"}]
+    db.query(MlOrdersOps).filter_by(order_id=1).update(
+        {"status": "cancelled", "covered_by_marketplace": True, "raw_order": {"payments": payments}}
+    )
+    db.commit()
+
+    assert line_aportes(db, DESDE, HASTA)[(1, "MLA1")] == Decimal("750")
 
 
 def test_a_range_outside_the_contribution_takes_nothing(db) -> None:

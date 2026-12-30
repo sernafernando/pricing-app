@@ -35,6 +35,7 @@ from app.services.ml_ventas_desglose.iva import (
     RAZON_VENTA_CON_DEVOLUCION,
     descomponer_neto,
 )
+from app.services.ml_ventas_desglose.pagos_cubiertos import pagos_cubiertos_por_orden
 from app.services.order_metrics.constants import CURRENT_FORMULA_VERSION
 from app.services.order_metrics.types import GaussStatus, OrderMetrics
 
@@ -216,6 +217,7 @@ def compute_order_metrics(db: Session, order_ids: Sequence[int]) -> Dict[int, Or
         for oid in order_ids
         if orders_by_id[oid].status == CANCELADA and orders_by_id[oid].shipping_id is not None
     }
+    cubiertas = pagos_cubiertos_por_orden(db, [oid for oid in order_ids if orders_by_id[oid].status == CANCELADA])
     flex_cancelados = envios_flex_cancelados(db, envios_de_canceladas)
     estado_de_envio: Dict[int, Optional[str]] = {}
     if envios_de_canceladas:
@@ -298,7 +300,7 @@ def compute_order_metrics(db: Session, order_ids: Sequence[int]) -> Dict[int, Or
         orden = orders_by_id[order_id]
         situacion = situacion_de_venta(
             estado_orden=orden.status,
-            cubierta_por_ml=orden.covered_by_marketplace,
+            cubierta_por_ml=orden.covered_by_marketplace or order_id in cubiertas,
             reembolsada_entera=descomposicion is not None and descomposicion.reembolso_total,
             estado_envio=estado_de_envio.get(orden.shipping_id),
         )

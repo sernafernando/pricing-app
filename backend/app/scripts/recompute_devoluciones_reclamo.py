@@ -2,7 +2,8 @@
 
 Three groups of stored sales, and no other (no formula version bump):
 
-- the ones ML covered (`bpp_covered`): `covered_by_marketplace` was never written before, so it is marked here;
+- the ones ML covered (`bpp_covered`): the formulas read it from the payment, but Métricas needs the stored mark
+  `covered_by_marketplace`, never written before, to count them as sales: it is marked here;
 - the ones given back through a claim, stored with Total Gauss 0;
 - the ones with ML's return charge, partial returns included.
 

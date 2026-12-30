@@ -11,7 +11,7 @@ sale's panel) treats a covered one as any payment that was never refunded, with 
 from __future__ import annotations
 
 from decimal import Decimal
-from typing import Any, Container, List, Sequence, Set, Tuple
+from typing import Any, Collection, Container, Dict, List, Sequence, Set, Tuple
 
 from sqlalchemy.orm import Session
 
@@ -42,11 +42,21 @@ def pagos_que_cubrio_ml(pagos: Any) -> List[Any]:
     return [p for p in pagos if isinstance(p, dict) and p.get("status_detail") == CUBIERTO_POR_ML]
 
 
+def pagos_cubiertos_por_orden(db: Session, order_ids: Collection[int]) -> Dict[int, Set[str]]:
+    """The covered payments' ids of each order that has any. From the stored payments themselves, not from
+    `covered_by_marketplace`: an order stored before the ingestion wrote that mark would pass for a returned sale."""
+    if not order_ids:
+        return {}
+    filas = db.query(MlOrdersOps.order_id, MlOrdersOps.raw_order).filter(MlOrdersOps.order_id.in_(sorted(order_ids)))
+    ids = {
+        order_id: {str(pago.get("id")) for pago in pagos_que_cubrio_ml((raw or {}).get("payments"))}
+        for order_id, raw in filas
+    }
+    return {order_id: pagos for order_id, pagos in ids.items() if pagos}
+
+
 def _ids_cubiertos(db: Session, order_ids: Set[int]) -> Set[str]:
-    filas = db.query(MlOrdersOps.raw_order).filter(
-        MlOrdersOps.order_id.in_(sorted(order_ids)), MlOrdersOps.covered_by_marketplace.is_(True)
-    )
-    return {str(pago.get("id")) for (raw,) in filas for pago in pagos_que_cubrio_ml((raw or {}).get("payments"))}
+    return {pago for pagos in pagos_cubiertos_por_orden(db, order_ids).values() for pago in pagos}
 
 
 def como_quedaron(

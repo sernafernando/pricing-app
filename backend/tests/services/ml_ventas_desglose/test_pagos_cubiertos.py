@@ -7,7 +7,7 @@ from decimal import Decimal
 
 import pytest
 
-from app.models.ml_orders_ops import MlOrdersOps
+from app.models.ml_orders_ops import MlOrdersOps, MlShipmentOps
 from app.models.ml_payments import MlPaymentCharge, MlPaymentOps
 from app.services.ml_ventas_desglose.breakdown_service import (
     compute_breakdown,
@@ -59,10 +59,17 @@ def _todo(db) -> dict:
     }
 
 
-def test_a_covered_sale_is_worth_what_it_was_before_the_refund(db) -> None:
+@pytest.mark.parametrize("estado_envio", ["delivered", "not_delivered"])
+@pytest.mark.parametrize("marca", [True, None])
+def test_a_covered_sale_is_worth_what_it_was_before_the_refund(db, marca, estado_envio) -> None:
+    """`marca` None: stored before the ingestion wrote it. The payment is the proof, so it is never taken for a
+    returned sale while the repair script has not run."""
     seed_capture(db)
     antes = _todo(db)
     _reembolsar(db, "bpp_covered")
+    db.query(MlOrdersOps).filter_by(order_id=ORDER_ID).update({"covered_by_marketplace": marca})
+    db.query(MlShipmentOps).update({"status": estado_envio})
+    db.commit()
     assert _todo(db) == antes
     assert antes["metricas"][1] == Decimal("6000.00")
 

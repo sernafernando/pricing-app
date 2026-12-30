@@ -26,6 +26,7 @@ from app.models.ml_orders_ops import MlOrdersOps, MlShipmentOps
 from app.models.ml_payments import MlPaymentOps
 from app.services.ml_orders_ingestion.mode_resolution import MODO_SELF_SERVICE
 from app.services.ml_ventas_desglose.breakdown_service import RELEVANT_PAYMENT_STATUSES
+from app.services.ml_ventas_desglose.pagos_cubiertos import pagos_cubiertos_por_orden
 
 CANCELADA = "cancelled"
 ENTREGADO = "delivered"
@@ -119,6 +120,7 @@ def envios_flex_cancelados(db: Session, shipping_ids: Iterable[Optional[int]]) -
     if not sin_entregar:
         return {}
     order_ids = [o.order_id for fila in sin_entregar.values() for o in fila.ordenes]
+    cubiertas = pagos_cubiertos_por_orden(db, order_ids)
     pagos: Dict[int, List[Any]] = {}
     for pago in db.query(
         MlPaymentOps.order_id, MlPaymentOps.transaction_amount, MlPaymentOps.transaction_amount_refunded
@@ -131,7 +133,7 @@ def envios_flex_cancelados(db: Session, shipping_ids: Iterable[Optional[int]]) -
         if all(
             situacion_de_venta(
                 estado_orden=o.status,
-                cubierta_por_ml=o.covered_by_marketplace,
+                cubierta_por_ml=o.covered_by_marketplace or o.order_id in cubiertas,
                 reembolsada_entera=reembolso_entero(pagos.get(o.order_id, [])),
                 estado_envio=fila.envio.status,
             )

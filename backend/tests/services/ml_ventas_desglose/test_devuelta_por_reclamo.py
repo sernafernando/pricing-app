@@ -5,12 +5,14 @@ top of it is set here."""
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from decimal import Decimal
 
 import pytest
 
 from app.models.etiqueta_envio import EtiquetaEnvio
 from app.models.ml_billing import MlBillingCharge, MlBillingChargeOrder
+from app.models.ml_order_item_costo import MlOrderItemCosto
 from app.models.ml_orders_ops import MlOrdersOps, MlShipmentOps
 from app.models.ml_payments import MlPaymentCharge, MlPaymentOps
 from app.services.ml_ventas_desglose.flex_cancelado import SituacionVenta, situacion_de_venta
@@ -104,6 +106,24 @@ class TestReturnedInFull:
         metricas = _metricas(db)
 
         assert (metricas.costo_mercaderia, metricas.markup_pct, metricas.markup_tp) == (None, None, None)
+
+    def test_its_total_tp_is_the_same_loss(self, db) -> None:
+        """No unit was kept, so the TP cost takes nothing off either, and there is no TP markup."""
+        seed_capture(db)
+        db.query(MlOrderItemCosto).filter_by(order_id=ORDER_ID).update(
+            {
+                "costo_tp_origen": D("5000"),
+                "costo_tp_moneda": "ARS",
+                "costo_tp_unitario_ars": D("5000"),
+                "costo_tp_fuente": "t",
+                "costo_tp_at": datetime(2026, 10, 5, tzinfo=timezone.utc),
+            }
+        )
+        _devolver(db)
+
+        metricas = _metricas(db)
+
+        assert (metricas.total_tp, metricas.markup_tp) == (metricas.total_gauss, None)
 
     def test_an_unknown_logistics_cost_is_provisional(self, db) -> None:
         seed_capture(db)
