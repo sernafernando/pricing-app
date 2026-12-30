@@ -52,6 +52,7 @@ class Filters:
     date_to: Optional[date] = None
     limit: int = 50
     offset: int = 0
+    customer_id: Optional[int] = None
 
 
 def read(db: Session, usuario: Usuario, filters: Filters) -> PedidosOut:
@@ -120,6 +121,8 @@ def _conditions(filters: Filters) -> list[ColumnElement[bool]]:
         conditions.append(_matches(filters.q.strip()))
     if filters.seller_id is not None:
         conditions.append(VentaPedido.sm_id == filters.seller_id)
+    if filters.customer_id is not None:
+        conditions.append(VentaPedido.pricing_cust_id == filters.customer_id)
     if filters.date_from:
         conditions.append(VentaPedido.creado_el >= _start(filters.date_from))
     if filters.date_to:

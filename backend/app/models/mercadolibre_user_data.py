@@ -25,7 +25,7 @@ class MercadoLibreUserData(Base):
     # Datos del usuario
     nickname = Column(String(255), index=True)
     identification_type = Column(String(255))
-    identification_number = Column(String(255))
+    identification_number = Column(String(255), index=True)
 
     # Dirección principal
     address = Column(String(500))
@@ -48,7 +48,7 @@ class MercadoLibreUserData(Base):
 
     # Datos de facturación (billing)
     billing_state_name = Column(String(255))
-    billing_doc_number = Column(String(255))
+    billing_doc_number = Column(String(255), index=True)
     billing_street_name = Column(String(500))
     billing_city_name = Column(String(255))
     billing_zip_code = Column(String(50))

@@ -4,7 +4,7 @@ the total "c/ SO y cupones".
 Each coupon campaign live in `[desde, hasta]` gets its aportes over that range cut to its life
 (`contributions.coupon_aportes`, the Product Ads rule, as `report.campaigns_report` counts them), and they are spread
 onto the campaign's attributed seller-funded coupon lines sold in the range, proportionally to each line's net coupon
-(`report._net`). The lines and the sales rule are the Cupones report's (`report.attributed_lines`: relevant payment statuses,
+(`report._net`). The lines and the sales rule are the Cupones report's (`report.CouponLines`: relevant payment statuses,
 dated by the newest approval, full refunds out, a partial refund nets the coupon); the attribution is the one rule
 (`attribution.attribute`, with the current manual picks). Lines waiting for a pick, "Sin asignar" lines, ML-funded
 coupons and fully refunded sales take nothing.
@@ -22,7 +22,7 @@ from sqlalchemy.orm import Session
 from app.models.ml_ads import MlAdsCampaignContribution
 from app.models.ml_coupon_campaign import MlCouponCampaign
 from app.services.ml_ads.contributions import COUPON, CONTRIBUTION_LIVE, coupon_aportes
-from app.services.ml_coupon_campaigns.report import _bounds, _life, _net, _rule, attributed_lines
+from app.services.ml_coupon_campaigns.report import CouponLines, _bounds, _life, _net, _rule
 
 LineAportes = dict[tuple[int, str], Decimal]
 LINE_PRECISION = Decimal("0.000001")  # the board reads each line's aporte with 6 decimals
@@ -55,13 +55,13 @@ def _spread(db: Session, desde: date, hasta: date, numbers: set[int]) -> LineApo
         start, end = max(first, desde), min(last, hasta)
         if start <= end:
             windows[number] = (start, end)
-    aportes = {number: value for number, value in coupon_aportes(db, windows).items() if value}
+    lo, hi = _bounds(desde, hasta)
+    source = CouponLines(db, [_rule(c) for c in campaigns], lo, hi)
+    aportes = {number: value for number, value in coupon_aportes(db, windows, source).items() if value}
     if not aportes:
         return {}
 
-    lo, hi = _bounds(desde, hasta)
-    rules = [_rule(c) for c in campaigns]
-    lines, sales, attributed = attributed_lines(db, lo, hi, rules)
+    lines, sales, attributed = source.attributed(lo, hi)
     by_key = {line.key: line for line in lines}
     nets: dict[int, list[tuple[tuple[int, str], Decimal]]] = {}
     for key, a in attributed.items():
