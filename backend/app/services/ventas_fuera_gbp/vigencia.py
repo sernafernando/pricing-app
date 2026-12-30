@@ -16,6 +16,9 @@ time, and every metrics reader (board, list, VentasPdf, offsets, sell in / sell 
 The documents that Pricing issued itself (origin 'pricing', `services/sale_operations`) always count, whatever the
 marker says; the same document from GBP or a PDF is then a control only.
 
+An invoice that repeats a sale Mercado Libre counts (`ml_reinvoices`, `counted_in_ml`) never counts here: the operations
+list and the customer's history in WhatsApp still show it (`vigente`).
+
 A document's identity is `(tipo, letra, punto_venta, numero)` (`clave_documento`): the empresa label never splits a
 document (owner: "same invoice numbers, order by order, under 2 different empresas -> everything doubled").
 """
@@ -81,7 +84,13 @@ def _emitido_en_pricing(origen: Any) -> Any:
 
 
 def cuenta_en_metricas(origen: Any, fecha: Any) -> Any:
-    """SQL: an operation (the `origen` and `fecha` columns of its table or alias) counts in metrics. One of Pricing
+    """SQL: an operation (the `origen` and `fecha` columns of its table or alias) counts in metrics: it is `vigente` and
+    no other channel counts its sale (`counted_in_ml`)."""
+    return and_(vigente(origen, fecha), origen.expression.table.c.counted_in_ml.is_(False))
+
+
+def vigente(origen: Any, fecha: Any) -> Any:
+    """SQL: the operation is the one in force of its document, whether or not it adds. One of Pricing
     always does, and the same document of another origin never; the rest is the marker's rule: without the marker
     every operation counts (as before the switch); with marker D (`gbp_desde`) a GBP one from D on and a PDF one
     before D.
@@ -105,10 +114,10 @@ def cuenta_en_metricas_sql(alias: str) -> str:
     """`cuenta_en_metricas` as raw SQL over the operations table aliased `alias`; the marker is a subquery, read when
     the query runs (never a Python constant), so a statement built at import follows `--aplicar` / `--restaurar`."""
     return (
-        f"({alias}.origen = '{ORIGEN_PRICING}' OR (({_MARCADOR_SQL} IS NULL"
+        f"(NOT {alias}.counted_in_ml AND ({alias}.origen = '{ORIGEN_PRICING}' OR (({_MARCADOR_SQL} IS NULL"
         f" OR ({alias}.origen = '{ORIGEN_GBP}' AND {alias}.fecha >= {_MARCADOR_SQL})"
         f" OR ({alias}.origen = '{ORIGEN_PDF}' AND {alias}.fecha < {_MARCADOR_SQL}))"
         f" AND NOT EXISTS (SELECT 1 FROM ventas_fuera_operaciones pr WHERE pr.origen = '{ORIGEN_PRICING}'"
         f" AND pr.tipo = {alias}.tipo AND pr.letra = {alias}.letra"
-        f" AND pr.punto_venta = {alias}.punto_venta AND pr.numero = {alias}.numero)))"
+        f" AND pr.punto_venta = {alias}.punto_venta AND pr.numero = {alias}.numero))))"
     )

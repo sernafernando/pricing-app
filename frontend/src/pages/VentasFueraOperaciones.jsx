@@ -41,6 +41,7 @@ import {
   cuponDe,
   envioDe,
   lineasPropias,
+  mlReinvoiceOf,
 } from '../utils/ventasFueraOperaciones';
 import styles from './VentasFueraOperaciones.module.css';
 
@@ -63,6 +64,7 @@ const lineasTexto = (n) => `${entero(n)} ${Number(n) === 1 ? 'línea' : 'líneas
 function Marcas({ operacion }) {
   const envio = envioDe(operacion);
   const cupon = cuponDe(operacion);
+  const reinvoice = mlReinvoiceOf(operacion);
   return (
     <div className={styles.marcas}>
       {envio && (
@@ -78,6 +80,11 @@ function Marcas({ operacion }) {
       {operacion.possible_double && (
         <StatusPill tone="warning" title={`Puede ser la misma venta que ${operacion.possible_double}: mismo cliente, fecha e importe`}>
           Posible doble
+        </StatusPill>
+      )}
+      {reinvoice && (
+        <StatusPill tone={reinvoice.tone} title={`${reinvoice.title}. ${reinvoice.detail}`}>
+          {reinvoice.label}
         </StatusPill>
       )}
       {cupon !== null && (
@@ -173,7 +180,7 @@ export default function VentasFueraOperaciones() {
   const puedeEditarCosto = tienePermiso(PERMISO_EDITAR_COSTO) && tienePermiso('ventas_fuera.ver_costo');
 
   const [rango, setRango] = useState(() => ({ ...currentMonthRange(), filtro: 'mesActual' }));
-  const [filtros, setFiltros] = useState({ empresa: '', vendedor: '', q: '', tipo: '', sinProducto: false, revisar: false, envioPorConfirmar: false, costo: 'costo_d', sort: 'fecha_desc' });
+  const [filtros, setFiltros] = useState({ empresa: '', vendedor: '', q: '', tipo: '', sinProducto: false, revisar: false, envioPorConfirmar: false, mlReinvoiceDoubt: false, costo: 'costo_d', sort: 'fecha_desc' });
   const [busqueda, setBusqueda] = useState('');
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(PAGE_SIZE);
@@ -365,6 +372,7 @@ export default function VentasFueraOperaciones() {
           <SwitchChip label="Sin producto" checked={filtros.sinProducto} onChange={(sinProducto) => cambiarFiltro({ sinProducto })} />
           <SwitchChip label="Revisar" checked={filtros.revisar} onChange={(revisar) => cambiarFiltro({ revisar })} />
           <SwitchChip label="Envío por confirmar" checked={filtros.envioPorConfirmar} onChange={(envioPorConfirmar) => cambiarFiltro({ envioPorConfirmar })} />
+          <SwitchChip label="¿Refactura de ML?" checked={filtros.mlReinvoiceDoubt} onChange={(mlReinvoiceDoubt) => cambiarFiltro({ mlReinvoiceDoubt })} />
           <SegmentedControl label="Costo" options={BASES_COSTO} value={filtros.costo} onChange={(costo) => cambiarFiltro({ costo })} />
         </div>
         {empresas.options.length > 0 && (

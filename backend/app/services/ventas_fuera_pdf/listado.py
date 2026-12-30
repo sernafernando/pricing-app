@@ -24,6 +24,9 @@ A shipment tied to a document that charges none (`envios_vinculados.filas`, owne
 lines ("Gastos de envío", `envio_vinculado`): price 0, no unit, its real cost as is. It counts in the cost, Total Gauss
 and markup of the document and the totals, never as a line. One only probable counts nothing and asks
 (`envio_por_confirmar`).
+
+An invoice that repeats a sale Mercado Libre counts (`ventas_fuera_gbp.ml_reinvoices`) is listed with its figures and its
+sale's number (`ml_reinvoice`), and adds to no total.
 """
 
 from __future__ import annotations
@@ -50,7 +53,7 @@ from app.services.ml_daily_metrics.fuera import _vendedores_guardados
 from app.services.sell_in_out_ventas import MontosVenta, montos_por_venta, sumar
 from app.services.sell_out.resumen import ventas_esperando_base
 from app.services.ventas_fuera_gbp.vendedores import con_vendedor
-from app.services.ventas_fuera_gbp.vigencia import cuenta_en_metricas
+from app.services.ventas_fuera_gbp.vigencia import cuenta_en_metricas, vigente
 from app.services.ventas_fuera_pdf import envios, envios_vinculados
 from app.services.ventas_fuera_pdf.carga import CONDICION_CHEQUE
 from app.services.ventas_fuera_pdf.resolucion import causa_sin_producto
@@ -81,6 +84,8 @@ class Filtros:
     sin_producto: bool = False
     revisar: bool = False
     envio_por_confirmar: bool = False
+    # Only the ones that may repeat a Mercado Libre sale, for a person to decide.
+    ml_reinvoice_doubt: bool = False
     costo: str = "costo_d"
     page: int = 1
     page_size: int = 50
@@ -226,8 +231,8 @@ def _base(agg: Any) -> tuple[Any, Any]:
 def _condiciones(
     f: Filtros, agg: Any, vendedor: Any, *, sin_empresas: bool = False, sin_vendedores: bool = False
 ) -> list:
-    # Only what counts in metrics (`vigencia.cuenta_en_metricas`): a PDF operation from VIVO_DESDE on is a control.
-    condiciones = [OP.c.fecha.between(f.desde, f.hasta), cuenta_en_metricas(OP.c.origen, OP.c.fecha)]
+    # The operations in force (`vigencia.vigente`): a PDF operation from VIVO_DESDE on is a control.
+    condiciones = [OP.c.fecha.between(f.desde, f.hasta), vigente(OP.c.origen, OP.c.fecha)]
     if f.alcance is not None:
         condiciones.append(OP.c.vendedor.in_(f.alcance))
     if f.empresas and not sin_empresas:
@@ -249,6 +254,8 @@ def _condiciones(
         condiciones.append(func.coalesce(agg.c.revisar_lineas, 0) > 0)
     if f.envio_por_confirmar:
         condiciones.append(envios_vinculados.por_confirmar(OP))
+    if f.ml_reinvoice_doubt:
+        condiciones.append(OP.c.ml_reinvoice["doubt"].astext.is_not(None))
     return condiciones
 
 
@@ -269,6 +276,8 @@ def listar(db: Session, f: Filtros, ver_ganancia: bool) -> Listado:
     agg = _agregados(f.costo)
     base, vendedor = _base(agg)
     condiciones = _condiciones(f, agg, vendedor)
+    suma = OP.c.counted_in_ml.is_(False)
+    listados = db.scalar(select(func.count()).select_from(base).where(*condiciones))
     totales = db.execute(
         select(
             func.count().label("documentos"),
@@ -282,7 +291,7 @@ def listar(db: Session, f: Filtros, ver_ganancia: bool) -> Listado:
             func.coalesce(func.sum(agg.c.revisar_lineas), 0),
         )
         .select_from(base)
-        .where(*condiciones)
+        .where(*condiciones, suma)
     ).one()
     documentos, lineas, unidades, venta, costo, total_gauss, sp_lineas, sp_venta, revisar = totales
     filas = (
@@ -304,7 +313,7 @@ def listar(db: Session, f: Filtros, ver_ganancia: bool) -> Listado:
     todas: list = []
     sell = _SellOut()
     if ver_ganancia:
-        filtradas = select(OP.c.id).select_from(base).where(*condiciones)
+        filtradas = select(OP.c.id).select_from(base).where(*condiciones, suma)
         todas = db.execute(
             select(LN.c.id, LN.c.moneda, LN.c.precio_costo).where(LN.c.operacion_id.in_(filtradas))
         ).all()
@@ -342,6 +351,15 @@ def listar(db: Session, f: Filtros, ver_ganancia: bool) -> Listado:
                     else dict(SIN_SELL_OUT)
                 ),
                 "sell_out_pendientes": pendientes_op,
+                "ml_reinvoice": (
+                    {
+                        "orders": fila["ml_reinvoice"]["orders"],
+                        "doubt": fila["ml_reinvoice"]["doubt"],
+                        "counted_in_ml": fila["counted_in_ml"],
+                    }
+                    if fila["ml_reinvoice"]
+                    else None
+                ),
                 "envio_por_confirmar": (
                     {**preguntas[fila["id"]], "costo": _num(preguntas[fila["id"]]["costo"])}
                     if fila["id"] in preguntas
@@ -359,7 +377,7 @@ def listar(db: Session, f: Filtros, ver_ganancia: bool) -> Listado:
         )
     montos_total, pendientes_total = _agrupado(sell, todas)
     return Listado(
-        total=documentos,
+        total=listados,
         page=f.page,
         page_size=f.page_size,
         totales={

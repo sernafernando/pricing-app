@@ -57,7 +57,7 @@ from app.models.tb_customer import TBCustomer
 from app.models.tb_rma_header import TbRMAHeader
 from app.models.tn_order import TnOrder
 from app.models.usuario import Usuario
-from app.models.venta_fuera_pdf import VentaFueraOperacion
+from app.models.venta_fuera_pdf import VentaFueraOperacion, VentaFueraOperacionLinea
 from app.models.venta_pedido import EMITIDO, FACTURA, FUERA, VentaDocumento, VentaPedido
 from app.services import clientes_alta, pm_scope, sales_list
 from app.services import whatsapp_customer_credits as credits
@@ -70,6 +70,7 @@ from app.services.sales_list import ARGENTINA
 from app.services.tn_clientes_match import doc_key, taxnumber_forms
 from app.services.tplink_solo import es_tplink_solo
 from app.services.ventas_fuera_gbp.canales import DF_SERIES_ML
+from app.services.ventas_fuera_gbp.vigencia import vigente
 from app.services.ventas_fuera_pdf import tn_envio
 from app.services.whatsapp_alta import same_person
 
@@ -246,7 +247,8 @@ class _Reading:
 
     @cached_property
     def fuera(self) -> dict[int, Row]:
-        """The documents of Métricas → Clientes, read by the same function: same rows, seller scope and amounts."""
+        """The documents of Métricas → Clientes, read by the same function: same rows, seller scope and amounts. Plus
+        `_counted_in_ml`."""
         if "fuera" not in self.allowed.sources:
             return {}
         everything = board.BoardFilter(date_from=HISTORY_START, date_to=board.today_business(), canal="fuera")
@@ -266,7 +268,32 @@ class _Reading:
                 sums=True,
                 refund=d.devolucion,
             )
-        return rows
+        return rows | self._counted_in_ml()
+
+    def _counted_in_ml(self) -> dict[int, Row]:
+        """The invoices Métricas leaves out because Mercado Libre counts their sale (`ml_reinvoices`). Here that sale and
+        its credit note cancel out, so the new invoice is the purchase."""
+        OP, LN = VentaFueraOperacion, VentaFueraOperacionLinea
+        articles = select(func.count(LN.articulo.distinct())).where(LN.operacion_id == OP.id).scalar_subquery()
+        query = select(OP, articles).where(
+            OP.cliente_codigo == str(self.cust_id),
+            OP.counted_in_ml.is_(True),
+            OP.fecha.between(HISTORY_START, board.today_business()),
+            vigente(OP.__table__.c.origen, OP.__table__.c.fecha),
+        )
+        if self.allowed.fuera_sellers is not None:
+            query = query.where(OP.vendedor.in_(self.allowed.fuera_sellers))
+        return {
+            op.id: Row(
+                key=f"fuera:{op.id}",
+                day=op.fecha,
+                title=f"{_FUERA_TITLES.get(op.tipo, op.tipo)} {op.letra} {op.punto_venta:04d}-{op.numero:08d}",
+                amount=op.importe,
+                detail=_products(count),
+                sums=True,
+            )
+            for op, count in self.db.execute(query)
+        }
 
     @cached_property
     def in_fuera(self) -> frozenset[str]:

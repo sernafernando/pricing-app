@@ -325,6 +325,21 @@ SELECT pg_notify('sell_dirty', '') WHERE EXISTS (SELECT 1 FROM queued)
 )
 
 
+_ENQUEUE_FUERA_OPERATIONS_SQL = text(
+    """
+WITH queued AS (
+    INSERT INTO sell_dirty (canal, venta_ref, item_id)
+    SELECT 'fuera', id, item_id FROM ventas_fuera_operacion_lineas
+    WHERE operacion_id = ANY(:ids) AND item_id IS NOT NULL ORDER BY id
+    ON CONFLICT (canal, venta_ref) DO UPDATE
+    SET item_id = EXCLUDED.item_id, enqueued_at = now(), attempts = 0, last_error = NULL
+    RETURNING 1
+)
+SELECT pg_notify('sell_dirty', '') WHERE EXISTS (SELECT 1 FROM queued)
+"""
+)
+
+
 def enqueue_combos(db: Session, combo_item_ids: Iterable[int]) -> None:
     """Queues every sale line of these combos, every channel, under the combo (S4 of combos in sell in / sell out):
     their bill of materials changed, so the drain recomputes the components they have now (`products_of`), the ones
@@ -352,6 +367,13 @@ WITH queued AS (
 SELECT n, (SELECT pg_notify('sell_dirty', '') WHERE n > 0) FROM n
 """
 )
+
+
+def enqueue_fuera_operations(db: Session, operation_ids: Sequence[int]) -> None:
+    """Queues the lines of these por fuera documents: they began or stopped being a sale (`ml_reinvoices`). Does not
+    commit; a no-op for none."""
+    if operation_ids:
+        db.execute(_ENQUEUE_FUERA_OPERATIONS_SQL, {"ids": sorted(operation_ids)})
 
 
 def enqueue_fuera_por_fecha(db: Session, desde: date, hasta: Optional[date]) -> int:

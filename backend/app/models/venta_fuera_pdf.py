@@ -186,6 +186,11 @@ class VentaFueraOperacion(Base):
     importe_resumen = Column(MONTO, nullable=True)
     # 4% financing surcharge of "CHEQUE 30 D" documents: not a sale, kept apart.
     recargo_financiero = Column(MONTO, nullable=False, default=0)
+    # An invoice that repeats a Mercado Libre sale already invoiced and credited (`ventas_fuera_gbp.ml_reinvoices`):
+    # {"orders": [order ids], "invoice": ct, "note": ct, "doubt": why a person has to decide, or null}.
+    ml_reinvoice = Column(JSONB(none_as_null=True), nullable=True)
+    # Mercado Libre counts that sale now: this invoice does not add, in any reader (`vigencia.cuenta_en_metricas`).
+    counted_in_ml = Column(Boolean, nullable=False, default=False, server_default=text("false"))
 
     lineas = relationship(
         "VentaFueraOperacionLinea",

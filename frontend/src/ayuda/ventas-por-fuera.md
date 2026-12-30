@@ -65,7 +65,7 @@ El resultado muestra la empresa, los vendedores, el rango, los comprobantes por 
 
 **Operaciones por Fuera** (**Reportes → Operaciones por Fuera**) es la lista de las ventas cargadas desde los PDF, comprobante por comprobante, como la de **Ventas ML**. Pide el mismo permiso que ver las métricas por fuera (ventas_fuera.ver_metricas_pdf).
 
-1. Elegí el período. Podés buscar por cliente, artículo, código o número de comprobante, y filtrar por **Empresa**, **Vendedor**, **Tipo** (Fc, Nc, Nd), **Sin producto**, **Revisar** y **Envío por confirmar**.
+1. Elegí el período. Podés buscar por cliente, artículo, código o número de comprobante, y filtrar por **Empresa**, **Vendedor**, **Tipo** (Fc, Nc, Nd), **Sin producto**, **Revisar**, **Envío por confirmar** y **¿Refactura de ML?**.
 2. Arriba ves los totales de lo filtrado: comprobantes, unidades, venta, costo, Total Gauss, markup, **Sell out**, **Total c/ SO**, **Markup c/ SO**, líneas sin producto y líneas a revisar. Con **Costo D / Costo** elegís qué costo usar, igual que en Métricas.
 3. Cada fila es un comprobante, con sus marcas: **Nc**, **Cheque** (con el recargo financiero), cuántas líneas **sin producto** tiene y cuántas **a revisar**. Los pedidos de Tienda Nube suman dos marcas más:
    - el costo del envío: **Envío real** (etiqueta Flex o cargo EnvioPack), **Envío estimado** (por envíos anteriores al mismo código postal, cordón o localidad), **Envío sin costo** (todavía no se sabe cuánto cobra el transporte), **Envío a recalcular** (el costo guardado ya no es el actual) o **Envío manual** (alguien cargó el costo a mano y es el de todo el envío). Con el mouse encima dice de dónde sale;
@@ -104,6 +104,15 @@ Una venta de **Venta por fuera** aparece acá, y en Métricas, cuando se **emite
 - Si el mismo comprobante llega también desde GBP o desde un PDF, cuenta una sola vez: el de Pricing.
 
 **Posible doble**: si alguien cargó la misma venta a mano en GBP, tiene otro número y cuentan las dos. Cuando coinciden el cliente, la fecha y el importe, los dos comprobantes llevan la marca **Posible doble** y el detalle dice cuál es el otro. Pricing no quita ninguno: si es la misma venta, hay que hacer la nota de crédito de uno.
+
+### Ventas de Mercado Libre facturadas de nuevo
+
+A veces una venta de Mercado Libre se factura, se le hace la nota de crédito y se factura de nuevo por fuera. Es una sola venta, así que **cuenta una sola vez: la de Mercado Libre**, que tiene la comisión, el envío y los cupones.
+
+- La factura nueva se ve igual en esta lista, con la marca **Ya suma en ML**, pero no suma en los totales, ni en Métricas, ni en el sell in y el sell out. En el detalle está el número de la venta.
+- Si la venta de Mercado Libre se cancela o se devuelve (si es un carrito, todas sus órdenes), pasa a sumar la factura nueva, con la marca **Refactura de ML**. Se actualiza solo.
+- Pricing lo decide solo cuando es seguro: mismo cliente, CUIT o DNI, mismo importe, hasta 7 días después de la nota de crédito y una sola factura posible.
+- Si no es seguro, la factura **sigue sumando** y lleva la marca **¿Refactura de ML?**; el detalle dice por qué. Con el filtro **¿Refactura de ML?** las ves todas juntas.
 
 ### Sell out de las ventas por fuera
 
