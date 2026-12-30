@@ -64,6 +64,7 @@ AUDITORIA_PERMITIDOS = {
     "services/ml_ads/contributions.py": "ad contribution actions only",
     "services/ml_publications/view/filters.py": "product filter: es_de_producto only",
     "services/ml_publications/view/origin.py": "PxQ price and ML link actions only",
+    "services/producto_specs/fijar.py": "who fixed a product's specs: entidad_tipo `specs_producto` rows only",
     "services/producto_specs/seguir.py": "a base notebook's history: entidad_tipo `specs_base` rows only, which only the "
     "two specs actions write",
     "services/tienda_filtros.py": "product filters: `es_de_producto` only",

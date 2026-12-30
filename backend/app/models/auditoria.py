@@ -169,6 +169,10 @@ class TipoAccion(str, enum.Enum):
     # and its undo: entidad_id = the base's item_id, `valores_anteriores` holds their whole rows as they were.
     SPECS_HERENCIA_CAMBIADA = "specs_herencia_cambiada"
     SPECS_HERENCIA_DESHECHA = "specs_herencia_deshecha"
+    # A person loaded, fixed or marked specs of one product, or released one to the automatic load: entidad_id = its
+    # item_id; the values hold {field: [value, origin]} before and after. Same VARCHAR(50) column: no DDL.
+    SPECS_DATO_EDITADO = "specs_dato_editado"
+    SPECS_DATO_SOLTADO = "specs_dato_soltado"
 
 
 # Actions about another entity, and which one: they record its id in `entidad_tipo`/`entidad_id`, never in `item_id`
@@ -189,6 +193,7 @@ ENTIDAD_MAIL_MENSAJE = "mail_mensaje"
 ENTIDAD_GBP_WS_VENDEDOR = "gbp_ws_vendedor"
 ENTIDAD_CLIENTE_ALTA = "cliente_alta"  # a create in progress (clientes_altas_en_curso), by its document
 ENTIDAD_SPECS_BASE = "specs_base"  # a base notebook (item_id), for a change of which variants follow its specs
+ENTIDAD_SPECS_PRODUCTO = "specs_producto"  # a notebook or PC (item_id), for its own specs
 ENTIDAD_POR_TIPO = {
     TipoAccion.CLIENTE_CONTACTO_AGREGADO: ENTIDAD_CLIENTE,
     TipoAccion.CLIENTE_CONTACTO_BORRADO: ENTIDAD_CLIENTE,
@@ -236,6 +241,8 @@ ENTIDAD_POR_TIPO = {
     TipoAccion.CLIENTE_ALTA_LIBERADA: ENTIDAD_CLIENTE_ALTA,
     TipoAccion.SPECS_HERENCIA_CAMBIADA: ENTIDAD_SPECS_BASE,
     TipoAccion.SPECS_HERENCIA_DESHECHA: ENTIDAD_SPECS_BASE,
+    TipoAccion.SPECS_DATO_EDITADO: ENTIDAD_SPECS_PRODUCTO,
+    TipoAccion.SPECS_DATO_SOLTADO: ENTIDAD_SPECS_PRODUCTO,
 }
 TIPOS_DE_OTRA_ENTIDAD = frozenset(ENTIDAD_POR_TIPO)
 # The actions whose `item_id` is a product (or NULL): the only rows a product's history and the product filters read.

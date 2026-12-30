@@ -4,7 +4,8 @@ grow the normalized value lists, and re-pre-load one product.
 Reading needs `productos.ver` (anyone who can see products); editing, adding list values and re-pre-loading need
 `productos.editar_specs`. The logic lives in `app.services.producto_specs.store`. A notebook variant follows its base:
 saving a base saves its variants, and a variant only takes by hand what its code fails to say. A person makes variants
-follow their base, or stop, after seeing what changes (`app.services.producto_specs.seguir`).
+follow their base, or stop, after seeing what changes (`app.services.producto_specs.seguir`). What a person saves is
+fixed: the automatic load does not touch it until someone releases it (`app.services.producto_specs.fijar`).
 """
 
 from __future__ import annotations
@@ -21,8 +22,16 @@ from app.api.deps import require_permiso
 from app.core.database import get_db
 from app.models.usuario import Usuario
 from app.services.permisos_service import PermisosService
-from app.services.producto_specs import normalize, seguir, store
-from app.services.producto_specs.campos import CAMPOS, NOMBRES, NOTEBOOK, POR_NOMBRE, campos_de
+from app.services.producto_specs import fijar, normalize, seguir, store
+from app.services.producto_specs.campos import (
+    CAMPOS,
+    NOMBRES,
+    NOTEBOOK,
+    ORIGEN_BASE,
+    ORIGEN_MANUAL,
+    POR_NOMBRE,
+    campos_de,
+)
 from app.services.producto_specs.familias import CAMPOS_DEL_CODIGO
 from app.services.producto_specs.herencia import no_aplica
 
@@ -52,6 +61,11 @@ class CampoInfo(BaseModel):
     tipos_producto: list[str]
 
 
+class FijoPor(BaseModel):
+    usuario: Optional[str]  # None: the user was deleted
+    fecha: datetime
+
+
 class ValorCampo(BaseModel):
     campo: str
     grupo: str
@@ -59,6 +73,9 @@ class ValorCampo(BaseModel):
     valor: Any
     valor_base: Any = None  # in a variant that follows its base, the base's value
     origen: Optional[str]  # one of campos.ORIGENES (`base` and empty: no aplica there); None: empty and never set
+    # Who fixed a `manual` field, which the automatic load never touches; None when there is no record of it.
+    fijo: Optional[FijoPor] = None
+    fijo_en_la_base: bool = False  # in a variant, a field it takes from its base, where it is fixed
 
 
 class VarianteDe(BaseModel):
@@ -186,6 +203,11 @@ class HerenciaEvento(BaseModel):
     se_puede_deshacer: bool
 
 
+class SoltarRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    campo: str = Field(min_length=1, max_length=40)
+
+
 class ValorRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     valor: str = Field(min_length=1, max_length=200)
@@ -257,8 +279,10 @@ def _con_familia(db: Session, prod: store.Producto, row: Optional[dict], respons
         )
         if hereda:
             fila = store.filas(db, [base_prod.item_id]).get(base_prod.item_id, {})
+            origenes = fila.get("origenes") or {}
             for campo in response.campos:
                 campo.valor_base = store.numero_json(fila.get(campo.campo))
+                campo.fijo_en_la_base = campo.origen == ORIGEN_BASE and origenes.get(campo.campo) == ORIGEN_MANUAL
     response.variantes = [
         VarianteInfo(
             item_id=v.producto.item_id,
@@ -285,6 +309,10 @@ def _read(store_db: Session, item_id: int, can_edit: bool) -> ProductoSpecsRespo
     except store.ProductoNoEncontrado:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "El producto no es una notebook ni una PC") from None
     response = _response(prod, row, can_edit)
+    por = fijar.fijos(store_db, item_id, row or {})
+    for campo in response.campos:
+        if (fijo := por.get(campo.campo)) is not None:
+            campo.fijo = FijoPor(usuario=fijo.usuario, fecha=fijo.fecha)
     _con_familia(store_db, prod, row, response)
     return response
 
@@ -384,7 +412,29 @@ def editar(
     if unknown:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, f"Campos desconocidos: {', '.join(unknown)}")
     try:
-        store.editar(store_db, item_id, body.valores, user.id, body.no_aplica)
+        fijar.editar(store_db, item_id, body.valores, user.id, body.no_aplica)
+    except store.ProductoNoEncontrado:
+        store_db.rollback()
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "El producto no es una notebook ni una PC") from None
+    except store.ValorNoValido as exc:
+        store_db.rollback()
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from None
+    store_db.commit()
+    return _read(store_db, item_id, True)
+
+
+@router.post("/{item_id}/soltar", response_model=ProductoSpecsResponse)
+def soltar(
+    body: SoltarRequest,
+    item_id: int = Path(..., ge=1),
+    user: Usuario = Depends(require_permiso(PERMISO_EDITAR)),
+    store_db: Session = Depends(get_producto_specs_db),
+):
+    """Release a field a person fixed: the automatic load says its value from now on. 422 if it would be left empty."""
+    if body.campo not in NOMBRES:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, f"Campo desconocido: {body.campo}")
+    try:
+        fijar.soltar(store_db, item_id, body.campo, user.id)
     except store.ProductoNoEncontrado:
         store_db.rollback()
         raise HTTPException(status.HTTP_404_NOT_FOUND, "El producto no es una notebook ni una PC") from None

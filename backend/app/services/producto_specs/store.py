@@ -624,18 +624,27 @@ def _validar(campo: str, value: Any, tipo: str, listas: Listas) -> Any:
     return int(number)
 
 
+def bloquear_familia(db: Session, item_id: int) -> dict[int, dict]:
+    """The rows of a product and its variants, locked in order: a pre-load that has some cannot wait for the rest."""
+    prod = producto(db, item_id)
+    variantes = familias_de(db).descendientes(item_id) if prod.tipo == NOTEBOOK else []
+    return filas(db, [item_id, *variantes], bloquear=True)
+
+
 def editar(
     db: Session,
     item_id: int,
     cambios: dict[str, Any],
-    usuario_id: int,
+    usuario_id: Optional[int],
     no_aplica: Optional[dict[str, bool]] = None,
-) -> None:
+) -> dict:
     """Set the given fields by hand: each one becomes `manual` (an empty value too), so no pre-load changes it. Its
     variants follow in the same transaction; a variant itself only takes by hand what its code fails to say.
 
     `no_aplica` marks fields (True) as not applying to this product: empty, origin `no_aplica`, complete, never
     pre-loaded; or clears that mark (False): the field is empty again, without origin, so the next pre-load fills it.
+
+    Returns the row as it was before.
     """
     no_aplica = no_aplica or {}
     prod = producto(db, item_id)
@@ -684,6 +693,7 @@ def editar(
     )
     if variantes:
         precargar(db, variantes)
+    return row
 
 
 # ---------------------------------------------------------------------------------------------------------------
