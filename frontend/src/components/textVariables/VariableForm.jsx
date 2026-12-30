@@ -3,7 +3,7 @@ import { Save } from 'lucide-react';
 import api from '../../services/api';
 import mail from '../mail/Templates.module.css';
 import SharePicker from './SharePicker';
-import { findDatum } from './variables';
+import { findDatum, noSubmit } from './variables';
 import styles from './TextVariables.module.css';
 
 const reason = (e) => (typeof e?.response?.data?.detail === 'string' ? e.response.data.detail : 'No se pudo guardar. Probá de nuevo.');
@@ -33,7 +33,7 @@ export default function VariableForm({ initial = null, people = null, system, on
         <span className={mail.fieldName}>Nombre de la variable</span>
         <span className={styles.braces}>
           <span aria-hidden="true">{'{'}</span>
-          <input type="text" aria-label="Nombre de la variable" className={mail.input} maxLength={50} placeholder="direccion" disabled={!!initial} value={form.name} onChange={(e) => set({ name: e.target.value })} />
+          <input type="text" aria-label="Nombre de la variable" className={mail.input} maxLength={50} placeholder="direccion" disabled={!!initial} value={form.name} onChange={(e) => set({ name: e.target.value })} onKeyDown={noSubmit} />
           <span aria-hidden="true">{'}'}</span>
         </span>
         {reserved && <span className={styles.warn} role="status">{`{${reserved.name}} ya existe y se completa sola. Elegí otro nombre.`}</span>}

@@ -1,7 +1,6 @@
 import { useState } from 'react';
 import mail from '../mail/Templates.module.css';
-
-const toggle = (ids, id) => (ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id]);
+import { noSubmit, toggle } from './variables';
 
 /** Who a text is shared with: `value` and `onChange` carry {user_ids, role_ids}. `people`: {users, roles}. */
 export default function SharePicker({ people, value, onChange }) {
@@ -16,7 +15,7 @@ export default function SharePicker({ people, value, onChange }) {
     <fieldset className={mail.share}>
       <legend className={mail.fieldName}>Compartir con</legend>
       <span className={mail.hint}>Sin nadie marcado, es solo tuya.</span>
-      <input type="text" aria-label="Buscar usuario o rol" placeholder="Buscar usuario o rol" className={mail.input} value={find} onChange={(e) => setFind(e.target.value)} />
+      <input type="text" aria-label="Buscar usuario o rol" placeholder="Buscar usuario o rol" className={mail.input} value={find} onChange={(e) => setFind(e.target.value)} onKeyDown={noSubmit} />
       <div className={mail.people}>
         {people.roles.filter(matches).map((r) => check(`Rol ${r.name}`, 'role_ids', r.id))}
         {people.users.filter(matches).map((u) => check(u.name, 'user_ids', u.id))}

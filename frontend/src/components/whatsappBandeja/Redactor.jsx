@@ -11,7 +11,7 @@ import MissingData from '../textVariables/MissingData';
 import WithVariables from '../textVariables/WithVariables';
 import useFilledText from '../textVariables/useFilledText';
 import useVariables from '../textVariables/useVariables';
-import { allData } from '../textVariables/variables';
+import { activeOption, allData } from '../textVariables/variables';
 import CompartirContacto from './CompartirContacto';
 import MenuAdjuntar from './MenuAdjuntar';
 import PreguntaAjeno from './PreguntaAjeno';
@@ -59,8 +59,9 @@ export default function Redactor({ chatId, cita, esTelefono, vendedorAjeno, onQu
   const [fromButton, setFromButton] = useState(null); // its search, or null
   const [closed, setClosed] = useState(false); // Escape on a "/": closed until the text changes
   const [active, setActive] = useState(0);
-  const [managing, setManaging] = useState(null); // null | 'new' | 'list'
+  const [managing, setManaging] = useState(null); // null | 'new' | 'list' | 'paste'
   const [asking, setAsking] = useState(false); // "Enviar" with something still to fill in
+  const [incomplete, setIncomplete] = useState(false); // "Enviar igual": this text goes without it
   const box = useRef(null);
   const listId = useId();
   const myName = useAuthStore((st) => st.user?.nombre);
@@ -107,6 +108,7 @@ export default function Redactor({ chatId, cita, esTelefono, vendedorAjeno, onQu
 
   const otroIntento = () => {
     intento.current = null;
+    setIncomplete(false);
     if (estado !== 'enviando') {
       setEstado(null);
       setAviso(null);
@@ -126,9 +128,9 @@ export default function Redactor({ chatId, cita, esTelefono, vendedorAjeno, onQu
     setArchivo(elegido);
   };
 
-  const enviar = (confirmar = confirmado, incomplete = false) => {
+  const enviar = (confirmar = confirmado, asItIs = incomplete) => {
     if (!listo || enCurso.current) return;
-    if (filled.missing.some((d) => !d.asked || !incomplete)) {
+    if (filled.missing.some((d) => !d.asked || !asItIs)) {
       setAsking(true);
       return;
     }
@@ -166,6 +168,7 @@ export default function Redactor({ chatId, cita, esTelefono, vendedorAjeno, onQu
       .then(({ status, data }) => {
         // The box is read-only while sending, so clearing it never drops text typed after "Enviar".
         intento.current = null;
+        setIncomplete(false);
         filled.clear();
         setArchivo(null);
         setEstado('enviado');
@@ -348,13 +351,14 @@ export default function Redactor({ chatId, cita, esTelefono, vendedorAjeno, onQu
             onSelect={filled.onSelect}
             onKeyDown={teclas}
             onPaste={pegar}
+            {...(query !== null && fromButton === null ? activeOption(listId, found[active]?.id) : filled.activeOption)}
           />
           <button type="button" className={styles.enviar} aria-label="Enviar" disabled={!listo} onClick={() => enviar()}>
             <Send size={18} aria-hidden="true" />
           </button>
         </div>
       </WithVariables>
-      {asking && <MissingData box={filled} onFill={() => setAsking(false)} onSend={() => enviar(confirmado, true)} />}
+      {asking && <MissingData box={filled} onFill={() => setAsking(false)} onSend={() => { setIncomplete(true); enviar(confirmado, true); }} />}
       {estado === 'error' ? (
         <div className={styles.redactorError} role="alert">
           <span>{aviso}</span>

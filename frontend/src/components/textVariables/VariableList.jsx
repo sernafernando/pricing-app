@@ -2,9 +2,9 @@ import { useEffect, useRef } from 'react';
 import styles from './TextVariables.module.css';
 
 /** What "{" offers, over the text box. The box keeps the focus; the arrows move `active`. */
-export default function VariableList({ id, box }) {
+export default function VariableList({ box }) {
   const list = useRef(null);
-  const { options, active } = box;
+  const { listId: id, options, active } = box;
   useEffect(() => {
     list.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' });
   }, [active]);

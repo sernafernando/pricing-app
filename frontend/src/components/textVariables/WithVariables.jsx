@@ -1,4 +1,3 @@
-import { useId } from 'react';
 import { RotateCcw } from 'lucide-react';
 import { fieldLabel } from '../mail/knownFields';
 import VariableList from './VariableList';
@@ -56,10 +55,9 @@ function Panel({ box, disabled }) {
 
 /** A text box (`children`, its row) where variables work: what "{" offers over it, and the panel beside it. */
 export default function WithVariables({ box, disabled, children }) {
-  const id = useId();
   return (
     <>
-      <VariableList id={id} box={box} />
+      <VariableList box={box} />
       <div className={styles.area}>
         <div className={styles.fit}>
           {children}

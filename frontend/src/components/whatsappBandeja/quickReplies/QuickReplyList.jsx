@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { ClipboardPaste, Plus, Search, Settings2, Users } from 'lucide-react';
+import { activeOption } from '../../textVariables/variables';
 import styles from './QuickReplies.module.css';
 
 /** The list over the reply box. The box (or its search, opened from the button) keeps the focus; the arrows move `active`. */
@@ -21,6 +22,7 @@ export default function QuickReplyList({ id, replies, query, onQuery, active, on
             value={query}
             onChange={(e) => onQuery(e.target.value)}
             onKeyDown={onKeyDown}
+            {...activeOption(id, replies[active]?.id)}
           />
         </label>
       )}
@@ -50,7 +52,7 @@ export default function QuickReplyList({ id, replies, query, onQuery, active, on
         <button type="button" className={styles.link} onClick={onNew}><Plus size={14} aria-hidden="true" /> Nueva</button>
         <button type="button" className={styles.link} onClick={onManage}><Settings2 size={14} aria-hidden="true" /> Mis respuestas</button>
         {onPaste && <button type="button" className={styles.link} onClick={onPaste}><ClipboardPaste size={14} aria-hidden="true" /> Pegar varias</button>}
-        {replies.length > 0 && <span className={styles.keys}>↑ ↓ para moverte · Enter para elegir · Esc para cerrar</span>}
+        <span className={styles.keys}>{replies.length > 0 ? '↑ ↓ para moverte · Enter para elegir · Esc para cerrar' : 'Esc para cerrar'}</span>
       </div>
     </div>
   );

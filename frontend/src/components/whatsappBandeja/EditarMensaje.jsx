@@ -113,6 +113,7 @@ export default function EditarMensaje({ chatId, nombre, cliente, mensaje, esTele
             }}
             onSelect={filled.onSelect}
             onKeyDown={teclas}
+            {...filled.activeOption}
           />
           <button type="button" className={styles.enviar} aria-label="Guardar cambios" title="Guardar cambios" disabled={!listo} onClick={() => guardar()}>
             <Check size={18} aria-hidden="true" />

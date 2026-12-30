@@ -176,6 +176,62 @@ describe('quick replies', () => {
     expect(second).not.toBe(first);
   });
 
+  it('going back while the change is still being saved leaves the original', async () => {
+    const { user, box } = await open();
+    await pick(user, box, 'precio');
+    const answer = api.put.getMockImplementation();
+    let release;
+    api.put.mockImplementationOnce(async (...call) => { await new Promise((r) => { release = r; }); return answer(...call); });
+    await user.clear(field('Nombre'));
+    await user.type(field('Nombre'), 'Martina');
+    await user.click(within(panel()).getByRole('button', { name: 'Del chat: Martín' })); // leaving the field saves it
+    expect(saves()).toHaveLength(1); // the second one waits its turn
+    release();
+    await waitFor(() => expect(saves().at(-1)).toEqual([VALUES, { variable_id: null, value: null }]));
+    await waitFor(() => expect(server.values.nombre).toBeNull());
+    await pick(user, box, 'precio');
+    expect(box).toHaveValue('Hola Martín, es con IVA.');
+  });
+
+  it('"Enviar igual" is not asked again after the other seller’s question nor on "Reintentar"', async () => {
+    chat = { ...chat, vendedor: { sm_id: 9, nombre: 'Otra Persona', fuente: 'gbp' } };
+    const { user, box } = await open();
+    await pick(user, box, 'presupuesto');
+    api.post.mockRejectedValueOnce({ response: { status: 409, data: { codigo: 'cliente_de_otro_vendedor', vendedor: 'Otra Persona' } } });
+    api.post.mockRejectedValueOnce({ response: { status: 503, data: { detail: 'Sin conexión' } } });
+    await user.click(screen.getByRole('button', { name: 'Enviar' }));
+    await user.click(screen.getByRole('button', { name: 'Enviar igual' }));
+    await user.click(await screen.findByRole('button', { name: 'Escribir igual' }));
+    await user.click(await screen.findByRole('button', { name: 'Reintentar' }));
+    expect(screen.queryByText(/Falta completar/)).toBeNull();
+    expect(sent()).toHaveLength(3);
+    await waitFor(() => expect(box).toHaveValue(''));
+    await pick(user, box, 'presupuesto');
+    await user.click(screen.getByRole('button', { name: 'Enviar' }));
+    expect(screen.getByText('Falta completar {número}.')).toBeInTheDocument(); // another message asks again
+  });
+
+  it('a shortcut nobody has is not sent with Enter, and says how to close the list', async () => {
+    const { user, box } = await open();
+    await user.type(box, '/nada{Enter}');
+    expect(sent()).toEqual([]);
+    expect(screen.getByText('Ninguna respuesta con «nada»')).toBeInTheDocument();
+    expect(screen.getByText('Esc para cerrar')).toBeInTheDocument();
+    await user.keyboard('{Escape}{Enter}');
+    expect(sent()).toEqual(['/nada']);
+  });
+
+  it('the box names the option the arrows are on', async () => {
+    const { user, box } = await open();
+    await user.type(box, '/');
+    await screen.findAllByRole('option');
+    await user.keyboard('{ArrowDown}');
+    expect(document.getElementById(box.getAttribute('aria-activedescendant'))).toHaveAttribute('aria-selected', 'true');
+    await user.keyboard('{Escape}{Backspace}{{');
+    expect(document.getElementById(box.getAttribute('aria-activedescendant'))).toHaveTextContent('{nombre}');
+    expect(box).toHaveAttribute('aria-controls', screen.getByRole('listbox').id);
+  });
+
   it('a shared reply uses its author’s variable, and mine uses mine', async () => {
     const { user, box } = await open();
     await pick(user, box, 'local');
@@ -308,5 +364,26 @@ describe('the window of replies and variables', () => {
     expect(screen.getByText(/Se comparte también lo que pone \{direccion\}/)).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Guardar' }));
     expect(saves()).toEqual([['/whatsapp/quick-replies/4', { shortcut: 'retiro', body: 'Retirás en {direccion}', user_ids: [8], role_ids: [] }]]);
+  });
+
+  it('Enter in a new variable or in the search of people doesn’t save the reply', async () => {
+    perms.share = true;
+    const { user, box } = await open();
+    await manage(user, box);
+    await user.click(screen.getByRole('button', { name: 'Editar retiro' }));
+    await user.type(await screen.findByLabelText('Buscar usuario o rol'), 'Lu{Enter}');
+    await user.click(screen.getByRole('button', { name: 'Crear una variable' }));
+    await user.type(screen.getByLabelText('Nombre de la variable'), 'horario{Enter}');
+    expect(saves()).toEqual([]);
+    expect(screen.getByLabelText('Nombre de la variable')).toHaveValue('horario');
+  });
+
+  it('a reply that could not be deleted says so', async () => {
+    const { user, box } = await open();
+    await manage(user, box);
+    api.delete.mockRejectedValueOnce(new Error('red'));
+    await user.click(screen.getByRole('button', { name: 'Borrar retiro' }));
+    await user.click(screen.getByRole('button', { name: 'Sí, borrar' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('No se pudo borrar. Probá de nuevo.');
   });
 });

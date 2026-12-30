@@ -1,6 +1,6 @@
-import { useRef, useState } from 'react';
+import { useId, useRef, useState } from 'react';
 import { changed, dataIn, draftOf, edited, filled, missingIn, put } from './filledText';
-import { openBrace, searchData } from './variables';
+import { activeOption, openBrace, searchData } from './variables';
 
 /**
  * A text box where variables work: typing "{" offers them, a whole {nombre} (typed or pasted) is replaced in sight, and
@@ -15,6 +15,8 @@ export default function useFilledText(vars, box, { initial = '', onPanelChange }
   const [closedAt, setClosedAt] = useState(null); // the "{" whose list was closed with Escape
   const [notSaved, setNotSaved] = useState(false);
   const panel = useRef(null);
+  const listId = useId();
+  const saving = useRef({ last: Promise.resolve(), asked: {} }); // one at a time; asked: {key: value} not answered yet
   const valueOf = ({ key, original }) => typed[key] ?? vars.saved[key] ?? original;
 
   const show = ({ draft: next, caret: at }, focus = true) => {
@@ -42,24 +44,30 @@ export default function useFilledText(vars, box, { initial = '', onPanelChange }
     setDraft((d) => changed(d, datum.key, value));
     onPanelChange?.();
   };
-  /** Keeps what was changed for the next messages. An empty one is not kept: this message still lacks it. */
-  const confirm = async (datum, value = typed[datum.key]) => {
-    if (!datum.saves || value === undefined || !value.trim() || value === (vars.saved[datum.key] ?? datum.original)) return;
+  /** `value` null: the original. In order: going back at once must not be overtaken by the change it undoes. */
+  const keep = async (datum, value) => {
+    const { asked, last } = saving.current;
+    const { key } = datum;
+    if (value === (key in asked ? asked[key] : (vars.saved[key] ?? null))) return;
+    asked[key] = value;
     setNotSaved(false);
+    const turn = last.then(() => vars.save(datum, value));
+    saving.current.last = turn.catch(() => {});
     try {
-      await vars.save(datum, value === datum.original ? null : value.trim());
+      await turn;
     } catch {
       setNotSaved(true);
+    } finally {
+      if (asked[key] === value) delete asked[key];
     }
   };
-  const restore = async (datum) => {
+  /** Keeps what was changed for the next messages. An empty one is not kept: this message still lacks it. */
+  const confirm = (datum, value = typed[datum.key]) => {
+    if (datum.saves && value?.trim()) keep(datum, value === datum.original ? null : value.trim());
+  };
+  const restore = (datum) => {
     set(datum, datum.original);
-    setNotSaved(false);
-    try {
-      if (vars.saved[datum.key] !== undefined) await vars.save(datum, null);
-    } catch {
-      setNotSaved(true);
-    }
+    keep(datum, null);
   };
 
   return {
@@ -73,8 +81,10 @@ export default function useFilledText(vars, box, { initial = '', onPanelChange }
     notSaved,
     valueOf,
     panel,
+    listId,
     options,
     active,
+    activeOption: activeOption(listId, options[active]?.key),
     setActive,
     pick,
     set,

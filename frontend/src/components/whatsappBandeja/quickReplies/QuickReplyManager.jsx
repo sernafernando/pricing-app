@@ -8,14 +8,13 @@ import Audience from '../../textVariables/Audience';
 import DataHelp from '../../textVariables/DataHelp';
 import SharePicker from '../../textVariables/SharePicker';
 import VariableManager from '../../textVariables/VariableManager';
-import { allData, findDatum } from '../../textVariables/variables';
+import { allData, findDatum, toggle } from '../../textVariables/variables';
 import { motivo } from '../formato';
 import { cleanShortcut, readPasted, sameShortcut } from './quickReplies';
 import variables from '../../textVariables/TextVariables.module.css';
 import styles from './QuickReplies.module.css';
 
 const EMPTY = { shortcut: '', body: '', user_ids: [], role_ids: [] };
-const toggle = (ids, id) => (ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id]);
 const PROBLEMS = { no_text: 'Le falta el texto', no_shortcut: 'Le falta el atajo', repeated: 'Atajo repetido en lo que pegaste' };
 
 function Form({ initial, people, vars, onSave, onCancel, onCreated, error }) {
@@ -121,7 +120,7 @@ export default function QuickReplyManager({ replies, start, vars, onChange }) {
   }, [canShare]);
   const go = (next) => { setView(next); setDeleting(null); setError(null); };
   const done = () => { go(null); onChange(); };
-  const send = (request) => request.then(done).catch((e) => setError(motivo(e, 'No se pudo guardar. Probá de nuevo.')));
+  const send = (request, failed = 'No se pudo guardar. Probá de nuevo.') => request.then(done).catch((e) => setError(motivo(e, failed)));
   const save = ({ shortcut, body, user_ids, role_ids }) => {
     const data = { shortcut, body, user_ids, role_ids };
     return send(view.id ? api.put(`/whatsapp/quick-replies/${view.id}`, data) : api.post('/whatsapp/quick-replies', data));
@@ -169,7 +168,7 @@ export default function QuickReplyManager({ replies, start, vars, onChange }) {
                 )}
                 {deleting === r.id && (
                   <span className={mail.confirm}>
-                    <button type="button" className={mail.button} onClick={() => send(api.delete(`/whatsapp/quick-replies/${r.id}`))}>Sí, borrar</button>
+                    <button type="button" className={mail.button} onClick={() => send(api.delete(`/whatsapp/quick-replies/${r.id}`), 'No se pudo borrar. Probá de nuevo.')}>Sí, borrar</button>
                     <button type="button" className={mail.quietButton} onClick={() => setDeleting(null)}>No</button>
                   </span>
                 )}

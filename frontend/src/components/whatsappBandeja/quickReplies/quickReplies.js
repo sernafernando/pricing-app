@@ -1,18 +1,19 @@
 /** Quick replies: what opens the list, how it is searched, and how a pasted list is read. */
-const plain = (s) => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+import { plain } from '../../textVariables/variables';
 
 /** What is typed after the "/", or null. Only at the start of the box, so a date or a link opens nothing. */
 export const slashQuery = (text) => /^\/(\S*)$/.exec(text)?.[1] ?? null;
 
-/** Those whose shortcut starts with it first, then those that have it anywhere. Mine before the shared ones. */
+/** Those whose shortcut starts with it first, then those that have it anywhere. Mine before the shared ones, and not those only
+ * seen to manage them. */
 export function search(replies, query) {
-  const q = plain(query.trim());
+  const q = plain(query);
   const rank = ({ shortcut, body }) => {
     if (plain(shortcut).startsWith(q)) return 0;
     return plain(`${shortcut}\n${body}`).includes(q) ? 1 : null;
   };
   return replies
-    .filter((r) => r.for_me && rank(r) !== null)
+    .filter((r) => r.for_me !== false && rank(r) !== null)
     .sort((a, b) => rank(a) - rank(b) || b.mine - a.mine || a.shortcut.localeCompare(b.shortcut, 'es'));
 }
 

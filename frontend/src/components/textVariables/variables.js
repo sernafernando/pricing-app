@@ -10,6 +10,14 @@ const today = () =>
 
 export const plain = (s) => s.trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
 
+export const toggle = (ids, id) => (ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id]);
+
+/** For the box that keeps the focus while the arrows move over a list: which option they are on. */
+export const activeOption = (listId, key) => (key === undefined ? {} : { 'aria-controls': listId, 'aria-activedescendant': `${listId}-${key}` });
+
+/** Enter on a line of its own would save the form around it. */
+export const noSubmit = (e) => { if (e.key === 'Enter') e.preventDefault(); };
+
 /** The system's. `chat`: {contact, customer, me}: the name in the chat, the linked customer's, and the user's. */
 export function systemData({ contact, customer, me } = {}) {
   const options = [{ from: 'Del chat', value: contact }, { from: 'Del cliente', value: customer }].filter((o) => o.value);
