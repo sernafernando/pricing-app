@@ -3,7 +3,7 @@
  * handoffs/nubimetrics-categorias-contrato.md): find a MercadoLibre leaf category, then its top-100 ranking by catalog,
  * listings, brands, sellers or official stores, in units or revenue, from Nubimetrics and approximate.
  *
- * A question Nubimetrics has not answered before costs 3 requests of the day's budget, a cached one costs nothing.
+ * A question Nubimetrics has not answered before costs one request of the day's budget, a cached one costs nothing.
  * The ranking only names its rows, so our products are not marked in it (buscar 10/12: no reliable match). No
  * forecast or size: Nubimetrics refuses them to the company's B2C account (orchestrator 10/12).
  */

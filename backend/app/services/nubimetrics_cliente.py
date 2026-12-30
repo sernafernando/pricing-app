@@ -1,13 +1,17 @@
 """Client for Nubimetrics' MCP server (handoffs/nubimetrics-plan.md, owner L2: the company's key, used by the server).
 
-Plain JSON-RPC over streamable HTTP: `initialize` (the answer carries `Mcp-Session-Id`), `notifications/initialized`,
-then `tools/call`. Answers come framed as SSE (`event: message` / `data: {...}`); every tool returns its result as
-structured JSON (`structuredContent`). A tool's refusal is `isError: true` with a text, e.g. "Invalid credentials" or
-"Rate limit exceeded: N/hour. Retry after Xs." (nubi://nubi_rules/rate_limits).
+Plain JSON-RPC over streamable HTTP. A search is one request, `tools/call`, with no greeting nor session: Nubimetrics
+answers it (measured 30/12, handoffs/nubimetrics-sesion-tarea.md). Only if it refuses for lack of a session (HTTP
+400/404 or a JSON-RPC error that says so) does it greet once, `initialize` (the answer carries `Mcp-Session-Id`) and
+`notifications/initialized`, and repeat the search once. The session is not kept for the next search.
+
+Answers come framed as SSE (`event: message` / `data: {...}`); every tool returns its result as structured JSON
+(`structuredContent`). A tool's refusal is `isError: true` with a text, e.g. "Invalid credentials" or "Rate limit
+exceeded: N/hour. Retry after Xs." (nubi://nubi_rules/rate_limits).
 
 Quota care, since the limit is the account's and insisting brings stricter moderation (owner L4: Nubimetrics does not
 answer support, so we are conservative):
-- every request sent (initialize, the notification, each call and each retry) first takes one unit of the budget
+- every request sent (each call, each retry and the greeting if there is one) first takes one unit of the budget
   through `reservar`, which refuses when it is used up or the integration is off;
 - at most one request every `NUBIMETRICS_SEGUNDOS_ENTRE_LLAMADAS` from this process;
 - any rate limit (HTTP 429, a "Rate limit exceeded" or "Retry after" text, in a tool's refusal or a JSON-RPC error)
@@ -44,6 +48,12 @@ REINTENTOS = 2
 ESPERA_BASE = 1.0  # exponential backoff: 1 s, 2 s
 _LIMITE = re.compile(r"rate limit exceeded(?::\s*(\d+)\s*/\s*(hour|minute))?", re.IGNORECASE)
 _RETRY_AFTER = re.compile(r"Retry after (\d+(?:\.\d+)?)s", re.IGNORECASE)
+# How MCP servers say a session is missing: "Missing session ID", "Session not found", "Server not initialized"...
+_FALTA = r"(?:missing|required|no valid|invalid|unknown|expired|terminated|not found)"
+_SIN_SESION = re.compile(
+    rf"\b{_FALTA}\b.{{0,40}}\bsession\b|\bsession\b.{{0,40}}\b{_FALTA}\b|\bnot initialized\b|\bbefore initialization\b",
+    re.IGNORECASE,
+)
 
 # Tests replace these: the HTTP transport (None = the network), the wait and the clock.
 TRANSPORTE: Optional[httpx.BaseTransport] = None
@@ -79,6 +89,10 @@ class _Pasajero(NubimetricsError):
     """Nubimetrics down or unreachable (HTTP 5xx, connection error, timeout): retried with backoff."""
 
 
+class _FaltaSesion(NubimetricsError):
+    """Nubimetrics asks for a session: the search greets once and is repeated once."""
+
+
 class NubimetricsCliente:
     def __init__(
         self,
@@ -89,6 +103,7 @@ class NubimetricsCliente:
         self._key = api_key
         self._transport = transport
         self._reservar = reservar
+        self._pide_sesion = False  # for the search being made
         self._sesion: Optional[str] = None
         self._id = 0
         self._plazo = 0.0
@@ -101,6 +116,7 @@ class NubimetricsCliente:
         if not self._key:
             raise NubimetricsNoConfigurado("Nubimetrics no está configurado")
         self._plazo = _reloj() + PLAZO_TOTAL
+        self._pide_sesion, self._sesion = False, None
         with httpx.Client(transport=self._transport) as http:
             for intento in range(REINTENTOS + 1):
                 try:
@@ -140,6 +156,11 @@ class NubimetricsCliente:
         return " ".join(partes).replace(self._key or "\0", "***").strip()[:500] or "sin detalle"
 
     def _pedir(self, http: httpx.Client, metodo: str, params: Dict[str, Any]) -> Dict[str, Any]:
+        if not self._pide_sesion:
+            try:
+                return self._post(http, metodo, params)
+            except _FaltaSesion:
+                self._pide_sesion = True
         if self._sesion is None:
             self._sesion = ""  # the initialize request itself goes without one
             inicio = {"protocolVersion": PROTOCOLO, "capabilities": {}, "clientInfo": CLIENTE}
@@ -147,7 +168,7 @@ class NubimetricsCliente:
                 self._post(http, "initialize", inicio)
                 self._post(http, "notifications/initialized", None)
             except NubimetricsError:
-                self._sesion = None  # a retry starts the session again
+                self._sesion = None  # a retry greets again
                 raise
         return self._post(http, metodo, params)
 
@@ -180,7 +201,8 @@ class NubimetricsCliente:
                 if r.status_code >= 500:
                     raise _Pasajero(f"Nubimetrics respondió HTTP {r.status_code}")
                 if r.status_code >= 400:
-                    raise NubimetricsError(f"Nubimetrics respondió HTTP {r.status_code}")
+                    falta = r.status_code in (400, 404) and _pide_sesion(_texto_del_rechazo(r, hasta))
+                    raise (_FaltaSesion if falta else NubimetricsError)(f"Nubimetrics respondió HTTP {r.status_code}")
                 if metodo == "initialize":
                     self._sesion = r.headers.get("Mcp-Session-Id") or ""
                 if "id" not in cuerpo:
@@ -193,7 +215,8 @@ class NubimetricsCliente:
         error = mensaje.get("error")
         if error is not None:
             detalle = error.get("message") if isinstance(error, dict) else error
-            raise self._rechazo(str(detalle).replace(self._key, "***")[:300], "Nubimetrics")
+            rechazo = self._rechazo(str(detalle).replace(self._key, "***")[:300], "Nubimetrics")
+            raise _FaltaSesion(str(rechazo)) if _pide_sesion(str(detalle)) else rechazo
         resultado = mensaje.get("result")
         if not isinstance(resultado, dict):
             raise NubimetricsError("Nubimetrics devolvió una respuesta ilegible")
@@ -213,6 +236,21 @@ class NubimetricsCliente:
             _estado["ultima"] = turno
         if turno > ahora:
             _dormir(turno - ahora)
+
+
+def _pide_sesion(texto: str) -> bool:
+    """Whether a refusal is for lack of a session, and not (also) a rate limit or a refused key."""
+    if _LIMITE.search(texto) or _RETRY_AFTER.search(texto) or "invalid credentials" in texto.lower():
+        return False
+    return _SIN_SESION.search(texto) is not None
+
+
+def _texto_del_rechazo(r: httpx.Response, hasta: float) -> str:
+    """What an HTTP refusal says; nothing if it can't be read: the refusal is the answer."""
+    try:
+        return _leer(r, hasta).decode("utf-8", "replace")
+    except (NubimetricsError, httpx.HTTPError):
+        return ""
 
 
 def _leer(r: httpx.Response, hasta: float) -> bytes:

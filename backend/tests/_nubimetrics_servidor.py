@@ -36,11 +36,18 @@ def _limite(id_: int, segundos: int) -> str:
 
 
 class Servidor:
-    """Answers each `tools/call` with the next scripted body; records every request."""
+    """Answers each `tools/call` with the next scripted body; records every request. `sin_sesion`: what it answers to a
+    call without a session, once it asks for one (the real one does not: measured 30/12)."""
 
-    def __init__(self, *llamadas: str, al_llamar: Optional[Callable[[], None]] = None) -> None:
+    def __init__(
+        self,
+        *llamadas: str,
+        al_llamar: Optional[Callable[[], None]] = None,
+        sin_sesion: Optional[httpx.Response] = None,
+    ) -> None:
         self.llamadas = list(llamadas)
         self.pedidos: list[httpx.Request] = []
+        self.sin_sesion = sin_sesion
         self.al_llamar = al_llamar  # runs on each tools/call, e.g. to look at the caller's state meanwhile
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
@@ -51,6 +58,8 @@ class Servidor:
             return httpx.Response(200, headers={**sse, "Mcp-Session-Id": "s-1"}, text=_sse("initialize.sse"))
         if cuerpo["method"] == "notifications/initialized":
             return httpx.Response(202)
+        if self.sin_sesion is not None and "Mcp-Session-Id" not in request.headers:
+            return self.sin_sesion
         if self.al_llamar:
             self.al_llamar()
         return httpx.Response(200, headers=sse, text=self.llamadas.pop(0))
