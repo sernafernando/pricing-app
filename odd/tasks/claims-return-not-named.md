@@ -16,3 +16,4 @@ Branch `fix/claims-return-not-named` from main; one PR, no migration. Tests: `ha
 - Closed ones: only the return is asked (1 or 2 calls), because a whole reading would refresh other stored fields. 709 to 715 claims at 10 a minute at most, after the due ones: about 1 h 15 min and 715 to 1,430 calls.
 - Assumption: ML's "there is none" is a body with code or status 404. Any other error counts as no answer and is asked again.
 - What else moves: the cards and "Devoluciones al Local" of Reclamos ML count open claims only, so up to 15 more there. Nothing in Total Gauss, sale states, notices or RMA cases reads the return.
+- Native review @17b3eaa86 (risk, resilience, reliability; granted): approved. Fixed after it: completing a return no longer moves `read_at` forward (it could hide a notice of the same minute); a review that is not answered is asked again; ML's 404 of a review is "there is none". A return still on its way is then followed by whole readings, as any other.

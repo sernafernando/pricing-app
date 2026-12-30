@@ -12,7 +12,7 @@ from typing import Any, Optional
 import httpx
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, ConfigDict, computed_field
-from sqlalchemy import text
+from sqlalchemy import func, text
 from sqlalchemy.orm import Session
 
 from app.core.database import get_background_db, get_db, get_mlwebhook_engine
@@ -439,6 +439,11 @@ def _ml_json(response: httpx.Response) -> Any:
     return data
 
 
+def _says_there_is_none(answer: Any) -> bool:
+    """ML's 404, which the proxy hands over in the body of a 200. An expired token says "not_found" too, with a 401."""
+    return isinstance(answer, dict) and "error" in answer and 404 in (answer.get("code"), answer.get("status"))
+
+
 def _names_entity(owner: dict, name: str) -> bool:
     """Whether a claim or a return says it has a `name`. ML sends plain names or {"entity_type": name}."""
     return any((e if isinstance(e, str) else e.get("entity_type")) == name for e in owner.get("related_entities") or [])
@@ -462,8 +467,7 @@ def _fetch_return(client: httpx.Client, claim_id: str) -> Optional[dict]:
     except (httpx.HTTPError, ValueError):
         pass
     if isinstance(data, dict):
-        # the proxy answers 200 with ML's error in the body; an expired token says "not_found" too, with a 401
-        if 404 in (data.get("code"), data.get("status")) and "error" in data:
+        if _says_there_is_none(data):
             return {}
         if data.get("id") and data.get("status"):
             if not _names_entity(data, "reviews"):
@@ -474,16 +478,18 @@ def _fetch_return(client: httpx.Client, claim_id: str) -> Optional[dict]:
 
 
 def _fetch_return_reviews(client: httpx.Client, claim_id: str, return_id: int) -> Optional[list]:
-    """ML's review of a return, or None when it was not answered."""
+    """ML's review of a return, [] when ML says there is none, or None when it was not answered."""
     answer = None
     try:
         r = client.get(
             ML_WEBHOOK_RENDER_URL,
             params={"resource": f"/post-purchase/v1/returns/{return_id}/reviews", "format": "json"},
         )
-        answer = _ml_json(r)
+        answer = r.json() if r.status_code == 200 else None
     except (httpx.HTTPError, ValueError):
         pass
+    if _says_there_is_none(answer):
+        return []
     reviews = answer.get("reviews") if isinstance(answer, dict) else None
     if reviews is None:
         logger.warning("[claims] The review of the return of claim %s was not answered", claim_id)
@@ -629,7 +635,7 @@ def _keep_stored(claim: ClaimML, row: RmaClaimML, unanswered: set[str]) -> None:
         if getattr(claim, field) is None:
             setattr(claim, field, getattr(stored, field))
     new, old = claim.claim_return, stored.claim_return
-    if new and old and new.return_id == old.return_id and new.reviews is None:
+    if new and old and new.return_id == old.return_id and not new.reviews:
         new.reviews = old.reviews
     if "reason" in unanswered:  # without the reason, the claim comes with a poorer text in its place
         claim.reason_detail = stored.reason_detail or claim.reason_detail
@@ -649,21 +655,31 @@ def _return_columns(claim_return: Optional[ClaimReturn]) -> dict:
     }
 
 
+# `read_at` of a claim whose return was completed and that was never read whole: older than any notice.
+TO_BE_READ = datetime(1970, 1, 1, tzinfo=timezone.utc)
+
+
 def complete_missing_return(claim_id: int) -> Optional[bool]:
     """Asks ML only for the return of a stored claim that has none, and writes nothing else of it.
 
-    True: it is stored now. False: ML says there is none. None: ML did not answer."""
-    started = datetime.now(timezone.utc)
+    True: it is stored now. False: ML says there is none. None: ML did not answer it, or its review."""
     with httpx.Client(timeout=_HTTPX_TIMEOUT) as client:
         answer = _fetch_return(client, str(claim_id))
     claim_return = _build_return(answer)
     if claim_return is None:
         return None if answer is None else False
+    if _names_entity(answer, "reviews") and claim_return.reviews is None:
+        return None
     R = RmaClaimML
     with get_background_db() as session:
-        # `read_at`, for the checks that follow a return until it ends. `updated_at` stays: the screens compare it with
+        # This is no reading of the claim, so `read_at` does not move forward; without one, a return that has not ended
+        # would not be followed (`pending._to_recheck`). `updated_at` stays: the screens compare it with
         # ml-webhook's to know whether the rest of the claim is behind.
-        values = {**_return_columns(claim_return), "read_at": started, "updated_at": R.updated_at}
+        values = {
+            **_return_columns(claim_return),
+            "read_at": func.coalesce(R.read_at, TO_BE_READ),
+            "updated_at": R.updated_at,
+        }
         session.query(R).filter(R.claim_id == claim_id, R.return_status.is_(None)).update(
             values, synchronize_session=False
         )

@@ -115,7 +115,8 @@ class RmaClaimML(Base):
     raw_reason = Column(JSONB, nullable=True)  # /claims/reasons/{reason_id}
 
     # --- Sistema ---
-    # Start of the last reading in which ML answered the claim, its return and its review. NULL = never read whole
+    # Start of the last reading in which ML answered the claim, its return and its review. NULL = never read whole.
+    # 1970 = the same, with its return completed apart (`seriales_claims.complete_missing_return`)
     read_at = Column(DateTime(timezone=True), nullable=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())

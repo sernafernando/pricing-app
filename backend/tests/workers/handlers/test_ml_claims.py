@@ -449,8 +449,12 @@ def test_a_closed_claim_gets_its_return_and_keeps_the_rest(pg_session, monkeypat
     pg_session.expire_all()
     row = pg_session.query(RmaClaimML).one()
     assert (row.return_status, row.return_data["return_id"], row.detail_title) == ("delivered", 7, "Stored")
-    assert row.updated_at == long_ago and row.read_at is not None
+    assert row.updated_at == long_ago
     assert pending.closed_without_return(pg_session, but=set()) == []
+    assert pending.due(pg_session, {}, NOW) == []  # it ended: there is nothing to follow
+    row.return_status = "shipped"
+    pg_session.flush()
+    assert pending.due(pg_session, {}, NOW) == [1]
 
 
 def test_it_reads_with_the_reader_of_the_screens(monkeypatch):

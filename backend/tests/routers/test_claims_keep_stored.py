@@ -419,6 +419,32 @@ def test_completing_a_closed_claim_touches_only_its_return(ml, db, stored):
     assert ml.asked == [f"/post-purchase/v2/claims/{CLAIM}/returns", "/post-purchase/v1/returns/77/reviews"]
 
 
+@pytest.mark.parametrize("read_before", [None, datetime(2026, 12, 30, 15, tzinfo=timezone.utc)])
+def test_completing_is_not_a_reading_of_the_claim(ml, db, stored, read_before):
+    """A notice that came meanwhile stays newer than `read_at`, and a return still on its way is followed."""
+    stored.read_at = read_before
+    db.flush()
+    ml.answer(returns={"id": 77, "status": "shipped"})
+    assert claims.complete_missing_return(int(CLAIM)) is True
+    read_at = _row(db).read_at.replace(tzinfo=timezone.utc)
+    assert read_at == (read_before or claims.TO_BE_READ)
+
+
+def test_a_review_that_fails_leaves_the_claim_to_be_completed_later(ml, db, stored):
+    before = _columns(db)
+    ml.answer(reviews=502)
+    assert claims.complete_missing_return(int(CLAIM)) is None
+    assert _columns(db) == before
+    ml.answer(reviews=ERROR)  # ML says there is no review
+    assert claims.complete_missing_return(int(CLAIM)) is True
+    assert _row(db).return_data["reviews"] == []
+
+
+def test_that_there_is_no_review_is_an_answer(ml, db):
+    ml(reviews=ERROR)
+    assert _row(db).read_at is not None and _row(db).return_data["reviews"] == []
+
+
 @pytest.mark.parametrize("answer, outcome", [(ERROR, False), (502, None), (httpx.ReadTimeout("x"), None), ([], None)])
 def test_completing_without_a_return_changes_nothing(ml, db, stored, answer, outcome):
     before = _columns(db)
