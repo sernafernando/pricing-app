@@ -192,7 +192,7 @@ class Settings(BaseSettings):
     ODOO_SALES_OWN_KEYS_ON: bool = False
     # What a person changes in a customer goes the same way (`services/odoo/customer_edits`). It needs the one above on,
     # and `pricing_bridge_links` 18.0.1.7.0: before it, Odoo would refuse its group, and with it the whole sync of each
-    # person. The same script afterwards.
+    # person. Turned on or off, restart the worker too, for the same.
     ODOO_CUSTOMER_EDITS_OWN_KEYS_ON: bool = False
 
     # ML Webhook Database (para consultar ml_previews directamente)
