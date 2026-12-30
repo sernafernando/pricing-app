@@ -11,15 +11,23 @@ from __future__ import annotations
 
 import csv
 import io
+import json
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 
 import pytest
+from sqlalchemy.exc import OperationalError
 
+from app.models.combo_componente import ComboComponente
+from app.models.item_cost_list import ItemCostList
+from app.models.item_cost_list_history import ItemCostListHistory
 from app.models.ml_ads import MlAdsItemDay
 from app.models.ml_order_metrics import MlOrderMetrics
 from app.models.ml_tienda_oficial import MlTiendaOficial
+from app.models.tipo_cambio import TipoCambio
+from app.routers import ml_metricas
 from app.services.ml_daily_metrics import board
+from app.services.ml_daily_metrics import visibilidad as vis
 from tests.integration.test_ml_metricas_board_router import (  # noqa: F401 -- fixtures
     URL,
     _frozen_clock,
@@ -70,6 +78,12 @@ def tp_data(db, rol_admin):
 
 def _get(client, headers, path="", **params):
     resp = client.get(URL + path, params=params, headers=headers)
+    assert resp.status_code == 200, resp.text
+    return resp.json()
+
+
+def _nodes(client, headers, node, **params):
+    resp = client.get(URL + "/group-nodes", params={"path": node, **params}, headers=headers)
     assert resp.status_code == 200, resp.text
     return resp.json()
 
@@ -179,11 +193,12 @@ def test_the_csv_combines_the_publicidad_position_and_costos_tp(client, admin_au
 
     header = lines[0]
     gauss = header.index("Total Gauss")
-    assert header[gauss : gauss + 5] == [
+    assert header[gauss : gauss + 10] == [
         "Total Gauss",
         "Publicidad (inversión)",
         "Total TP",
         "TP incompletas",
+        *ml_metricas.TP_COST_CSV_HEADER,
         "Markup %",
     ]
     router = {line[0]: line for line in lines[1:]}["Router AX55"]
@@ -244,3 +259,98 @@ def test_the_sin_costo_alert_is_not_offered_without_costos_tp(client, admin_auth
     resp = client.get(URL, params={"alerts": "sin_costo"}, headers=admin_auth_headers)
     assert resp.status_code == 422
     assert "costos_tp" in resp.text
+
+
+@pytest.fixture()
+def tp_lists(db, tp_data):
+    """11 is on the TP list (USD 9); 12, never on it, takes the GBP list (USD 20): the TP store publishes it."""
+    db.add_all(
+        [
+            ComboComponente(combo_item_id=99_000, componente_item_id=99_001, cantidad=1),
+            TipoCambio(fecha=date(2026, 9, 1), moneda="USD", compra=990, venta=1000),
+            ItemCostList(comp_id=1, coslis_id=8, item_id=11, coslis_price=9, curr_id=2, coslis_cd=datetime(2026, 9, 1)),
+            ItemCostListHistory(
+                iclh_id=1, comp_id=1, coslis_id=1, item_id=12, iclh_price=20, curr_id=2, iclh_cd=datetime(2026, 9, 1)
+            ),
+        ]
+    )
+    db.commit()
+
+
+UNIT_11 = {"costo": 9.0, "moneda": "USD", "gbp_list": False, "tipo_cambio": 1000.0, "costo_ars": 9000.0}
+UNIT_12 = {"costo": 20.0, "moneda": "USD", "gbp_list": True, "tipo_cambio": 1000.0, "costo_ars": 20000.0}
+
+
+class TestTpCostOfTheRow:
+    """Owner 30/12: "falta la columna costo tp [...] no hay forma de ver cuál es el costo tp de la fila"."""
+
+    def test_a_row_says_its_unit_cost_and_the_tp_part_of_its_cost(self, client, admin_auth_headers, tp_lists) -> None:
+        rows = _by_key(_get(client, admin_auth_headers, **ON))
+
+        # 11 sold 2 units, 1 of them in the TP store at a TP cost of 50; the markup divides by 100 (Gauss) + 50.
+        assert rows["11"]["tp_cost"] == {"unit": UNIT_11, "unit_read": True, "period": 50.0, "units": 1}
+        assert rows["11"]["units"] == 2 and rows["11"]["sell_in_out"]["costo"] == 150.0
+        # 12's sale has no TP cost yet: unknown, never 0.
+        assert rows["12"]["tp_cost"] == {"unit": UNIT_12, "unit_read": True, "period": None, "units": 1}
+
+    def test_the_publications_split_it(self, client, admin_auth_headers, tp_lists) -> None:
+        subs = _by_key(_get(client, admin_auth_headers, "/products/11/publications", **ON))
+
+        # The Gauss publication sold nothing in the TP store; the unit cost is the product's.
+        assert subs["MLA1"]["tp_cost"] == {"unit": UNIT_11, "unit_read": True, "period": None, "units": 0}
+        assert subs["MLA2"]["tp_cost"] == {"unit": UNIT_11, "unit_read": True, "period": 50.0, "units": 1}
+
+    def test_a_group_adds_the_period_and_has_no_unit_cost(self, client, admin_auth_headers, tp_lists) -> None:
+        group = {"group_by": "group", "dimension": "tienda"}
+        node = _by_key(_get(client, admin_auth_headers, **group, **ON))["c:tplink"]
+        assert node["tp_cost"] == {"unit": None, "unit_read": False, "period": 50.0, "units": 2}
+
+        # Down the tree to its products.
+        path, body = ["c:tplink"], _nodes(client, admin_auth_headers, '["c:tplink"]', **group, **ON)
+        while body["level"] != "product":
+            path.append(body["rows"][0]["key"])
+            body = _nodes(client, admin_auth_headers, json.dumps(path), **group, **ON)
+        leaves = _by_key(body)
+        assert leaves["11"]["tp_cost"] == {"unit": UNIT_11, "unit_read": True, "period": 50.0, "units": 1}
+
+    def test_a_product_without_a_tp_cost_is_told_apart_from_a_failed_read(
+        self, client, admin_auth_headers, db, tp_lists, monkeypatch
+    ) -> None:
+        db.query(ItemCostListHistory).delete()
+        db.commit()
+        assert _by_key(_get(client, admin_auth_headers, **ON))["12"]["tp_cost"]["unit_read"] is True
+
+        def broken(db, ids):
+            raise OperationalError("SELECT 1", {}, Exception("boom"))
+
+        monkeypatch.setattr(ml_metricas, "costos_hoy", broken)
+        row = _by_key(_get(client, admin_auth_headers, **ON))["11"]
+        assert row["tp_cost"] == {"unit": None, "unit_read": False, "period": 50.0, "units": 1}
+
+    def test_off_and_tplink_solo_do_not_have_it(self, client, admin_auth_headers, db, rol_admin, tp_lists) -> None:
+        assert all("tp_cost" not in row for row in _get(client, admin_auth_headers)["rows"])
+        assert "Costo TP unit." not in _csv(client, admin_auth_headers)[0]
+
+        _grant(db, rol_admin, "tplink.solo")
+        db.commit()
+        row = _by_key(_get(client, admin_auth_headers))["11"]
+        assert "tp_cost" not in row and row["costo_tp"] == 50.0
+        header = _csv(client, admin_auth_headers)[0]
+        assert "Costo" in header and not [name for name in header if "TP" in name]
+
+    def test_the_csv_has_them_after_total_tp(self, client, admin_auth_headers, tp_lists) -> None:
+        for params in ({}, {"group_by": "publication"}, {"group_by": "group", "dimension": "marca"}):
+            header, *lines = _csv(client, admin_auth_headers, **params, **ON)
+            start = header.index("TP incompletas") + 1
+            assert tuple(header[start : start + 5]) == ml_metricas.TP_COST_CSV_HEADER
+            cells = [line[start : start + 5] for line in lines]
+            assert ["20,00", "USD", "Lista GBP", "", "1"] in cells
+            assert ["9,00", "USD", "Lista TP", "50,00", "1"] in cells
+
+    def test_it_goes_with_the_cost_permission(self) -> None:
+        figures = {"tp_cost": {"unit": UNIT_11, "unit_read": True, "period": 50.0, "units": 1}, "gross": 200.0}
+
+        hidden = vis.ocultar(figures, vis.claves([vis.PERMISO_COSTO]))
+        assert hidden["tp_cost"]["period"] is None and hidden["tp_cost"]["unit"]["costo"] is None
+        assert hidden["gross"] == 200.0
+        assert set(ml_metricas.TP_COST_CSV_HEADER) <= vis.columnas_csv([vis.PERMISO_COSTO])

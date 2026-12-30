@@ -123,7 +123,8 @@ SUM_COLUMNS = (
 
 # The per-pair sums "Costos TP" adds (metricas-ml-tplink-mode P4): the known Total TP and the TP-store lines
 # without a TP cost.
-TP_SUM_COLUMNS = ("tg_tp", "tp_incompletos")
+# `tp_units` / `tp_costo`: the units of the TP-store sales and the TP cost the markup takes for them.
+TP_SUM_COLUMNS = ("tg_tp", "tp_incompletos", "tp_units", "tp_costo")
 
 
 # The per-pair sums `sell_in_out` adds (sell-in-sell-out T11, see `board.ConSo`): sell out only (Costo SI T5 PR B).

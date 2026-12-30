@@ -740,6 +740,9 @@ class Row:
     # has none with a TP cost) and how many of its TP-store sold lines lack one (incomplete, never read as 0).
     total_tp: Optional[Decimal] = None
     tp_incompletos: Optional[int] = None
+    # "Costos TP" ON only: the TP store's part of `units`, and of `costo` (the TP cost the markup divides by).
+    tp_units: Optional[int] = None
+    tp_costo: Optional[Decimal] = None
     # `sell_in_out` ON only (all None when OFF, see `ConSo`).
     sell_out: Optional[Decimal] = None
     m_sell_out: Optional[Decimal] = None
@@ -1681,13 +1684,15 @@ class Board:
         stay (owner 2026-12-11: the main total follows the cost). A TP line without a TP cost (NULL share) counts
         nothing and leaves the markup population, like a group without Total Gauss does; `tg_tp` sums only the
         KNOWN Total TP of TP-store lines (NULL when there is none) and `tp_incompletos` counts the TP-store lines
-        that lack it. `(the total, the other sums)`; the caller joins the source to `_tp_join`."""
+        that lack it; `tp_units` and `tp_costo` are the TP-store part of the units and of `mcosto`. `(the total, the other sums)`; the caller joins the source to `_tp_join`."""
         tg = func.coalesce(func.sum(case((is_tp, lines.c.tg_tp), else_=lines.c.tg)), 0).label("tg")
         return tg, [
             func.coalesce(func.sum(case((is_tp, lines.c.mtg_tp), else_=lines.c.mtg)), 0).label("mtg"),
             func.coalesce(func.sum(case((is_tp, lines.c.mcosto_tp), else_=lines.c.mcosto)), 0).label("mcosto"),
             func.sum(case((is_tp, lines.c.tg_tp))).label("tg_tp"),
             func.sum(case((and_(is_tp, lines.c.tg_tp.is_(None)), 1), else_=0)).label("tp_incompletos"),
+            func.sum(case((is_tp, lines.c.qty), else_=0)).label("tp_units"),
+            func.coalesce(func.sum(case((is_tp, lines.c.mcosto_tp))), 0).label("tp_costo"),
         ]
 
     def _agg(self):
@@ -1724,7 +1729,10 @@ class Board:
             cols += [
                 # NULL, not 0, when the period has no known Total TP: "no TP figure" is not "TP figure 0".
                 func.sum(case((in_period, L.c.tg_tp))).label("tg_tp"),
-                total(L.c.tp_incompletos, f.date_from, f.date_to).label("tp_incompletos"),
+                *(
+                    total(L.c[name], f.date_from, f.date_to).label(name)
+                    for name in ("tp_incompletos", "tp_units", "tp_costo")
+                ),
             ]
         if self.sell:
             cols += [total(L.c[name], f.date_from, f.date_to).label(name) for name in grouping.SELL_SUM_COLUMNS]
@@ -2818,6 +2826,7 @@ class Board:
                 prev_costo=cents(r["prev_costo"]),
                 ads_cost=cents(r["ads_cost"]) if self.ads else None,
                 **self._tp_of(r),
+                **self._tp_cost_of(r),
                 **self._sell_of(r),
                 last_sale_at=as_aware(as_datetime(r["last_at"])),
                 windows={name: int(r[f"w{name}"] or 0) for name, _ in WINDOWS},
@@ -3124,6 +3133,7 @@ class Board:
             prev_costo=cents(r["prev_costo"]),
             ads_cost=cents(r["ads_cost"]) if self.ads else None,
             **self._tp_of(r),
+            **self._tp_cost_of(r),
             **self._sell_of(r),
             last_sale_at=as_aware(as_datetime(r["last_at"])),
             windows={name: int(r[f"w{name}"] or 0) for name, _ in WINDOWS},
@@ -3137,6 +3147,12 @@ class Board:
         if not self.tp:
             return {}
         return dict(total_tp=_nullable_cents(r["tg_tp"]), tp_incompletos=int(r["tp_incompletos"] or 0))
+
+    def _tp_cost_of(self, r: Any) -> Dict[str, Any]:
+        """The `Row` fields of the TP store's part of a summed row: none with "Costos TP" OFF."""
+        if not self.tp:
+            return {}
+        return dict(tp_units=int(r["tp_units"] or 0), tp_costo=cents(r["tp_costo"]))
 
     def _sell_of(self, r: Any, remanente: Optional[Remanente] = None) -> Dict[str, Any]:
         """The `Row`/`Kpis` sell out fields of a summed row: none with `sell_in_out` OFF; with "Costos TP" ON the
