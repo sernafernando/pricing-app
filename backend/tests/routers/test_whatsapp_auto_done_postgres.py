@@ -18,6 +18,7 @@ from app.core.constants import SYSTEM_USERNAME
 from app.models.auditoria import Auditoria
 from app.models.crm_clasificacion import CrmClasificacion
 from app.models.whatsapp import WhatsappChat, WhatsappMessage, WhatsappPhone
+from app.services import whatsapp_bandeja as inbox
 from app.services.whatsapp import auto_done, reconcile, webhook
 from tests.conftest import POSTGRES_TEST_URL, _postgres_reachable, _restore_pristine_pg_types
 from tests.services.whatsapp import waha_payloads as p
@@ -26,7 +27,8 @@ pytestmark = pytest.mark.postgres
 
 LINE = "5491100000860"
 CHAT = f"{p.CUSTOMER_PHONE}@c.us"
-NOW = datetime(2026, 12, 30, 18, 0, tzinfo=UTC)
+# The real clock: the database stamps the stored messages and the mark with its own.
+NOW = datetime.now(UTC).replace(microsecond=0) - timedelta(minutes=1)
 TABLES = [
     "whatsapp_phones",
     "whatsapp_chats",
@@ -99,9 +101,15 @@ def _tell(sessions, payload: dict[str, Any], event: str = "message.any") -> str:
     return webhook.procesar_evento(sessions, lambda: None, envelope, NOW + timedelta(minutes=1))
 
 
-def _marks(sessions) -> list[tuple[str, datetime]]:
+def _marks(sessions) -> list[str]:
     with sessions() as db:
-        return [(k.tipo, k.clasificado_at) for k in db.query(CrmClasificacion)]
+        return [k.tipo for k in db.query(CrmClasificacion)]
+
+
+def _shown(sessions) -> str | None:
+    """The mark that stands, by the inbox's own rule."""
+    with sessions() as db:
+        return db.scalar(inbox._cierre_vigente().select_from(CrmClasificacion, WhatsappChat))
 
 
 @pytest.mark.parametrize("closing", [("¡Muchas gracias!", "conversation"), (None, "stickerMessage")])
@@ -110,7 +118,8 @@ def test_the_chat_is_marked_before_the_open_inboxes_are_told(sessions, monkeypat
     monkeypatch.setattr(webhook, "publish_changes", lambda db, changes: seen.append(_marks(sessions)))
     _tell(sessions, _raw("OUT1", "Sale $10", 0, from_me=True))
     assert _tell(sessions, _raw("IN1", closing[0], 5, kind=closing[1])) == "nuevo"
-    assert seen == [[], [("no_correspondia", NOW + timedelta(seconds=5))]]
+    assert seen == [[], ["no_correspondia"]]
+    assert _shown(sessions) == "no_correspondia"  # the message was stored after it was written, and does not reopen it
 
 
 def test_a_question_that_follows_reopens_it(sessions) -> None:
@@ -138,7 +147,7 @@ def test_the_poll_marks_what_the_webhook_missed(sessions) -> None:
     with sessions() as db:
         phone_id = db.query(WhatsappPhone.id).scalar()
     assert reconcile.reconcile_phone(sessions, Waha(), phone_id, now=NOW + timedelta(minutes=30))["inserted"] == 2
-    assert [tipo for tipo, _ in _marks(sessions)] == ["no_correspondia"]
+    assert _marks(sessions) == ["no_correspondia"]
 
 
 def test_a_mark_that_fails_never_loses_the_message(sessions, monkeypatch, caplog) -> None:
@@ -155,9 +164,10 @@ def test_a_mark_that_fails_never_loses_the_message(sessions, monkeypatch, caplog
     assert "not reviewed (ProgrammingError)" in caplog.text and "gracias" not in caplog.text
 
 
-def test_a_message_stored_while_the_chat_is_being_marked_is_not_hidden(sessions, monkeypatch) -> None:
+@pytest.mark.parametrize("its_review_fails", [False, True])
+def test_a_message_stored_while_the_chat_is_being_marked_is_not_hidden(sessions, monkeypatch, its_review_fails) -> None:
     """The question comes in, in the same second, after the review read the messages and before it marks: it waits for
-    the mark, then takes it off."""
+    the mark, then takes it off. If its own review fails the mark stays, but no longer stands: the chat is pending."""
     _tell(sessions, _raw("OUT1", "Sale $10", 0, from_me=True))
     reading, real = threading.Event(), auto_done._only_closed
     waited: list[bool] = []
@@ -172,6 +182,8 @@ def test_a_message_stored_while_the_chat_is_being_marked_is_not_hidden(sessions,
 
     def ask() -> None:
         assert reading.wait(5)
+        if its_review_fails:
+            monkeypatch.setattr(webhook.auto_done, "review", lambda *_args, **_kwargs: None)
         _tell(sessions, _raw("IN2", "¿y el envío?", 5))
 
     question = threading.Thread(target=ask)
@@ -182,5 +194,44 @@ def test_a_message_stored_while_the_chat_is_being_marked_is_not_hidden(sessions,
     assert waited == [True]
     with sessions() as db:
         assert db.query(WhatsappMessage).count() == 3 and db.query(WhatsappChat).count() == 1
-        assert db.query(Auditoria).count() == 2  # marked, then taken off
-    assert _marks(sessions) == []
+        assert db.query(Auditoria).count() == (1 if its_review_fails else 2)  # marked, then taken off
+    assert _marks(sessions) == (["no_correspondia"] if its_review_fails else [])
+    assert _shown(sessions) is None
+
+
+@contextmanager
+def _class_and_mark(sessions):
+    """A chat with a class of Mi día and a mark on one day, as two rows (migration 20270226 allows it)."""
+    with sessions() as db:
+        db.execute(text("ALTER TABLE crm_clasificaciones DROP CONSTRAINT IF EXISTS uq_crm_clasificaciones_chat_fecha"))
+        db.commit()
+        yield db
+        mark = db.query(CrmClasificacion).filter_by(tipo="no_correspondia").one()
+        db.add(
+            CrmClasificacion(
+                usuario_id=mark.usuario_id,
+                fecha=mark.fecha,
+                origen="whatsapp",
+                whatsapp_chat_id=mark.whatsapp_chat_id,
+                tipo="seguimiento",
+                clasificado_por=mark.usuario_id,
+            )
+        )
+        db.commit()
+
+
+def test_a_question_takes_the_mark_off_and_leaves_the_class_next_to_it(sessions) -> None:
+    with _class_and_mark(sessions):
+        _tell(sessions, _raw("OUT1", "Sale $10", 0, from_me=True))
+        _tell(sessions, _raw("IN1", "gracias", 5))
+    _tell(sessions, _raw("IN2", "¿y el envío?", 6))
+    assert _marks(sessions) == ["seguimiento"]
+
+
+def test_another_closing_never_marks_a_chat_that_took_a_class(sessions) -> None:
+    with _class_and_mark(sessions):
+        _tell(sessions, _raw("OUT1", "Sale $10", 0, from_me=True))
+        _tell(sessions, _raw("IN1", "gracias", 5))
+    _tell(sessions, _raw("IN2", "ok", 20))
+    assert sorted(_marks(sessions)) == ["no_correspondia", "seguimiento"]
+    assert _shown(sessions) is None

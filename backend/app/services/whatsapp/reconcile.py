@@ -109,7 +109,8 @@ def store_messages(db: Session, phone_id: int, mapped: list[MappedMessage], chan
             "media_size": m.media_size,
             "contactos": m.contactos,
             # When it is stored, not when this transaction began: the chat's row is already locked by the upsert above,
-            # so a closing mark (`marcar_cierre` takes the same lock) is either before this or sees the message.
+            # so a closing mark (`marcar_cierre` and `auto_done` take the same lock) is either before this or sees the
+            # message.
             "created_at": func.clock_timestamp(),
         }
         for m in unique.values()

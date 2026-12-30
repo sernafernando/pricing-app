@@ -306,8 +306,8 @@ export default function Conversacion({ chatId, ahora, fila = null, onCambio, onV
   // asked for. Its link and state stay as `recargar` left them: a row read just before an unlink must not undo it.
   useEffect(() => {
     if (fila?.chat_id !== chatId) return;
-    const { ultimo_mensaje, ultimo, sin_responder_desde, volvio_a_escribir, cierre } = fila;
-    const nuevo = { ultimo_mensaje, ultimo, sin_responder_desde, volvio_a_escribir, cierre };
+    const { ultimo_mensaje, ultimo, sin_responder_desde, volvio_a_escribir, cierre, closed_by_system } = fila;
+    const nuevo = { ultimo_mensaje, ultimo, sin_responder_desde, volvio_a_escribir, cierre, closed_by_system };
     setDetalle((actual) => (actual ? { ...actual, chat: { ...actual.chat, ...nuevo } } : actual));
   }, [fila, chatId]);
 

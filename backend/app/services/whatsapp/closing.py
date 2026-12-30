@@ -33,7 +33,7 @@ def _plain(text: str) -> str:
 
 
 def is_closing(message: Any) -> bool:
-    """`message`: a stored `WhatsappMessage` of the customer (or anything with its fields)."""
+    """`message`: a stored message of the customer (or anything with its fields)."""
     if message.revoked_at is not None or asks(message.reply_to_body):
         return False
     if message.kind == STICKER:

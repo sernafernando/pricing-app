@@ -73,13 +73,16 @@ const MENSAJES = [
   mensaje({ id: 10, ts: '2026-12-08T19:05:00Z', texto: '¿Tienen la cámara domo en stock?' }),
   mensaje({ id: 11, ts: '2026-12-09T13:40:00Z', de_mi: true, ack: 3, texto: 'Sí, hay stock', cita: { de_mi: false, texto: '¿Tienen la cámara domo en stock?' } }),
 ];
+let marca; // the open chat's closing mark, if any
+const conMarca = () => ({ ...CHATS[0], ...marca });
 beforeEach(() => {
+  marca = {};
   localStorage.clear();
   vi.spyOn(api, 'put').mockImplementation((url, body) => Promise.resolve({ data: body }));
   vi.spyOn(api, 'get').mockImplementation((url) => {
     if (url === LAYOUT) return Promise.resolve({ data: { columns: null, preset_activo_id: null } });
-    if (url === '/whatsapp/chats') return Promise.resolve({ data: LISTA });
-    if (url === '/whatsapp/chats/1') return Promise.resolve({ data: { chat: CHATS[0], cliente: null, otros_chats: [], puede_responder: true, derivar: { puede: true, motivo: null } } });
+    if (url === '/whatsapp/chats') return Promise.resolve({ data: { ...LISTA, items: [conMarca(), ...CHATS.slice(1)] } });
+    if (url === '/whatsapp/chats/1') return Promise.resolve({ data: { chat: conMarca(), cliente: null, otros_chats: [], puede_responder: true, derivar: { puede: true, motivo: null } } });
     if (url === '/whatsapp/chats/1/mensajes') return Promise.resolve({ data: { items: MENSAJES, hay_mas: false } });
     if (url === '/whatsapp/carpetas') return Promise.resolve({ data: [{ id: 1, nombre: 'Pendientes', orden: 1 }] });
     if (url === '/whatsapp/etiquetas') return Promise.resolve({ data: [] });
@@ -109,6 +112,16 @@ const renderBandeja = () =>
 const box = (element) => element.getBoundingClientRect();
 const overlap = (a, b) => a.left < b.right - 0.5 && b.left < a.right - 0.5 && a.top < b.bottom - 0.5 && b.top < a.bottom - 0.5;
 
+/** Every piece inside the header, none on top of another. */
+const expectNoOverlap = (header, pieces) =>
+  pieces.forEach((piece, i) => {
+    expect(box(piece).left).toBeGreaterThanOrEqual(box(header).left);
+    expect(box(piece).right).toBeLessThanOrEqual(box(header).right + 0.5);
+    pieces.slice(i + 1).forEach((other) => {
+      expect(overlap(box(piece), box(other)), `${piece.textContent} / ${other.textContent}`).toBe(false);
+    });
+  });
+
 // 640: the phone layout (one section at a time).
 describe.each([640, 819, 1024, 1181, 1280, 1366, 1440, 1920])('the open chat header at %i px', (width) => {
   it('shows the name, the number, the line and every button, none on top of another', async () => {
@@ -126,13 +139,29 @@ describe.each([640, 819, 1024, 1181, 1280, 1366, 1440, 1920])('the open chat hea
     );
     if (SHOTS_DIR) await page.screenshot({ path: `${SHOTS_DIR}/cierre-${width}.png`, element: document.getElementById(ROOT_ID) });
     expect(box(name).width).toBeGreaterThanOrEqual(120);
-    const pieces = [...texts, ...buttons];
-    pieces.forEach((piece, i) => {
-      expect(box(piece).left).toBeGreaterThanOrEqual(box(header).left);
-      expect(box(piece).right).toBeLessThanOrEqual(box(header).right + 0.5);
-      pieces.slice(i + 1).forEach((other) => {
-        expect(overlap(box(piece), box(other)), `${piece.textContent} / ${other.textContent}`).toBe(false);
-      });
-    });
+    expectNoOverlap(header, [...texts, ...buttons]);
+  });
+});
+
+describe.each([640, 1024, 1366])('a chat the system marked, at %i px', (width) => {
+  it('says so whole, in the header and in the list', async () => {
+    marca = { cierre: 'no_correspondia', closed_by_system: true };
+    await page.viewport(width, 800);
+    setTheme('light');
+    renderBandeja();
+    const lista = page.getByRole('region', { name: 'Chats' });
+    await expect.element(lista.getByText('Listo · lo marcó el sistema')).toBeVisible();
+    if (SHOTS_DIR) await page.screenshot({ path: `${SHOTS_DIR}/sistema-lista-${width}.png`, element: document.getElementById(ROOT_ID) });
+    const enLista = lista.getByText('Listo · lo marcó el sistema').element();
+    expect(enLista.scrollWidth).toBeLessThanOrEqual(enLista.clientWidth + 1);
+    await lista.getByRole('button', { name: /Electricidad Demo/ }).click();
+    await expect.element(page.getByText('Sí, hay stock')).toBeVisible();
+    const header = document.querySelector('section[aria-label="Conversación"] header');
+    const chip = [...header.querySelectorAll('span')].find((s) => s.textContent === 'Listo · lo marcó el sistema');
+    const buttons = [...header.querySelectorAll('button')].filter((b) => box(b).width > 0);
+    if (SHOTS_DIR) await page.screenshot({ path: `${SHOTS_DIR}/sistema-chat-${width}.png`, element: document.getElementById(ROOT_ID) });
+    expect(buttons.map((b) => b.textContent)).toContain('Deshacer');
+    expect(chip.scrollWidth).toBeLessThanOrEqual(chip.clientWidth + 1);
+    expectNoOverlap(header, [header.querySelector('h2'), chip, ...buttons]);
   });
 });

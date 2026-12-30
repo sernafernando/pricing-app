@@ -468,6 +468,7 @@ _LECTORES = {
     # CRM daily activity: familiar and internal chats excluded, reads only a message's time and side
     "app/routers/whatsapp_bandeja.py",  # the inbox's cierre: reads the chat only after chat_legible (familiar out)
     "app/services/crm_clasificaciones.py",  # the shared cierre mark: the chat's last message times, after that check
+    "app/services/whatsapp/auto_done.py",  # the automatic Listo: no user reads it, a familiar chat never takes one
     "app/services/crm_nuevos_clientes.py",  # CRM conversions: joins chats only to leave familiar ones out
     "app/services/crm_whatsapp_conversaciones.py",
     "app/services/whatsapp_accesos.py",

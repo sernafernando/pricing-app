@@ -16,6 +16,7 @@ from app.models.crm_clasificacion import CrmClasificacion
 from app.models.usuario import Usuario
 from app.models.whatsapp import WhatsappFamiliar, WhatsappMessage
 from app.services import crm_actividad
+from app.services import whatsapp_bandeja as inbox
 from app.services.crm_clasificaciones import marcar_cierre
 from app.services.whatsapp import auto_done
 from app.services.whatsapp.live import Changes
@@ -46,6 +47,7 @@ def chat(db, bandeja, system):
 
 def _write(db, chat, body, minutes_ago: float, *, from_me=False, kind="conversation", **extra) -> WhatsappMessage:
     ts = NOW - timedelta(minutes=minutes_ago)
+    stored = ts + timedelta(seconds=2)  # a message always reaches us after it was written
     n = next(_ids)
     message = WhatsappMessage(
         id=700_000 + n,
@@ -54,6 +56,7 @@ def _write(db, chat, body, minutes_ago: float, *, from_me=False, kind="conversat
         chat_id=chat.id,
         from_me=from_me,
         ts=ts,
+        created_at=stored,
         kind=kind,
         body=body,
         has_media=extra.pop("has_media", kind.endswith("stickerMessage")),
@@ -78,9 +81,18 @@ def _mark(db, chat):
     return db.query(CrmClasificacion).filter(CrmClasificacion.whatsapp_chat_id == chat.id).one_or_none()
 
 
+def _shown(db, chat) -> str | None:
+    """The mark the inbox shows on the chat, by its own rule."""
+    [row] = inbox._chats(db, [inbox.C.id == chat.id], NOW)
+    return row.cierre
+
+
 def _closed_by_system(db, chat, system) -> bool:
     mark = _mark(db, chat)
-    return mark is not None and (mark.tipo, mark.clasificado_por) == ("no_correspondia", system.id)
+    by_system = mark is not None and (mark.tipo, mark.clasificado_por) == ("no_correspondia", system.id)
+    [row] = inbox._chats(db, [inbox.C.id == chat.id], NOW)
+    assert (row.cierre, row.closed_by_system) == ("no_correspondia" if by_system else None, by_system)
+    return by_system
 
 
 def test_thanks_after_our_answer_is_marked_by_the_system_and_audited(db, chat, system):
@@ -159,7 +171,6 @@ def test_one_more_closing_keeps_it_closed(db, chat, system):
     _review(db, _write(db, chat, "ok", 5))
     _review(db, _write(db, chat, "gracias", 4))
     assert _closed_by_system(db, chat, system)
-    assert crm_actividad.dia_de(NOW) and auto_done._utc(_mark(db, chat).clasificado_at) == NOW - timedelta(minutes=4)
     assert db.query(Auditoria).filter(Auditoria.tipo_accion == TipoAccion.WHATSAPP_CHAT_CIERRE).count() == 1
 
 
@@ -193,15 +204,38 @@ def test_undone_by_a_person_it_is_not_marked_again_until_we_write(db, chat, syst
     assert _mark(db, chat) is None
 
 
-def test_a_mark_of_a_person_is_never_touched(db, chat, system, active_user):
+def test_a_mark_of_a_person_that_stands_is_never_touched(db, chat, system, active_user):
     _write(db, chat, "Sale $10", 10, from_me=True)
-    _write(db, chat, "gracias", 5)
+    message = _write(db, chat, "gracias", 5)
     marcar_cierre(db, chat, active_user.id, "contactado_mail")
-    _review(db, _write(db, chat, "ok", 4))
+    _review(db, message)
     mark = _mark(db, chat)
     assert (mark.tipo, mark.clasificado_por) == ("contactado_mail", active_user.id)
-    _review(db, _write(db, chat, "¿y el envío?", 3))
+    [row] = inbox._chats(db, [inbox.C.id == chat.id], NOW)
+    assert (row.cierre, row.closed_by_system) == ("contactado_mail", False)
+
+
+def test_a_persons_mark_the_customer_reopened_gives_way_and_stays_in_the_audit(db, chat, system, active_user):
+    """Someone marks it with our message last; the customer answers "gracias" the same day."""
+    _write(db, chat, "hola", 20)
+    _write(db, chat, "Sale $10", 10, from_me=True)
+    marcar_cierre(db, chat, active_user.id, "contactado_mail")
+    _mark(db, chat).clasificado_at = NOW - timedelta(minutes=9)
+    db.flush()
+    _review(db, _write(db, chat, "¿y el envío?", 6))  # not a closing: the person's row is left as it was
+    assert _mark(db, chat).clasificado_por == active_user.id and _shown(db, chat) is None
+    _write(db, chat, "Gratis", 5, from_me=True)
+    thanks = _write(db, chat, "gracias", 4)
+    _review(db, thanks, new=False, edited=True)  # an edit never marks
     assert _mark(db, chat).clasificado_por == active_user.id
+    _review(db, thanks)
+    assert _closed_by_system(db, chat, system)
+    assert _mark(db, chat).usuario_id == system.id
+    audit = db.query(Auditoria).filter(Auditoria.tipo_accion == TipoAccion.WHATSAPP_CHAT_CIERRE).order_by(Auditoria.id)
+    assert [(a.usuario_id, a.valores_nuevos["tipo"]) for a in audit] == [
+        (active_user.id, "contactado_mail"),
+        (system.id, "no_correspondia"),
+    ]
 
 
 def test_a_class_of_mi_dia_is_never_overwritten(db, chat, system, active_user):

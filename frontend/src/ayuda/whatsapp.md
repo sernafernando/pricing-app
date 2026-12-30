@@ -231,3 +231,10 @@ Arriba de la conversación están siempre **Contactado por mail** (lo resolviste
 Si el cliente vuelve a escribir, la marca se va sola y podés volver a ponerla. Si justo llegó un mensaje que todavía no se veía en tu pantalla, avisa y no marca el chat, para que no quede cerrado sin leer. Si ese día ya clasificaste el chat en Mi día, podés marcarlo igual: la clase queda como estaba.
 
 No aparecen en la línea de otro vendedor. Hace falta el permiso para responder.
+
+**El sistema también marca Listo.** Cuando ya le contestaste y el cliente solo cierra ("gracias", "ok", "dale", "perfecto", un 👍 o un sticker), el chat queda en **Listo · lo marcó el sistema**. Con **Deshacer** vuelve a quedar pendiente, y no se marca de nuevo hasta que le escribas. No se marca si:
+
+- el mensaje dice algo más, como "gracias, ¿y cuánto sale el envío?", o antes escribió otra cosa que no contestaste;
+- lo último que le escribiste era una pregunta: un "dale" puede confirmar una compra;
+- mandó una foto o un audio;
+- ese día ya clasificaste el chat en Mi día.

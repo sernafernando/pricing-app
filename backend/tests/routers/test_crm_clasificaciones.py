@@ -13,6 +13,7 @@ import pytest
 from app.mcp import tools as mcp_tools
 from app.models.anura import AnuraLlamada
 from app.models.auditoria import Auditoria, TipoAccion
+from app.core.constants import SYSTEM_USERNAME
 from app.models.crm_clasificacion import CrmClasificacion
 from app.models.rrhh_empleado import RRHHEmpleadoInterno
 from app.models.whatsapp import WhatsappChat, WhatsappPhone
@@ -560,6 +561,30 @@ class TestSinResponder:
         assert (item["tipo"], item["pendiente"], item["marcado_por"]) == ("contactado_mail", False, admin_user.id)
         dia = client.get(DIA.format("2026-12-08"), headers=auth_headers).json()
         assert (dia["sin_responder"], dia["respondidas_mail"]) == (0, 1)
+
+    @pytest.mark.parametrize("by_system", [True, False])
+    def test_it_says_when_the_system_closed_it_and_the_seller_undoes_it(
+        self, client, db, auth_headers, admin_user, active_user, cargar, chats, by_system
+    ):
+        if by_system:
+            admin_user.username = SYSTEM_USERNAME
+        chat = _conversacion(db, active_user.id, **SIN_RESPONDER)
+        chats.append(chat)
+        db.add(
+            CrmClasificacion(
+                usuario_id=admin_user.id,
+                fecha=date(2026, 12, 8),
+                origen="whatsapp",
+                whatsapp_chat_id=chat.whatsapp_chat_id,
+                tipo="no_correspondia",
+                clasificado_por=admin_user.id,
+            )
+        )
+        db.flush()
+        (item,) = client.get(ITEMS.format("2026-12-08"), headers=auth_headers).json()["items"]
+        assert (item["tipo"], item["pendiente"], item["closed_by_system"]) == ("no_correspondia", False, by_system)
+        r = _clasificar_chat(client, auth_headers, "2026-12-08", chat.whatsapp_chat_id, None)
+        assert (r.json()["tipo"], r.json()["pendiente"], r.json()["closed_by_system"]) == (None, True, False)
 
     def test_clearing_an_unmarked_unanswered_chat_keeps_it_pending(
         self, client, db, auth_headers, active_user, cargar, chats

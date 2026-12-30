@@ -53,6 +53,8 @@ class ChatOut(BaseModel):
     # "Contactado por mail" (contactado_mail) or "Listo (no requiere respuesta)" (no_correspondia), shared with CRM
     # Mi día, while newer than the customer's last message: the chat is then not "sin responder".
     cierre: Optional[Literal["contactado_mail", "no_correspondia"]] = None
+    # The system set that mark: the customer only closed the conversation ("gracias", "ok", a sticker).
+    closed_by_system: bool = False
     ultimo: Optional[UltimoOut] = None
     cust_id: Optional[int] = None
     cliente: Optional[str] = None
