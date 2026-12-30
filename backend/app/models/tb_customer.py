@@ -7,6 +7,15 @@ from sqlalchemy.sql import func
 from app.core.database import Base
 
 
+# A customer by phone (`app.services.anura.registro.clientes_de`): the last 6 digits of a field, the same in every written
+# form of one phone, and the few fields that may hold several phones, where only the last one ends the field. The
+# separators cover those of `app.services.telefonos`, whose `numeros` always decides.
+PHONE1_LAST_6 = "right(regexp_replace(cust_phone1, '[^0-9]', '', 'g'), 6)"
+CELLPHONE_LAST_6 = "right(regexp_replace(cust_cellphone, '[^0-9]', '', 'g'), 6)"
+_SEVERAL = "~ '[/;,|]|[^0-9A-Za-z][yoYO][^0-9A-Za-z]'"
+SEVERAL_PHONES = f"(cust_phone1 {_SEVERAL} OR cust_cellphone {_SEVERAL})"
+
+
 class TBCustomer(Base):
     """Tabla de clientes del ERP"""
 
@@ -60,6 +69,11 @@ class TBCustomer(Base):
     # The few customers with an email (mail suggestions, linking a mail): never a scan of the whole table.
     __table_args__ = (
         Index("ix_tb_customer_con_email", "comp_id", "cust_id", postgresql_where=text("cust_email <> ''")),
+        Index("ix_tb_customer_phone1_last_6", text(PHONE1_LAST_6)).ddl_if(dialect="postgresql"),
+        Index("ix_tb_customer_cellphone_last_6", text(CELLPHONE_LAST_6)).ddl_if(dialect="postgresql"),
+        Index("ix_tb_customer_several_phones", "comp_id", "cust_id", postgresql_where=text(SEVERAL_PHONES)).ddl_if(
+            dialect="postgresql"
+        ),
     )
 
     def __repr__(self):

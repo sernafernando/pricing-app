@@ -274,6 +274,7 @@ EXCLUDED_ROUTES: dict[str, str] = {
     "/api/whatsapp/internos": WHATSAPP_PERSONAL,
     "/api/whatsapp/chats/{chat_id}/productos": WHATSAPP_PERSONAL,
     "/api/whatsapp/chats/{chat_id}/alta": WHATSAPP_PERSONAL,
+    "/api/whatsapp/chats/{chat_id}/suggested-customers": WHATSAPP_PERSONAL,
     "/api/whatsapp/estado": WHATSAPP_PERSONAL,
     # a user's own folders and flags of his chats (carpetas PR 1)
     "/api/whatsapp/carpetas": WHATSAPP_PERSONAL,

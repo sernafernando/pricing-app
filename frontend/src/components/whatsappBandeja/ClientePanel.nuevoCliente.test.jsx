@@ -77,6 +77,7 @@ beforeEach(() => {
   api.get.mockImplementation((url) => {
     if (url === '/whatsapp/chats/1/productos') return Promise.resolve({ data: { items: [] } });
     if (url === '/whatsapp/clientes') return Promise.resolve({ data: [{ cust_id: 48213, cust_name: 'Electricidad Quiroga SRL' }] });
+    if (url === '/whatsapp/chats/1/suggested-customers') return Promise.resolve({ data: [] });
     if (url === '/whatsapp/chats/1/alta') return responder(sugerencias);
     if (url === '/clientes/alta/padron') return Promise.resolve({ data: { documento: '30111222', personas: [], motivo: 'ARCA no tiene datos' } });
     if (url === '/clientes/alta/opciones') return Promise.resolve({ data: OPCIONES });

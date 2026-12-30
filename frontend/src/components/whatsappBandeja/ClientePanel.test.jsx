@@ -84,6 +84,7 @@ beforeEach(() => {
     if (url === '/ml-metricas/board/clientes/compras') return Promise.resolve({ data: { compras: COMPRAS } });
     if (url === '/ml-metricas/board/clientes/llamadas') return Promise.resolve({ data: { llamadas: [], ultimo_contacto: null, dias_sin_contacto: null } });
     if (url === '/whatsapp/chats/1/productos') return Promise.resolve({ data: { items: [PRODUCTO] } });
+    if (url === '/whatsapp/chats/1/suggested-customers') return Promise.resolve({ data: [] });
     if (url === '/whatsapp/clientes') return Promise.resolve({ data: [{ cust_id: 48213, cust_name: 'Electricidad Quiroga SRL' }] });
     return Promise.reject(new Error(url));
   });
@@ -236,6 +237,21 @@ describe('ClientePanel', () => {
     await user.click(screen.getByRole('button', { name: 'Marcar como interno' }));
     expect(api.post).toHaveBeenCalledWith('/whatsapp/chats/1/interno', {});
     await waitFor(() => expect(onCambio).toHaveBeenCalledTimes(5));
+  });
+
+  it('suggests the customer the chat matches and links it only when picked', async () => {
+    const previo = api.get.getMockImplementation();
+    api.get.mockImplementation((url) =>
+      url === '/whatsapp/chats/1/suggested-customers'
+        ? Promise.resolve({ data: [{ cust_id: 310, cust_name: 'GOMEZ ANA', por: [{ dato: 'CUIT', valor: '20123456786' }] }] })
+        : previo(url),
+    );
+    panel(SIN_VINCULAR);
+    const sugerido = await screen.findByRole('region', { name: 'Puede ser este cliente' });
+    expect(sugerido).toHaveTextContent('Coincide por CUIT 20123456786');
+    expect(api.post).not.toHaveBeenCalled();
+    await userEvent.click(within(sugerido).getByRole('button', { name: 'Elegir 310 GOMEZ ANA, sugerido' }));
+    expect(api.post).toHaveBeenCalledWith('/whatsapp/chats/1/vincular', { cust_id: 310 });
   });
 
   it('offers to bring a discarded chat back, and hides "Marcar como interno" without whatsapp.config', async () => {

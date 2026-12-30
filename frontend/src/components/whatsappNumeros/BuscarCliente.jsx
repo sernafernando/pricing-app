@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { X } from 'lucide-react';
 import api from '../../services/api';
 import { useDebounce } from '../../hooks/useDebounce';
+import ClientesSugeridos from './ClientesSugeridos';
 import { nombreCliente } from './nombreCliente';
 import resaltar from './resaltar';
 import styles from './BuscarCliente.module.css';
@@ -13,9 +14,10 @@ const encontrados = (n) => (n === 1 ? '1 cliente encontrado' : `${n} clientes en
  * The customer search of one number (`GET /whatsapp/clientes`, gated by `whatsapp.vincular`; the same search as the
  * Clientes list: DNI, CUIT, name, address, code). Artboard 03 (`columnas`): the search and its hints on the left, the
  * results on the right with their count and the matched text highlighted. Artboard 04 (`hoja`): one column, inside
- * the phone's bottom sheet, which already carries the number as its title.
+ * the phone's bottom sheet, which already carries the number as its title. Before any search, the customers the chat
+ * itself suggests (`ClientesSugeridos`).
  */
-export default function BuscarCliente({ telefono, onElegir, ocupado, variante = 'columnas' }) {
+export default function BuscarCliente({ chatId, telefono, onElegir, ocupado, variante = 'columnas' }) {
   const [q, setQ] = useState('');
   const buscado = useDebounce(q.trim(), 300);
   const [clientes, setClientes] = useState(null);
@@ -40,6 +42,7 @@ export default function BuscarCliente({ telefono, onElegir, ocupado, variante = 
 
   return (
     <div className={enHoja ? styles.hoja : styles.columnas}>
+      <ClientesSugeridos key={chatId} chatId={chatId} onElegir={onElegir} ocupado={ocupado} enHoja={enHoja} />
       <div className={styles.izquierda}>
         {enHoja ? (
           <p className={styles.etiqueta}>Buscar cliente</p>

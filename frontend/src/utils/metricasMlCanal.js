@@ -58,7 +58,6 @@ const FIGURAS_FUERA = {
     'ads',
     'sell_out',
     'total_gauss_sell',
-    'sell_in_out',
     'total_gauss_cupones',
     'cupones',
   ],
@@ -69,6 +68,15 @@ const FIGURAS_FUERA = {
 export function figurasOcultas(canal, tienePermiso) {
   if (canal === 'ml') return new Set();
   return new Set(Object.entries(FIGURAS_FUERA).flatMap(([codigo, ids]) => (tienePermiso(codigo) ? [] : ids)));
+}
+
+// The coupon campaigns are Mercado Libre's only (owner 30/12): the columns, sorts and KPI card Por fuera never has.
+const CUPONES_ML = ['cupones', 'total_gauss_cupones', 'markup_cupones'];
+
+/** Every column, sort and KPI id the board leaves out on `canal`: the figures the user lacks (`figurasOcultas`) and the
+ * coupons on Por fuera. A saved sort or column by one of them is dropped like any hidden figure. */
+export function ocultasDelTablero(canal, tienePermiso) {
+  return new Set([...figurasOcultas(canal, tienePermiso), ...(canal === 'fuera' ? CUPONES_ML : [])]);
 }
 
 /** The profit view of a channel (S6): each side needs its own profit permission; Por fuera's is any of its three
