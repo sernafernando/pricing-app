@@ -105,6 +105,14 @@ def test_asks() -> None:
         "dígame si lo factura a la empresa",
         "Cuando puedas confirmame si lo pasás a buscar",
         "avisame\nY decime  si te lo mando",
+        "Avisame si lo querés",
+        "Avisame cuál preferís",
+        "Me avisás si lo querés",
+        "Me confirmás si lo retirás",
+        "Confirmame la dirección",
+        "Pasame tu DNI",
+        "Me pasás el CUIT",
+        "Mandame una foto de la etiqueta",
     ],
 )
 def test_we_also_ask_without_a_question_sign(ours) -> None:
@@ -113,7 +121,14 @@ def test_we_also_ask_without_a_question_sign(ours) -> None:
 
 
 @pytest.mark.parametrize(
-    "ours", ["Sale $10", "Como me dijiste, si llueve no sale", "Cualquier duda decime", "te confirmo si hay"]
+    "ours",
+    [
+        "Sale $10",
+        "Como me dijiste, si llueve no sale",
+        "Cualquier duda decime",
+        "Cualquier cosa avisame",
+        "te confirmo si hay",
+    ],
 )
 def test_what_only_resembles_it_asks_nothing(ours) -> None:
     assert not asks(ours)
@@ -140,6 +155,14 @@ def test_what_only_resembles_it_asks_nothing(ours) -> None:
         "Dame un minuto",
         "Esperame que lo veo",
         "A la brevedad te contactamos",
+        "Mañana te paso el presupuesto",
+        "Te llamo mañana",
+        "Lo veo y te digo",
+        "Lo estoy viendo",
+        "Dame 5 minutos",
+        "Aguardá un momento",
+        "Esperá un minuto",
+        "Te mantengo al tanto",
     ],
 )
 def test_a_text_of_ours_that_promises_an_answer(ours) -> None:
