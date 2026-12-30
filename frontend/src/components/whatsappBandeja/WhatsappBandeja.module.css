@@ -2318,3 +2318,38 @@ button.etiquetaOn:hover {
     font-size: 16px;
   }
 }
+
+/* --- In the floating window (components/whatsappVentana): the phone's layout, inside its body ------------------ */
+.enVentana > .lista,
+.enVentana > .conversacion {
+  flex: 1;
+  border-right: 0;
+}
+
+.enVentana > .fondo {
+  position: absolute;
+}
+
+.enVentana > .hoja {
+  position: absolute;
+  top: auto;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: calc(var(--z-modal-backdrop) - 1);
+  width: 100%;
+  max-height: 85%;
+  border-left: 0;
+  border-radius: 16px 16px 0 0;
+  box-shadow: var(--cf-shadow-modal);
+  transform: none;
+  visibility: visible;
+}
+
+.enVentana > .hoja .panelCerrar {
+  position: absolute;
+  top: 16px;
+  right: 12px;
+  display: inline-flex;
+  margin: 0;
+}

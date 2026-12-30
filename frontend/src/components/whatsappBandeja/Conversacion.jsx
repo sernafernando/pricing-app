@@ -3,6 +3,7 @@ import { ArrowDown, ArrowLeft, Ban, Building2, Check, CheckCheck, ChevronUp, Clo
 import api from '../../services/api';
 import useIsPhone from '../../hooks/useIsPhone';
 import { useSSEChannel } from '../../hooks/useSSEChannel';
+import { useChatDrafts } from '../../store/whatsappDraftsStore';
 import ClientePanel from './ClientePanel';
 import TextoConEnlaces from './TextoConEnlaces';
 import MediaMensaje from './MediaMensaje';
@@ -126,9 +127,12 @@ function Burbuja({ m, entra, onEditar, onCitar, onReenviar, onInfo }) {
  * Live (owner 23/12), like WhatsApp Web: an event names the messages that arrived or changed and only those are asked for
  * and put in place; the rest of the thread, the scroll and the reply box are not touched. At the bottom it follows the
  * new message; scrolled up, it stays and offers "N mensajes nuevos".
+ * `enVentana`: in the floating window, laid out as on a phone; `oculta`: that window is minimized, so nothing is seen.
+ * `onChat` gets the chat each time it is read.
  */
-export default function Conversacion({ chatId, ahora, fila = null, onCambio, onVisto, onNoLeido, onElegir, onVolver, organizacion = null }) {
-  const esTelefono = useIsPhone();
+export default function Conversacion({ chatId, ahora, fila = null, onCambio, onVisto, onNoLeido, onElegir, onVolver, onChat, organizacion = null, enVentana = false, oculta = false }) {
+  const conTeclado = !useIsPhone(); // Enter sends
+  const esTelefono = enVentana || !conTeclado;
   const [detalle, setDetalle] = useState(null);
   const [panelAbierto, setPanelAbierto] = useState(false);
   const panelId = useId();
@@ -136,7 +140,9 @@ export default function Conversacion({ chatId, ahora, fila = null, onCambio, onV
   const [hayMas, setHayMas] = useState(false);
   const [cargando, setCargando] = useState(true);
   const [error, setError] = useState(null);
-  const [cita, setCita] = useState(null);
+  // The quote goes with what is written in this chat.
+  const cita = useChatDrafts((s) => s.of(chatId).quote);
+  const cambiarBorrador = useChatDrafts((s) => s.change);
   const [edicion, setEdicion] = useState(null); // our message being edited
   const [guardando, setGuardando] = useState(false); // that edit is on its way
   const [reenviar, setReenviar] = useState(null); // the message being forwarded
@@ -171,7 +177,6 @@ export default function Conversacion({ chatId, ahora, fila = null, onCambio, onV
     setDetalle(null);
     vigentes.current = [];
     setMensajes([]);
-    setCita(null);
     setEdicion(null);
     Promise.all([
       api.get(`/whatsapp/chats/${chatId}`),
@@ -217,7 +222,7 @@ export default function Conversacion({ chatId, ahora, fila = null, onCambio, onV
   // Seen (owner 23/12) = on screen: the tab visible and the thread at its end. Opening the chat always tells it (that
   // also takes away a "no leído" mark); later, only a message of the customer does. A failure is told again next time.
   const marcarVisto = () => {
-    if (pausado.current || document.hidden || !enElFondo.current || !detalle) return;
+    if (pausado.current || oculta || document.hidden || !enElFondo.current || !detalle) return;
     const lista = vigentes.current;
     if (visto.current != null && !lista.some((m) => !m.de_mi && m.id > visto.current)) return;
     const previo = visto.current;
@@ -234,7 +239,15 @@ export default function Conversacion({ chatId, ahora, fila = null, onCambio, onV
   useEffect(() => {
     marcarVistoRef.current = marcarVisto;
   });
-  useEffect(() => marcarVistoRef.current(), [mensajes, detalle]);
+  // Out of sight the thread has no size and loses its place: back where it was before telling anything as seen.
+  const lugar = useRef(0);
+  useLayoutEffect(() => {
+    const el = hilo.current;
+    if (oculta || !el) return;
+    if (enElFondo.current) irAlFondo(el);
+    else el.scrollTop = lugar.current;
+  }, [oculta]);
+  useEffect(() => marcarVistoRef.current(), [mensajes, detalle, oculta]);
   useEffect(() => {
     const alVolver = () => marcarVistoRef.current();
     document.addEventListener('visibilitychange', alVolver);
@@ -257,7 +270,9 @@ export default function Conversacion({ chatId, ahora, fila = null, onCambio, onV
   };
 
   const alDesplazar = () => {
+    if (oculta) return;
     const el = hilo.current;
+    lugar.current = el.scrollTop;
     enElFondo.current = el.scrollHeight - el.scrollTop - el.clientHeight <= CERCA_DEL_FONDO;
     if (enElFondo.current) {
       setNuevos(0);
@@ -309,6 +324,14 @@ export default function Conversacion({ chatId, ahora, fila = null, onCambio, onV
   );
 
   useLoanEnd([detalle?.prestamo?.hasta], () => vivo.current.resync()); // ended with the chat open: it closes
+
+  const contarChat = useRef(onChat);
+  useEffect(() => {
+    contarChat.current = onChat;
+  });
+  useEffect(() => {
+    if (detalle) contarChat.current?.(detalle.chat);
+  }, [detalle]);
 
   // What a message changes in the header (waiting, closing buttons) follows the chat's row, which the live list already
   // asked for. Its link and state stay as `recargar` left them: a row read just before an unlink must not undo it.
@@ -382,7 +405,7 @@ export default function Conversacion({ chatId, ahora, fila = null, onCambio, onV
 
   const citar = (m) => {
     setEdicion(null);
-    setCita(m);
+    cambiarBorrador(chatId, { quote: m });
   };
 
   // A send that timed out may have gone out: the newest page again, so the user sees whether it is there.
@@ -553,7 +576,7 @@ export default function Conversacion({ chatId, ahora, fila = null, onCambio, onV
             nombre={detalle?.chat?.nombre}
             cliente={detalle?.chat?.cliente}
             mensaje={edicion}
-            esTelefono={esTelefono}
+            esTelefono={!conTeclado}
             guardando={guardando}
             onGuardando={setGuardando}
             onCerrar={() => setEdicion(null)}
@@ -568,12 +591,12 @@ export default function Conversacion({ chatId, ahora, fila = null, onCambio, onV
               key={chatId}
               chatId={chatId}
               cita={cita}
-              esTelefono={esTelefono}
+              esTelefono={!conTeclado}
               vendedorAjeno={detalle.cliente_de_otro_vendedor || null}
               nombre={detalle.chat?.nombre}
               cliente={detalle.chat?.cliente}
               maxMb={detalle.adjunto_max_mb ?? undefined}
-              onQuitarCita={(id) => setCita((actual) => (actual?.id === id ? null : actual))}
+              onQuitarCita={(id) => cambiarBorrador(chatId, ({ quote }) => (quote?.id === id ? { quote: null } : {}))}
               onEnviado={enviado}
               onIncierto={releer}
               enPausa={edicion != null}

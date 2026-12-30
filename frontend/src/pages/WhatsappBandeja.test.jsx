@@ -9,6 +9,7 @@ import userEvent from '@testing-library/user-event';
 import { Link, MemoryRouter, useLocation } from 'react-router-dom';
 import api from '../services/api';
 import WhatsappBandeja from './WhatsappBandeja';
+import { useChatDrafts } from '../store/whatsappDraftsStore';
 
 vi.mock('../hooks/useSSEChannel', () => ({ useSSEChannel: vi.fn() }));
 vi.mock('../services/api', () => ({ default: { get: vi.fn(), put: vi.fn(async () => ({ data: null })) } }));
@@ -96,6 +97,7 @@ function respuestas({ hayMas = false } = {}) {
 const pedidosLista = () => api.get.mock.calls.filter(([url]) => url === '/whatsapp/chats').map(([, c]) => c.params);
 
 beforeEach(() => {
+  useChatDrafts.setState({ chats: {} }); // what is written stays with its chat, also between tests
   api.get.mockReset();
   respuestas();
 });

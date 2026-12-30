@@ -8,6 +8,7 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import api from '../services/api';
 import WhatsappBandeja from './WhatsappBandeja';
+import { useChatDrafts } from '../store/whatsappDraftsStore';
 
 vi.mock('../hooks/useSSEChannel', () => ({ useSSEChannel: vi.fn() }));
 vi.mock('../services/api', () => ({ default: { get: vi.fn(), post: vi.fn(), put: vi.fn() } }));
@@ -41,6 +42,7 @@ const falla = (status, data) => Object.assign(new Error(String(status)), { respo
 const envios = () => api.post.mock.calls.filter(([url]) => url === CONTACTOS).map(([, cuerpo]) => cuerpo);
 
 beforeEach(() => {
+  useChatDrafts.setState({ chats: {} }); // what is written stays with its chat, also between tests
   vi.clearAllMocks();
   localStorage.clear();
   ajeno = null;

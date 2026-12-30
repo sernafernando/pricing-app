@@ -8,13 +8,14 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import api from '../services/api';
 import WhatsappBandeja from './WhatsappBandeja';
+import { useChatDrafts } from '../store/whatsappDraftsStore';
 
 vi.mock('../hooks/useSSEChannel', () => ({ useSSEChannel: vi.fn() }));
 vi.mock('../services/api', () => ({ default: { get: vi.fn(), post: vi.fn(), put: vi.fn(), delete: vi.fn() } }));
 vi.mock('../hooks/useDebounce', () => ({ useDebounce: (v) => v }));
 const perms = vi.hoisted(() => ({ share: false }));
 vi.mock('../contexts/PermisosContext', () => ({ usePermisos: () => ({ tienePermiso: (c) => perms.share && c === 'whatsapp.share_quick_replies' }) }));
-vi.mock('../store/authStore', () => ({ useAuthStore: (pick) => pick({ user: { id: 5, nombre: 'Ana' } }) }));
+vi.mock('../store/authStore', () => ({ useAuthStore: Object.assign((pick) => pick({ user: { id: 5, nombre: 'Ana' } }), { subscribe: () => () => {} }) }));
 vi.mock('../hooks/useIsPhone', () => ({ default: () => false }));
 
 const VALUES = '/whatsapp/chats/1/text-values';
@@ -33,6 +34,7 @@ const MESSAGES = [
 ];
 
 beforeEach(() => {
+  useChatDrafts.setState({ chats: {} }); // what is written stays with its chat, also between tests
   perms.share = false;
   chat = {
     chat_id: 1, telefono: '5491155550142', nombre: 'Martín', phone_id: 1, linea: 'Ventas general', estado: 'vinculado', volvio_a_escribir: false,

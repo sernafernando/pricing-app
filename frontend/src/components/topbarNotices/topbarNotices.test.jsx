@@ -7,6 +7,8 @@ import api from '../../services/api';
 import { useMailUnreadStore } from '../../store/mailUnreadStore';
 import MailNotice from './MailNotice';
 import WhatsappNotice from './WhatsappNotice';
+import { useWhatsappWindow } from '../../store/whatsappWindowStore';
+import { useWhatsappWindowChoice } from '../../store/whatsappWindowChoiceStore';
 import styles from './TopbarNotice.module.css';
 
 const sse = vi.hoisted(() => ({ listeners: new Set() }));
@@ -52,6 +54,8 @@ const asked = (url) => api.get.mock.calls.filter(([u]) => u === url).length;
 beforeEach(() => {
   sse.listeners.clear();
   perms.granted = ['mail.ver', 'whatsapp.ver'];
+  useWhatsappWindow.getState().close();
+  useWhatsappWindowChoice.setState({ floating: true });
   server = {
     folders: [
       { buzon_id: 1, nombre: 'INBOX', no_leidos: 2 },
@@ -99,8 +103,18 @@ describe('top bar inbox icons', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 
-  it('WhatsApp: the chats with something unread, green only then, each opening its chat', async () => {
+  it('WhatsApp: each chat opens in the floating window, without leaving the page', async () => {
     const user = userEvent.setup();
+    mount(<WhatsappNotice />);
+    await user.click(await screen.findByRole('button', { name: 'WhatsApp sin leer: 1 tuyo' }));
+    await user.click(screen.getByRole('link', { name: /Martín/ }));
+    expect(useWhatsappWindow.getState()).toMatchObject({ open: true, chatId: 1 });
+    expect(screen.getByLabelText('where')).toHaveTextContent(/^\/$/);
+  });
+
+  it('WhatsApp without the window: the chats with something unread, green only then, each opening its chat', async () => {
+    const user = userEvent.setup();
+    useWhatsappWindowChoice.setState({ floating: false });
     server.chats.chats[0].ultimo = { de_mi: true, tipo: 'chat', texto: 'Dale', tiene_media: false, eliminado: false };
     mount(<WhatsappNotice />);
     const button = await screen.findByRole('button', { name: 'WhatsApp sin leer: 1 tuyo' });
