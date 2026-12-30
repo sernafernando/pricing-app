@@ -112,7 +112,6 @@ const getMlStatusClass = (status) => {
 
 // ────────────────────────────────────────────────────────────────
 
-/** `fecha` y `envio`: con los que abre, cuando se llega desde el envío de una venta. */
 // A cancelled Flex sale nobody took to the buyer's home: its $0 is not a cost to edit.
 const noSeCobra = (e) => e.flex_cancelado && !e.visita_cobrada;
 const tituloCosto = (e) => {
@@ -120,6 +119,7 @@ const tituloCosto = (e) => {
   return e.costo_override != null ? 'Costo manual (click para editar)' : 'Click para editar costo';
 };
 
+/** `fecha` y `envio`: con los que abre, cuando se llega desde el envío de una venta. */
 export default function TabEnviosFlex({ operador = null, fecha = '', envio = '' }) {
   const { tienePermiso } = usePermisos();
 
