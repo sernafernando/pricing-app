@@ -15,6 +15,7 @@ import {
 } from '../../../utils/metricasMlFormat';
 import { LEVEL_LABELS, LEVEL_NOUNS, nodeId } from '../../../utils/metricasMlLevels';
 import { formatCompactMoney } from './phoneBoard';
+import { TpCostPeriodCell, TpCostUnitCell } from '../tpCostCells';
 import styles from './BoardCard.module.css';
 
 const WINDOWS = [
@@ -143,6 +144,16 @@ function Details({ row, canSeeMargin, tpOn, tpSolo, now }) {
           <Pair label="Costo del período">
             {formatSignedMoney(sell.costo)}
           </Pair>
+        )}
+        {canSeeMargin && tpOn && row.tp_cost && (
+          <>
+            <Pair label="Costo TP unit.">
+              <TpCostUnitCell figures={row.tp_cost} />
+            </Pair>
+            <Pair label="Costo TP del período">
+              <TpCostPeriodCell row={row} />
+            </Pair>
+          </>
         )}
         <Pair label="Stock · Ageing">
           {formatUnits(row.stock)} · <span className={toneClass(ageingTone(row.ageing_days))}>{formatAgeing(row.ageing_days)}</span>

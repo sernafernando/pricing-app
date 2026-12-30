@@ -3,6 +3,8 @@
  * and how a Total TP reads. Nothing here computes a TP figure -- the API does.
  */
 
+import { formatUnits } from './metricasMlFormat';
+
 export const TP_MARKUP_HINT = 'Usa el costo TP en las operaciones de la tienda TP-Link';
 
 /** The one "Agrupado" dimension a `tplink.solo` user's board takes (backend P5b). */
@@ -46,4 +48,13 @@ export function tpCellState(value, incompletos) {
   if (known) kind = missing > 0 ? 'partial' : 'complete';
   else if (missing > 0) kind = 'incomplete';
   return { known, incompletos: missing, kind };
+}
+
+/** What a row's period TP cost covers: the TP store's part of its units when it is not all of them, and its TP-store
+ * sales without a TP cost, which it leaves out. */
+export function tpPeriodNotes({ units, tp_incompletos: missing, tp_cost: figures }) {
+  return [
+    figures.units !== units && `${formatUnits(figures.units)} de ${formatUnits(units)} u. en tienda TP`,
+    figures.period != null && missing > 0 && `${formatUnits(missing)} ${missing === 1 ? 'venta' : 'ventas'} sin costo TP`,
+  ].filter(Boolean);
 }

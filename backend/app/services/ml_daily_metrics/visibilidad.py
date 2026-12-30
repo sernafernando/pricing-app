@@ -47,7 +47,7 @@ class SinVendedor(Exception):
 CLAVES = {
     # `costo_unitario`: a line's manual cost (its `override`).
     PERMISO_COSTO: frozenset(
-        {"costo", "costo_si", "precio_costo", "precio_costo_pp", "precio_costo_pdf", "costo_unitario"}
+        {"costo", "costo_si", "tp_cost", "precio_costo", "precio_costo_pp", "precio_costo_pdf", "costo_unitario"}
     ),
     # Total Gauss ($), with sell out ("c/ SO") and TP; `margin` (kpis.por_canal, otro_costo) is that $ too.
     PERMISO_GANANCIA: frozenset(
@@ -88,9 +88,18 @@ CLAVES_DASHBOARD = {
     ),
     PERMISO_MARKUP: frozenset({"markup", "markup_promedio", "markup_porcentaje", "markup_con_offset"}),
 }
-# The board CSV columns of each figure (the CSV has no cost column). "Sell out pendientes" goes with the sell out.
+# The board CSV columns of each figure (the only costs of the CSV are the TP ones, with "Costos TP"). "Sell out pendientes" goes with the sell out.
 # On the answers, `sell_out_pendientes` / `sell_out_estimado` stay: a count and a flag, no amount.
 COLUMNAS_CSV = {
+    PERMISO_COSTO: frozenset(
+        {
+            "Costo TP unit.",
+            "Moneda costo TP unit.",
+            "Origen costo TP unit.",
+            "Costo TP del período",
+            "Unidades tienda TP",
+        }
+    ),
     PERMISO_GANANCIA: frozenset(
         {
             "Total Gauss",

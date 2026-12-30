@@ -25,6 +25,7 @@ import { useVirtualRows } from '../kit/useVirtualRows';
 import { ResizeGrip } from '../kit/TableShell';
 import CostoSiCell from '../CostoSiCell';
 import { formatAmount } from '../../utils/ventasMlFormat';
+import { TpCostPeriodCell, TpCostUnitCell } from './tpCostCells';
 import { CoverageCell, RotationCell } from './auditoria/rotationCells';
 import { productoDeFila } from './useBoardRotacion';
 import styles from './BoardTable.module.css';
@@ -539,6 +540,10 @@ function renderCell(colId, row, ctx) {
       if ((row.level && row.level !== 'product') || isSinProducto(row)) return <span className={styles.placeholder}>—</span>;
       if (!row.costo_si) return <span className={styles.muted}>sin costo</span>;
       return <CostoSiCell costoSi={row.costo_si} format={costoSiAmount} />;
+    case 'tp_cost_unit':
+      return <TpCostUnitCell figures={row.tp_cost} />;
+    case 'tp_cost_period':
+      return <TpCostPeriodCell row={row} />;
     case 'sell_out':
       return <SellOutCell figures={row.sell_in_out} />;
     case 'total_gauss_sell':
@@ -582,6 +587,8 @@ const NUMERIC = new Set([
   'ads_cost',
   'costo',
   'costo_si',
+  'tp_cost_unit',
+  'tp_cost_period',
   'sell_out',
   'total_gauss_sell',
   'markup_sell',

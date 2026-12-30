@@ -47,6 +47,9 @@ export const MARGIN_COLUMNS = new Set([
   'costo',
   // The product's current unit costo SI (L75): cost data, like the period's cost beside it.
   'costo_si',
+  // "Costos TP" on (owner 30/12): the product's unit TP cost today and the TP store's part of the period's cost.
+  'tp_cost_unit',
+  'tp_cost_period',
   'sell_out',
   'total_gauss_sell',
   'markup_sell',
@@ -61,6 +64,14 @@ export const COSTO_SI_HINT = [
   '«lista»: el producto no tiene costo SI y se muestra su costo de lista.',
   '«sin costo»: el producto no tiene costo SI ni costo de lista.',
 ].join('\n');
+
+export const TP_COST_UNIT_HINT = [
+  'Costo TP actual del producto, por unidad y en la moneda en que está cargado. Informativo: no cambia ningún total.',
+  '«lista GBP»: no está en la lista TP y se toma el costo de lista de GBP.',
+  '«sin costo TP»: no está en ninguna de las dos.',
+].join('\n');
+export const TP_COST_PERIOD_HINT =
+  'Costo TP total de las ventas del período en la tienda TP-Link: el que usa el markup para esas ventas. Las de otras tiendas usan su costo de siempre.';
 
 function productHeader(groupBy, dimension) {
   if (groupBy === 'publication') return 'Publicación / Producto';
@@ -147,6 +158,12 @@ export function buildBoardColumns({
           // Informative (L75: "solo trae el costo totalizado"): the product's costo SI today, per unit, next to the
           // period's frozen total. Never a sort: it is not a figure of the period.
           { id: 'costo_si', group: 'sellin', header: 'Costo SI unit.', title: COSTO_SI_HINT, sortable: false },
+          ...(showTp
+            ? [
+                { id: 'tp_cost_unit', group: 'sellin', header: 'Costo TP unit.', title: TP_COST_UNIT_HINT, sortable: false },
+                { id: 'tp_cost_period', group: 'sellin', header: 'Costo TP del período', title: TP_COST_PERIOD_HINT, sortable: false },
+              ]
+            : []),
           { id: 'sell_out', group: 'sellin', header: 'Sell out' },
           { id: 'total_gauss_sell', group: 'sellin', header: 'Total c/ SO' },
           // With "Costos TP" it is over the TP cost on TP operations, like the markup (owner 2026-12-11).
