@@ -891,6 +891,17 @@ class TestCreditNotes:
             _gbp(db, ct, OCT_27, "1100", "Nc")
         assert ask("fuera")["total"] >= 0
 
+    def test_a_doubtful_note_never_keeps_a_later_one_from_its_exact_invoice(self, db, ask, grant):
+        grant("fuera")
+        for ct, total in ((7001, "1000"), (7002, "1210")):
+            _gbp(db, ct, OCT_16, total)
+            _in_por_fuera(db, ct, OCT_16, total)
+        _gbp(db, 7003, date(2026, 10, 20), "200", "Nc")  # of either one
+        _gbp(db, 7004, OCT_27, "1210", "Nc")
+        page = ask("fuera")
+        assert page["rows"][0]["detail"] == ["Anula la Factura A 0003-00007002"]
+        assert _summary(page) == (800.0, 1, "2026-10-16")
+
     @pytest.mark.parametrize("loaded", [True, False])
     def test_a_note_whose_invoice_is_nowhere_is_shown_and_lowers_nothing(self, db, ask, grant, loaded):
         grant("fuera")

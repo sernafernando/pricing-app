@@ -189,19 +189,28 @@ def read(
     for d in invoices:
         d.sales = links.get(d.ct, frozenset())
         d.adds = bool(d.operations) or bool(d.sales - void)
-    for note in sorted((d for d in documents if d.kind == NOTE), key=lambda d: (d.day, d.ct or 0)):
+    notes = sorted((d for d in documents if d.kind == NOTE), key=lambda d: (d.day, d.ct or 0))
+    for note in notes:
         _tie(note, invoices, credits.get(note.ct))
+    # Only then the doubtful ones, over what the certain ones left.
+    for note in notes:
+        if note.invoice is None:
+            _hold(note, invoices)
     return documents
 
 
-def _tie(note: Document, invoices: list[Document], original: Optional[Document]) -> None:
-    before = [
+def _candidates(note: Document, invoices: list[Document]) -> list[Document]:
+    return [
         i
         for i in invoices
         if i.day <= note.day
         and (i.ct is None or note.ct is None or i.ct < note.ct)
         and i.left - i.held >= note.total - CENTS
     ]
+
+
+def _tie(note: Document, invoices: list[Document], original: Optional[Document]) -> None:
+    before = _candidates(note, invoices)
     same = [i for i in before if abs(i.total - note.total) <= CENTS]
     alike = [i for i in before if i.items & note.items] or before
     if original is None and same:
@@ -216,16 +225,20 @@ def _tie(note: Document, invoices: list[Document], original: Optional[Document])
         )
     elif original is None and len(alike) == 1:
         original = alike[0]
-    if original is None and alike:
-        note.likely = max(alike, key=lambda i: (i.adds, i.day, i.ct or 0))
-        note.likely.held += note.total
-        return
-    if original is None:
+    if original is not None:
+        note.invoice = original
+        original.notes.append(note)
+        original.left = max(Decimal(0), original.left - note.total)
+
+
+def _hold(note: Document, invoices: list[Document]) -> None:
+    before = _candidates(note, invoices)
+    if not before:
         note.earlier = [i for i in invoices if i.day <= note.day]
         return
-    note.invoice = original
-    original.notes.append(note)
-    original.left = max(Decimal(0), original.left - note.total)
+    alike = [i for i in before if i.items & note.items] or before
+    note.likely = max(alike, key=lambda i: (i.adds, i.day, i.ct or 0))
+    note.likely.held += note.total
 
 
 def mark_replacements(documents: list[Document]) -> None:
