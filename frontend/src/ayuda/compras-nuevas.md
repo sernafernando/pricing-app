@@ -77,7 +77,7 @@ Mientras la carga de series está encendida (ver **Seriar productos**), funciona
 
 ## Los archivos del pedido
 
-En **Adjuntos**, dentro del detalle, se guardan el presupuesto, la factura o el comprobante, en cualquier estado del pedido. Acepta PDF, imágenes, Word y Excel.
+En **Adjuntos**, dentro del detalle, se guardan el presupuesto, la factura o el comprobante, en cualquier estado del pedido. Acepta PDF, imágenes, Word y Excel de hasta 15 MB por archivo.
 
 - Quien puede ver el pedido puede verlos y descargarlos. Para subir o eliminar hace falta el permiso de gestionar.
 - Al **Corregir** un pedido, el nuevo queda con los mismos archivos.

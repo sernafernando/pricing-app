@@ -13,8 +13,10 @@ import {
 import api from '../../services/api';
 import styles from './AdjuntosPanel.module.css';
 
-const MAX_SIZE_MB = 20;
-const MAX_SIZE_BYTES = MAX_SIZE_MB * 1024 * 1024;
+// One decimal MB leaves room for multipart framing under the proxy's 15 MiB body cap.
+const MAX_SIZE_MB = 15;
+const MAX_SIZE_BYTES = MAX_SIZE_MB * 1_000_000;
+const SIZE_ERROR = `Supera el máximo de ${MAX_SIZE_MB} MB`;
 const MAX_FILES_PER_BATCH = 10;
 
 const ACCEPT_MIME = [
@@ -72,7 +74,7 @@ const getExtension = (filename) => {
  */
 const preValidarArchivo = (file) => {
   if (file.size > MAX_SIZE_BYTES) {
-    return `Supera el máximo de ${MAX_SIZE_MB} MB`;
+    return SIZE_ERROR;
   }
   const ext = getExtension(file.name);
   if (ext && !ACCEPTED_EXT.has(ext)) {
@@ -155,7 +157,10 @@ export default function AdjuntosPanel({ entidadTipo, entidadId, canManage = fals
         );
         return { ok: true };
       } catch (err) {
-        const msg = err.response?.data?.detail || 'Error al subir archivo.';
+        const response = err.response;
+        const msg = response?.status === 413
+          ? SIZE_ERROR
+          : response?.data?.detail || response?.data?.error?.message || 'Error al subir archivo.';
         setUploads((prev) =>
           prev.map((u) =>
             u.id === uploadId ? { ...u, status: 'error', error: msg } : u,

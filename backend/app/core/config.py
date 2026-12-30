@@ -505,7 +505,8 @@ class Settings(BaseSettings):
     #   {COMPRAS_UPLOADS_DIR}/{entidad_tipo}/{entidad_id}/{uuid}_{filename}
     # entidad_tipo ∈ {pedido_compra, orden_pago}.
     COMPRAS_UPLOADS_DIR: str = "uploads/compras"
-    COMPRAS_MAX_FILE_SIZE_MB: int = 20
+    # Decimal MB keeps a 15 MB file plus multipart framing below nginx's 15 MiB body cap.
+    COMPRAS_MAX_FILE_SIZE_MB: int = 15
     # Tacticals — documents of a collection (cobranza): {TACTICALS_UPLOADS_DIR}/{tactical_id}/{uuid}{ext}
     TACTICALS_UPLOADS_DIR: str = "uploads/tacticals"
     TACTICALS_MAX_FILE_SIZE_MB: int = 10
