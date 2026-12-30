@@ -22,7 +22,7 @@ import pytest
 from app.models.ml_ads import MlAdsCampaignContribution
 from app.models.ml_coupon_campaign import MlCouponCampaign
 from app.models.ml_order_discounts import MlOrderDiscountLine
-from app.models.ml_order_items_ops import MlOrderItemOps
+from app.models.ml_orders_ops import MlOrderItemOps
 from app.models.ml_order_metrics import MlOrderMetrics
 from app.models.ml_payments import MlPaymentCharge
 from app.models.ml_tienda_oficial import MlTiendaOficial
@@ -184,7 +184,7 @@ class TestWithTheProfitView:
     ) -> None:
         """Owner 30/12: "el total con sell out - cupones en cupones": 11 also has a sell out of 5."""
         sell_seed._USUARIO[0] = admin_user.id
-        ref = db.query(MlOrderItemOps.id).filter(MlOrderItemOps.mla_id == "MLA1").scalar()
+        ref = db.query(MlOrderItemOps.id).filter(MlOrderItemOps.item_id == "MLA1").scalar()
         sell_seed._consumos(db, ref, sell_out=[(sell_seed._campana(db, "ARS"), "5", None)])
         db.commit()
 
