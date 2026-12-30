@@ -31,6 +31,7 @@ from sqlalchemy.orm import Session
 
 from app.services.sell_out import alcance
 from app.core.logging import get_logger
+from app.services.ml_publications.view.costo_tp import CostosTp
 from app.services.ml_publications.view.markup import UnitInputs, UnitMarkup, costo_en_pesos, unit_markup
 from app.services.ml_publications.view.markup_inputs import fetch_inputs
 from app.services.ml_publications.view import markup_service
@@ -243,13 +244,14 @@ def pricing_context_de_sesion(db: Session) -> PricingContext:
     return ctx
 
 
-def _resolve_pricing_context(db: Session, mla: str) -> Optional[_PricingContext]:
+def _resolve_pricing_context(db: Session, mla: str, tp: Optional[CostosTp] = None) -> Optional[_PricingContext]:
     """The header unit of `mla` (`detail_unit`), ONCE, priced with the session's pricing context
     (`pricing_context_de_sesion`). None (never raises) when the publication is not in the store or none of its
-    units has a markup in the header: the promos of such a publication show no markup, like its header."""
+    units has a markup in the header: the promos of such a publication show no markup, like its header. `tp` ("Costos
+    TP", only a request of the screen) prices a TP store publication over its Costo TP."""
     try:
         with db.begin_nested():  # a failed read leaves the request session usable
-            found = detail_unit(db, db, mla, ctx=pricing_context_de_sesion(db))
+            found = detail_unit(db, db, mla, ctx=pricing_context_de_sesion(db), tp=tp)
     except Exception as e:
         logger.warning("Error resolving pricing context for mla %s: %s", mla, e)
         return None
@@ -263,10 +265,10 @@ def _resolve_pricing_context(db: Session, mla: str) -> Optional[_PricingContext]
 _RESOLVER: Any = object()
 
 
-def resolver_contexto_promos(db: Session, mla: str) -> Optional[_PricingContext]:
+def resolver_contexto_promos(db: Session, mla: str, *, tp: Optional[CostosTp] = None) -> Optional[_PricingContext]:
     """`mla`'s header unit, for a caller that prices it several times (hay_mejores: the status quo and every
     candidate) and passes it as `context=` to `markups_baseline_vigente` / `enriquecer_markup_por_promo`."""
-    return _resolve_pricing_context(db, mla)
+    return _resolve_pricing_context(db, mla, tp)
 
 
 def resolver_contextos_promos(db: Session, mlas: Iterable[str]) -> Dict[str, Optional[_PricingContext]]:

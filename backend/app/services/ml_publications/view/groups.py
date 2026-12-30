@@ -573,9 +573,9 @@ def _with_markup(
     # the product level holds a publication once per linked product: price each publication once
     item_ids = list(dict.fromkeys(item for item, _key in members))
     if len(item_ids) > ITEM_IDS_MAX:
-        result = compute_markups(db, markup.pricing_db, f=f, ads=markup.ads)
+        result = compute_markups(db, markup.pricing_db, f=f, ads=markup.ads, tp=markup.tp)
     else:
-        result = compute_markups(db, markup.pricing_db, item_ids=item_ids, ads=markup.ads)
+        result = compute_markups(db, markup.pricing_db, item_ids=item_ids, ads=markup.ads, tp=markup.tp)
     # the markup c/ SISO of the page's publications only (a whole-filter pricing may hold many more), one batch
     siso = siso_markups(markup.pricing_db, {i: result.items[i] for i in item_ids if i in result.items})
     siso_items = {} if siso is None else {i: found.as_item(result.items[i]) for i, found in siso.items()}

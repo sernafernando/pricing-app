@@ -45,6 +45,7 @@ from app.services.ml_daily_metrics.groups import NO_GROUP, pm_pairs
 from app.services.ml_publications.links import DIVERGENCE_OTHER_PRODUCT, sku_key
 from app.services.ml_publications.listing_kind import NO_TYPE_RANK, OTHER_RANK, listing_kind, listing_rank
 from app.services.ml_publications.view.display import round_display
+from app.services.ml_publications.view.costo_tp import costo_tp_out
 from app.services.ml_publications.view.cost_lines import (
     NO_COST_LINES,
     SisoMarkup,
@@ -756,6 +757,12 @@ def siso_out(found: SisoMarkup) -> dict[str, Any]:
     }
 
 
+def attach_costo_tp(item: dict[str, Any], markup: ItemMarkup) -> None:
+    """`costo_tp` on a TP store publication priced over it ("Costos TP" on); absent on any other row."""
+    if markup.tp is not None:
+        item["costo_tp"] = costo_tp_out(markup.tp)
+
+
 def _attach_markup(
     items: list[dict[str, Any]],
     computed: Mapping[str, ItemMarkup],
@@ -771,6 +778,7 @@ def _attach_markup(
     for item in items:
         if item["item_id"] in computed:
             item["markup"] = markup_out(computed[item["item_id"]])
+            attach_costo_tp(item, computed[item["item_id"]])
             found = None if siso is None else siso.get(item["item_id"])
             item["markup_siso"] = None if found is None else siso_out(found)
 
@@ -822,7 +830,7 @@ def markup_accepted(db: Session, f: PublicationFilter, markup: MarkupQuery) -> t
     """The markup filter, applied after the query: the WHOLE filtered set priced once (design §4.4) and the ids of
     the publications `markup.filter` accepts. The one definition of "what the markup filter keeps": the list
     (`_list_by_markup`) and the bulk actions' product resolver (`products.product_ids`) both call it."""
-    result = compute_markups(db, markup.pricing_db, f=f, ads=markup.ads)
+    result = compute_markups(db, markup.pricing_db, f=f, ads=markup.ads, tp=markup.tp)
 
     def judged(item: ItemMarkup) -> PublicationMarkup:
         # one product asked (`producto=`, a product row or node): only the publication's units of that product, as
@@ -959,7 +967,9 @@ def list_items(
     items = _assemble(db, rows, events)
     if markup is None:
         return ItemsPage(items, total)
-    result = compute_markups(db, markup.pricing_db, item_ids=[row.item_id for row in rows], ads=markup.ads)
+    result = compute_markups(
+        db, markup.pricing_db, item_ids=[row.item_id for row in rows], ads=markup.ads, tp=markup.tp
+    )
     _attach_markup(items, result.items, markup.pricing_db)
     attach_cost(items, rows, lines_db)
     return ItemsPage(items, total, result.stats, result.ads_failed)
@@ -1000,7 +1010,9 @@ def items_for_keys(
     items = _assemble(db, rows, events)
     if markup is None:
         return ItemsPage(items, len(items))
-    result = compute_markups(db, markup.pricing_db, item_ids=[row.item_id for row in rows], ads=markup.ads)
+    result = compute_markups(
+        db, markup.pricing_db, item_ids=[row.item_id for row in rows], ads=markup.ads, tp=markup.tp
+    )
     _attach_markup(items, result.items, markup.pricing_db)
     attach_cost(items, rows)
     return ItemsPage(items, len(items), result.stats, result.ads_failed)

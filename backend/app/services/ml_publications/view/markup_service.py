@@ -32,6 +32,7 @@ from sqlalchemy.orm import Session
 
 from app.services.envio_real_service import CostosEnvio, resolver_costos_envio_mlas
 from app.services.ml_publications.view.ads import AdsCostProvider, ads_row, apply_ads
+from app.services.ml_publications.view.costo_tp import CostosTp, PublicacionTp
 from app.services.ml_publications.view.filters import MarkupFilter, PublicationFilter
 from app.services.ml_publications.view.markup import (
     PublicationMarkup,
@@ -70,6 +71,7 @@ class MarkupQuery:
     pricing_db: Session
     filter: MarkupFilter = MarkupFilter()
     ads: Optional[AdsPlan] = None
+    tp: Optional[CostosTp] = None  # "Costos TP" on: the TP store's publications over their Costo TP
 
 
 @dataclass(frozen=True)
@@ -101,6 +103,7 @@ class ItemMarkup:
     variation_ids: tuple[int, ...] = ()
     # the linked product of each unit of `markup.variations` (a variation with no link of its own: the item-level's)
     unit_products: tuple[Optional[int], ...] = ()
+    tp: Optional[PublicacionTp] = None  # priced over the Costo TP ("Costos TP" on, a TP store publication)
 
 
 def product_markup(item: ItemMarkup, product: int) -> PublicationMarkup:
@@ -257,12 +260,13 @@ def compute_markups(
     f: Optional[PublicationFilter] = None,
     ctx: Optional[PricingContext] = None,
     ads: Optional[AdsPlan] = None,
+    tp: Optional[CostosTp] = None,
 ) -> MarkupResult:
     """Markup of the given publications (page path) or of a filter's whole set (set-wide path), after Ads when
     an `ads` plan is given."""
     started = time.perf_counter()
     with gc_paused():
-        inputs = fetch_inputs(db, item_ids=item_ids, f=f)
+        inputs = fetch_inputs(db, item_ids=item_ids, f=f, tp=tp)
         publications = list(inputs.values())
     # Not inside the pause: these read the database and build few objects.
     envio = _shipping(pricing_db, publications)
@@ -275,13 +279,18 @@ def compute_markups(
     with_ads = _with_ads(pricing_db, ads, plain, item_ids) if ads is not None else None
     if with_ads is None:
         items = {
-            item_id: ItemMarkup(markup, None, inputs[item_id].variation_ids, _unit_products(inputs[item_id]))
+            item_id: ItemMarkup(
+                markup, None, inputs[item_id].variation_ids, _unit_products(inputs[item_id]), inputs[item_id].tp
+            )
             for item_id, markup in plain.items()
         }
     else:
         items = {
             item_id: replace(
-                item, variation_ids=inputs[item_id].variation_ids, unit_products=_unit_products(inputs[item_id])
+                item,
+                variation_ids=inputs[item_id].variation_ids,
+                unit_products=_unit_products(inputs[item_id]),
+                tp=inputs[item_id].tp,
             )
             for item_id, item in with_ads.items()
         }
@@ -345,19 +354,29 @@ class DetailUnit:
 
 
 def detail_unit(
-    db: Session, pricing_db: Session, item_id: str, *, ctx: Optional[PricingContext] = None
+    db: Session,
+    pricing_db: Session,
+    item_id: str,
+    *,
+    ctx: Optional[PricingContext] = None,
+    tp: Optional[CostosTp] = None,
 ) -> Optional[DetailUnit]:
     """The inputs of `compute_detail` for `item_id` (four or five statements, one shipping batch and the pricing
     context unless given). `None` when the publication is not in the store."""
-    return detail_units(db, pricing_db, [item_id], ctx=ctx).get(item_id)
+    return detail_units(db, pricing_db, [item_id], ctx=ctx, tp=tp).get(item_id)
 
 
 def detail_units(
-    db: Session, pricing_db: Session, item_ids: Sequence[str], *, ctx: Optional[PricingContext] = None
+    db: Session,
+    pricing_db: Session,
+    item_ids: Sequence[str],
+    *,
+    ctx: Optional[PricingContext] = None,
+    tp: Optional[CostosTp] = None,
 ) -> dict[str, DetailUnit]:
     """`detail_unit` for many publications with ONE store read and ONE shipping batch (the list's reads), so a caller
     pricing a page of publications does not resolve them one by one. A publication not in the store is absent."""
-    publications = fetch_inputs(db, item_ids=list(item_ids)) if item_ids else {}
+    publications = fetch_inputs(db, item_ids=list(item_ids), tp=tp) if item_ids else {}
     if not publications:
         return {}
     envio = _shipping(pricing_db, list(publications.values()))
@@ -372,12 +391,17 @@ def detail_units(
 
 
 def compute_detail(
-    db: Session, pricing_db: Session, item_id: str, *, ctx: Optional[PricingContext] = None
+    db: Session,
+    pricing_db: Session,
+    item_id: str,
+    *,
+    ctx: Optional[PricingContext] = None,
+    tp: Optional[CostosTp] = None,
 ) -> Optional[DetailMarkup]:
     """Markup and breakdown of ONE publication: the inputs (four or five statements), one shipping batch for its
     priceable products and the pure functions of the list (`price_publication`, `unit_breakdown`). `None` when the
     publication is not in the store. No Ads: the detail explains the plain markup."""
-    found = detail_unit(db, pricing_db, item_id, ctx=ctx)
+    found = detail_unit(db, pricing_db, item_id, ctx=ctx, tp=tp)
     if found is None:
         return None
     breakdown = (
@@ -389,5 +413,6 @@ def compute_detail(
         found.markup,
         variation_ids=found.publication.variation_ids,
         unit_products=_unit_products(found.publication),  # as the list's, so the row's markup c/ SISO matches
+        tp=found.publication.tp,
     )
     return DetailMarkup(item, breakdown, found.variation_id)

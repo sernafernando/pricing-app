@@ -36,6 +36,7 @@ from pydantic import (
 )
 from sqlalchemy.orm import Session
 
+from app.api.costos_tp import costos_tp_ask
 from app.api.deps import get_current_user
 from app.core.database import get_db
 from app.core.logging import get_logger
@@ -58,13 +59,16 @@ from app.services.ml_catalog_competition_service import (
     same_bucket_competitors,
     undercutting_competitors,
 )
+from app.services.ml_publications.view.costo_tp import CostosTp, publicaciones_tp
 from app.services.ml_promotions_pricing import (
+    _markup_con_contexto,
     _markup_sell_in_out_seguro,
     _resolve_pricing_context,
     _sell_in_out_batch,
     enriquecer_markup_por_promo,
     markup_de_oferta_live,
     markup_para_precio_con_sell_in_out,
+    resolver_contexto_promos,
 )
 from app.services.ml_promotions_service import (
     derivar_application_status,
@@ -446,17 +450,31 @@ def _to_competitor_price(competitor: Dict[str, Any]) -> CatalogCompetitorPrice:
     return CatalogCompetitorPrice(**{key: competitor.get(key) for key in CatalogCompetitorPrice.model_fields})
 
 
-def _enrich_competitors_markup_sell_in_out(db: Session, mla: str, competitors: List[CatalogCompetitorPrice]) -> None:
+def _enrich_competitors_markup_sell_in_out(
+    db: Session, mla: str, competitors: List[CatalogCompetitorPrice], costos_tp: Optional[CostosTp] = None
+) -> None:
     """Overwrite each competitor's `markup_sell_in_out` with TODAY's sell in /
     sell out companion (same basis as the promos panel next to this ranking).
 
     Stored snapshot values can be stale vs the panel's live enrich; resolving
     context + batch once per MLA keeps the GET cheap. Mutates in place.
     Never raises: leaves prior values alone when context cannot resolve.
+
+    The stored `markup` is over the costo SI. With "Costos TP" on, a TP store
+    publication's is computed here over its Costo TP, and none is shown when it
+    cannot be (never the stored one under the tick).
     """
     if not competitors:
         return
-    context = _resolve_pricing_context(db, mla)
+    sobre_tp = costos_tp is not None and mla in publicaciones_tp(db, [mla], costos_tp)
+    context = _resolve_pricing_context(db, mla, costos_tp if sobre_tp else None)
+    if sobre_tp:
+        for competitor in competitors:
+            price = competitor.price_ars if competitor.price_ars is not None else competitor.price
+            competitor.markup = (
+                None if context is None or price is None else _markup_con_contexto(db, context, float(price), mla=mla)
+            )
+            competitor.markup_sell_in_out = None
     if context is None:
         return
     batch = _sell_in_out_batch(db, context, mla)
@@ -471,7 +489,9 @@ def _enrich_competitors_markup_sell_in_out(db: Session, mla: str, competitors: L
         competitor.markup_sell_in_out = _markup_sell_in_out_seguro(db, context, batch, float(price), mla)
 
 
-def _snapshot_to_response(mla: str, row: Optional[Any], db: Optional[Session] = None) -> CatalogCompetitionSnapshot:
+def _snapshot_to_response(
+    mla: str, row: Optional[Any], db: Optional[Session] = None, costos_tp: Optional[CostosTp] = None
+) -> CatalogCompetitionSnapshot:
     """Shared row -> response mapping for both the read and refresh
     endpoints, so they can never drift on how `never` / `undercutting`
     are derived. When `db` is provided, competitor `markup_sell_in_out`
@@ -485,7 +505,7 @@ def _snapshot_to_response(mla: str, row: Optional[Any], db: Optional[Session] = 
     if db is not None:
         # Deduplicate by object identity across the two lists: same dict can
         # appear in both undercutting and same_bucket as separate models.
-        _enrich_competitors_markup_sell_in_out(db, mla, undercutting + same_bucket)
+        _enrich_competitors_markup_sell_in_out(db, mla, undercutting + same_bucket, costos_tp)
     return CatalogCompetitionSnapshot(
         mla=mla,
         fetch_status=row.fetch_status,
@@ -519,7 +539,9 @@ def _base_snapshot_response(mla: str, row: Any) -> CatalogCompetitionSnapshot:
     )
 
 
-def _competencia_response(db: Session, mla: str, latest: Optional[Any]) -> CatalogCompetitionSnapshot:
+def _competencia_response(
+    db: Session, mla: str, latest: Optional[Any], costos_tp: Optional[CostosTp] = None
+) -> CatalogCompetitionSnapshot:
     """Response for the read and refresh endpoints. An error row is replaced by the last good
     snapshot when there is one (`obtener_ultimo_snapshot_ok`). That is also what C2 reads, except
     for a side-panel list that is not `c2_eligible`: the panel shows it (flagged `c2_eligible=false`,
@@ -530,7 +552,7 @@ def _competencia_response(db: Session, mla: str, latest: Optional[Any]) -> Catal
     shown = latest
     if latest is None or latest.fetch_status == "error":
         shown = obtener_ultimo_snapshot_ok(db, mla) or latest
-    response = _snapshot_to_response(mla, shown, db=db)
+    response = _snapshot_to_response(mla, shown, db=db, costos_tp=costos_tp)
     block = ml_block.current(db)
     if block is not None:
         response.ml_blocked_since = block.since
@@ -743,6 +765,7 @@ def obtener_promociones_item(
     mla_id: str,
     current_user: Usuario = Depends(require_promos_read()),
     db: Session = Depends(get_db),
+    costos_tp: Optional[CostosTp] = Depends(costos_tp_ask),
 ) -> ItemPromotionsList:
     """
     Lista las promociones aplicables a un item desde ml_item_promotions
@@ -761,7 +784,9 @@ def obtener_promociones_item(
         # active from programmed (both show `started`), so it must be
         # derived here.
         promotions = derivar_application_status(promotions)
-        promotions = enriquecer_markup_por_promo(db, mla_id, promotions, sell_in_out=True)
+        # With "Costos TP" the TP store's promos are priced over the Costo TP, as the publication's header.
+        contexto = {} if costos_tp is None else {"context": resolver_contexto_promos(db, mla_id, tp=costos_tp)}
+        promotions = enriquecer_markup_por_promo(db, mla_id, promotions, sell_in_out=True, **contexto)
         motivo = motivo_sin_consulta_ml(db, mla_id)
         # Optional UI hint: fail-open so a bad audit/flag read never 500s a healthy promotions list.
         auto_fail_message = None
@@ -806,6 +831,7 @@ def obtener_markup_para_precio(
     price: float = Query(..., gt=0, description="Precio candidato (debe ser > 0)"),
     current_user: Usuario = Depends(require_promos_read()),
     db=Depends(get_db),
+    costos_tp: Optional[CostosTp] = Depends(costos_tp_ask),
 ) -> MarkupParaPrecioResponse:
     """
     Devuelve el markup del vendedor para un precio candidato de un MLA,
@@ -813,7 +839,8 @@ def obtener_markup_para_precio(
     `markup_para_precio`). Usado por el input de precio manual de
     SELLER_CAMPAIGN/DEAL en el frontend. Requiere permiso: promos.ver
     """
-    markups = markup_para_precio_con_sell_in_out(db, mla_id, price)
+    contexto = {} if costos_tp is None else {"context": resolver_contexto_promos(db, mla_id, tp=costos_tp)}
+    markups = markup_para_precio_con_sell_in_out(db, mla_id, price, **contexto)
     return MarkupParaPrecioResponse(
         price=price, nuestro_markup=markups.nuestro_markup, markup_sell_in_out=markups.markup_sell_in_out
     )
@@ -1494,6 +1521,7 @@ def obtener_competencia_catalogo(
     mla_id: str,
     current_user: Usuario = Depends(require_promos_read()),
     db: Session = Depends(get_db),
+    costos_tp: Optional[CostosTp] = Depends(costos_tp_ask),
 ) -> CatalogCompetitionSnapshot:
     """
     Última foto persistida de competencia de catálogo para un MLA
@@ -1518,7 +1546,7 @@ def obtener_competencia_catalogo(
     Requiere permiso: promos.ver
     """
     row = obtener_ultimo_snapshot(db, mla_id)
-    return _competencia_response(db, mla_id, row)
+    return _competencia_response(db, mla_id, row, costos_tp)
 
 
 @router.post("/catalogo-competencia/{mla_id}/refresh", response_model=CatalogCompetitionSnapshot)
@@ -1526,6 +1554,7 @@ def refrescar_competencia_catalogo_item(
     mla_id: str,
     current_user: Usuario = Depends(require_promos_read()),
     db: Session = Depends(get_db),
+    costos_tp: Optional[CostosTp] = Depends(costos_tp_ask),
 ) -> CatalogCompetitionSnapshot:
     """
     Dispara un fetch server-side de competencia de catálogo para UN solo
@@ -1550,4 +1579,4 @@ def refrescar_competencia_catalogo_item(
     """
     rows = resolve_maybe_async(refrescar_competencia_catalogo(db, [mla_id]))
     row = rows[0] if rows else None
-    return _competencia_response(db, mla_id, row)
+    return _competencia_response(db, mla_id, row, costos_tp)

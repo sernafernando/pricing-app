@@ -45,10 +45,13 @@ class Column:
     cell: Callable[[Any, Any], Any]
     sales: bool = False
     margin: bool = False
+    costos_tp: bool = False  # only with the "Costos TP" tick on
 
 
-def visible(columns: Sequence[Column], *, sales: bool, margin: bool) -> list[Column]:
-    return [c for c in columns if (sales or not c.sales) and (margin or not c.margin)]
+def visible(columns: Sequence[Column], *, sales: bool, margin: bool, costos_tp: bool = False) -> list[Column]:
+    return [
+        c for c in columns if (sales or not c.sales) and (margin or not c.margin) and (costos_tp or not c.costos_tp)
+    ]
 
 
 def _iso(value: Optional[datetime]) -> str:
@@ -65,6 +68,17 @@ def _money(value: Any) -> str:
 
 def _store(item: Mapping[str, Any]) -> str:
     return csv_text(item["store_label"] or (str(item["official_store_id"]) if item["official_store_id"] else None))
+
+
+COSTO_TP_LABELS = {"sin_costo": "sin costo TP", "no_leido": "no se pudo leer", "por_variacion": "por variación"}
+
+
+def _costo_tp(item: Mapping[str, Any]) -> str:
+    """The Costo TP of a TP store publication, the words when it has none; blank outside that store."""
+    cost = item.get("costo_tp")
+    if cost is None:
+        return ""
+    return _money(cost["amount"]) if cost["estado"] == "ok" else COSTO_TP_LABELS.get(cost["estado"], "")
 
 
 def _divergence(item: Mapping[str, Any]) -> str:
@@ -115,6 +129,11 @@ ITEM_COLUMNS: tuple[Column, ...] = (
     Column("Producto", lambda i, m: csv_text(i["link"]["descripcion"])),
     Column("SKU distinto", lambda i, m: _divergence(i)),
     Column("Precio", lambda i, m: _money(i["price"]["amount"])),
+    Column("Costo TP", lambda i, m: _costo_tp(i), margin=True, costos_tp=True),
+    Column(
+        "Moneda Costo TP", lambda i, m: _blank((i.get("costo_tp") or {}).get("currency")), margin=True, costos_tp=True
+    ),
+    Column("Markup sobre", lambda i, m: "Costo TP" if i.get("costo_tp") else "Costo SI", margin=True, costos_tp=True),
     Column("Markup actual", lambda i, m: _worst(i), margin=True),
     Column("Markup actual c/ SO", lambda i, m: _siso_worst(i), margin=True),
     Column("Ventas 7D", _metric(lambda m: m.windows["7d"]), sales=True),

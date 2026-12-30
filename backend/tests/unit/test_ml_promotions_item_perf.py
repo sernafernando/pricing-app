@@ -71,7 +71,7 @@ UNIT = UnitInputs(
 def header_reads(monkeypatch):
     """The store and mlwebhook reads of the header unit (Postgres-only SQL / another database)."""
 
-    def _fetch(db, item_ids=None, f=None):
+    def _fetch(db, item_ids=None, f=None, tp=None):
         # Any asked MLA is a publication of product 1 (the N-MLAs statement test prices many of them).
         return {mla: PublicationInputs(mla, replace(UNIT, item_id=mla), ()) for mla in item_ids or []}
 
@@ -372,9 +372,9 @@ class TestContextsForManyMlas:
         reads = []
         real = markup_service.fetch_inputs
 
-        def _counted(db, item_ids=None, f=None):
+        def _counted(db, item_ids=None, f=None, tp=None):
             reads.append(list(item_ids))
-            return real(db, item_ids=item_ids, f=f)
+            return real(db, item_ids=item_ids, f=f, tp=tp)
 
         monkeypatch.setattr(markup_service, "fetch_inputs", _counted)
         pricing.resolver_contextos_promos(world, [f"MLA{i}" for i in range(1, 11)])
@@ -383,7 +383,7 @@ class TestContextsForManyMlas:
         assert sorted(reads[0]) == sorted(f"MLA{i}" for i in range(1, 11))
 
     def test_a_failed_read_gives_no_context_and_never_raises(self, world, monkeypatch) -> None:
-        def _boom(db, item_ids=None, f=None):
+        def _boom(db, item_ids=None, f=None, tp=None):
             raise RuntimeError("store down")
 
         monkeypatch.setattr(markup_service, "fetch_inputs", _boom)
