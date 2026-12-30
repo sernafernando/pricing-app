@@ -137,7 +137,7 @@ SELL_CSV_HEADER = (
     "Markup c/ SO %",
 )
 # Coupon campaigns (ml-coupon-campaigns S5b): Total Gauss plus their aportes, and the markup with them.
-COUPON_CSV_HEADER = ("Ganancia con cupones", "Markup con cupones %")
+COUPON_CSV_HEADER = ("Total Gauss c/ SO y cupones", "Markup c/ SO y cupones %")
 TP_SOLO_DENY_KEYS = frozenset({"total_gauss", "sell_in_out", "cupones", "costo_si"})
 # The TP-Link user never reads "TP": the TP columns of its file carry neutral names.
 TP_SOLO_CSV_RENAMES = {"Costo TP": "Costo", "Total TP": "Total", "TP incompletas": "Incompletas"}
@@ -240,7 +240,7 @@ class BoardRow(BaseModel):
     costo_tp: Optional[float] = Field(default=None, exclude_if=lambda value: value is None)
     # Sell out (sell-in-sell-out T11; no sell in, Costo SI T5 PR B): only with `ml_metricas.ver_ganancia`.
     sell_in_out: Optional[SellInOutFigures] = None
-    # Coupon campaigns' aportes, Ganancia and Markup con cupones (ml-coupon-campaigns S5b): same gate as sell out.
+    # Coupon campaigns' aportes, total and markup c/ SO y cupones (ml-coupon-campaigns S5b): same gate as sell out.
     cupones: Optional[CuponesFigures] = None
     last_sale_at: Optional[datetime] = None
     ageing_days: Optional[int] = None
@@ -998,7 +998,7 @@ def _margin_gate(f: board.BoardFilter, can_see_margin: bool) -> board.BoardFilte
     """403 for a margin sort, filter or toggle without the canal's profit view (S6); the filter with the sell out
     figures (profit figures too) read only with it."""
     if can_see_margin:
-        # The coupon campaigns' aportes ("Ganancia / Markup con cupones", ml-coupon-campaigns S5b) go with sell out.
+        # The coupon campaigns' aportes ("... c/ SO y cupones", ml-coupon-campaigns S5b) go with sell out.
         return replace(f, sell_in_out=True, cupones=True)
     if f.restar_publicidad or f.sort in board.MARGIN_SORTS or "margen_cayendo" in f.alerts:
         raise HTTPException(

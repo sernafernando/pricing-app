@@ -1,8 +1,8 @@
 """Coupon campaigns in `GET /api/ml-metricas/board` and its CSV (ml-coupon-campaigns S4, S5b).
 
 Owner (corrected 2026-12-11): "hoy ya los restamos los cupones en cada operación, el problema es los cupones que nos
-pagan y esos hay que sumarlos". Total Gauss already has the seller-funded coupon taken off; "Ganancia con cupones" =
-Total Gauss + the coupon campaigns' aportes (income: they ADD), "Markup con cupones" from it. Profit figures: present
+pagan y esos hay que sumarlos". Total Gauss already has the seller-funded coupon taken off; "Total Gauss c/ SO y cupones" =
+Total Gauss + the coupon campaigns' aportes (income: they ADD), its markup from it. Profit figures: present
 only with `ml_metricas.ver_ganancia`, never for `tplink.solo`; "Costos TP" composes (a TP operation's profit is its
 TP one, the aporte added to it).
 
@@ -192,8 +192,11 @@ class TestWithTheProfitView:
         header, lines = _csv(client, admin_auth_headers)
         row = dict(zip(header, next(line for line in lines if "Router AX55" in line)))
 
-        assert header[header.index("Markup c/ SO %") + 1 :][:2] == ["Ganancia con cupones", "Markup con cupones %"]
-        assert (row["Total Gauss"], row["Ganancia con cupones"], row["Markup con cupones %"]) == (
+        assert header[header.index("Markup c/ SO %") + 1 :][:2] == [
+            "Total Gauss c/ SO y cupones",
+            "Markup c/ SO y cupones %",
+        ]
+        assert (row["Total Gauss"], row["Total Gauss c/ SO y cupones"], row["Markup c/ SO y cupones %"]) == (
             "30,00",
             "40,00",
             "40,00",
@@ -212,7 +215,7 @@ class TestWithoutTheProfitView:
         assert all(row["cupones"] is None for row in body["rows"])
         assert body["kpis"]["cupones"] is None
         header, _ = _csv(client, admin_auth_headers)
-        assert "Ganancia con cupones" not in header
+        assert "Total Gauss c/ SO y cupones" not in header
         for sort in ("total_gauss_cupones", "markup_cupones"):
             assert client.get(URL, params={"sort": sort}, headers=admin_auth_headers).status_code == 403
 
@@ -224,7 +227,7 @@ def test_tplink_solo_never_gets_them(client, admin_auth_headers, db, rol_admin, 
     body = _get(client, admin_auth_headers)
     assert body["rows"] and "cupones" not in _all_keys(body)
     header, _ = _csv(client, admin_auth_headers)
-    assert not {"Ganancia con cupones", "Markup con cupones %"} & set(header)
+    assert not {"Total Gauss c/ SO y cupones", "Markup c/ SO y cupones %"} & set(header)
     for sort in ("total_gauss_cupones", "markup_cupones"):
         assert client.get(URL, params={"sort": sort}, headers=admin_auth_headers).status_code == 422
 
@@ -254,7 +257,7 @@ def _real_sale(db, product, mla, *, coupon_fee: str) -> int:
 
 class TestThroughTheRealOrderMetricsPath:
     """verify-2645: with a real `coupon_fee` of 20, Total Gauss is already net of it (subtracted once) and Ganancia
-    con cupones is that Total Gauss plus the coupon aporte."""
+    con cupones is that Total Gauss (no sell out here) plus the coupon aporte."""
 
     @pytest.fixture(autouse=True)
     def _sales(self, db, rol_admin, cupones):

@@ -51,7 +51,7 @@ function renderRow(cupones, onSort = () => {}) {
 
 const cell = (id) => document.querySelector(`td[data-col-id="${id}"]`);
 
-describe('BoardTable: Ganancia and Markup con cupones', () => {
+describe('BoardTable: total and markup c/ SO y cupones', () => {
   it('shows Total Gauss plus the aportes and the markup with them', () => {
     renderRow(CUPONES);
 
@@ -73,7 +73,7 @@ describe('BoardTable: Ganancia and Markup con cupones', () => {
 
     expect(BOARD_SORT_KEYS.has('total_gauss_cupones')).toBe(true);
     expect(BOARD_SORT_KEYS.has('markup_cupones')).toBe(true);
-    for (const label of ['Ganancia con cupones', 'Markup con cupones']) {
+    for (const label of ['Total c/ SO y cupones', 'Markup c/ SO y cupones']) {
       const header = [...document.querySelectorAll('th')].find((th) => th.textContent.includes(label));
       fireEvent.click(header.querySelector('button') ?? header);
     }
