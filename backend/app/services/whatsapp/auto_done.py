@@ -16,13 +16,13 @@ import logging
 from datetime import UTC, datetime, timedelta
 from typing import Optional
 
-from sqlalchemy import exists, func, not_, select
-from sqlalchemy.orm import Session
+from sqlalchemy import exists, func, not_, or_, select
+from sqlalchemy.orm import Session, aliased
 
 from app.core.constants import get_system_user_id
 from app.models.auditoria import Auditoria, TipoAccion, de_entidad
 from app.models.crm_clasificacion import NO_CORRESPONDIA, WHATSAPP, CrmClasificacion
-from app.models.whatsapp import WhatsappChat, WhatsappMessage
+from app.models.whatsapp import WhatsappChat, WhatsappEnvio, WhatsappMessage
 from app.services import crm_actividad as actividad
 from app.services.crm_clasificaciones import _ahora_de_la_base, _tomar_chat, auditar_cierre, fila_del_chat
 from app.services.whatsapp.closing import is_closing, leaves_pending
@@ -134,9 +134,28 @@ def _applied_at(db: Session, chat: WhatsappChat) -> datetime:
     return max(_utc(t) for t in (_ahora_de_la_base(db), chat.last_inbound_at, stored) if t is not None)
 
 
+def _by_another_line(chat: WhatsappChat):
+    """A send of this chat by another line, since the last message of ours the chat itself holds."""
+    E, sent = WhatsappEnvio, aliased(WhatsappMessage)
+    own = select(func.max(M.ts)).where(M.chat_id == chat.id, M.from_me.is_(True)).scalar_subquery()
+    return (
+        select(E.id)
+        .outerjoin(sent, sent.id == E.mensaje_id)
+        .where(
+            E.chat_id == chat.id,
+            E.via_phone_id.is_not(None),
+            E.estado == "enviado",
+            or_(own.is_(None), func.coalesce(sent.ts, E.created_at) >= own),
+        )
+        .limit(1)
+    )
+
+
 def _only_closed(db: Session, chat: WhatsappChat) -> bool:
     """Everything the customer wrote since our last message is a closing, and what we wrote before asked and
-    promised nothing."""
+    promised nothing. Never when our last answer left by another line (a lent chat): it is not among these messages."""
+    if db.scalar(_by_another_line(chat)) is not None:
+        return False
     theirs = db.scalars(
         select(M)
         .where(M.chat_id == chat.id, M.from_me.is_(False), M.ts >= chat.last_outbound_at)

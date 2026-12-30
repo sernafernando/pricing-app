@@ -102,12 +102,14 @@ from app.services.ml_daily_metrics.kpi_strip import (
     build_board_kpis,
     build_kpis,
     build_sin_iva_kpis,
+    kpi_cupones_tp_of,
     cupones_of,
     round_money,
     round_pp,
     sell_in_out_of,
 )
 from app.services import cliente_contacto, pm_scope
+from app.services.permisos_modulos import PERMISO_ML_ADS_CUPONES
 from app.services.permisos_service import PermisosService
 from app.services.product_facets import ProductFacetOptions
 from app.services.tiendas_oficiales import TPLINK_CLAVE, StoreClaveNotConfigured, require_store_ids_for_clave
@@ -1178,6 +1180,7 @@ def build_board_response(
     scope_pairs: Optional[Sequence[Tuple[str, str]]],
     margen_base: bool = False,
     tp_solo: bool = False,
+    tp_cupones: bool = False,
 ) -> BoardResponse:
     """Everything the board endpoint answers, in a FIXED number of SQL
     statements (see `board` module docstring): the page, the KPIs over the
@@ -1186,10 +1189,11 @@ def build_board_response(
 
     `scope_pairs` is required: callers must choose the visibility explicitly
     (`None` = full view, `[]` = nothing, a list = only those pairs). `margen_base`: see `_margen_base`; `tp_solo`: the
-    rows and the strip carry the TP cost (`_costo_tp`)."""
+    rows and the strip carry the TP cost (`_costo_tp`); `tp_cupones`: that strip carries its coupons too
+    (`_board_kpis`)."""
     base = can_see_margin or margen_base
     grouped = f.group_by == "group"
-    with board.Board(db, f, scope_pairs=scope_pairs) as b:
+    with board.Board(db, f, scope_pairs=scope_pairs, compare_coupons=True) as b:
         kpis = b.kpis()
         facets = b.facets()
         if grouped:
@@ -1224,7 +1228,7 @@ def build_board_response(
         offset=offset,
         can_see_margin=base,
         refreshed_at=board.refreshed_at(db),
-        kpis=_board_kpis(kpis, can_see_margin, base, tp_solo=tp_solo),
+        kpis=_board_kpis(kpis, can_see_margin, base, tp_solo=tp_solo, tp_cupones=tp_cupones),
         facets=_facets(facets, can_see_margin),
         rows=[
             _row_out(
@@ -1258,15 +1262,23 @@ def build_board_response(
     return BoardFueraResponse.model_validate(body)
 
 
-def _board_kpis(k: board.Kpis, can_see_margin: bool, base: bool, tp_solo: bool = False) -> BoardKpisWithAds:
+def _board_kpis(
+    k: board.Kpis, can_see_margin: bool, base: bool, tp_solo: bool = False, tp_cupones: bool = False
+) -> BoardKpisWithAds:
     """The KPI strip; with the base margin only (`_margen_base`), Total Gauss and markup and nothing else of the
-    profit view; for `tplink.solo`, its TP cost too (`_costo_tp`)."""
+    profit view; for `tplink.solo`, its TP cost too (`_costo_tp`), and its coupons only with their permission
+    (`tp_cupones`; its own profit figures need no other, `_viewer`): figures over Total TP of its own (`kpi_cupones_tp_of`), as `cupones` is on the Gauss basis with the
+    sell out and never reaches it (`TP_SOLO_DENY_KEYS`)."""
     out = build_board_kpis(k, can_see_margin)
     if base and not can_see_margin:
         figures = build_kpis(k, True)
         out = out.model_copy(update={"total_gauss": figures.total_gauss, "markup": figures.markup})
     if tp_solo:
         out = out.model_copy(update={"costo_tp": _costo_tp(k)})
+        if tp_cupones:
+            out = out.model_copy(update={"cupones_tp": kpi_cupones_tp_of(k)})
+        elif out.total_tp is not None:
+            out = out.model_copy(update={"total_tp": out.total_tp.model_copy(update={"con_cupones": None})})
     return out
 
 
@@ -1359,6 +1371,7 @@ def get_board(
         scope_pairs=scope_pairs,
         margen_base=_margen_base(db, current_user, tp_solo, f.canal, can_see_margin),
         tp_solo=tp_solo,
+        tp_cupones=tp_solo and PermisosService(db).tiene_permiso(current_user, PERMISO_ML_ADS_CUPONES),
     )
     if tp_solo:
         return _tp_solo_response(response)

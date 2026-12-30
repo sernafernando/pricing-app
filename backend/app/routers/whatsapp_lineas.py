@@ -30,6 +30,7 @@ from app.schemas.whatsapp_lineas import (
 from app.services import whatsapp_lineas as servicio
 from app.services.cliente_contacto import ContactoError
 from app.services.permisos_service import verificar_permiso
+from app.services.whatsapp.live import publish_line_covers
 from app.services.whatsapp_accesos import lector_de
 
 router = APIRouter(prefix="/whatsapp", tags=["whatsapp"])
@@ -100,6 +101,7 @@ def precargar_familiares(
         r = servicio.precargar(db, usuario, phone_id, datos.numeros, es_config=verificar_permiso(db, usuario, CONFIG))
     except ContactoError as error:
         raise _rechazo(error) from error
+    publish_line_covers(db, phone_id)
     return PrecargaOut(**r)
 
 
@@ -165,9 +167,11 @@ def borrar_familiar(
 def _marcar(db: Session, usuario: Usuario, chat_id: int, familiar: bool) -> MarcaOut:
     lector = lector_de(db, usuario)
     try:
-        return MarcaOut(familiar=servicio.marcar(db, usuario, lector, chat_id, familiar))
+        marca = MarcaOut(familiar=servicio.marcar(db, usuario, lector, chat_id, familiar))
     except ContactoError as error:
         raise _rechazo(error) from error
+    publish_line_covers(db, servicio.line_of_chat(db, chat_id))  # who covers the line loses the chat at once
+    return marca
 
 
 @router.post("/chats/{chat_id}/familiar", response_model=MarcaOut)

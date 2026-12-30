@@ -1,10 +1,14 @@
 """Send a text from the inbox (W1; handoffs/whatsapp-vendedores-plan.md Design §1, B6 of waha-bandeja-plan.md).
 
-Owner (09/12): "Por default debería responder con el número al cuál le llegó el mensaje". The line is never chosen:
-the session is the chat's own phone and the recipient is the chat's `jid`.
+Owner (09/12): "Por default debería responder con el número al cuál le llegó el mensaje". The line is never chosen by
+the browser: the session is the chat's own phone and the recipient is the chat's `jid`.
 
-Who may send: `whatsapp.responder` (checked by the router) on the shared line or the user's own line. Never through a
-read-only grant nor `whatsapp.ver_todas_lineas`, never the WAHA `test` session, never an inactive phone.
+Who may send (`route`, the one write rule): `whatsapp.responder` (checked by the router) on the shared line, the user's
+own line, or a chat of a colleague he covers with a live loan that answers (owner 30/12). Such a loan may answer by
+another line, one the user already writes on: the message leaves from it, is stored in its own chat with that number,
+and the lent chat shows it too (`WhatsappEnvio.via_phone_id`). When that line is no good any more nothing is sent; the
+line never changes by itself. Never through a read-only loan nor `whatsapp.ver_todas_lineas`, never the WAHA `test`
+session, never an inactive phone.
 Idempotent by `client_id` (`whatsapp_envios`): a sent one returns its first result; one that surely never left
 (WAHA unreachable or a 4xx) may send again, claimed by a conditional UPDATE so two retries at once send once; any
 other failure may have gone out, so it is `incierto` and never resent by itself (the user checks the chat and sends
@@ -34,12 +38,12 @@ from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.core.database import release_connection
 from app.models.auditoria import Auditoria, TipoAccion, de_entidad
-from app.models.whatsapp import WhatsappChat, WhatsappEnvio, WhatsappMessage, WhatsappPhone
+from app.models.whatsapp import WhatsappAccesoCliente, WhatsappChat, WhatsappEnvio, WhatsappMessage, WhatsappPhone
 from app.models.usuario import Usuario
 from app.services.cliente_contacto import ContactoError, DatosCliente, datos_clientes
 from app.services import whatsapp_media
-from app.services.whatsapp_accesos import Lector, visible
-from app.services.whatsapp_bandeja import Mensaje, _citados, _linea_util, _mensaje, mensaje_legible
+from app.services.whatsapp_accesos import Lector, es_familiar, loan_for, loans_of, usable, visible, writes_on
+from app.services.whatsapp_bandeja import Mensaje, _citados, _mensaje, mensaje_legible
 from app.services.whatsapp.live import Changes, publish_changes
 from app.services.whatsapp.numero import rechazo
 from app.services.whatsapp.tarjetas import TIPO_UNA, TIPO_VARIAS
@@ -143,21 +147,54 @@ def _resultado(envio: WhatsappEnvio, repetido: bool = False) -> Resultado:
     return Resultado(envio.id, envio.client_id, envio.estado, envio.waha_id, envio.mensaje_id, repetido)
 
 
-def motivo_sin_escritura(db: Session, phone: WhatsappPhone, sm_id: Optional[int]) -> Optional[ContactoError]:
-    """Why a user (GBP vendedor `sm_id`) may not send on line `phone`, None when he may. The one write check of the
-    send and of the chat detail's `puede_responder`, so the two never disagree (`whatsapp.responder` apart).
-    409: the line is inactive or the WAHA test session (the inbox's own `_linea_util`, any case). 403: another
-    seller's own line; reading it (a grant, `whatsapp.ver_todas_lineas`) never lets anyone write."""
-    if not db.query(WhatsappPhone.id).filter(WhatsappPhone.id == phone.id, _linea_util()).scalar():
+def motivo_sin_escritura(phone: WhatsappPhone, sm_id: Optional[int]) -> Optional[ContactoError]:
+    """Why a user (GBP vendedor `sm_id`) may not send on line `phone` by himself, with no loan; None when he may.
+    409: the line is inactive or the WAHA test session (any case). 403: another seller's own line; reading it (a loan,
+    `whatsapp.ver_todas_lineas`) does not let anyone write by itself."""
+    if not usable(phone):
         return ContactoError("Esta línea de WhatsApp no está activa para enviar mensajes", status=409)
-    if phone.sm_id is not None and phone.sm_id != sm_id:
+    if not writes_on(phone, sm_id):
         return ContactoError("Solo podés responder desde la línea compartida o desde tu línea", status=403)
     return None
 
 
-def _chat_y_linea(db: Session, usuario: Any, lector: Lector, chat_id: int) -> tuple[WhatsappChat, WhatsappPhone]:
-    """The chat and its line, if this user may send there. 404: no such chat, not an inbox chat (a group or a chat
-    without a number) or not one this user reads; then `motivo_sin_escritura`."""
+@dataclass(frozen=True)
+class Route:
+    """How this user writes to a chat: the line it leaves by, and the loan that lets him when the chat's own line is
+    not his. `refusal`: why he may not (then nothing is sent). With a loan and a refusal, the loan is an answering one
+    whose other line is no good now: the chat is still his to cover."""
+
+    phone: WhatsappPhone
+    loan: Optional[WhatsappAccesoCliente] = None
+    refusal: Optional[ContactoError] = None
+
+
+def route(db: Session, usuario: Any, chat: WhatsappChat, received: WhatsappPhone) -> Route:
+    """The one write rule: of every send, the edit, "Listo" and the chat detail's `puede_responder`, so they never
+    disagree (`whatsapp.responder` apart). `chat`: one this user reads (checked by the caller); `received`: its line."""
+    refusal = motivo_sin_escritura(received, usuario.sm_id)
+    # A loan opens somebody else's line, never one that is off.
+    if refusal is None or not usable(received):
+        return Route(received, refusal=refusal)
+    loan = loan_for(loans_of(db, usuario.id, usuario.sm_id, [received.id]), received.id, chat.cust_id)
+    if loan is None or not loan.puede_responder:
+        return Route(received, refusal=refusal)
+    if loan.responder_phone_id is None:
+        return Route(received, loan)
+    other = db.get(WhatsappPhone, loan.responder_phone_id)
+    # A familiar of that line is a chat nobody but its owner knows of: refused like any other reason, never named.
+    if motivo_sin_escritura(other, usuario.sm_id) is not None or es_familiar(db, other.id, chat.peer_phone):
+        why = (
+            f"Este chat se responde con la línea {other.label}, que ahora no podés usar: no se envía nada. "
+            "Pedile a quien te lo prestó que elija otra"
+        )
+        return Route(other, loan, ContactoError(why, status=409))
+    return Route(other, loan)
+
+
+def _leer_chat(db: Session, lector: Lector, chat_id: int) -> tuple[WhatsappChat, WhatsappPhone]:
+    """The chat and its line. 404: no such chat, not an inbox chat (a group or a chat without a number) or not one
+    this user reads."""
     fila = (
         db.query(WhatsappChat, WhatsappPhone)
         .join(WhatsappPhone, WhatsappPhone.id == WhatsappChat.phone_id)
@@ -171,11 +208,59 @@ def _chat_y_linea(db: Session, usuario: Any, lector: Lector, chat_id: int) -> tu
     )
     if fila is None:
         raise ContactoError("Chat no encontrado", status=404)
-    chat, phone = fila
-    motivo = motivo_sin_escritura(db, phone, usuario.sm_id)
+    return tuple(fila)
+
+
+def _chat_y_linea(db: Session, usuario: Any, lector: Lector, chat_id: int) -> tuple[WhatsappChat, WhatsappPhone]:
+    """The chat and its line, if this user writes there by himself, with no loan (404/403/409)."""
+    chat, phone = _leer_chat(db, lector, chat_id)
+    motivo = motivo_sin_escritura(phone, usuario.sm_id)
     if motivo is not None:
         raise motivo
     return chat, phone
+
+
+def chat_and_route(
+    db: Session, usuario: Any, lector: Lector, chat_id: int
+) -> tuple[WhatsappChat, WhatsappPhone, Route]:
+    """The chat, the line it is on and how this user writes to it. 404 as `_leer_chat`, 403/409 as `route`."""
+    chat, received = _leer_chat(db, lector, chat_id)
+    way = route(db, usuario, chat, received)
+    if way.refusal is not None:
+        raise way.refusal
+    return chat, received, way
+
+
+def _chat_on(db: Session, phone_id: int, numero: str) -> Optional[WhatsappChat]:
+    """The 1:1 chat with this number on a line, if there is one."""
+    return (
+        db.query(WhatsappChat)
+        .filter(WhatsappChat.phone_id == phone_id, WhatsappChat.peer_phone == numero, WhatsappChat.is_group.is_(False))
+        .order_by(WhatsappChat.id)
+        .first()
+    )
+
+
+def _get_chat_on(db: Session, phone_id: int, chat: WhatsappChat) -> WhatsappChat:
+    """`_chat_on` for the number of `chat`, created when that line had never talked to it (keyed as the reconcile
+    does, by the number)."""
+    existing = _chat_on(db, phone_id, chat.peer_phone)
+    if existing is not None:
+        return existing
+    new = WhatsappChat(
+        phone_id=phone_id,
+        chat_key=chat.peer_phone,
+        jid=f"{chat.peer_phone}@c.us",
+        peer_phone=chat.peer_phone,
+        contact_name=chat.contact_name,
+        is_group=False,
+    )
+    try:
+        with db.begin_nested():  # the webhook may bring the same chat meanwhile
+            db.add(new)
+    except IntegrityError:
+        return db.query(WhatsappChat).filter_by(phone_id=phone_id, chat_key=chat.peer_phone).one()
+    return new
 
 
 def _waha_id(answer: dict[str, Any]) -> Optional[str]:
@@ -198,8 +283,7 @@ def _guardar_mensaje(
     existente = db.query(WhatsappMessage.id).filter(WhatsappMessage.waha_id == waha_id).scalar()
     if existente is not None:  # the reconcile got there first
         return existente
-    ts = answer.get("timestamp")
-    cuando = datetime.fromtimestamp(int(ts), UTC) if isinstance(ts, (int, float)) and ts > 0 else datetime.now(UTC)
+    cuando = _sent_at(answer)
     ack = answer.get("ack")
     kind = adjunto.kind if adjunto else "conversation"
     if contactos:
@@ -231,6 +315,20 @@ def _guardar_mensaje(
     return mensaje.id
 
 
+def answered(chat: WhatsappChat, cuando: datetime) -> None:
+    """Our last message to this chat: also a lent one's that left by another line (owner 30/12: it leaves "Sin responder"
+    by itself, and comes back when the customer writes there again)."""
+    actual = _aware(chat.last_outbound_at)
+    if actual is None or actual < cuando:
+        chat.last_outbound_at = cuando
+
+
+def _sent_at(answer: dict[str, Any]) -> datetime:
+    """WhatsApp's own time of a send, the one the customer's messages come with; now when it did not say."""
+    ts = answer.get("timestamp")
+    return datetime.fromtimestamp(int(ts), UTC) if isinstance(ts, (int, float)) and ts > 0 else datetime.now(UTC)
+
+
 def _no_salio(error: WahaError) -> bool:
     return error.kind in _NO_SALIO or (error.status is not None and 400 <= error.status < 500)
 
@@ -239,13 +337,20 @@ def _aware(cuando: Optional[datetime]) -> Optional[datetime]:
     return cuando.replace(tzinfo=UTC) if cuando is not None and cuando.tzinfo is None else cuando
 
 
-def _reclamar(db: Session, envio: WhatsappEnvio, texto: str) -> bool:
-    """Move an `error` send back to `pendiente` with one conditional UPDATE: True only for the request that did it."""
+def _reclamar(db: Session, envio: WhatsappEnvio, texto: str, via_phone_id: Optional[int] = None) -> bool:
+    """Move an `error` send back to `pendiente` with one conditional UPDATE: True only for the request that did it.
+    It leaves by the line of now, which may not be the one of the first try."""
     filas = (
         db.query(WhatsappEnvio)
         .filter(WhatsappEnvio.id == envio.id, WhatsappEnvio.estado == "error")
         .update(
-            {"estado": "pendiente", "texto": texto, "error": None, "updated_at": datetime.now(UTC)},
+            {
+                "estado": "pendiente",
+                "texto": texto,
+                "error": None,
+                "via_phone_id": via_phone_id,
+                "updated_at": datetime.now(UTC),
+            },
             synchronize_session=False,
         )
     )
@@ -336,15 +441,20 @@ def cliente_de_otro_vendedor(
     return (vendedor.nombre or f"Vendedor {vendedor.sm_id}") if activo else None
 
 
-def _cita(db: Session, chat: WhatsappChat, cita_id: Optional[int]) -> Optional[str]:
-    """The WhatsApp id of the quoted message (sent as WAHA's `reply_to`): only a stored message of this same chat."""
+def _cita(db: Session, chat: Optional[WhatsappChat], cita_id: Optional[int], *, other_line: bool) -> Optional[str]:
+    """The WhatsApp id of the quoted message (sent as WAHA's `reply_to`): only a stored message of the chat it is
+    written to. `other_line`: the lent chat's own messages do not exist on the line it leaves by."""
     if cita_id is None:
         return None
     waha_id = (
         db.query(WhatsappMessage.waha_id)
         .filter(WhatsappMessage.id == cita_id, WhatsappMessage.chat_id == chat.id)
         .scalar()
+        if chat is not None
+        else None
     )
+    if not waha_id and other_line:
+        raise ContactoError("Respondés desde otra línea: ahí no se puede citar un mensaje de este chat", status=422)
     if not waha_id:
         raise ContactoError("El mensaje citado no es de este chat", status=422)
     return waha_id
@@ -367,10 +477,11 @@ def _registrar(
     adjunto: Optional[Adjunto] = None,
     reenvio_de: Optional[int] = None,
     tarjetas: Optional[Tarjetas] = None,
+    via_phone_id: Optional[int] = None,
 ):
     """Record the send as `pendiente` before WAHA is called; None when another request holds it (409)."""
     if envio is not None:
-        return envio if _reclamar(db, envio, texto) else None
+        return envio if _reclamar(db, envio, texto, via_phone_id) else None
     envio = WhatsappEnvio(
         client_id=client_id,
         chat_id=chat.id,
@@ -381,6 +492,7 @@ def _registrar(
         media_mimetype=adjunto.mimetype if adjunto else "text/vcard" if tarjetas else None,
         media_nombre=adjunto.nombre[:255] if adjunto else None,
         reenvio_de_mensaje_id=reenvio_de,
+        via_phone_id=via_phone_id,
         estado="pendiente",
         updated_at=datetime.now(UTC),
     )
@@ -409,15 +521,20 @@ def enviar_texto(
     reenvio_de: Optional[int] = None,
     tarjetas: Optional[Tarjetas] = None,
 ) -> Resultado:
-    """Send `texto` to chat `chat_id` from its own line; with `adjunto`, the file with `texto` as its caption (may
+    """Send `texto` to chat `chat_id` from its own line, or by the other line of the loan that covers it (`route`);
+    with `adjunto`, the file with `texto` as its caption (may
     be empty); with `tarjetas`, those contact cards and no text (`services/whatsapp/contactos`). `reenvio_de`: the
     message a forward re-sends (recorded and audited). Raises `ContactoError` (404/403/409/502/503/504). Commits.
     A `client_id` replays only for the same user, chat, text, quote and file; any other reuse is 409 and sends nothing.
     Another seller's customer on the shared line raises `ClienteAjeno` (409, nothing recorded) unless confirmed.
     `al_enviar(envio)`: runs once the text went out, in the same transaction as the envío turning `enviado` (W4
     records its hand-off there); never on a replay nor a failure."""
-    chat, phone = _chat_y_linea(db, usuario, lector, chat_id)
-    reply_to = _cita(db, chat, cita_id)
+    chat, received, way = chat_and_route(db, usuario, lector, chat_id)
+    phone = way.phone
+    via_phone_id = phone.id if phone.id != received.id else None
+    # The chat it is written to: this one, or the same number's on the other line (None: they never talked there).
+    target = chat if via_phone_id is None else _chat_on(db, phone.id, chat.peer_phone)
+    reply_to = _cita(db, target, cita_id, other_line=via_phone_id is not None)
 
     envio = db.query(WhatsappEnvio).filter(WhatsappEnvio.client_id == client_id).first()
     otro = (chat.id, usuario.id, texto, reply_to, _huella(adjunto, tarjetas))
@@ -438,11 +555,13 @@ def enviar_texto(
         db.commit()
     if envio is not None and envio.estado == "incierto":
         raise EnvioIncierto(409)
-    ajeno = cliente_de_otro_vendedor(db, usuario.sm_id, chat.cust_id, phone)
+    ajeno = cliente_de_otro_vendedor(db, usuario.sm_id, chat.cust_id, received)
     if ajeno and not confirmar_cliente_ajeno:
         raise ClienteAjeno(ajeno)  # before the client_id is claimed: the same one + the flag sends
 
-    session, jid = phone.session, chat.jid  # read now: no query (nor pooled connection) while WAHA answers
+    loan_id = way.loan.id if way.loan is not None else None
+    # read now: no query (nor pooled connection) while WAHA answers
+    session, jid = phone.session, target.jid if target else f"{chat.peer_phone}@c.us"
     linea = copia_de_linea(phone)
     contactos = None
     if tarjetas is not None:
@@ -452,7 +571,9 @@ def enviar_texto(
     # before anything is recorded: an unconfigured WAHA leaves nothing behind. A file may take a while to upload.
     waha = sender or (_sender(timeout=120.0) if adjunto else _sender())
     try:
-        envio = _registrar(db, envio, usuario, chat, texto, client_id, reply_to, adjunto, reenvio_de, tarjetas)
+        envio = _registrar(
+            db, envio, usuario, chat, texto, client_id, reply_to, adjunto, reenvio_de, tarjetas, via_phone_id
+        )
         if envio is None:
             raise ContactoError("Ese mensaje se está enviando", status=409)
         envio.cliente_ajeno_confirmado_por = usuario.id if ajeno else None
@@ -495,7 +616,10 @@ def enviar_texto(
             logger.error("whatsapp envio %s: sent, but caching its file failed (%s)", envio.id, type(error).__name__)
     if envio.waha_id:
         try:
-            envio.mensaje_id = _guardar_mensaje(db, chat, texto, envio.waha_id, answer, reply_to, adjunto, contactos)
+            guardado_en = chat if via_phone_id is None else _get_chat_on(db, via_phone_id, chat)
+            envio.mensaje_id = _guardar_mensaje(
+                db, guardado_en, texto, envio.waha_id, answer, reply_to, adjunto, contactos
+            )
         except Exception as error:  # noqa: BLE001 - the reconcile stores the message within 5 minutes anyway
             # the error type only: a database error's text may carry the INSERT's parameters (the customer's text)
             logger.error("whatsapp envio %s: sent, but storing its copy failed (%s)", envio.id, type(error).__name__)
@@ -504,6 +628,8 @@ def enviar_texto(
             envio.waha_id = _waha_id(answer)
             envio.cliente_ajeno_confirmado_por = usuario.id if ajeno else None
     envio.estado, envio.updated_at = "enviado", datetime.now(UTC)
+    if via_phone_id is not None:
+        answered(chat, _sent_at(answer))
     if al_enviar is not None:
         al_enviar(envio)
     db.add(
@@ -522,14 +648,17 @@ def enviar_texto(
                 **({"adjunto": {"mimetype": adjunto.mimetype, "bytes": len(adjunto.datos)}} if adjunto else {}),
                 **({"contactos": len(contactos)} if contactos else {}),  # how many: never whose
                 **({"reenvio_de": reenvio_de} if reenvio_de else {}),
+                **({"prestamo_id": loan_id} if loan_id else {}),
+                **({"via_otra_linea": True} if via_phone_id else {}),
             },
         )
     )
     db.commit()
     resultado = _resultado(envio)
     if resultado.mensaje_id is not None:
-        changes = Changes()
-        changes.add(chat_id, resultado.mensaje_id, new=True)
+        changes = Changes()  # by the chat it is stored in: a lent chat that shows it is told by `publish_changes`
+        en = db.query(WhatsappMessage.chat_id).filter(WhatsappMessage.id == resultado.mensaje_id).scalar()
+        changes.add(en, resultado.mensaje_id, new=True)
         publish_changes(db, changes)
     return resultado
 
@@ -543,15 +672,16 @@ def mensaje(db: Session, mensaje_id: int) -> Mensaje:
 def enviados_por(db: Session, chat_id: int, mensaje_ids: list[int]) -> dict[int, dict[str, Any]]:
     """Who sent each of these messages from Pricing (owner L4: "el nombre de quién lo mandó"), by message id, in ONE
     query for the whole page: a sent envío pointing at the message, or carrying its WhatsApp id (a copy the
-    reconcile stored after a 202). Messages sent from the phone and the customer's are absent."""
+    reconcile stored after a 202). Messages sent from the phone and the customer's are absent. `chat_id`: the chat
+    that shows them, a lent one included for what left by another line."""
     if not mensaje_ids:
         return {}
     E, M = WhatsappEnvio, WhatsappMessage
     filas = (
         db.query(M.id, Usuario.id, Usuario.nombre, Usuario.username)
-        .join(E, and_(E.chat_id == M.chat_id, E.estado == "enviado", or_(E.mensaje_id == M.id, E.waha_id == M.waha_id)))
+        .join(E, and_(E.estado == "enviado", or_(E.mensaje_id == M.id, E.waha_id == M.waha_id)))
         .join(Usuario, Usuario.id == E.usuario_id)
-        .filter(M.chat_id == chat_id, M.id.in_(mensaje_ids), M.from_me.is_(True))
+        .filter(or_(M.chat_id == chat_id, E.chat_id == chat_id), M.id.in_(mensaje_ids), M.from_me.is_(True))
     )
     return {
         mid: {"usuario_id": uid, "nombre": nombre or username or f"Usuario {uid}"}

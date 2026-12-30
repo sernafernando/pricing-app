@@ -15,7 +15,8 @@ from typing import Any, Optional, Sequence
 from sqlalchemy.orm import Session
 
 from app.core.sse import sse_publish_any_process
-from app.services.whatsapp_bandeja import readers_by_user
+from app.services.whatsapp_accesos import borrowers
+from app.services.whatsapp_bandeja import lent_chats_showing, readers_by_user
 
 logger = logging.getLogger(__name__)
 
@@ -84,12 +85,36 @@ def publish_access_changed(user_id: int) -> None:
     sse_publish_any_process(CHANNEL, {"resync": True}, usuario_id=user_id)  # never raises
 
 
+def publish_line_covers(db: Session, phone_id: int) -> None:
+    """What whoever covers this line may read changed (a number was marked as familiar): the same notice, naming no
+    chat. Call it after the commit; best-effort, like `publish_changes`."""
+    try:
+        for user_id in borrowers(db, phone_id):
+            publish_access_changed(user_id)
+    except Exception as error:  # noqa: BLE001 - see `publish_changes`
+        logger.warning("whatsapp live: could not tell who covers a line (%s)", type(error).__name__)
+        db.rollback()
+
+
+def _in_lent_chats(db: Session, changes: Changes) -> Changes:
+    """`changes` plus the lent chats that show some of those messages: the ones answered by another line."""
+    seen = {m: new for messages in changes.by_chat.values() for m, new in messages.items()}
+    rows = lent_chats_showing(db, list(seen))
+    if not rows:
+        return changes
+    everything = Changes({chat_id: dict(messages) for chat_id, messages in changes.by_chat.items()})
+    for chat_id, message_id in rows:
+        everything.add(chat_id, message_id, new=seen[message_id])
+    return everything
+
+
 def publish_changes(db: Session, changes: Changes) -> None:
     """Call it after the commit. Best-effort: the message is stored already, so a failure here is logged (its type
     only) and never reaches the caller; the browser catches up on its next connection."""
     if not changes:
         return
     try:
+        changes = _in_lent_chats(db, changes)
         for user_id, chat_ids in readers_by_user(db, list(changes.by_chat)).items():
             sse_publish_any_process(CHANNEL, _payload(changes, chat_ids), usuario_id=user_id)  # never raises
     except Exception as error:  # noqa: BLE001 - see above

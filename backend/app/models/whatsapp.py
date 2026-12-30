@@ -15,6 +15,7 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    false,
     func,
     text,
     true,
@@ -160,17 +161,20 @@ class WhatsappNumeroInterno(Base):
 
 
 class WhatsappAccesoCliente(Base):
-    """A read-only grant (owner L-owner-0312-2: "a menos que le autorice el historial de un cliente ... en solo
-    lectura"): `usuario_id` reads customer `cust_id`'s linked chats on line `phone_id`, a seller's own line, between
-    `desde` and `hasta` (None = until revoked). Never lets anyone send. Granted by the line's owner or
-    `whatsapp.config`; granting and revoking are audited."""
+    """A loan, to cover a colleague: between `desde` and `hasta` (None = until revoked), `usuario_id` reads on line
+    `phone_id`, a seller's own, the chats linked to customer `cust_id`, or the whole line when it is NULL (owner 30/12).
+    `puede_responder`: they answer too, from that line or by `responder_phone_id`; the rows from before are read-only.
+    Lent by the line's owner, `whatsapp.prestar` or `whatsapp.config`; lending and taking away are audited."""
 
     __tablename__ = "whatsapp_accesos_cliente"
 
     id = Column(Integer, primary_key=True)
     usuario_id = Column(Integer, ForeignKey("usuarios.id", ondelete="CASCADE"), nullable=False)
-    cust_id = Column(Integer, nullable=False)
+    cust_id = Column(Integer, nullable=True)
     phone_id = Column(Integer, ForeignKey("whatsapp_phones.id", ondelete="CASCADE"), nullable=False)
+    puede_responder = Column(Boolean, nullable=False, default=False, server_default=false())
+    # The line the answers leave by, when it is not the lent one; checked again on every send.
+    responder_phone_id = Column(Integer, ForeignKey("whatsapp_phones.id"), nullable=True)
     motivo = Column(String(200), nullable=True)
     otorgado_por = Column(Integer, ForeignKey("usuarios.id", ondelete="SET NULL"), nullable=True)
     desde = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
@@ -188,6 +192,14 @@ class WhatsappAccesoCliente(Base):
             unique=True,
             postgresql_where=text("revocado_at IS NULL"),
             sqlite_where=text("revocado_at IS NULL"),
+        ),
+        Index(  # the same for a whole line: NULL customers never collide in the index above
+            "uq_whatsapp_accesos_linea_vigente",
+            "usuario_id",
+            "phone_id",
+            unique=True,
+            postgresql_where=text("cust_id IS NULL AND revocado_at IS NULL"),
+            sqlite_where=text("cust_id IS NULL AND revocado_at IS NULL"),
         ),
         Index("ix_whatsapp_accesos_cliente_cust_phone", "cust_id", "phone_id"),
     )
@@ -222,11 +234,20 @@ class WhatsappEnvio(Base):
     reenvio_de_mensaje_id = Column(
         BigInteger, ForeignKey("whatsapp_messages.id", ondelete="SET NULL"), nullable=True, index=True
     )
+    # The line it left by when it was not `chat_id`'s own (a lent chat answered by another line): the message is stored
+    # in that line's chat with the same number, and the lent chat shows it too.
+    via_phone_id = Column(Integer, ForeignKey("whatsapp_phones.id"), nullable=True)
     created_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
     updated_at = Column(DateTime(timezone=True), nullable=True)
 
     __table_args__ = (
         CheckConstraint("estado IN ('pendiente', 'enviado', 'error', 'incierto')", name="ck_whatsapp_envios_estado"),
+        Index(
+            "ix_whatsapp_envios_via",
+            "chat_id",
+            postgresql_where=text("via_phone_id IS NOT NULL"),
+            sqlite_where=text("via_phone_id IS NOT NULL"),
+        ),
     )
 
 

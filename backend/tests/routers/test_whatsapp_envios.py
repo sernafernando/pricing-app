@@ -616,7 +616,8 @@ def test_messages_sent_from_pricing_carry_who_sent_them_and_nothing_else_does(
     por = {m["texto"]: m["enviado_por"] for m in items}
     yo = {"usuario_id": active_user.id, "nombre": "Test User"}
     assert por == {"Hola, te paso el precio": yo, "Otro": yo, "Del celu": None, "Hola": None}
-    assert counter.matching("whatsapp_envios") == 1  # one batched lookup for the whole page
+    # For the whole page: who sent them, and which left by another line (a lent chat).
+    assert counter.matching("whatsapp_envios") == 2
 
 
 def test_a_message_the_reconcile_stored_later_is_matched_by_its_whatsapp_id(

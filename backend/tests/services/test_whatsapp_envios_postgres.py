@@ -4,7 +4,7 @@ same message (same `waha_id`) does not store it twice. Invented numbers and name
 from __future__ import annotations
 
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Iterator
 
@@ -14,7 +14,14 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from app.services.whatsapp.waha_client import SesionWaha
 from app.models.auditoria import Auditoria
-from app.models.whatsapp import WhatsappChat, WhatsappEnvio, WhatsappFamiliar, WhatsappMessage, WhatsappPhone
+from app.models.whatsapp import (
+    WhatsappAccesoCliente,
+    WhatsappChat,
+    WhatsappEnvio,
+    WhatsappFamiliar,
+    WhatsappMessage,
+    WhatsappPhone,
+)
 from app.services.whatsapp import envios
 from app.services.whatsapp.messages import map_message
 from app.services.whatsapp.reconcile import store_messages
@@ -30,6 +37,7 @@ _TABLES = [
     WhatsappEnvio.__table__,
     Auditoria.__table__,
     WhatsappFamiliar.__table__,
+    WhatsappAccesoCliente.__table__,
 ]
 AHORA = datetime(2026, 12, 9, 12, 0, tzinfo=UTC)
 
@@ -111,6 +119,77 @@ def test_the_reconcile_does_not_store_the_sent_message_twice(db):
     db.commit()
     filas = db.query(WhatsappMessage).all()
     assert [(m.waha_id, m.ack, m.body) for m in filas] == [(out.waha_id, 3, "Hola")]
+
+
+@pytest.mark.parametrize("falla", ["sin_respuesta", "copia"])
+def test_an_answer_by_another_line_not_stored_at_once_is_linked_when_that_line_brings_it(db, monkeypatch, falla):
+    """A lent chat answered by another line, with no answer from WAHA or with its copy failing to store: the message comes in on that line's chat with
+    the same number, and the send (kept on the lent chat) is linked to it, so the lent chat shows it."""
+    from app.services.cliente_contacto import ContactoError
+    from app.services.whatsapp.waha_client import WahaError
+    from app.services.whatsapp_bandeja import lines_left_by
+
+    general = WhatsappPhone(session="Ventas_Prueba", label="General", numero="5491100000860")
+    suya = WhatsappPhone(session="Ana_Prueba", label="Ana", numero="5491100000861", sm_id=30)
+    db.add_all([general, suya])
+    db.flush()
+    numero = "5491100000004"
+    chat = WhatsappChat(phone_id=suya.id, chat_key=numero, jid=f"{numero}@c.us", peer_phone=numero, is_group=False)
+    ahora = datetime.now(UTC)
+    db.add_all(
+        [
+            chat,
+            WhatsappAccesoCliente(
+                usuario_id=1,
+                phone_id=suya.id,
+                puede_responder=True,
+                responder_phone_id=general.id,
+                desde=ahora - timedelta(days=1),
+            ),
+        ]
+    )
+    db.commit()
+
+    class _SinRespuesta(_Sender):
+        def send_text(self, session, chat_id, texto, reply_to=None):
+            super().send_text(session, chat_id, texto, reply_to)
+            raise WahaError("sendText", kind="ReadTimeout")
+
+    lector, usuario = Lector(1, None), SimpleNamespace(id=1, sm_id=None)
+    if falla == "sin_respuesta":
+        sender, waha_id = _SinRespuesta(), f"true_{numero}@c.us_DESPUES"
+        with pytest.raises(ContactoError):
+            envios.enviar_texto(db, usuario, lector, chat.id, "Hola", "c-pg-0009", sender=sender)
+    else:
+
+        def no_guarda(*args, **kwargs):
+            raise RuntimeError("no se guardó")
+
+        sender, waha_id = _Sender(), f"true_{numero}@c.us_ENVIO"
+        monkeypatch.setattr(envios, "_guardar_mensaje", no_guarda)
+        envios.enviar_texto(db, usuario, lector, chat.id, "Hola", "c-pg-0009", sender=sender)
+    assert sender.pedidos == [("Ventas_Prueba", f"{numero}@c.us", "Hola")]
+    envio = db.query(WhatsappEnvio).one()
+    assert (envio.estado, envio.mensaje_id) == ("incierto" if falla == "sin_respuesta" else "enviado", None)
+
+    leido = map_message(
+        {
+            "id": waha_id,
+            "timestamp": int(datetime.now(UTC).timestamp()),
+            "_data": {"Info": {"Chat": f"{numero}@c.us"}},
+            "fromMe": True,
+            "body": "Hola",
+            "ack": 2,
+        },
+        {},
+    )
+    assert store_messages(db, general.id, [leido]) == 1
+    db.commit()
+    db.refresh(envio)
+    assert (envio.estado, envio.chat_id) == ("enviado", chat.id)
+    db.refresh(chat)  # answered: it no longer waits, and its own last message stays as it was
+    assert chat.last_outbound_at is not None and chat.last_message_at is None
+    assert lines_left_by(db, chat.id) == {envio.mensaje_id: "General"}
 
 
 def test_two_retries_at_once_claim_an_errored_send_once(db):
