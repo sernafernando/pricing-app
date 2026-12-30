@@ -125,11 +125,11 @@ class ResPartner(models.Model):
             found = contacts.search([("pricing_cust_id", "in", numbers)])
             return {row["pricing_cust_id"]: row for row in found.read([*names, customers.CREATED], load=None)}
 
-        def write(contact_id, values):
+        def write(contact_id, values, has_user):
             contact = contacts.browse(contact_id)
             # Odoo lets only who manages the users change the contact of an internal one, for its email: that is never here.
             # Refused, it would stop the whole load.
-            (contact.sudo() if self._pricing_with_user([contact_id]) else contact).write(values)
+            (contact.sudo() if has_user else contact).write(values)
 
         return customers.load(
             batch,

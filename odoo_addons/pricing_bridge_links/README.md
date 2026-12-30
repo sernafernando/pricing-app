@@ -59,7 +59,7 @@ Version 18.0.1.5.0 adds, on `res.partner`:
 - **Accounts (18.0.1.6.1):** the email of a contact with an Odoo user, internal or portal, active or not, is never
   changed: Odoo resets the password with it. The rest is written, as the system, because Odoo would refuse it for an
   internal user and stop the load. The answer has `kept: ["email"]`, and Pricing tells a person: an administrator
-  changes it in Odoo.
+  changes it in Odoo. Deploy that Pricing first: an older one would not tell.
 - **Errors carry no customer data:** the kind of error and, when it is the database's, the rule.
 - **Who:** only the group "Pricing: load customers" (`group_customer_loader`), which starts empty.
 

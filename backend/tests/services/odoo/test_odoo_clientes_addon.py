@@ -72,7 +72,7 @@ class Odoo:
             ids.append(self.next_id)
         return ids
 
-    def write(self, contact_id: int, values: dict[str, Any]) -> None:
+    def write(self, contact_id: int, values: dict[str, Any], _has_user: bool = False) -> None:
         self.calls.append(f"write {contact_id} {sorted(values)}")
         self._check(values)
         self.contacts[contact_id].update(values)

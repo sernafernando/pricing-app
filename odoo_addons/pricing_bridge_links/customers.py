@@ -51,9 +51,9 @@ def load(customers, read, create, write, with_user, savepoint, refused, stops=()
     its `error`. What was not written because the contact has an Odoo user (`ACCESS`) is in `kept`.
 
     `read(numbers)` gives `{number: current values, id included}`; `create(list of values)` the new ids, in order;
-    `with_user(ids)` which of these contacts have an Odoo user. When Odoo refuses the batch (`refused`), each customer
-    goes again alone: a bad one does not stop the others. An error of `stops` is nobody's in particular (no permission)
-    and goes through.
+    `with_user(ids)` which of these contacts have an Odoo user, and `write(id, values, has_user)` is told. When Odoo
+    refuses the batch (`refused`), each customer goes again alone: a bad one does not stop the others. An error of
+    `stops` is nobody's in particular (no permission) and goes through.
     """
 
     def apply(batch):
@@ -64,14 +64,14 @@ def load(customers, read, create, write, with_user, savepoint, refused, stops=()
             for customer, contact_id in zip(new, create([c | {CREATED: True} for c in new]), strict=True):
                 done[customer[NUMBER]] = {"id": contact_id, "created": True, "changed": True, "loaded": True}
         changed_by = {c[NUMBER]: changes(current[c[NUMBER]], c) for c in batch if c[NUMBER] in current}
-        asked = {current[n]["id"] for n, changed in changed_by.items() if changed.keys() & set(ACCESS)}
-        accounts = set(with_user(asked)) if asked else set()
+        to_write = {current[number]["id"] for number, changed in changed_by.items() if changed}
+        accounts = set(with_user(to_write)) if to_write else set()
         for number, changed in changed_by.items():
             contact = current[number]
             kept = [f for f in ACCESS if f in changed] if contact["id"] in accounts else []
             changed = {field: value for field, value in changed.items() if field not in kept}
             if changed:
-                write(contact["id"], changed)
+                write(contact["id"], changed, contact["id"] in accounts)
             done[number] = {
                 "id": contact["id"],
                 "created": False,
