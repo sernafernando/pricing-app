@@ -14,6 +14,7 @@ from sqlalchemy.engine import Engine
 from app.models.text_variable import TextVariable
 from app.models.rol import Rol
 from app.models.usuario_rol_adicional import UsuarioRolAdicional
+from app.models.whatsapp import WhatsappFamiliar
 from app.models.whatsapp_quick_reply import WhatsappQuickReply
 from app.services.text_variables import in_texts, key_of
 from app.services.whatsapp import quick_replies
@@ -380,6 +381,15 @@ class TestChangedValues:
         active_user.sm_id = BETO
         db.flush()
         call("PUT", seller, _values(chat), body, 204)
+
+    def test_a_familiar_chat_is_closed_to_the_rest(self, call, db, seller, bandeja):
+        chat = bandeja["gbp"]
+        body = {"variable_id": None, "value": "x"}
+        call("PUT", seller, _values(chat), body, 204)
+        db.add(WhatsappFamiliar(phone_id=chat.phone_id, numero=chat.peer_phone))
+        db.flush()
+        call("GET", seller, _values(chat), expected=404)
+        call("PUT", seller, _values(chat), body, 404)
 
     def test_my_name_stays_for_me(self, call, seller, colleague):
         assert call("GET", seller, VARIABLES)["my_name"] is None

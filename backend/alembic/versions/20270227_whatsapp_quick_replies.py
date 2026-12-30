@@ -129,7 +129,7 @@ def upgrade() -> None:
             ON CONFLICT (codigo) DO NOTHING
             """
         ),
-        {"codigo": PERMISSION},
+        {"codigo": "whatsapp.share_quick_replies"},
     )
     op.get_bind().execute(
         sa.text(
