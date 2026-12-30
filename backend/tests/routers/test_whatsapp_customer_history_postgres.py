@@ -1020,6 +1020,28 @@ class TestCreditNotes:
         db.flush()
         assert _summary(ask("ml")) == (700.0 if note else 1000.0, 1, "2026-11-14")
 
+    @pytest.mark.parametrize("names", [None, "Orden#77"])
+    @pytest.mark.parametrize(
+        "gone", [{"mlo_iscancelled": True}, {"ops": {"status": "paid", "payment_status": "refunded"}}]
+    )
+    def test_a_returned_sale_does_not_come_back_by_an_invoice_that_does_not_lead_to_it(
+        self, db, ask, grant, names, gone
+    ):
+        grant("ml")
+        _ml(db, invoice_to=None, ml_pack_id="77" if names else None, **gone)
+        _gbp(db, 7001, date(2026, 11, 16), "1000", items=(1,), df_id=131)
+        db.query(ItemTransaction).one().it_note2 = names
+        db.flush()
+        assert _summary(ask("ml")) == (0.0, 0, None)
+
+    def test_the_invoice_is_of_the_sale_in_force_not_of_the_cancelled_one(self, db, ask, grant):
+        """Cancelled and bought again: one invoice."""
+        grant("ml")
+        _ml(db, invoice_to=None, mlo_iscancelled=True, ml_date_created=datetime(2026, 11, 15, 10))
+        _ml(db, invoice_to=None)
+        _gbp(db, 7001, date(2026, 11, 16), "1000", items=(1,), df_id=131)
+        assert _summary(ask("ml")) == (1000.0, 1, "2026-11-14")
+
     def test_a_cart_partly_in_our_copy_is_its_invoice(self, db, ask, grant):
         """The invoice names the order we don't have; the other one of the cart is among its products."""
         grant("ml")

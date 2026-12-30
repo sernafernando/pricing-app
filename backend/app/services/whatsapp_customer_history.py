@@ -625,26 +625,28 @@ def _with_credits(r: _Reading, source: Source, rows: list[Row]) -> list[Row]:
 
 def _unnamed(group: list[credits.Document], rows: list[Row]) -> list[Row]:
     """The Mercado Libre sale in our copy, without an invoice of its own, that these invoices are of although they do not
-    name it: they name its cart, or are for its total a few days after it, or cover a cart we have only in part."""
+    name it: they name its cart, or are for its total a few days after it, or cover a cart we have only in part. Also a
+    cancelled or returned one, or it would come back by its invoice; one in force goes first."""
     carts: dict[str, list[Row]] = defaultdict(list)
     for x in rows:
-        if x.loose and x.sums and not x.doubt and x.purchase and x.day:
+        if x.loose and (x.sums or x.void) and not x.doubt and x.purchase and x.day:
             carts[x.purchase].append(x)
     named = {f"pack:{s[3:]}" for d in group for s in d.sales if s.startswith("ml#")}
     found = []
     for d in group:
         for purchase, cart in carts.items():
-            total = sum((x.amount or Decimal(0) for x in cart), Decimal(0))
+            in_force = [x for x in cart if x.sums]
+            total = sum((x.amount or Decimal(0) for x in in_force or cart), Decimal(0))
             late = d.day - max(x.day for x in cart)
             if purchase in named:
-                found.append((0, late, purchase))
+                found.append((0, not in_force, late, purchase))
             elif d.only_invoiced and timedelta(0) <= late <= _INVOICED_DAYS:
-                part = purchase.startswith("pack:") and total < d.total
+                part = in_force and purchase.startswith("pack:") and total < d.total
                 if abs(total - d.total) <= credits.CENTS:
-                    found.append((1, late, purchase))
+                    found.append((1, not in_force, late, purchase))
                 elif part and all(x.items and x.items <= d.items for x in cart):
-                    found.append((2, late, purchase))
-    return carts[min(found)[2]] if found else []
+                    found.append((2, False, late, purchase))
+    return carts[min(found)[-1]] if found else []
 
 
 def _by_sale(r: _Reading, source: Source, credited: list[credits.Document]) -> list[list[credits.Document]]:
