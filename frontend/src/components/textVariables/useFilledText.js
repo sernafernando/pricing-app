@@ -14,16 +14,21 @@ const firstMissing = (panel, box) => panel?.querySelector('textarea:placeholder-
  * from the panel, or with what was read late, not from the box. `paused`: it is being sent, and doesn't change.
  * `values`: when the message has more boxes (`useValues`). `onlyWritten`: the text was not all written here (a mail's
  * reply), so only what the person writes is replaced. `ask`: the {data} nobody has is asked for from the start.
+ * `reopened`: in what it starts with, only the variables are asked for (a reopened reply: the customer's braces stay).
  */
-export default function useFilledText(vars, box, { initial = '', onPanelChange, paused = false, values: shared, onlyWritten = false, ask = false } = {}) {
-  const [draft, setDraft] = useState(() => (ask ? filled(draftOf(initial), [], () => '', { ask }).draft : draftOf(initial)));
+export default function useFilledText(vars, box, { initial = '', onPanelChange, paused = false, values: shared, onlyWritten = false, ask = false, reopened = false } = {}) {
+  const unread = onlyWritten && vars.read.variables !== true;
+  const [draft, setDraft] = useState(() => {
+    const start = draftOf(initial);
+    if (reopened) return filled(start, vars.data, () => '', { unread, reopened: true }).draft;
+    return ask ? filled(start, [], () => '', { ask }).draft : start;
+  });
   const own = useValues(vars);
   const values = shared ?? own;
   const { typed, valueOf } = values;
   const [caret, setCaret] = useState(0);
   const [place, setPlace] = useState(null); // where the cursor goes after changing the text: {at, focus, missing}
   const panel = useRef(null);
-  const unread = onlyWritten && vars.read.variables !== true;
 
   const goToMissing = () => firstMissing(panel.current, box.current)?.focus();
   // With the text and not a frame later: a key typed in between would move the cursor.

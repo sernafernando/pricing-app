@@ -16,7 +16,7 @@ const names = (slots) => dataIn({ slots }).map((d) => d.name);
  * @param {object} props
  * @param {object} props.vars From `useVariables`, for the first Para address.
  * @param {{asunto: ?string, cuerpo: ?string}} props.initial What it is opened with.
- * @param {boolean} props.isReply A reply keeps its own subject.
+ * @param {boolean} props.isReply A reply keeps its own subject: the customer's braces in it are not asked for.
  * @param {boolean} props.isDraft A reopened draft may have been saved with fields still to fill.
  * @param {boolean} props.paused It is being sent.
  */
@@ -35,7 +35,7 @@ export default function useMailText({ vars, initial, isReply, isDraft, paused })
   const subjectBox = useRef(null);
   const editor = useRef(null);
   const panel = useRef(null);
-  const subject = useFilledText(vars, subjectBox, { initial: firstSubject, values: oneLine, onlyWritten: true, ask: asks.subject, paused });
+  const subject = useFilledText(vars, subjectBox, { initial: firstSubject, values: oneLine, onlyWritten: true, ask: asks.subject, reopened: isDraft && isReply, paused });
 
   const slots = [...subject.slots, ...body.slots];
   const settled = slots.filter((s) => !isMaybe(s));

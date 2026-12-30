@@ -1,7 +1,7 @@
 /** Variables with "{" while writing a mail (owner 30/12: "hacelo en mails también"). Invented data. */
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import Redactar from './Redactar';
 import api from '../../services/api';
 
@@ -162,6 +162,62 @@ describe('what was already there', () => {
     expect(subject()).toHaveValue('Re: {nombre} listo');
     fireEvent.change(row('Nombre'), { target: { value: 'Lau' } });
     expect(lines()).toEqual(['Hola Lau', '', 'El cliente escribió:', 'usá {nombre}']);
+  });
+});
+
+describe('the subject of a reopened reply', () => {
+  const alert = () => screen.findByRole('alert');
+  const reopen = (asunto, more = {}) => {
+    api.put.mockResolvedValue({ data: {} });
+    return compose({ borrador_id: 5, en_respuesta_a: 11, para: [OTRA], asunto, cuerpo: 'Va', ...more });
+  };
+  const fill = (name, value) => fireEvent.change(row(name), { target: { value } });
+
+  it('still asks for the variable it was saved without', async () => {
+    api.post.mockResolvedValue({ data: { id: 5 } });
+    await compose({ en_respuesta_a: 11, para: [OTRA], asunto: 'Re: x' });
+    typeSubject('Re: x {empresa}'); // nobody knows it
+    fireEvent.click(screen.getByRole('button', { name: /Guardar borrador/ }));
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/mail/borradores', expect.objectContaining({ asunto: 'Re: x {empresa}' })));
+    cleanup();
+    api.post.mockClear();
+
+    await reopen('Re: x {empresa}');
+    send();
+    expect(await alert()).toHaveTextContent('Completá o borrá estos campos: {empresa}');
+    expect(sent()).toBeUndefined();
+    fill('Empresa', 'Otra SA');
+    expect(subject()).toHaveValue('Re: x Otra SA');
+    send();
+    await waitFor(() => expect(sent()).toBeDefined());
+    expect(api.put.mock.calls.find(([url]) => url === '/mail/borradores/5')[1].asunto).toBe('Re: x Otra SA');
+  });
+
+  it('one of mine too, and nothing is filled in by itself', async () => {
+    await reopen('Re: {direccion} {fecha}');
+    expect(subject()).toHaveValue('Re: {direccion} {fecha}');
+    send();
+    expect(await alert()).toHaveTextContent('{direccion}, {fecha}');
+    fireEvent.click(screen.getByRole('button', { name: 'Enviar igual' }));
+    await waitFor(() => expect(sent()).toBeDefined());
+  });
+
+  it('the customer\'s own braces stay and go without asking', async () => {
+    await reopen('Re: {urgente}');
+    send();
+    await waitFor(() => expect(sent()).toBeDefined());
+    expect(subject()).toHaveValue('Re: {urgente}');
+  });
+
+  it('while my variables could not be read, it says so before sending', async () => {
+    failing = ['/text-variables'];
+    await reopen('Re: {direccion}');
+    send();
+    expect(sent()).toBeUndefined();
+    failing = [];
+    fireEvent.click(screen.getByRole('button', { name: 'Reintentar' }));
+    await waitFor(() => expect(row('Direccion')).toHaveValue(''));
+    expect(subject()).toHaveValue('Re: {direccion}');
   });
 });
 

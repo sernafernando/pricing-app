@@ -53,15 +53,16 @@ export function changedPart(old, text) {
 /**
  * Replaces the {fields} in the text that `data` has. `ask`: the others are asked for too (a saved reply's); if not,
  * they are plain text. `within`: only the fields that touch [start, end), what the person has just written. `unread`: the
- * user's variables are not known yet, so a field may be one (`maybeDatum`). Returns {draft, caret}, the cursor moved with the text.
+ * user's variables are not known yet, so a field may be one (`maybeDatum`). `reopened`: as in `fieldDatum`.
+ * Returns {draft, caret}, the cursor moved with the text.
  */
-export function filled(draft, data, valueOf, { caret = 0, ask = false, unread = false, within = null } = {}) {
+export function filled(draft, data, valueOf, { caret = 0, ask = false, unread = false, reopened = false, within = null } = {}) {
   let next = draft;
   let at = caret;
   const taken = (start, end) => draft.slots.some((s) => s.start < end && s.end > start);
   for (const { index, 0: field, 1: inside } of [...draft.text.matchAll(FIELD)].reverse()) {
     const end = index + field.length;
-    const datum = fieldDatum(nameOf(inside), data, { ask, unread });
+    const datum = fieldDatum(nameOf(inside), data, { ask, unread, reopened });
     if (datum && touches(within, index, end) && !taken(index, end)) {
       const piece = slotPiece(datum, field, valueOf(datum));
       next = splice(next, index, end, piece);
