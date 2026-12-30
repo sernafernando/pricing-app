@@ -117,7 +117,12 @@ export default function AplicarMarkupMasivoModal({
             pricelist_id: pricelistId,
             recalcular_cuotas: recalcularCuotas,
             item_ids: lotesDeMarkup[i],
-            ...(sobreTp && { sobre_costo: 'tp', incluir_compartidas: incluirCompartidas }),
+            ...(sobreTp && {
+              sobre_costo: 'tp',
+              compartidas_confirmadas: Object.fromEntries(
+                compartidas.filter((p) => lotesDeMarkup[i].includes(p.item_id)).map((p) => [p.item_id, p.otras_tiendas]),
+              ),
+            }),
           });
           acumulado.total += response.data.total;
           acumulado.ok += response.data.ok;

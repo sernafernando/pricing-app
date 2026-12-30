@@ -1387,8 +1387,11 @@ class AplicarMarkupMasivoRequest(BaseModel):
         description="True: only products WITHOUT a Clásica price (first load, MCP); one that has it is refused.",
     )
     sobre_costo: SobreCosto = Field("si", description="tp: over today's Costo TP, only the TP store's products")
-    incluir_compartidas: bool = Field(
-        False, description="Over the Costo TP: also the products whose price another store's publications share"
+    compartidas_confirmadas: dict[int, int] = Field(
+        default_factory=dict,
+        max_length=100,
+        description="Over the Costo TP: the products to include although other stores share their price, each with "
+        "how many publications of those stores were confirmed. One that moves more now stays out.",
     )
 
 
@@ -1519,7 +1522,7 @@ def aplicar_markup_masivo(
 
             costo_ars = costos_masivo.get(item_id)  # None: unknown, refused below with SIN_COSTO_ERROR
             if sobre_tp is not None:
-                afuera = sobre_tp[item_id].motivo_afuera(request.incluir_compartidas)
+                afuera = sobre_tp[item_id].motivo_afuera(request.compartidas_confirmadas.get(item_id, 0))
                 if afuera:
                     res["error"] = afuera
                     resultados.append(res)

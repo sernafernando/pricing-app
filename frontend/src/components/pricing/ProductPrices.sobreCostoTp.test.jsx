@@ -128,6 +128,14 @@ describe('ProductPrices over the Costo TP', () => {
     await waitFor(() => expect(preciosAPI.setRapido).toHaveBeenCalled());
   });
 
+  it('by markup too: says when the markup of the other stores could not be checked', async () => {
+    const user = userEvent.setup();
+    preciosAPI.calcularMarkup.mockRejectedValue(new Error('x'));
+    show();
+    await fijar(user, 'markup', '15');
+    expect(await screen.findByRole('alert')).toHaveTextContent('No se pudo calcular con qué markup queda');
+  });
+
   it('clearing the price says what it moves', async () => {
     const user = userEvent.setup();
     show();

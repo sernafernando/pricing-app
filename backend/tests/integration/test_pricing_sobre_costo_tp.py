@@ -330,7 +330,7 @@ class TestEnMasa:
         assert found[SOLO_TP]["markup_real"] == pytest.approx(30, abs=0.1)
 
     def test_including_the_shared_ones_prices_them_too_and_nothing_else(self, client, auth_headers, db):
-        found = self.aplicar(client, auth_headers, incluir_compartidas=True)
+        found = self.aplicar(client, auth_headers, compartidas_confirmadas={ITEM: 3})
         assert {i for i, x in found.items() if x["ok"]} == {ITEM, SOLO_TP}
         fila = guardado(db)
         assert markup_de(client, auth_headers, fila.precio_lista_ml, 4, sobre_costo="tp") == pytest.approx(30, abs=0.1)
@@ -338,6 +338,12 @@ class TestEnMasa:
         assert cuota == pytest.approx(34, abs=0.1)
         si = markup_de(client, auth_headers, fila.precio_lista_ml, 4)
         assert fila.markup_calculado == pytest.approx(si, abs=0.01)  # stored: over the costo SI, as always
+
+    def test_more_publications_than_the_confirmed_ones_leave_it_out(self, client, auth_headers, db):
+        found = self.aplicar(client, auth_headers, compartidas_confirmadas={ITEM: 2})
+        assert {i for i, x in found.items() if x["ok"]} == {SOLO_TP}
+        assert "3 avisos de otras tiendas" in found[ITEM]["error"]
+        assert guardado(db) is None
 
     def test_without_the_option_it_is_the_one_of_always(self, client, auth_headers, monkeypatch):
         def never(db, item_ids):

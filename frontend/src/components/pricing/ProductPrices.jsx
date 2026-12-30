@@ -501,7 +501,7 @@ export default function ProductPrices({ productItemId, permissions, onWritten, s
    * the lowest markup it leaves, over the Costo TP and -- when other stores share it -- over the costo SI. Rejects
    * when what it moves could not be read: it is never saved without saying it.
    */
-  const revisarSobreTp = async (row, itemId, precio) => {
+  const revisarSobreTp = async (row, itemId, precio, markupTp = null) => {
     const markupCon = (extra) =>
       precio === 0
         ? null
@@ -519,7 +519,7 @@ export default function ProductPrices({ productItemId, permissions, onWritten, s
           recalcular_cuotas: recalcular,
         })
         .then(({ data }) => data),
-      markupCon({ sobre_costo: 'tp' }),
+      markupTp ?? markupCon({ sobre_costo: 'tp' }), // known when the price came from a markup
       markupCon({}),
     ]);
     const markups = {
@@ -530,7 +530,9 @@ export default function ProductPrices({ productItemId, permissions, onWritten, s
       { sobre: 's/ Costo TP', markup: conTp },
       { sobre: 's/ Costo SI', markup: alcance.otras_tiendas > 0 ? conSi : null },
     ].find(({ markup }) => markup !== null && markup < 0);
-    return { tp: { alcance, markups, antes: product[row.precio], borra: precio === 0, recalcular }, negativo };
+    // The markup could not be checked: it is said and asked, never taken as a good one.
+    const sinMarkup = precio !== 0 && (conTp === null || (alcance.otras_tiendas > 0 && conSi === null));
+    return { tp: { alcance, markups, antes: product[row.precio], borra: precio === 0, recalcular }, negativo, sinMarkup };
   };
 
   /** Saves a price over the Costo TP: at once when only the TP store uses it, else after saying what it moves. */
@@ -549,11 +551,8 @@ export default function ProductPrices({ productItemId, permissions, onWritten, s
         return;
       }
       if (!isCurrent()) return;
-      const { tp, negativo } = revision;
+      const { tp, negativo, sinMarkup } = revision;
       const mueveMas = tp.alcance.otras_tiendas > 0 || tp.alcance.web_transferencia;
-      // The markup could not be checked: it is said and asked, never taken as a good one.
-      const sinMarkup =
-        precio !== 0 && (tp.markups.tp.despues === null || (tp.alcance.otras_tiendas > 0 && tp.markups.si.despues === null));
       if (precio === 0 || negativo || mueveMas || sinMarkup) {
         const kind = precio === 0 ? 'zero' : negativo ? 'negative' : 'alcance';
         setPending({ kind, resolved: true, row, precio, tp, sinMarkup, ...negativo });
@@ -667,13 +666,13 @@ export default function ProductPrices({ productItemId, permissions, onWritten, s
       if (sobreTp) {
         let revision;
         try {
-          revision = await revisarSobreTp(row, itemId, precio);
+          revision = await revisarSobreTp(row, itemId, precio, markup);
         } catch (error) {
           if (isCurrent()) setMessage({ tone: 'error', text: errorText(error, SIN_ALCANCE) });
           return;
         }
         if (!isCurrent()) return;
-        conTp = { sobre: 's/ Costo TP', tp: revision.tp, ...(!negative && revision.negativo) };
+        conTp = { sobre: 's/ Costo TP', tp: revision.tp, sinMarkup: revision.sinMarkup, ...(!negative && revision.negativo) };
       }
       setPending({ kind: negative || conTp.markup < 0 ? 'negative' : 'markup', resolved: true, row, value, markup, precio, ...conTp });
     } catch (error) {

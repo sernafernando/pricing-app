@@ -126,12 +126,16 @@ export function writePrice(row, itemId, precio, product, extra = {}) {
  * choice; 'alcance' says only the new price, its notice (`AvisoAlcance`) the rest.
  */
 export function warningText(pending) {
+  // Asked, never taken as a good one.
+  return `${pendingText(pending)}${pending.sinMarkup ? ' No se pudo calcular con qué markup queda: puede dar pérdida.' : ''}`;
+}
+
+function pendingText(pending) {
   const { row } = pending;
   const resulting = pending.precio === undefined ? '' : ` Precio resultante: $ ${formatAmount(pending.precio)}.`;
   const sobre = pending.sobre ? ` ${pending.sobre}` : '';
   if (pending.kind === 'alcance') {
-    const sinMarkup = pending.sinMarkup ? ' No se pudo calcular con qué markup queda: puede dar pérdida.' : '';
-    return `${row.label}: $ ${formatAmount(pending.precio)}.${sinMarkup}`;
+    return `${row.label}: $ ${formatAmount(pending.precio)}.`;
   }
   if (pending.kind === 'markup') {
     return `Precio resultante para ${row.label} con markup ${formatAmount(pending.markup)}%${sobre}: $ ${formatAmount(pending.precio)}.`;

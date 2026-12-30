@@ -123,13 +123,14 @@ class ProductoEnMasa:
     otras_tiendas: int
     costo_ars: Optional[float]
 
-    def motivo_afuera(self, incluir_compartidas: bool) -> Optional[str]:
+    def motivo_afuera(self, confirmadas: int) -> Optional[str]:
+        """Why it stays out. `confirmadas`: the publications of other stores the user was told of and confirmed."""
         if self.grupo == "otras_tiendas":
             return "No tiene avisos activos de la tienda TP-Link en las listas que cambian"
         if self.grupo == "sin_costo_tp":
             return SIN_COSTO_TP_ERROR
-        if self.grupo == "compartido" and not incluir_compartidas:
-            return f"Comparte el precio con {self.otras_tiendas} avisos de otras tiendas: no se incluyó"
+        if self.otras_tiendas > confirmadas:
+            return f"Comparte el precio con {self.otras_tiendas} avisos de otras tiendas: no se confirmó"
         return None
 
 

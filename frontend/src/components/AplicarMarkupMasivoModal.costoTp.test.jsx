@@ -44,7 +44,7 @@ describe('AplicarMarkupMasivoModal over the Costo TP', () => {
     await user.click(screen.getByRole('button', { name: 'Calcular 1' }));
     await waitFor(() =>
       expect(aplicados()).toEqual([
-        { markup_objetivo: 5, pricelist_id: 4, recalcular_cuotas: true, item_ids: [1], sobre_costo: 'tp', incluir_compartidas: false },
+        { markup_objetivo: 5, pricelist_id: 4, recalcular_cuotas: true, item_ids: [1], sobre_costo: 'tp', compartidas_confirmadas: {} },
       ]),
     );
   });
@@ -57,7 +57,7 @@ describe('AplicarMarkupMasivoModal over the Costo TP', () => {
     expect(screen.getByText('3 avisos de otras tiendas')).toBeInTheDocument();
     expect(aplicados()).toEqual([]);
     await user.click(screen.getByRole('button', { name: 'Confirmar' }));
-    await waitFor(() => expect(aplicados()).toEqual([expect.objectContaining({ item_ids: [1, 2], incluir_compartidas: true })]));
+    await waitFor(() => expect(aplicados()).toEqual([expect.objectContaining({ item_ids: [1, 2], compartidas_confirmadas: { 2: 3 } })]));
   });
 
   it('a negative markup with shared ones still says what other stores move', async () => {
