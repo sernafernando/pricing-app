@@ -103,11 +103,14 @@ describe.each(['light', 'dark'])('Métricas ML Costos TP (%s)', (theme) => {
     await expect.element(screen.getByText('$ 3.125.400,50')).toBeVisible();
     await expect.element(screen.getByText('incompleto').first()).toBeVisible();
     expect(wrappedMoney()).toEqual([]);
-    // Eight cards on one row at this width: Total TP and the sell out card join it (Costo SI T3 D1: sell out only,
-    // no sell in). The fixture carries sell out figures: without the card the row would be seven.
+    // Eight cards on one row at this width: Total TP and Cupones join it. The sell out has no card of its own (owner
+    // 30/12): its amount is a badge of Total Gauss, whole even in the narrowest card.
     const kpis = document.querySelector('section[aria-label="Indicadores del período"]');
     expect(kpis.textContent).toContain('Total TP');
-    expect(kpis.textContent).toContain('Sell out');
+    expect(kpis.textContent).not.toContain('Sell out');
+    const badge = kpis.querySelector('[data-testid="kpi-sell-out"]');
+    expect(badge.textContent).toBe('$ 1.180.000,50');
+    expect(badge.getBoundingClientRect().right).toBeLessThanOrEqual(badge.closest('div[class*="card"]').getBoundingClientRect().right);
     expect(kpis.textContent).not.toMatch(/sell in/i);
     const tops = [...kpis.children].map((card) => card.getBoundingClientRect().top);
     expect(tops).toHaveLength(8);

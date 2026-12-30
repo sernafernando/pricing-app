@@ -197,8 +197,18 @@ export const TODO_BOARD_RESPONSE = {
       series_por_canal: { ml: ML_DAYS, fuera: FUERA_DAYS },
     },
     total_gauss: { value: ML_MARGIN + 24310000, delta_pct: 1.1, series: BOARD_RESPONSE.kpis.total_gauss.series },
-    markup: { value: 20.3, delta_pp: -0.9, series: BOARD_RESPONSE.kpis.markup.series },
+    markup: { value: 20.4, delta_pp: -0.9, series: BOARD_RESPONSE.kpis.markup.series },
     rows_with_sales: { value: 402, of_total: 561 },
+    // Over Todo's own total and cost (both channels), not ML's: with the sell out it is always more than without.
+    sell_in_out: {
+      sell_out: 1180000.5,
+      sell_out_pendientes: 12,
+      sell_out_estimados: 3,
+      costo: 188147777.78,
+      total_gauss: 39610900.6,
+      markup_pct: 21.1,
+    },
+    cupones: { cupon_aportes: 410000, total_gauss: 40020900.6, markup_pct: 21.3 },
     venta_desconocida_lineas: 3,
     fuera: FUERA_EXTRAS,
     por_canal: {

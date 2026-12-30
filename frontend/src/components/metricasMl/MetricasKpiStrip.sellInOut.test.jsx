@@ -1,22 +1,16 @@
 import { describe, it, expect } from 'vitest';
 import { render, screen, within } from '@testing-library/react';
 import MetricasKpiStrip from './MetricasKpiStrip';
+import { metricasKpiOptions } from './metricasKpiOptions';
 import { BOARD_RESPONSE } from '../../test/visual/metricasMlFixtures';
 
 // The board's KPIs with every toggle off (no publicidad, no "Costos TP"); each test sets its own sell figures.
 const OFF = BOARD_RESPONSE.kpis;
 // Costo SI T3 D1: the cost is costo SI; the sell out is added to the profit ("c/ SO"), no sell in.
-const SELL = {
-  sell_out: 30000,
-  sell_out_pendientes: 0,
-  sell_out_estimados: 0,
-  costo: 1000000,
-  total_gauss: 14150900.1,
-  markup_pct: 31.4,
-};
+// The figures add up like the backend's: 14.120.900,10 + 1.180.000,50 = 15.300.900,60, and 23,4% of the cost.
+const SELL = { ...OFF.sell_in_out, sell_out_pendientes: 0, sell_out_estimados: 0 };
 const EMPTY = { ...SELL, sell_out: null, total_gauss: null, markup_pct: null };
-// The card title is the first span with that text: the "Sell out" card also has a "Sell out" figure line.
-const cardOf = (label) => screen.getAllByText(label, { selector: 'span' })[0].closest('div[class*="card"]');
+const cardOf = (label) => screen.getByText(label, { selector: 'span' }).closest('div[class*="card"]');
 const strip = (kpis, canSeeMargin = true) => render(<MetricasKpiStrip kpis={kpis} canSeeMargin={canSeeMargin} groupBy="product" />);
 
 describe('MetricasKpiStrip with sell out c/ SO', () => {
@@ -26,11 +20,11 @@ describe('MetricasKpiStrip with sell out c/ SO', () => {
     strip({ ...OFF, sell_in_out: SELL });
 
     const tg = within(cardOf('Total Gauss'));
-    expect(tg.getByText('$ 14.150.900,10')).toHaveAttribute('data-kpi-value');
+    expect(tg.getByText('$ 15.300.900,60')).toHaveAttribute('data-kpi-value');
     expect(tg.getByTestId('kpi-con-sell-out')).toHaveTextContent('c/ SO');
     expect(tg.getByTestId('kpi-sin-sell-out')).toHaveTextContent('Sin SO: $ 14.120.900,10');
     const markup = within(cardOf('Markup promedio'));
-    expect(markup.getByText('31,4%')).toHaveAttribute('data-kpi-value');
+    expect(markup.getByText('23,4%')).toHaveAttribute('data-kpi-value');
     expect(markup.getByTestId('kpi-sin-sell-out')).toHaveTextContent(/^Sin SO: /);
   });
 
@@ -54,16 +48,41 @@ describe('MetricasKpiStrip with sell out c/ SO', () => {
     const card = within(cardOf('Total Gauss'));
     const pending = card.getByTitle('12 ventas con sell out en dólares sin tipo de cambio: no se suman');
     const estimated = card.getByTitle('3 ventas con tipo de cambio estimado');
-    const amount = card.getByText('$ 14.150.900,10');
+    const amount = card.getByText('$ 15.300.900,60');
     expect(pending.parentElement).toBe(estimated.parentElement);
     expect(estimated.parentElement).not.toBe(amount.parentElement);
     expect(estimated.parentElement.className).toMatch(/sellFlags/);
   });
 
-  it('with no flags, the c/ SO mark holds only its tag', () => {
+  // Owner (30/12): "la card me parece al pedo, el sell out puede estar chiquito al lado del c/SO del total, a método
+  // informativo incluso con un badge".
+  it("shows the period's sell out as a neutral badge next to the c/ SO mark of Total Gauss, and only there", () => {
     strip({ ...OFF, sell_in_out: SELL });
 
-    expect(within(cardOf('Total Gauss')).getByTestId('kpi-con-sell-out')).toHaveTextContent(/^c\/ SO$/);
+    const mark = within(cardOf('Total Gauss')).getByTestId('kpi-con-sell-out');
+    expect(mark).toHaveTextContent(/^c\/ SO\$ 1\.180\.000,50$/);
+    const badge = within(mark).getByTestId('kpi-sell-out');
+    expect(badge).toHaveAttribute('title', 'Sell out del período');
+    // Informative: never the green or red of a variation.
+    expect(badge).not.toHaveAttribute('data-tone');
+    expect(within(cardOf('Markup promedio')).getByTestId('kpi-con-sell-out')).toHaveTextContent(/^c\/ SO$/);
+    expect(screen.getAllByTestId('kpi-sell-out')).toHaveLength(1);
+  });
+
+  it('has no Sell out card nor its Costo, and does not offer it in Indicadores', () => {
+    strip({ ...OFF, sell_in_out: SELL });
+
+    expect(screen.queryByText('Sell out', { selector: 'span' })).not.toBeInTheDocument();
+    expect(screen.queryByTestId('kpi-costo')).not.toBeInTheDocument();
+    expect(metricasKpiOptions({ ...OFF, sell_in_out: SELL }, { canSeeMargin: true, groupBy: 'product' }).map((o) => o.id)).not.toContain('sell_in_out');
+  });
+
+  it('with only pending sell outs (no known amount yet) keeps the notice and shows no "$ 0" badge', () => {
+    strip({ ...OFF, sell_in_out: { ...SELL, sell_out: 0, sell_out_pendientes: 2, total_gauss: OFF.total_gauss.value, markup_pct: OFF.markup.value } });
+
+    const card = within(cardOf('Total Gauss'));
+    expect(card.getByTitle('2 ventas con sell out en dólares sin tipo de cambio: no se suman')).toBeInTheDocument();
+    expect(card.queryByTestId('kpi-sell-out')).not.toBeInTheDocument();
   });
 
   it('flags how many sales add a sell out on an estimated rate, like the rows do (audit A5)', () => {
@@ -71,13 +90,12 @@ describe('MetricasKpiStrip with sell out c/ SO', () => {
 
     const estimated = '3 ventas con tipo de cambio estimado';
     expect(within(cardOf('Total Gauss')).getByTitle(estimated)).toHaveTextContent('≈ 3');
-    expect(within(cardOf('Sell out')).getByTitle(estimated)).toHaveTextContent('≈ 3');
   });
 
   it('shows both flags side by side when some sell outs lack a rate and others use an estimate', () => {
     strip({ ...OFF, sell_in_out: { ...SELL, sell_out_pendientes: 2, sell_out_estimados: 3 } });
 
-    const sellOut = within(cardOf('Sell out')).getByTestId('kpi-sell-out');
+    const sellOut = cardOf('Total Gauss');
     expect(within(sellOut).getByTitle('2 ventas con sell out en dólares sin tipo de cambio: no se suman')).toHaveTextContent('2');
     expect(within(sellOut).getByTitle('3 ventas con tipo de cambio estimado')).toHaveTextContent('≈ 3');
   });
@@ -94,33 +112,14 @@ describe('MetricasKpiStrip with sell out c/ SO', () => {
     expect(screen.queryByTestId('kpi-sin-sell-out')).not.toBeInTheDocument();
   });
 
-  it('shows the sell out and the cost in their own card, with no sell in nor cost with sell in', () => {
-    strip({ ...OFF, sell_in_out: SELL });
-
-    const card = cardOf('Sell out');
-    expect(within(card).getByTestId('kpi-sell-out')).toHaveTextContent('Sell out$ 30.000,00');
-    expect(within(card).getByTestId('kpi-costo')).toHaveTextContent('Costo$ 1.000.000,00');
-    expect(within(card).queryByTestId('kpi-sell-in')).not.toBeInTheDocument();
-    expect(within(card).queryByTestId('kpi-costo-sell-in')).not.toBeInTheDocument();
-    expect(screen.queryByText(/sell in/i)).not.toBeInTheDocument();
-  });
-
-  it('leaves out of the card the figures that do not apply', () => {
-    // The null cost stands in for the backend's "Costos TP" on response, which leaves out the cost.
-    strip({ ...OFF, sell_in_out: { ...SELL, costo: null, sell_out_pendientes: 2 } });
-
-    const card = cardOf('Sell out');
-    expect(within(card).getByTestId('kpi-sell-out')).toHaveTextContent('Sell out$ 30.000,00');
-    expect(within(card).getByTitle('2 ventas con sell out en dólares sin tipo de cambio: no se suman')).toBeInTheDocument();
-    expect(within(card).queryByTestId('kpi-costo')).not.toBeInTheDocument();
-  });
-
-  it('has no sell out card when no sale in the period has one, nor without the profit view', () => {
-    strip({ ...OFF, sell_in_out: EMPTY });
-    expect(screen.queryByText('Sell out', { selector: 'span' })).not.toBeInTheDocument();
+  it('shows no amount when no sale in the period has a sell out, nor without the profit view', () => {
+    const { unmount } = strip({ ...OFF, sell_in_out: EMPTY });
+    expect(screen.queryByTestId('kpi-sell-out')).not.toBeInTheDocument();
+    unmount();
 
     strip({ ...OFF, sell_in_out: SELL }, false);
-    expect(screen.queryByText('Sell out', { selector: 'span' })).not.toBeInTheDocument();
+    expect(screen.queryByTestId('kpi-sell-out')).not.toBeInTheDocument();
+    expect(screen.queryByText('$ 1.180.000,50')).not.toBeInTheDocument();
   });
 
   it('shows nothing of it without the figures', () => {

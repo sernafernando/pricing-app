@@ -15,7 +15,7 @@
 }
 
 @media (min-width: 1280px) {
-  /* One column per card shown: "Costos TP" and the sell in / sell out card join the row, a hidden card
+  /* One column per card shown: "Costos TP" and the Cupones card join the row, a hidden card
      leaves it (the strip sets --kpi-count). */
   .cards {
     grid-template-columns: repeat(var(--kpi-count, 6), minmax(0, 1fr));
@@ -272,7 +272,16 @@
   white-space: nowrap;
 }
 
-/* Total Gauss' "C/ sell in/out" flags (⚠ n, ≈ n) wrap as one block, so "≈ n" never wraps alone. */
+/* The "c/ SO" mark, the period's sell out and its flags: each one whole, the next line when the card is narrow. */
+.conSo {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-xs);
+  min-width: 0;
+}
+
+/* The sell out's flags (⚠ n, ≈ n) wrap as one block, so "≈ n" never wraps alone. */
 .sellFlags {
   display: inline-flex;
   align-items: center;
@@ -280,7 +289,7 @@
   white-space: nowrap;
 }
 
-/* The sell in / sell out card: one small line per figure, label left and amount right. */
+/* The Cupones card: one small line per figure, label left and amount right. */
 .sellFigures {
   display: flex;
   flex-direction: column;

@@ -7,7 +7,7 @@ import { BOARD_RESPONSE } from '../../test/visual/metricasMlFixtures';
 // ml-coupon-campaigns S5b: the period's coupon campaign aportes, added to Total Gauss (already net of the seller
 // coupon), and the markup with them.
 const OFF = BOARD_RESPONSE.kpis;
-const CUPONES = { cupon_aportes: 25000, total_gauss: 14145900.1, markup_pct: 31.2 };
+const CUPONES = OFF.cupones;
 const cardOf = (label) => screen.getAllByText(label, { selector: 'span' })[0].closest('div[class*="card"]');
 const strip = (kpis, canSeeMargin = true) => render(<MetricasKpiStrip kpis={kpis} canSeeMargin={canSeeMargin} groupBy="product" />);
 
@@ -16,9 +16,11 @@ describe('MetricasKpiStrip: Cupones card', () => {
     strip({ ...OFF, cupones: CUPONES });
 
     const card = within(cardOf('Cupones'));
-    expect(card.getByTestId('kpi-ganancia-cupones')).toHaveTextContent('$ 14.145.900,10');
-    expect(card.getByTestId('kpi-markup-cupones')).toHaveTextContent('31,2%');
-    expect(card.getByTestId('kpi-aportes-cupones')).toHaveTextContent('$ 25.000,00');
+    expect(card.getByTestId('kpi-ganancia-cupones')).toHaveTextContent('$ 15.710.900,60');
+    expect(card.getByTestId('kpi-markup-cupones')).toHaveTextContent('24,0%');
+    expect(card.getByTestId('kpi-aportes-cupones')).toHaveTextContent('$ 410.000,00');
+    // The three totals add up: Total Gauss + sell out + aportes.
+    expect(OFF.sell_in_out.total_gauss + CUPONES.cupon_aportes).toBeCloseTo(CUPONES.total_gauss, 2);
     expect(card.getByText('Total con sell out y cupones')).toBeInTheDocument();
     expect(card.getByText('Markup con sell out y cupones')).toBeInTheDocument();
     // Owner (30/12): no "coupons we paid" line, it would read as a second subtraction.
