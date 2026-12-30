@@ -1,6 +1,6 @@
 /**
  * Customer panel of the WhatsApp inbox (WAHA bandeja B4, artboard 01 right pane): a linked chat shows the customer,
- * its contacts and vendedor, its purchases por fuera (only with the Métricas permission), other chats and Desvincular;
+ * its contacts and vendedor, its history and calls (each with its permission), other chats and Desvincular;
  * an unlinked one shows the customer search, Prospecto, Descartar and Marcar como interno. Invented data.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -53,24 +53,6 @@ const PRODUCTO = {
   ultima_mencion: '2026-12-03T13:00:00Z',
 };
 const SIN_VINCULAR = { chat: chat(), cliente: null, otros_chats: [] };
-const compra = (extra) => ({
-  operacion_id: 1,
-  fecha: '2026-12-02',
-  documento: 'Fc A 0009-00070001',
-  devolucion: false,
-  vendedor: 'Carla Méndez',
-  unidades: 2,
-  importe_sin_iva: 100000,
-  importe_con_iva: 121000,
-  lineas: [],
-  ...extra,
-});
-const COMPRAS = [
-  compra({ operacion_id: 3, fecha: '2026-12-02', importe_con_iva: 121000 }),
-  compra({ operacion_id: 2, fecha: '2026-11-10', documento: 'NC A 0009-00000012', devolucion: true, importe_con_iva: -21000 }),
-  compra({ operacion_id: 1, fecha: '2026-06-01', importe_con_iva: 400000 }),
-];
-
 function panel(detalle, extra = {}) {
   const props = { detalle, abierto: false, onCerrar: vi.fn(), onCambio: vi.fn(), onElegir: vi.fn(), ahora: AHORA, ...extra };
   render(<ClientePanel {...props} />, { wrapper: MemoryRouter });
@@ -81,7 +63,7 @@ beforeEach(() => {
   perms.granted = ['whatsapp.vincular'];
   for (const m of [api.get, api.post, api.put, api.delete]) m.mockReset();
   api.get.mockImplementation((url) => {
-    if (url === '/ml-metricas/board/clientes/compras') return Promise.resolve({ data: { compras: COMPRAS } });
+    if (url === '/whatsapp/chats/1/history') return Promise.resolve({ data: { generic: false, sources: [] } });
     if (url === '/ml-metricas/board/clientes/llamadas') return Promise.resolve({ data: { llamadas: [], ultimo_contacto: null, dias_sin_contacto: null } });
     if (url === '/whatsapp/chats/1/productos') return Promise.resolve({ data: { items: [PRODUCTO] } });
     if (url === '/whatsapp/chats/1/suggested-customers') return Promise.resolve({ data: [] });
@@ -181,23 +163,47 @@ describe('ClientePanel', () => {
     expect(await screen.findByRole('link', { name: 'Carla Méndez' })).toHaveAttribute('href', '/rrhh/empleados?empleado=8');
   });
 
-  it('shows the last 12 months of purchases por fuera only with the Métricas permission', async () => {
-    perms.granted = ['whatsapp.vincular', 'ventas_fuera.ver_metricas_pdf'];
+  it('shows the history and the calls each with its own permission', async () => {
+    const previo = api.get.getMockImplementation();
     panel(VINCULADO);
-    const compras = await screen.findByRole('list', { name: 'Últimas compras' });
-    expect(api.get).toHaveBeenCalledWith('/ml-metricas/board/clientes/compras', {
-      params: { canal: 'fuera', cliente: 'c:48213', date_from: '2025-12-03', date_to: '2026-12-03' },
+    await waitFor(() => expect(api.get).toHaveBeenCalledWith('/whatsapp/chats/1/history'));
+    expect(screen.queryByRole('heading', { name: /Historial/ })).not.toBeInTheDocument();
+    expect(api.get).not.toHaveBeenCalledWith('/ml-metricas/board/clientes/llamadas', expect.anything());
+    cleanup();
+
+    perms.granted = ['ventas_fuera.ver_metricas_pdf'];
+    const page = { rows: [], count: 0, total: 0, purchases: 0, last_purchase: null };
+    api.get.mockImplementation((url) => {
+      if (url === '/whatsapp/chats/1/history') return Promise.resolve({ data: { generic: false, sources: ['guarantees'] } });
+      if (url === '/whatsapp/chats/1/history/guarantees') return Promise.resolve({ data: page });
+      return previo(url);
     });
-    expect(screen.getByText('Total con IVA').nextSibling).toHaveTextContent('$ 500.000');
-    expect(screen.getByText('Operaciones').nextSibling).toHaveTextContent('2');
-    expect(screen.getByText('Última compra').nextSibling).toHaveTextContent('Ayer');
-    expect(within(compras).getByText('Devolución')).toBeInTheDocument();
+    panel(VINCULADO);
+    expect(await screen.findByRole('heading', { name: 'Historial · últimos 12 meses' })).toBeInTheDocument();
+    expect(api.get).toHaveBeenCalledWith('/ml-metricas/board/clientes/llamadas', expect.anything());
   });
 
-  it('asks no purchases without the Métricas permission', () => {
+  it('asks no history for a chat without a customer, and says why a shared number has none', async () => {
+    panel(SIN_VINCULAR);
+    expect(api.get).not.toHaveBeenCalledWith('/whatsapp/chats/1/history');
+    cleanup();
+    const previo = api.get.getMockImplementation();
+    api.get.mockImplementation((url) =>
+      url === '/whatsapp/chats/1/history' ? Promise.resolve({ data: { generic: true, sources: [] } }) : previo(url),
+    );
     panel(VINCULADO);
-    expect(screen.queryByRole('heading', { name: /Compras por fuera/ })).not.toBeInTheDocument();
-    expect(api.get).not.toHaveBeenCalledWith('/ml-metricas/board/clientes/compras', expect.anything());
+    expect(await screen.findByText(/lo comparten muchas personas/)).toBeInTheDocument();
+  });
+
+  it('says that the history did not load and asks it again', async () => {
+    const previo = api.get.getMockImplementation();
+    let falla = true;
+    api.get.mockImplementation((url) => (url === '/whatsapp/chats/1/history' && falla ? Promise.reject(new Error('x')) : previo(url)));
+    panel(VINCULADO);
+    expect(await screen.findByText('No se pudo cargar el historial.')).toBeInTheDocument();
+    falla = false;
+    await userEvent.click(screen.getByRole('button', { name: 'Reintentar' }));
+    await waitFor(() => expect(screen.queryByText('No se pudo cargar el historial.')).not.toBeInTheDocument());
   });
 
   it('links the customer to his ficha in Clientes only with clientes.ver', () => {

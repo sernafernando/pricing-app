@@ -1131,36 +1131,12 @@
   color: var(--cf-text-primary);
 }
 
-.documentos,
 .otros {
   display: flex;
   flex-direction: column;
   margin: 0;
   padding: 0;
   list-style: none;
-}
-
-.documentos li {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 6px 0;
-  border-bottom: 1px solid var(--cf-border-default);
-  font-size: 13px;
-  color: var(--cf-text-secondary);
-}
-
-.documento {
-  display: flex;
-  flex: 1;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-}
-
-.importe {
-  font-variant-numeric: tabular-nums;
-  color: var(--cf-text-primary);
 }
 
 .otro {

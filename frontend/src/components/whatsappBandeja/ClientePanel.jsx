@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Ban, Building2, EyeOff, IdCard, MessageCircle, Receipt, Unlink, UserCheck, UserPlus, X } from 'lucide-react';
+import { Ban, Building2, EyeOff, IdCard, MessageCircle, Unlink, UserCheck, UserPlus, X } from 'lucide-react';
 import api from '../../services/api';
 import { usePermisos } from '../../contexts/PermisosContext';
 import ModalTesla, { ModalFooterButtons } from '../ModalTesla';
@@ -12,13 +12,14 @@ import AltaPendiente from '../clientes/AltaPendiente';
 import ClienteAltaModal from '../clientes/ClienteAltaModal';
 import SinClaveOdoo from '../clientes/SinClaveOdoo';
 import { sinClaveDe } from '../clientes/claveOdoo';
+import CustomerHistory from './CustomerHistory';
 import ProductosMencionados from './ProductosMencionados';
-import { ESTADOS, claveDia, cuando, fechaHora, motivo, pesos, telefono, titulo } from './formato';
+import { useHistorySources } from './customerHistory';
+import { ESTADOS, cuando, fechaHora, motivo, telefono, titulo } from './formato';
 import styles from './WhatsappBandeja.module.css';
 
-// Purchases and calls are the Métricas "Clientes" data (por fuera), behind its own permission (plan F7).
-const PERMISO_COMPRAS = 'ventas_fuera.ver_metricas_pdf';
-const ULTIMAS = 5;
+// The customer's calls are the Métricas "Clientes" data (por fuera), behind its own permission (plan F7).
+const PERMISO_LLAMADAS = 'ventas_fuera.ver_metricas_pdf';
 // The customer's ficha in Clientes (`?cliente=` opens it on arrival), for who may open that screen.
 const PERMISO_FICHA = 'clientes.ver';
 // While a create of the chat's customer is going on, how often it is asked whether it ended.
@@ -46,70 +47,6 @@ function AltaEnCurso({ pendiente, ahora, puedeRevisar, onVinculado, onLiberado }
     <p className={styles.panelNota} role="status">
       {texto}
     </p>
-  );
-}
-
-/** The day one year before `ahora`, as YYYY-MM-DD in Buenos Aires. */
-function haceUnAnio(ahora) {
-  const d = new Date(ahora);
-  d.setFullYear(d.getFullYear() - 1);
-  return claveDia(d);
-}
-
-/**
- * The customer's purchases por fuera in the last 12 months (`GET /ml-metricas/board/clientes/compras`): total with
- * IVA, number of invoices (credit notes are returns, not operations), last purchase and the latest documents.
- */
-function Compras({ custId, ahora }) {
-  const [compras, setCompras] = useState(null);
-  const [error, setError] = useState(false);
-  useEffect(() => {
-    let vigente = true;
-    const params = { canal: 'fuera', cliente: `c:${custId}`, date_from: haceUnAnio(ahora), date_to: claveDia(ahora) };
-    api
-      .get('/ml-metricas/board/clientes/compras', { params })
-      .then(({ data }) => vigente && setCompras(data.compras))
-      .catch(() => vigente && setError(true));
-    return () => {
-      vigente = false;
-    };
-  }, [custId, ahora]);
-
-  if (error) return <p className={styles.panelNota}>No se pudieron cargar las compras.</p>;
-  if (!compras) return <p className={styles.panelNota}>Cargando compras…</p>;
-  if (!compras.length) return <p className={styles.panelNota}>Sin compras por fuera en los últimos 12 meses.</p>;
-  const total = compras.reduce((suma, c) => suma + c.importe_con_iva, 0);
-  const facturas = compras.filter((c) => !c.devolucion);
-  const ultima = facturas.map((c) => c.fecha).filter(Boolean).sort().at(-1);
-  return (
-    <>
-      <div className={styles.kpis}>
-        <div className={styles.kpi}>
-          <span>Total con IVA</span>
-          <strong>{pesos(total)}</strong>
-        </div>
-        <div className={styles.kpi}>
-          <span>Operaciones</span>
-          <strong>{facturas.length}</strong>
-        </div>
-        <div className={styles.kpi}>
-          <span>Última compra</span>
-          <strong>{ultima ? cuando(`${ultima}T12:00:00-03:00`, ahora) : '—'}</strong>
-        </div>
-      </div>
-      <ul className={styles.documentos} aria-label="Últimas compras">
-        {compras.slice(0, ULTIMAS).map((c) => (
-          <li key={c.operacion_id}>
-            <Receipt size={14} aria-hidden="true" />
-            <span className={styles.documento}>
-              {c.documento}
-              {c.devolucion && <span className={`${styles.chip} ${styles.tono_neutro}`}>Devolución</span>}
-            </span>
-            <span className={styles.importe}>{pesos(c.importe_con_iva)}</span>
-          </li>
-        ))}
-      </ul>
-    </>
   );
 }
 
@@ -142,7 +79,8 @@ function OtrosChats({ chats, onElegir }) {
 /**
  * The customer panel of the WhatsApp inbox (WAHA bandeja B4, artboard 01 right pane). A linked chat shows the
  * customer with its effective vendedor, contacts and linker A (`ClienteContacto`, the same as Métricas → Clientes),
- * its purchases and calls when the user may see Métricas por fuera, its other chats and "Desvincular". An unlinked
+ * its history (`CustomerHistory`, from the sources the user may see), its calls when the user may see Métricas por
+ * fuera, its other chats and "Desvincular". An unlinked
  * chat shows the customer search to link it, "Crear cliente" (preloaded from the chat, linked by itself), Prospecto, Descartar and "Marcar como interno". Under 1180 px it is a
  * drawer (`abierto`, `onCerrar`); on a phone (`hoja`, B5) a bottom sheet with the linked customer in tabs. `onCambio`
  * reloads the chat and the list after a change; `onRevisar` only the chat, while a create of its customer goes on (its
@@ -375,7 +313,8 @@ export default function ClientePanel({ id, detalle, abierto, onCerrar, onCambio,
     </section>
   );
 
-  const verCompras = tienePermiso(PERMISO_COMPRAS);
+  const verLlamadas = tienePermiso(PERMISO_LLAMADAS);
+  const { history, retry: reintentarHistorial } = useHistorySources(chat.chat_id, chat.cust_id);
   // "Crear en Odoo" from this chat: back to it by its link, tied to the customer when there is one. Never from a
   // familiar chat: its name and number must not leave for Odoo.
   const odoo = !detalle.familiar && (
@@ -426,15 +365,37 @@ export default function ClientePanel({ id, detalle, abierto, onCerrar, onCambio,
       />
     </section>
   );
-  const historial = chat.cust_id && verCompras && (
+  const operaciones = history?.error ? (
+    <section className={styles.panelSeccion}>
+      <p className={styles.panelNota} role="alert">
+        No se pudo cargar el historial.
+      </p>
+      <button type="button" className="btn-tesla outline-subtle-primary sm" onClick={reintentarHistorial}>
+        Reintentar
+      </button>
+    </section>
+  ) : history?.generic ? (
+    <section className={styles.panelSeccion}>
+      <p className={styles.panelNota}>Este número de cliente lo comparten muchas personas: no se arma un historial.</p>
+    </section>
+  ) : history?.sources.length ? (
+    <CustomerHistory
+      key={history.key}
+      chatId={chat.chat_id}
+      custId={chat.cust_id}
+      customer={chat.cliente || `Cliente ${chat.cust_id}`}
+      sources={history.sources}
+      now={ahora}
+    />
+  ) : null;
+  const historial = chat.cust_id && (operaciones || verLlamadas) && (
     <>
-      <section className={styles.panelSeccion} aria-labelledby={`${ids}-compras`}>
-        <h3 id={`${ids}-compras`}>Compras por fuera · últimos 12 meses</h3>
-        <Compras custId={chat.cust_id} ahora={ahora} />
-      </section>
-      <section className={styles.panelSeccion}>
-        <ClienteLlamadas cliente={`c:${chat.cust_id}`} nombre={chat.cliente} canal="fuera" />
-      </section>
+      {operaciones}
+      {verLlamadas && (
+        <section className={styles.panelSeccion}>
+          <ClienteLlamadas cliente={`c:${chat.cust_id}`} nombre={chat.cliente} canal="fuera" />
+        </section>
+      )}
     </>
   );
   const sinVincular = !chat.cust_id && (
@@ -556,7 +517,7 @@ export default function ClientePanel({ id, detalle, abierto, onCerrar, onCambio,
   if (hoja) {
     // Phone (artboard 02 B): a bottom sheet; a linked customer in tabs Historial / Contacto / Chats (n).
     const tabs = [
-      verCompras && { key: 'historial', label: 'Historial' },
+      historial && { key: 'historial', label: 'Historial' },
       { key: 'contacto', label: 'Contacto' },
       { key: 'chats', label: `Chats (${detalle.otros_chats.length})` },
     ].filter(Boolean);

@@ -13,6 +13,7 @@ vi.mock('../hooks/useSSEChannel', () => ({ useSSEChannel: vi.fn() }));
 vi.mock('../services/api', () => ({ default: { get: vi.fn(), post: vi.fn(), put: vi.fn(), delete: vi.fn() } }));
 vi.mock('../hooks/useDebounce', () => ({ useDebounce: (v) => v }));
 vi.mock('../hooks/useIsPhone', () => ({ default: () => true }));
+const FUERA = 'ventas_fuera.ver_metricas_pdf';
 const perms = vi.hoisted(() => ({ granted: [] }));
 vi.mock('../contexts/PermisosContext', () => ({
   usePermisos: () => ({ tienePermiso: (code) => perms.granted.includes(code) }),
@@ -96,7 +97,8 @@ function respuestas({ hayMas = false } = {}) {
       const data = config.params.antes_de ? { items: ANTERIORES, hay_mas: false } : { items: MENSAJES, hay_mas: hayMas };
       return Promise.resolve({ data });
     }
-    if (url === '/ml-metricas/board/clientes/compras') return Promise.resolve({ data: { compras: [] } });
+    if (url.endsWith('/history')) return Promise.resolve({ data: { generic: false, sources: perms.granted.includes(FUERA) ? ['fuera'] : [] } });
+    if (url.endsWith('/history/fuera')) return Promise.resolve({ data: { rows: [], count: 0, total: 0, purchases: 0, last_purchase: null } });
     if (url === '/ml-metricas/board/clientes/llamadas') return Promise.resolve({ data: { llamadas: [], ultimo_contacto: null, dias_sin_contacto: null } });
     return Promise.reject(new Error(url));
   });
@@ -150,13 +152,13 @@ describe('WhatsappBandeja on a phone', () => {
     expect(barra).toHaveFocus();
   });
 
-  it('starts on Historial (purchases) with the Métricas permission', async () => {
-    perms.granted = ['ventas_fuera.ver_metricas_pdf'];
+  it('starts on Historial with the Métricas permission', async () => {
+    perms.granted = [FUERA];
     const user = userEvent.setup();
     await user.click(await abrirChat(user));
     const hoja = screen.getByRole('dialog', { name: 'Cliente' });
     expect(within(hoja).getByRole('tab', { name: 'Historial', selected: true })).toBeInTheDocument();
-    expect(await within(hoja).findByText('Sin compras por fuera en los últimos 12 meses.')).toBeInTheDocument();
+    expect(await within(hoja).findByText('Sin operaciones en los últimos 12 meses.')).toBeInTheDocument();
   });
 
   it('keeps the focus in the sheet search while typing', async () => {

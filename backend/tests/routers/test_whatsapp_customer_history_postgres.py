@@ -1,0 +1,442 @@
+"""`GET /whatsapp/chats/{id}/history[/{source}]`: the history of a chat's customer (owner 03/12: "con todo el historial de
+operaciones del cliente"). Each source only for who may open its own screen; what is not certainly the customer's goes
+apart and is never added; nothing twice. On Postgres. Every name, number, document and amount here is invented."""
+
+# ruff: noqa: F811 -- the fixtures are imported and used by name
+
+from __future__ import annotations
+
+from datetime import UTC, date, datetime
+from decimal import Decimal
+from itertools import count
+
+import pytest
+
+from app.models.commercial_transaction import CommercialTransaction
+from app.models.marca_pm import MarcaPM
+from app.models.mercadolibre_order_detail import MercadoLibreOrderDetail
+from app.models.mercadolibre_order_header import MercadoLibreOrderHeader
+from app.models.mercadolibre_user_data import MercadoLibreUserData
+from app.models.ml_orders_ops import MlOrdersOps, MlShipmentOps
+from app.models.producto import ProductoERP
+from app.models.odoo_cliente import OdooCliente
+from app.models.rma_caso import RmaCaso
+from app.models.rma_caso_item import RmaCasoItem
+from app.models.sale_order_header import SaleOrderHeader
+from app.models.tb_customer import TBCustomer
+from app.models.tb_rma_header import TbRMAHeader
+from app.models.tn_order import TnOrder
+from app.models.venta_fuera_pdf import VentaFueraOperacion, VentaFueraOperacionLinea, VentaFueraPdfCarga
+from app.models.venta_pedido import VentaPedido
+from app.models.whatsapp import WhatsappFamiliar
+from app.services.ml_daily_metrics import board
+from tests.routers._pg_app import engine  # noqa: F401 - Postgres instead of the conftest's SQLite
+from tests.routers.test_whatsapp_bandeja import ANA, BETO, bandeja, solo_ver, ver  # noqa: F401
+
+pytestmark = pytest.mark.postgres
+
+URL = "/api/whatsapp/chats/{}/history"
+CUSTOMER = 100  # the customer of the chat `gbp`
+CUIT = "20123456786"
+OTHER_CUIT = "27999999990"
+NOW = datetime(2026, 12, 30, 15, tzinfo=UTC)
+PERMISSIONS = {
+    "fuera": ("ventas_fuera.ver_metricas_pdf", "ventas_fuera.ver_todos_vendedores"),
+    "ml": ("ml_metricas.ver",),
+    "tn": ("ventas_tn.ver_dashboard",),
+    "orders": ("pedidos.ver_pendientes",),
+    "guarantees": ("rma.ver",),
+}
+_ids = count(1)
+
+
+@pytest.fixture(autouse=True)
+def _now(monkeypatch):
+    monkeypatch.setattr(board, "now_utc", lambda: NOW)
+
+
+@pytest.fixture()
+def chat(db, bandeja, ver):
+    db.query(TBCustomer).filter_by(cust_id=CUSTOMER).one().cust_taxnumber = "20-12345678-6"
+    db.flush()
+    return bandeja["gbp"]
+
+
+@pytest.fixture()
+def grant(rol_ventas, grant_permiso):
+    def _grant(*sources: str) -> None:
+        for source in sources:
+            for code in PERMISSIONS.get(source, (source,)):
+                grant_permiso(rol_ventas, code)
+
+    return _grant
+
+
+@pytest.fixture()
+def ask(client, auth_headers, chat):
+    def _ask(source: str, status: int = 200, **params) -> dict:
+        r = client.get(f"{URL.format(chat.id)}/{source}", params=params, headers=auth_headers)
+        assert r.status_code == status, r.text
+        return r.json()
+
+    return _ask
+
+
+@pytest.fixture()
+def all_brands(monkeypatch):
+    from app.services import pm_scope
+
+    monkeypatch.setattr(pm_scope, "is_full_view", lambda *a, **k: True)
+
+
+def _summary(page: dict) -> tuple:
+    return page["total"], page["purchases"], page["last_purchase"]
+
+
+def _row(page: dict, title: str) -> dict:
+    return next(r for r in page["rows"] if r["title"].startswith(title))
+
+
+def _texts(row: dict) -> list[str]:
+    return [t["text"] for t in row["tags"]]
+
+
+# --- Invented operations ---
+
+
+def _product(db, item_id: int, brand: str = "DEMO") -> None:
+    db.add(
+        ProductoERP(
+            item_id=item_id, codigo=f"779{item_id}", descripcion=f"Prod {item_id}", marca=brand, categoria="CAT"
+        )
+    )
+    db.flush()
+
+
+def _fuera(db, day: date, net: str, kind: str = "Fc", customer: int = CUSTOMER, seller: str = "ANA VENTAS") -> None:
+    n = next(_ids)
+    load = VentaFueraPdfCarga(empresa="Demo", desde=day, hasta=day, documentos=1, reemplazados=0, avisos=[])
+    db.add(load)
+    db.flush()
+    amount = Decimal(net)
+    op = VentaFueraOperacion(
+        carga_id=load.id, empresa="Demo", vendedor=seller, cliente="CLIENTE DEMO", cliente_codigo=str(customer),
+        tipo=kind, letra="A", punto_venta=4, numero=n, fecha=day, importe=amount * Decimal("1.21"), saldo=0,
+        total_lineas=amount,
+    )  # fmt: skip
+    op.lineas = [
+        VentaFueraOperacionLinea(
+            renglon=1, codigo="7791", item_id=1, articulo="Cable demo", cantidad=1 if amount > 0 else -1, moneda="ARS",
+            precio=amount, precio_costo=1, precio_costo_pp=1,
+        )
+    ]  # fmt: skip
+    db.add(op)
+    db.flush()
+
+
+def _ml(
+    db, *, buyer: str | None = CUIT, invoice_to: int | None = CUSTOMER, items=((1, 1, "1000"),), shipping=None, **extra
+):
+    n = next(_ids)
+    order_id = 2_000_000_000_000_000 + n
+    db.add(MercadoLibreUserData(mluser_id=n, billing_doc_number=buyer))
+    db.add(
+        MercadoLibreOrderHeader(
+            **{"comp_id": 1, "mlo_id": n, "mluser_id": n, "mlorder_id": str(order_id), "mlo_iscancelled": False}
+            | {"ml_date_created": datetime(2026, 11, 14, 10)}
+            | extra
+        )
+    )
+    for i, (item_id, units, price) in enumerate(items):
+        db.add(
+            MercadoLibreOrderDetail(
+                comp_id=1, mlo_id=n, mlod_id=n * 10 + i, item_id=item_id, mlo_title=f"Item {item_id}",
+                mlo_quantity=units, mlo_unit_price=Decimal(price),
+            )
+        )  # fmt: skip
+    if invoice_to:
+        db.add(CommercialTransaction(ct_transaction=n, comp_id=1, mlo_id=n, cust_id=invoice_to))
+    if shipping:
+        db.add(MlOrdersOps(order_id=order_id, seller_id=1, status="paid", shipping_id=n, ml_last_updated=NOW))
+        db.add(MlShipmentOps(shipment_id=n, order_id=order_id, status=shipping))
+    db.flush()
+    return n
+
+
+def _tn(db, number: int, source: str = "doc", **extra) -> None:
+    db.add(
+        TnOrder(
+            **{"tn_order_id": number, "number": number, "cliente_id": CUSTOMER, "cliente_match_source": source}
+            | {"payment_status": "paid", "shipping_status": "shipped", "total": Decimal("96500")}
+            | {"tn_created_at": datetime(2026, 11, 2, 12, tzinfo=UTC), "tn_updated_at": NOW, "raw": {}}
+            | extra
+        )
+    )
+    db.flush()
+
+
+def _order(db, soh_id: int, **extra) -> None:
+    db.add(
+        SaleOrderHeader(
+            **{"comp_id": 1, "bra_id": 1, "soh_id": soh_id, "cust_id": CUSTOMER, "export_id": 80, "export_activo": True}
+            | {"soh_cd": datetime(2026, 12, 1, 9), "soh_total": Decimal("186400")}
+            | extra
+        )
+    )
+    db.flush()
+
+
+def _case(db, number: str, **extra) -> RmaCaso:
+    case = RmaCaso(
+        **{"numero_caso": number, "estado": "abierto", "activo": True, "fecha_caso": date(2026, 11, 10)} | extra
+    )
+    case.items = [RmaCasoItem(producto_desc="Fuente 650 W")]
+    db.add(case)
+    db.flush()
+    return case
+
+
+# --- Who sees what ---
+
+
+class TestPermissions:
+    def test_reading_the_chat_gives_no_source(self, client, auth_headers, chat, ask):
+        r = client.get(URL.format(chat.id), headers=auth_headers)
+        assert r.json() == {"generic": False, "sources": []}
+        for source in PERMISSIONS:
+            ask(source, 403)
+
+    @pytest.mark.parametrize("mine", PERMISSIONS)
+    def test_each_permission_opens_only_its_source(self, client, auth_headers, chat, ask, grant, mine):
+        grant(mine)
+        assert client.get(URL.format(chat.id), headers=auth_headers).json()["sources"] == [mine]
+        for source in PERMISSIONS:
+            ask(source, 200 if source == mine else 403)
+
+    def test_without_reading_the_inbox_nothing(self, client, auth_headers, bandeja, grant):
+        grant(*PERMISSIONS)
+        assert client.get(URL.format(bandeja["gbp"].id), headers=auth_headers).status_code == 403
+
+    def test_a_chat_they_cannot_read_is_404(self, client, auth_headers, bandeja, solo_ver, grant):
+        grant(*PERMISSIONS)
+        url = URL.format(bandeja["pricing"].id)  # on Beto's own line
+        assert client.get(url, headers=auth_headers).status_code == 404
+        assert client.get(f"{url}/tn", headers=auth_headers).status_code == 404
+
+    def test_a_chat_without_a_customer_or_familiar_has_none(self, client, auth_headers, db, bandeja, ver, grant):
+        grant(*PERMISSIONS)
+        chat = bandeja["suelto"]
+        assert client.get(f"{URL.format(chat.id)}/tn", headers=auth_headers).status_code == 404
+        db.add(WhatsappFamiliar(phone_id=chat.phone_id, numero=chat.peer_phone))
+        db.flush()
+        assert client.get(URL.format(chat.id), headers=auth_headers).status_code == 404
+
+    def test_tplink_solo_gets_neither_fuera_nor_ml(self, client, auth_headers, chat, ask, grant):
+        grant(*PERMISSIONS, "tplink.solo")
+        r = client.get(URL.format(chat.id), headers=auth_headers)
+        assert r.json()["sources"] == ["tn", "orders", "guarantees"]
+        ask("fuera", 403)
+        ask("ml", 403)
+
+    def test_a_shared_customer_number_has_no_history(self, client, auth_headers, db, chat, ask, grant):
+        grant(*PERMISSIONS)
+        db.add(TBCustomer(comp_id=1, cust_id=11, cust_name="CONSUMIDOR FINAL"))
+        chat.cust_id = 11
+        db.flush()
+        assert client.get(URL.format(chat.id), headers=auth_headers).json() == {"generic": True, "sources": []}
+        ask("tn", 404)
+
+
+# --- Each source ---
+
+
+class TestFuera:
+    def test_documents_total_with_iva_and_returns(self, db, ask, grant):
+        grant("fuera")
+        _product(db, 1)
+        _fuera(db, date(2026, 11, 24), "1000")
+        _fuera(db, date(2026, 12, 2), "-200", kind="Nc")
+        _fuera(db, date(2025, 3, 12), "500")
+        _fuera(db, date(2026, 11, 25), "9000", customer=200)
+
+        page = ask("fuera")
+        assert [r["day"] for r in page["rows"]] == ["2026-12-02", "2026-11-24", "2025-03-12"]
+        assert page["rows"][0]["title"].startswith("Nota de crédito A 0004-")
+        assert _texts(page["rows"][0]) == ["Devolución"]
+        assert page["rows"][1]["title"].startswith("Factura A 0004-")
+        assert page["rows"][1]["detail"] == ["1 producto"]
+        # The return lowers the total; it is no purchase, nor the last one.
+        assert _summary(page) == (1573.0, 2, "2026-11-24")
+        assert _summary(ask("fuera", recent=True)) == (968.0, 1, "2026-11-24")
+
+    def test_a_limited_seller_sees_only_their_own(self, db, client, auth_headers, chat, ask, grant, active_user):
+        grant("ventas_fuera.ver_metricas_pdf")
+        _product(db, 1)
+        _fuera(db, date(2026, 11, 24), "1000", seller="ANA VENTAS")
+        _fuera(db, date(2026, 11, 25), "300", seller="BETO VENTAS")
+        assert client.get(URL.format(chat.id), headers=auth_headers).json()["sources"] == []  # no seller of their own
+        active_user.sm_id = BETO
+        db.commit()
+        assert _summary(ask("fuera")) == (363.0, 1, "2026-11-25")
+
+
+@pytest.mark.usefixtures("all_brands")
+class TestMercadoLibre:
+    @pytest.fixture(autouse=True)
+    def _ml_viewer(self, grant):
+        grant("ml")
+
+    def test_an_invoiced_sale_with_the_same_document_is_certain(self, db, ask):
+        _ml(db, items=((1, 2, "500"), (2, 1, "250")), shipping="delivered")
+        _ml(db, buyer="12345678")  # the DNI inside the customer's own CUIT
+        page = ask("ml")
+        assert _summary(page) == (2250.0, 2, "2026-11-14")
+        row = _row(page, "Item 1, 2 unidades")
+        assert (row["title"], row["amount"]) == ("Item 1, 2 unidades y 1 producto más", 1250.0)
+        assert (_texts(row), row["doubt"]) == (["Entregada"], None)
+
+    @pytest.mark.parametrize(
+        "buyer,why", [(OTHER_CUIT, "el comprador tiene otro documento"), (None, "falta el documento del comprador")]
+    )
+    def test_an_invoice_with_another_buyer_is_doubtful_and_not_added(self, db, ask, buyer, why):
+        _ml(db, buyer=buyer)
+        page = ask("ml")
+        assert why in page["rows"][0]["doubt"]
+        assert _summary(page) == (0.0, 0, None)
+
+    def test_without_an_invoice_it_joins_by_the_same_document(self, db, ask):
+        _ml(db, invoice_to=None)
+        page = ask("ml")
+        assert _texts(page["rows"][0]) == ["Sin factura vinculada"]
+        assert page["rows"][0]["detail"][1] == "Unida por el mismo CUIT"
+        assert page["rows"][0]["doubt"] is None
+        assert _summary(page) == (0.0, 0, None)
+
+    @pytest.mark.parametrize("buyer", ["12345678", OTHER_CUIT, "", None])
+    def test_without_an_invoice_only_exactly_the_same_document(self, db, ask, buyer):
+        _ml(db, buyer=buyer, invoice_to=None)
+        assert ask("ml")["rows"] == []
+
+    def test_without_an_invoice_never_when_two_customers_share_the_document(self, db, ask):
+        _ml(db, invoice_to=None)
+        db.add(TBCustomer(comp_id=1, cust_id=777, cust_name="OTRO", cust_taxnumber=CUIT))
+        db.flush()
+        assert ask("ml")["rows"] == []
+
+    def test_a_sale_invoiced_to_another_customer_is_theirs(self, db, ask):
+        _ml(db, invoice_to=200)
+        assert ask("ml")["rows"] == []
+
+    def test_a_cancelled_sale_is_shown_and_not_added(self, db, ask):
+        _ml(db, mlo_iscancelled=True)
+        _ml(db, mlo_iscancelled=True, invoice_to=None)
+        page = ask("ml")
+        assert [(_texts(r), r["void"]) for r in page["rows"]] == [(["Cancelada"], True)] * 2
+        assert _summary(page) == (0.0, 0, None)
+
+
+def test_a_pm_sees_only_the_lines_of_their_brands(db, ask, grant, active_user):
+    grant("ml")
+    _product(db, 1, "MIA")
+    _product(db, 2, "AJENA")
+    db.add(MarcaPM(marca="MIA", categoria="CAT", usuario_id=active_user.id))
+    db.flush()
+    _ml(db, items=((1, 1, "1000"), (2, 1, "7000")))
+    _ml(db, items=((2, 1, "7000"),))
+    page = ask("ml")
+    assert [(r["title"], r["amount"]) for r in page["rows"]] == [("Item 1", 1000.0)]
+    assert _summary(page) == (1000.0, 1, "2026-11-14")
+
+
+def test_tienda_nube_adds_the_paid_ones_joined_by_document(db, ask, grant):
+    grant("tn")
+    _tn(db, 4471)
+    _tn(db, 4472, "doc_cuit_dni", shipping_status="unpacked")
+    _tn(db, 4473, payment_status="pending")
+    _tn(db, 4474, status="cancelled")
+    _tn(db, 3920, "phone")
+    _tn(db, 3921, "email")
+    _tn(db, 9999, cliente_id=200)
+    page = ask("tn")
+    assert {r["title"]: (_texts(r), r["doubt"]) for r in page["rows"]} == {
+        "Pedido 4471": (["Enviado"], None),
+        "Pedido 4472": (["Pagado"], None),
+        "Pedido 4473": (["Sin pagar"], None),
+        "Pedido 4474": (["Cancelado"], None),
+        "Pedido 3920": (["Enviado"], "Coincide solo el teléfono"),
+        "Pedido 3921": (["Enviado"], "Coincide solo el email"),
+    }
+    assert _summary(page) == (193000.0, 2, "2026-11-02")
+
+
+class TestOrders:
+    def test_only_what_is_not_shown_elsewhere(self, db, ask, grant):
+        grant("orders")
+        _order(db, 20931)
+        _order(db, 1, soh_mlid="2000000000000001")
+        _order(db, 2, mlo_id=5)
+        _order(db, 3, ws_internalid="77")
+        _order(db, 4, tiendanube_number="NRO-1")
+        _order(db, 5, export_activo=False)
+        _order(db, 6, soh_borrado_en_gbp_at=datetime(2026, 12, 2))
+        _order(db, 7, cust_id=200)
+        _order(db, 8)
+        db.add(CommercialTransaction(ct_transaction=900, comp_id=1, ct_soh_id=8, ct_soh_bra_id=1, cust_id=CUSTOMER))
+        db.flush()
+        page = ask("orders")
+        assert [(r["title"], r["amount"], _texts(r)) for r in page["rows"]] == [
+            ("N° 20931", 186400.0, ["Sin facturar"])
+        ]
+        assert _summary(page) == (0.0, 0, None)
+
+    def test_the_sales_loaded_in_pricing_need_their_own_permission(self, db, ask, grant, active_user):
+        db.add(OdooCliente(pricing_cust_id=CUSTOMER, nombre="FERRETERIA EL TALLER SRL", origen="backfill"))
+        db.flush()
+        common = {"pricing_cust_id": CUSTOMER, "stock_estado": "creado", "gbp_documento": "pedido", "gbp_bra_id": 1}
+        db.add_all([VentaPedido(sm_id=ANA, gbp_soh_id=50, **common), VentaPedido(sm_id=BETO, gbp_soh_id=51, **common)])
+        db.flush()
+        _order(db, 50)
+        _order(db, 51)
+
+        grant("orders")
+        assert [r["title"] for r in ask("orders")["rows"]] == ["N° 51", "N° 50"]
+
+        # Both permissions: each sale once. One who sees only their own sales reads the other as GBP's order.
+        grant("ventas_fuera.enter_orders")
+        titles = [r["title"] for r in ask("orders")["rows"]]
+        assert len(titles) == 2 and all(t.startswith("Venta de Pricing") for t in titles)
+        active_user.sm_id = BETO
+        db.commit()
+        titles = sorted(r["title"] for r in ask("orders")["rows"])
+        assert titles[0] == "N° 50" and titles[1].startswith("Venta de Pricing") and len(titles) == 2
+
+
+def test_guarantees_by_number_and_apart_by_dni(db, ask, grant):
+    grant("guarantees")
+    mine = _case(db, "RMA-2026-0312", cust_id=CUSTOMER)
+    mine.items[0].rmah_id = 71
+    _case(db, "RMA-2026-0107", cliente_dni="12.345.678")
+    _case(db, "RMA-2026-0108", cliente_dni="27-12345678-0")  # another taxpayer, with the same DNI inside
+    _case(db, "RMA-2026-0109", cust_id=200, cliente_dni="12345678")
+    _case(db, "RMA-2026-0110", cust_id=CUSTOMER, activo=False)
+    for rma in (70, 71):  # 71 is already the case above
+        db.add(TbRMAHeader(comp_id=1, rmah_id=rma, bra_id=1, cust_id=CUSTOMER, rmah_cd=datetime(2026, 1, rma - 60)))
+    db.flush()
+    page = ask("guarantees")
+    assert {r["title"]: r["doubt"] for r in page["rows"]} == {
+        "RMA-2026-0312 · Fuente 650 W": None,
+        "RMA-2026-0107 · Fuente 650 W": "Coincide el DNI, sin número de cliente",
+        "RMA de GBP N° 70": None,
+    }
+    assert _texts(_row(page, "RMA-2026-0312")) == ["Abierto"]
+    assert _summary(page) == (0.0, 0, None)
+
+
+def test_pages_keep_the_order_and_the_figures_of_all(db, ask, grant):
+    grant("tn")
+    for n in range(1, 6):
+        _tn(db, n, tn_created_at=datetime(2026, 11, n, 12, tzinfo=UTC), total=Decimal(100))
+    first, second = ask("tn", limit=3), ask("tn", limit=3, offset=3)
+    assert [r["title"][-1] for r in first["rows"] + second["rows"]] == ["5", "4", "3", "2", "1"]
+    assert first["count"] == second["count"] == 5
+    assert _summary(first) == _summary(second) == (500.0, 5, "2026-11-05")
