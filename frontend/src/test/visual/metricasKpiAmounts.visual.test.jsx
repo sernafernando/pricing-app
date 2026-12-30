@@ -10,8 +10,10 @@ import { render } from 'vitest-browser-react';
 import { page } from 'vitest/browser';
 import { setTheme } from './visualHelpers';
 import MetricasKpiStrip from '../../components/metricasMl/MetricasKpiStrip';
+import AuditoriaValorStock from '../../components/metricasMl/auditoria/AuditoriaValorStock';
 import { ADS_KPIS } from '../../components/metricasMl/adsFixtures';
 import { BOARD_RESPONSE } from './metricasMlFixtures';
+import { stockAuditResponse } from './stockAuditFixtures';
 import { FUERA_BOARD_RESPONSE, TODO_BOARD_RESPONSE } from './metricasMlCanalFixtures';
 
 // Each month adds up: total c/ SO = total + sell out; with coupons = that + aportes; a cargo nuestro = cost - aportes.
@@ -132,4 +134,39 @@ describe('Métricas KPI cards with a real month (visual)', () => {
       });
     }
   }
+});
+
+// The stock audit draws its KPIs with the same cards.
+describe('Auditoría de stock KPI cards with real amounts (visual)', () => {
+  const VALUES = ['valor_erp', 'valor_full', 'valor_total', 'unidades', 'sin_publicacion_activa', 'promo'];
+
+  it.each([
+    ['all its cards', VALUES],
+    ['one of them hidden', VALUES.slice(1)],
+  ])('%s: every amount whole and inside its card, the rows even', async (_, shown) => {
+    setTheme('light');
+    const base = stockAuditResponse();
+    const money = { usd: 12926991, ars: 18485597130, unidades: 1234567 };
+    const data = {
+      ...base,
+      kpis: { ...base.kpis, erp: money, full: money, total: money, valor_sin_publicacion_activa: { usd: 1292699, ars: 1848559713 } },
+    };
+    for (const { width, height, sidebar } of SIZES) {
+      await page.viewport(width, height);
+      const screen = await render(
+        <div style={{ padding: `16px ${sidebar === 'none' ? 12 : 24}px 16px ${LEFT[sidebar]}` }}>
+          <AuditoriaValorStock audit={{ data, error: null, reload: () => {} }} isVisible={(id) => shown.includes(id)} />
+        </div>,
+      );
+      const strip = document.querySelector('section[aria-label="Indicadores de la auditoría de stock"]');
+      // The "USD · $" line under a count is two amounts and may break between them.
+      expect(cut(strip).filter((text) => !text.includes(' · '))).toEqual([]);
+      expect(strip.scrollWidth).toBeLessThanOrEqual(strip.clientWidth);
+      if (width >= 1280) {
+        const sizes = Object.values(Object.groupBy([...strip.children], (card) => Math.round(card.getBoundingClientRect().top))).map((row) => row.length);
+        expect(Math.max(...sizes) - Math.min(...sizes)).toBeLessThanOrEqual(1);
+      }
+      screen.unmount();
+    }
+  });
 });
