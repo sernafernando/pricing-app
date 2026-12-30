@@ -5,11 +5,15 @@ shares them, and a value changed in a chat stays for that chat. Invented data.""
 from __future__ import annotations
 
 import time
+from contextlib import contextmanager
 
 import pytest
-from sqlalchemy import text
+from sqlalchemy import event, text
+from sqlalchemy.engine import Engine
 
 from app.models.text_variable import TextVariable
+from app.models.rol import Rol
+from app.models.usuario_rol_adicional import UsuarioRolAdicional
 from app.models.whatsapp_quick_reply import WhatsappQuickReply
 from app.services.text_variables import in_texts, key_of
 from app.services.whatsapp import quick_replies
@@ -48,6 +52,21 @@ def boss(admin_user, rol_admin, grant_permiso) -> dict:
 @pytest.fixture()
 def colleague(db, seller, rol_ventas) -> dict:
     return _headers(_user(db, "Colega", rol_ventas))
+
+
+@contextmanager
+def _reads():
+    found = []
+
+    def note(conn, cursor, statement, *rest):
+        if statement.lstrip().upper().startswith("SELECT"):
+            found.append(statement)
+
+    event.listen(Engine, "after_cursor_execute", note)
+    try:
+        yield found
+    finally:
+        event.remove(Engine, "after_cursor_execute", note)
 
 
 def _reply(shortcut: str = "precio", body: str = "Hola {nombre}", **more) -> dict:
@@ -96,6 +115,64 @@ class TestQuickReplies:
         call("PUT", seller, f"{REPLIES}/{other['id']}", _reply("GARANTIA"), 409)
         call("PUT", seller, f"{REPLIES}/{other['id']}", _reply("Envío"))  # its own one
         call("POST", colleague, REPLIES, _reply("garantia"), 201)
+
+    def test_pasting_many_reads_the_same_as_pasting_one(self, call, seller):
+        rows = [_reply(f"a{i}", replace=True) for i in range(30)]
+        call("POST", seller, f"{REPLIES}/many", rows, 204)
+        with _reads() as one:
+            call("POST", seller, f"{REPLIES}/many", rows[:1], 204)
+        with _reads() as all_of_them:
+            call("POST", seller, f"{REPLIES}/many", rows, 204)
+        assert len(all_of_them) == len(one)
+
+    def test_pasting_over_a_shared_one_of_mine_needs_the_permission(self, call, db, boss, admin_user, rol_ventas):
+        to = {"role_ids": [rol_ventas.id]}
+        call("POST", boss, REPLIES, _reply("precio", **to), 201)
+        call("POST", boss, f"{REPLIES}/many", [_reply("precio", "Otro", replace=True)], 204)
+        assert [(r["body"], r["role_ids"]) for r in call("GET", boss, REPLIES)] == [("Otro", [rol_ventas.id])]
+        db.execute(
+            text("DELETE FROM roles_permisos_base WHERE permiso_id IN (SELECT id FROM permisos WHERE codigo = :c)"),
+            {"c": SHARE},
+        )
+        db.commit()
+        call("POST", boss, f"{REPLIES}/many", [_reply("nueva"), _reply("precio", "Más", replace=True)], 403)
+        assert [r["body"] for r in call("GET", boss, REPLIES)] == ["Otro"]
+
+    def test_the_variables_of_many_authors_are_read_at_once(self, call, db, boss, rol_admin, rol_ventas, seller):
+        to = {"role_ids": [rol_ventas.id]}
+
+        def author(i: int) -> None:
+            headers = _headers(_user(db, f"Autor {i}", rol_admin))
+            call("POST", headers, VARIABLES, _variable("alias", f"alias {i}"), 201)
+            call("POST", headers, REPLIES, _reply(f"r{i}", "{alias}", **to), 201)
+
+        author(1)
+        with _reads() as one:
+            call("GET", seller, REPLIES)
+        for i in range(2, 6):
+            author(i)
+        with _reads() as many:
+            replies = call("GET", seller, REPLIES)
+        assert [r["variables"][0]["value"] for r in replies] == [f"alias {i}" for i in range(1, 6)]
+        assert len(many) == len(one)
+
+    def test_a_reply_uses_what_its_author_got_from_any_of_their_roles(
+        self, call, db, boss, seller, active_user, rol_ventas
+    ):
+        extra = Rol(codigo="EXTRA", nombre="Extra")
+        db.add(extra)
+        db.flush()
+        db.add(UsuarioRolAdicional(usuario_id=active_user.id, rol_id=extra.id))
+        db.commit()
+        for name, to in (
+            ("a", {"role_ids": [extra.id]}),
+            ("b", {"role_ids": [rol_ventas.id]}),
+            ("c", {"user_ids": [active_user.id]}),
+            ("d", {}),
+        ):
+            call("POST", boss, VARIABLES, _variable(name, f"valor {name}", **to), 201)
+        made = call("POST", seller, REPLIES, _reply("x", "{a}{b}{c}{d}"), 201)
+        assert sorted(v["value"] for v in made["variables"]) == ["valor a", "valor b", "valor c"]
 
     def test_shared_ones_are_used_and_not_changed(self, call, seller, colleague, boss, active_user):
         call("POST", seller, REPLIES, _reply(user_ids=[active_user.id]), 403)

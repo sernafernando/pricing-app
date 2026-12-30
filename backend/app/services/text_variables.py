@@ -40,14 +40,12 @@ def create(db: Session, user: Usuario, can_share: bool, *, name: str, **data) ->
     return VARIABLES.save(db, user, can_share, name=name, name_key=key, **data)
 
 
-def in_texts(db: Session, texts: Iterable[tuple[int, Optional[int], str]]) -> dict[int, list[View]]:
+def in_texts(db: Session, texts: Iterable[tuple[int, Optional[int], str]]) -> dict[int, list[TextVariable]]:
     """`texts`: (id, author's id, body). The variables each one carries: its author's own, else those shared with them."""
     names = {i: (author, {key_of(f) for f in _FIELD.findall(body)}) for i, author, body in texts}
     authors = {author for author, keys in names.values() if author and keys - RESERVED}
-    theirs: dict[int, dict[str, View]] = {}
-    for author in db.query(Usuario).filter(Usuario.id.in_(authors)):
-        views = VARIABLES.visible(db, author, can_share=False)
-        theirs[author.id] = {v.text.name_key: v for v in sorted(views, key=lambda v: v.mine)}  # the own one wins
+    used = VARIABLES.used_by(db, authors) if authors else {}
+    theirs = {author: {v.name_key: v for v in found} for author, found in used.items()}  # the own one is last and wins
     return {i: [v for k, v in theirs.get(author, {}).items() if k in keys] for i, (author, keys) in names.items()}
 
 

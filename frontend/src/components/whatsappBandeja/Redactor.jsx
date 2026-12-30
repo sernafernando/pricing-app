@@ -92,7 +92,7 @@ export default function Redactor({ chatId, cita, esTelefono, vendedorAjeno, onQu
     filled.putText(start, end, reply.body, allData(vars.system, reply.variables)); // its author's variables
   };
   const listKeys = (e) => {
-    if (query === null) return false;
+    if (query === null || e.nativeEvent.isComposing) return false;
     if (e.key === 'Escape') {
       setFromButton(null);
       setClosed(true);

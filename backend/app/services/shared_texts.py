@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session
 
 from app.models.rol import Rol
 from app.models.usuario import Usuario
+from app.models.usuario_rol_adicional import UsuarioRolAdicional
 from app.services.mail.bandeja import rol_ids
 
 
@@ -92,6 +93,34 @@ class SharedTexts:
             )
         return views
 
+    def used_by(self, db: Session, user_ids: Collection[int]) -> dict[int, list[Any]]:
+        """The texts each of these users uses (`for_me`), theirs last."""
+        text, a, parent = self.text, self.assignment, self._parent
+        roles = (
+            db.query(Usuario.id.label("user_id"), Usuario.rol_id.label("role_id"))
+            .filter(Usuario.id.in_(user_ids))
+            .union(
+                db.query(UsuarioRolAdicional.usuario_id, UsuarioRolAdicional.rol_id).filter(
+                    UsuarioRolAdicional.usuario_id.in_(user_ids)
+                )
+            )
+            .subquery()
+        )
+        shared = set(db.query(a.user_id, parent).filter(a.user_id.in_(user_ids)))
+        shared |= set(db.query(roles.c.user_id, parent).join(a, a.role_id == roles.c.role_id))
+        rows = {
+            t.id: t
+            for t in db.query(text).filter(or_(text.created_by.in_(user_ids), text.id.in_({t for _, t in shared})))
+        }
+        used: dict[int, list[Any]] = {u: [] for u in user_ids}
+        for user_id, text_id in sorted(tuple(pair) for pair in shared):
+            if rows[text_id].created_by != user_id:
+                used[user_id].append(rows[text_id])
+        for row in rows.values():
+            if row.created_by in used:
+                used[row.created_by].append(row)
+        return used
+
     def one(self, db: Session, user: Usuario, can_share: bool, text_id: int) -> View:
         found = self.visible(db, user, can_share, text_id)
         if not found:
@@ -106,6 +135,15 @@ class SharedTexts:
         if not view.can_edit:
             raise NotAllowed()
         return view
+
+    def mine_to_change(self, db: Session, user: Usuario, can_share: bool, *which: Any) -> list[Any]:
+        """This user's texts that match `which`, locked in one order, to change them together."""
+        query = db.query(self.text).filter(self.text.created_by == user.id, *which).order_by(self.text.id)
+        rows = query.populate_existing().with_for_update().all()
+        shared = db.query(self._parent).filter(self._parent.in_([r.id for r in rows]))
+        if not can_share and shared.first():
+            raise NotAllowed()
+        return rows
 
     def save(
         self,

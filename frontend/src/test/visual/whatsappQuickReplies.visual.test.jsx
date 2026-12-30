@@ -69,7 +69,7 @@ const MENSAJES = [
 
 const reply = (id, shortcut, body, more) => ({ id, shortcut, body, mine: true, for_me: true, can_edit: true, shared_by: null, user_ids: [], role_ids: [], variables: [], ...more });
 const variable = (id, name, value, more) => ({ id, name, value, mine: true, for_me: true, can_edit: true, shared_by: null, user_ids: [], role_ids: [], ...more });
-const theirs = { mine: false, can_edit: false, shared_by: 'Daniela Demo' };
+const theirs = { mine: false, can_edit: false, shared_by: 'Lorena Demo' };
 const ALIAS = variable(3, 'alias', 'demo.alias.pago', theirs);
 const VARIABLES = [
   variable(1, 'direccion', 'Av. Siempreviva 742, de lunes a viernes de 9 a 17'),
@@ -84,7 +84,7 @@ const REPLIES = [
   reply(5, 'horario', 'Atendemos de lunes a viernes de 9 a 18.', theirs),
   reply(6, 'transferencia', 'Alias para transferir: {alias}. Cuando la hagas, mandame el comprobante por acá.', { ...theirs, variables: [ALIAS] }),
 ];
-const PEOPLE = { users: ['Carla Demo', 'Daniela Demo', 'Martín Demo'].map((name, i) => ({ id: i + 1, name })), roles: [{ id: 1, name: 'Administración' }, { id: 2, name: 'Ventas' }] };
+const PEOPLE = { users: ['Carla Demo', 'Lorena Demo', 'Martín Demo'].map((name, i) => ({ id: i + 1, name })), roles: [{ id: 1, name: 'Administración' }, { id: 2, name: 'Ventas' }] };
 let replies;
 let values;
 beforeEach(() => {

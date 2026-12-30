@@ -81,9 +81,7 @@ def _http(error: Exception) -> HTTPException:
 
 def _out(db: Session, user: Usuario, views: List[View]) -> List[ReplyOut]:
     carried = quick_replies.variables_of(db, views)
-    authors = {
-        v.text.created_by for found in carried.values() for v in found if v.text.created_by not in (None, user.id)
-    }
+    authors = {v.created_by for found in carried.values() for v in found if v.created_by not in (None, user.id)}
     names = dict(db.query(Usuario.id, Usuario.nombre).filter(Usuario.id.in_(authors)).all()) if authors else {}
     return [
         ReplyOut(
@@ -91,11 +89,11 @@ def _out(db: Session, user: Usuario, views: List[View]) -> List[ReplyOut]:
             body=view.text.body,
             variables=[
                 CarriedVariable(
-                    id=v.text.id,
-                    name=v.text.name,
-                    value=v.text.value,
-                    mine=v.text.created_by == user.id,
-                    shared_by=names.get(v.text.created_by),
+                    id=v.id,
+                    name=v.name,
+                    value=v.value,
+                    mine=v.created_by == user.id,
+                    shared_by=names.get(v.created_by),
                 )
                 for v in carried[view.text.id]
             ],
