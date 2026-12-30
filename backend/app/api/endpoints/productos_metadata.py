@@ -6,7 +6,7 @@ Handles categorias, marcas, subcategorias listing and sync.
 
 from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
-from sqlalchemy import or_, func, and_, tuple_
+from sqlalchemy import or_, func, tuple_
 from typing import Optional
 from app.core.database import get_db
 from app.models.producto import ProductoERP, ProductoPricing
@@ -14,7 +14,7 @@ from app.models.usuario import Usuario
 from app.api.deps import get_current_user, require_permiso
 from app.api.endpoints._permisos_barrido import PERMISO_SINCRONIZAR
 from app.services.marcas_visibles import filter_visible_brands
-from app.services.producto_banlist_filtro import en_venta
+from app.services.producto_banlist_filtro import en_venta, sin_banlist
 from app.api.endpoints.productos_shared import (  # noqa: F401
     color_slot,
     filtro_colores,
@@ -80,31 +80,7 @@ def listar_marcas(
     )
     query = join_color_layer(query, layer_activo)
 
-    # EXCLUIR PRODUCTOS BANEADOS (consistente con /productos)
-    from app.models.producto_banlist import ProductoBanlist
-
-    productos_baneados_item_ids = (
-        db.query(ProductoBanlist.item_id)
-        .filter(ProductoBanlist.activo == True, ProductoBanlist.item_id.isnot(None))
-        .all()
-    )
-
-    productos_baneados_eans = (
-        db.query(ProductoBanlist.ean).filter(ProductoBanlist.activo == True, ProductoBanlist.ean.isnot(None)).all()
-    )
-
-    filtros_ban = []
-
-    if productos_baneados_item_ids:
-        banned_ids = [pid[0] for pid in productos_baneados_item_ids]
-        filtros_ban.append(ProductoERP.item_id.in_(banned_ids))
-
-    if productos_baneados_eans:
-        banned_eans = [ean[0] for ean in productos_baneados_eans]
-        filtros_ban.append(and_(ProductoERP.ean.in_(banned_eans), ProductoERP.ean.isnot(None), ProductoERP.ean != ""))
-
-    if filtros_ban:
-        query = query.filter(~or_(*filtros_ban))
+    query = query.filter(sin_banlist())  # the list's own exclusion (/productos)
 
     # Aplicar filtros (reutilizar la lógica del endpoint de listar productos)
     if search:
@@ -214,31 +190,7 @@ def listar_subcategorias(
     )
     query = join_color_layer(query, layer_activo)
 
-    # EXCLUIR PRODUCTOS BANEADOS (consistente con /productos)
-    from app.models.producto_banlist import ProductoBanlist
-
-    productos_baneados_item_ids = (
-        db.query(ProductoBanlist.item_id)
-        .filter(ProductoBanlist.activo == True, ProductoBanlist.item_id.isnot(None))
-        .all()
-    )
-
-    productos_baneados_eans = (
-        db.query(ProductoBanlist.ean).filter(ProductoBanlist.activo == True, ProductoBanlist.ean.isnot(None)).all()
-    )
-
-    filtros_ban = []
-
-    if productos_baneados_item_ids:
-        banned_ids = [pid[0] for pid in productos_baneados_item_ids]
-        filtros_ban.append(ProductoERP.item_id.in_(banned_ids))
-
-    if productos_baneados_eans:
-        banned_eans = [ean[0] for ean in productos_baneados_eans]
-        filtros_ban.append(and_(ProductoERP.ean.in_(banned_eans), ProductoERP.ean.isnot(None), ProductoERP.ean != ""))
-
-    if filtros_ban:
-        query = query.filter(~or_(*filtros_ban))
+    query = query.filter(sin_banlist())  # the list's own exclusion (/productos)
 
     # Aplicar filtros
     if search:

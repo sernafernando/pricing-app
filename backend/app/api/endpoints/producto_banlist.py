@@ -1,4 +1,5 @@
 from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 from pydantic import BaseModel, ConfigDict
 from typing import List, Optional
@@ -19,6 +20,30 @@ router = APIRouter()
 # The user's role (`rol_codigo`, from `rol_id`), never the deprecated `rol` column, which can hold stale data.
 ROLES_BANEAR = ("ADMIN", "SUPERADMIN")
 PERMISO_BANEAR = "admin.gestionar_mla_banlist"
+
+
+def _productos_con_ean(db: Session, ean: str) -> List[ProductoERP]:
+    """The products with this EAN. `productos_erp` has no EAN column: GBP keeps it in the product code, some with spaces
+    at the edges."""
+    return db.query(ProductoERP).filter(func.trim(ProductoERP.codigo) == ean).order_by(ProductoERP.item_id).all()
+
+
+def _banear(db: Session, producto: ProductoERP, motivo: Optional[str], usuario_id: int) -> Optional[str]:
+    """Ban the product by item id, the ban every product list reads. Returns its description for the answer, or None when
+    it was already banned."""
+    existe = db.query(ProductoBanlist).filter(ProductoBanlist.item_id == producto.item_id).first()
+    if existe and existe.activo:
+        return None
+    descripcion = producto.descripcion[:50] if producto.descripcion else ""
+    if existe:
+        existe.activo = True
+        existe.motivo = motivo
+        existe.usuario_id = usuario_id
+        descripcion += " (reactivado)"
+    else:
+        db.add(ProductoBanlist(item_id=producto.item_id, motivo=motivo, activo=True, usuario_id=usuario_id))
+    db.flush()  # the same product again in this request (by id and by EAN) finds this ban
+    return descripcion
 
 
 class ProductoBanlistCreate(BaseModel):
@@ -57,7 +82,7 @@ def listar_banlist(db: Session = Depends(get_db), current_user: Usuario = Depend
         if prod.item_id:
             producto_erp = db.query(ProductoERP).filter(ProductoERP.item_id == prod.item_id).first()
         elif prod.ean:
-            producto_erp = db.query(ProductoERP).filter(ProductoERP.ean == prod.ean).first()
+            producto_erp = next(iter(_productos_con_ean(db, prod.ean)), None)
 
         # Buscar usuario que baneó
         usuario_nombre = None
@@ -120,30 +145,11 @@ def agregar_a_banlist(
                 no_encontrados.append(f"Item ID {item_id} no encontrado en ERP")
                 continue
 
-            # Verificar si ya existe en banlist (activo o inactivo)
-            existe = db.query(ProductoBanlist).filter(ProductoBanlist.item_id == item_id).first()
-
-            if existe:
-                if existe.activo:
-                    duplicados.append(f"Item ID {item_id}")
-                    continue
-                else:
-                    # Reactivar registro existente
-                    existe.activo = True
-                    existe.motivo = datos.motivo
-                    existe.usuario_id = current_user.id
-                    agregados.append(
-                        f"Item ID {item_id} - {producto_erp.descripcion[:50] if producto_erp.descripcion else ''} (reactivado)"
-                    )
+            descripcion = _banear(db, producto_erp, datos.motivo, current_user.id)
+            if descripcion is None:
+                duplicados.append(f"Item ID {item_id}")
             else:
-                # Crear nuevo registro
-                nuevo_prod = ProductoBanlist(
-                    item_id=item_id, motivo=datos.motivo, activo=True, usuario_id=current_user.id
-                )
-                db.add(nuevo_prod)
-                agregados.append(
-                    f"Item ID {item_id} - {producto_erp.descripcion[:50] if producto_erp.descripcion else ''}"
-                )
+                agregados.append(f"Item ID {item_id} - {descripcion}")
 
     # Procesar EANs
     if datos.eans:
@@ -154,32 +160,16 @@ def agregar_a_banlist(
             if not ean:
                 continue
 
-            # Verificar que el producto existe en ERP
-            producto_erp = db.query(ProductoERP).filter(ProductoERP.ean == ean).first()
-            if not producto_erp:
+            productos = _productos_con_ean(db, ean)
+            if not productos:
                 no_encontrados.append(f"EAN {ean} no encontrado en ERP")
-                continue
 
-            # Verificar si ya existe en banlist (activo o inactivo)
-            existe = db.query(ProductoBanlist).filter(ProductoBanlist.ean == ean).first()
-
-            if existe:
-                if existe.activo:
+            for producto_erp in productos:
+                descripcion = _banear(db, producto_erp, datos.motivo, current_user.id)
+                if descripcion is None:
                     duplicados.append(f"EAN {ean}")
-                    continue
                 else:
-                    # Reactivar registro existente
-                    existe.activo = True
-                    existe.motivo = datos.motivo
-                    existe.usuario_id = current_user.id
-                    agregados.append(
-                        f"EAN {ean} - {producto_erp.descripcion[:50] if producto_erp.descripcion else ''} (reactivado)"
-                    )
-            else:
-                # Crear nuevo registro
-                nuevo_prod = ProductoBanlist(ean=ean, motivo=datos.motivo, activo=True, usuario_id=current_user.id)
-                db.add(nuevo_prod)
-                agregados.append(f"EAN {ean} - {producto_erp.descripcion[:50] if producto_erp.descripcion else ''}")
+                    agregados.append(f"EAN {ean} - {descripcion}")
 
     db.commit()
 
