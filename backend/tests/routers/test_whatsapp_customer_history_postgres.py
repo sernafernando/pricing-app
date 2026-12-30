@@ -682,3 +682,19 @@ def test_an_invoice_of_another_customer_with_the_same_number_covers_nothing(db, 
     _tn_mirror(db, 60, 4471)
     _invoice_from_pdf(db, 60, cust_id=200)
     assert _summary(ask("tn")) == (1210.0, 1, "2026-11-02")
+
+
+def test_a_document_deleted_in_gbp_does_not_hide_the_one_that_replaced_it(db, ask, grant):
+    grant("fuera", "tn")
+    _tn(db, 4471, total=Decimal("1210"))
+    _tn_mirror(db, 60, 4471)
+    _invoice_from_pdf(db, 60)
+    key = db.query(CommercialTransaction).filter_by(ct_soh_id=60).one().ct_docNumber
+    db.add(
+        CommercialTransaction(
+            ct_transaction=8000, comp_id=1, cust_id=CUSTOMER, ct_kindOf="A", ct_pointOfSale=4, ct_docNumber=key,
+            ct_date=datetime(2026, 11, 15), ct_soh_id=59, ct_soh_bra_id=1, borrado_en_gbp_at=NOW,
+        )
+    )  # fmt: skip
+    db.flush()
+    assert _panel(ask, "fuera", "tn") == (1210.0, 1)
