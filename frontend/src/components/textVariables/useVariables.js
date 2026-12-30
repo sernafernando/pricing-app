@@ -60,8 +60,8 @@ export default function useVariables(url, system, address) {
     changes.current.values += 1;
     const written = { ...changes.current.written[place], [datum.key]: value };
     changes.current.written[place] = written;
-    // For somebody else by now, or still being read: it is there when that answers.
-    setHere((h) => (h.place === place ? { ...h, saved: withWritten(h.saved, written) } : h));
+    if (latest.current !== place) return; // it is for somebody else by now
+    setHere((h) => (h.place === place ? { ...h, saved: withWritten(h.saved, written) } : { place, read: null, saved: withWritten({}, written) }));
   };
   const isHere = here.place === place;
   const kept = (isHere && here.saved) || {};

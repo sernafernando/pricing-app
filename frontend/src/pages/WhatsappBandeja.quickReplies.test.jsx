@@ -653,6 +653,18 @@ describe('the window of replies and variables', () => {
       expect(box).toHaveValue('Hola Tino, La de este chat. Fer');
     });
 
+    it('one saved and taken back before the first answer is taken back in the server too', async () => {
+      const release = hold(VALUES);
+      const { user, box } = await open();
+      await pick(user, box, 'precio');
+      await change(user, 'Nombre', 'Tino');
+      await waitFor(() => expect(server.values.nombre).toBe('Tino'));
+      await user.click(within(panel()).getByRole('button', { name: /Martín|Volver al original/ }));
+      await waitFor(() => expect(server.values.nombre).toBeNull());
+      await act(async () => release());
+      expect(box).toHaveValue('Hola Martín, es con IVA.');
+    });
+
     it('one changed before the late answer stays', async () => {
       server.values.nombre = 'Martina';
       const release = hold(VALUES);
