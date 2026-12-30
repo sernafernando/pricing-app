@@ -133,6 +133,7 @@ from app.services.ml_ventas_desglose.devoluciones import (
     linea_venta,
 )
 from app.services.ml_ventas_desglose.flex_cancelado import reembolso_entero
+from app.services.ml_ventas_desglose.pagos_cubiertos import leer_pagos
 from app.services.ml_ventas_desglose.tax_treatment import TaxTreatment
 from app.services.ml_ventas_desglose.envio_comprador import (
     EnvioCompradorOrden,
@@ -326,17 +327,11 @@ def descomponer_neto(db: Session, order_ids: Sequence[int]) -> Dict[int, Descomp
     if not order_ids:
         return result
 
-    payments = db.query(MlPaymentOps).filter(MlPaymentOps.order_id.in_(order_ids)).all()
+    payments, charges = leer_pagos(db, order_ids, RELEVANT_PAYMENT_STATUSES)
     payments_by_order: Dict[int, List[MlPaymentOps]] = {}
     for payment in payments:
         payments_by_order.setdefault(payment.order_id, []).append(payment)
 
-    relevant_payments = [p for p in payments if p.status in RELEVANT_PAYMENT_STATUSES]
-    payment_ids = [p.payment_id for p in relevant_payments]
-
-    charges: List[MlPaymentCharge] = []
-    if payment_ids:
-        charges = db.query(MlPaymentCharge).filter(MlPaymentCharge.payment_id.in_(payment_ids)).all()
     charges_by_payment: Dict[int, List[MlPaymentCharge]] = {}
     for charge in charges:
         charges_by_payment.setdefault(charge.payment_id, []).append(charge)

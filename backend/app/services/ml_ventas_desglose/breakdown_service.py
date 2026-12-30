@@ -121,6 +121,7 @@ from app.models.etiqueta_envio import EtiquetaEnvio
 from app.models.ml_billing import MlBillingCharge, MlBillingChargeOrder
 from app.models.ml_orders_ops import MlOrderItemOps, MlOrdersOps, MlShipmentOps
 from app.models.ml_payments import MlPaymentCharge, MlPaymentOps
+from app.services.ml_ventas_desglose.pagos_cubiertos import leer_pagos
 from app.services.ml_ventas_desglose.tax_treatment import TaxTreatment
 from app.services.logistica_costo_service import costos_de_etiquetas
 from app.services.ml_orders_ingestion.mode_resolution import (
@@ -1080,17 +1081,11 @@ def compute_neto_by_order_ids(db: Session, order_ids: Sequence[int]) -> Dict[int
     if not order_ids:
         return result
 
-    payments = db.query(MlPaymentOps).filter(MlPaymentOps.order_id.in_(order_ids)).all()
+    payments, charges = leer_pagos(db, order_ids, RELEVANT_PAYMENT_STATUSES)
     payments_by_order: Dict[int, List[MlPaymentOps]] = {}
     for payment in payments:
         payments_by_order.setdefault(payment.order_id, []).append(payment)
 
-    relevant_payments = [p for p in payments if p.status in RELEVANT_PAYMENT_STATUSES]
-    payment_ids = [p.payment_id for p in relevant_payments]
-
-    charges: List[MlPaymentCharge] = []
-    if payment_ids:
-        charges = db.query(MlPaymentCharge).filter(MlPaymentCharge.payment_id.in_(payment_ids)).all()
     charges_by_payment: Dict[int, List[MlPaymentCharge]] = {}
     for charge in charges:
         charges_by_payment.setdefault(charge.payment_id, []).append(charge)
@@ -1145,17 +1140,11 @@ def compute_neto_desglose_by_order_ids(
     if not order_ids:
         return result
 
-    payments = db.query(MlPaymentOps).filter(MlPaymentOps.order_id.in_(order_ids)).all()
+    payments, charges = leer_pagos(db, order_ids, RELEVANT_PAYMENT_STATUSES)
     payments_by_order: Dict[int, List[MlPaymentOps]] = {}
     for payment in payments:
         payments_by_order.setdefault(payment.order_id, []).append(payment)
 
-    relevant_payments = [p for p in payments if p.status in RELEVANT_PAYMENT_STATUSES]
-    payment_ids = [p.payment_id for p in relevant_payments]
-
-    charges: List[MlPaymentCharge] = []
-    if payment_ids:
-        charges = db.query(MlPaymentCharge).filter(MlPaymentCharge.payment_id.in_(payment_ids)).all()
     charges_by_payment: Dict[int, List[MlPaymentCharge]] = {}
     for charge in charges:
         charges_by_payment.setdefault(charge.payment_id, []).append(charge)
@@ -1214,7 +1203,7 @@ def compute_breakdown(db: Session, order_ids: Sequence[int]) -> OperationBreakdo
 
     incomplete_reasons: List[str] = []
 
-    payments = db.query(MlPaymentOps).filter(MlPaymentOps.order_id.in_(order_ids)).all()
+    payments, charges = leer_pagos(db, order_ids, RELEVANT_PAYMENT_STATUSES)
     relevant_payments = [p for p in payments if p.status in RELEVANT_PAYMENT_STATUSES]
     if not relevant_payments:
         # Keyed off `relevant_payments`, not `payments`: rows can exist and
@@ -1228,11 +1217,6 @@ def compute_breakdown(db: Session, order_ids: Sequence[int]) -> OperationBreakdo
         # payments themselves are the story. Saying "not synced yet" for
         # the second is the badge that lies.
         incomplete_reasons.append(REASON_PAYMENTS_NOT_SYNCED if not payments else REASON_PAYMENTS_NOT_COUNTABLE)
-    payment_ids = [p.payment_id for p in relevant_payments]
-
-    charges: List[MlPaymentCharge] = []
-    if payment_ids:
-        charges = db.query(MlPaymentCharge).filter(MlPaymentCharge.payment_id.in_(payment_ids)).all()
 
     charges_by_payment: Dict[int, List[MlPaymentCharge]] = {}
     for charge in charges:
