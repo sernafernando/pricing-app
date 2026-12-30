@@ -12,13 +12,17 @@ const cardOf = (label) => screen.getAllByText(label, { selector: 'span' })[0].cl
 const strip = (kpis, canSeeMargin = true) => render(<MetricasKpiStrip kpis={kpis} canSeeMargin={canSeeMargin} groupBy="product" />);
 
 describe('MetricasKpiStrip: Cupones card', () => {
-  it('shows Ganancia and Markup con cupones and the aportes they add', () => {
+  it('shows only the total with sell out and coupons, its markup and the aportes', () => {
     strip({ ...OFF, cupones: CUPONES });
 
     const card = within(cardOf('Cupones'));
     expect(card.getByTestId('kpi-ganancia-cupones')).toHaveTextContent('$ 14.145.900,10');
     expect(card.getByTestId('kpi-markup-cupones')).toHaveTextContent('31,2%');
     expect(card.getByTestId('kpi-aportes-cupones')).toHaveTextContent('$ 25.000,00');
+    expect(card.getByText('Total con sell out y cupones')).toBeInTheDocument();
+    expect(card.getByText('Markup con sell out y cupones')).toBeInTheDocument();
+    // Owner (30/12): no "coupons we paid" line, it would read as a second subtraction.
+    expect(card.getAllByText(/^(Total|Markup|Aportes|Ganancia|Cupones pagados)/)).toHaveLength(3);
   });
 
   it('is not there without the figures nor without the profit view', () => {

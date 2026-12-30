@@ -89,10 +89,17 @@ CLAVES_DASHBOARD = {
 # On the answers, `sell_out_pendientes` / `sell_out_estimado` stay: a count and a flag, no amount.
 COLUMNAS_CSV = {
     PERMISO_GANANCIA: frozenset(
-        {"Total Gauss", "Total TP", "Sell out", "Sell out pendientes", "Total Gauss c/ SO", "Ganancia con cupones"}
+        {
+            "Total Gauss",
+            "Total TP",
+            "Sell out",
+            "Sell out pendientes",
+            "Total Gauss c/ SO",
+            "Total Gauss c/ SO y cupones",
+        }
     ),
     PERMISO_MARKUP: frozenset(
-        {"Markup %", "Markup anterior %", "Variación pp", "Markup c/ SO %", "Markup con cupones %"}
+        {"Markup %", "Markup anterior %", "Variación pp", "Markup c/ SO %", "Markup c/ SO y cupones %"}
     ),
 }
 # The board sorts of each figure, and the "margen_cayendo" alert (the markup falling).

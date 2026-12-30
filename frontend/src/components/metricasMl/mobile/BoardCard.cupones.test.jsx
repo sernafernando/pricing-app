@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event';
 import BoardCard from './BoardCard';
 import { formatSignedMoney } from '../../../utils/ventasMlTone';
 
-// ml-coupon-campaigns S5b on the phone: an opened card shows Ganancia con cupones and its markup.
+// ml-coupon-campaigns S5b on the phone: an opened card shows the total with sell out and coupons and its markup.
 const row = {
   key: '11',
   product_item_id: 11,
@@ -43,19 +43,19 @@ const renderCard = (props) =>
   );
 
 describe('BoardCard: con cupones', () => {
-  it('shows Ganancia con cupones and the markup with them once opened', async () => {
+  it('shows the total with sell out and coupons and the markup with them once opened', async () => {
     renderCard();
     await userEvent.click(screen.getByRole('button', { expanded: false }));
 
     const card = within(screen.getByRole('article', { name: 'Router AX55' }));
-    expect(card.getByText('Ganancia con cupones').nextElementSibling).toHaveTextContent(formatSignedMoney(40));
-    expect(card.getByText('c/ cupones').nextElementSibling).toHaveTextContent('40,0%');
+    expect(card.getByText('Total c/ SO y cupones').nextElementSibling).toHaveTextContent(formatSignedMoney(40));
+    expect(card.getByText('c/ SO y cupones').nextElementSibling).toHaveTextContent('40,0%');
   });
 
   it('shows none of it without the profit view', async () => {
     renderCard({ canSeeMargin: false });
     await userEvent.click(screen.getByRole('button', { expanded: false }));
 
-    expect(screen.queryByText('Ganancia con cupones')).not.toBeInTheDocument();
+    expect(screen.queryByText('Total c/ SO y cupones')).not.toBeInTheDocument();
   });
 });

@@ -100,7 +100,7 @@ export function phoneSortOptions({ canSeeMargin, tpOn, tpSolo }) {
       ? [
           { value: 'total_gauss', label: 'Total Gauss' },
           // ml-coupon-campaigns S5b: Total Gauss plus the coupon campaigns' aportes (on the Gauss basis, never tplink.solo).
-          { value: 'total_gauss_cupones', label: 'Ganancia con cupones' },
+          { value: 'total_gauss_cupones', label: 'Total c/ SO y cupones' },
         ]
       : []),
     ...(canSeeMargin && (tpOn || tpSolo) ? [{ value: 'total_tp', label: tpSolo ? 'Total' : 'Total TP' }] : []),

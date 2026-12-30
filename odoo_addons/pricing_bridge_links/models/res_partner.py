@@ -103,9 +103,16 @@ class ResPartner(models.Model):
             raise AccessError(_("Only Pricing's own user loads customers."))
 
     @api.model
+    def _pricing_with_user(self, contact_ids):
+        """Which of these contacts have an Odoo user, internal or portal; an archived one can be activated again."""
+        users = self.env["res.users"].sudo().with_context(active_test=False)
+        return set(users.search([("partner_id", "in", list(contact_ids))]).partner_id.ids)
+
+    @api.model
     def pricing_load_customers(self, batch):
         """Up to 200 customers, each with `pricing_cust_id` and the fields to keep equal. Safe to repeat. Returns one
-        answer per customer, in order: `{pricing_cust_id, id, created, changed, loaded}` or `{pricing_cust_id, error}`."""
+        answer per customer, in order: `{pricing_cust_id, id, created, changed, loaded}` or `{pricing_cust_id, error}`. The
+        email of a contact with an Odoo user is not changed, and its answer has `kept: ["email"]`."""
         self._pricing_check_loader()
         try:
             customers.check(batch, [name for name in LOADED_FIELDS if name in self._fields])
@@ -118,11 +125,18 @@ class ResPartner(models.Model):
             found = contacts.search([("pricing_cust_id", "in", numbers)])
             return {row["pricing_cust_id"]: row for row in found.read([*names, customers.CREATED], load=None)}
 
+        def write(contact_id, values, has_user):
+            contact = contacts.browse(contact_id)
+            # Odoo lets only who manages the users change the contact of an internal one, for its email: that is never here.
+            # Refused, it would stop the whole load.
+            (contact.sudo() if has_user else contact).write(values)
+
         return customers.load(
             batch,
             read,
             lambda new: contacts.create(new).ids,
-            lambda contact_id, values: contacts.browse(contact_id).write(values),
+            write,
+            self._pricing_with_user,
             self.env.cr.savepoint,
             (UserError, RedirectWarning, IntegrityError, DataError),
             AccessError,

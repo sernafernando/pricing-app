@@ -552,7 +552,7 @@ function renderCell(colId, row, ctx) {
       const tone = markupTone(value);
       return <span className={`${styles.markup} ${tone ? styles[`tone_${tone}`] : styles.muted}`}>{formatPct(value)}</span>;
     }
-    // ml-coupon-campaigns S5b: Total Gauss plus the coupon campaigns' aportes, and the markup with them. Dashes when
+    // ml-coupon-campaigns S5b: Total Gauss plus sell out and the coupon campaigns' aportes, and the markup with them. Dashes when
     // the backend sends none (no profit view), never a made-up zero.
     case 'total_gauss_cupones':
       return <SellMoneyCell value={row.cupones?.total_gauss} strong />;

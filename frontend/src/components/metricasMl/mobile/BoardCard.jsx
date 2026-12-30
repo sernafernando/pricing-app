@@ -92,7 +92,7 @@ function Footer({ row, now }) {
 /** What a tap opens: the sales windows, the markup detail, the money and rotation -- the board's columns, stacked. */
 function Details({ row, canSeeMargin, tpOn, tpSolo, now }) {
   const sell = canSeeMargin ? row.sell_in_out : null;
-  // ml-coupon-campaigns S5b: Total Gauss plus the coupon campaigns' aportes (null without the profit view).
+  // ml-coupon-campaigns S5b: Total Gauss plus sell out and the coupon campaigns' aportes (null without the profit view).
   const cupones = canSeeMargin && !tpSolo ? row.cupones : null;
   const lastSale = formatLastSale(row.last_sale_at, now);
   return (
@@ -116,7 +116,7 @@ function Details({ row, canSeeMargin, tpOn, tpSolo, now }) {
               {row.markup_min_90d == null ? '—' : `${formatPct(row.markup_min_90d)} / ${formatPct(row.markup_max_90d)}`}
             </Pair>
             {sell && sell.total_gauss != null && <Pair label="c/ SO">{formatPct(sell.markup_pct)}</Pair>}
-            {cupones && <Pair label="c/ cupones">{formatPct(cupones.markup_pct)}</Pair>}
+            {cupones && <Pair label="c/ SO y cupones">{formatPct(cupones.markup_pct)}</Pair>}
           </div>
         </>
       )}
@@ -128,7 +128,7 @@ function Details({ row, canSeeMargin, tpOn, tpSolo, now }) {
           </Pair>
         )}
         {cupones && (
-          <Pair label="Ganancia con cupones" className={toneClass(moneyTone(cupones.total_gauss))}>
+          <Pair label="Total c/ SO y cupones" className={toneClass(moneyTone(cupones.total_gauss))}>
             {formatSignedMoney(cupones.total_gauss)}
           </Pair>
         )}

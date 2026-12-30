@@ -151,10 +151,10 @@ export function buildBoardColumns({
           { id: 'total_gauss_sell', group: 'sellin', header: 'Total c/ SO' },
           // With "Costos TP" it is over the TP cost on TP operations, like the markup (owner 2026-12-11).
           { id: 'markup_sell', group: 'sellin', header: 'Markup c/ SO' },
-          // ml-coupon-campaigns S5b: Total Gauss already has the seller-funded coupon taken off; these add what the
-          // coupon campaigns' aportes give back. They follow Publicidad and Costos TP like Total Gauss.
-          { id: 'total_gauss_cupones', group: 'cupones', header: 'Ganancia con cupones' },
-          { id: 'markup_cupones', group: 'cupones', header: 'Markup con cupones' },
+          // ml-coupon-campaigns S5b: Total Gauss already has the seller-funded coupon taken off; these start from
+          // the total with sell out and add what the coupon campaigns' aportes give back. They follow Publicidad and Costos TP like Total Gauss.
+          { id: 'total_gauss_cupones', group: 'cupones', header: 'Total c/ SO y cupones' },
+          { id: 'markup_cupones', group: 'cupones', header: 'Markup c/ SO y cupones' },
         ]),
   ];
   if (canSeeMargin && margenCompleto) return columns;

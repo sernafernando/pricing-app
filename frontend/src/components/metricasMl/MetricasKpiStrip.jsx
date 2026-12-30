@@ -214,15 +214,16 @@ function SellInOutCard({ sell }) {
   );
 }
 
-/** The period's coupon campaign figures (ml-coupon-campaigns S5b): Total Gauss (already net of the seller-funded
- * coupon) plus the campaigns' aportes, the markup with them, and how much the aportes add. */
+/** The period's coupon campaign figures (ml-coupon-campaigns S5b): the big Total Gauss with sell out (already net
+ * of the seller-funded coupon) plus the campaigns' aportes, its markup, and how much the aportes add. Never a line with
+ * the coupons we paid: it would read as taking them off twice (owner 30/12). */
 function CuponesCard({ cupones }) {
   return (
     <Card label="Cupones" icon={Coins}>
       <div className={styles.sellFigures}>
-        <SellFigure label="Ganancia con cupones" value={cupones.total_gauss} testId="kpi-ganancia-cupones" />
+        <SellFigure label="Total con sell out y cupones" value={cupones.total_gauss} testId="kpi-ganancia-cupones" />
         <div className={styles.sellFigure} data-testid="kpi-markup-cupones">
-          <span className={styles.subtitle}>Markup con cupones</span>
+          <span className={styles.subtitle}>Markup con sell out y cupones</span>
           <span className={styles.sellValue}>
             <strong>{formatPct(cupones.markup_pct)}</strong>
           </span>
