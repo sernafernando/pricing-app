@@ -11,11 +11,11 @@ from dataclasses import dataclass
 from typing import Iterable, Literal, Optional
 
 from fastapi import HTTPException, status
-from sqlalchemy import func
+from sqlalchemy import exists, func
 from sqlalchemy.orm import Session
 
 from app.core.exceptions import ErrorCode, api_error
-from app.models.ml_publications import MlItem
+from app.models.ml_publications import MlItem, MlItemProductLink
 from app.models.ml_tienda_oficial import MlTiendaOficial
 from app.models.producto import ProductoPricing
 from app.models.publicacion_ml import PublicacionML
@@ -44,12 +44,13 @@ class TiendaAlcanzada:
 
 @dataclass(frozen=True)
 class Alcance:
-    """What a save moves: the lists it rewrites, the active publications on them by store, and whether the product's
-    Web Transferencia price follows it."""
+    """What a save moves: the lists it rewrites, the active publications on them by store (`sin_lista` of them on a list
+    the ERP does not give, so they may move), and whether the product's Web Transferencia price follows it."""
 
     listas: list[int]
     tiendas: list[TiendaAlcanzada]
     web_transferencia: bool
+    sin_lista: int = 0
 
     @property
     def otras_tiendas(self) -> int:
@@ -92,6 +93,20 @@ def _avisos(db: Session, item_ids: Iterable[int], listas: Iterable[int]) -> list
     )
 
 
+def _avisos_sin_lista(db: Session, item_ids: Iterable[int]) -> list[tuple[int, Optional[int], int]]:
+    """(product, store, active publications) linked to the product whose list the ERP does not say: they are counted
+    as moved, never left out in silence."""
+    con_lista = exists().where(PublicacionML.mla == MlItem.item_id, PublicacionML.pricelist_id.isnot(None))
+    producto = MlItemProductLink.producto_item_id
+    return (
+        db.query(producto, MlItem.official_store_id, func.count(MlItem.item_id.distinct()))
+        .join(MlItem, MlItemProductLink.item_id == MlItem.item_id)
+        .filter(producto.in_(list(item_ids)), MlItem.status == "active", MlItem.gone_at.is_(None), ~con_lista)
+        .group_by(producto, MlItem.official_store_id)
+        .all()
+    )
+
+
 GrupoEnMasa = Literal["solo_tp", "compartido", "sin_costo_tp", "otras_tiendas"]
 
 
@@ -106,7 +121,7 @@ class ProductoEnMasa:
 
     def motivo_afuera(self, incluir_compartidas: bool) -> Optional[str]:
         if self.grupo == "otras_tiendas":
-            return "No tiene avisos activos en la tienda TP-Link"
+            return "No tiene avisos activos de la tienda TP-Link en las listas que cambian"
         if self.grupo == "sin_costo_tp":
             return SIN_COSTO_TP_ERROR
         if self.grupo == "compartido" and not incluir_compartidas:
@@ -126,6 +141,9 @@ def clasificar_en_masa(db: Session, item_ids: list[int], recalcular_cuotas: bool
     ):
         cuenta = propios if store in tp else ajenos
         cuenta[item_id] = cuenta.get(item_id, 0) + avisos
+    for item_id, store, avisos in _avisos_sin_lista(db, item_ids):
+        if store not in tp:
+            ajenos[item_id] = ajenos.get(item_id, 0) + avisos
     grupos: dict[int, ProductoEnMasa] = {}
     for item_id in item_ids:
         otras, costo = ajenos.get(item_id, 0), costos.get(item_id)
@@ -150,14 +168,18 @@ def alcance(
     por_plan = LISTAS[lista_tipo]
     es_clasica = tipo_cuota == "clasica"
     listas = list(por_plan.values()) if es_clasica and recalcular_cuotas else [por_plan[tipo_cuota]]
-    filas = _avisos(db, [item_id], listas)
+    filas: dict[Optional[int], int] = {store: n for _, store, n in _avisos(db, [item_id], listas)}
+    sin_lista = 0
+    for _, store, n in _avisos_sin_lista(db, [item_id]):
+        filas[store] = filas.get(store, 0) + n
+        sin_lista += n
     nombres = dict(db.query(MlTiendaOficial.store_id, MlTiendaOficial.nombre).all()) if filas else {}
     tp = set(store_ids_for_clave(db, TPLINK_CLAVE)) if filas else set()
     tiendas = [
         TiendaAlcanzada(
             store, "Sin tienda" if store is None else nombres.get(store, f"Tienda {store}"), store in tp, avisos
         )
-        for _, store, avisos in filas
+        for store, avisos in filas.items()
     ]
     tiendas.sort(key=lambda t: (not t.es_tp, -t.avisos, t.nombre))
     sigue_web = False
@@ -165,7 +187,7 @@ def alcance(
         sigue_web = bool(
             db.query(ProductoPricing.participa_web_transferencia).filter(ProductoPricing.item_id == item_id).scalar()
         )
-    return Alcance(listas, tiendas, sigue_web)
+    return Alcance(listas, tiendas, sigue_web, sin_lista)
 
 
 def exigir_confirmacion(movido: Alcance, confirmado: bool) -> None:

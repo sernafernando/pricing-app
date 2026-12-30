@@ -39,7 +39,7 @@ describe('AplicarMarkupMasivoModal over the Costo TP', () => {
       'Solo en TP-Link, con costo TP1se calculan',
       'TP-Link que comparten precio con otras tiendas1afuera, salvo que los incluyas',
       'TP-Link sin costo TP1afuera',
-      'Sin avisos en TP-Link1afuera',
+      'Sin avisos de TP-Link en estas listas1afuera',
     ]);
     await user.click(screen.getByRole('button', { name: 'Calcular 1' }));
     await waitFor(() =>

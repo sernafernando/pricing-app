@@ -452,6 +452,12 @@ export default function ProductPrices({ productItemId, permissions, onWritten, s
   const sobreTp = eligeCosto && costoTp.estado === 'ok' && costoElegido !== 'si';
   const markupSobreTp = (markup) => markupSobreCostoTp(markup, product, costoTp.costo_ars, rate ?? null);
   const markupInicial = sobreTp ? markupSobreTp : undefined;
+  // Another cost, chosen or read late: what was typed or waits for a confirmation was for the previous one.
+  useEffect(() => {
+    editorVersionRef.current += 1;
+    setEditing(null);
+    setPending(null);
+  }, [sobreTp]);
 
   // After a write the stored prices and markups are the backend's: read them again.
   const isShown = (itemId) => shownItemRef.current === itemId;
@@ -503,13 +509,14 @@ export default function ProductPrices({ productItemId, permissions, onWritten, s
             .calcularMarkup({ item_id: itemId, precio, pricelist_id: row.pricelist, ...extra })
             .then(({ data }) => data?.markup ?? null)
             .catch(() => null);
+    const recalcular = precio === 0 || recalcularCuotas(product);
     const [alcance, conTp, conSi] = await Promise.all([
       preciosAPI
         .alcance({
           item_id: itemId,
           lista_tipo: row.listaTipo ?? 'web',
           tipo_cuota: row.cuota ?? 'clasica',
-          recalcular_cuotas: precio === 0 || recalcularCuotas(product),
+          recalcular_cuotas: recalcular,
         })
         .then(({ data }) => data),
       markupCon({ sobre_costo: 'tp' }),
@@ -523,7 +530,7 @@ export default function ProductPrices({ productItemId, permissions, onWritten, s
       { sobre: 's/ Costo TP', markup: conTp },
       { sobre: 's/ Costo SI', markup: alcance.otras_tiendas > 0 ? conSi : null },
     ].find(({ markup }) => markup !== null && markup < 0);
-    return { tp: { alcance, markups, antes: product[row.precio] }, negativo };
+    return { tp: { alcance, markups, antes: product[row.precio], borra: precio === 0, recalcular }, negativo };
   };
 
   /** Saves a price over the Costo TP: at once when only the TP store uses it, else after saying what it moves. */
@@ -597,7 +604,8 @@ export default function ProductPrices({ productItemId, permissions, onWritten, s
   /** The write itself, shared by a typed price and a price resolved from a markup; `tp`: over the Costo TP, with what
    * the user was told it moves (`revisarSobreTp`). */
   const commit = async (row, itemId, precio, tp = null) => {
-    const extra = tp ? { sobre_costo: 'tp', ...(tp.alcance.otras_tiendas > 0 && { confirmar_otras_tiendas: true }) } : {};
+    // The cuotas are rewritten or not as the notice said, whatever the setting is by now.
+    const extra = tp ? { sobre_costo: 'tp', ...(row.write === 'rapido' && { recalcular_cuotas: tp.recalcular }), ...(tp.alcance.otras_tiendas > 0 && { confirmar_otras_tiendas: true }) } : {};
     await writePrice(row, itemId, precio, product, extra);
     if (!isShown(itemId)) return;
     setEditing(null);
@@ -684,8 +692,6 @@ export default function ProductPrices({ productItemId, permissions, onWritten, s
   const avisa = pending && (pending.kind !== 'markup' || pending.tp?.alcance.otras_tiendas > 0);
 
   const elegirCosto = (costoNuevo) => {
-    // Another cost: what was typed or confirmed was for the previous one.
-    cancel();
     setMessage(null);
     setCostoElegido(costoNuevo);
   };

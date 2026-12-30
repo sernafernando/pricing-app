@@ -7,12 +7,12 @@ endpoint answers and writes exactly what it always did. Invented data.
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import UTC, date, datetime
 
 import pytest
 
 from app.models.comision_versionada import ComisionAdicionalCuota, ComisionBase, ComisionVersion
-from app.models.ml_publications import MlItem
+from app.models.ml_publications import MlItem, MlItemProductLink
 from app.models.ml_tienda_oficial import MlTiendaOficial
 from app.models.producto import ProductoERP, ProductoPricing
 from app.models.publicacion_ml import PublicacionML
@@ -25,6 +25,7 @@ pytestmark = pytest.mark.usefixtures("costo_si_lista")
 
 ITEM, SIN_TP, SOLO_TP = 9841, 9842, 9843
 COSTO_SI, COSTO_TP = 50_000.0, 40_000.0
+AHORA = datetime(2026, 12, 30, tzinfo=UTC)
 TP, GAUSS = 471846, 57997
 CUOTAS = ("precio_3_cuotas", "precio_6_cuotas", "precio_9_cuotas", "precio_12_cuotas")
 
@@ -177,6 +178,30 @@ def test_the_notice_says_when_web_transferencia_moves(client, auth_headers, db):
     assert alcance(client, auth_headers, lista_tipo="pvp")["web_transferencia"] is False
 
 
+def test_a_publication_whose_list_is_unknown_is_counted_as_moved(client, auth_headers, db):
+    db.add(MlItem(item_id="MLA20", status="active", official_store_id=GAUSS))
+    db.add(
+        MlItemProductLink(
+            item_id="MLA20", source="sku_auto", match_status="linked", producto_item_id=SOLO_TP, linked_at=AHORA
+        )
+    )
+    db.flush()
+    body = alcance(client, auth_headers, item_id=SOLO_TP)
+    assert ({t["nombre"]: t["avisos"] for t in body["tiendas"]}, body["sin_lista"]) == ({"TP-Link": 1, "Gauss": 1}, 1)
+    assert alcance(client, auth_headers)["sin_lista"] == 0
+    assert guardar(client, auth_headers, item_id=SOLO_TP, sobre_costo="tp").status_code == 409
+    en_masa = client.post(
+        "/api/precios/aplicar-markup-masivo/alcance", json={"item_ids": [SOLO_TP]}, headers=auth_headers
+    )
+    assert en_masa.status_code == 403  # the bulk has its own permission
+
+
+def test_a_typed_cuota_is_refused_without_a_costo_tp(client, auth_headers, db):
+    params = {"item_id": SIN_TP, "tipo_cuota": "3", "precio": 130_000, "sobre_costo": "tp"}
+    r = client.post("/api/precios/set-cuota", params=params, headers=auth_headers)
+    assert (r.status_code, guardado(db, SIN_TP)) == (400, None)
+
+
 def test_without_a_costo_tp_nothing_is_calculated_nor_saved_over_another_cost(client, auth_headers, db):
     for r in (
         precio_por_markup(client, auth_headers, item_id=SIN_TP, sobre_costo="tp"),
@@ -209,6 +234,7 @@ def test_the_costo_tp_needs_the_profit_permission(client, auth_headers, db, rol_
 
     assert precio_por_markup(client, auth_headers, sobre_costo="tp").status_code == 403
     assert guardar(client, auth_headers, sobre_costo="tp", confirmar_otras_tiendas=True).status_code == 403
+    assert client.get("/api/precios/alcance", params={"item_id": ITEM}, headers=auth_headers).status_code == 403
     assert precio_por_markup(client, auth_headers).status_code == 200
 
 
@@ -266,6 +292,17 @@ class TestEnMasa:
         assert {x["item_id"]: x["otras_tiendas"] for x in r.json()["productos"]}[ITEM] == 3  # 4, 17 and 14
         clasica = self.alcance(client, auth_headers, recalcular_cuotas=False).json()["productos"]
         assert clasica[0]["otras_tiendas"] == 1
+
+    def test_a_gauss_publication_of_unknown_list_makes_it_shared(self, client, auth_headers, db):
+        db.add(MlItem(item_id="MLA20", status="active", official_store_id=GAUSS))
+        db.add(
+            MlItemProductLink(
+                item_id="MLA20", source="sku_auto", match_status="linked", producto_item_id=SOLO_TP, linked_at=AHORA
+            )
+        )
+        db.flush()
+        grupos = {x["item_id"]: x for x in self.alcance(client, auth_headers).json()["productos"]}
+        assert (grupos[SOLO_TP]["grupo"], grupos[SOLO_TP]["otras_tiendas"]) == ("compartido", 1)
 
     def test_only_the_tp_ones_are_written(self, client, auth_headers, db):
         found = self.aplicar(client, auth_headers)

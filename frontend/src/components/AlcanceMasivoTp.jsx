@@ -22,7 +22,7 @@ export default function AlcanceMasivoTp({ alcance, incluir, onIncluir, disabled 
     ['Solo en TP-Link, con costo TP', de('solo_tp').length, 'se calculan'],
     ['TP-Link que comparten precio con otras tiendas', compartidos.length, incluir ? 'se calculan' : 'afuera, salvo que los incluyas'],
     ['TP-Link sin costo TP', de('sin_costo_tp').length, 'afuera'],
-    ['Sin avisos en TP-Link', de('otras_tiendas').length, 'afuera'],
+    ['Sin avisos de TP-Link en estas listas', de('otras_tiendas').length, 'afuera'],
   ];
   const avisos = compartidos.reduce((n, p) => n + p.otras_tiendas, 0);
   return (

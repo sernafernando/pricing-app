@@ -19,8 +19,9 @@ const textoOtrasTiendas = (tiendas) =>
  * @param {object} props.alcance `GET /precios/alcance`.
  * @param {{ tp: object, si: object }} props.markups `{ hoy, despues }` over each cost.
  * @param {number|null} props.antes The price saved now.
+ * @param {boolean} [props.borra] The price is being cleared, with its cuotas.
  */
-export default function AvisoAlcance({ alcance, markups, antes }) {
+export default function AvisoAlcance({ alcance, markups, antes, borra = false }) {
   const otras = textoOtrasTiendas(alcance.tiendas);
   return (
     <div className={styles.alcance}>
@@ -54,10 +55,15 @@ export default function AvisoAlcance({ alcance, markups, antes }) {
           </tbody>
         </table>
       )}
-      {alcance.listas.length > 1 && <p className={styles.linea}>También se recalculan los precios de 3, 6, 9 y 12 cuotas: los avisos de esas listas están contados.</p>}
+      {alcance.listas.length > 1 && <p className={styles.linea}>{borra ? 'También se borran' : 'También se recalculan'} los precios de 3, 6, 9 y 12 cuotas: los avisos de esas listas están contados.</p>}
       {otras && (
         <p className={styles.linea}>
           <strong>También cambia el precio de lista de {otras}.</strong>
+        </p>
+      )}
+      {alcance.sin_lista > 0 && (
+        <p className={styles.linea}>
+          De {alcance.sin_lista === 1 ? 'uno de esos avisos' : `${alcance.sin_lista} de esos avisos`} no se conoce la lista: puede que también cambie{alcance.sin_lista === 1 ? '' : 'n'}.
         </p>
       )}
       {alcance.web_transferencia && (

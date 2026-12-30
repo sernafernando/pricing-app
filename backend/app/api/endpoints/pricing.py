@@ -717,6 +717,7 @@ class AlcanceOut(BaseModel):
     tiendas: list[TiendaAlcanzadaOut]
     otras_tiendas: int
     web_transferencia: bool
+    sin_lista: int
 
 
 @router.get(
@@ -730,14 +731,18 @@ def alcance_de_un_precio(
     tipo_cuota: str = Query("clasica", pattern="^(clasica|3|6|9|12)$"),
     recalcular_cuotas: bool = True,
     db: Session = Depends(get_db),
+    current_user: Usuario = Depends(get_current_user),
 ):
-    """The active publications, by store, on every list that saving that price rewrites. Read only."""
+    """The active publications, by store, on every list that saving that price rewrites. Read only; asked before a
+    save over the Costo TP, so with its permission."""
+    costos_tp_ask(costos_tp=True, user=current_user, db=db)
     movido = alcance(db, item_id, lista_tipo, tipo_cuota, recalcular_cuotas)
     return AlcanceOut(
         listas=movido.listas,
         tiendas=[TiendaAlcanzadaOut(**vars(t)) for t in movido.tiendas],
         otras_tiendas=movido.otras_tiendas,
         web_transferencia=movido.web_transferencia,
+        sin_lista=movido.sin_lista,
     )
 
 
@@ -1253,6 +1258,8 @@ def setear_precio_cuota(
         _confirmar_alcance(
             db, current_user, alcance(db, item_id, lista_tipo, tipo_cuota, False), confirmar_otras_tiendas
         )
+        if precio > 0:  # a product without a Costo TP is refused here too, as by set-rapido
+            _costo_para_calcular(db, current_user, item_id, None, sobre_costo)
 
     # Mapeo de tipo_cuota a campo en la base de datos según lista_tipo
     if lista_tipo == "pvp":
