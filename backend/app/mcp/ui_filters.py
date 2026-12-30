@@ -81,6 +81,7 @@ PUBML_MARKUP_RANGE = (
     ("Markup mínimo", "markup_min"),
     ("Markup máximo", "markup_max"),
 )
+PUBML_COSTOS_TP = (("Costos TP", "costos_tp"),)
 PUBML_SORT = (("Orden (columna)", "orden"), ("Orden (dirección)", "dir"))
 PUBML_ADS = {
     "restar_publicidad": "declared by the endpoint, the screen does not send it (exposed anyway)",
@@ -144,7 +145,7 @@ UI_FILTERS: dict[str, ToolFilters] = {
     # Publicaciones ML
     "pubml_items": ToolFilters(
         "Publicaciones ML › Publicación / Precios",
-        PUBML_COMMON + PUBML_MARKUP_RANGE + PUBML_SORT,
+        PUBML_COMMON + PUBML_MARKUP_RANGE + PUBML_SORT + PUBML_COSTOS_TP,
         {
             **PUBML_ADS,
             "facets": "the list asks for its own facet counts",
@@ -157,7 +158,9 @@ UI_FILTERS: dict[str, ToolFilters] = {
     "pubml_products": ToolFilters("Publicaciones ML › Producto", PUBML_COMMON + PUBML_SORT, has_tienda=True),
     "pubml_groups": ToolFilters(
         "Publicaciones ML › Agrupado",
-        PUBML_COMMON + (("Agrupar por", "dimension"), ("Con familias", "familias"), ("Nodo abierto", "path")),
+        PUBML_COMMON
+        + (("Agrupar por", "dimension"), ("Con familias", "familias"), ("Nodo abierto", "path"))
+        + PUBML_COSTOS_TP,
         PUBML_ADS,
         has_tienda=True,
     ),
@@ -211,9 +214,11 @@ UI_FILTERS: dict[str, ToolFilters] = {
     ),
     "pubml_mejores_ofertas_count": ToolFilters("Publicaciones ML › badge mejores ofertas (tienda fija del servidor)"),
     "pubml_mejores_ofertas_por_pm": ToolFilters("Publicaciones ML › mejores ofertas por PM (tienda fija del servidor)"),
-    "pubml_item": ToolFilters("Publicaciones ML › panel de la publicación", (("Publicación", "item_id"),)),
+    "pubml_item": ToolFilters(
+        "Publicaciones ML › panel de la publicación", (("Publicación", "item_id"),) + PUBML_COSTOS_TP
+    ),
     "pubml_item_variations": ToolFilters(
-        "Publicaciones ML › panel › Variaciones", (("Publicación", "item_id"),), PUBML_ADS
+        "Publicaciones ML › panel › Variaciones", (("Publicación", "item_id"),) + PUBML_COSTOS_TP, PUBML_ADS
     ),
     "pubml_item_events": ToolFilters("Publicaciones ML › panel › Eventos", (("Publicación", "item_id"),)),
     "pubml_item_history": ToolFilters(
@@ -249,11 +254,12 @@ UI_FILTERS: dict[str, ToolFilters] = {
             ("Publicación", "mla_id"),
             ("Filtro de tipos (pestaña Promociones)", "promotion_types"),
             ("Filtro de nombres por tipo (pestaña Promociones)", "promotion_names"),
-        ),
+        )
+        + PUBML_COSTOS_TP,
     ),
     "promos_item_markup": ToolFilters(
         "Publicaciones ML › panel › Promociones › markup para un precio",
-        (("Publicación", "mla_id"), ("Precio", "price")),
+        (("Publicación", "mla_id"), ("Precio", "price")) + PUBML_COSTOS_TP,
     ),
     "promos_item_confirmacion_ml": ToolFilters(
         "Publicaciones ML › panel › Promociones › confirmación ML", (("Publicación", "mla_id"),)
@@ -261,10 +267,12 @@ UI_FILTERS: dict[str, ToolFilters] = {
     "promos_item_hay_mejores_criterios": ToolFilters(
         "Publicaciones ML › panel › Promociones › criterios hay mejores", (("Publicación", "mla_id"),)
     ),
-    "catalogo_competencia": ToolFilters("Publicaciones ML › panel › Competencia", (("Publicación", "mla_id"),)),
+    "catalogo_competencia": ToolFilters(
+        "Publicaciones ML › panel › Competencia", (("Publicación", "mla_id"),) + PUBML_COSTOS_TP
+    ),
     "promos_publicaciones": ToolFilters(
         "Promos por publicación (filtros de Publicaciones ML)",
-        PUBML_COMMON + PUBML_MARKUP_RANGE + PUBML_SORT + (("PM por nombre", "pm"),),
+        PUBML_COMMON + PUBML_MARKUP_RANGE + PUBML_SORT + PUBML_COSTOS_TP + (("PM por nombre", "pm"),),
         {
             **PUBML_ADS,
             "facets": "the list asks for its own facet counts",
