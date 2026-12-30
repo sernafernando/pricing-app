@@ -27,7 +27,7 @@ from app.models.tb_customer import TBCustomer
 from app.models.usuario import AuthProvider, RolUsuario, Usuario
 from app.models.whatsapp import WhatsappChat, WhatsappPhone
 from app.services.odoo import clientes, credenciales, customer_edits, own_key, sync
-from app.services.odoo.rpc import OdooCredencialesInvalidas, OdooNoResponde
+from app.services.odoo.rpc import OdooCredencialesInvalidas, OdooNoResponde, OdooPermiso
 from app.workers.context import WorkerContext
 from app.workers.handlers import odoo_clientes
 from app.workers.handlers.odoo_sync import MAX_INTENTOS
@@ -376,6 +376,33 @@ def stuck(call, db, odoo, active_user, person) -> None:
     for _ in range(3):
         assert _work(db)["edits_failed"] == 1
     odoo.fails = None
+
+
+def test_without_the_group_in_odoo_somebody_else_can_take_it(call, db, odoo, active_user, person) -> None:
+    ana = person("ana", EDIT, uid=78)
+    call(active_user, "PATCH", CARD, cust_city="Rosario")
+    odoo.fails = OdooPermiso("res.partner.pricing_edit_customer", "secret")
+    _work(db)
+    assert db.query(OdooCustomerEdit).one().attempts == 0
+    odoo.fails = None
+    call(ana, "POST", TAKE)
+    _work(db)
+    assert odoo.wrote == [(78, {"city": "Rosario"})]
+
+
+def test_one_changed_while_it_is_being_read_is_not_taken_for_replaced(call, db, odoo, active_user, monkeypatch) -> None:
+    call(active_user, "PATCH", CARD, cust_city="Rosario")
+    read, again = customer_edits._values, [True]
+
+    def and_then_it_changes(*args) -> dict:
+        values = read(*args)
+        if again and again.pop():
+            call(active_user, "PATCH", CARD, cust_city="Funes")
+        return values
+
+    monkeypatch.setattr(customer_edits, "_values", and_then_it_changes)
+    customer_edits.send(CUSTOMER, active_user.id)
+    assert _waiting(db) == {"city": ("Funes", active_user.id)}
 
 
 def test_who_lost_the_key_sends_it_once_they_have_another(stuck, call, db, odoo, active_user) -> None:

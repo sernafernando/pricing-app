@@ -111,7 +111,7 @@ Cuando cada uno trabaja en Odoo a su nombre, para cambiar los datos de un client
 
 - Vale para editar la ficha y para agregar o quitar un teléfono o un email, también al vincular un chat, una llamada o un mail. Si no tenés una clave activa, no se guarda nada y aparece el aviso: tocá **Activar mi clave** y volvé a guardar. En la ficha, lo que escribiste sigue ahí.
 - El cambio queda enseguida en Pricing y pasa solo a Odoo, a tu nombre. Mientras no pasó, la ficha dice **Falta pasar a Odoo**, qué dato es y quién lo hizo.
-- Si esa persona se quedó sin clave de Odoo, el cambio espera. Pasa solo cuando tenga una nueva, o lo pasa otra persona con **Pasarlo a mi nombre**: en Odoo queda a nombre de quien toca el botón. Hace falta el permiso para editar datos de clientes o, si lo que falta es el cliente nuevo entero, el de crear clientes.
+- Si esa persona se quedó sin su clave o su permiso de Odoo, el cambio espera. Pasa solo cuando los tenga, o lo pasa otra persona con **Pasarlo a mi nombre**: en Odoo queda a nombre de quien toca el botón. Hace falta el permiso para editar datos de clientes o, si lo que falta es el cliente nuevo entero, el de crear clientes.
 
 Los clientes nuevos y los cambios hechos en GBP entran solos, también los de la noche. Un dato que corregiste acá se mantiene mientras GBP conserve el que tenía en ese momento: si después lo cambian en GBP, entra el nuevo. Cada dato va por separado: corregir el email no frena los cambios de teléfono.
 

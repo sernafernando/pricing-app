@@ -492,6 +492,21 @@ class TestEditCustomer(TransactionCase):
         history = self.contact.message_ids
         self.assertFalse(self._edit({"name": "Demo <b>two</b>", "email": ""}))
         self.assertEqual(self.contact.message_ids, history)
+        # Only one field, still archived: it changes, and the rest stays.
+        self.assertTrue(self._edit({"phone": "11 0000-0000"}))
+        self.assertEqual(
+            (self.contact.phone, self.contact.name, self.contact.street, self.contact.active),
+            ("11 0000-0000", "Demo <b>two</b>", "Demo 1", False),
+        )
+        self.assertEqual(len(self.contact.message_ids - history), 1)
+
+    def test_nobody_gets_an_account_by_changing_its_email(self):
+        user = new_test_user(self.env, login="pbl_portal", groups="base.group_portal", partner_id=self.contact.id)
+        for active in (True, False):
+            user.active = active
+            with self.assertRaisesRegex(UserError, "usuario de Odoo"):
+                self._edit({"email": "other@example.com"})
+        self.assertNotEqual(self.contact.email, "other@example.com")
 
     def test_only_its_group(self):
         with self.assertRaisesRegex(AccessError, "editar clientes"):
@@ -505,6 +520,7 @@ class TestEditCustomer(TransactionCase):
             {"ref": "1"},
             {"active": False},
             {"user_ids": []},
+            {"pricing_cust_id": 900201, "name": "Other"},
             ["name"],
         ):
             with self.subTest(wrong=wrong), self.assertRaises(UserError):

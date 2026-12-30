@@ -36,7 +36,7 @@ from app.services.notificacion_service import crear_notificaciones_para_permisos
 from app.services.odoo import clientes, clientes_carga, own_key
 from app.services.odoo.clientes_reglas import contact_values
 from app.services.odoo.credenciales import PERMISO_GESTIONAR
-from app.services.odoo.rpc import cliente
+from app.services.odoo.rpc import OdooPermiso, cliente
 from app.services.permisos_service import PermisosService
 from app.workers.handlers.odoo_sync import MAX_INTENTOS, _descripcion_error, backoff
 
@@ -44,6 +44,8 @@ NEEDS_KEY = "Para cambiar los datos de un cliente necesitás tu clave de Odoo, a
 MAY_EDIT = "clientes.editar"
 MAY_CREATE = "clientes.crear"
 CREATION = "creation"
+# Seconds a change waits for a batch of the load to end; then it goes in the next pass.
+PATIENCE = 10
 
 _E = OdooCustomerEdit
 
@@ -121,10 +123,11 @@ def _of(cust_id: int, sender_id: Optional[int]):
 
 def send(cust_id: int, sender_id: Optional[int]) -> None:
     """Send what this person changed of this customer. Safe to repeat: the addon writes only what differs. Blocking.
-    Raises an `OdooError`, or `own_key.WithoutKey` when their key stopped working."""
-    with clientes_carga.turn() as db:
-        values = _values(db, cust_id)
+    Raises an `OdooError`, `own_key.WithoutKey` when their key stopped working, or `clientes_carga.Busy`."""
+    with clientes_carga.turn(patience=PATIENCE) as db:
+        # First what waits: one changed right after is seen as newer, never as replaced by GBP.
         waiting = db.execute(select(_E.id, _E.field, _E.value).where(_of(cust_id, sender_id))).all()
+        values = _values(db, cust_id)
         theirs = {row.field: row.value for row in waiting if values.get(row.field) == row.value}
         _forget(row for row in waiting if row.field not in theirs)
         if not theirs:
@@ -148,7 +151,10 @@ def _forget(rows, sender_id: Optional[int] = None) -> None:
 
 
 def failed(cust_id: int, sender_id: Optional[int], error: Exception) -> None:
-    """Charge a failure. Without a key they wait for it without counting; both cases ring the bell once."""
+    """Charge a failure. Without a key, or without the permission for it in Odoo, they wait for it without counting, and
+    somebody else may take them. Both cases ring the bell once."""
+    if isinstance(error, OdooPermiso):
+        error = own_key.WithoutKey(own_key.LOST)
     described, now = _descripcion_error(error), datetime.now(UTC)
     with get_background_db() as db:
         rows = db.scalars(select(_E).where(_of(cust_id, sender_id)).with_for_update()).all()
@@ -158,8 +164,8 @@ def failed(cust_id: int, sender_id: Optional[int], error: Exception) -> None:
             notice = None
             if any(row.last_error != described for row in rows):
                 notice = (
-                    f"Un cambio en el cliente {cust_id} no pasa a Odoo: la clave de Odoo de quien lo hizo dejó de "
-                    "funcionar. Pasa solo cuando tenga una nueva, o alguien que edite clientes abre la ficha y toca "
+                    f"Un cambio en el cliente {cust_id} no pasa a Odoo: quien lo hizo ya no tiene su clave o su permiso "
+                    "de Odoo. Pasa solo cuando los tenga, o alguien que edite clientes abre la ficha y toca "
                     "Pasarlo a mi nombre."
                 )
             for row in rows:
@@ -289,6 +295,8 @@ def drain(now: datetime, limit: int, keep_going) -> tuple[int, int]:
         try:
             send(cust_id, sender_id)
             sent += 1
+        except clientes_carga.Busy:
+            break  # they stay due
         except Exception as error:  # noqa: BLE001 - any failure is charged to its rows, never stops the queue
             failed(cust_id, sender_id, error)
             errors += 1

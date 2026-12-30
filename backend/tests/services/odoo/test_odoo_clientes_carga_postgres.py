@@ -719,6 +719,18 @@ def test_an_older_value_of_the_load_never_covers_what_a_person_sent(opened, odoo
     assert (odoo.read([COMPANY])[COMPANY]["city"], _left(opened)) == ("Rosario", {})
 
 
+def test_a_change_does_not_wait_forever_for_the_load(opened, odoo, edits, monkeypatch) -> None:
+    """It is not charged as a failure: it goes in the next pass."""
+    monkeypatch.setattr(customer_edits, "PATIENCE", 1)
+    _person_changes(opened, COMPANY, cust_city="Rosario")
+    with load.turn():
+        assert customer_edits.drain(datetime.now(UTC), 5, lambda: True) == (0, 0)
+    with opened() as db:
+        assert db.query(OdooCustomerEdit.attempts, OdooCustomerEdit.last_error).one() == (0, None)
+    assert customer_edits.drain(datetime.now(UTC), 5, lambda: True) == (1, 0)
+    assert odoo.read([COMPANY])[COMPANY]["city"] == "Rosario"
+
+
 def test_two_people_at_once_on_a_customer_each_send_their_own(opened, odoo, edits) -> None:
     """Two real connections. The second one waits, or it would take the first one's change for its own."""
     with opened() as db:

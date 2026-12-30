@@ -155,8 +155,8 @@ describe('what still has to reach Odoo, on the card', () => {
     ]);
     expect(screen.getAllByText(/Falta pasar a Odoo/).map((p) => p.textContent)).toEqual([
       'Falta pasar a Odoo: ciudad, código postal. Lo hizo Ana Demo y pasa solo, a su nombre.',
-      'Falta pasar a Odoo: teléfono. Lo hizo Beto Demo y espera porque no tiene una clave de Odoo activa.',
-      'Falta pasar a Odoo: el cliente nuevo. Lo hizo alguien que ya no está en Pricing y espera porque no tiene una clave de Odoo activa.',
+      'Falta pasar a Odoo: teléfono. Lo hizo Beto Demo y espera porque ya no tiene su clave o su permiso de Odoo.',
+      'Falta pasar a Odoo: el cliente nuevo. Lo hizo alguien que ya no está en Pricing y espera porque ya no tiene su clave o su permiso de Odoo.',
     ]);
     expect(screen.queryByRole('button', { name: 'Pasarlo a mi nombre' })).not.toBeInTheDocument();
   });

@@ -60,7 +60,7 @@ export default function CambiosEnEspera({ custId, cambios, onChange }) {
         <p key={grupo.clave} role="status" className={styles.nota}>
           Falta pasar a Odoo: {grupo.datos.join(', ')}.{' '}
           {grupo.by ? `Lo hizo ${grupo.by}` : 'Lo hizo alguien que ya no está en Pricing'}
-          {grupo.sinClave ? ' y espera porque no tiene una clave de Odoo activa.' : ' y pasa solo, a su nombre.'}
+          {grupo.sinClave ? ' y espera porque ya no tiene su clave o su permiso de Odoo.' : ' y pasa solo, a su nombre.'}
         </p>
       ))}
       {cambios.some((cambio) => cambio.can_take) && (

@@ -166,8 +166,8 @@ class ResPartner(models.Model):
         contacts, only the group."""
         if not self.env.user.has_group(EDIT_GROUP):
             raise AccessError("Tu usuario de Odoo no tiene habilitado editar clientes de Pricing.")
-        if not isinstance(values, dict):
-            raise UserError("the values of a customer are a dictionary")
+        if not isinstance(values, dict) or customers.NUMBER in values:
+            raise UserError("the values of a customer are a dictionary of its data, without its number")
         try:
             customers.check([{**values, customers.NUMBER: pricing_cust_id}], EDITED_FIELDS)
         except customers.BadBatch as error:
@@ -176,8 +176,11 @@ class ResPartner(models.Model):
         contact = contacts.search([(customers.NUMBER, "=", pricing_cust_id)], limit=1)
         if not contact:
             raise UserError("Este cliente de Pricing todavía no tiene un contacto en Odoo.")
+        if contact.with_context(active_test=False).user_ids:
+            # The password of an account is reset by the email of its contact.
+            raise UserError("Este cliente tiene un usuario de Odoo: sus datos los cambia un administrador, en Odoo.")
         before = contact.read(list(EDITED_FIELDS))[0]
-        changed = customers.changes(before, {n: v for n, v in values.items() if n != customers.NUMBER})
+        changed = customers.changes(before, values)
         if not changed:
             return False
         contact.write(changed)

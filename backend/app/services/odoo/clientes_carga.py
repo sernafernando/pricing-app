@@ -39,6 +39,7 @@ from typing import Any, Optional
 
 from sqlalchemy import and_, case, delete, func, or_, select, text, update
 from sqlalchemy.dialects.postgresql import aggregate_order_by, insert
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
@@ -368,14 +369,25 @@ def _lock() -> Iterator[None]:
         yield
 
 
+class Busy(RuntimeError):
+    """Somebody else's turn did not end in time. Nothing was read or sent."""
+
+
 @contextmanager
-def turn() -> Iterator[Session]:
+def turn(patience: Optional[int] = None) -> Iterator[Session]:
     """One at a time, a batch of the load or what a person changed: each one reads and sends within its turn, so an older
-    value never arrives after a newer one. Its session waits through the call to Odoo, as in `_lock`."""
+    value never arrives after a newer one. Its session waits through the call to Odoo, as in `_lock`. `Busy` when it
+    waited `patience` seconds for it."""
     with get_background_db() as db:
         db.execute(text("SET LOCAL idle_in_transaction_session_timeout = 0"))
         db.execute(text(f"SET LOCAL statement_timeout = '{int(TIMEOUT) + 60}s'"))
-        db.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": TURN_LOCK_KEY})
+        db.execute(text(f"SET LOCAL lock_timeout = '{int(patience or 0)}s'"))  # 0: as long as it takes
+        try:
+            db.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": TURN_LOCK_KEY})
+        except OperationalError as error:
+            if getattr(error.orig, "pgcode", None) != "55P03":  # lock_not_available
+                raise
+            raise Busy from error
         yield db
 
 
