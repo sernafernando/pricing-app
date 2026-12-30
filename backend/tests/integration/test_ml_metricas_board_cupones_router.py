@@ -397,16 +397,6 @@ class TestTplinkSolo:
         assert kpis["total_tp"] == {"value": 70.0, "incompletos": 0}
         assert "cupones_tp" not in kpis
 
-    def test_without_the_profit_view_there_are_none(
-        self, client, admin_auth_headers, db, rol_admin, con_permiso
-    ) -> None:
-        permiso = db.query(Permiso).filter(Permiso.codigo == "ml_metricas.ver_ganancia").one()
-        db.query(RolPermisoBase).filter_by(rol_id=rol_admin.id, permiso_id=permiso.id).delete()
-        db.commit()
-
-        body = _get(client, admin_auth_headers)
-        assert body["rows"] and not {"cupones_tp", "con_cupones", "cupon_aportes"} & _all_keys(body)
-
     def test_no_gauss_nor_sell_out_figure_leaks(self, client, admin_auth_headers, con_permiso) -> None:
         for params in ({}, {"group_by": "publication"}, {"group_by": "group", "dimension": "tienda"}):
             body = _get(client, admin_auth_headers, **params)

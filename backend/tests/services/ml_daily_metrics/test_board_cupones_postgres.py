@@ -86,6 +86,12 @@ class TestBoardCupones:
     def test_the_aportes_are_read_for_the_period(self, catalog, aportes) -> None:
         _rows(catalog, CUP)
 
+        assert aportes == [(CUP.date_from, CUP.date_to)]
+
+    def test_only_the_kpis_read_the_comparison_period_s_too(self, catalog, aportes) -> None:
+        with board.Board(catalog, CUP, scope_pairs=None, compare_coupons=True) as b:
+            b.kpis()
+
         assert sorted(aportes) == sorted([(CUP.date_from, CUP.date_to), board.previous_period(CUP)])
 
     def test_aportes_add_to_the_total_and_markup_with_sell_out(self, catalog, aportes) -> None:
@@ -204,10 +210,10 @@ def test_a_failing_aportes_read_leaves_total_gauss_and_the_board_up(catalog, mon
 
 
 @pytest.mark.postgres
-def test_each_period_s_aportes_are_read_once_per_request_for_every_page(catalog, aportes) -> None:
+def test_the_aportes_are_read_once_per_request_for_every_page(catalog, aportes) -> None:
     _rows(catalog, CUP)
     _rows(catalog, CUP)
-    assert len(aportes) == 2
+    assert len(aportes) == 1
 
 
 @pytest.fixture()
