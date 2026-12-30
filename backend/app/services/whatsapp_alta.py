@@ -9,6 +9,10 @@ ones) among the chat's latest `ULTIMOS`:
 - an email.
 It also answers the customers that already have the chat's phone, to link one instead of creating a duplicate.
 
+`clientes_sugeridos` (owner 03/12: "para sugerir también podemos usar datos del chat, dni o cuit") offers, before any
+search, the existing customers a number may be: by its phone, or by a CUIT or DNI written in its chats. It says by
+which data and links nothing. The phone is the number itself; the documents come only from the chats the user may read.
+
 A number has one create at a time (`bloquear_numero`, `reclamo_del_numero`): the link covers its chats on every line of
 ours, and GBP cannot undo a second customer.
 
@@ -30,22 +34,28 @@ from sqlalchemy.orm import Session, aliased
 
 from app.core.database import release_connection
 from app.models.odoo_cliente import AltaClienteEnCurso
+from app.models.tb_customer import TBCustomer
 from app.models.usuario import Usuario
 from app.models.whatsapp import WhatsappChat, WhatsappMessage
-from app.services import telefonos, whatsapp_vinculos
+from app.services import telefonos, whatsapp_accesos, whatsapp_bandeja, whatsapp_vinculos
 from app.services.afip_service import validar_cuit
 from app.services.anura.registro import clientes_de
-from app.services.cliente_contacto import ContactoError
+from app.services.cliente_contacto import COMP_ID, ContactoError
 from app.services.permisos_service import verificar_permiso
+from app.services.tn_clientes_match import doc_key, taxnumber_forms
 from app.services.whatsapp import live
 
 logger = logging.getLogger(__name__)
 
 PERMISO_VINCULAR = "whatsapp.vincular"
+PERMISO_VER = "whatsapp.ver"
 # Where a create's claim (`AltaClienteEnCurso.datos`) keeps the chat it started from.
 CLAVE_CHAT = "whatsapp_chat_id"
 ULTIMOS = 200
 MAX_POR_TIPO = 3
+# Bounds the customer lookup of a chat that is a long list of documents; the newest ones win.
+MAX_DOCUMENTOS = 50
+_CUIT_DE_PERSONA = ("20", "23", "24", "27")  # these hold the person's DNI; a company's (30, 33, 34) does not
 
 _NUMERO_DNI = r"[0-9]{1,2}\.?[0-9]{3}\.?[0-9]{3}"
 _CUIT = re.compile(
@@ -70,12 +80,12 @@ def _documentos(texto: str) -> Iterable[tuple[str, str]]:
         yield "DNI", _digitos(encontrado)
 
 
-def sugerencias(db: Session, chat_id: int, telefono: str) -> dict[str, Any]:
-    """`{clientes, documentos, emails}` of a chat the caller checked the user may read, the newest first."""
+def _textos(db: Session, chat_ids: Iterable[int]) -> Iterable[str]:
+    """What the customer wrote in chats the caller checked the user may read, the newest first."""
     mensajes = (
         db.query(WhatsappMessage.body)
         .filter(
-            WhatsappMessage.chat_id == chat_id,
+            WhatsappMessage.chat_id.in_(chat_ids),
             WhatsappMessage.from_me.is_(False),
             WhatsappMessage.body.isnot(None),
             WhatsappMessage.revoked_at.is_(None),
@@ -83,10 +93,15 @@ def sugerencias(db: Session, chat_id: int, telefono: str) -> dict[str, Any]:
         .order_by(WhatsappMessage.ts.desc(), WhatsappMessage.id.desc())
         .limit(ULTIMOS)
     )
+    return (texto for (texto,) in mensajes)
+
+
+def sugerencias(db: Session, chat_id: int, telefono: str) -> dict[str, Any]:
+    """`{clientes, documentos, emails}` of a chat the caller checked the user may read, the newest first."""
     # Dicts keep the first time each one is seen: the newest message that says it.
     documentos: dict[tuple[str, str], None] = {}
     emails: dict[str, None] = {}
-    for (texto,) in mensajes:
+    for texto in _textos(db, [chat_id]):
         documentos.update(dict.fromkeys(_documentos(texto)))
         emails.update(dict.fromkeys(e.lower() for e in _EMAIL.findall(texto)))
     numero = telefonos.externo(telefono)
@@ -95,6 +110,75 @@ def sugerencias(db: Session, chat_id: int, telefono: str) -> dict[str, Any]:
         "documentos": [{"tipo": tipo, "numero": n} for tipo, n in list(documentos)[:MAX_POR_TIPO]],
         "emails": list(emails)[:MAX_POR_TIPO],
     }
+
+
+def _dni_de(documento: tuple[str, str]) -> Optional[str]:
+    """The DNI of a `doc_key`: itself, or the one inside a person's CUIT."""
+    tipo, digitos = documento
+    if tipo == "dni":
+        return digitos
+    return digitos[2:10].lstrip("0") if digitos.startswith(_CUIT_DE_PERSONA) else None
+
+
+def _coincidencia(escrito: tuple[str, str], guardado: tuple[str, str]) -> Optional[dict[str, str]]:
+    """By which document a customer's (`guardado`) is the one written in the chat, if it is."""
+    if escrito == guardado:
+        return {"dato": escrito[0].upper(), "valor": escrito[1]}
+    dni = _dni_de(escrito)
+    # Two different CUITs are two taxpayers, even with the same DNI inside.
+    if dni is None or dni != _dni_de(guardado) or escrito[0] == guardado[0] == "cuit":
+        return None
+    return {"dato": "DNI", "valor": dni}
+
+
+def clientes_sugeridos(db: Session, chat_id: int, usuario: Usuario) -> list[dict[str, Any]]:
+    """The existing customers the chat's number may be, each with every data it matches by (`por`): all of them, the
+    ones that match by more data first. 404 for a chat the user cannot link. The documents are read only from the
+    number's chats this user may read (`whatsapp.ver` and the inbox's rule); without any, only the phone counts. A
+    familiar chat offers nothing: it is never linked."""
+    chat = whatsapp_vinculos.chat_individual(db, chat_id, usuario.id)
+    if whatsapp_accesos.es_familiar(db, chat.phone_id, chat.peer_phone):
+        return []
+    por: dict[int, list[dict[str, str]]] = {}
+    numero = telefonos.externo(chat.peer_phone)
+    for cliente in clientes_de(db, [numero]).get(numero, []) if numero else []:
+        por.setdefault(cliente["cust_id"], []).append({"dato": "TELEFONO", "valor": numero})
+
+    escritos: dict[tuple[str, str], None] = {}
+    if verificar_permiso(db, usuario, PERMISO_VER):
+        chats = whatsapp_vinculos.chats_del_numero(db, chat)
+        legibles = whatsapp_bandeja.legibles(db, chats, whatsapp_accesos.lector_de(db, usuario))
+        for texto in _textos(db, legibles) if legibles else []:
+            escritos.update(dict.fromkeys(filter(None, (doc_key(n) for _tipo, n in _documentos(texto)))))
+    documentos = list(escritos)[:MAX_DOCUMENTOS]
+    if documentos:
+        formas = set().union(*(taxnumber_forms(d) for d in documentos))
+        guardados = db.execute(
+            select(TBCustomer.cust_id, TBCustomer.cust_taxnumber).where(
+                TBCustomer.comp_id == COMP_ID, TBCustomer.cust_taxnumber.in_(formas)
+            )
+        )
+        for cust_id, taxnumber in guardados:
+            guardado = doc_key(taxnumber)
+            for escrito in documentos if guardado else []:
+                dato = _coincidencia(escrito, guardado)
+                if dato and dato not in por.setdefault(cust_id, []):
+                    por[cust_id].append(dato)
+    con_dato = {c: datos for c, datos in por.items() if datos}
+    if not con_dato:
+        return []
+    clientes = db.scalars(select(TBCustomer).where(TBCustomer.comp_id == COMP_ID, TBCustomer.cust_id.in_(con_dato)))
+    return [
+        {
+            "cust_id": c.cust_id,
+            "cust_name": c.cust_name,
+            "cust_taxnumber": c.cust_taxnumber,
+            "cust_address": c.cust_address,
+            "cust_city": c.cust_city,
+            "por": con_dato[c.cust_id],
+        }
+        for c in sorted(clientes, key=lambda c: (-len(con_dato[c.cust_id]), c.cust_id))
+    ]
 
 
 def _telefono(db: Session, chat_id: int) -> Optional[str]:

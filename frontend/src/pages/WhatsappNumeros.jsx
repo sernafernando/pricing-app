@@ -548,7 +548,7 @@ export default function WhatsappNumeros() {
           <p className={styles.bajada}>
             {[numeroAbierto.nombre ?? 'Sin nombre', linea(numeroAbierto), fecha(numeroAbierto.ultimo_mensaje)].join(' · ')}
           </p>
-          <BuscarCliente variante="hoja" telefono={tel(numeroAbierto)} onElegir={(c) => vincular(numeroAbierto, c)} ocupado={guardando} />
+          <BuscarCliente chatId={numeroAbierto.chat_id} variante="hoja" telefono={tel(numeroAbierto)} onElegir={(c) => vincular(numeroAbierto, c)} ocupado={guardando} />
         </PhoneSheet>
       )}
     </div>
@@ -579,7 +579,7 @@ function FilaNumero({ numero: n, interno, conEstado, acciones, abierto, onElegir
       {abierto && (
         <tr className={styles.filaVinculador}>
           <td colSpan={columnas}>
-            <BuscarCliente telefono={tel(n)} onElegir={onElegir} ocupado={ocupado} />
+            <BuscarCliente chatId={n.chat_id} telefono={tel(n)} onElegir={onElegir} ocupado={ocupado} />
           </td>
         </tr>
       )}

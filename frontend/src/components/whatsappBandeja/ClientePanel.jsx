@@ -445,6 +445,7 @@ export default function ClientePanel({ id, detalle, abierto, onCerrar, onCambio,
       ) : puedeVincular ? (
         <>
           <BuscarCliente
+            chatId={chat.chat_id}
             telefono={telefono(chat.telefono)}
             variante="hoja"
             ocupado={ocupado}
