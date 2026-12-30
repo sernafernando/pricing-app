@@ -61,6 +61,8 @@ class WaitingChangeOut(BaseModel):
     # The key of who did it stopped working (or they were deleted): it waits until they have one, or somebody takes it.
     without_key: bool
     can_take: bool
+    # Its contact has an Odoo user: an administrator changes it there.
+    needs_admin: bool
 
     model_config = ConfigDict(from_attributes=True)
 

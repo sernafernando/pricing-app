@@ -15,12 +15,18 @@ const DATOS = {
   zip: 'código postal',
 };
 
+function porQueEspera(cambio) {
+  if (cambio.needs_admin) return ' y no pasa solo: el contacto tiene un usuario de Odoo, lo cambia un administrador en Odoo.';
+  if (cambio.without_key) return ' y espera porque ya no tiene su clave o su permiso de Odoo.';
+  return ' y pasa solo, a su nombre.';
+}
+
 /** One row per person and state, with what of theirs waits. */
 function porPersona(cambios) {
   const grupos = new Map();
   for (const cambio of cambios) {
-    const clave = `${cambio.by ?? ''}|${cambio.without_key}`;
-    const grupo = grupos.get(clave) ?? { clave, by: cambio.by, sinClave: cambio.without_key, datos: [] };
+    const clave = `${cambio.by ?? ''}|${cambio.without_key}|${cambio.needs_admin}`;
+    const grupo = grupos.get(clave) ?? { clave, by: cambio.by, porQue: porQueEspera(cambio), datos: [] };
     grupo.datos.push(DATOS[cambio.what] ?? cambio.what);
     grupos.set(clave, grupo);
   }
@@ -60,7 +66,7 @@ export default function CambiosEnEspera({ custId, cambios, onChange }) {
         <p key={grupo.clave} role="status" className={styles.nota}>
           Falta pasar a Odoo: {grupo.datos.join(', ')}.{' '}
           {grupo.by ? `Lo hizo ${grupo.by}` : 'Lo hizo alguien que ya no está en Pricing'}
-          {grupo.sinClave ? ' y espera porque ya no tiene su clave o su permiso de Odoo.' : ' y pasa solo, a su nombre.'}
+          {grupo.porQue}
         </p>
       ))}
       {cambios.some((cambio) => cambio.can_take) && (

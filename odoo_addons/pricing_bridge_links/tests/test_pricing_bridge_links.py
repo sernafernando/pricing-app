@@ -504,9 +504,10 @@ class TestEditCustomer(TransactionCase):
         user = new_test_user(self.env, login="pbl_portal", groups="base.group_portal", partner_id=self.contact.id)
         for active in (True, False):
             user.active = active
-            with self.assertRaisesRegex(UserError, "usuario de Odoo"):
-                self._edit({"email": "other@example.com"})
+            self.assertEqual(self._edit({"email": "other@example.com"}), "has_user")
         self.assertNotEqual(self.contact.email, "other@example.com")
+        self.contact.email = "other@example.com"  # an administrator
+        self.assertIs(self._edit({"email": "other@example.com"}), False)
 
     def test_only_its_group(self):
         with self.assertRaisesRegex(AccessError, "editar clientes"):

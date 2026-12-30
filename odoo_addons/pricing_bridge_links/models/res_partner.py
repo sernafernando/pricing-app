@@ -11,6 +11,7 @@ _logger = logging.getLogger(__name__)
 
 LOADER_GROUP = "pricing_bridge_links.group_customer_loader"
 NEW_CUSTOMER_GROUP = "pricing_bridge_links.group_new_customers"
+HAS_USER = "has_user"
 EDIT_GROUP = "pricing_bridge_links.group_edit_customers"
 EDITED_FIELDS = ("name", "email", "phone", "street", "city", "zip")
 NEW_CUSTOMER_FIELDS = ("name", "ref", "email", "phone", "street", "city", "zip")
@@ -162,7 +163,8 @@ class ResPartner(models.Model):
     @api.model
     def pricing_edit_customer(self, pricing_cust_id, values):
         """Leave the contact of this customer, archived too, with these `values`, and a note of what changed in the name of
-        the caller, that notifies nobody. True when something changed: safe to repeat. The caller needs no right over
+        the caller, that notifies nobody. True when something changed: safe to repeat. `HAS_USER`, and
+        nothing changes, when the contact has an Odoo user: only an administrator changes it, in Odoo. The caller needs no right over
         contacts, only the group."""
         if not self.env.user.has_group(EDIT_GROUP):
             raise AccessError("Tu usuario de Odoo no tiene habilitado editar clientes de Pricing.")
@@ -176,13 +178,12 @@ class ResPartner(models.Model):
         contact = contacts.search([(customers.NUMBER, "=", pricing_cust_id)], limit=1)
         if not contact:
             raise UserError("Este cliente de Pricing todavía no tiene un contacto en Odoo.")
-        if contact.with_context(active_test=False).user_ids:
-            # The password of an account is reset by the email of its contact.
-            raise UserError("Este cliente tiene un usuario de Odoo: sus datos los cambia un administrador, en Odoo.")
         before = contact.read(list(EDITED_FIELDS))[0]
         changed = customers.changes(before, values)
         if not changed:
             return False
+        if contact.with_context(active_test=False).user_ids:
+            return HAS_USER  # the password of an account is reset by the email of its contact
         contact.write(changed)
         labels = contact.fields_get(list(changed), ["string"])
         line = Markup("<li>%s: %s → %s</li>")

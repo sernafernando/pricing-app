@@ -14,6 +14,7 @@ from cryptography.fernet import Fernet
 from sqlalchemy import update
 
 from app.core.config import settings
+from app.mcp import lectura, tools
 from app.models.auditoria import Auditoria, TipoAccion
 from app.models.cliente_contacto import ClienteContacto
 from app.models.cliente_correccion import ClienteCorreccion
@@ -52,6 +53,7 @@ class Odoo:
         self.wrote: list[tuple[int, dict]] = []
         self.fails: Exception | None = None
         self.meanwhile = None
+        self.has_user = False
 
     def execute_kw(self, who, model, method, args=(), kwargs=None, timeout=None):
         if self.fails:
@@ -64,7 +66,10 @@ class Odoo:
         number, values = args
         addon.check([{**values, addon.NUMBER: number}], FIELDS)
         assert number == CUSTOMER
-        if changed := addon.changes(self.contact, values):
+        changed = addon.changes(self.contact, values)
+        if changed and self.has_user:
+            return "has_user"
+        if changed:
             self.contact |= changed
             self.wrote.append((who.uid, changed))
         if self.meanwhile:
@@ -188,7 +193,8 @@ def _bells(db) -> list[str]:
 def test_a_change_goes_with_the_key_of_who_made_it_and_only_what_changed(call, db, odoo, active_user) -> None:
     card = call(active_user, "PATCH", CARD, cust_name="Cliente Demo", cust_phone1="11 0000-0000", cust_city="Rosario")
     assert card["waiting_changes"] == [
-        {"what": what, "by": active_user.nombre, "without_key": False, "can_take": False} for what in ("phone", "city")
+        {"what": what, "by": active_user.nombre, "without_key": False, "can_take": False, "needs_admin": False}
+        for what in ("phone", "city")
     ]
     assert odoo.wrote == []
     assert _work(db)["edits"] == 1
@@ -392,6 +398,35 @@ def test_without_the_group_in_odoo_somebody_else_can_take_it(call, db, odoo, act
     assert odoo.wrote == [(78 if taken else 77, {"city": "Rosario"})]
 
 
+def test_a_contact_with_an_odoo_user_waits_for_an_administrator_and_the_card_says_so(
+    call, db, odoo, active_user, person
+) -> None:
+    person("admin_odoo", credenciales.PERMISO_GESTIONAR, uid=None)
+    ana = person("ana", EDIT, uid=78)
+    call(active_user, "PATCH", CARD, cust_city="Rosario")
+    odoo.has_user = True
+    for _ in range(2):
+        _work(db)
+    assert (odoo.wrote, db.query(OdooCustomerEdit).one().attempts) == ([], 0)
+    (told,) = _bells(db)  # once
+    assert "su contacto tiene un usuario de Odoo" in told and str(CUSTOMER) in told
+    (waits,) = call(ana, "GET", CARD)["waiting_changes"]
+    assert (waits["needs_admin"], waits["without_key"], waits["can_take"]) == (True, False, False)
+    call(ana, "POST", TAKE, 409)
+
+    odoo.contact["city"] = "Rosario"  # the administrator, in Odoo
+    _work(db)
+    assert call(ana, "GET", CARD)["waiting_changes"] == [] and odoo.wrote == []
+
+
+def test_the_mcp_does_not_say_who_made_a_change(call, db, active_user) -> None:
+    call(active_user, "PATCH", CARD, cust_city="Rosario")
+    card = call(active_user, "GET", CARD)
+    assert card["waiting_changes"][0]["by"] == active_user.nombre
+    (waits,) = tools.drop_keys(card, lectura.LECTURA["cliente"].drop_keys)["waiting_changes"]
+    assert "by" not in waits and waits["what"] == "city"
+
+
 def test_one_changed_while_it_is_being_read_is_not_taken_for_replaced(call, db, odoo, active_user, monkeypatch) -> None:
     call(active_user, "PATCH", CARD, cust_city="Rosario")
     read, again = customer_edits._values, [True]
@@ -411,7 +446,7 @@ def test_who_lost_the_key_sends_it_once_they_have_another(stuck, call, db, odoo,
     (bell,) = _bells(db)
     assert "Pasarlo a mi nombre" in bell
     assert db.query(OdooCustomerEdit).one().attempts == 0
-    theirs = {"what": "city", "by": active_user.nombre, "without_key": True, "can_take": False}
+    theirs = {"what": "city", "by": active_user.nombre, "without_key": True, "can_take": False, "needs_admin": False}
     assert call(active_user, "GET", CARD)["waiting_changes"] == [theirs]
     call(active_user, "POST", TAKE, 409)
     credenciales.guardar_credencial(db, active_user.id, 77, "key-77", None)
@@ -430,7 +465,9 @@ def test_another_person_who_may_edit_takes_it_with_their_key(stuck, call, db, od
     assert call(keyless, "POST", TAKE, 403)["codigo"] == "sin_clave_odoo"
     assert _waiting(db) == {"city": ("Rosario", active_user.id)}
     assert [w["can_take"] for w in call(ana, "GET", CARD)["waiting_changes"]] == [True]
-    assert call(ana, "POST", TAKE) == [{"what": "city", "by": "ana", "without_key": False, "can_take": False}]
+    assert call(ana, "POST", TAKE) == [
+        {"what": "city", "by": "ana", "without_key": False, "can_take": False, "needs_admin": False}
+    ]
     call(ana, "POST", TAKE, 409)
     _work(db)
     assert odoo.wrote == [(78, {"city": "Rosario"})]
@@ -460,7 +497,7 @@ def test_what_a_deleted_user_left_waits_for_somebody(call, db, odoo, person, adm
     assert all(any(str(number) in bell for bell in told) for number in (CUSTOMER, NOT_IN_ODOO))
     for number, what in ((CUSTOMER, "city"), (NOT_IN_ODOO, "creation")):
         url = f"/api/clientes/{number}"
-        waits = {"what": what, "by": None, "without_key": True, "can_take": True}
+        waits = {"what": what, "by": None, "without_key": True, "can_take": True, "needs_admin": False}
         assert call(ana, "GET", url)["waiting_changes"] == [waits]
         call(ana, "POST", f"{url}/waiting-changes/take")
     _work(db)

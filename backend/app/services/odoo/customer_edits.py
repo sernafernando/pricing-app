@@ -8,6 +8,8 @@
 - If GBP changes that field meanwhile, its value wins as always, and goes with the load: it is no longer the person's.
 - One whose person has no key left waits, and whoever may do the same takes it in their own name (`take`). So does a
   customer created in Pricing that is not in Odoo yet.
+- A contact with an Odoo user is changed only by an administrator, in Odoo: its email resets a password. The card and the
+  bell say so, and it stops waiting once it is equal there.
 
 Off until `ODOO_CUSTOMER_EDITS_OWN_KEYS_ON` (and `ODOO_SALES_OWN_KEYS_ON`): the load takes everything, as it did.
 """
@@ -51,6 +53,10 @@ CREATION = "creation"
 PATIENCE = 10
 
 _E = OdooCustomerEdit
+
+
+class HasOdooUser(RuntimeError):
+    """The addon's `has_user`: the contact has an Odoo user, so only an administrator changes it, in Odoo."""
 
 
 def require(db: Session, user: Usuario) -> None:
@@ -126,7 +132,8 @@ def _of(cust_id: int, sender_id: Optional[int]):
 
 def send(cust_id: int, sender_id: Optional[int]) -> None:
     """Send what this person changed of this customer. Safe to repeat: the addon writes only what differs. Blocking.
-    Raises an `OdooError`, `own_key.WithoutKey` when their key stopped working, or `clientes_carga.Busy`."""
+    Raises an `OdooError`, `own_key.WithoutKey` when their key stopped working, `HasOdooUser`, or
+    `clientes_carga.Busy`."""
     with clientes_carga.turn(patience=PATIENCE) as db:
         # First what waits: one changed right after is seen as newer, never as replaced by GBP.
         waiting = db.execute(select(_E.id, _E.field, _E.value).where(_of(cust_id, sender_id))).all()
@@ -136,11 +143,13 @@ def send(cust_id: int, sender_id: Optional[int]) -> None:
         if not theirs:
             return
         sent = {name: value or False for name, value in theirs.items()}
-        own_key.act(
+        answer = own_key.act(
             get_background_db,
             sender_id,
             lambda person: cliente().execute_kw(person, clientes.MODELO, "pricing_edit_customer", [cust_id, sent]),
         )
+        if answer == "has_user":
+            raise HasOdooUser
         _forget((row for row in waiting if row.field in theirs), sender_id)
 
 
@@ -155,7 +164,7 @@ def _forget(rows, sender_id: Optional[int] = None) -> None:
 
 def failed(cust_id: int, sender_id: Optional[int], error: Exception) -> None:
     """Charge a failure. Without a key, or without the permission for it in Odoo, they wait for it without counting, and
-    somebody else may take them. Both cases ring the bell once."""
+    somebody else may take them. For an administrator they wait without counting too. Each case rings the bell once."""
     if isinstance(error, OdooPermiso):
         error = own_key.WithoutKey(own_key.LOST)
     described, now = _descripcion_error(error), datetime.now(UTC)
@@ -163,11 +172,14 @@ def failed(cust_id: int, sender_id: Optional[int], error: Exception) -> None:
         rows = db.scalars(select(_E).where(_of(cust_id, sender_id)).with_for_update()).all()
         if not rows:
             return
-        if isinstance(error, own_key.WithoutKey):
+        if isinstance(error, (own_key.WithoutKey, HasOdooUser)):
             notice = None
             if any(row.last_error != described for row in rows):
                 notice = (
-                    f"Un cambio en el cliente {cust_id} no pasa a Odoo: quien lo hizo ya no tiene su clave o su permiso "
+                    f"Un cambio en el cliente {cust_id} no pasa a Odoo: su contacto tiene un usuario de Odoo, y esos datos "
+                    "los cambia un administrador, en Odoo."
+                    if isinstance(error, HasOdooUser)
+                    else f"Un cambio en el cliente {cust_id} no pasa a Odoo: quien lo hizo ya no tiene su clave o su permiso "
                     "de Odoo. Pasa solo cuando los tenga, o alguien que edite clientes abre la ficha y toca "
                     "Pasarlo a mi nombre."
                 )
@@ -204,6 +216,7 @@ class Waiting:
     by: Optional[str]
     without_key: bool
     can_take: bool
+    needs_admin: bool
 
 
 class NothingToTake(LookupError):
@@ -248,7 +261,15 @@ def waiting(db: Session, cust_id: int, user: Usuario) -> list[Waiting]:
     for what, sender_id, error in found:
         stopped = error == own_key.WithoutKey.__name__
         allowed = may[MAY_CREATE if what == CREATION else MAY_EDIT]
-        result.append(Waiting(what, names.get(sender_id), stopped, stopped and allowed and sender_id != user.id))
+        result.append(
+            Waiting(
+                what,
+                names.get(sender_id),
+                stopped,
+                stopped and allowed and sender_id != user.id,
+                error == HasOdooUser.__name__,
+            )
+        )
     return result
 
 

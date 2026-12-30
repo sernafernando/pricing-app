@@ -1731,6 +1731,7 @@ def _resto(
     requiere: tuple[str, ...] = (),
     *,
     strip_costs: bool = False,
+    drop_keys: tuple[str, ...] = (),
 ) -> Entrada:
     return Entrada(
         path,
@@ -1738,6 +1739,7 @@ def _resto(
         descripcion,
         permiso_ui,
         strip_costs=strip_costs,
+        drop_keys=drop_keys,
         requiere=requiere,
         solo_login=not permiso_ui,
     )
@@ -2042,7 +2044,13 @@ _BC = "/api/administracion/bancos"
 LECTURA.update(
     {
         "clientes": _resto("/api/clientes", "Clientes", "Customers with contact data, filterable", _CLIENTES),
-        "cliente": _resto("/api/clientes/{cust_id}", "Clientes", "One customer with contact data", _CLIENTES),
+        "cliente": _resto(
+            "/api/clientes/{cust_id}",
+            "Clientes",
+            "One customer with contact data",
+            _CLIENTES,
+            drop_keys=("by",),  # who changed what still has to reach Odoo: a staff name
+        ),
         "clientes_campos": _resto(
             "/api/clientes/campos-disponibles", "Clientes", "Fields of the customer export", _CLIENTES
         ),
