@@ -18,6 +18,7 @@ from app.models.usuario import Usuario
 from app.schemas.cliente_contacto import datos_out
 from app.schemas.whatsapp_vinculos import (
     ClienteBuscadoOut,
+    ClienteSugeridoOut,
     EstadoIn,
     InternoEditar,
     InternoIn,
@@ -104,6 +105,21 @@ def listar_numeros(
     if solo_internos:
         conteos = {"interno": conteos["interno"]}
     return NumerosListaOut(items=[numero_out(n, NumeroListaOut) for n in items], total=total, conteos=conteos)
+
+
+@router.get("/chats/{chat_id}/suggested-customers", response_model=List[ClienteSugeridoOut])
+def clientes_sugeridos(
+    chat_id: int = Path(..., ge=1),
+    user: Usuario = Depends(require_permiso(PERMISO)),
+    db: Session = Depends(get_db),
+) -> List[ClienteSugeridoOut]:
+    """The existing customers this chat's number may be, for both linkers to show before any search: by the number, or
+    by a CUIT or DNI the customer wrote, which is looked for only in the chats this user may read. Links nothing. 404
+    for an unknown chat or another owner's familiar chat."""
+    try:
+        return [ClienteSugeridoOut.model_validate(c) for c in whatsapp_alta.clientes_sugeridos(db, chat_id, user)]
+    except ContactoError as error:
+        raise _rechazo(error) from error
 
 
 @router.get("/chats/{chat_id}/alta", response_model=SugerenciasAltaOut)

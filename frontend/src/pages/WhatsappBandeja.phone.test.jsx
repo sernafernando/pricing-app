@@ -165,6 +165,7 @@ describe('WhatsappBandeja on a phone', () => {
       if (url === '/whatsapp/chats') return Promise.resolve({ data: LISTA });
       if (url === '/whatsapp/chats/2') return Promise.resolve({ data: { chat: CHATS[1], cliente: null, otros_chats: [] } });
       if (url === '/whatsapp/chats/2/mensajes') return Promise.resolve({ data: { items: [], hay_mas: false } });
+      if (url.endsWith('/suggested-customers')) return Promise.resolve({ data: [] });
       if (url === '/whatsapp/clientes') return Promise.resolve({ data: [] });
       return Promise.reject(new Error(`${url} ${JSON.stringify(config)}`));
     });

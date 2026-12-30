@@ -262,6 +262,11 @@ def _chats_del_numero(db: Session, chat: WhatsappChat, usuario_id: Optional[int]
     return [chat, *otros]
 
 
+def chats_del_numero(db: Session, chat: WhatsappChat) -> List[int]:
+    """The ids of `chat` and of its number's chats on our other lines, familiar ones left out."""
+    return [c.id for c in _chats_del_numero(db, chat, None)]
+
+
 def _por_id(chats: List[WhatsappChat]) -> List[WhatsappChat]:
     """The chats in id order: every write over several chats locks them in the same order, so two users acting on the
     same number at once get a 409, never a deadlock."""
