@@ -1,7 +1,7 @@
 """The users' own variables and the values changed while writing (owner 30/12). Who sees and changes a variable:
 `shared_texts`. The system's (`{nombre}`, `{mi_nombre}`, `{fecha}`) are filled in by the screen, which knows the chat;
-their names are reserved. Shared by whatever writes texts with variables: nothing here is WhatsApp's but the values
-kept per chat."""
+their names are reserved. Shared by whatever writes texts with variables: the changed values are
+kept per WhatsApp chat or per mail address."""
 
 from __future__ import annotations
 
@@ -13,7 +13,13 @@ from sqlalchemy import func
 from sqlalchemy.dialects import postgresql, sqlite
 from sqlalchemy.orm import Session
 
-from app.models.text_variable import TextUserName, TextVariable, TextVariableAssignment, TextVariableChatValue
+from app.models.text_variable import (
+    TextUserName,
+    TextVariable,
+    TextVariableAssignment,
+    TextVariableChatValue,
+    TextVariableMailValue,
+)
 from app.models.usuario import Usuario
 from app.services.shared_texts import SharedTexts, View
 
@@ -70,25 +76,47 @@ def set_my_name(db: Session, user: Usuario, value: Optional[str]) -> None:
     db.commit()
 
 
-def chat_values(db: Session, chat_id: int, usable: Iterable[int]) -> tuple[Optional[str], dict[int, str]]:
-    """What was changed in this chat: `{nombre}`, and each of the `usable` variables by id."""
-    rows = dict(
-        db.query(TextVariableChatValue.variable_id, TextVariableChatValue.value).filter_by(chat_id=chat_id).all()
-    )
-    return rows.get(None), {i: rows[i] for i in usable if i in rows}
+Values = tuple[Optional[str], dict[int, str]]  # `{nombre}`, and each variable by id
 
 
-def set_chat_value(db: Session, user: Usuario, chat_id: int, variable_id: Optional[int], value: Optional[str]) -> None:
-    """For whoever replies in the chat from now on. Without `variable_id`, `{nombre}`; `value` None: back to the original."""
-    t = TextVariableChatValue
+def _values(db: Session, model, usable_ids: Iterable[int], **place) -> Values:
+    rows = dict(db.query(model.variable_id, model.value).filter_by(**place).all())
+    return rows.get(None), {i: rows[i] for i in usable_ids if i in rows}
+
+
+def _set_value(
+    db: Session, model, user: Usuario, variable_id: Optional[int], value: Optional[str], **place: object
+) -> None:
+    """Without `variable_id`, `{nombre}`; `value` None: back to the original."""
     if value is None:
-        db.query(t).filter(t.chat_id == chat_id, t.variable_id.is_not_distinct_from(variable_id)).delete()
+        same = model.variable_id.is_not_distinct_from(variable_id)
+        db.query(model).filter_by(**place).filter(same).delete(synchronize_session=False)
     else:
         _upsert(
             db,
-            t,
-            {"chat_id": chat_id, "variable_id": variable_id, "value": value, "changed_by": user.id},
-            index_elements=["chat_id"] if variable_id is None else ["chat_id", "variable_id"],
-            index_where=t.variable_id.is_(None) if variable_id is None else t.variable_id.isnot(None),
+            model,
+            {**place, "variable_id": variable_id, "value": value, "changed_by": user.id},
+            index_elements=[*place] if variable_id is None else [*place, "variable_id"],
+            index_where=model.variable_id.is_(None) if variable_id is None else model.variable_id.isnot(None),
         )
     db.commit()
+
+
+def chat_values(db: Session, chat_id: int, usable_ids: Iterable[int]) -> Values:
+    """What was changed in this chat; only the `usable_ids`."""
+    return _values(db, TextVariableChatValue, usable_ids, chat_id=chat_id)
+
+
+def set_chat_value(db: Session, user: Usuario, chat_id: int, variable_id: Optional[int], value: Optional[str]) -> None:
+    """For whoever replies in the chat from now on."""
+    _set_value(db, TextVariableChatValue, user, variable_id, value, chat_id=chat_id)
+
+
+def mail_values(db: Session, address: str, usable_ids: Iterable[int]) -> Values:
+    """What was changed in the mails to this address (lower case); only the `usable_ids`."""
+    return _values(db, TextVariableMailValue, usable_ids, address=address)
+
+
+def set_mail_value(db: Session, user: Usuario, address: str, variable_id: Optional[int], value: Optional[str]) -> None:
+    """For whoever writes to the address from now on."""
+    _set_value(db, TextVariableMailValue, user, variable_id, value, address=address)

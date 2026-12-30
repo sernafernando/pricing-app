@@ -298,6 +298,7 @@ EXCLUDED_ROUTES: dict[str, str] = {
     "/api/mail/firmas/buzones/{buzon_id}": "Mail: an admin editing a mailbox's signature; never through an assistant",
     "/api/mail/sugerencias": "Mail: the composer's address autocomplete while typing; the data has its own entries",
     "/api/mail/templates": "Mail: the composer's templates, picked on the screen; the MCP writes its own drafts",
+    "/api/mail/text-values": "Mail: what the variables put in a mail to an address, while writing it on the screen",
     "/api/mail/templates/recipients": "Mail: the picker of who a template is shared with, a write the MCP does not do",
     "/api/mail/carpetas": "Mail: the inbox's folder tree with unread counts; crm_mail_* entries already read the mail",
     "/api/mail/seleccion": "Mail: the ids to select for a bulk action in the inbox; crm_mail_* entries already read the mail",

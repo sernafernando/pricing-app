@@ -4,7 +4,7 @@ Private to who created it until it has assignments: then the users and roles in 
 the two per row) use it too. Who may see and change what: `app.services.shared_texts`.
 """
 
-from sqlalchemy import CheckConstraint, Column, DateTime, ForeignKey, Index, Integer, String, Text, text
+from sqlalchemy import Boolean, CheckConstraint, Column, DateTime, ForeignKey, Index, Integer, String, Text, text
 from sqlalchemy.sql import func
 
 from app.core.database import Base
@@ -53,3 +53,15 @@ class MailTemplateAssignment(Base):
             sqlite_where=text("role_id IS NOT NULL"),
         ),
     )
+
+
+class MailTemplateVariable(Base):
+    """What the owner of a private variable answered: whether who receives their shared template gets its value. No row:
+    not asked yet, and they don't."""
+
+    __tablename__ = "mail_template_variables"
+
+    template_id = Column(Integer, ForeignKey("mail_templates.id", ondelete="CASCADE"), primary_key=True)
+    variable_id = Column(Integer, ForeignKey("text_variables.id", ondelete="CASCADE"), primary_key=True, index=True)
+    shared = Column(Boolean, nullable=False)
+    answered_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now())

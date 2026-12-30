@@ -172,11 +172,8 @@ def _de_usuarios(db: Session, encontradas: _Encontradas) -> None:
         _empresa(encontradas.sumar(direccion, nombre), "usuario", None, nombre)
 
 
-def buscar(db: Session, usuario: Usuario, q: str) -> list[Sugerencia]:
-    """Up to `LIMITE` addresses where every word of `q` is in the address, the person's name or the company's."""
-    palabras = _plano(q).split()
-    if not palabras:
-        return []
+def _todas(db: Session, usuario: Usuario) -> _Encontradas:
+    """Everyone this user may be suggested."""
     encontradas = _Encontradas()
     _de_mails(db, usuario, encontradas)
     if verificar_permiso(db, usuario, PERMISO_CLIENTES):
@@ -184,6 +181,19 @@ def buscar(db: Session, usuario: Usuario, q: str) -> list[Sugerencia]:
     if any(verificar_permiso(db, usuario, p) for p in PERMISOS_PROVEEDORES):
         _de_proveedores(db, encontradas)
     _de_usuarios(db, encontradas)
-    return sorted(encontradas.con(palabras), key=lambda s: (-s.puntaje, s.empresa or s.nombre or "", s.direccion))[
-        :LIMITE
-    ]
+    return encontradas
+
+
+def de_direccion(db: Session, usuario: Usuario, direccion: str) -> Optional[Sugerencia]:
+    """Who an address is, as far as this user may know."""
+    return _todas(db, usuario).get(direccion.strip().lower())
+
+
+def buscar(db: Session, usuario: Usuario, q: str) -> list[Sugerencia]:
+    """Up to `LIMITE` addresses where every word of `q` is in the address, the person's name or the company's."""
+    palabras = _plano(q).split()
+    if not palabras:
+        return []
+    return sorted(
+        _todas(db, usuario).con(palabras), key=lambda s: (-s.puntaje, s.empresa or s.nombre or "", s.direccion)
+    )[:LIMITE]

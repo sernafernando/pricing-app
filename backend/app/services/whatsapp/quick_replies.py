@@ -10,9 +10,7 @@ from sqlalchemy.orm import Session
 
 from app.models.usuario import Usuario
 from app.models.whatsapp_quick_reply import WhatsappQuickReply, WhatsappQuickReplyAssignment, WhatsappQuickReplyVariable
-from app.services import shared_variables, text_variables
 from app.services.shared_texts import NotAllowed, SharedTexts, View
-from app.services.shared_variables import Carried
 from app.services.text_variables import Repeated, key_of
 
 REPLIES = SharedTexts(
@@ -69,15 +67,3 @@ def save_many(db: Session, user: Usuario, can_share: bool, rows: Sequence[Pasted
         reply.body, reply.updated_by = row.body, user.id
         db.add(reply)
     db.commit()
-
-
-def carried(db: Session, user: Usuario, can_share: bool, views: Sequence[View]) -> dict[int, Carried]:
-    """The variables of each reply, by its id."""
-    return shared_variables.carried(db, user, can_share, REPLIES, views)
-
-
-def usable_variables(db: Session, user: Usuario) -> set[int]:
-    """The ids of the variables this user can put in a message: mine, the shared ones and those I get with a reply."""
-    direct = {v.text.id for v in text_variables.VARIABLES.visible(db, user, can_share=False)}
-    replies = carried(db, user, False, REPLIES.visible(db, user, can_share=False))
-    return direct | {v.id for found in replies.values() for v in found.variables}

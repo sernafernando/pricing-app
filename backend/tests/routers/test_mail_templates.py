@@ -85,6 +85,8 @@ def test_everybody_makes_changes_and_deletes_their_own(call, seller):
         "shared_by": None,
         "user_ids": [],
         "role_ids": [],
+        "variables": [],
+        "own_variables": [],
     }
     assert call("GET", seller) == [made]
     changed = call("PUT", seller, f"/{made['id']}", name="Otra", subject="", body="Hola")
@@ -131,6 +133,8 @@ def test_shared_by_user_or_role_reaches_only_them_and_is_read_only(
         "shared_by": "Admin User",
         "user_ids": [],  # who else has it is not theirs to see
         "role_ids": [],
+        "variables": [],
+        "own_variables": [],
     }
     assert len(call("GET", _headers(other))) == (1 if by == "role" else 0)
     assert call("GET", _headers(outsider)) == []

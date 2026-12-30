@@ -2,7 +2,17 @@
 
 from __future__ import annotations
 
-from app.models.mail_template import MailTemplate, MailTemplateAssignment
+from app.models.mail_template import MailTemplate, MailTemplateAssignment, MailTemplateVariable
 from app.services.shared_texts import SharedTexts
 
-TEMPLATES = SharedTexts(MailTemplate, MailTemplateAssignment, parent="template_id", order="name")
+TEMPLATES = SharedTexts(
+    MailTemplate,
+    MailTemplateAssignment,
+    parent="template_id",
+    order="name",
+    answers=MailTemplateVariable,
+    columns=("subject", "body"),
+    screen_names=frozenset(
+        {"empresa", "mail", "mi_mail"}
+    ),  # KNOWN_FIELDS in frontend/src/components/mail/knownFields.js
+)
