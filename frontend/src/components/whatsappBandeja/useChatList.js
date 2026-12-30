@@ -4,6 +4,7 @@ import { useDebounce } from '../../hooks/useDebounce';
 import { useSSEChannel } from '../../hooks/useSSEChannel';
 import { LIVE_CHANNEL, TAB_ID, mergePage, mergeRows } from './live';
 import { useLiveReader } from './useLiveReader';
+import { useLoanEnd } from './lend/useLoanEnd';
 import { motivo } from './formato';
 
 const POR_PAGINA = 50;
@@ -152,6 +153,9 @@ export function useChatList({ filtroInicial = null, organizacion = {}, elegido =
     },
     { onOpen: () => vivo.current.resync() },
   );
+
+  // A loan that ends with the list open takes its rows away.
+  useLoanEnd((datos?.items ?? []).map((c) => c.prestado_hasta), () => vivo.current.resync());
 
   return {
     datos,

@@ -14,16 +14,18 @@ from app.core.constants import SYSTEM_USERNAME
 from app.models.auditoria import Auditoria, TipoAccion
 from app.models.crm_clasificacion import CrmClasificacion
 from app.models.usuario import Usuario
-from app.models.whatsapp import WhatsappFamiliar, WhatsappMessage
+from app.models.whatsapp import WhatsappEnvio, WhatsappFamiliar, WhatsappMessage
 from app.services import crm_actividad
 from app.services import whatsapp_bandeja as inbox
 from app.services.crm_clasificaciones import marcar_cierre
 from app.services.whatsapp import auto_done
 from app.services.whatsapp.live import Changes
+from app.services.whatsapp_accesos import Lector
 from tests.routers.test_whatsapp_bandeja import bandeja  # noqa: F401 -- fixture
 
 # Yesterday at noon in Buenos Aires: minutes around it never change day, and what is written "now" comes after.
 NOW = (datetime.now(UTC) - timedelta(days=1)).replace(hour=15, minute=0, second=0, microsecond=0)
+READER = Lector(usuario_id=0, sm_id=None)
 _ids = count(1)
 
 
@@ -84,14 +86,14 @@ def _mark(db, chat):
 
 def _shown(db, chat) -> str | None:
     """The mark the inbox shows on the chat, by its own rule."""
-    [row] = inbox._chats(db, [inbox.C.id == chat.id], NOW)
+    [row] = inbox._chats(db, [inbox.C.id == chat.id], READER, NOW)
     return row.cierre
 
 
 def _closed_by_system(db, chat, system) -> bool:
     mark = _mark(db, chat)
     by_system = mark is not None and (mark.tipo, mark.clasificado_por) == ("no_correspondia", system.id)
-    [row] = inbox._chats(db, [inbox.C.id == chat.id], NOW)
+    [row] = inbox._chats(db, [inbox.C.id == chat.id], READER, NOW)
     assert (row.cierre, row.closed_by_system) == ("no_correspondia" if by_system else None, by_system)
     return by_system
 
@@ -285,7 +287,7 @@ def test_a_mark_of_a_person_that_stands_is_never_touched(db, chat, system, activ
     _review(db, message)
     mark = _mark(db, chat)
     assert (mark.tipo, mark.clasificado_por) == ("contactado_mail", active_user.id)
-    [row] = inbox._chats(db, [inbox.C.id == chat.id], NOW)
+    [row] = inbox._chats(db, [inbox.C.id == chat.id], READER, NOW)
     assert (row.cierre, row.closed_by_system) == ("contactado_mail", False)
 
 
@@ -364,3 +366,24 @@ def test_a_failure_is_logged_and_never_reaches_the_caller(db, chat, system, monk
     _review(db, message)
     assert db.get(WhatsappMessage, message.id) is not None
     assert "ValueError" in caplog.text and "texto del cliente" not in caplog.text
+
+
+@pytest.mark.parametrize("ours_after", [False, True])
+def test_never_when_our_last_answer_to_a_lent_chat_left_by_another_line(db, chat, active_user, ours_after):
+    """That answer (maybe a question) is not among this chat's messages; one of its own since then counts again."""
+    _write(db, chat, "Sale $10", 10, from_me=True)
+    sent = WhatsappEnvio(
+        client_id="by-another-line",
+        usuario_id=active_user.id,
+        chat_id=chat.id,
+        via_phone_id=chat.phone_id,
+        texto="¿Te lo reservo?",
+        estado="enviado",
+        created_at=NOW - timedelta(minutes=8),
+    )
+    db.add(sent)
+    db.flush()
+    if ours_after:
+        _write(db, chat, "Reservado", 6, from_me=True)
+    _review(db, _write(db, chat, "dale", 5))
+    assert (_mark(db, chat) is not None) is ours_after

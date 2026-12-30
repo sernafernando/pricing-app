@@ -62,6 +62,7 @@ CLAVES = {
             "cupon_aportes",
             "cupon_costo",
             "a_cargo_nuestro",
+            "total_gauss_delta_pct",
         }
     ),
     PERMISO_MARKUP: frozenset(

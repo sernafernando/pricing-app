@@ -22,9 +22,10 @@ export function withTp(board = BOARD_RESPONSE, kpi = TP_KPIS) {
   };
 }
 
-const dropGauss = (object) => Object.fromEntries(Object.entries(object).filter(([key]) => key !== 'total_gauss'));
+const SOLO_DENY = new Set(['total_gauss', 'sell_in_out', 'cupones', 'costo_si']);
+const dropGauss = (object) => Object.fromEntries(Object.entries(object).filter(([key]) => !SOLO_DENY.has(key)));
 
-/** The board a `tplink.solo` user gets (backend P5b): TP costs forced on and `total_gauss` absent at any depth. */
+/** The board a `tplink.solo` user gets (backend P5b): TP costs forced on and every Gauss figure absent at any depth. */
 export function withTpSolo(board = BOARD_RESPONSE) {
   const tp = withTp(board);
   return { ...tp, kpis: dropGauss(tp.kpis), rows: tp.rows.map(dropGauss) };

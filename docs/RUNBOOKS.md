@@ -1312,6 +1312,20 @@ minutes, then each time twice as late, up to an hour. From 00:00 to 03:59 nothin
      `sync_item_taxes` lines.
   3. To go back, put the backup in place again.
 
+### Late Mercado Libre notices (`ml_notices.watch`)
+
+The main worker reads ml-webhook's `GET /api/ml/queue-status` every minute. The owner gets a WhatsApp when the oldest
+notice has waited more than 5 minutes, or when ml-webhook has not answered for more than 5, and another when the notices
+are up to date again. No notice is lost meanwhile: they wait in ml-webhook's `ml_notice_queue`.
+
+- **Many notices:** look at ml-webhook's `worker_notices` service. It finishes them; when it is back it goes on by itself.
+- **One or two:** Mercado Libre keeps failing for those. They are retried for about 15 minutes and then kept without their
+  order.
+- **ml-webhook does not answer:** look at the `ml-webhook` service. Mercado Libre sends again what it could not deliver,
+  but only for a limited time.
+
+While ml-webhook does not have that route (404), nothing is said.
+
 ### Scheduled jobs (`pricing-worker-jobs`)
 
 The old cron lines, run by our own worker: same command, arguments, Argentina time and environment. The list is

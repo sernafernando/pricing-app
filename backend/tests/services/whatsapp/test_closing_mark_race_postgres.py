@@ -50,7 +50,11 @@ def sessions() -> Iterator[sessionmaker]:
     )
     try:
         with engine.begin() as conn:
-            conn.execute(text("CREATE TABLE usuarios (id INTEGER PRIMARY KEY, username TEXT)"))
+            conn.execute(
+                text(
+                    "CREATE TABLE usuarios (id INTEGER PRIMARY KEY, username TEXT, activo BOOLEAN NOT NULL DEFAULT true)"
+                )
+            )
             conn.execute(text("INSERT INTO usuarios (id) VALUES (1)"))
             conn.execute(text("CREATE TABLE anura_llamadas (id BIGINT PRIMARY KEY)"))
             conn.execute(text("CREATE TABLE mail_mensajes (id BIGINT PRIMARY KEY)"))
@@ -189,8 +193,8 @@ def test_the_inbox_and_mi_dia_mark_the_same_chat_at_once(sessions, mi_dia, monke
     with sessions() as watching, ThreadPoolExecutor(1) as pool:
         other: list[Future] = []
 
-        def find_and_let_the_other_in(db, chat_id, fecha, *, cierre):
-            row = find(db, chat_id, fecha, cierre=cierre)
+        def find_and_let_the_other_in(db, chat_id, fecha, **which):
+            row = find(db, chat_id, fecha, **which)
             if not other:  # the inbox: it has the chat and looked for the mark, but has not inserted it
                 other.append(pool.submit(_mark_in_mi_dia, sessions, pids.append, second))
                 _until_blocked(watching, pids, other[0])

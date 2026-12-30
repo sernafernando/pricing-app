@@ -47,9 +47,11 @@ ENDPOINTS = {
 # the sell out): with the two old names back in the header the body gives the previous digest (checked once).
 # `board` and `board_group` re-recorded when the KPIs' `cupones` gained `cupon_costo` and `a_cargo_nuestro`: removing those
 # two keys gives the previous digests byte for byte (checked once); no row changed.
+# `board` and `board_group` re-recorded when the KPIs' `cupones` gained `total_gauss_delta_pct` and `markup_delta_pp`:
+# removing those two keys gives the previous digests byte for byte (checked once); no row changed.
 BEFORE = {
-    "board": "197091209bb196e48a3a43773678639247adbabb698aa6fdb1231c3a1545d655",
-    "board_group": "a78b61305064dff83f2279cb387b92e54bd3787f8256ae66bfa575b6654972ba",
+    "board": "ee58c50eae71ca1e46955e6de86fed30950ca4e64aa40b6d2b26e37eeaeb8b87",
+    "board_group": "3ba0fe44fe0d379fe73ebeb10824ef585b91f3788f0cdf1dd27cd2f2ee45685e",
     "group_nodes": "cb5d47e33dd725b7e6ce2a1fdb8b36f73ddbdb0683a900a92bed8603ca567c25",
     "envios": "07fa64de8c9f2a887da307a3a76750d838c85def276035384b301ec41d59cd79",
     "export": "4c864c641fec0926eb9780e96a9d7f450115a67a217652b9aa5ac9ef7757d267",

@@ -270,11 +270,16 @@ def chats_sin_responder(db: Session, usuario_id: int, cust_ids: Iterable[int], d
     ]
     if not chats:
         return []
+    K = CrmClasificacion
     cerrados = {
-        (r.whatsapp_chat_id, r.fecha)
-        for r in db.query(CrmClasificacion.whatsapp_chat_id, CrmClasificacion.fecha).filter(
-            CrmClasificacion.whatsapp_chat_id.in_([c.whatsapp_chat_id for c in chats]),
-            CrmClasificacion.tipo.in_(CIERRES),
+        (r.whatsapp_chat_id, r.fecha): r.clasificado_at
+        for r in db.query(K.whatsapp_chat_id, K.fecha, K.clasificado_at).filter(
+            K.whatsapp_chat_id.in_([c.whatsapp_chat_id for c in chats]), K.tipo.in_(CIERRES)
         )
     }
-    return [c for c in chats if (c.whatsapp_chat_id, c.fecha) not in cerrados]
+
+    def cerrado(c: Conversacion) -> bool:
+        cuando = cerrados.get((c.whatsapp_chat_id, c.fecha_cierre))
+        return cuando is not None and c.vale_cierre(cuando)
+
+    return [c for c in chats if not cerrado(c)]

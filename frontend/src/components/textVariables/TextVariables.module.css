@@ -1,0 +1,334 @@
+/* Variables in a text: the list "{" opens, the panel beside the box, the help and the "Variables" tab. */
+.popup {
+  position: absolute;
+  right: 16px;
+  bottom: calc(100% + 8px);
+  left: 16px;
+  z-index: 6;
+  container-type: inline-size;
+  display: flex;
+  flex-direction: column;
+  max-height: min(380px, 55vh);
+  border: 1px solid var(--cf-border-default);
+  border-radius: 12px;
+  background: var(--cf-bg-card);
+  box-shadow: var(--cf-shadow-modal);
+  overflow: hidden;
+}
+
+.options {
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  padding: 4px 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.option {
+  display: grid;
+  grid-template-columns: minmax(96px, 22%) minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  min-height: 44px;
+  padding: 6px 14px;
+  cursor: pointer;
+}
+
+.option[aria-selected='true'] {
+  background: var(--cf-bg-hover);
+  box-shadow: inset 3px 0 0 var(--cf-accent-blue);
+}
+
+.link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--cf-accent-blue);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.link:is(:hover, :focus-visible) {
+  background: var(--cf-bg-hover);
+}
+
+.keys {
+  margin-left: auto;
+  padding-right: 8px;
+  color: var(--cf-text-tertiary);
+  font-size: 12px;
+}
+
+.option code,
+.name {
+  color: var(--cf-accent-blue);
+  font-size: 14px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.optionValue {
+  overflow: hidden;
+  color: var(--cf-text-primary);
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.optionHelp {
+  color: var(--cf-text-tertiary);
+  font-size: 12px;
+}
+
+/* The box and its panel: beside it when there is room, over it when not. */
+.area {
+  container-type: inline-size;
+}
+
+.fit {
+  display: flex;
+  flex-direction: column-reverse;
+  gap: 8px;
+}
+
+.fit > :first-child {
+  flex: 1;
+  min-width: 0;
+}
+
+.panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 176px;
+  padding: 8px 10px;
+  border: 1px solid var(--cf-border-default);
+  border-radius: 12px;
+  overflow-y: auto;
+}
+
+.row {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.rowField {
+  display: grid;
+  grid-template-columns: 96px minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+  color: var(--cf-text-secondary);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.rowField textarea {
+  box-sizing: border-box;
+  field-sizing: content;
+  width: 100%;
+  min-height: 32px;
+  max-height: 80px;
+  padding: 6px 8px;
+  border: 1px solid var(--cf-border-default);
+  border-radius: 8px;
+  background: var(--cf-bg-hover);
+  color: var(--cf-text-primary);
+  font: inherit;
+  resize: none;
+}
+
+.rowFrom {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 8px;
+  padding-left: 104px;
+  color: var(--cf-text-tertiary);
+  font-size: 12px;
+}
+
+.rowFrom .link {
+  min-height: 24px;
+  padding: 0;
+  font-size: 12px;
+  text-align: left;
+}
+
+.ask {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+  color: var(--cf-text-primary);
+  font-size: 13px;
+}
+
+.data {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-xs);
+  padding: var(--spacing-sm) var(--spacing-md);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  background: var(--bg-secondary);
+}
+
+.dataTitle {
+  color: var(--text-secondary);
+  font-size: var(--font-xs);
+}
+
+.dataList,
+.dataShort {
+  display: flex;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.dataList {
+  flex-direction: column;
+  max-height: 200px;
+  overflow-y: auto;
+}
+
+.dataShort {
+  flex-wrap: wrap;
+  gap: 0 var(--spacing-md);
+}
+
+.datum {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 var(--spacing-sm);
+  min-height: 32px;
+  padding: 6px 4px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  font-size: var(--font-sm);
+  text-align: left;
+  cursor: pointer;
+}
+
+.dataList .datum {
+  width: 100%;
+}
+
+.datum code {
+  color: var(--cf-accent-blue);
+  font-weight: 600;
+}
+
+.dataList .datum code {
+  min-width: 112px;
+}
+
+.datum:is(:hover, :focus-visible) {
+  background: var(--bg-hover);
+}
+
+.example {
+  color: var(--text-secondary);
+}
+
+.warn {
+  margin: 0;
+  color: var(--cf-accent-red);
+  font-size: var(--font-sm);
+}
+
+.group {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--font-sm);
+  font-weight: var(--font-medium);
+}
+
+.audience {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--text-tertiary);
+  font-size: var(--font-xs);
+}
+
+.value {
+  color: var(--text-secondary);
+  font-size: var(--font-sm);
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
+.braces {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-secondary);
+}
+
+.braces input {
+  flex: 1;
+}
+
+@container (min-width: 620px) {
+  .fit {
+    flex-direction: row;
+    align-items: flex-end;
+  }
+
+  .panel {
+    flex: none;
+    width: 300px;
+  }
+}
+
+@media (max-width: 768px) {
+  .popup {
+    right: 8px;
+    left: 8px;
+  }
+
+  .link,
+  .datum {
+    min-height: 44px;
+  }
+
+  .datum {
+    align-items: center;
+  }
+
+  .rowFrom .link {
+    min-height: 36px;
+  }
+}
+
+/* By the width of the chat's column, narrow too on a computer with the side panels open. */
+@container (max-width: 560px) {
+  .option {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 2px 8px;
+    padding: 8px 14px;
+  }
+
+  .optionValue {
+    grid-row: 2;
+  }
+
+  .keys {
+    display: none;
+  }
+}

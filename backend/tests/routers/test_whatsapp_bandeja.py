@@ -379,7 +379,7 @@ def test_messages_page_backwards_from_a_message(client, auth_headers, bandeja, c
     assert client.get(MENSAJES.format(otro), params={"antes_de": ajeno}, headers=auth_headers).status_code == 404
 
 
-# --- B1b: who reads which line (owner L-owner-0312-2/4) and read-only customer grants ---------------------------
+# --- B1b: who reads which line (owner L-owner-0312-2/4) and the loans of a customer ------------------------------
 
 ACCESOS = "/api/whatsapp/accesos"
 
@@ -434,6 +434,7 @@ def test_the_test_session_and_inactive_phones_never_show(client, auth_headers, b
 @pytest.fixture()
 def config(rol_ventas, grant_permiso) -> None:
     grant_permiso(rol_ventas, "whatsapp.config")
+    grant_permiso(rol_ventas, "whatsapp.responder")
 
 
 def _auditorias(db, tipo):
@@ -442,7 +443,7 @@ def _auditorias(db, tipo):
     return db.query(Auditoria).filter(Auditoria.tipo_accion == tipo).all()
 
 
-def test_a_customer_grant_opens_that_customers_chats_on_that_line_read_only(
+def test_a_customer_loan_opens_that_customers_chats_on_that_line(
     client, auth_headers, bandeja, solo_ver, config, active_user, db
 ):
     from app.models.auditoria import TipoAccion
@@ -478,7 +479,7 @@ def test_grant_is_refused_on_the_shared_line_past_end_or_unknown_customer(
     c = bandeja
     base = {"usuario_id": active_user.id, "cust_id": 200, "phone_id": c["pricing"].phone_id}
     assert client.post(ACCESOS, json={**base, "phone_id": c["gbp"].phone_id}, headers=auth_headers).status_code == 422
-    pasado = (AHORA - timedelta(days=1)).isoformat()
+    pasado = (AHORA - timedelta(days=2)).date().isoformat()
     assert client.post(ACCESOS, json={**base, "hasta": pasado}, headers=auth_headers).status_code == 422
     assert client.post(ACCESOS, json={**base, "cust_id": 999}, headers=auth_headers).status_code == 404
     assert client.post(ACCESOS, json={**base, "usuario_id": 99999}, headers=auth_headers).status_code == 404
@@ -503,9 +504,17 @@ def test_grant_is_refused_to_a_user_without_whatsapp_ver(
     assert r.status_code == 422 and "no tiene permiso" in str(r.json())
 
 
-def test_only_the_line_owner_or_whatsapp_config_grants(client, auth_headers, bandeja, solo_ver, active_user):
+def test_only_the_line_owner_or_whatsapp_config_grants(
+    client, auth_headers, bandeja, solo_ver, active_user, db, rol_ventas, grant_permiso
+):
+    from app.models.usuario import Usuario
+
+    grant_permiso(rol_ventas, "whatsapp.responder")
+    colega = Usuario(username="colega", nombre="Colega", rol_id=rol_ventas.id, activo=True, password_hash="x")
+    db.add(colega)
+    db.flush()
     c = bandeja
-    datos = {"usuario_id": active_user.id, "cust_id": 200, "phone_id": c["pricing"].phone_id}
+    datos = {"usuario_id": colega.id, "cust_id": 200, "phone_id": c["pricing"].phone_id}
     assert client.post(ACCESOS, json=datos, headers=auth_headers).status_code == 403
     active_user.sm_id = BETO  # Beto grants on his own line
     assert client.post(ACCESOS, json=datos, headers=auth_headers).status_code == 201
