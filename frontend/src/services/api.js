@@ -441,6 +441,8 @@ export const preciosAPI = {
   // { item_id, pricelist_id, markup_objetivo, adicional_markup } -> { precio, markup_real, ... }
   // adicional_markup defaults to 4 in the backend: send 0 to get the typed markup.
   calcularPorMarkup: (data) => api.post('/precios/calcular-por-markup', data),
+  // What saving a price moves, by store: { item_id, lista_tipo, tipo_cuota, recalcular_cuotas } -> { tiendas, otras_tiendas, ... }
+  alcance: (params) => api.get('/precios/alcance', { params }),
   // { item_id, precio, recalcular_cuotas, lista_tipo? } -- precio 0 clears the list.
   setRapido: (params) => api.post('/precios/set-rapido', null, { params }),
   // { item_id, tipo_cuota, precio, lista_tipo }

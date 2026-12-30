@@ -1,0 +1,96 @@
+/* Setting a price over the Costo TP: the choice of cost and what the save moves. */
+.elegir {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-xs);
+  align-self: stretch;
+}
+
+.titulo {
+  font-size: var(--font-xs);
+  color: var(--cf-text-secondary);
+}
+
+.opciones {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-xs);
+}
+
+.opcion {
+  display: flex;
+  align-items: baseline;
+  gap: var(--spacing-sm);
+  padding: var(--spacing-sm) var(--spacing-md);
+  border: 1px solid var(--cf-border-default);
+  border-radius: var(--radius-md);
+  font-size: var(--font-sm);
+  color: var(--cf-text-primary);
+  cursor: pointer;
+}
+
+.opcion[data-checked] {
+  border-color: var(--tone-info-fg);
+  background: var(--tone-info-bg);
+}
+
+.opcion[data-off] {
+  color: var(--cf-text-secondary);
+  cursor: not-allowed;
+}
+
+.nombre {
+  font-weight: var(--font-semibold);
+  white-space: nowrap;
+}
+
+.cifras {
+  margin-left: auto;
+  text-align: right;
+}
+
+.sinCosto,
+.linea {
+  margin: 0;
+  font-size: var(--font-sm);
+}
+
+.sinCosto {
+  padding: var(--spacing-sm) var(--spacing-md);
+  border: 1px solid var(--tone-warning-border);
+  border-radius: var(--radius-md);
+  background: var(--tone-warning-bg);
+  color: var(--tone-warning-fg);
+}
+
+.alcance {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-sm);
+  color: var(--cf-text-primary);
+}
+
+.tabla {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--font-sm);
+}
+
+.tabla th,
+.tabla td {
+  padding: var(--spacing-xs) var(--spacing-sm);
+  border-bottom: 1px solid var(--cf-border-default);
+  text-align: center;
+}
+
+.tabla tbody th {
+  text-align: left;
+  font-weight: var(--font-semibold);
+}
+
+.sobre {
+  font-size: var(--font-xs);
+  font-weight: var(--font-normal);
+  color: var(--cf-text-secondary);
+  white-space: nowrap;
+}

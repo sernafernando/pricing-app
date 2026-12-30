@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { usePermisos } from '../../../contexts/PermisosContext';
 import { preciosAPI, productosAPI } from '../../../services/api';
+import { useCostosTp } from '../costosTp';
 import { Field, Fields, Section } from './PanelParts';
 import styles from './panel.module.css';
 
@@ -104,6 +105,7 @@ async function recalculate(productItemId, lists) {
  */
 export default function ProductCuotasConfig({ productItemId, onRecalculated }) {
   const { tienePermiso } = usePermisos();
+  const costosTp = useCostosTp();
   const [read, setRead] = useState({ status: 'loading', settings: null });
   const [attempt, setAttempt] = useState(0);
   const [form, setForm] = useState(null);
@@ -231,6 +233,7 @@ export default function ProductCuotasConfig({ productItemId, onRecalculated }) {
           />
         </label>
         <p className={styles.note}>Vacío: el markup adicional global.</p>
+        {costosTp && <p className={styles.note}>Al guardar, las cuotas se recalculan desde la clásica s/ Costo SI.</p>}
         <div className={styles.statusConfirm}>
           <button type="submit" className="btn-tesla primary sm" disabled={saving}>
             Guardar
