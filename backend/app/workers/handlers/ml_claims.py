@@ -150,6 +150,7 @@ class MlClaimsReadHandler:
                 self._no_return.drop(claim_id)
                 read += 1
             elif outcome is NO_RETURN:
+                self._unanswered.drop(claim_id)
                 self._no_return.add(claim_id, started, noticed.get(claim_id))
             else:
                 times = self._unanswered.add(claim_id, started, noticed.get(claim_id))

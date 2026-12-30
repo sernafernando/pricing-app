@@ -228,6 +228,14 @@ def test_a_closed_one_without_a_return_is_asked_less_and_less_and_is_no_failure(
     assert job["closed"] == []
 
 
+def test_one_ml_says_has_no_return_is_no_longer_unanswered(job):
+    job["due"], job["no_return"] = [1], {1}
+    assert job["run"]().detail["return_unanswered"] == 1
+    job["due"], job["closed"], job["ml_has"], job["now"] = [], [1], {1: False}, job["now"] + HOUR
+    detail = job["run"]().detail
+    assert (detail["return_unanswered"], detail["no_return"]) == (0, 1)
+
+
 def test_ml_down_while_completing_the_closed_ones_is_an_outage(job):
     job["closed"], job["ml_has"] = [1, 2, 3, 4], dict.fromkeys([1, 2, 3, 4], None)
     result = job["run"]()
