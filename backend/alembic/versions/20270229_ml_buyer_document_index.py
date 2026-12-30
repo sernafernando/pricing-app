@@ -1,0 +1,67 @@
+"""Indexes to find a customer's Mercado Libre sales by the buyer's document (the customer history of the WhatsApp inbox):
+without them each search reads every buyer and every sale.
+
+Revision ID: 20270229_ml_buyer_document_index
+Revises: 20270230_whatsapp_lend_chats
+
+- The two document fields of a buyer, and the buyer of a sale.
+- CONCURRENTLY, because the syncs keep writing both tables: hence `autocommit_block()` and a revision of its own.
+- `lock_timeout` of 60 s: each build waits for every older transaction of the database, also those that never touch these
+  tables, and reads of 8 to 23 s are common in prod. The wait holds back nobody who reads or writes. Past it the
+  migration fails instead of holding the deploy; a rerun builds what is missing. A failed build leaves an INVALID index
+  that IF NOT EXISTS would accept: it is dropped first.
+
+Alembic must connect directly (DATABASE_URL_DIRECT), not through PgBouncer in transaction mode. No data changes;
+downgrade drops exactly these indexes.
+"""
+
+from typing import Sequence, Union
+
+import sqlalchemy as sa
+from alembic import op
+
+# revision identifiers, used by Alembic.
+revision: str = "20270229_ml_buyer_document_index"
+down_revision: Union[str, None] = "20270230_whatsapp_lend_chats"
+branch_labels: Union[str, Sequence[str], None] = None
+depends_on: Union[str, Sequence[str], None] = None
+
+INDEXES = {
+    "ix_tb_mercadolibre_users_data_billing_doc_number": "tb_mercadolibre_users_data (billing_doc_number)",
+    "ix_tb_mercadolibre_users_data_identification_number": "tb_mercadolibre_users_data (identification_number)",
+    "ix_tb_mercadolibre_orders_header_mluser_id": "tb_mercadolibre_orders_header (mluser_id)",
+}
+
+
+def upgrade() -> None:
+    with op.get_context().autocommit_block():
+        op.execute("SET lock_timeout = '60s'")
+        try:
+            for name, definition in INDEXES.items():
+                invalid = (
+                    op.get_bind()
+                    .execute(
+                        sa.text(
+                            "SELECT NOT i.indisvalid FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid "
+                            "JOIN pg_namespace n ON n.oid = c.relnamespace "
+                            "WHERE c.relname = :name AND n.nspname = current_schema()"
+                        ),
+                        {"name": name},
+                    )
+                    .scalar()
+                )
+                if invalid:
+                    op.execute(f"DROP INDEX CONCURRENTLY IF EXISTS {name}")
+                op.execute(f"CREATE INDEX CONCURRENTLY IF NOT EXISTS {name} ON {definition}")
+        finally:
+            op.execute("RESET lock_timeout")
+
+
+def downgrade() -> None:
+    with op.get_context().autocommit_block():
+        op.execute("SET lock_timeout = '60s'")
+        try:
+            for name in INDEXES:
+                op.execute(f"DROP INDEX CONCURRENTLY IF EXISTS {name}")
+        finally:
+            op.execute("RESET lock_timeout")

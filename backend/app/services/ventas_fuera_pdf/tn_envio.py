@@ -83,8 +83,8 @@ def costos_envio(db: Session, operacion_ids: Iterable[int]) -> dict[int, CostoEn
     if not ids:
         return {}
     operaciones = db.query(VentaFueraOperacion).filter(VentaFueraOperacion.id.in_(ids)).all()
-    transacciones = _transacciones(db, operaciones)
-    ordenes = _ordenes_tn(db, transacciones.values())
+    transacciones = transacciones_erp(db, operaciones)
+    ordenes = ordenes_tn(db, transacciones.values())
     etiquetas = _etiquetas_de_ordenes(db, operaciones, transacciones, ordenes)
     reales = costos_de_etiquetas(db, list(etiquetas.values()), {e.id: cp_de_etiqueta(e) for e in etiquetas.values()})
     clientes = _cp_de_clientes(db, [t.cust_id for t in transacciones.values() if t.cust_id is not None])
@@ -125,13 +125,21 @@ def costos_de_envios(db: Session, etiquetas: Sequence[EtiquetaEnvio]) -> dict[in
     return resultado | _estimados(db, destinos) if destinos else resultado
 
 
-def _transacciones(db: Session, operaciones: list[VentaFueraOperacion]) -> dict[int, CommercialTransaction]:
-    """Each operation's ERP transaction by its fiscal key; none when none or several match."""
+def transacciones_erp(
+    db: Session, operaciones: list[VentaFueraOperacion], cust_id: Optional[int] = None
+) -> dict[int, CommercialTransaction]:
+    """Each operation's ERP transaction by its fiscal key; none when none or several match. `cust_id`: only among that
+    customer's transactions GBP still has, for the documents of one customer over any span of dates."""
     if not operaciones:
         return {}
     numero = func.nullif(func.regexp_replace(CommercialTransaction.ct_docNumber, r"\D", "", "g"), "").cast(BigInteger)
     desde = min(op.fecha for op in operaciones) - timedelta(days=VENTANA_COMPROBANTE)
     hasta = max(op.fecha for op in operaciones) + timedelta(days=VENTANA_COMPROBANTE + 1)
+    propias = (
+        ()
+        if cust_id is None
+        else (CommercialTransaction.cust_id == cust_id, CommercialTransaction.borrado_en_gbp_at.is_(None))
+    )
     filas = (
         db.query(CommercialTransaction, numero.label("numero"))
         .filter(
@@ -140,6 +148,7 @@ def _transacciones(db: Session, operaciones: list[VentaFueraOperacion]) -> dict[
             ),
             CommercialTransaction.ct_date >= desde,
             CommercialTransaction.ct_date < hasta,
+            *propias,
         )
         .all()
     )
@@ -158,7 +167,7 @@ def _transacciones(db: Session, operaciones: list[VentaFueraOperacion]) -> dict[
     return resultado
 
 
-def _ordenes_tn(db: Session, transacciones: Iterable[CommercialTransaction]) -> dict[tuple, TnOrder]:
+def ordenes_tn(db: Session, transacciones: Iterable[CommercialTransaction]) -> dict[tuple, TnOrder]:
     """The TN order of each ERP order (`soh_id`, `bra_id`), through the ERP mirror of TN orders."""
     pedidos = {(t.ct_soh_id, t.ct_soh_bra_id) for t in transacciones if t.ct_soh_id is not None}
     if not pedidos:

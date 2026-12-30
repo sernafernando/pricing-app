@@ -16,7 +16,7 @@ class MercadoLibreOrderHeader(Base):
     # IDs principales
     comp_id = Column(Integer, index=True)
     mlo_id = Column(BigInteger, primary_key=True, index=True)
-    mluser_id = Column(BigInteger)
+    mluser_id = Column(BigInteger, index=True)
     cust_id = Column(Integer, index=True)
     prli_id = Column(Integer, index=True)  # Price List ID histórico de la venta
 

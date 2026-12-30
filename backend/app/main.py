@@ -128,6 +128,7 @@ from app.routers import (
     mail_templates,
     whatsapp_vinculos,
     whatsapp_bandeja,
+    whatsapp_customer_history,
     whatsapp_carpetas,
     whatsapp_quick_replies,
     text_variables,
@@ -526,6 +527,7 @@ app.include_router(mail_dominios.router, prefix="/api")
 app.include_router(mail_acciones.router, prefix="/api")
 app.include_router(whatsapp_vinculos.router, prefix="/api")
 app.include_router(whatsapp_bandeja.router, prefix="/api")
+app.include_router(whatsapp_customer_history.router, prefix="/api")
 app.include_router(whatsapp_carpetas.router, prefix="/api")
 app.include_router(whatsapp_quick_replies.router, prefix="/api")
 app.include_router(text_variables.router, prefix="/api")

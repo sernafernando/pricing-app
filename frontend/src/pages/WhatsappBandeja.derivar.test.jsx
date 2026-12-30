@@ -75,6 +75,7 @@ function respuestas({ derivar = PUEDE, derivacion = null, sinCampos = false } = 
     }
     if (url === '/whatsapp/chats/1/mensajes') return Promise.resolve({ data: { items: MENSAJES, hay_mas: false } });
     if (url === '/whatsapp/chats/1/derivar/vista-previa') return Promise.resolve({ data: { texto: TEXTO } });
+    if (url === '/whatsapp/chats/1/history') return Promise.resolve({ data: { generic: false, sources: [] } });
     return Promise.reject(new Error(url));
   });
 }
