@@ -57,6 +57,7 @@ beforeEach(() => {
       '/whatsapp/chats': { items: [chat], total: 1, conteos: { todos: 1, mios: null, sin_responder: 0, por_vincular: 0, internos: 0 }, lineas: [{ phone_id: 1, linea: 'Ventas general' }] },
       '/whatsapp/chats/1': { chat, cliente: null, otros_chats: [], puede_responder: true },
       '/whatsapp/chats/1/mensajes': { items: MESSAGES, hay_mas: false },
+      '/whatsapp/chats/1/history': { generic: false, sources: [] },
       '/whatsapp/quick-replies': server.replies,
       '/text-variables': { my_name: server.myName, variables: server.variables },
       '/text-variables/recipients': { users: [{ id: 8, name: 'Lucía' }], roles: [] },

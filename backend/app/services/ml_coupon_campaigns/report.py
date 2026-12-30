@@ -32,7 +32,7 @@ from typing import Optional
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import case, func, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, aliased
 
 from app.core.constants import BUSINESS_TIMEZONE
 from app.models.ml_coupon_campaign import MlCouponAssignment, MlCouponCampaign
@@ -150,8 +150,14 @@ class Sale:
 
 
 def _sales(
-    db: Session, lo: Optional[datetime], hi: Optional[datetime], order_ids: Optional[set[int]]
+    db: Session,
+    lo: Optional[datetime],
+    hi: Optional[datetime],
+    order_ids: Optional[set[int]],
+    with_fee: bool = False,
 ) -> dict[int, Sale]:
+    """`with_fee`: only the orders billed a `coupon_fee`, found first from its charges (a few hundred of the thousands
+    of sales of a month)."""
     approved_at = func.max(MlPaymentOps.date_approved)
     q = (
         db.query(
@@ -169,6 +175,15 @@ def _sales(
     )
     if order_ids is not None:
         q = q.filter(MlPaymentOps.order_id.in_(order_ids))
+    if with_fee:
+        billed = aliased(MlPaymentOps)
+        q = q.filter(
+            MlPaymentOps.order_id.in_(
+                select(billed.order_id)
+                .join(MlPaymentCharge, MlPaymentCharge.payment_id == billed.payment_id)
+                .where(MlPaymentCharge.name == COUPON_FEE, billed.status.in_(sorted(RELEVANT_PAYMENT_STATUSES)))
+            )
+        )
     if lo is not None or hi is not None:
         # Bound the scan first (an index on `date_approved`), as `cupones.py` does; the HAVING then keeps the rule of
         # the newest approval.
@@ -231,6 +246,9 @@ def _fees(db: Session, order_ids: set[int]) -> dict[int, Fee]:
             MlPaymentOps.order_id.in_(order_ids),
         )
         .group_by(MlPaymentOps.order_id)
+        # The lines follow this order and an aporte's rounding remainder goes to the last one (`line_aportes`), so it
+        # must not depend on the plan.
+        .order_by(MlPaymentOps.order_id)
     )
     return {
         int(order_id): Fee(billed=Decimal(billed), coupon=Decimal(kept) if kept and kept > 0 else Decimal(billed))
@@ -335,13 +353,18 @@ def _packs(
 
 
 def _lines(
-    db: Session, lo: Optional[datetime], hi: Optional[datetime], order_ids: Optional[set[int]] = None
+    db: Session,
+    lo: Optional[datetime],
+    hi: Optional[datetime],
+    order_ids: Optional[set[int]] = None,
+    with_fee: bool = False,
 ) -> tuple[list[CouponLine], dict[int, Sale]]:
     """The seller-funded coupon lines of the sales approved in `[lo, hi)`, and those sales. An order is seller-funded
     when its payments carry a `coupon_fee` charge; that charge is spread over its coupon lines of the discounts API
     (by their `amount_total`), or, when the API has none for it, over its items (by price × quantity: `detail_index`
-    -1). A cancelled order counts as fully refunded (apart, as ML leaves it out)."""
-    sales = _sales(db, lo, hi, order_ids)
+    -1). A cancelled order counts as fully refunded (apart, as ML leaves it out). `with_fee`: the sales are only those
+    billed a `coupon_fee` (`_sales`); the lines are the same."""
+    sales = _sales(db, lo, hi, order_ids, with_fee)
     if not sales:
         return [], sales
     fees = _fees(db, set(sales))
@@ -430,39 +453,91 @@ def _lines(
     return out, sales
 
 
-def attributed_lines(
-    db: Session, lo: Optional[datetime], hi: Optional[datetime], rules: list[CampaignRule]
-) -> tuple[list[CouponLine], dict[int, Sale], dict[LineKey, Attribution]]:
-    """The lines and sales of `[lo, hi)` and their attribution, decided the same whatever the range (cupones-igualar-ml
-    S2): ML's count of a campaign covers its whole life, so the lines of every campaign live in the range that ML
-    counted (`used_coupons`, both bounds known) are attributed over that life, then cut to the range. A campaign that
-    overlaps one of those is read whole too, and so on until nothing is read in part."""
-    wide_lo, wide_hi = lo, hi
+Range = tuple[Optional[datetime], Optional[datetime]]
+Attributed = tuple[list[CouponLine], dict[int, Sale], dict[LineKey, Attribution]]
+
+
+def _whole_lives(lo: Optional[datetime], hi: Optional[datetime], rules: list[CampaignRule]) -> Range:
+    """`[lo, hi)` widened to the whole life of every campaign live in it that ML counted (`used_coupons`, both bounds
+    known); a campaign that overlaps one of those is read whole too, and so on until nothing is read in part."""
     pending = [r for r in rules if r.used_coupons is not None and r.start is not None and r.finish is not None]
     while True:
-        live = [
-            r for r in pending if (wide_hi is None or r.start < wide_hi) and (wide_lo is None or r.finish >= wide_lo)
-        ]
+        live = [r for r in pending if (hi is None or r.start < hi) and (lo is None or r.finish >= lo)]
         if not live:
-            break
+            return lo, hi
         pending = [r for r in pending if r not in live]
-        if wide_lo is not None:
-            wide_lo = min(wide_lo, *(r.start for r in live))
-        if wide_hi is not None:
-            wide_hi = max(wide_hi, *(r.finish + timedelta(seconds=1) for r in live))
-    lines, sales = _lines(db, wide_lo, wide_hi)
+        if lo is not None:
+            lo = min(lo, *(r.start for r in live))
+        if hi is not None:
+            hi = max(hi, *(r.finish + timedelta(seconds=1) for r in live))
+
+
+def _cut(lines: list[CouponLine], sales: dict[int, Sale], within: Range) -> tuple[list[CouponLine], dict[int, Sale]]:
+    lo, hi = within
+    kept = {
+        order_id: sale
+        for order_id, sale in sales.items()
+        if (lo is None or sale.sold_at >= lo) and (hi is None or sale.sold_at < hi)
+    }
+    return [line for line in lines if line.order_id in kept], kept
+
+
+def _attributed(
+    lines: list[CouponLine],
+    sales: dict[int, Sale],
+    rules: list[CampaignRule],
+    picks: dict[LineKey, Optional[int]],
+    within: Range,
+) -> Attributed:
+    """These whole lives' lines attributed together, then cut to the range `within`."""
     refunded = {order_id for order_id, sale in sales.items() if sale.refunded}
-    attributed = attribute(lines, rules, current_picks(db, {line.order_id for line in lines}), refunded)
-    if (wide_lo, wide_hi) == (lo, hi):
-        return lines, sales, attributed
-
-    def inside(order_id: int) -> bool:
-        when = sales[order_id].sold_at
-        return (lo is None or when >= lo) and (hi is None or when < hi)
-
-    sales = {order_id: sale for order_id, sale in sales.items() if inside(order_id)}
-    lines = [line for line in lines if line.order_id in sales]
+    attributed = attribute(lines, rules, picks, refunded)
+    lines, sales = _cut(lines, sales, within)
     return lines, sales, {key: a for key, a in attributed.items() if key[0] in sales}
+
+
+def attributed_lines(
+    db: Session, lo: Optional[datetime], hi: Optional[datetime], rules: list[CampaignRule]
+) -> Attributed:
+    """The lines and sales of `[lo, hi)` and their attribution, decided the same whatever the range (cupones-igualar-ml
+    S2): ML's count of a campaign covers its whole life, so the lines are attributed over the whole lives
+    (`_whole_lives`), then cut to the range. The sales are all the range's; `CouponLines` reads only those with a
+    seller-funded coupon."""
+    lines, sales = _lines(db, *_whole_lives(lo, hi, rules))
+    return _attributed(lines, sales, rules, current_picks(db, {line.order_id for line in lines}), (lo, hi))
+
+
+class CouponLines:
+    """`attributed_lines` for several ranges from one read of the sales billed a `coupon_fee` (Métricas ML, owner
+    30/12: the board read every sale of the month twice to keep a few hundred). Each range's `sales` holds only those
+    orders. One instance per call: it never outlives the request's figures."""
+
+    def __init__(self, db: Session, rules: list[CampaignRule], lo: Optional[datetime], hi: Optional[datetime]) -> None:
+        """`[lo, hi)`: a range that will be asked, read along with the first one."""
+        self.db = db
+        self.rules = rules
+        self._next = _whole_lives(lo, hi, rules)
+        self._read: Optional[Range] = None
+
+    def _cover(self, wide: Range) -> None:
+        lo, hi = self._next if self._read is None else self._read
+        both = (
+            None if lo is None or wide[0] is None else min(lo, wide[0]),
+            None if hi is None or wide[1] is None else max(hi, wide[1]),
+        )
+        if both == self._read:
+            return
+        self._lines, self._sales = _lines(self.db, *both, with_fee=True)
+        self._picks = current_picks(self.db, {line.order_id for line in self._lines})
+        self._read = both
+
+    def attributed(self, lo: Optional[datetime], hi: Optional[datetime]) -> Attributed:
+        """The attribution of `[lo, hi)`, over its own whole lives and picks, as `attributed_lines` decides it."""
+        wide = _whole_lives(lo, hi, self.rules)
+        self._cover(wide)
+        lines, sales = _cut(self._lines, self._sales, wide)
+        picks = {key: picked for key, picked in self._picks.items() if key[0] in sales}
+        return _attributed(lines, sales, self.rules, picks, (lo, hi))
 
 
 def _order_figures(db: Session, order_ids: set[int]) -> dict[int, Order]:
@@ -512,18 +587,24 @@ def _cuts(rule: CampaignRule, start: datetime, end: datetime) -> bool:
 
 
 def attributed_daily(
-    db: Session, campaign_ids: set[int], start_day: Optional[date], end_day: Optional[date]
+    db: Session,
+    campaign_ids: set[int],
+    start_day: Optional[date],
+    end_day: Optional[date],
+    source: Optional[CouponLines] = None,
 ) -> dict[tuple[int, date], Decimal]:
     """The seller-funded coupon cost attributed to each of `campaign_ids` per Buenos Aires sale day of
     `[start_day, end_day]` (None: unbounded), by the one attribution rule over every stored campaign and the current
     manual picks. ML-funded lines, lines with no campaign (waiting for a pick, "Sin asignar") and fully refunded
-    sales are absent; a partial refund counts the coupon net, as `campaigns_report` counts it."""
+    sales are absent; a partial refund counts the coupon net, as `campaigns_report` counts it. `source`: the lines a
+    caller already reads for its own range."""
     if not campaign_ids:
         return {}
     lo = None if start_day is None else _day_start(start_day)
     hi = None if end_day is None or end_day == date.max else _day_start(end_day + timedelta(days=1))
-    rules = [_rule(c) for c in db.query(MlCouponCampaign).all()]
-    lines, sales, attributed = attributed_lines(db, lo, hi, rules)
+    if source is None:
+        source = CouponLines(db, [_rule(c) for c in db.query(MlCouponCampaign).all()], lo, hi)
+    lines, sales, attributed = source.attributed(lo, hi)
     by_key = {line.key: line for line in lines}
     daily: dict[tuple[int, date], Decimal] = {}
     for key, a in attributed.items():

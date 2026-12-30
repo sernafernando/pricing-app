@@ -120,7 +120,7 @@ def _dni_de(documento: tuple[str, str]) -> Optional[str]:
     return digitos[2:10].lstrip("0") if digitos.startswith(_CUIT_DE_PERSONA) else None
 
 
-def _coincidencia(escrito: tuple[str, str], guardado: tuple[str, str]) -> Optional[dict[str, str]]:
+def same_person(escrito: tuple[str, str], guardado: tuple[str, str]) -> Optional[dict[str, str]]:
     """By which document a customer's (`guardado`) is the one written in the chat, if it is."""
     if escrito == guardado:
         return {"dato": escrito[0].upper(), "valor": escrito[1]}
@@ -161,7 +161,7 @@ def clientes_sugeridos(db: Session, chat_id: int, usuario: Usuario) -> list[dict
         for cust_id, taxnumber in guardados:
             guardado = doc_key(taxnumber)
             for escrito in documentos if guardado else []:
-                dato = _coincidencia(escrito, guardado)
+                dato = same_person(escrito, guardado)
                 if dato and dato not in por.setdefault(cust_id, []):
                     por[cust_id].append(dato)
     con_dato = {c: datos for c, datos in por.items() if datos}

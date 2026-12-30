@@ -216,7 +216,17 @@ Sirve para seguir la conversación desde tu propio WhatsApp. Pricing le avisa al
 
 - el cliente, con su código; **Ver ficha** abre su ficha en **Clientes** (con el permiso para ver Clientes) y **Desvincular** lo desvincula (con el permiso para vincular chats);
 - sus teléfonos, emails y vendedor, igual que en Métricas → Clientes: ahí mismo se agregan o quitan contactos, se asigna vendedor y se vinculan otros chats, según los permisos de cada uno. Con el permiso para gestionar empleados, el nombre del vendedor abre su legajo;
-- con el permiso de Métricas por fuera: sus **compras por fuera de los últimos 12 meses** (total con IVA, cantidad de operaciones, última compra y los últimos comprobantes) y sus llamadas;
+- **Historial · últimos 12 meses**: total con IVA, cantidad de compras, última compra y las 5 operaciones más nuevas. **Ver todo** abre la lista completa, sin límite de fecha, y se puede filtrar por origen. Cada uno ve solo los orígenes que ya puede ver en su pantalla:
+  - **Por fuera** (facturas y notas de crédito): con el permiso de Métricas por fuera; quien ve solo sus ventas, acá también;
+  - **Mercado Libre**: con el permiso de Métricas ML, y solo tus marcas si trabajás con marcas asignadas;
+  - **Tienda Nube**: con el permiso de su tablero;
+  - **Pedidos** todavía sin facturar: los de GBP con el permiso de Pedidos pendientes, y las ventas cargadas en Pricing con el permiso para cargarlas;
+  - **Garantías**: con el permiso para ver RMA;
+- el total suma solo lo vendido: no suma lo cancelado o devuelto, los pedidos sin facturar, lo que no se pagó ni lo que no es seguro. **Sin factura vinculada** es una venta de Mercado Libre que todavía no está unida a una factura y se encontró por el mismo CUIT o DNI: si está paga, suma igual. Un carrito de Mercado Libre es una sola compra, aunque tenga varias ventas en la lista. **Ya suma en Por fuera** es una venta de Mercado Libre o de Tienda Nube cuya factura está entre las de por fuera que ves: suma ahí y no dos veces. Puede faltar alguna venta de Mercado Libre que no se pudo unir a ningún cliente;
+- las **notas de crédito** se ven con su fecha, número e importe, y restan del total lo que su factura sumó. Cada una aparece en el origen de la factura que descuenta, y la ve quien puede ver ese origen. Una factura **Anulada con nota de crédito** no cuenta como compra. **Misma venta, refacturada** es la factura que reemplaza a una anulada: las tres (factura, nota de crédito y factura nueva) son una sola compra. **Ya descontada** es la nota de una venta que ya no sumaba, por ejemplo porque Mercado Libre la devolvió: no resta otra vez. **De una compra anterior** es la nota de una factura de hace más de 12 meses: resta en **Ver todo**, no en el panel. Si dice **No encontramos la factura**, la nota se ve y no resta. **Solo tenemos la factura** es una venta que no está en nuestra copia y se muestra, y suma, por su factura: son casi todas las de Mercado Libre de enero a mayo de 2025;
+- hay facturas y notas de crédito desde el 01/01/2025: lo de antes no aparece;
+- **Pueden ser de este cliente**, al final de **Ver todo**: operaciones que no son seguras, con el dato que coincide o el que falta. Si un origen no carga, el panel dice cuál y ofrece **Reintentar**. Los números de cliente que comparten muchas personas, como consumidor final, no tienen historial;
+- con el permiso de Métricas por fuera, sus llamadas;
 - **Otros chats** del mismo cliente o del mismo número en otra línea; al tocar uno se abre.
 
 Cuando cada uno trabaja en Odoo a su nombre, para vincular un chat, para **Deshacer** ese vínculo y para agregar o quitar contactos hace falta tu clave de Odoo: si no tenés una activa, tocá **Activar mi clave** en el aviso y probá de nuevo.
