@@ -65,10 +65,22 @@ def _leer(linea: WhatsappPhone, ocultos: set[str], buscados: Optional[Sequence[s
     return dict(sorted(agenda.items(), key=lambda x: x[1].casefold()))
 
 
+_SIN_AGENDA = "Cubrís solo a este cliente: los contactos del celular de esta línea no se comparten"
+
+
+def _linea(db: Session, usuario: Any, lector: Lector, chat_id: int) -> WhatsappPhone:
+    """The line whose contacts this user picks from: the one the chat is answered by. 403 with a loan of one customer
+    answered from the lent line: that phone's contacts are the seller's other customers."""
+    _, received, way = envios.chat_and_route(db, usuario, lector, chat_id)
+    if way.loan is not None and way.loan.cust_id is not None and way.phone.id == received.id:
+        raise ContactoError(_SIN_AGENDA, status=403)
+    return way.phone
+
+
 def listar(db: Session, usuario: Any, lector: Lector, chat_id: int) -> tuple[str, dict[str, str]]:
     """The line's label and its contacts, for the user to choose from. `ContactoError`: 404/403/409 as a send, or
     502/504 when WhatsApp does not answer."""
-    phone = envios.chat_and_route(db, usuario, lector, chat_id)[2].phone
+    phone = _linea(db, usuario, lector, chat_id)
     ocultos, linea, etiqueta = familiares_ocultos(db, phone, usuario.id), envios.copia_de_linea(phone), phone.label
     release_connection(db)  # no pooled connection held while WAHA answers
     return etiqueta, _leer(linea, ocultos)
@@ -87,7 +99,7 @@ def enviar(
 ) -> envios.Resultado:
     """Send the contacts with those phones, in that order, as one message (`envios.enviar_texto`: its rules, replay and
     refusals). 422: one of them is not among the line's contacts this user sees; nothing is sent."""
-    phone = envios.chat_and_route(db, usuario, lector, chat_id)[2].phone
+    phone = _linea(db, usuario, lector, chat_id)
     ocultos = familiares_ocultos(db, phone, usuario.id)
     elegidos = tuple(dict.fromkeys(telefonos))
 

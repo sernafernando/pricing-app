@@ -173,7 +173,8 @@ def route(db: Session, usuario: Any, chat: WhatsappChat, received: WhatsappPhone
     """The one write rule: of every send, the edit, "Listo" and the chat detail's `puede_responder`, so they never
     disagree (`whatsapp.responder` apart). `chat`: one this user reads (checked by the caller); `received`: its line."""
     refusal = motivo_sin_escritura(received, usuario.sm_id)
-    if refusal is None or refusal.status != 403:
+    # A loan opens somebody else's line, never one that is off.
+    if refusal is None or not usable(received):
         return Route(received, refusal=refusal)
     loan = loan_for(loans_of(db, usuario.id, usuario.sm_id, [received.id]), received.id, chat.cust_id)
     if loan is None or not loan.puede_responder:
@@ -507,7 +508,8 @@ def enviar_texto(
     reenvio_de: Optional[int] = None,
     tarjetas: Optional[Tarjetas] = None,
 ) -> Resultado:
-    """Send `texto` to chat `chat_id` from its own line, or by the other line of the loan that covers it (`route`); with `adjunto`, the file with `texto` as its caption (may
+    """Send `texto` to chat `chat_id` from its own line, or by the other line of the loan that covers it (`route`);
+    with `adjunto`, the file with `texto` as its caption (may
     be empty); with `tarjetas`, those contact cards and no text (`services/whatsapp/contactos`). `reenvio_de`: the
     message a forward re-sends (recorded and audited). Raises `ContactoError` (404/403/409/502/503/504). Commits.
     A `client_id` replays only for the same user, chat, text, quote and file; any other reuse is 409 and sends nothing.
@@ -545,10 +547,8 @@ def enviar_texto(
         raise ClienteAjeno(ajeno)  # before the client_id is claimed: the same one + the flag sends
 
     loan_id = way.loan.id if way.loan is not None else None
-    session, jid = (
-        phone.session,
-        target.jid if target else f"{chat.peer_phone}@c.us",
-    )  # read now: no query (nor pooled connection) while WAHA answers
+    # read now: no query (nor pooled connection) while WAHA answers
+    session, jid = phone.session, target.jid if target else f"{chat.peer_phone}@c.us"
     linea = copia_de_linea(phone)
     contactos = None
     if tarjetas is not None:

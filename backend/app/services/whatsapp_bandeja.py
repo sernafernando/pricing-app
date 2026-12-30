@@ -305,7 +305,7 @@ def desde_chats(con_ultimo: bool = True):
 
 
 def _linea_util():
-    """Active phones only, never the WAHA test session."""
+    """Active phones only, never the WAHA test session (in Python: `whatsapp_accesos.usable`)."""
     return and_(P.active.is_(True), func.lower(P.session) != SESION_PRUEBA)
 
 
@@ -745,7 +745,8 @@ def mensajes(
 
 
 def lent_chats_showing(db: Session, mensaje_ids: Sequence[int]) -> List[Tuple[int, int]]:
-    """`(lent chat, message)` of those of these messages that were written from a lent chat and left by another line."""
+    """`(lent chat, message)` of those of these messages that were written from a lent chat and left by another line.
+    Whether it is shown there is `lines_left_by`'s to say (a familiar of that line is not)."""
     filas = db.execute(
         select(WhatsappEnvio.chat_id, WhatsappEnvio.mensaje_id).where(
             WhatsappEnvio.mensaje_id.in_(mensaje_ids), WhatsappEnvio.via_phone_id.is_not(None)

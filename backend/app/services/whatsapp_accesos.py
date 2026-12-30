@@ -223,7 +223,7 @@ def _lends_any_line(db: Session, usuario: Usuario) -> bool:
 
 
 def usable(phone: WhatsappPhone) -> bool:
-    """An active line, never the WAHA test session."""
+    """An active line, never the WAHA test session: the inbox's `_linea_util` for a line already read. Change both."""
     return bool(phone.active) and phone.session.lower() != SESION_PRUEBA
 
 

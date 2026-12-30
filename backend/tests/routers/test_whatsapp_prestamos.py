@@ -198,6 +198,11 @@ def test_whoever_covers_does_every_action_from_the_lent_line(
 ):
     prestar(linea_entera)
     r = _hacer(accion, client, auth_headers, db, ana)
+    if accion.startswith("contact") and not linea_entera:
+        # The phone's contacts are the seller's other customers: not lent with one of them.
+        assert r.status_code == 403 and "solo a este cliente" in r.text
+        assert waha["salidas"] == []
+        return
     assert _estado(accion, r) in (200, 201), r.text
     assert waha["salidas"] == ([] if accion in ("done", "contact_list") else [("Ana_Prueba", ana.jid)])
 

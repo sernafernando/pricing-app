@@ -121,8 +121,9 @@ def test_the_reconcile_does_not_store_the_sent_message_twice(db):
     assert [(m.waha_id, m.ack, m.body) for m in filas] == [(out.waha_id, 3, "Hola")]
 
 
-def test_an_unconfirmed_answer_by_another_line_is_linked_when_that_line_brings_it(db):
-    """A lent chat answered by another line, with no answer from WAHA: the message comes in on that line's chat with
+@pytest.mark.parametrize("falla", ["sin_respuesta", "copia"])
+def test_an_answer_by_another_line_not_stored_at_once_is_linked_when_that_line_brings_it(db, monkeypatch, falla):
+    """A lent chat answered by another line, with no answer from WAHA or with its copy failing to store: the message comes in on that line's chat with
     the same number, and the send (kept on the lent chat) is linked to it, so the lent chat shows it."""
     from app.services.cliente_contacto import ContactoError
     from app.services.whatsapp.waha_client import WahaError
@@ -154,16 +155,26 @@ def test_an_unconfirmed_answer_by_another_line_is_linked_when_that_line_brings_i
             super().send_text(session, chat_id, texto, reply_to)
             raise WahaError("sendText", kind="ReadTimeout")
 
-    sender, lector = _SinRespuesta(), Lector(1, None)
-    with pytest.raises(ContactoError):
-        envios.enviar_texto(db, SimpleNamespace(id=1, sm_id=None), lector, chat.id, "Hola", "c-pg-0009", sender=sender)
+    lector, usuario = Lector(1, None), SimpleNamespace(id=1, sm_id=None)
+    if falla == "sin_respuesta":
+        sender, waha_id = _SinRespuesta(), f"true_{numero}@c.us_DESPUES"
+        with pytest.raises(ContactoError):
+            envios.enviar_texto(db, usuario, lector, chat.id, "Hola", "c-pg-0009", sender=sender)
+    else:
+
+        def no_guarda(*args, **kwargs):
+            raise RuntimeError("no se guardó")
+
+        sender, waha_id = _Sender(), f"true_{numero}@c.us_ENVIO"
+        monkeypatch.setattr(envios, "_guardar_mensaje", no_guarda)
+        envios.enviar_texto(db, usuario, lector, chat.id, "Hola", "c-pg-0009", sender=sender)
     assert sender.pedidos == [("Ventas_Prueba", f"{numero}@c.us", "Hola")]
     envio = db.query(WhatsappEnvio).one()
-    assert (envio.estado, envio.mensaje_id) == ("incierto", None)
+    assert (envio.estado, envio.mensaje_id) == ("incierto" if falla == "sin_respuesta" else "enviado", None)
 
     leido = map_message(
         {
-            "id": f"true_{numero}@c.us_DESPUES",
+            "id": waha_id,
             "timestamp": int(datetime.now(UTC).timestamp()),
             "_data": {"Info": {"Chat": f"{numero}@c.us"}},
             "fromMe": True,
