@@ -56,8 +56,6 @@ def engine() -> Iterator[Engine]:
                 " covered_by_marketplace boolean);"
                 "CREATE TABLE ml_shipments_ops (shipment_id bigint PRIMARY KEY, logistic_type text, status text,"
                 " raw_shipment jsonb);"
-                "CREATE FUNCTION order_metrics_enqueue_etiquetas_envio() RETURNS TRIGGER AS "
-                "$t$ BEGIN RETURN NEW; END; $t$ LANGUAGE plpgsql;"
             )
         yield eng
     finally:
@@ -111,6 +109,19 @@ def test_up_and_down(engine) -> None:
     }
     with engine.connect() as conn:
         assert conn.execute(text("SELECT visita_cobrada, visita_cobrada_at FROM etiquetas_envio")).one() == (None, None)
+        # Each trigger runs a function of THIS migration: one borrowed from an older one would block its downgrade.
+        usadas = conn.execute(
+            text(
+                "SELECT DISTINCT p.proname FROM pg_trigger t JOIN pg_proc p ON p.oid = t.tgfoid "
+                "JOIN pg_class c ON c.oid = t.tgrelid JOIN pg_namespace n ON n.oid = c.relnamespace "
+                "WHERE NOT t.tgisinternal AND n.nspname = current_schema()"
+            )
+        ).scalars()
+        assert set(usadas) == {
+            "order_metrics_enqueue_flex_cancelled_order",
+            "order_metrics_enqueue_flex_cancelled_shipment",
+            "order_metrics_enqueue_flex_cancelled_visit",
+        }
 
     _step(engine, "downgrade")
     assert _estado(engine) == antes

@@ -59,6 +59,20 @@ BEGIN
 END;
 $trg$ LANGUAGE plpgsql
 """,
+    """
+CREATE OR REPLACE FUNCTION order_metrics_enqueue_flex_cancelled_visit() RETURNS TRIGGER AS $trg$
+DECLARE
+    ids BIGINT[];
+BEGIN
+    -- Cast the label side, never the indexed BIGINT column. Manual labels (`MAN_...`) match no order.
+    SELECT array_agg(o.order_id) INTO ids
+    FROM ml_orders_ops AS o
+    WHERE o.shipping_id = CASE WHEN NEW.shipping_id ~ '^[0-9]+$' THEN NEW.shipping_id::bigint END;
+    PERFORM order_metrics_enqueue(ids, 'flex_cancelled_visit');
+    RETURN NEW;
+END;
+$trg$ LANGUAGE plpgsql
+""",
     "DROP TRIGGER IF EXISTS trg_order_metrics_flex_cancelled_order ON ml_orders_ops",
     """
 CREATE TRIGGER trg_order_metrics_flex_cancelled_order
@@ -92,7 +106,7 @@ EXECUTE FUNCTION order_metrics_enqueue_flex_cancelled_shipment()
 CREATE TRIGGER trg_order_metrics_etiquetas_envio_visita
 AFTER UPDATE OF visita_cobrada ON etiquetas_envio
 FOR EACH ROW WHEN (OLD.visita_cobrada IS DISTINCT FROM NEW.visita_cobrada)
-EXECUTE FUNCTION order_metrics_enqueue_etiquetas_envio()
+EXECUTE FUNCTION order_metrics_enqueue_flex_cancelled_visit()
 """,
 ]
 
@@ -100,6 +114,7 @@ _DROP_STATEMENTS = [
     "DROP TRIGGER IF EXISTS trg_order_metrics_etiquetas_envio_visita ON etiquetas_envio",
     "DROP TRIGGER IF EXISTS trg_order_metrics_flex_cancelled_shipment ON ml_shipments_ops",
     "DROP TRIGGER IF EXISTS trg_order_metrics_flex_cancelled_order ON ml_orders_ops",
+    "DROP FUNCTION IF EXISTS order_metrics_enqueue_flex_cancelled_visit()",
     "DROP FUNCTION IF EXISTS order_metrics_enqueue_flex_cancelled_shipment()",
     "DROP FUNCTION IF EXISTS order_metrics_enqueue_flex_cancelled_order()",
 ]
