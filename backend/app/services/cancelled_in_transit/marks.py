@@ -27,7 +27,11 @@ from app.models.cancelled_parcel_mark import (
 from app.models.etiqueta_envio import EtiquetaEnvio
 from app.services.cancelled_in_transit import parcels
 
-_TURN = text("SELECT pg_advisory_xact_lock(hashtextextended('cancelled_parcel:' || :id, 0))")
+# OFFSET 0: the order first, and then each turn in that order.
+_TURNS = text(
+    "SELECT pg_advisory_xact_lock(hashtextextended('cancelled_parcel:' || one.id, 0)) "
+    "FROM (SELECT id FROM unnest(CAST(:ids AS text[])) AS id ORDER BY id OFFSET 0) AS one"
+)
 
 
 class Refused(Exception):
@@ -37,8 +41,7 @@ class Refused(Exception):
 def take(db: Session, shipping_ids: Iterable[str]) -> None:
     """One at a time over each parcel, in order so that two screens never wait for each other."""
     if db.get_bind().dialect.name == "postgresql":
-        for shipping_id in sorted(set(shipping_ids)):
-            db.execute(_TURN, {"id": shipping_id})
+        db.execute(_TURNS, {"ids": sorted(set(shipping_ids))})
 
 
 def live(db: Session, shipping_ids: Collection[str]) -> dict[str, list[CancelledParcelMark]]:
