@@ -43,6 +43,14 @@ const ANSWERS = {
   '/whatsapp/chats': { items: CHATS, total: 2, conteos: { todos: 2, mios: 1, sin_responder: 1, por_vincular: 1, internos: 0 }, lineas: [{ phone_id: 1, linea: 'Ventas general' }] },
   '/whatsapp/chats/1': { chat: CHATS[0], cliente: null, otros_chats: [], puede_responder: true, derivar: { puede: false, motivo: null } },
   '/whatsapp/chats/1/mensajes': { items: MESSAGES, hay_mas: false },
+  '/whatsapp/chats/1/history': { generic: false, sources: ['fuera'] },
+  '/whatsapp/chats/1/history/fuera': {
+    rows: [
+      { key: 'fuera:2', day: '2026-12-18', title: 'Factura A 0001-00001234', amount: 1245300, detail: ['5 productos'], tags: [{ text: 'Misma venta, refacturada', tone: 'neutro' }], doubt: null, void: false },
+      { key: 'fuera:1', day: '2026-11-27', title: 'Factura A 0001-00001190', amount: 386900, detail: ['1 producto'], tags: [], doubt: null, void: false },
+    ],
+    count: 2, total: 1632200, purchases: 2, last_purchase: '2026-12-18',
+  },
   '/whatsapp/unread-chats': { available: true, mine: 2, shared: 1, chats: CHATS },
   '/ml-publications/layouts/whatsapp_ventana': { columns: null, preset_activo_id: null },
   '/mail/mensajes': { no_leidos: 0, mensajes: [] },
@@ -125,6 +133,8 @@ describe.each([[1366, 768, 'light'], [1440, 900, 'dark'], [390, 844, 'light'], [
     expect(sheet.right).toBeLessThanOrEqual(outer.right);
     expect(sheet.top).toBeGreaterThan(outer.top);
     expect(sheet.bottom).toBeLessThanOrEqual(outer.bottom);
+    await expect.element(customer.getByText('Factura A 0001-00001234')).toBeInTheDocument();
+    for (const el of customer.element().querySelectorAll('*')) expect(el.getBoundingClientRect().right).toBeLessThanOrEqual(outer.right);
     await shot('3-cliente');
     await customer.getByRole('button', { name: 'Cerrar panel del cliente' }).click();
 
