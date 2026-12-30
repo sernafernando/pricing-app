@@ -20,7 +20,7 @@ from app.services.shared_texts import SharedTexts, View
 VARIABLES = SharedTexts(TextVariable, TextVariableAssignment, parent="variable_id", order="name")
 RESERVED = frozenset({"nombre", "mi_nombre", "fecha"})
 # Anything between braces on one line, as the screen reads it (frontend/src/components/mail/knownFields.js).
-_FIELD = re.compile(r"\{([^{}\n]*[^{}\s][^{}\n]*)\}")
+_FIELD = re.compile(r"\{([^{}\n]+)\}")  # linear; the blank ones match no name
 _ACCENTS = re.compile("[\u0300-\u036f]")
 
 

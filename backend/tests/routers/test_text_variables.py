@@ -4,9 +4,15 @@ shares them, and a value changed in a chat stays for that chat. Invented data.""
 # ruff: noqa: F811 -- the inbox fixtures are imported and re-named by the tests that use them
 from __future__ import annotations
 
-import pytest
+import time
 
+import pytest
+from sqlalchemy import text
+
+from app.models.text_variable import TextVariable
 from app.models.whatsapp_quick_reply import WhatsappQuickReply
+from app.services.text_variables import in_texts, key_of
+from app.services.whatsapp import quick_replies
 from tests.routers.test_mail_templates import _headers, _user
 from tests.routers.test_whatsapp_bandeja import BETO, bandeja  # noqa: F401 -- shared fixture
 
@@ -131,6 +137,37 @@ class TestQuickReplies:
         call("POST", seller, f"{REPLIES}/many", [], 422)
         assert db.query(WhatsappQuickReply).count() == 2
 
+    def test_who_can_share_changes_anothers_with_its_authors_shortcuts(self, call, db, boss, rol_admin, active_user):
+        to = {"user_ids": [active_user.id]}
+        made = call("POST", boss, REPLIES, _reply("precio", **to), 201)
+        call("POST", boss, REPLIES, _reply("envio", **to), 201)
+        colleague = _headers(_user(db, "Colega", rol_admin))
+        call("POST", colleague, REPLIES, _reply("costo"), 201)
+        call("PUT", colleague, f"{REPLIES}/{made['id']}", _reply("Envío", **to), 409)
+        changed = call("PUT", colleague, f"{REPLIES}/{made['id']}", _reply("costo", "Otro", **to))
+        assert (changed["shortcut"], changed["mine"], changed["shared_by"]) == ("costo", False, "Admin User")
+
+    def test_changing_anothers_never_brings_out_their_private_variables(self, call, db, boss, rol_admin, active_user):
+        to = {"user_ids": [active_user.id]}
+        call("POST", boss, VARIABLES, _variable("clave", "valor-1234"), 201)
+        call("POST", boss, VARIABLES, _variable("alias", "demo.alias"), 201)
+        made = call("POST", boss, REPLIES, _reply("pago", "A {alias}", **to), 201)
+        colleague = _headers(_user(db, "Colega", rol_admin))
+        refused = call("PUT", colleague, f"{REPLIES}/{made['id']}", _reply("pago", "A {alias} {CLAVE}", **to), 422)
+        assert "{clave}" in str(refused) and "valor-1234" not in str(refused)
+        kept = call("PUT", colleague, f"{REPLIES}/{made['id']}", _reply("pago", "Pagá a {alias}, {otra}", **to))
+        assert [v["value"] for v in kept["variables"]] == ["demo.alias"]  # it was already in the reply
+
+    def test_a_save_replaces_the_whole_reply_even_if_it_changed_meanwhile(self, call, db, seller, active_user):
+        made = call("POST", seller, REPLIES, _reply("precio"), 201)
+        row = db.get(WhatsappQuickReply, made["id"])
+        assert row.shortcut == "precio"
+        db.execute(text("UPDATE whatsapp_quick_replies SET shortcut = 'otro', shortcut_key = 'otro'"))
+        data = {"shortcut": "precio", "body": "Nuevo", "user_ids": [], "role_ids": []}
+        quick_replies.save(db, active_user, False, reply_id=made["id"], **data)
+        saved = db.execute(text("SELECT shortcut, shortcut_key, body FROM whatsapp_quick_replies")).one()
+        assert tuple(saved) == ("precio", "precio", "Nuevo")
+
     def test_needs_the_permission_to_reply(self, call, client, active_user, rol_ventas, grant_permiso):
         grant_permiso(rol_ventas, "whatsapp.ver")
         reader = _headers(active_user)
@@ -174,6 +211,17 @@ class TestVariables:
     def test_reserved_names_and_wrong_data_are_refused(self, call, seller, bad):
         call("POST", seller, VARIABLES, {**_variable(), **bad}, 422)
         assert _mine(call, seller) == []
+
+    def test_a_name_that_grows_without_its_accents_fits(self, call, seller):
+        name = "\ud55c" * 50  # one letter, three code points once decomposed
+        assert call("POST", seller, VARIABLES, _variable(name), 201)["name"] == name
+        assert len(key_of(name)) <= TextVariable.__table__.c.name_key.type.length
+        assert len(key_of(name)) <= WhatsappQuickReply.__table__.c.shortcut_key.type.length
+
+    def test_an_open_brace_and_a_long_text_is_read_at_once(self, db, active_user):
+        start = time.perf_counter()
+        assert in_texts(db, [(i, active_user.id, "{" + " " * 4095) for i in range(200)]) == {i: [] for i in range(200)}
+        assert time.perf_counter() - start < 1
 
     def test_sharing_needs_the_permission_and_who_gets_it_only_uses_it(self, call, seller, boss, active_user):
         call("POST", seller, VARIABLES, _variable(user_ids=[active_user.id]), 403)

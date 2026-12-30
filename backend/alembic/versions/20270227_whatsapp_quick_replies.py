@@ -78,7 +78,7 @@ def upgrade() -> None:
         "reply_id",
         "uq_whatsapp_quick_replies_shortcut",
         sa.Column("shortcut", sa.String(50), nullable=False),
-        sa.Column("shortcut_key", sa.String(50), nullable=False),
+        sa.Column("shortcut_key", sa.String(200), nullable=False),
         sa.Column("body", sa.Text(), nullable=False),
     )
     _shared(
@@ -87,7 +87,7 @@ def upgrade() -> None:
         "variable_id",
         "uq_text_variables_name",
         sa.Column("name", sa.String(50), nullable=False),
-        sa.Column("name_key", sa.String(50), nullable=False),
+        sa.Column("name_key", sa.String(200), nullable=False),
         sa.Column("value", sa.Text(), nullable=False),
     )
     op.create_table(

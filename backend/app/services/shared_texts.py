@@ -99,8 +99,9 @@ class SharedTexts:
         return found[0]
 
     def to_change(self, db: Session, user: Usuario, can_share: bool, text_id: int) -> View:
-        # The row lock puts two saves of the same text one after the other: the assignments are replaced whole.
-        db.query(self.text.id).filter(self.text.id == text_id).with_for_update().first()
+        # The row lock puts two saves of the same text one after the other, and what an earlier read of this request
+        # left in the session is read again: the text and its assignments are replaced whole.
+        db.query(self.text).filter(self.text.id == text_id).populate_existing().with_for_update().first()
         view = self.one(db, user, can_share, text_id)
         if not view.can_edit:
             raise NotAllowed()

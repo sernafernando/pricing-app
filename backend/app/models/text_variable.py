@@ -14,7 +14,7 @@ class TextVariable(Base):
 
     id = Column(Integer, primary_key=True)
     name = Column(String(50), nullable=False)
-    name_key = Column(String(50), nullable=False)  # `text_variables.key_of`: once per person
+    name_key = Column(String(200), nullable=False)  # `text_variables.key_of`: once per person
     value = Column(Text, nullable=False)
     created_by = Column(Integer, ForeignKey("usuarios.id", ondelete="SET NULL"), nullable=True)
     created_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
