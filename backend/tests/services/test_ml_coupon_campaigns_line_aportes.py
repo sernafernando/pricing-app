@@ -7,6 +7,10 @@ from __future__ import annotations
 from datetime import date
 from decimal import Decimal
 
+import pytest
+
+from app.models.ml_orders_ops import MlOrdersOps
+from app.models.ml_payments import MlPaymentOps
 from app.services.ml_coupon_campaigns.line_aportes import line_aportes
 from tests.services.test_ml_coupon_campaigns_report import _aporte, sale, seed
 
@@ -52,6 +56,19 @@ def test_a_fixed_aporte_is_spread_in_proportion_to_each_line_net_coupon(db) -> N
         (6, "MLA1"): Decimal("900.00"),
     }
     assert sum(got.values()) == Decimal("4500")
+
+
+@pytest.mark.parametrize("cubierta, espera", [(True, {1, 2}), (False, {2})])
+def test_a_sale_ml_covered_is_not_a_returned_one(db, cubierta, espera) -> None:
+    """ML refunded the buyer with its own money: the sale keeps its coupon (claims-in-total-gauss S4)."""
+    seed(db)
+    _aporte(db, 1996251, "percentage", "10")
+    db.query(MlOrdersOps).filter_by(order_id=1).update({"status": "cancelled", "covered_by_marketplace": cubierta})
+    pago = db.query(MlPaymentOps).filter_by(order_id=1).one()
+    pago.status, pago.transaction_amount_refunded = "refunded", pago.transaction_amount
+    db.commit()
+
+    assert {order_id for order_id, _mla in line_aportes(db, DESDE, HASTA)} == espera
 
 
 def test_a_range_outside_the_contribution_takes_nothing(db) -> None:
