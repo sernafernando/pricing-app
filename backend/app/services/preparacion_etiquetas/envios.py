@@ -45,8 +45,12 @@ TURBO_SHIPPING_METHOD_ID = "515282"
 LOGISTICAS = ("self_service", "cross_docking")
 PENDIENTE = "ready_to_print"
 IMPRESO = "printed"
-# What a printed Colecta label becomes at ML while the parcel waits or is picked up: ML has it printed too.
-IMPRESOS_ML = (IMPRESO, "ready_for_pickup", "in_hub")
+# Tomorrow's workload includes printed labels only while the parcel is still waiting for pickup.
+PRINTED_BEFORE_DISPATCH = (IMPRESO, "ready_for_pickup")
+DISPATCHED_SUBSTATUSES = {"picked_up", "in_hub", "in_packing_list", "authorized_by_carrier"}
+DISPATCHED_STATUSES = {"shipped", "delivered", "not_delivered"}
+# The historical lookup/reprint path still recognizes labels already at the hub.
+IMPRESOS_ML = (*PRINTED_BEFORE_DISPATCH, "in_hub")
 # ML has not enabled the label yet (`pending` / `buffered`): it cannot be printed.
 RETENIDO = "pending"
 # Address type, from ML's `receiver_address.delivery_preference`.
@@ -210,13 +214,17 @@ def es_de_la_vista(envio: MlShipmentOps, fecha: Optional[date]) -> bool:
     return dia is None or dia <= datetime.now(ZONA_NEGOCIO).date()
 
 
+def _is_dispatched(status: Optional[str], substatus: Optional[str]) -> bool:
+    return status in DISPATCHED_STATUSES or substatus in DISPATCHED_SUBSTATUSES
+
+
 def proximo_dia(db: Session, tipo: Optional[str]) -> dict:
     """The next dispatch day after today that has labels of this shipping type (a Sunday or a holiday has none), and how
     many can be printed, are printed already or ML still holds back. Tomorrow, in zero, when there is none. A day
     already printed whole is still the next one."""
     hoy = datetime.now(ZONA_NEGOCIO).date()
     pendientes = _envios(db, "ready_to_ship", (PENDIENTE,), columnas=_SOLO_EL_DIA)
-    impresos = _envios(db, "ready_to_ship", IMPRESOS_ML, columnas=_SOLO_EL_DIA)
+    impresos = _envios(db, "ready_to_ship", PRINTED_BEFORE_DISPATCH, columnas=_SOLO_EL_DIA)
     retenidos = _envios(db, RETENIDO, None, columnas=_SOLO_EL_DIA)
 
     def dias(envios: list) -> dict[str, date]:
@@ -317,13 +325,15 @@ def listar(
     retenidos: set[int] = set()
     if fecha_despacho is not None:
         if incluir_impresos:
-            encontrados += _envios(db, "ready_to_ship", tuple(s for s in IMPRESOS_ML if s != IMPRESO), buscar)
+            encontrados += _envios(db, "ready_to_ship", PRINTED_BEFORE_DISPATCH[1:], buscar)
         sin_habilitar = envios_retenidos(db, buscar)
         retenidos = {e.shipment_id for e in sin_habilitar}
         encontrados += sin_habilitar
     vistos = {str(e.shipment_id) for e in encontrados}
     encontrados += envios_por_id(db, guardados - vistos)
     for e in encontrados:
+        if fecha_despacho is not None and _is_dispatched(e.status, e.substatus):
+            continue
         if es_de_la_vista(e, fecha_despacho) or str(e.shipment_id) in guardados:
             despacho[e.shipment_id] = dia_de_despacho(e)
             envios_del_dia.append(e)
@@ -564,6 +574,13 @@ def validar_pedido(
     imprimibles = {
         sid: e for sid, e in imprimibles.items() if en_ml.get(sid, {}).get("status", "ready_to_ship") == "ready_to_ship"
     }
+    # A parcel can leave between opening tomorrow's list and printing it. Trust ML's fresh substatus in that case.
+    if exigir_ml and fecha_despacho is not None:
+        imprimibles = {
+            sid: e
+            for sid, e in imprimibles.items()
+            if not _is_dispatched(en_ml.get(sid, {}).get("status"), en_ml.get(sid, {}).get("substatus"))
+        }
     # Only a label our copy still has pending can be printed twice by trusting it; one stored printed is refused anyway.
     sin_confirmar = (
         {sid for sid, e in imprimibles.items() if sid not in en_ml and e.substatus == PENDIENTE} if exigir_ml else set()
