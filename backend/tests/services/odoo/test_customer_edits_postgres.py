@@ -27,6 +27,7 @@ from app.models.rol import Rol
 from app.models.tb_customer import TBCustomer
 from app.models.usuario import AuthProvider, RolUsuario, Usuario
 from app.models.whatsapp import WhatsappChat, WhatsappPhone
+from app.services import whatsapp_alta
 from app.services.odoo import clientes, credenciales, customer_edits, own_key, sync
 from app.services.odoo.rpc import OdooCredencialesInvalidas, OdooNoResponde, OdooPermiso
 from app.workers.context import WorkerContext
@@ -438,6 +439,18 @@ def test_another_change_made_meanwhile_does_not_wait_for_the_administrator(call,
     _work(db)
     waits = {w["what"]: w["needs_admin"] for w in call(active_user, "GET", CARD)["waiting_changes"]}
     assert waits == {"city": False, "email": True}
+
+
+def test_the_chat_a_customer_was_created_from_is_linked_and_its_phone_waits_for_the_key(db, odoo, person) -> None:
+    """The customer exists already: without a key its phone waits, and nothing is refused."""
+    creator = person("sin_clave", LINK, uid=None)
+    chat = _chat(db)
+    assert whatsapp_alta.vincular_chat(db, chat.id, CUSTOMER, creator.id) == chat.id
+    db.commit()
+    assert db.query(ClienteContacto).filter_by(cust_id=CUSTOMER).count() == 1
+    assert [(row.field, row.sender_id) for row in db.query(OdooCustomerEdit)] == [("phone", creator.id)]
+    _work(db)
+    assert odoo.wrote == []
 
 
 def test_the_mcp_does_not_say_who_made_a_change(call, db, active_user) -> None:

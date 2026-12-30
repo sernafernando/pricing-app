@@ -1,7 +1,7 @@
 """What a person changed in a customer and still has to reach Odoo with their own key
 
 Revision ID: 20270225_odoo_customer_edits
-Revises: 20270221_flex_cancelled_visit
+Revises: 20270226_chat_mark_and_class
 Create Date: 2026-12-30
 
 odoo-roadmap N. One new table; nothing that exists changes. Going back deletes the ones that wait: the load of customers
@@ -15,7 +15,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "20270225_odoo_customer_edits"
-down_revision: Union[str, None] = "20270221_flex_cancelled_visit"
+down_revision: Union[str, None] = "20270226_chat_mark_and_class"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
