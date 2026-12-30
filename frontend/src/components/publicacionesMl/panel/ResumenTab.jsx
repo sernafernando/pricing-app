@@ -226,7 +226,7 @@ function RentabilidadSection({ costLabel = 'Costo', breakdown, reason, sellInOut
             <span className={styles.markupMain}>
               {breakdown.markup == null ? <span className={cellStyles.empty}>—</span> : <MarkupValue value={breakdown.markup} />}
             </span>
-            {sellInOut && <SellInOutMarkupLine sellInOut={sellInOut} className={styles.markupSecondaryLine} />}
+            {(sellInOut || breakdown.markup != null) && <SellInOutMarkupLine sellInOut={sellInOut} className={styles.markupSecondaryLine} />}
           </dd>
         </dl>
       </div>

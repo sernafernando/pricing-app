@@ -12,12 +12,12 @@
 /** Pesos are the default; any other currency of the product's cost is named. */
 export const costLabel = (currency) => (currency && currency !== 'ARS' ? `Costo ${currency}` : 'Costo');
 
-const sisoOf = ({ value = null, reason }) => ({
+const sisoOf = ({ value = null, reason, applies = null }) => ({
   min: value,
   max: value,
   worst: value,
   pending: reason === 'siso_pendiente' ? 1 : 0,
-  applies: null,
+  applies,
 });
 
 export function readVariation(raw, { canSeeMargin }) {

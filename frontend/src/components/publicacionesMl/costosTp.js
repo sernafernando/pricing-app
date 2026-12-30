@@ -22,6 +22,9 @@ export function markupSobre(costosTp, costoTp) {
   return costoTp ? 's/ Costo TP' : 's/ Costo SI';
 }
 
+/** A markup "c/ SO" of a product without sell out today, with the tick on: said, never the plain markup repeated. */
+export const SIN_SO = { label: 'sin sell out', title: 'El producto no tiene sell out hoy: vale el markup sin sell out' };
+
 /** Why a TP publication shows no Costo TP. */
 export const COSTO_TP_ESTADOS = {
   sin_costo: { label: 'sin costo TP', title: 'El producto no está en la lista TP-Link ni en la de GBP' },

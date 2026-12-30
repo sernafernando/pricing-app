@@ -207,7 +207,7 @@ function PromoApplyControl({ mla, promotion, onApplied, onReloadNeeded, label, i
   const [dealPrice, setDealPrice] = useState(defaultPrice);
   const [markup, setMarkup] = useState(null);
   // The same lookup's markup with today's sell in / sell out (promos-markup-sell-in-out); null hides it.
-  const [markupSellInOut, setMarkupSellInOut] = useState(null);
+  const [markupSellInOut, setMarkupSellInOut] = useState(null); // `{ value, estado }`
   const [markupLoading, setMarkupLoading] = useState(false);
 
   // `started` and `pending` both mean "already enrolled" — pending is
@@ -249,7 +249,7 @@ function PromoApplyControl({ mla, promotion, onApplied, onReloadNeeded, label, i
         .getMarkupParaPrecio(mla, numericPrice, ...tpArgs)
         .then((res) => {
           setMarkup(res?.data?.nuestro_markup ?? null);
-          setMarkupSellInOut(res?.data?.markup_sell_in_out ?? null);
+          setMarkupSellInOut({ value: res?.data?.markup_sell_in_out ?? null, estado: res?.data?.sell_out_estado ?? null });
         })
         .catch(() => {
           setMarkup(null);
@@ -559,7 +559,7 @@ function PromoApplyControl({ mla, promotion, onApplied, onReloadNeeded, label, i
               <output aria-labelledby={markupLabelId} className={`${styles.lightningMarkupValue} ${markupClass(markup)}`}>
                 {markupLoading ? 'Calculando...' : markup != null ? `${markup.toFixed(1)}%` : '—'}
               </output>
-              {!markupLoading && markup != null && <SellInOutMarkupExtra value={markupSellInOut} />}
+              {!markupLoading && markup != null && <SellInOutMarkupExtra {...markupSellInOut} />}
             </div>
             <div className={styles.lightningField}>
               <label htmlFor={stockInputId} className={styles.lightningLabel}>
@@ -640,7 +640,7 @@ function PromoApplyControl({ mla, promotion, onApplied, onReloadNeeded, label, i
               {markupLoading
                 ? 'Calculando markup...'
                 : markup != null
-                  ? `Tu markup: ${markup.toFixed(1)}%${sellInOutText(markupSellInOut)}`
+                  ? `Tu markup: ${markup.toFixed(1)}%${sellInOutText(markupSellInOut?.value, undefined, markupSellInOut?.estado)}`
                   : null}
             </span>
             {priceOutOfRange && (

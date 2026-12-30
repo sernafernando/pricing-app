@@ -11,7 +11,7 @@ import { formatRate, isBlank } from './priceFormat';
 import { LISTS, errorText, warningText, writePrice } from './priceWrites';
 import ProductToggles from './ProductToggles';
 import CostoSiCell from '../CostoSiCell';
-import { COSTO_TP_ESTADOS } from '../publicacionesMl/costosTp';
+import { COSTO_TP_ESTADOS, SIN_SO } from '../publicacionesMl/costosTp';
 import styles from './ProductPrices.module.css';
 
 /** The typed value as editable text again, for the editor's mode. */
@@ -20,9 +20,9 @@ const editorValue = (row, product, mode) =>
 
 
 /** "-": the product has no sell out today. */
-const NoSellInOut = ({ title }) => (
+const NoSellInOut = ({ title, label = '-' }) => (
   <span className={styles.muted} title={title}>
-    -
+    {label}
   </span>
 );
 
@@ -42,14 +42,16 @@ function SellOutAmount({ sellOut }) {
 /**
  * The row's "c/ SO" markup: the sell out added to the profit, over the costo SI
  * (D1: the sell in is already inside the costo SI, so there is no markup with
- * sell in). "-" without sell out; "Pendiente" when the sell out's amount is
+ * sell in), or over the Costo TP when `sobre` turns the figure into it. "-" without
+ * sell out ("sin sell out" with "Costos TP" on, `decirSinSo`); "Pendiente" when the sell out's amount is
  * unknown (no rate or base), so it never reads like a row without price ("—").
  */
-function SellInOutMarkup({ row, price, sellInOut }) {
-  if (!sellInOut) return <NoSellInOut title="Sin sell out" />;
+function SellInOutMarkup({ row, price, sellInOut, sobre = (markup) => markup, decirSinSo = false }) {
+  const sinSellOut = decirSinSo ? <NoSellInOut {...SIN_SO} /> : <NoSellInOut title="Sin sell out" />;
   // A row without price has no markup at all: nothing is pending there.
-  if (isBlank(price)) return <Empty />;
-  const conSellOut = sellInOut.markups_sell_in_out?.[row.sellInOut];
+  if (sellInOut && isBlank(price)) return <Empty />;
+  if (!sellInOut) return sinSellOut;
+  const conSellOut = sobre(sellInOut.markups_sell_in_out?.[row.sellInOut] ?? null);
   if (!isBlank(conSellOut)) {
     return (
       <span title="Con sell out">
@@ -64,7 +66,7 @@ function SellInOutMarkup({ row, price, sellInOut }) {
       </span>
     );
   }
-  return <NoSellInOut title="Sin sell out" />;
+  return sinSellOut;
 }
 
 const costoSiAmount = (monto, moneda) => (moneda === 'ARS' ? `$ ${formatAmount(monto)}` : `${moneda} ${formatAmount(monto)}`);
@@ -189,8 +191,11 @@ function PriceEntry({ row, product, costo, costoTp, rate, showCost, canEdit, edi
   const markup = product[row.markup];
   const isEditing = editing?.id === row.id;
   const byMarkup = isEditing && editing.mode === 'markup';
-  // The same price over the Costo TP, for the caller that shows it.
-  const markupTp = showCost && costoTp?.estado === 'ok' ? markupSobreCostoTp(markup, product, costoTp.costo_ars, rate) : null;
+  // The same price over the Costo TP, for the caller that shows it; its "c/ SO" is the same sell out over that cost.
+  const sobreTp = (value) => (showCost && costoTp?.estado === 'ok' ? markupSobreCostoTp(value, product, costoTp.costo_ars, rate) : null);
+  const markupTp = sobreTp(markup);
+  // With "Costos TP" on, every line names the cost it is over.
+  const si = costoTp ? 's/ SI ' : '';
 
   const handleKeyDown = (event) => {
     if (event.key === 'Enter') {
@@ -274,6 +279,14 @@ function PriceEntry({ row, product, costo, costoTp, rate, showCost, canEdit, edi
           <span className={styles.extraLabel}>s/ TP</span> <MarkupChip value={markupTp} />
         </div>
       )}
+      {markupTp !== null && (
+        <div className={styles.markupExtra}>
+          <span className={styles.extraLabel}>s/ TP c/ SO</span>
+          <span data-col="markup-tp-sell-in-out">
+            <SellInOutMarkup row={row} price={price} sellInOut={product.sell_in_out} sobre={sobreTp} decirSinSo />
+          </span>
+        </div>
+      )}
       <div
         className={markupTp === null ? styles.markup : styles.markupExtra}
         data-col="markup"
@@ -283,7 +296,7 @@ function PriceEntry({ row, product, costo, costoTp, rate, showCost, canEdit, edi
       </div>
       {showCost && (
         <div className={styles.markupExtra}>
-          <span className={styles.extraLabel}>c/ offset</span>
+          <span className={styles.extraLabel}>{si}c/ offset</span>
           <span data-col="markup-offset">
             <MarkupChip value={markupConOffset(markup, costo)} />
           </span>
@@ -291,9 +304,9 @@ function PriceEntry({ row, product, costo, costoTp, rate, showCost, canEdit, edi
       )}
       {showCost && (
         <div className={styles.markupExtra}>
-          <span className={styles.extraLabel}>c/ SO</span>
+          <span className={styles.extraLabel}>{si}c/ SO</span>
           <span data-col="markup-sell-in-out">
-            <SellInOutMarkup row={row} price={price} sellInOut={product.sell_in_out} />
+            <SellInOutMarkup row={row} price={price} sellInOut={product.sell_in_out} decirSinSo={Boolean(costoTp)} />
           </span>
         </div>
       )}
@@ -589,7 +602,7 @@ export default function ProductPrices({ productItemId, permissions, onWritten, s
             <p className={styles.hint}>
               <Info size={14} aria-hidden="true" />
               <span>
-                Con «Costos TP» ves el markup de cada precio s/ TP y s/ SI. El markup que fijás, «c/ offset» y «c/ SO» son s/ Costo SI.
+                Con «Costos TP» ves el markup de cada precio s/ TP y s/ SI, sin y con sell out («c/ SO»). El markup que fijás y «c/ offset» son s/ Costo SI.
               </span>
             </p>
           )}

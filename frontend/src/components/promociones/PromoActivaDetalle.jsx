@@ -44,7 +44,7 @@ export default function PromoActivaDetalle({ promo }) {
       <span className={`${styles.promoMarkup} ${markupToneClass(promo.nuestro_markup)}`}>
         <span className={styles.markupLabel}>Tu markup: </span>
         {formatMarkup(promo.nuestro_markup)}
-        <SellInOutMarkupExtra value={promo.markup_sell_in_out} />
+        <SellInOutMarkupExtra value={promo.markup_sell_in_out} estado={promo.sell_out_estado} />
       </span>
     </div>
   );

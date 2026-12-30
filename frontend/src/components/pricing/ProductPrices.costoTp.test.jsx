@@ -4,7 +4,7 @@ import { render, screen } from '@testing-library/react';
 import ProductPrices from './ProductPrices';
 import { priceOf } from './priceTestUtils';
 import { preciosAPI } from '../../services/api';
-import { PRODUCTO } from './ProductPrices.fixtures';
+import { PRODUCTO, PRODUCTO_CON_SELL_IN_OUT } from './ProductPrices.fixtures';
 
 vi.mock('../../services/api', () => ({
   preciosAPI: { obtenerProducto: vi.fn(), tipoCambioActual: vi.fn(() => Promise.resolve({ data: { venta: 1000 } })) },
@@ -25,6 +25,26 @@ describe('ProductPrices with the Costo TP', () => {
     expect(clasica.querySelector('[data-col="markup"]')).toHaveTextContent('s/ SI 18,40%');
     expect(facts()).toHaveTextContent('Costo TPUSD 50,00 $ 70.000,00 · lista TP-Link de hoy, dólar $ 1.400,00');
     expect(screen.getByText(/El markup que fijás/)).toBeInTheDocument();
+  });
+
+  it('adds the sell out over each cost, in the ML list and in the PVP', async () => {
+    preciosAPI.obtenerProducto.mockResolvedValue({ data: PRODUCTO_CON_SELL_IN_OUT });
+    render(<ProductPrices productItemId={4101} showCost costoTp={COSTO_TP} />);
+    const clasica = await priceOf('Clásica');
+    // The net with sell out the backend left over the costo SI, over the Costo TP: 1,288 x 61.000 / 70.000 - 1.
+    expect(clasica.querySelector('[data-col="markup-tp-sell-in-out"]')).toHaveTextContent('12,24%');
+    expect(clasica.querySelector('[data-col="markup-sell-in-out"]')).toHaveTextContent('28,80%');
+    const pvp = await priceOf('PVP clásica');
+    expect(pvp.querySelector('[data-col="markup-tp-sell-in-out"]')).toHaveTextContent('13,29%'); // 1,30
+    expect(clasica).toHaveTextContent('s/ TP c/ SO');
+    expect(clasica).toHaveTextContent('s/ SI c/ SO');
+  });
+
+  it('without sell out it says so instead of a figure', async () => {
+    render(<ProductPrices productItemId={4101} showCost costoTp={COSTO_TP} />);
+    const clasica = await priceOf('Clásica');
+    expect(clasica.querySelector('[data-col="markup-tp-sell-in-out"]')).toHaveTextContent(/^sin sell out$/);
+    expect(clasica.querySelector('[data-col="markup-sell-in-out"]')).toHaveTextContent(/^sin sell out$/);
   });
 
   it('a product without Costo TP says so and keeps its markup over the costo SI', async () => {

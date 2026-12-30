@@ -36,7 +36,9 @@ export function publicationFigures(row, { canSeeMargin, canSeeSales, breakdown =
         <>
           <HeaderMarkup markup={row.markup} sobre={markupSobre(costosTp, row.costo_tp)} />
           {/* S9: the markup with the product's sell out today, as Rentabilidad shows it. */}
-          <SellInOutMarkupLine sellInOut={sellInOut} className={styles.figureSubnote} labelClassName={styles.figureMarkupWord} labelTitle={hint} />
+          {(sellInOut || breakdown?.markup != null) && (
+            <SellInOutMarkupLine sellInOut={sellInOut} className={styles.figureSubnote} labelClassName={styles.figureMarkupWord} labelTitle={hint} />
+          )}
         </>
       ) : null,
     },

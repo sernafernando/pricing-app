@@ -2,7 +2,10 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, renderHook, screen, waitFor } from '@testing-library/react';
 import CostoTpCell from './CostoTpCell';
-import MarkupCell from './MarkupCell';
+import MarkupCell, { SisoMarkupCell } from './MarkupCell';
+import SellInOutMarkupExtra from '../promociones/SellInOutMarkupExtra';
+import { sellInOutText } from '../promociones/sellInOutMarkup';
+import { SellInOutMarkupLine } from './panel/sellInOutFigures';
 import { CostosTpContext, markupSobre } from './costosTp';
 import { resolverParams } from './bulkParams';
 import { buildGroupsParams, buildLeafParams } from './groupNodes';
@@ -47,6 +50,36 @@ describe('the markup and the cost it is over', () => {
     const { container } = render(<MarkupCell markup={{ min: null, max: null, reason: 'sin_costo_tp' }} sobre="s/ Costo TP" />);
     expect(container).toHaveTextContent('—sin costo TP');
     expect(container).not.toHaveTextContent('s/ Costo TP');
+  });
+});
+
+describe('the markup with sell out where there is none', () => {
+  const withTick = (tick, node) => render(<CostosTpContext.Provider value={tick}>{node}</CostosTpContext.Provider>).container;
+  const siso = (applies) => ({ min: 53.28, max: 53.28, worst: 53.28, pending: 0, applies });
+
+  it.each([
+    [true, false, 'sin sell out'],
+    [true, true, '53,3%s/ Costo TP'],
+    [false, false, '53,3%s/ Costo TP'], // tick off: the cell of always
+  ])('table: tick %s, applies %s reads "%s"', (tick, applies, text) => {
+    expect(withTick(tick, <SisoMarkupCell siso={siso(applies)} sobre="s/ Costo TP" />)).toHaveTextContent(new RegExp(`^${text}$`));
+  });
+
+  it.each([
+    [true, 'sin sell out'],
+    [false, ''],
+  ])('panel header: tick %s reads "%s"', (tick, text) => {
+    expect(withTick(tick, <SellInOutMarkupLine sellInOut={null} />).textContent).toBe(text);
+  });
+
+  it.each([
+    [{ value: 60.1, estado: 'ok' }, 'c/ SO 60.1%'],
+    [{ value: null, estado: 'sin_sell_out' }, 'sin sell out'],
+    [{ value: null, estado: 'pendiente' }, 'c/ SO Pendiente'],
+    [{ value: null }, ''],
+  ])('promo: %o reads "%s"', (props, text) => {
+    expect(render(<SellInOutMarkupExtra {...props} />).container.textContent).toBe(text);
+    expect(sellInOutText(props.value, undefined, props.estado)).toBe(text && ` · ${text}`);
   });
 });
 

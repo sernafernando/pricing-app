@@ -51,7 +51,7 @@ import {
   SIN_MLA_ROWS,
 } from './publicacionesMlFixtures';
 import { resetTiendasOficiales, seedTiendasOficiales } from '../tiendasOficialesFixtures';
-import { COSTOS_TP_FACETS, COSTOS_TP_PRODUCTO, costosTpDetail, costosTpItems, costosTpPromos } from './costosTpFixtures';
+import { CON_SO, COSTOS_TP_FACETS, SIN_SO, costosTpDetail, costosTpItems, costosTpProducto, costosTpPromos } from './costosTpFixtures';
 
 // The markup column, its filters and the sub-rows' cost are for `ver_ganancia` only.
 let canSeeMargin = false;
@@ -791,26 +791,27 @@ describe('Publicaciones ML with markup and an expanded row (visual)', () => {
           return screen;
         };
         const texts = (scroller, column) => [...scroller.querySelectorAll(`tbody td[data-column="${column}"]`)].map((td) => td.textContent);
-        preciosAPI.obtenerProducto.mockResolvedValue({ data: COSTOS_TP_PRODUCTO });
         preciosAPI.tipoCambioActual.mockResolvedValue({ data: { venta: 1520 } });
         promocionesAPI.refreshItemPromociones.mockResolvedValue({ data: { ok: true } });
-        const answer = (tick) => {
-          publicacionesMlAPI.detail.mockResolvedValue({ data: costosTpDetail(tick) });
-          promocionesAPI.getPromocionesItem.mockResolvedValue({ data: { promotions: costosTpPromos(tick) } });
+        const answer = (tick, id) => {
+          publicacionesMlAPI.detail.mockResolvedValue({ data: costosTpDetail(tick, id) });
+          preciosAPI.obtenerProducto.mockResolvedValue({ data: costosTpProducto(id) });
+          promocionesAPI.getPromocionesItem.mockResolvedValue({ data: { promotions: costosTpPromos(tick, id) } });
         };
         const response = (tick) => ({ ...MARGIN_RESPONSE, total: 5, data_state: DATA_STATE_OK, facets: COSTOS_TP_FACETS, items: costosTpItems(tick) });
-        const openWith = async (tick, query = '') => {
-          answer(tick);
-          return open(`${tick ? 'costos_tp=1' : ''}${query}`, response(tick));
+        const openWith = async (tick, id, tab) => {
+          answer(tick, id);
+          return open(`${tick ? 'costos_tp=1' : ''}${id ? `&sel=${id}&tab=${tab}` : ''}`, response(tick));
         };
         seedTiendasOficiales([
           { store_id: 57997, nombre: 'Gauss', clave: null, orden: 0, activa: true },
-          { store_id: 2645, nombre: 'TP-Link', clave: 'tplink', orden: 1, activa: true },
+          { store_id: 471846, nombre: 'TP-Link', clave: 'tplink', orden: 1, activa: true },
         ]);
         try {
           const off = await openWith(false);
           expect(texts(scrollerOf(), 'costo_tp')).toEqual([]);
           expect(texts(scrollerOf(), 'markup')).toEqual(['39,2%', '39,2%', '54,0%', '79,5%', '55,2%']);
+          expect(texts(scrollerOf(), 'markup_siso')).toEqual(['49,6%', '49,6%', '54,0%', '79,5%', '55,2%']);
           centerColumn(scrollerOf(), 'markup');
           await shot('1-apagado');
           off.unmount();
@@ -821,27 +822,38 @@ describe('Publicaciones ML with markup and an expanded row (visual)', () => {
           // The same router in both stores: only the TP store's goes over the Costo TP. The Epson of Gauss never does.
           expect(texts(scroller, 'costo_tp')).toEqual(['USD 34,50', '—', 'USD 9,10lista GBP', 'sin costo TP', '—']);
           expect(texts(scroller, 'markup')).toEqual(['53,3%s/ Costo TP', '39,2%s/ Costo SI', '65,8%s/ Costo TP', '—sin costo TP', '55,2%s/ Costo SI']);
-          expect(wrapped(scroller.querySelectorAll('tbody td:is([data-column="costo_tp"], [data-column="markup"]) span'))).toEqual([]);
+          // With sell out over the same cost; without one it says so, never the figure next to it again.
+          expect(texts(scroller, 'markup_siso')).toEqual(['64,7%s/ Costo TP', '49,6%s/ Costo SI', 'sin sell out', '—', 'sin sell out']);
+          expect(wrapped(scroller.querySelectorAll('tbody td:is([data-column="costo_tp"], [data-column="markup"], [data-column="markup_siso"]) span'))).toEqual([]);
           expect(overflowingCells(scroller)).toEqual([]);
           expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(width);
           centerColumn(scroller, 'costo_tp');
           await shot('2-prendido');
           on.unmount();
 
-          const panel = await openWith(true, '&sel=MLA1100000005&tab=precios');
-          const prices = panel.getByRole('table', { name: 'Precios por plan' });
-          await expect.element(prices).toBeVisible();
-          const clasica = [...prices.element().querySelectorAll('[data-col="markup-tp"], [data-col="markup"]')].slice(0, 2).map((el) => el.textContent);
-          expect(clasica).toEqual(['s/ TP 53,28%', expect.stringContaining('s/ SI 39,16%')]); // the row's own two figures
-          expect(wrapped(prices.element().querySelectorAll('[data-col="markup-tp"], [data-col="markup"]'))).toEqual([]);
-          await shot('3-panel', aside());
-          panel.unmount();
+          // Each price sin and con sell out over each cost: the router has a sell out ($ 6.000), the switch has none.
+          const paneles = [
+            [CON_SO, ['53,28%', '64,72%', '39,16%', '49,55%'], ['45.1%', 'c/ SO 56.5%'], ''],
+            [SIN_SO, ['65,82%', 'sin sell out', '53,98%', 'sin sell out'], ['56.9%', 'sin sell out'], '-sin-so'],
+          ];
+          for (const [id, clasica, promo, sufijo] of paneles) {
+            const panel = await openWith(true, id, 'precios');
+            const prices = panel.getByRole('table', { name: 'Precios por plan' });
+            await expect.element(prices).toBeVisible();
+            const cell = prices.element().querySelector('[data-entry="ml-clasica"]');
+            const figures = ['markup-tp', 'markup-tp-sell-in-out', 'markup', 'markup-sell-in-out'].map((col) => cell.querySelector(`[data-col="${col}"]`).textContent.replace(/^s\/ (TP|SI) /, ''));
+            expect(figures).toEqual(clasica);
+            expect(wrapped(prices.element().querySelectorAll('td [data-col]'))).toEqual([]);
+            await shot(`3-panel${sufijo}`, aside());
+            panel.unmount();
 
-          const promos = await openWith(true, '&sel=MLA1100000005&tab=promociones');
-          await expect.element(promos.getByText('Campaña de routers')).toBeVisible();
-          expect(promos.getByRole('complementary', { name: 'Detalle de la publicación' }).element().textContent).toContain('45.1%');
-          await shot('4-promos', aside());
-          promos.unmount();
+            const promos = await openWith(true, id, 'promociones');
+            await expect.element(promos.getByText(/^Campaña de/)).toBeVisible();
+            const text = promos.getByRole('complementary', { name: 'Detalle de la publicación' }).element().textContent;
+            for (const figure of promo) expect(text).toContain(figure);
+            await shot(`4-promos${sufijo}`, aside());
+            promos.unmount();
+          }
         } finally {
           preciosAPI.tipoCambioActual.mockImplementation(() => new Promise(() => {}));
           promocionesAPI.getPromocionesItem.mockReset();

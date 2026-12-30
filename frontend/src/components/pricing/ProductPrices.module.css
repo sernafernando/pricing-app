@@ -307,6 +307,11 @@
   white-space: nowrap;
 }
 
+/* "sin sell out", "Pendiente": the size of the figure they stand for. */
+.markupExtra .muted {
+  font-size: inherit;
+}
+
 .extraLabel {
   color: var(--cf-text-secondary);
 }

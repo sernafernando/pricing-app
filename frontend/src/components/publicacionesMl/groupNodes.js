@@ -35,7 +35,14 @@ function readAggregates(raw, canSeeMargin) {
     negativeCount: numberOrNull(raw.negative_count),
     markup: hasRange ? { min: numberOrNull(raw.markup_min), max: numberOrNull(raw.markup_max) } : null,
     // Markup actual c/ SO: the range of the node's publications, with the plain markup's rule.
-    markupSiso: hasSiso ? { min: numberOrNull(raw.markup_siso_min), max: numberOrNull(raw.markup_siso_max) } : null,
+    // `applies` (whether any has a sell out) comes only with "Costos TP" on.
+    markupSiso: hasSiso
+      ? {
+          min: numberOrNull(raw.markup_siso_min),
+          max: numberOrNull(raw.markup_siso_max),
+          ...('markup_siso_applies' in raw ? { applies: raw.markup_siso_applies } : {}),
+        }
+      : null,
   };
 }
 

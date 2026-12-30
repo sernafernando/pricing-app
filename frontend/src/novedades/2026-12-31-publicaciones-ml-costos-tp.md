@@ -10,6 +10,7 @@
 - Aparece la columna **Costo TP** y, debajo de cada markup, sobre qué costo está calculado: **s/ Costo TP** o **s/ Costo SI**.
 - **lista GBP** quiere decir que el producto no está en la lista TP-Link y se usa el costo de la lista de GBP. Si no está en ninguna dice **sin costo TP** y no muestra markup: no se usa otro costo en su lugar.
 - Al abrir una publicación TP-Link, el panel, sus promos y la competencia de catálogo muestran el markup sobre el costo TP. En **Precios** ves los dos: **s/ TP** y **s/ SI**.
+- Cada markup se ve **sin y con sell out** (**c/ SO**), en la tabla, en **Precios** y en las promos. Si el producto no tiene sell out hoy, dice **sin sell out**.
 - Con el tilde puesto, los filtros y el orden por markup y el **Exportar** usan el mismo markup que ves.
 
 > **Hay mejores** no cambia: se sigue eligiendo y mostrando con el markup sobre el costo SI. Los precios que fijás por markup también se calculan sobre el costo SI, como hasta ahora.
