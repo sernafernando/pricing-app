@@ -171,26 +171,26 @@ def cubierto_por_otro(db: Session, lector: Lector, ahora: datetime):
     loans = db.scalars(
         select(A)
         .join(P, P.id == A.phone_id)
-        .join(Usuario, Usuario.id == A.usuario_id)
         .where(
             P.sm_id == lector.sm_id,
             A.usuario_id != lector.usuario_id,
             A.puede_responder.is_(True),
-            Usuario.activo.is_(True),
             _vigente(ahora),
         )
     ).all()
     if not loans:  # nearly always
         return false()
-    con_permiso = users_with_permissions(db, [VER, RESPONDER])
-    good = [
-        a.id
-        for a in loans
-        if a.usuario_id in con_permiso[VER]
-        and a.usuario_id in con_permiso[RESPONDER]
-        and _answers_by_a_good_line(db, a)
-    ]
-    return and_(exists().where(A.id.in_(good), _contesta(ahora)), not_(oculto_familiar(None)))
+    return and_(exists().where(A.id.in_(answerable(db, loans)), _contesta(ahora)), not_(oculto_familiar(None)))
+
+
+def answerable(db: Session, loans: Sequence[A]) -> set[int]:
+    """Which of these live loans have somebody who can answer now: an active person who reads and answers WhatsApp, by
+    a line in use."""
+    if not loans:
+        return set()
+    con_permiso = users_with_permissions(db, [VER, RESPONDER])  # active users only
+    pueden = con_permiso[VER] & con_permiso[RESPONDER]
+    return {a.id for a in loans if a.usuario_id in pueden and _answers_by_a_good_line(db, a)}
 
 
 def _answers_by_a_good_line(db: Session, loan: A) -> bool:

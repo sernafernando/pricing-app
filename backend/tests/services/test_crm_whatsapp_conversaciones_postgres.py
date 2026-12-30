@@ -26,6 +26,7 @@ from app.models.whatsapp import (
     WhatsappNumeroInterno,
     WhatsappPhone,
 )
+from app.services import whatsapp_accesos
 from app.services.crm_whatsapp_conversaciones import Conversacion, conteo_por_dia, conversaciones
 from tests.conftest import POSTGRES_TEST_URL, _postgres_reachable, _restore_pristine_pg_types
 
@@ -299,6 +300,12 @@ HORA = timedelta(hours=1)
 UN_DIA = timedelta(days=1)
 
 
+@pytest.fixture(autouse=True)
+def todos_pueden_responder(monkeypatch):
+    """Who may answer is the inbox's rule, tested there (`test_whatsapp_prestamos`)."""
+    monkeypatch.setattr(whatsapp_accesos, "answerable", lambda db, loans: {a.id for a in loans})
+
+
 def _prestar(db, phone, quien, desde, hasta=None, cust_id=None, revocado_at=None, responde=True):
     prestamo = WhatsappAccesoCliente(
         usuario_id=quien,
@@ -413,6 +420,23 @@ def test_what_waits_through_two_loans_reaches_the_seller_at_the_end_of_the_secon
     _mensaje(db, chat, MEDIODIA)
 
     assert (_dias(db, BETO), _dias(db, CARLA), _dias(db, ANA)) == ([], [], [(2, None)])
+    # The same day by day, as Mi día reads it: the first loan is over long before the last day.
+    assert [_dias(db, ANA, d, d) for d in range(3)] == [[], [], [(2, None)]]
+
+
+@pytest.mark.parametrize("respondio", [True, False])
+def test_a_live_loan_nobody_can_answer_gives_what_waits_back_to_the_seller_today(db, lineas, monkeypatch, respondio):
+    """As in the inbox: who covered was deactivated, or lost a permission. What they answered stays theirs."""
+    chat = _chat(db, lineas.ana, "5491100000001")
+    _prestar(db, lineas.ana, BETO, MEDIODIA - HORA)
+    _mensaje(db, chat, MEDIODIA)
+    if respondio:
+        _mensaje(db, chat, MEDIODIA + timedelta(minutes=5), from_me=True)
+    monkeypatch.setattr(whatsapp_accesos, "answerable", lambda db, loans: set())
+    ahora = MEDIODIA + 2 * UN_DIA
+
+    esperado = ([], [(0, 5)]) if respondio else ([(2, None)], [])
+    assert (_dias(db, ANA, ahora=ahora), _dias(db, BETO, ahora=ahora)) == esperado
 
 
 def test_a_customers_loan_wins_over_the_whole_lines(db, lineas):

@@ -170,7 +170,8 @@ def conversaciones(
         return []
     inicio = datetime.combine(desde, time.min, tzinfo=ZONA)
     fin = datetime.combine(hasta + timedelta(days=1), time.min, tzinfo=ZONA)
-    prestamos = spans(db, inicio, fin)
+    ahora = ahora or datetime.now(UTC)
+    prestamos = spans(db, inicio, fin, ahora)
     propios = [P.owner_usuario_id.in_(ids)]
     if prestamos:
         propios.append(not_(or_(*(_en_tramo(t) for t in prestamos))))
@@ -181,7 +182,7 @@ def conversaciones(
         )
     }
     if prestamos:
-        for c in _prestadas(db, ids, prestamos, inicio, fin, ahora or datetime.now(UTC)):
+        for c in _prestadas(db, ids, prestamos, inicio, fin, ahora):
             clave = (c.usuario_id, c.fecha, c.whatsapp_chat_id)
             encontrados[clave] = _juntar(encontrados[clave], c) if clave in encontrados else c
     return [encontrados[clave] for clave in sorted(encontrados)]
@@ -264,15 +265,20 @@ def _prestadas(
             )
     for n, filas in abiertos.items():
         t, siguiente = tramos[n], tramos[n].next
+        if not inicio <= t.handed_at < fin:
+            continue
         fecha = _hora(t.handed_at).date()
+        m = tramos.index(siguiente) if siguiente is not None else None
+        siguieron = set()  # the ones the next span did not answer either
+        if m in terminados:
+            siguieron = {
+                x.chat_id for x in (abiertos[m] if m in abiertos else _sin_contestar_al_terminar(db, siguiente))
+            }
         for f in filas:
             quien = siguiente.user_id if siguiente is not None else f.dueno
-            if quien not in ids or not inicio <= t.handed_at < fin:
+            if quien not in ids:
                 continue
-            m = tramos.index(siguiente) if siguiente is not None else None
-            if m in terminados and any(
-                x.chat_id == f.chat_id for x in abiertos.get(m) or _sin_contestar_al_terminar(db, siguiente)
-            ):
+            if f.chat_id in siguieron:
                 continue  # it passed on again
             salida.append(
                 _conversacion(

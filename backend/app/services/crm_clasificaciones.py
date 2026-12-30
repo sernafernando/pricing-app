@@ -32,15 +32,17 @@ def fila_del_chat(
     db: Session, chat_id: int, fecha: date, *, cierre: bool, usuario_id: int | None = None
 ) -> CrmClasificacion | None:
     """The chat's closing mark of that day (`cierre`), or its class: it may have both, one row each. A chat lent that day
-    may have a class of each seller: `usuario_id` says whose."""
+    may have a class of each seller: `usuario_id` says whose; without it, the first one (whether there is any)."""
     es_cierre = CrmClasificacion.tipo.in_(CIERRES)
     return db.scalars(
-        select(CrmClasificacion).where(
+        select(CrmClasificacion)
+        .where(
             CrmClasificacion.whatsapp_chat_id == chat_id,
             CrmClasificacion.fecha == fecha,
             es_cierre if cierre else ~es_cierre,
             *([CrmClasificacion.usuario_id == usuario_id] if usuario_id is not None else []),
         )
+        .order_by(CrmClasificacion.id)
     ).first()
 
 

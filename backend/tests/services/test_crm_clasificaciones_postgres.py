@@ -29,6 +29,7 @@ from app.models.whatsapp import (
     WhatsappPhone,
 )
 from app.services import crm_mail_conversaciones as crm_mail
+from app.services import whatsapp_accesos
 from app.services import crm_actividad as actividad
 from app.services import crm_clasificaciones as clasificaciones
 from tests.conftest import POSTGRES_TEST_URL, _postgres_reachable, _restore_pristine_pg_types
@@ -64,6 +65,7 @@ def db(monkeypatch) -> Iterator[Session]:
     if not _postgres_reachable():
         pytest.skip(f"PostgreSQL not reachable at {POSTGRES_TEST_URL}")
     monkeypatch.setattr(actividad, "hoy", lambda: DIA)
+    monkeypatch.setattr(whatsapp_accesos, "answerable", lambda db, loans: {a.id for a in loans})
     # Calls and chats only: the mail items (mail-imap E6) have their own tests.
     monkeypatch.setattr(crm_mail, "conversaciones", lambda db, ids, desde, hasta: [])
     _restore_pristine_pg_types(_TABLES)
