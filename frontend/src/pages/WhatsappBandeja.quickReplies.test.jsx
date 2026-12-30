@@ -632,6 +632,27 @@ describe('the window of replies and variables', () => {
       expect(screen.queryByRole('alert')).toBeNull();
     });
 
+    it('one saved while the first answer was on its way is not lost with it, nor are the others it brings', async () => {
+      server.values.variables = { 1: 'La de este chat' };
+      server.myName = 'Fer';
+      const get = api.get.getMockImplementation();
+      const waiting = [];
+      api.get.mockImplementation(async (asked, ...more) => {
+        const answer = await get(asked, ...more); // as it was when asked
+        if (asked === VALUES || asked === '/text-variables') await new Promise((resolve) => waiting.push(resolve));
+        return answer;
+      });
+      const { user, box } = await open();
+      await pick(user, box, 'precio');
+      await change(user, 'Nombre', 'Tino');
+      await waitFor(() => expect(saves()).toHaveLength(1));
+      await act(async () => waiting.forEach((resolve) => resolve()));
+      await user.type(box, '{Enter}');
+      await waitFor(() => expect(box).toHaveValue(''));
+      await user.type(box, 'Hola {{nombre}, {{direccion}. {{mi_nombre}');
+      expect(box).toHaveValue('Hola Tino, La de este chat. Fer');
+    });
+
     it('one changed before the late answer stays', async () => {
       server.values.nombre = 'Martina';
       const release = hold(VALUES);

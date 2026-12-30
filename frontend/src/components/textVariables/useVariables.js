@@ -2,6 +2,10 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import api from '../../services/api';
 import { allData } from './variables';
 
+/** `saved` with what was changed here over it. */
+const withWritten = (saved, written = {}) =>
+  Object.fromEntries(Object.entries({ ...saved, ...written }).filter(([, value]) => value !== null));
+
 /**
  * The user's variables and the values already changed for whoever the text is for ({nombre}, an own one) or for the user
  * ({mi_nombre}). `url`: where those of one chat, or of one mail `address` ('': there is none yet), are kept. `system`:
@@ -14,26 +18,27 @@ export default function useVariables(url, system, address) {
   const [myName, setMyName] = useState(null);
   const [read, setRead] = useState(null); // the variables. null: being read; false: they could not be
   const [here, setHere] = useState({ place: null }); // of one place: {place, read, saved: {key: value}, info}
-  const changes = useRef(0); // a read that started before a change is old when it arrives
+  // A read that started before a change is old when it arrives: what was changed here goes over what it brings.
+  const changes = useRef({ names: 0, values: 0, written: {} }); // written: {place: {key: value, or null: the original}}
   const latest = useRef(place);
   useEffect(() => { latest.current = place; }, [place]);
   const reload = useCallback(
     () => {
-      const before = changes.current;
-      const old = () => changes.current !== before;
+      const { names, values: before } = changes.current;
       return Promise.all([
         api.get('/text-variables').then(({ data }) => {
           setVariables(data?.variables ?? []);
           setRead(true);
-          if (!old()) setMyName(data?.my_name ?? null);
+          if (changes.current.names === names) setMyName(data?.my_name ?? null);
         }).catch(() => setRead(false)),
         place && api.get(url, ...(address ? [{ params: { address } }] : [])).then(({ data }) => {
           if (latest.current !== place) return;
           const values = Object.fromEntries(Object.entries(data?.variables ?? {}).map(([id, value]) => [`v${id}`, value]));
           if (data?.nombre) values.nombre = data.nombre;
-          setHere((h) => ({ place, read: true, saved: old() && h.place === place ? h.saved : values, info: data }));
+          if (changes.current.values === before) delete changes.current.written[place];
+          setHere({ place, read: true, saved: withWritten(values, changes.current.written[place]), info: data });
         }).catch(() => {
-          if (latest.current === place) setHere((h) => ({ saved: {}, ...(h.place === place ? h : {}), place, read: false }));
+          if (latest.current === place) setHere((h) => ({ saved: withWritten({}, changes.current.written[place]), ...(h.place === place ? h : {}), place, read: false }));
         }),
       ]);
     },
@@ -43,21 +48,20 @@ export default function useVariables(url, system, address) {
 
   /** Keeps a changed value; null: back to the original. */
   const save = async (datum, value) => {
-    changes.current += 1;
     if (datum.key === 'mi_nombre') {
+      changes.current.names += 1;
       await api.put('/text-variables/my-name', { value });
-      changes.current += 1;
+      changes.current.names += 1;
       setMyName(value);
       return;
     }
+    changes.current.values += 1;
     await api.put(url, { variable_id: datum.id ?? null, value }, ...(address ? [{ params: { address } }] : []));
-    changes.current += 1;
-    setHere((h) => {
-      if (h.place !== place) return h; // it is for somebody else by now
-      const saved = { ...h.saved, [datum.key]: value };
-      if (value === null) delete saved[datum.key];
-      return { ...h, saved };
-    });
+    changes.current.values += 1;
+    const written = { ...changes.current.written[place], [datum.key]: value };
+    changes.current.written[place] = written;
+    // For somebody else by now, or still being read: it is there when that answers.
+    setHere((h) => (h.place === place ? { ...h, saved: withWritten(h.saved, written) } : h));
   };
   const isHere = here.place === place;
   const kept = (isHere && here.saved) || {};
