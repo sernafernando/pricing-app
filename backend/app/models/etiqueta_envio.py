@@ -112,6 +112,13 @@ class EtiquetaEnvio(Base):
     retornado_at = Column(DateTime(timezone=True), nullable=True)
     retornado_usuario_id = Column(Integer, ForeignKey("usuarios.id"), nullable=True)
 
+    # ── Cancelled Flex sale: did they go to the buyer's home? ────
+    # What a PERSON decided. NULL = nobody did, and ML's own visit rules
+    # (`services/ml_ventas_desglose/flex_cancelado.py`); never a copy of it.
+    visita_cobrada = Column(Boolean, nullable=True)
+    visita_cobrada_at = Column(DateTime(timezone=True), nullable=True)
+    visita_cobrada_usuario_id = Column(Integer, ForeignKey("usuarios.id"), nullable=True)
+
     # Bultos — para tracking de pistoleado por bulto
     total_bultos = Column(Integer, nullable=True)  # Cantidad de bultos del envío
     pistoleado_bultos = Column(

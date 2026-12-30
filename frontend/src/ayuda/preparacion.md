@@ -29,11 +29,14 @@ Con las ventas de **MercadoLibre** pasa lo mismo: si la venta o el envío ya fig
 
 La lista de **Envíos Flex** se actualiza sola cuando cambian las etiquetas o llega un envío de MercadoLibre: como mucho una vez cada 5 segundos, aunque lleguen muchos cambios juntos. Si la pestaña del navegador está oculta, no se actualiza hasta que volvés a ella.
 
+**Ventas canceladas:** un envío Flex de una venta cancelada, devuelta entera y sin entregar cuesta **$0**. Debajo del costo tiene el tilde **«Fueron hasta la casa del cliente: la logística lo cobra igual»**: con el tilde, el costo cuenta en la columna, en **Costo total**, en el Excel y en el Total Gauss de la venta. Viene puesto cuando MercadoLibre informa una visita, y lo podés cambiar. Al pasar el mouse por el texto se ve quién lo decidió y cuándo. Hace falta el mismo permiso que para editar el costo.
+
 ### En el celular
 
 - Las pestañas y las tablas se corren de costado con el dedo; en las tablas queda fija la columna que nombra la fila.
 - En **Preparación**, **Códigos Postales**, la **Banlist** y **Envíos Flex**, tocá una fila para verla completa, con sus botones. En **Pedidos Pendientes** tocar la fila sigue abriendo el detalle del pedido, y en **Checkeo Colecta**, sus productos.
 - En **Envíos Flex**, tocar el **Costo** lo edita ahí mismo, sin abrir la fila. Si salís sin cambiar el número, no se guarda nada.
+- El tilde de las ventas canceladas se toca ahí mismo, debajo del costo.
 - Las ventanas (**Corregir ^LH**, **Banlist**, **+ Pre-armado**) entran en la pantalla con sus botones siempre a mano.
 
 ### Códigos Postales

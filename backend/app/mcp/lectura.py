@@ -957,6 +957,7 @@ LECTURA.update(
                 "pistoleado_operador_nombre",
                 "flag_envio_usuario_nombre",
                 "retornado_usuario_nombre",
+                "visita_cobrada_usuario_nombre",
                 "creado_por_usuario_nombre",
             ),
         ),

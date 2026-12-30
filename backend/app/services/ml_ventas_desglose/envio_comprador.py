@@ -79,6 +79,7 @@ from app.models.ml_payments import MlPaymentOps
 from app.services.ml_orders_ingestion.mode_resolution import MODO_SELF_SERVICE
 from app.services.ml_ventas_desglose.bonificacion_flex import repartir_en_centavos
 from app.services.ml_ventas_desglose.breakdown_service import RELEVANT_PAYMENT_STATUSES, resolve_modes
+from app.services.ml_ventas_desglose.flex_cancelado import envios_flex_cancelados
 
 logger = logging.getLogger(__name__)
 
@@ -211,6 +212,9 @@ def resolve_envio_comprador_flex_by_order_ids(
         )
         if bruto is not None:
             bruto_by_shipment[shipping_id] = bruto
+    # A sale cancelled before it was delivered carries none of it (owner, 2026-12-30).
+    for shipping_id in envios_flex_cancelados(db, bruto_by_shipment):
+        del bruto_by_shipment[shipping_id]
     if not bruto_by_shipment:
         return result
 
