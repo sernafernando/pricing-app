@@ -77,7 +77,7 @@ describe('ProductPrices over the Costo TP', () => {
     await user.click(within(aviso).getByRole('button', { name: 'Cambiar en las dos tiendas' }));
     await waitFor(() =>
       expect(preciosAPI.setRapido).toHaveBeenCalledWith({
-        item_id: 4101, precio: 129186, recalcular_cuotas: true, sobre_costo: 'tp', confirmar_otras_tiendas: true,
+        item_id: 4101, precio: 129186, recalcular_cuotas: true, sobre_costo: 'tp', otras_tiendas_confirmadas: 2,
       }),
     );
   });
@@ -115,6 +115,19 @@ describe('ProductPrices over the Costo TP', () => {
     expect(preciosAPI.setRapido).not.toHaveBeenCalled();
   });
 
+  it('a markup that could not be checked is asked about, never saved at once', async () => {
+    const user = userEvent.setup();
+    preciosAPI.alcance.mockResolvedValue(alcance([TP]));
+    preciosAPI.calcularMarkup.mockRejectedValue(new Error('x'));
+    show();
+    await fijar(user, 'precio', '130000');
+    const aviso = await screen.findByRole('alert');
+    expect(aviso).toHaveTextContent('No se pudo calcular con qué markup queda');
+    expect(preciosAPI.setRapido).not.toHaveBeenCalled();
+    await user.click(within(aviso).getByRole('button', { name: 'Guardar precio' }));
+    await waitFor(() => expect(preciosAPI.setRapido).toHaveBeenCalled());
+  });
+
   it('clearing the price says what it moves', async () => {
     const user = userEvent.setup();
     show();
@@ -125,7 +138,7 @@ describe('ProductPrices over the Costo TP', () => {
     expect(aviso).toHaveTextContent('También se borran los precios de 3, 6, 9 y 12 cuotas');
     expect(aviso).not.toHaveTextContent('se recalculan');
     await user.click(within(aviso).getByRole('button', { name: 'Borrar el precio' }));
-    await waitFor(() => expect(preciosAPI.setRapido).toHaveBeenCalledWith(expect.objectContaining({ precio: 0, confirmar_otras_tiendas: true })));
+    await waitFor(() => expect(preciosAPI.setRapido).toHaveBeenCalledWith(expect.objectContaining({ precio: 0, otras_tiendas_confirmadas: 2 })));
   });
 
   it('saves the cuotas as the notice said, also when the setting changed meanwhile', async () => {
@@ -151,11 +164,11 @@ describe('ProductPrices over the Costo TP', () => {
     await user.clear(within(celda).getByRole('textbox'));
     await user.type(within(celda).getByRole('textbox'), '130000');
     await user.click(within(celda).getByRole('button', { name: 'Guardar' }));
-    expect(await screen.findByText(/no se conoce la lista/)).toBeInTheDocument();
+    expect(await screen.findByText(/no se sabe con seguridad la lista/)).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Cambiar en las dos tiendas' }));
     await waitFor(() =>
       expect(preciosAPI.setCuota).toHaveBeenCalledWith({
-        item_id: 4101, tipo_cuota: '3', precio: 130000, lista_tipo: 'web', sobre_costo: 'tp', confirmar_otras_tiendas: true,
+        item_id: 4101, tipo_cuota: '3', precio: 130000, lista_tipo: 'web', sobre_costo: 'tp', otras_tiendas_confirmadas: 2,
       }),
     );
   });

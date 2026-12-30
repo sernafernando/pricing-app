@@ -94,9 +94,13 @@ def _avisos(db: Session, item_ids: Iterable[int], listas: Iterable[int]) -> list
 
 
 def _avisos_sin_lista(db: Session, item_ids: Iterable[int]) -> list[tuple[int, Optional[int], int]]:
-    """(product, store, active publications) linked to the product whose list the ERP does not say: they are counted
-    as moved, never left out in silence."""
-    con_lista = exists().where(PublicacionML.mla == MlItem.item_id, PublicacionML.pricelist_id.isnot(None))
+    """(product, store, active publications) linked to the product whose list for it the ERP does not say (none, or
+    it has the publication under another product): counted as moved, never left out in silence."""
+    con_lista = exists().where(
+        PublicacionML.mla == MlItem.item_id,
+        PublicacionML.item_id == MlItemProductLink.producto_item_id,
+        PublicacionML.pricelist_id.isnot(None),
+    )
     producto = MlItemProductLink.producto_item_id
     return (
         db.query(producto, MlItem.official_store_id, func.count(MlItem.item_id.distinct()))
@@ -190,9 +194,10 @@ def alcance(
     return Alcance(listas, tiendas, sigue_web, sin_lista)
 
 
-def exigir_confirmacion(movido: Alcance, confirmado: bool) -> None:
-    """409 while the save moves another store's publications and nobody confirmed it. Before anything is written."""
-    if movido.otras_tiendas and not confirmado:
+def exigir_confirmacion(movido: Alcance, confirmadas: int) -> None:
+    """409 while the save moves more publications of other stores than the user was told of and confirmed. Before
+    anything is written."""
+    if movido.otras_tiendas > confirmadas:
         raise api_error(
             status.HTTP_409_CONFLICT,
             ErrorCode.OTRAS_TIENDAS,

@@ -104,10 +104,10 @@ def _costo_para_calcular(
     return costo_para_calcular(db, item_id, tipo_cambio, sobre_costo)
 
 
-def _confirmar_alcance(db: Session, user: Usuario, movido: Alcance, confirmado: bool) -> None:
+def _confirmar_alcance(db: Session, user: Usuario, movido: Alcance, confirmadas: int) -> None:
     """A save over the Costo TP: only for who may see it, and confirmed when another store's publications move."""
     costos_tp_ask(costos_tp=True, user=user, db=db)
-    exigir_confirmacion(movido, confirmado)
+    exigir_confirmacion(movido, confirmadas)
 
 
 def _exigir_iva(producto: ProductoERP) -> None:
@@ -753,7 +753,7 @@ def setear_precio_rapido(
     recalcular_cuotas: bool = Query(True, description="Si True, recalcula precios de cuotas automáticamente"),
     lista_tipo: str = Query("web", pattern="^(web|pvp)$", description="Tipo de lista: web o pvp"),
     sobre_costo: SobreCosto = "si",
-    confirmar_otras_tiendas: bool = False,
+    otras_tiendas_confirmadas: int = Query(0, ge=0),
     db: Session = Depends(get_db),
     current_user=Depends(get_current_user),
 ):
@@ -767,7 +767,7 @@ def setear_precio_rapido(
             db,
             current_user,
             alcance(db, item_id, lista_tipo, recalcular_cuotas=recalcular_cuotas or precio == 0),
-            confirmar_otras_tiendas,
+            otras_tiendas_confirmadas,
         )
 
     # Si precio es 0, borrar precios según lista_tipo
@@ -1234,7 +1234,7 @@ def setear_precio_cuota(
     precio: float = Query(ge=0, le=999999999.99),  # Permitir 0 para borrar precios
     lista_tipo: str = Query("web", pattern="^(web|pvp)$", description="Tipo de lista: web o pvp"),
     sobre_costo: SobreCosto = "si",
-    confirmar_otras_tiendas: bool = False,
+    otras_tiendas_confirmadas: int = Query(0, ge=0),
     db: Session = Depends(get_db),
     current_user=Depends(get_current_user),
 ):
@@ -1256,7 +1256,7 @@ def setear_precio_cuota(
 
     if sobre_costo == "tp":
         _confirmar_alcance(
-            db, current_user, alcance(db, item_id, lista_tipo, tipo_cuota, False), confirmar_otras_tiendas
+            db, current_user, alcance(db, item_id, lista_tipo, tipo_cuota, False), otras_tiendas_confirmadas
         )
         if precio > 0:  # a product without a Costo TP is refused here too, as by set-rapido
             _costo_para_calcular(db, current_user, item_id, None, sobre_costo)

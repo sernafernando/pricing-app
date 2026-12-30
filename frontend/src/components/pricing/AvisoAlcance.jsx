@@ -63,7 +63,7 @@ export default function AvisoAlcance({ alcance, markups, antes, borra = false })
       )}
       {alcance.sin_lista > 0 && (
         <p className={styles.linea}>
-          De {alcance.sin_lista === 1 ? 'uno de esos avisos' : `${alcance.sin_lista} de esos avisos`} no se conoce la lista: puede que también cambie{alcance.sin_lista === 1 ? '' : 'n'}.
+          De {alcance.sin_lista === 1 ? 'uno de esos avisos' : `${alcance.sin_lista} de esos avisos`} no se sabe con seguridad la lista: puede que también cambie{alcance.sin_lista === 1 ? '' : 'n'}.
         </p>
       )}
       {alcance.web_transferencia && (

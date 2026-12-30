@@ -108,7 +108,7 @@ def test_a_markup_over_the_costo_tp_gives_the_price_with_that_markup_over_it(cli
 
 
 def test_the_cuotas_of_the_save_aim_at_the_markup_over_the_chosen_cost(client, auth_headers, db):
-    r = guardar(client, auth_headers, sobre_costo="tp", confirmar_otras_tiendas=True)
+    r = guardar(client, auth_headers, sobre_costo="tp", otras_tiendas_confirmadas=3)
     assert r.status_code == 200, r.text
 
     objetivo = markup_de(client, auth_headers, 120_000, 4, sobre_costo="tp")
@@ -134,6 +134,22 @@ def test_a_save_that_moves_another_store_writes_nothing_until_it_is_confirmed(cl
         headers=auth_headers,
     )
     assert (r.status_code, guardado(db)) == (409, None)
+
+
+def test_the_confirmation_is_for_the_publications_the_user_was_told_of(client, auth_headers, db):
+    assert guardar(client, auth_headers, sobre_costo="tp", otras_tiendas_confirmadas=2).status_code == 409
+    assert guardado(db) is None
+    assert guardar(client, auth_headers, sobre_costo="tp", otras_tiendas_confirmadas=3).status_code == 200
+
+
+def test_a_publication_the_erp_has_under_another_product_is_counted(client, auth_headers, db):
+    db.add(
+        MlItemProductLink(
+            item_id="MLA3", source="manual", match_status="linked", producto_item_id=SOLO_TP, linked_at=AHORA
+        )
+    )
+    db.flush()
+    assert alcance(client, auth_headers, item_id=SOLO_TP)["otras_tiendas"] == 1
 
 
 def test_a_price_only_the_tp_store_uses_needs_no_confirmation(client, auth_headers, db):
@@ -205,7 +221,7 @@ def test_a_typed_cuota_is_refused_without_a_costo_tp(client, auth_headers, db):
 def test_without_a_costo_tp_nothing_is_calculated_nor_saved_over_another_cost(client, auth_headers, db):
     for r in (
         precio_por_markup(client, auth_headers, item_id=SIN_TP, sobre_costo="tp"),
-        guardar(client, auth_headers, item_id=SIN_TP, sobre_costo="tp", confirmar_otras_tiendas=True),
+        guardar(client, auth_headers, item_id=SIN_TP, sobre_costo="tp", otras_tiendas_confirmadas=3),
     ):
         assert r.status_code == 400
         assert "Costo TP" in r.json()["error"]["message"]
@@ -219,7 +235,7 @@ def test_a_costo_tp_that_could_not_be_read_is_not_a_missing_one(client, auth_hea
     monkeypatch.setattr(costo_tp, "costos_hoy", broken)
 
     assert precio_por_markup(client, auth_headers, sobre_costo="tp").status_code == 503
-    assert guardar(client, auth_headers, sobre_costo="tp", confirmar_otras_tiendas=True).status_code == 503
+    assert guardar(client, auth_headers, sobre_costo="tp", otras_tiendas_confirmadas=3).status_code == 503
     assert guardado(db) is None
 
 
@@ -233,7 +249,7 @@ def test_the_costo_tp_needs_the_profit_permission(client, auth_headers, db, rol_
     db.flush()
 
     assert precio_por_markup(client, auth_headers, sobre_costo="tp").status_code == 403
-    assert guardar(client, auth_headers, sobre_costo="tp", confirmar_otras_tiendas=True).status_code == 403
+    assert guardar(client, auth_headers, sobre_costo="tp", otras_tiendas_confirmadas=3).status_code == 403
     assert client.get("/api/precios/alcance", params={"item_id": ITEM}, headers=auth_headers).status_code == 403
     assert precio_por_markup(client, auth_headers).status_code == 200
 

@@ -551,9 +551,12 @@ export default function ProductPrices({ productItemId, permissions, onWritten, s
       if (!isCurrent()) return;
       const { tp, negativo } = revision;
       const mueveMas = tp.alcance.otras_tiendas > 0 || tp.alcance.web_transferencia;
-      if (precio === 0 || negativo || mueveMas) {
+      // The markup could not be checked: it is said and asked, never taken as a good one.
+      const sinMarkup =
+        precio !== 0 && (tp.markups.tp.despues === null || (tp.alcance.otras_tiendas > 0 && tp.markups.si.despues === null));
+      if (precio === 0 || negativo || mueveMas || sinMarkup) {
         const kind = precio === 0 ? 'zero' : negativo ? 'negative' : 'alcance';
-        setPending({ kind, resolved: true, row, precio, tp, ...negativo });
+        setPending({ kind, resolved: true, row, precio, tp, sinMarkup, ...negativo });
         return;
       }
       await commit(row, itemId, precio, tp);
@@ -605,7 +608,7 @@ export default function ProductPrices({ productItemId, permissions, onWritten, s
    * the user was told it moves (`revisarSobreTp`). */
   const commit = async (row, itemId, precio, tp = null) => {
     // The cuotas are rewritten or not as the notice said, whatever the setting is by now.
-    const extra = tp ? { sobre_costo: 'tp', ...(row.write === 'rapido' && { recalcular_cuotas: tp.recalcular }), ...(tp.alcance.otras_tiendas > 0 && { confirmar_otras_tiendas: true }) } : {};
+    const extra = tp ? { sobre_costo: 'tp', ...(row.write === 'rapido' && { recalcular_cuotas: tp.recalcular }), ...(tp.alcance.otras_tiendas > 0 && { otras_tiendas_confirmadas: tp.alcance.otras_tiendas }) } : {};
     await writePrice(row, itemId, precio, product, extra);
     if (!isShown(itemId)) return;
     setEditing(null);

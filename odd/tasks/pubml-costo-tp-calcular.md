@@ -23,7 +23,7 @@ Test runner: `../../handoffs/run_tests.sh backend|frontend <touched files>` from
 - T3 S2,S3,S5 — Panel: choice of cost, notice and confirmation — route: inline — status: done (9b55699a6, 10 tests)
 - T4 S4 — Bulk dialog — route: inline — status: done (6 tests + the dialog's old ones)
 - T5 S6,S7 — Promos by hand — route: inline — status: done (place 4b and 6)
-- T6 — Help, news, captures next to the mock-up, independent verification — route: verifier (high risk) — status: pending
+- T6 — Help, news, captures next to the mock-up, independent verification — route: verifier (high risk) — status: done
 
 ## Log
 
@@ -35,3 +35,4 @@ Test runner: `../../handoffs/run_tests.sh backend|frontend <touched files>` from
 - L6: T5: the pick of "candidatas mejores" cannot differ between costs (same net over another cost of the same product keeps the order), so it stays over the costo SI with the C1/C2 limits and only its figures follow the tick.
 - L7: Test order: T2 seen RED first (5 failing); T3-T5 written with their tests, not seen RED separately.
 - L8: Independent verification @56c2bb0b2: S3 unmet in one race (the cuotas setting changed with the notice open), fixed with the value the notice used; publications of unknown list (linked in `ml_item_product_links`, no list in `publicaciones_ml`) are now counted as moved, which replaces the gap of L4; `/precios/alcance` asks for ver_ganancia; a typed cuota without Costo TP is 400; wording of a cleared price and of the bulk groups.
+- L9: Native review of 564132bae approved (risk, reliability); its three observations fixed: the confirmation is a count (`otras_tiendas_confirmadas`, replaces the boolean of L4), a failed markup check asks instead of saving, a publication the ERP has under another product is counted.
