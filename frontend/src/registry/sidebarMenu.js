@@ -3,9 +3,10 @@ import { estaOculta } from './pantallasOcultas';
 
 /**
  * The sidebar's menu (Sidebar.jsx renders it) and, from the same entries, the page a user lands on after login
- * (SmartRedirect). Each item: { label, path, permiso?, multiple?, visibleIf?, badge?, landing? }.
+ * (SmartRedirect). Each item: { label, path, permiso?, multiple?, visibleIf?, newSince?, landing? }.
  *   - permiso: the code that shows it; with `multiple`, several codes separated by commas, any of them.
  *   - visibleIf: data-scoped visibility (e.g. "Mis Sub-PMs"), instead of `permiso`.
+ *   - newSince: page release date (YYYY-MM-DD, Argentina); Nuevo lasts 14 calendar days.
  *   - landing: false for the pages almost every user has (the day's start, calendar, birthdays, news, help, each
  *     with its own permission since owner 21/12), so they never replace a user's work page as the landing.
  *
@@ -22,7 +23,7 @@ export function buildMenuSections({ tienePermiso, tieneTitularidades = false }) 
     icon: Home,
     defaultOpen: false,
     items: [
-      { label: 'Mis pendientes', path: '/inicio', permiso: 'pendientes.ver', badge: 'Nuevo', landing: false },
+      { label: 'Mis pendientes', path: '/inicio', permiso: 'pendientes.ver', newSince: '2026-12-10', landing: false },
     ],
   },
   {
@@ -31,16 +32,16 @@ export function buildMenuSections({ tienePermiso, tieneTitularidades = false }) 
     icon: Package,
     defaultOpen: true,
     items: [
-      { label: 'Publicaciones ML', path: '/ml-publicaciones', permiso: 'productos.ver,ml_ops.ver', multiple: true, badge: 'Nuevo' },
-      { label: 'ABM de productos', path: '/abm-productos', permiso: 'productos.ver', badge: 'Nuevo' },
+      { label: 'Publicaciones ML', path: '/ml-publicaciones', permiso: 'productos.ver,ml_ops.ver', multiple: true, newSince: '2026-10-09' },
+      { label: 'ABM de productos', path: '/abm-productos', permiso: 'productos.ver', newSince: '2026-11-16' },
       { label: 'Tienda', path: '/tienda', permiso: 'productos.ver_tienda' },
-      { label: 'Vinculaciones TN', path: '/tienda-nube/vinculaciones', permiso: 'tn.vinculaciones.ver', badge: 'Nuevo' },
+      { label: 'Vinculaciones TN', path: '/tienda-nube/vinculaciones', permiso: 'tn.vinculaciones.ver', newSince: '2026-12-16' },
       { label: 'Precios por Lista', path: '/precios-listas', permiso: 'productos.ver' },
       { label: 'Banlist MLAs', path: '/mla-banlist', permiso: 'admin.gestionar_mla_banlist' },
       { label: 'Items sin MLA', path: '/items-sin-mla', permiso: 'admin.ver_items_sin_mla' },
       { label: 'Prearmadas disponibles', path: '/prearmadas-disponibles', permiso: 'produccion.ver_prearmadas_stats' },
       { label: 'Sell in / Sell out', path: '/sell-in', permiso: 'sell_in.ver' },
-      { label: 'Control reparación', path: '/ml-repair-control', permiso: 'ml_ops.ver', badge: 'Nuevo' },
+      { label: 'Control reparación', path: '/ml-repair-control', permiso: 'ml_ops.ver', newSince: '2026-11-04' },
     ],
   },
   {
@@ -52,11 +53,11 @@ export function buildMenuSections({ tienePermiso, tieneTitularidades = false }) 
       { label: 'Preparación', path: '/pedidos-preparacion', permiso: 'ordenes.ver_preparacion' },
       { label: 'Producción', path: '/produccion', permiso: 'produccion.ver_combos' },
       { label: 'Prearmado', path: '/prearmado', permiso: 'produccion.prearmar_combos' },
-      { label: 'Seriar productos', path: '/seriar-productos', permiso: 'deposito.load_serials', badge: 'Nuevo' },
+      { label: 'Seriar productos', path: '/seriar-productos', permiso: 'deposito.load_serials', newSince: '2026-12-29' },
       { label: 'Turbo', path: '/turbo-routing', permiso: 'ordenes.gestionar_turbo_routing' },
       { label: 'Configuración', path: '/config-operaciones', permiso: 'envios_flex.config' },
       { label: 'Reescribir ^LH', path: '/etiquetas/reescribir-lh', permiso: 'etiquetas.reescribir_lh' },
-      { label: 'Gestión Full', path: '/gestion-full', permiso: 'gestion_full.ver', badge: 'Nuevo' },
+      { label: 'Gestión Full', path: '/gestion-full', permiso: 'gestion_full.ver', newSince: '2026-10-30' },
     ],
   },
   {
@@ -66,17 +67,17 @@ export function buildMenuSections({ tienePermiso, tieneTitularidades = false }) 
     icon: Handshake,
     defaultOpen: false,
     items: [
-      { label: 'Mi día', path: '/crm/mi-dia', permiso: 'crm.cargar_actividad,crm.ver_equipo', multiple: true, badge: 'Nuevo' },
+      { label: 'Mi día', path: '/crm/mi-dia', permiso: 'crm.cargar_actividad,crm.ver_equipo', multiple: true, newSince: '2026-12-11' },
       { label: 'Clientes', path: '/clientes', permiso: 'clientes.ver' },
-      { label: 'Venta por fuera', path: '/ventas-fuera-pedidos', permiso: 'ventas_fuera.enter_orders', badge: 'Nuevo' },
-      { label: 'WhatsApp', path: '/whatsapp', permiso: 'whatsapp.ver', badge: 'Nuevo' },
-      { label: 'Mail', path: '/mail', permiso: 'mail.ver', badge: 'Nuevo' },
-      { label: 'Llamadas', path: '/crm/llamadas', permiso: 'clientes.ver_registro_llamadas', badge: 'Nuevo' },
-      { label: 'Actividad del equipo', path: '/crm/equipo', permiso: 'crm.ver_equipo', badge: 'Nuevo' },
-      { label: 'Oportunidades', path: '/crm/oportunidades', permiso: 'crm.oportunidades', badge: 'Nuevo' },
-      { label: 'Métricas del pipeline', path: '/crm/pipeline/metricas', permiso: 'crm.oportunidades', badge: 'Nuevo' },
-      { label: 'Etapas del pipeline', path: '/crm/etapas', permiso: 'crm.configurar_etapas', badge: 'Nuevo' },
-      { label: 'Números para vincular', path: '/whatsapp/numeros', permiso: 'whatsapp.vincular,whatsapp.config', multiple: true, badge: 'Nuevo' },
+      { label: 'Venta por fuera', path: '/ventas-fuera-pedidos', permiso: 'ventas_fuera.enter_orders', newSince: '2026-12-23' },
+      { label: 'WhatsApp', path: '/whatsapp', permiso: 'whatsapp.ver', newSince: '2026-12-04' },
+      { label: 'Mail', path: '/mail', permiso: 'mail.ver', newSince: '2026-12-14' },
+      { label: 'Llamadas', path: '/crm/llamadas', permiso: 'clientes.ver_registro_llamadas', newSince: '2026-12-23' },
+      { label: 'Actividad del equipo', path: '/crm/equipo', permiso: 'crm.ver_equipo', newSince: '2026-12-11' },
+      { label: 'Oportunidades', path: '/crm/oportunidades', permiso: 'crm.oportunidades', newSince: '2026-12-10' },
+      { label: 'Métricas del pipeline', path: '/crm/pipeline/metricas', permiso: 'crm.oportunidades', newSince: '2026-12-11' },
+      { label: 'Etapas del pipeline', path: '/crm/etapas', permiso: 'crm.configurar_etapas', newSince: '2026-12-10' },
+      { label: 'Números para vincular', path: '/whatsapp/numeros', permiso: 'whatsapp.vincular,whatsapp.config', multiple: true, newSince: '2026-12-03' },
     ],
   },
   {
@@ -86,8 +87,8 @@ export function buildMenuSections({ tienePermiso, tieneTitularidades = false }) 
     icon: CalendarDays,
     defaultOpen: false,
     items: [
-      { label: 'Calendario', path: '/calendario', permiso: 'calendario.ver', badge: 'Nuevo', landing: false },
-      { label: 'Tareas', path: '/tareas', permiso: 'odoo.calendario_tareas', badge: 'Nuevo' },
+      { label: 'Calendario', path: '/calendario', permiso: 'calendario.ver', newSince: '2026-12-10', landing: false },
+      { label: 'Tareas', path: '/tareas', permiso: 'odoo.calendario_tareas', newSince: '2026-12-10' },
     ],
   },
   {
@@ -127,14 +128,14 @@ export function buildMenuSections({ tienePermiso, tieneTitularidades = false }) 
       { label: 'Auditoría de stock', path: '/auditoria-stock', permiso: 'ml_publicaciones.ver_auditoria_stock' },
       // Own permission (owner 21/12); the figures still need ml_metricas.ver_ganancia, so the entry asks for both.
       // Aportes/Display need ML Ads with the profit view; Cupones alone its own permission (owner 21/12).
-      { label: 'ML Ads', path: '/ml-ads-aportes', permiso: 'ml_ads.ver,ml_ads.ver_cupones', multiple: true, visibleIf: () => (tienePermiso('ml_ads.ver') && tienePermiso('ml_metricas.ver_ganancia')) || tienePermiso('ml_ads.ver_cupones'), badge: 'Nuevo' },
+      { label: 'ML Ads', path: '/ml-ads-aportes', permiso: 'ml_ads.ver,ml_ads.ver_cupones', multiple: true, visibleIf: () => (tienePermiso('ml_ads.ver') && tienePermiso('ml_metricas.ver_ganancia')) || tienePermiso('ml_ads.ver_cupones'), newSince: '2026-10-23' },
       { label: 'Ventas ML', path: '/ml-ventas-listado', permiso: 'ml_ops.ver' },
       { label: 'Dashboard TP-Link', path: '/dashboard-tplink', permiso: 'dashboard_tplink.ver' },
       { label: 'Operaciones por Fuera', path: '/ventas-fuera-listado', permiso: 'ventas_fuera.ver_metricas_pdf' },
       { label: 'Ventas por Fuera (anterior)', path: '/dashboard-ventas-fuera', permiso: 'ventas_fuera.ver_dashboard' },
       { label: 'Cargas de PDF', path: '/metricas-ml/cargas', permiso: 'ventas_fuera.subir_pdf,ventas_fuera.ver_metricas_pdf', multiple: true },
       { label: 'Tienda Nube', path: '/dashboard-tienda-nube', permiso: 'ventas_tn.ver_dashboard' },
-      { label: 'Mercado', path: '/mercado', permiso: 'nubimetrics.ver', badge: 'Nuevo' },
+      { label: 'Mercado', path: '/mercado', permiso: 'nubimetrics.ver', newSince: '2026-12-10' },
       { label: 'Cálculos', path: '/calculos', permiso: 'reportes.ver_calculadora' },
       { label: 'Últimos Cambios', path: '/ultimos-cambios', permiso: 'productos.ver_auditoria' },
       { label: 'Cuentas Corrientes', path: '/cuentas-corrientes', permiso: 'reportes.ver_cuentas_corrientes' },
@@ -171,7 +172,7 @@ export function buildMenuSections({ tienePermiso, tieneTitularidades = false }) 
         permiso:
           'administracion.ver_ordenes_compra,administracion.ver_cuentas_corrientes,deposito.recibir_mercaderia,tesoreria.gestionar_cheques,administracion.eliminar_compras_basura',
       },
-      { label: 'Compras nuevas', path: '/administracion/compras-nuevas', permiso: 'ventas_fuera.use_trial_products', badge: 'Nuevo' },
+      { label: 'Compras nuevas', path: '/administracion/compras-nuevas', permiso: 'ventas_fuera.use_trial_products', newSince: '2026-12-29' },
       { label: 'Bancos', path: '/administracion/bancos', permiso: 'administracion.ver_caja' },
       { label: 'Impuestos', path: '/administracion/impuestos', permiso: 'administracion.ver_proveedores' },
       { label: 'Caja', path: '/administracion/caja', permiso: 'administracion.ver_caja' },
@@ -210,7 +211,7 @@ export function buildMenuSections({ tienePermiso, tieneTitularidades = false }) 
       { label: 'Acciones IA', path: '/acciones-ia', permiso: 'mcp.escribir' },
       { label: 'Alertas', path: '/gestion/alertas', permiso: 'alertas.gestionar' },
       { label: 'Envío Gratis', path: '/free-shipping-alerts', permiso: 'alertas.ver_free_shipping' },
-      { label: 'Estado de WhatsApp', path: '/whatsapp/estado', permiso: 'whatsapp.config', badge: 'Nuevo' },
+      { label: 'Estado de WhatsApp', path: '/whatsapp/estado', permiso: 'whatsapp.config', newSince: '2026-12-10' },
     ],
   },
   {
