@@ -192,7 +192,7 @@ export default function MercadoEstado() {
         </tbody>
       </table>
       <p className={styles.secundario}>
-        Cuenta cada pedido a Nubimetrics (abrir la sesión, la consulta y cada reintento). El Claude del dueño usa la
+        Cuenta cada pedido a Nubimetrics (la consulta y cada reintento). El Claude del dueño usa la
         misma cuenta de Nubimetrics: lo que consulte por ahí no aparece acá, pero cuenta para el límite de ellos.
       </p>
     </section>

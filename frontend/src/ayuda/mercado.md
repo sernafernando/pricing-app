@@ -49,7 +49,7 @@ La pestaña **Por categoría** muestra qué es lo que más vende dentro de una c
 
 El ranking solo trae el nombre de cada producto, así que no marca cuáles vendemos. Para eso está la pestaña **Por producto**. Nubimetrics no da el pronóstico ni el tamaño de la categoría para nuestra cuenta, por eso no aparecen.
 
-Cada consulta nueva a Nubimetrics gasta 3 pedidos del cupo del día y una de tus búsquedas nuevas por hora. Una categoría o un ranking ya consultados se guardan (la lista de categorías 7 días; el ranking hasta el 3 del mes siguiente, como mucho 7 días) y repetirlos no gasta nada.
+Cada consulta nueva a Nubimetrics gasta un pedido del cupo del día y una de tus búsquedas nuevas por hora. Una categoría o un ranking ya consultados se guardan (la lista de categorías 7 días; el ranking hasta el 3 del mes siguiente, como mucho 7 días) y repetirlos no gasta nada.
 
 ## Sin datos de mercado
 
@@ -73,7 +73,7 @@ Nubimetrics no publica sus límites ni responde consultas, y puede cortar la cue
 
 > **El Claude del dueño usa la misma cuenta de Nubimetrics.** Lo que se consulte desde ahí no aparece en este panel, pero cuenta para el límite de Nubimetrics. Si se apaga solo sin que el uso de acá sea alto, puede ser por eso.
 
-Cada pedido cuenta: abrir la sesión, la consulta y cada reintento.
+Cada pedido cuenta: la consulta y cada reintento. Si Nubimetrics llegara a pedir que se abra una sesión, eso suma tres pedidos más.
 
 ## Desde el MCP de Pricing
 

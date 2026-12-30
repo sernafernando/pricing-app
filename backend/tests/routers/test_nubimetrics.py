@@ -162,33 +162,33 @@ def test_an_expired_or_hour_old_answer_is_fetched_again(client, auth_headers, se
 
 
 def test_the_daily_budget_is_kept_new_searches_wait_cached_ones_still_answer(client, auth_headers, servidor, ver, db):
-    _cupo(db, 3)  # a first search sends 3 requests: initialize, notification, call
+    _cupo(db, 1)  # a search sends one request
     assert client.get(MERCADO, headers=auth_headers, params=HEX_S).status_code == 200
     r = client.get(MERCADO, headers=auth_headers, params={"titulo": "hap ax", "marca": "MIKROTIK"})
     assert r.status_code == 429
     assert "cupo diario" in r.json()["error"]["message"]
     assert client.get(MERCADO, headers=auth_headers, params=HEX_S).status_code == 200
-    assert len(servidor.pedidos) == 3
+    assert len(servidor.pedidos) == 1
 
 
 def test_the_hourly_budget_is_kept_too(client, auth_headers, servidor, ver, db):
-    _cupo(db, 3, "nubimetrics_llamadas_por_hora")
+    _cupo(db, 1, "nubimetrics_llamadas_por_hora")
     assert client.get(MERCADO, headers=auth_headers, params=HEX_S).status_code == 200
     r = client.get(MERCADO, headers=auth_headers, params={"titulo": "hap ax"})
     assert r.status_code == 429 and "esta hora" in r.json()["error"]["message"]
-    assert len(servidor.pedidos) == 3
+    assert len(servidor.pedidos) == 1
 
 
 def test_the_budget_counts_every_request_sent_refreshes_included(client, auth_headers, servidor, ver, config, db):
-    _cupo(db, 4)
+    _cupo(db, 2)
     assert client.get(MERCADO, headers=auth_headers, params=HEX_S).status_code == 200
     fila = db.query(NubimetricsCache).one()
     fila.obtenido_en = datetime.now(timezone.utc) - timedelta(hours=2)
     db.commit()
-    # The refresh's initialize takes the 4th unit; its notification finds none left and is not sent.
-    assert client.get(MERCADO, headers=auth_headers, params={**HEX_S, "actualizar": True}).status_code == 429
-    assert len(servidor.pedidos) == 4
-    assert client.get(ESTADO, headers=auth_headers).json()["usadas_hoy"] == 4
+    assert client.get(MERCADO, headers=auth_headers, params={**HEX_S, "actualizar": True}).status_code == 200
+    assert client.get(MERCADO, headers=auth_headers, params={"titulo": "hap ax"}).status_code == 429
+    assert len(servidor.pedidos) == 2
+    assert client.get(ESTADO, headers=auth_headers).json()["usadas_hoy"] == 2
 
 
 def test_a_failed_call_spends_its_requests_and_counts_as_failed(client, auth_headers, ver, config, db, monkeypatch):
@@ -254,15 +254,14 @@ def test_an_http_429_turns_it_off_and_alerts_once(client, auth_headers, ver, db,
     s.llamadas = []
 
     def responder(request: httpx.Request) -> httpx.Response:
-        if json.loads(request.content)["method"] == "tools/call":
-            s.pedidos.append(request)
-            return httpx.Response(429)
-        return s(request)
+        s.pedidos.append(request)
+        return httpx.Response(429)
 
     monkeypatch.setattr(settings, "NUBIMETRICS_API_KEY", "test-key")
     monkeypatch.setattr(nc, "TRANSPORTE", httpx.MockTransport(responder))
     assert client.get(MERCADO, headers=auth_headers, params=HEX_S).status_code == 429
     assert client.get(MERCADO, headers=auth_headers, params=HEX_S).status_code == 503
+    assert s.metodos() == ["tools/call"]
     assert db.query(Alerta).count() == 1
 
 
@@ -311,10 +310,10 @@ def test_admins_see_the_requests_per_day_and_set_the_budgets(client, auth_header
     assert r.status_code == 200
     estado = r.json()
     assert (estado["llamadas_por_dia"], estado["llamadas_por_hora"]) == (20, 4)
-    assert (estado["usadas_hoy"], estado["usadas_esta_hora"]) == (3, 3)
+    assert (estado["usadas_hoy"], estado["usadas_esta_hora"]) == (1, 1)
     assert estado["configurado"] is True and estado["limite_aprendido"] is None
     assert len(estado["uso"]) == 7
-    assert (estado["uso"][0]["llamadas"], estado["uso"][0]["fallidas"]) == (3, 0)
+    assert (estado["uso"][0]["llamadas"], estado["uso"][0]["fallidas"]) == (1, 0)
     assert (estado["uso"][1]["llamadas"], estado["uso"][1]["fallidas"]) == (5, 1)
 
 
@@ -446,10 +445,11 @@ def _busquedas_del_usuario(db, usuario) -> int:
 def test_a_search_refused_by_the_companys_budget_does_not_spend_the_users_cap(
     client, auth_headers, servidor, ver, db, active_user, reloj
 ):
-    _cupo(db, 2)  # a new search needs 3 requests: initialize, notification, call
-    r = client.get(MERCADO, headers=auth_headers, params=HEX_S)
+    _cupo(db, 1)
+    assert client.get(MERCADO, headers=auth_headers, params=HEX_S).status_code == 200
+    r = client.get(MERCADO, headers=auth_headers, params={"titulo": "hap ax"})
     assert r.status_code == 429 and "cupo diario" in r.json()["error"]["message"]
-    assert _busquedas_del_usuario(db, active_user) == 0
+    assert _busquedas_del_usuario(db, active_user) == 1  # the answered one
 
 
 def test_a_search_nubimetrics_fails_does_not_spend_the_users_cap(
