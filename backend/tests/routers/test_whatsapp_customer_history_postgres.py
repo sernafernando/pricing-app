@@ -1140,6 +1140,16 @@ class TestCreditNotes:
         db.flush()
         assert _summary(ask("ml")) == (1000.0, 1, "2025-02-03")
 
+    @pytest.mark.parametrize("link", [{"mlo_id": 999}, {"soh_mlid": "2000000000000999"}])
+    @pytest.mark.parametrize("branch,total", [(1, 1000.0), (2, 0.0)])
+    def test_one_that_only_its_order_names_is_added_too(self, db, ask, grant, link, branch, total):
+        """The order is that very number of that very branch."""
+        grant("ml")
+        _gbp(db, 7001, date(2025, 2, 3), "1000", df_id=105, ct_soh_id=5, ct_soh_bra_id=1)
+        db.add(SaleOrderHeader(comp_id=1, bra_id=branch, soh_id=5, cust_id=CUSTOMER, **link))
+        db.flush()
+        assert ask("ml")["total"] == total
+
     def test_one_that_mercado_libre_gave_back_is_not_added(self, db, ask, grant):
         grant("ml")
         _gbp(db, 7001, date(2026, 4, 3), "1000", items=(1,), df_id=131)
