@@ -92,6 +92,15 @@ class TestFix:
         fijo = campo(client, editor, 10, PANEL)
         assert (fijo["valor"], fijo["origen"], fijo["fijo"]) == ("TN", "manual", None)
 
+    def test_a_fixed_15_corrected_to_15_6_with_its_resolution_keeps_who_fixed_it(self, client, notebook_ips, editor):
+        put(client, editor, 10, {"pantalla_pulgadas": 15})
+
+        client.post(f"{BASE}/valores/pantalla_resolucion", headers=editor, json={"valor": "1920x1080"})
+        assert put(client, editor, 10, {"pantalla_resolucion": "1920x1080"}).status_code == 200
+
+        fijo = campo(client, editor, 10, "pantalla_pulgadas")
+        assert (fijo["valor"], fijo["origen"], fijo["fijo"]["usuario"]) == (15.6, "manual", "Ana")
+
     def test_a_record_older_than_the_value_names_nobody(self, client, notebook_ips, editor):
         put(client, editor, 10, {PANEL: "IPS"})
         with Session(notebook_ips) as session:

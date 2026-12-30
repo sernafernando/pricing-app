@@ -71,7 +71,9 @@ def editar(
 ) -> None:
     """`store.editar` by a person, on record. The caller commits."""
     antes = store.editar(db, item_id, cambios, usuario_id, no_aplica)
-    _anotar(db, TipoAccion.SPECS_DATO_EDITADO, item_id, usuario_id, antes, {*cambios, *(no_aplica or {})})
+    # The size too: a new resolution corrects it (`store._pulgadas`).
+    campos = {*cambios, *(no_aplica or {}), "pantalla_pulgadas"}
+    _anotar(db, TipoAccion.SPECS_DATO_EDITADO, item_id, usuario_id, antes, campos)
 
 
 def fijos(db: Session, item_id: int, row: Mapping[str, Any]) -> dict[str, Fijo]:
