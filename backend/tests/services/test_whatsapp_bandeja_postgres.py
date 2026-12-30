@@ -20,6 +20,7 @@ from app.models.tb_customer import TBCustomer
 from app.models.tb_salesman import TBSalesman
 from app.models.whatsapp import (
     WhatsappAccesoCliente,
+    WhatsappEnvio,
     WhatsappChat,
     WhatsappFamiliar,
     WhatsappMessage,
@@ -45,6 +46,7 @@ _TABLES = [
     WhatsappMessage.__table__,
     WhatsappNumeroInterno.__table__,
     WhatsappAccesoCliente.__table__,
+    WhatsappEnvio.__table__,
     WhatsappFamiliar.__table__,
     WhatsappCarpeta.__table__,
     WhatsappChatCarpeta.__table__,
@@ -75,7 +77,11 @@ def db() -> Iterator[Session]:
     session = None
     try:
         with engine.begin() as conn:
-            conn.execute(text("CREATE TABLE usuarios (id INTEGER PRIMARY KEY, username TEXT)"))
+            conn.execute(
+                text(
+                    "CREATE TABLE usuarios (id INTEGER PRIMARY KEY, username TEXT, activo BOOLEAN NOT NULL DEFAULT true)"
+                )
+            )
             # The target of crm_clasificaciones.mail_mensaje_id (mail-imap E6).
             conn.execute(text("CREATE TABLE mail_mensajes (id BIGINT PRIMARY KEY)"))
             for table in _TABLES:

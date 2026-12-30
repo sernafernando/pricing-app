@@ -26,6 +26,7 @@ from app.workers.handlers.compras_factura_cargada import (
 from app.workers.handlers.mercadopago_informes import informes as _mercadopago_informes
 from app.workers.handlers.mercadopago_releases import releases as _mercadopago_releases
 from app.workers.handlers.ml_claims import reader as _ml_claims_reader
+from app.workers.handlers.ml_notices_watch import watch as _ml_notices_watch
 from app.workers.handlers.ml_orders_quarantine import quarantine_retry as _ml_orders_quarantine_retry
 from app.workers.handlers.ml_shipments_refresh import refresh_open as _ml_shipments_refresh_open
 from app.workers.handlers.odoo_sync import reconcile as _odoo_reconcile
@@ -180,6 +181,7 @@ REGISTRY: List[JobHandler] = [
     _odoo_on_choice,
     _mercadopago_releases,
     _ml_claims_reader,
+    _ml_notices_watch,
 ]
 
 # The ML publications store runs in its OWN process (`pricing-worker-ml.service`,

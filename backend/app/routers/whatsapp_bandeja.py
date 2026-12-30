@@ -1,7 +1,8 @@
 """The WhatsApp inbox (WAHA bandeja B1; owner L7 Q3 "por ahora ponelo con un permiso", L9, L20-L21): the chats the
 reconcile stored, for users with `whatsapp.ver`, limited to the lines each one may read (B1b, owner L-owner-0312-2/4:
-`services/whatsapp_accesos`), plus the read-only customer grants. Sends: a text (`POST /chats/{id}/mensajes`, W1), a
-file (`POST /chats/{id}/adjuntos`) contact cards (`POST /chats/{id}/contactos`) and a forward (`POST /mensajes/{id}/reenviar`), always from each chat's own line,
+`services/whatsapp_accesos`), plus the loans to cover a colleague (`/accesos`). Sends: a text (`POST /chats/{id}/mensajes`, W1), a
+file (`POST /chats/{id}/adjuntos`) contact cards (`POST /chats/{id}/contactos`) and a forward (`POST /mensajes/{id}/reenviar`), always from each chat's own line
+(or the other line of the loan that covers it),
 through `services/whatsapp/envios`; and edits a sent text (`PUT /mensajes/{id}`, `services/whatsapp/edicion`)."""
 
 from __future__ import annotations
@@ -46,6 +47,8 @@ from app.schemas.whatsapp_bandeja import (
     LineaOut,
     MensajeOut,
     MensajesOut,
+    OpcionesPrestamoOut,
+    PrestamoChatOut,
     ProductoMencionadoOut,
     ProductosMencionadosOut,
     ReenvioIn,
@@ -169,8 +172,9 @@ def ver_chat(
     )
     phone = db.get(WhatsappPhone, actual.phone_id)
     responde = verificar_permiso(db, usuario, RESPONDER)
-    linea = envios.motivo_sin_escritura(db, phone, usuario.sm_id)
-    puede_responder = responde and linea is None
+    way = envios.route(db, usuario, db.get(WhatsappChat, chat_id), phone)
+    prestamo = _prestamo_out(db, usuario, actual, phone, way)
+    linea = envios.motivo_sin_escritura(phone, usuario.sm_id)  # handing off is for one's own line, never a lent one
     familiar = accesos.es_familiar(db, actual.phone_id, actual.telefono)
     motivo = derivaciones.motivo_sin_derivar(db, usuario, responde, str(linea) if linea else None, familiar)
     puede_vincular = verificar_permiso(db, usuario, whatsapp_alta.PERMISO_VINCULAR)
@@ -179,7 +183,9 @@ def ver_chat(
         chat=chat_out(actual),
         cliente=datos_out(datos) if datos else None,
         otros_chats=[chat_out(c) for c in otros],
-        puede_responder=puede_responder,
+        puede_responder=responde and way.refusal is None and (way.loan is None or prestamo is not None),
+        prestamo=prestamo,
+        puede_prestar=accesos.may_lend(db, usuario, phone),
         cliente_de_otro_vendedor=envios.cliente_de_otro_vendedor(db, usuario.sm_id, actual.cust_id, phone, datos),
         familiar=familiar,
         puede_marcar_familiar=phone.owner_usuario_id is not None and phone.owner_usuario_id == usuario.id,
@@ -187,6 +193,33 @@ def ver_chat(
         adjunto_max_mb=_adjunto_max_mb(),
         derivacion=_derivacion_out(derivaciones.ultima(db, actual.chat_id)),
         alta_pendiente=alta,
+    )
+
+
+def _prestamo_out(
+    db: Session, usuario: Usuario, chat: servicio.ChatBandeja, phone: WhatsappPhone, way: envios.Route
+) -> Optional[PrestamoChatOut]:
+    """The loan by which the user covers this chat, None when he does not."""
+    loan = accesos.loan_for(accesos.loans_of(db, usuario.id, usuario.sm_id, [phone.id]), phone.id, chat.cust_id)
+    if loan is None:
+        return None
+    datos = next(iter(accesos.listar(db, usuario, acceso_id=loan.id)), None)
+    if datos is None:  # it ended between the two reads
+        return None
+    return PrestamoChatOut(
+        id=loan.id,
+        linea_entera=loan.cust_id is None,
+        otorgado_por=datos.otorgado_por,
+        vendedor=datos.vendedor,
+        linea=phone.label,
+        motivo=loan.motivo,
+        desde=loan.desde,
+        hasta=loan.hasta,
+        responde=bool(loan.puede_responder),
+        otra_linea=way.phone.id != phone.id,
+        responde_linea=way.phone.label if loan.puede_responder else None,
+        responde_numero=way.phone.numero if loan.puede_responder else None,
+        problema=str(way.refusal) if loan.puede_responder and way.refusal else None,
     )
 
 
@@ -518,7 +551,8 @@ def _rechazo_envio(error: ContactoError) -> HTTPException:
 
 def _mensaje_enviado(db: Session, chat_id: int, mensaje_id: int) -> MensajeOut:
     por = envios.enviados_por(db, chat_id, [mensaje_id])
-    return MensajeOut.model_validate({**asdict(envios.mensaje(db, mensaje_id)), "enviado_por": por.get(mensaje_id)})
+    enviado = {**asdict(envios.mensaje(db, mensaje_id)), "enviado_por": por.get(mensaje_id)}
+    return MensajeOut.model_validate({**enviado, "via_linea": servicio.lines_left_by(db, chat_id).get(mensaje_id)})
 
 
 def _derivacion_out(d: Optional[derivaciones.Derivacion]) -> Optional[DerivacionOut]:
@@ -582,9 +616,26 @@ def listar_accesos(
     usuario: Usuario = Depends(require_permiso(PERMISO)),
     db: Session = Depends(get_db),
 ) -> List[AccesoOut]:
-    """Live read-only customer grants: all with `whatsapp.config`; else those on the user's own line and his own."""
-    items = accesos.listar(db, usuario, es_config=verificar_permiso(db, usuario, CONFIG), cust_id=cust_id)
+    """The loans, live and still to start: all with `whatsapp.prestar` or `whatsapp.config`; else those on the user's
+    own line and the ones he covers."""
+    items = accesos.listar(db, usuario, cust_id=cust_id)
     return [AccesoOut.model_validate(asdict(a)) for a in items]
+
+
+@router.get("/accesos/opciones", response_model=OpcionesPrestamoOut)
+def opciones_prestamo(
+    usuario: Usuario = Depends(require_permiso(PERMISO)), db: Session = Depends(get_db)
+) -> OpcionesPrestamoOut:
+    """The lines the user may lend, and who to: each person with the lines they already write on. Empty for who
+    lends nothing."""
+    lineas, personas = accesos.lending_options(db, usuario)
+    return OpcionesPrestamoOut(lineas=[asdict(x) for x in lineas], personas=[asdict(x) for x in personas])
+
+
+def _avisar_prestamo(db: Session, quien: int, phone_id: int) -> None:
+    """Who covers and the line's seller: what waits for an answer moved from one to the other."""
+    for usuario_id in {quien, *accesos.sellers_of(db, phone_id)}:
+        live.publish_access_changed(usuario_id)
 
 
 @router.post("/accesos", response_model=AccesoOut, status_code=201)
@@ -593,15 +644,14 @@ def otorgar_acceso(
     usuario: Usuario = Depends(require_permiso(PERMISO)),
     db: Session = Depends(get_db),
 ) -> AccesoOut:
-    """Let a user read one customer's chats on one seller line, read-only (owner L-owner-0312-2). Only the line's
-    owner or `whatsapp.config`; audited."""
-    es_config = verificar_permiso(db, usuario, CONFIG)
+    """Lend a user one customer's chats on a seller's line, or the whole line, to read and answer (owner 30/12). Only
+    the line's seller, `whatsapp.prestar` (never to oneself) or `whatsapp.config`; audited. 409: they already have it."""
     try:
-        acceso = accesos.otorgar(db, usuario, es_config=es_config, **datos.model_dump())
+        acceso = accesos.otorgar(db, usuario, **datos.model_dump(exclude={"alcance"}))
     except ContactoError as error:
         raise _rechazo(error) from error
-    (creado,) = accesos.listar(db, usuario, es_config=True, acceso_id=acceso.id)
-    live.publish_access_changed(creado.usuario_id)
+    (creado,) = accesos.listar(db, usuario, acceso_id=acceso.id)
+    _avisar_prestamo(db, creado.usuario_id, creado.phone_id)
     return AccesoOut.model_validate(asdict(creado))
 
 
@@ -619,12 +669,12 @@ def quitar_acceso(
     usuario: Usuario = Depends(require_permiso(PERMISO)),
     db: Session = Depends(get_db),
 ) -> Response:
-    """End a read-only grant now. Only the line's owner or `whatsapp.config`; audited."""
+    """End a loan now. Only the line's seller, `whatsapp.prestar` or `whatsapp.config`; audited."""
     try:
-        whose = accesos.revocar(db, usuario, acceso_id, es_config=verificar_permiso(db, usuario, CONFIG))
+        whose, phone_id = accesos.revocar(db, usuario, acceso_id)
     except ContactoError as error:
         raise _rechazo(error) from error
-    live.publish_access_changed(whose)
+    _avisar_prestamo(db, whose, phone_id)
     return Response(status_code=204)
 
 
@@ -656,14 +706,15 @@ def cerrar_chat(
     """Close a chat without a WhatsApp reply ("Contactado por mail" / "Listo (no requiere respuesta)"),
     or reopen it (null, "Deshacer"). The same mark as CRM Mi día, shared, audited. Only a chat the user may read (a
     familiar chat is never his to read: 404), whoever wrote last and whatever class Mi día has for it; a customer
-    message the screen had not shown is a 409. A write: `whatsapp.responder` and a line the user may send on (403/409)."""
+    message the screen had not shown is a 409. A write: `whatsapp.responder` and a line the user may send on (403/409),
+    or a chat he covers: by another line too, since the mark sends nothing."""
     if not servicio.chat_legible(db, chat_id, _lector(db, usuario)):
         raise HTTPException(status_code=404, detail="Chat no encontrado")
-    # A write: a line the user may write on (the send's own check), so a read-only grant never closes a chat.
+    # A write: the send's own check, so a read-only loan never closes a chat.
     chat = db.get(WhatsappChat, chat_id)
-    linea = envios.motivo_sin_escritura(db, db.get(WhatsappPhone, chat.phone_id), usuario.sm_id)
-    if linea is not None:
-        raise HTTPException(status_code=linea.status, detail=str(linea))
+    way = envios.route(db, usuario, chat, db.get(WhatsappPhone, chat.phone_id))
+    if way.refusal is not None and way.loan is None:
+        raise HTTPException(status_code=way.refusal.status, detail=str(way.refusal))
     try:
         clase = clasificaciones.marcar_cierre(db, chat, usuario.id, datos.tipo, ultimo_visto=datos.ultimo_visto)
     except ActividadError as error:

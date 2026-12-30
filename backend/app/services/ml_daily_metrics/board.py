@@ -55,8 +55,10 @@ the volume (a fixed set; plus 4 per pair axis that has a filter; plus up to 5
 when an MLA set, a PM scope or a search bounds the groups read: its lookups and
 the touched groups; plus, with `sell_in_out`, the KPIs' one lookup of the monto total campaigns ending in the
 period, and at most seven more when some do, `Board.remanente`; and the coupon campaigns' aportes of the period's
-lines, `line_aportes`: one lookup of the live coupon contributions, and its bounded reads only when some touch the
-period), pinned with the measured timings by
+lines and, for the KPIs, of its comparison's, `line_aportes`: per period, one lookup of the live
+coupon contributions, and its bounded
+reads only when some touch it; and, for a period with coupons, the comparison's figures, `Board._coupon_extras`),
+pinned with the measured timings by
 `tests/services/ml_daily_metrics/test_board_volume_postgres.py`. With
 `product_item_id` (a product's publication sub-rows) both tables hold only
 that product's groups, reached through the frozen-cost product index: the
@@ -841,6 +843,26 @@ class Kpis:
     m_cupon_aportes: Optional[Decimal] = None
     # What the seller-funded coupons took off `tg` (`Board._coupon_cost`): told, never subtracted again.
     cupon_costo: Optional[Decimal] = None
+    # What the comparison period's own sell out and aportes add to `prev_tg` and `prev_mtg` (`Board._coupon_extras`): the
+    # figures of `ConCupones` are compared with that. None when unknown or with no coupon in the period.
+    prev_sell_out: Optional[Decimal] = None
+    prev_m_sell_out: Optional[Decimal] = None
+    prev_cupon_aportes: Optional[Decimal] = None
+    prev_m_cupon_aportes: Optional[Decimal] = None
+    # "Costos TP" ON only: the part of `cupon_aportes` of the TP-store operations whose Total TP is known.
+    tp_cupon_aportes: Optional[Decimal] = None
+
+    @property
+    def prev_total_gauss_cupones(self) -> Optional[Decimal]:
+        if self.prev_tg is None or self.prev_cupon_aportes is None:
+            return None
+        return self.prev_tg + self.prev_sell_out + self.prev_cupon_aportes
+
+    @property
+    def prev_markup_cupones(self) -> Optional[Decimal]:
+        if self.prev_mtg is None or self.prev_m_cupon_aportes is None:
+            return None
+        return markup_of(self.prev_mtg + self.prev_m_sell_out + self.prev_m_cupon_aportes, self.prev_costo)
 
     # The sort keys `total_gauss_sell` / `markup_sell` are the figures c/ SO (`Board._sell_sort_columns`).
     total_gauss_sell = property(lambda self: ConSo.total_gauss(self))
@@ -1116,6 +1138,7 @@ class Board:
         *,
         scope_pairs: Optional[Sequence[Tuple[str, str]]],
         kind_first: bool = False,
+        compare_coupons: bool = False,
     ):
         """`scope_pairs` is REQUIRED (keyword-only, no default): every caller must
         choose the visibility explicitly, so a call site that forgets it fails
@@ -1135,7 +1158,8 @@ class Board:
         that pass every filter as a whole (see `filtered_pairs`).
         `through_leaves` reads the keys of every level (the CSV export).
         `kind_first` orders the rows by listing kind (Clásica, 3/6/9/12 cuotas) before the requested sort: a
-        product's publication sub-rows."""
+        product's publication sub-rows. `compare_coupons`: `kpis` tells the comparison period's coupon figures too; only
+        that reads that period's aportes, so the reads with no KPIs (a node, the export's pages) do not pay for it."""
         self.db = db
         self.kind_first = kind_first
         self.f = f
@@ -1162,6 +1186,9 @@ class Board:
         self.sell = f.sell_in_out
         # The coupon campaigns' aportes next to Total Gauss (`ConCupones`): with sell out only.
         self.cupones = f.sell_in_out and f.cupones
+        # Whether the comparison period's coupon figures can be told: asked for, and no aportes failed to be read
+        # (`_line_aportes`).
+        self.compare_coupons = compare_coupons
         self.product_item_id = product_item_id
         self.scope = tuple(scope)
         self.scope_pairs = None if scope_pairs is None else [tuple(pair) for pair in scope_pairs]
@@ -1571,31 +1598,24 @@ class Board:
                 coupon, and_(coupon.c.order_id == lines.c.order_id, coupon.c.item_id == lines.c.mla)
             ).outerjoin(per_line, and_(per_line.c.order_id == lines.c.order_id, per_line.c.mla == lines.c.mla))
             cupon = func.coalesce(coupon.c.aporte / per_line.c.n, 0)
+        if is_tp is not None:
+            in_total_tp = and_(is_tp, lines.c.tg_tp.isnot(None))
+            sums.append(func.sum(case((in_total_tp, cupon), else_=0)).label("tp_cupon_aportes"))
         return joined, sums + [
             func.sum(case((in_gauss, cupon), else_=0)).label("cupon_aportes"),
             func.sum(case((in_markup, cupon), else_=0)).label("m_cupon_aportes"),
         ]
 
     def _coupon_aportes_source(self) -> Optional[Any]:
-        """The coupon campaigns' aportes of the period's sold lines (`line_aportes`: per order and MLA), as a small
-        inline table the lines join; None when no line takes any (one cheap statement) or por fuera alone (no ML
-        sale)."""
+        """The coupon campaigns' aportes of the sold lines of the period and, with `compare_coupons`, of its
+        comparison's (`line_aportes`: per order and MLA), as a small inline table the lines join; None when no line takes
+        any (one cheap statement per period) or por fuera alone (no ML sale). Each period spreads its own aportes, so the
+        comparison is the figure that period shows by itself; a day in both (a 366-day period against a year back) keeps the
+        period's."""
         if self.canal == "fuera":
             return None
-        # Once per request (the CSV export builds one Board per page); a failure leaves the figures at Total Gauss
-        # instead of taking the board down, and is logged.
-        # A fixed price when no coupon contribution touches the period: one lookup per Board, never cached.
-        cache = self.db.info.setdefault("ml_coupon_line_aportes", {})
-        period = (self.f.date_from, self.f.date_to)
-        aportes = cache.get(period)
-        if aportes is None:
-            try:
-                aportes = line_aportes(self.db, *period)
-            except SQLAlchemyError:
-                logger.exception("coupon line aportes failed for %s..%s", *period)
-                aportes = {}
-            if aportes:
-                cache[period] = aportes
+        previous = self._line_aportes(self.prev_from, self.prev_to) if self.compare_coupons else {}
+        aportes = {**previous, **self._line_aportes(self.f.date_from, self.f.date_to)}
         if not aportes:
             return None
         data = [
@@ -1618,6 +1638,25 @@ class Board:
             column("aporte", Numeric(18, 6)),
             name="line_coupon_aportes",
         ).data(data)
+
+    def _line_aportes(self, desde: date, hasta: date) -> Dict[Tuple[int, str], Decimal]:
+        """`line_aportes` once per request (the CSV export builds one Board per page); a failure leaves the figures at
+        Total Gauss instead of taking the board down, and is logged: the two periods are then not compared
+        (`compare_coupons`). A fixed price when no coupon contribution touches the period: one lookup per Board, never
+        cached."""
+        cache = self.db.info.setdefault("ml_coupon_line_aportes", {})
+        period = (desde, hasta)
+        aportes = cache.get(period)
+        if aportes is None:
+            try:
+                aportes = line_aportes(self.db, *period)
+            except SQLAlchemyError:
+                logger.exception("coupon line aportes failed for %s..%s", *period)
+                self.compare_coupons = False
+                aportes = {}
+            if aportes:
+                cache[period] = aportes
+        return aportes
 
     def _tp_mlas(self) -> Any:
         """The MLAs whose CURRENT publication is in the TP store group (`mlas_in_stores`)."""
@@ -3122,7 +3161,7 @@ class Board:
             sell["sell_out_remanente"] = remanente.monto_ars
         return sell
 
-    def remanente(self) -> Optional[Remanente]:
+    def remanente(self, desde: Optional[date] = None, hasta: Optional[date] = None) -> Optional[Remanente]:
         """What the monto total campaigns ending in the period add to the totals with no row to carry it
         (sell-in-sell-out T26b2, owner: "Está bien que sume al total"; `resumen.remanentes`): their "Asignado sin
         ventas" and "Sin asignar", once per campaign, on its `fecha_hasta`, in ARS. None with `sell_in_out` OFF.
@@ -3133,7 +3172,7 @@ class Board:
         and drops the others'. On canal=ml a PM scope also narrows the amount: only the "Asignado sin ventas" of the
         products the PM sees, and the "Sin asignar" (no product's) only of a campaign whose whole reach they see, so one PM
         never sees another brand's money. One statement when no campaign ends in the period, never one per
-        campaign."""
+        campaign. `desde` / `hasta`: another period's (the comparison's), the board's own by default."""
         if not self.sell:
             return None
         items = None
@@ -3150,7 +3189,7 @@ class Board:
                 if self.scope_pairs
                 else false()
             )
-        return remanentes(self.db, self.f.date_from, self.f.date_to, items, visibles=visibles)
+        return remanentes(self.db, desde or self.f.date_from, hasta or self.f.date_to, items, visibles=visibles)
 
     # ── the leaves of the whole tree: one row per (path, product), for the CSV ──
 
@@ -3345,6 +3384,12 @@ class Board:
                 return None
             return cents(value) - cents(before)
 
+        cupones = {}
+        if self.cupones:
+            cupones["cupon_costo"] = self._coupon_cost(joined, fp)
+            if cupones["cupon_costo"] or totals["cupon_aportes"]:
+                cupones.update(self._coupon_extras(joined, fp))
+
         return Kpis(
             units=int(totals["units"]),
             gross=dec(totals["gross"]),
@@ -3373,10 +3418,33 @@ class Board:
             gross_net=dec(totals["gross_net"]) if self.net else None,
             prev_gross_net=dec(totals["prev_gross_net"]) if self.net else None,
             series_gross_net=s_net,
-            cupon_costo=self._coupon_cost(joined, fp) if self.cupones else None,
+            **cupones,
             **self._tp_of(totals),
             **self._sell_of(totals, self.remanente()),
         )
+
+    def _coupon_extras(self, joined: Any, fp: Any) -> Dict[str, Optional[Decimal]]:
+        """For the KPIs of a period with coupons: what the comparison period's sell out (its monto total remainder
+        included) and aportes add, made like the period's own, and, with "Costos TP", the period's aportes of the TP
+        operations. The comparison's are left out without `compare_coupons`, or when some aportes could not be read. ONE
+        statement over the board's lines, plus `remanente`'s."""
+        L, f = self.lines, self.f
+
+        def total(name: str, start: date, end: date) -> Any:
+            return func.sum(case((L.c.day.between(self._day(start), self._day(end)), L.c[name]), else_=0))
+
+        names = ("sell_out", "m_sell_out", "cupon_aportes", "m_cupon_aportes")
+        sums = [total(name, self.prev_from, self.prev_to).label(f"prev_{name}") for name in names]
+        if self.tp:
+            sums.append(total("tp_cupon_aportes", f.date_from, f.date_to).label("tp_cupon_aportes"))
+        query = select(*sums).select_from(joined).join(L, and_(L.c.product == fp.c.product, L.c.mla == fp.c.mla))
+        extras = {name: cents(value) for name, value in self.db.execute(query).mappings().one().items()}
+        if not self.compare_coupons:
+            return {name: value for name, value in extras.items() if not name.startswith("prev_")}
+        remanente = self.remanente(self.prev_from, self.prev_to)
+        if remanente is not None:
+            extras["prev_sell_out"] += remanente.monto_ars
+        return extras
 
     def _operations(self, joined: Any, fp: Any, days: int) -> Tuple[int, int, List[int]]:
         """Operations of the period, of the comparison period and per day of the period: the packs or lone orders

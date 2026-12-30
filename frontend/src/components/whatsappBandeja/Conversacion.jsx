@@ -17,6 +17,10 @@ import InfoMensaje from './InfoMensaje';
 import { LIVE_CHANNEL, TAB_ID, catchUpParams, mergeMessages } from './live';
 import { useLiveReader } from './useLiveReader';
 import { ESTADOS, claveDia, dia, esTarjeta, fechaHora, hora, iniciales, motivo, nombreMedia, telefono, titulo } from './formato';
+import { CoverNote } from './lend/LendChats';
+import { leftByText, lentNote } from './lend/texts';
+import { useLoanEnd } from './lend/useLoanEnd';
+import lendStyles from './lend/LendChats.module.css';
 import styles from './WhatsappBandeja.module.css';
 
 const POR_PAGINA = 50;
@@ -105,6 +109,7 @@ function Burbuja({ m, entra, onEditar, onCitar, onReenviar, onInfo }) {
           )}
         </>
       )}
+      {m.via_linea && <span className={lendStyles.via}>{leftByText(m.via_linea)}</span>}
       <span className={styles.pie}>
         {m.editado && !m.eliminado && <span className={styles.editado}>Editado</span>}
         <time dateTime={m.ts}>{hora(m.ts)}</time>
@@ -277,6 +282,7 @@ export default function Conversacion({ chatId, ahora, fila = null, onCambio, onV
     try {
       if (ids.length) entrar((await pedir({ message_ids: ids.join(','), limit: CATCH_UP_LIMIT })).items);
       if (!resync) return;
+      if (detalle?.prestamo) recargarDetalle(); // the loan may have changed: whether, and from which number, I answer
       let params = { ...catchUpParams(vigentes.current), limit: CATCH_UP_LIMIT };
       for (;;) {
         const data = await pedir(params);
@@ -301,6 +307,8 @@ export default function Conversacion({ chatId, ahora, fila = null, onCambio, onV
     },
     { onOpen: () => vivo.current.resync() },
   );
+
+  useLoanEnd([detalle?.prestamo?.hasta], () => vivo.current.resync()); // ended with the chat open: it closes
 
   // What a message changes in the header (waiting, closing buttons) follows the chat's row, which the live list already
   // asked for. Its link and state stay as `recargar` left them: a row read just before an unlink must not undo it.
@@ -407,6 +415,7 @@ export default function Conversacion({ chatId, ahora, fila = null, onCambio, onV
   const chat = detalle?.chat;
   const estado = chat && (ESTADOS[chat.estado] || ESTADOS.pendiente);
   const puedeResponder = detalle?.puede_responder === true;
+  const porOtraLinea = detalle?.prestamo?.otra_linea === true; // this chat's messages are not in that line: no edit, no quote
   const ultimoVisto = mensajes.length > 0 ? Math.max(...mensajes.map((m) => m.id)) : null;
   const infoMensaje = info != null && mensajes.find((m) => m.id === info); // the live one: its times arrive while open
   return (
@@ -517,8 +526,8 @@ export default function Conversacion({ chatId, ahora, fila = null, onCambio, onV
               <Burbuja
                 m={m}
                 entra={entrantes.has(m.id)}
-                onEditar={puedeResponder && !guardando && Date.parse(m.editable_hasta) > reloj.getTime() ? setEdicion : null}
-                onCitar={puedeResponder && !guardando ? citar : null}
+                onEditar={puedeResponder && !porOtraLinea && !guardando && Date.parse(m.editable_hasta) > reloj.getTime() ? setEdicion : null}
+                onCitar={puedeResponder && !porOtraLinea && !guardando ? citar : null}
                 onReenviar={puedeResponder && !esTarjeta(m) ? setReenviar : null}
                 onInfo={(elegido) => setInfo(elegido.id)}
               />
@@ -552,6 +561,7 @@ export default function Conversacion({ chatId, ahora, fila = null, onCambio, onV
             onIncierto={releer}
           />
         )}
+        {puedeResponder && detalle.prestamo && <CoverNote loan={detalle.prestamo} />}
         {detalle &&
           (puedeResponder ? (
             <Redactor
@@ -571,7 +581,7 @@ export default function Conversacion({ chatId, ahora, fila = null, onCambio, onV
           ) : (
             <footer className={styles.redactor}>
               <p className={styles.redactorNota}>
-                <Lock size={12} aria-hidden="true" /> No podés responder desde esta línea.
+                <Lock size={12} aria-hidden="true" /> {detalle.prestamo ? lentNote(detalle.prestamo) : 'No podés responder desde esta línea.'}
               </p>
             </footer>
           ))}

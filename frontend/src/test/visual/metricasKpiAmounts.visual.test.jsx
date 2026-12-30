@@ -40,6 +40,8 @@ const withCoupons = (kpis, { total, sellOut, aportes, markups }) => ({
     a_cargo_nuestro: A_CARGO,
     total_gauss: total + sellOut + aportes,
     markup_pct: markups[2],
+    total_gauss_delta_pct: 1234.5,
+    markup_delta_pp: 12.4,
   },
 });
 
@@ -51,8 +53,22 @@ const VIEWS = {
     kpis: (month) => ({
       ...withCoupons(kpisOf(BOARD_RESPONSE.kpis, month), month),
       ads: ADS_KPIS,
-      total_tp: { value: month.total, incompletos: 26 },
+      total_tp: { value: month.total, incompletos: 26, con_cupones: month.total + month.aportes },
     }),
+  },
+  // The TP-Link user's: its own total and markup with coupons, no sell out.
+  'tp-solo': {
+    canal: 'ml',
+    tpSolo: true,
+    kpis: (month) => {
+      const { total_gauss: _gauss, sell_in_out: _sell, cupones: _cupones, ...own } = kpisOf(BOARD_RESPONSE.kpis, month);
+      return {
+        ...own,
+        costo_tp: month.cost,
+        total_tp: { value: month.total, incompletos: 26, con_cupones: month.total + month.aportes },
+        cupones_tp: { cupon_aportes: month.aportes, a_cargo_nuestro: A_CARGO, markup_pct: month.markups[1], markup_delta_pp: 12.4 },
+      };
+    },
   },
   todo: {
     canal: 'todo',
@@ -106,7 +122,7 @@ const cut = (strip) =>
   });
 
 describe('Métricas KPI cards with a real month (visual)', () => {
-  for (const [view, { canal, kpis }] of Object.entries(VIEWS)) {
+  for (const [view, { canal, kpis, tpSolo = false }] of Object.entries(VIEWS)) {
     for (const [name, month] of Object.entries(MONTHS)) {
       it(`${view}, ${name}: every amount whole, on one line and inside its card`, async () => {
         setTheme('light');
@@ -116,7 +132,7 @@ describe('Métricas KPI cards with a real month (visual)', () => {
           await page.viewport(width, height);
           const screen = await render(
             <div data-shell style={{ padding: `16px ${sidebar === 'none' ? 12 : 24}px 16px ${LEFT[sidebar]}` }}>
-              <MetricasKpiStrip kpis={kpis(month)} canSeeMargin groupBy="product" canal={canal} />
+              <MetricasKpiStrip kpis={kpis(month)} canSeeMargin groupBy="product" canal={canal} tpSolo={tpSolo} />
             </div>,
           );
           const strip = document.querySelector('section[aria-label="Indicadores del período"]');

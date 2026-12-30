@@ -45,6 +45,7 @@ from app.services import crm_llamadas
 from app.services import crm_nuevos_clientes as nuevos
 from app.services import crm_mail_conversaciones as mail
 from app.services import crm_whatsapp_conversaciones as whatsapp
+from app.services.whatsapp_covers import spans
 
 MAX_DIAS = 93
 DIAS_CORRECCION = 7  # rolling window for loading or correcting a past day (owner 10/12)
@@ -199,22 +200,34 @@ def sin_atribuir(db: Session, llamadas: list[crm_llamadas.Llamada]) -> list[dict
 
 
 def _chats_clasificados(
-    db: Session, usuario_ids: list[int], desde: date, hasta: date, chat_ids: list[int]
-) -> dict[tuple[int, int, date], str]:
-    """The mark of each (seller, chat, day) of the range that has one: a class shows only to the seller who set it; a
-    closing mark (`CIERRES`, shared with the WhatsApp inbox) shows to whichever seller the chat is on, so it is keyed
-    by (chat, day) under seller 0."""
+    db: Session, usuario_ids: list[int], desde: date, hasta: date, chats: list[whatsapp.Conversacion]
+) -> tuple[dict[tuple[int, int, date], str], dict[tuple[int, int, date], str]]:
+    """(classes, closing marks) of the range's (seller, chat, day): a class shows only to the seller who set it; a
+    closing mark (`CIERRES`, shared with the WhatsApp inbox) shows to whichever seller the chat is on that day."""
     if not usuario_ids:
-        return {}
+        return {}, {}
     cierres = db.execute(
-        select(CrmClasificacion.whatsapp_chat_id, CrmClasificacion.fecha, CrmClasificacion.tipo).where(
+        select(
+            CrmClasificacion.whatsapp_chat_id,
+            CrmClasificacion.fecha,
+            CrmClasificacion.tipo,
+            CrmClasificacion.clasificado_at,
+        ).where(
             CrmClasificacion.origen == WHATSAPP,
             CrmClasificacion.tipo.in_(CIERRES),
-            CrmClasificacion.fecha.between(desde, hasta),
-            CrmClasificacion.whatsapp_chat_id.in_(chat_ids),
+            or_(
+                CrmClasificacion.fecha.between(desde, hasta),
+                CrmClasificacion.fecha.in_({c.dia_cierre for c in chats if c.dia_cierre}),
+            ),
+            CrmClasificacion.whatsapp_chat_id.in_({c.whatsapp_chat_id for c in chats}),
         )
     )
-    marcas = {(0, chat_id, fecha): tipo for chat_id, fecha, tipo in cierres}
+    del_dia = {(chat_id, fecha): (tipo, cuando) for chat_id, fecha, tipo, cuando in cierres}
+    marcas = {}
+    for c in chats:
+        tipo, cuando = del_dia.get((c.whatsapp_chat_id, c.fecha_cierre), (None, None))
+        if tipo is not None and c.vale_cierre(cuando):
+            marcas[(c.usuario_id, c.whatsapp_chat_id, c.fecha)] = tipo
     filas = db.execute(
         select(
             CrmClasificacion.usuario_id,
@@ -227,7 +240,8 @@ def _chats_clasificados(
             CrmClasificacion.fecha.between(desde, hasta),
         )
     )
-    return marcas | {(usuario_id, chat_id, fecha): tipo for usuario_id, chat_id, fecha, tipo in filas if tipo in TIPOS}
+    clases = {(usuario_id, chat_id, fecha): tipo for usuario_id, chat_id, fecha, tipo in filas if tipo in TIPOS}
+    return clases, marcas
 
 
 @dataclass(frozen=True)
@@ -289,7 +303,7 @@ class _Derivados:
         self.clases_chats: dict[tuple[int, date], Counter[str]] = {}
         self.nuevos, self.conversiones_clientes = nuevos.conteo(nuevos.primeras_compras(db, desde, hasta))
         chats = whatsapp.conversaciones(db, usuario_ids, desde, hasta)
-        clasificados = _chats_clasificados(db, usuario_ids, desde, hasta, sorted({c.whatsapp_chat_id for c in chats}))
+        clases, cierres = _chats_clasificados(db, usuario_ids, desde, hasta, chats)
         hilos = mail.conversaciones(db, usuario_ids, desde, hasta)
         cierres_mail = cierres_de_mail(db, [c.mail_id for c in hilos])
         self.conversaciones: Counter[tuple[int, date]] = Counter()
@@ -311,8 +325,8 @@ class _Derivados:
         # until answered or marked `no_correspondia` (owner L5).
         for c in chats:
             clave = (c.usuario_id, c.fecha)
-            clase = clasificados.get((c.usuario_id, c.whatsapp_chat_id, c.fecha))
-            estado = estado_chat(c, la_que_vale(c, clase, clasificados.get((0, c.whatsapp_chat_id, c.fecha))))
+            item = (c.usuario_id, c.whatsapp_chat_id, c.fecha)
+            estado = estado_chat(c, la_que_vale(c, clases.get(item), cierres.get(item)))
             if estado.tipo in CONTADOR_DE_TIPO:
                 self.clases_chats.setdefault(clave, Counter())[estado.tipo] += 1
             self.conversaciones[clave] += 1
@@ -433,13 +447,15 @@ def guardar_dia(db: Session, usuario_id: int, fecha: date, datos: dict[str, Any]
 
 def _vendedores(db: Session, desde: date, hasta: date, usuario_id: int | None) -> list[Usuario]:
     """One user when `usuario_id` is given; otherwise the active users linked to a GBP vendedor plus anyone who loaded
-    a day in the range."""
+    a day in the range or covered a colleague's chats in it (what they had pending shows somewhere)."""
     consulta = select(Usuario)
     if usuario_id is not None:
         consulta = consulta.where(Usuario.id == usuario_id)
     else:
         cargaron = select(CrmActividadDiaria.usuario_id).where(CrmActividadDiaria.fecha.between(desde, hasta))
-        consulta = consulta.where(or_(Usuario.activo.is_(True) & Usuario.sm_id.isnot(None), Usuario.id.in_(cargaron)))
+        cubrieron = {t.user_id for t in spans(db, *limites(desde, hasta))}
+        vendedor = Usuario.activo.is_(True) & Usuario.sm_id.isnot(None)
+        consulta = consulta.where(or_(vendedor, Usuario.id.in_(cargaron), Usuario.id.in_(cubrieron)))
     return list(db.execute(consulta.order_by(Usuario.nombre, Usuario.id)).scalars())
 
 

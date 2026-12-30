@@ -5,7 +5,7 @@ Two new tables; no existing data changes. Runs with `lock_timeout = '5s'` (as 20
 `text_variables` and `mail_templates` for a moment.
 
 Revision ID: 20270231_mail_text_values
-Revises: 20270227_whatsapp_quick_replies
+Revises: 20270230_whatsapp_lend_chats
 """
 
 from typing import Sequence, Union
@@ -14,7 +14,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "20270231_mail_text_values"
-down_revision: Union[str, None] = "20270227_whatsapp_quick_replies"
+down_revision: Union[str, None] = "20270230_whatsapp_lend_chats"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

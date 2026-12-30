@@ -1,6 +1,8 @@
 import { Building2, Clock, FileText, Image, Link2, MapPin, Search, User, UserCheck, Volume2 } from 'lucide-react';
 import { EtiquetaChip } from './Carpetas';
 import { ESTADOS, FUENTES, cuando, esTarjeta, espera, etiquetaCierre, iniciales, nombreMedia, telefono, titulo } from './formato';
+import { LentButton } from './lend/LendChats';
+import { lentChip } from './lend/texts';
 import styles from './WhatsappBandeja.module.css';
 
 const FILTROS = [
@@ -86,6 +88,7 @@ function Fila({ chat, elegido, onElegir, ahora, conLinea, etiqueta, onEtiqueta }
                 {espera(chat.sin_responder_desde, ahora)}
               </span>
             )}
+            {chat.prestado && <span className={`${styles.chip} ${styles.tono_info}`}>{lentChip(chat)}</span>}
             {conLinea && <span className={styles.chipLinea}>{chat.linea}</span>}
           </span>
           <span className={styles.vendedor}>
@@ -198,6 +201,7 @@ export default function ChatLista({
             </button>
             );
           })}
+          <LentButton />
         </div>
         {/* Flags filter the list whether or not a folder is chosen (owner L7.2); global flags first. */}
         {etiquetas.length > 0 && (
