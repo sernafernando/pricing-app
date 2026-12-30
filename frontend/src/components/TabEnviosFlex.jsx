@@ -871,7 +871,7 @@ export default function TabEnviosFlex({ operador = null, fecha = '', envio = '' 
       setEtiquetas(prev =>
         prev.map(e =>
           e.shipping_id === shippingId
-            ? { ...e, costo_override: costo, costo_envio: costo ?? e.costo_envio }
+            ? { ...e, costo_override: costo, costo_envio: costo ?? e.costo_envio, costo_si_se_cobra: costo ?? e.costo_si_se_cobra }
             : e
         )
       );
@@ -2938,7 +2938,7 @@ export default function TabEnviosFlex({ operador = null, fecha = '', envio = '' 
                     {puedeVerCostos && (
                       <td
                         className={`${e.costo_envio != null ? styles.cellCosto : styles.cellMuted} ${e.costo_override != null && !noSeCobra(e) ? styles.cellCostoOverride : ''} ${noSeCobra(e) ? '' : styles.cellCostoEditable}`}
-                        data-tap=""
+                        data-tap={noSeCobra(e) ? undefined : ''}
                         onClick={() => {
                           if (!noSeCobra(e) && editandoCosto !== e.shipping_id && !actualizando.has(e.shipping_id)) {
                             iniciarEdicionCosto(e.shipping_id, e.costo_override ?? e.costo_envio);

@@ -27,3 +27,4 @@ Tests: `handoffs/run_tests.sh backend|frontend <files>` on CT109; full suites in
 - L2 (30/12) Orchestrator: the rule will feed automatic invoices and credit notes in Odoo: S11.
 - Risk: items 1, 3 and 4 (stored money, shared resolvers, triggers): independent verifier before the review.
 - L3 (30/12) For PR 2, not here: RMA stores ML's claims and returns (`rma_claims_ml`; `seriales_claims.py:471`, `/v2/claims/{id}/returns`): check them before guessing units from the amount. Having no RMA is NOT enough to call a product lost.
+- L4 (30/12) Independent verifier: S1-S11 PASS, no blockers; 1201 existing tests and the new ones green. Two screen details fixed with a RED test each (cost edited by hand then ticked again; dead tap on the phone). Advisory, from before: the payments trigger does not watch `transaction_amount`.

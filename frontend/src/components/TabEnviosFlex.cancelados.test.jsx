@@ -94,6 +94,27 @@ describe('Envíos Flex: cancelled and not delivered', () => {
     expect(screen.queryByPlaceholderText('Vacío = auto')).toBeNull();
   });
 
+  it('a cost edited by hand is the one that comes back when it is unticked and ticked again', async () => {
+    abrir();
+    fireEvent.click(within(await fila(VISITADO)).getByText('$4.280'));
+    const costo = await screen.findByPlaceholderText('Vacío = auto');
+    fireEvent.change(costo, { target: { value: '6000' } });
+    fireEvent.keyDown(costo, { key: 'Enter' });
+    await waitFor(async () => expect(within(await fila(VISITADO)).getByText('$6.000')).toBeInTheDocument());
+    for (const total of ['$0', '$6.000']) {
+      await waitFor(async () => expect(await tilde(VISITADO)).toBeEnabled());
+      fireEvent.click(await tilde(VISITADO));
+      await waitFor(async () => expect(within(await fila(VISITADO)).getByText(total)).toBeInTheDocument());
+    }
+  });
+
+  it('on the phone the $0 opens the row, as any cell with nothing to edit', async () => {
+    abrir();
+    const celda = async (envio) => (await tilde(envio)).closest('td');
+    expect(await celda(SIN_VISITA)).not.toHaveAttribute('data-tap');
+    expect(await celda(VISITADO)).toHaveAttribute('data-tap');
+  });
+
   it('says where the answer comes from', async () => {
     api.get.mockImplementation(async (url) => (url.startsWith('/etiquetas-envio?') ? {
       data: [VISITADO, { ...SIN_VISITA, visita_cobrada_at: '2026-12-29T12:05:00-03:00', visita_cobrada_usuario_nombre: 'Persona Admin' }],
