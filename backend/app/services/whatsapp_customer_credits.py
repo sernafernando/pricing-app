@@ -275,6 +275,12 @@ def mark_replacements(documents: list[Document]) -> None:
             and (d.ct is None or note.ct is None or d.ct > note.ct)
             and (not d.sales or d.sales & old.sales)  # else it is of another sale
         ]
+        new.sort(key=lambda d: (d.day, d.ct or 0))
+        if len(new) > 1 and new[0].credited and new[0].notes:
+            # Credited too before the next one came: that one replaces it, not `old`.
+            last = max((n.day, n.ct or 0) for n in new[0].notes)
+            if last < (new[1].day, new[1].ct or 0):
+                new = new[:1]
         if len(new) == 1:
             found[id(new[0])] = new[0]
             claims[id(new[0])].append(old)

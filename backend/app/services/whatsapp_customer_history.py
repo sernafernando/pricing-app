@@ -43,6 +43,7 @@ from sqlalchemy import and_, exists, func, or_, select, true
 from sqlalchemy.orm import Session, aliased, selectinload
 
 from app.models.commercial_transaction import CommercialTransaction
+from app.models.item_transaction import ItemTransaction
 from app.models.mercadolibre_order_detail import MercadoLibreOrderDetail
 from app.models.mercadolibre_order_header import MercadoLibreOrderHeader
 from app.models.mercadolibre_user_data import MercadoLibreUserData
@@ -302,14 +303,27 @@ class _Reading:
         """The customer may have a Mercado Libre invoice whose sale is not in our copy."""
         if "ml" not in self.allowed.sources:
             return False
-        T, H = CommercialTransaction, MercadoLibreOrderHeader
+        T, H, I, O = CommercialTransaction, MercadoLibreOrderHeader, ItemTransaction, SaleOrderHeader
         in_copy = exists().where(H.mlo_id == T.mlo_id, H.comp_id == T.comp_id)
+        by_line = exists().where(
+            I.comp_id == T.comp_id, I.ct_transaction == T.ct_transaction, I.it_note2.like("%Orden#%")
+        )
+        by_order = exists().where(
+            O.comp_id == T.comp_id,
+            O.soh_id == T.ct_soh_id,
+            O.bra_id == T.ct_soh_bra_id,
+            O.soh_id > 0,
+            or_(O.mlo_id > 0, func.coalesce(O.soh_mlid, "") != ""),
+        )
         invoices = exists().where(
             T.comp_id == COMP_ID,
             T.cust_id == self.cust_id,
             T.sd_id == 1,
             T.borrado_en_gbp_at.is_(None),
-            or_(and_(T.mlo_id > 0, ~in_copy), and_(func.coalesce(T.mlo_id, 0) <= 0, T.df_id.in_(DF_SERIES_ML))),
+            or_(
+                and_(T.mlo_id > 0, ~in_copy),
+                and_(func.coalesce(T.mlo_id, 0) <= 0, or_(T.df_id.in_(DF_SERIES_ML), by_line, by_order)),
+            ),
         )
         return bool(self.db.scalar(select(invoices)))
 
@@ -398,6 +412,8 @@ class _Reading:
         for source in ("ml", "tn"):
             if any(sale.startswith(source) for sale in invoice.sales):
                 return source if source in self.allowed.sources else None
+        if self._marked and _follows(invoice):
+            return self.source_of(invoice.replaces)
         # Por fuera leaves it out (an excluded seller, or credited by a note of another series): only for who sees all.
         return "fuera" if not invoice.operations and self._sees_all_fuera else None
 
@@ -432,18 +448,28 @@ class _Reading:
         return list(invoices.values()), [n for n in notes if n.invoice is None]
 
     @cached_property
-    def replacing(self) -> dict[int, credits.Document]:
-        """The invoices, by `id`, that repeat one this user sees credited in full."""
+    def _marked(self) -> list[credits.Document]:
+        """Every document, once the invoices that replace another one know it."""
         documents = [*self.documents, *self.credited_elsewhere]
         credits.mark_replacements(documents)
-        return {id(d): d for d in documents if d.replaces is not None and self.source_of(d.replaces) is not None}
+        return documents
+
+    @cached_property
+    def replacing(self) -> dict[int, credits.Document]:
+        """The invoices, by `id`, that repeat one this user sees credited in full."""
+        return {id(d): d for d in self._marked if d.replaces is not None and self.source_of(d.replaces) is not None}
+
+
+def _follows(invoice: credits.Document) -> bool:
+    """It replaces another invoice and no source has it: it goes with that one."""
+    return invoice.replaces is not None and not invoice.operations and not invoice.sales
 
 
 def _again(r: _Reading, invoices: Iterable[credits.Document]) -> list[credits.Document]:
     """The invoices that replace any of these and that no source has (por fuera excludes some sellers): they go with the
     one they replace, or the purchase would vanish from the history."""
     old = {id(d) for d in invoices}
-    return [d for d in r.replacing.values() if id(d.replaces) in old and not d.operations and not d.sales]
+    return [d for d in r.replacing.values() if id(d.replaces) in old and _follows(d)]
 
 
 def _fuera(r: _Reading) -> list[Row]:
@@ -468,12 +494,20 @@ def _fuera(r: _Reading) -> list[Row]:
 
     def seen(d: Optional[credits.Document]) -> tuple[Optional[date], Decimal]:
         """The day and the amount por fuera adds of an invoice."""
+        if d is not None and placed.get(id(d)):
+            return d.day, d.total
         found = [r.fuera[operation] for operation in (d.operations & r.fuera.keys() if d else ())]
         return max((row.day for row in found), default=None), sum((row.amount for row in found), Decimal(0))
 
-    for d in invoices:
-        counted = shown(d, tags=(_credit_tag(d),), credited=d.credited)
-        if not counted:
+    placed: dict[int, bool] = {}  # by `id`, whether it adds only for the invoice it replaces
+
+    def place(d: credits.Document, follows: bool = False) -> None:
+        placed[id(d)] = follows
+        counted = follows or shown(d, tags=(_credit_tag(d),), credited=d.credited)
+        if follows:
+            row = _invoice_row(d, sums=True)
+            added.append(replace(row, detail=(_replaces(d),), tags=(*row.tags, _REINVOICED)))
+        elif not counted:
             added.append(replace(_invoice_row(d, sums=False), void=True))
         here = [n for n in d.notes if r.notes[id(n)][0] == "fuera"]
         day, amount = seen(d)
@@ -483,7 +517,11 @@ def _fuera(r: _Reading) -> list[Row]:
                 added.append(replace(_note_row(n, sums=counted), **changes))
         if counted:
             for new in _again(r, [d]):
-                added.append(replace(_invoice_row(new, sums=True), detail=(_replaces(new),), tags=(_REINVOICED,)))
+                place(new, follows=True)
+
+    for d in sorted(invoices, key=_follows):  # first the replaced ones, which bring the others
+        if id(d) not in placed:
+            place(d)
     spent: dict[int, Decimal] = defaultdict(Decimal)
     for n in alone:
         day, amount = seen(n.likely)
@@ -675,11 +713,12 @@ def _by_sale(r: _Reading, source: Source, credited: list[credits.Document]) -> l
         seen.add(id(first))
         group = [first]
         for d in group:  # it grows while there are more
-            for other in (o for sale in d.sales for o in of_sale[sale]):
+            before = [d.replaces] if id(d) in r.replacing and _follows(d) else []
+            for other in (*(o for sale in d.sales for o in of_sale[sale]), *_again(r, [d]), *before):
                 if id(other) not in seen:
                     seen.add(id(other))
                     group.append(other)
-        groups.append(group + _again(r, group))
+        groups.append(group)
     return groups
 
 

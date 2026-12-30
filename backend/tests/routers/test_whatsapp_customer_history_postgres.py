@@ -795,6 +795,26 @@ class TestCreditNotes:
         grant("fuera")
         assert _panel(ask, "ml", "fuera") == (1000.0, 1)
 
+    @pytest.mark.parametrize("source", ["ml", "fuera"])
+    @pytest.mark.parametrize(
+        "credited,again,total,purchases", [("300", 0, 700.0, 1), ("1000", 0, 0.0, 0), ("1000", 1, 1000.0, 1)]
+    )
+    def test_a_new_invoice_with_its_own_note(self, db, ask, grant, source, credited, again, total, purchases):
+        """Invoiced, credited, invoiced again, credited again, and a third time: por fuera has only the first one."""
+        grant("ml", "fuera")
+        n = _ml(db, invoice_to=None) if source == "ml" else None
+        _gbp(db, 7001, date(2026, 11, 16), "1000", mlo_id=n)
+        if source == "fuera":
+            _in_por_fuera(db, 7001, date(2026, 11, 16), "1000")
+        _gbp(db, 7002, date(2026, 11, 17), "1000", "Nc")
+        _gbp(db, 7003, date(2026, 11, 17), "1000")
+        _gbp(db, 7004, date(2026, 11, 18), credited, "Nc")
+        if again:
+            _gbp(db, 7005, date(2026, 11, 18), "1000")
+        assert _panel(ask, "ml", "fuera") == (total, purchases)
+        titles = [r["title"] for s in ("ml", "fuera") for r in ask(s)["rows"]]
+        assert len(titles) == len(set(titles)) == 4 + again
+
     def test_a_new_por_fuera_invoice_that_it_leaves_out_too(self, db, ask, grant):
         grant("fuera")
         _gbp(db, 7001, OCT_16, "1210")
@@ -1110,6 +1130,14 @@ class TestCreditNotes:
         grant("ml")
         for ct in (7001, 7002):
             _gbp(db, ct, date(2025, 2, 3), "500", mlo_id=999)
+        assert _summary(ask("ml")) == (1000.0, 1, "2025-02-03")
+
+    def test_one_that_only_its_line_names_is_added_too(self, db, ask, grant):
+        """Neither `mlo_id` nor a Mercado Libre series."""
+        grant("ml")
+        _gbp(db, 7001, date(2025, 2, 3), "1000", items=(1,), df_id=105)
+        db.query(ItemTransaction).one().it_note2 = "Orden#2000000000000999"
+        db.flush()
         assert _summary(ask("ml")) == (1000.0, 1, "2025-02-03")
 
     def test_one_that_mercado_libre_gave_back_is_not_added(self, db, ask, grant):
