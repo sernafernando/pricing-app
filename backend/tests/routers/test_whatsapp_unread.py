@@ -10,6 +10,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from app.models.cliente_contacto import ClienteVendedor
+from app.models.rol import Rol
 from app.models.tb_customer import TBCustomer
 from app.models.whatsapp import WhatsappAccesoCliente, WhatsappMessage
 from app.models.whatsapp_unread import WhatsappUnreadStart
@@ -309,13 +310,16 @@ def test_who_gets_or_loses_an_access_is_told_at_once_with_no_chat_named(
     db.add(TBCustomer(comp_id=1, cust_id=100, cust_name="CLIENTE UNO"))
     db.flush()
     quien = gente["comun"]
+    grant_permiso(db.get(Rol, quien.rol_id), "whatsapp.responder")
     datos = {"usuario_id": quien.id, "cust_id": 100, "phone_id": escena["de_beto"].phone_id}
     r = client.post("/api/whatsapp/accesos", json=datos, headers=auth_headers)
     assert r.status_code == 201, r.text
     told = (live.CHANNEL, {"resync": True}, quien.id)
-    assert avisos == [told]
+    # And the line's own seller: what waits for an answer moved between the two.
+    sellers = [(live.CHANNEL, {"resync": True}, gente[k].id) for k in ("beto", "beto_bis", "sin_permiso")]
+    assert sorted(avisos, key=lambda a: a[2]) == sorted([told, *sellers], key=lambda a: a[2])
     url = f"/api/whatsapp/accesos/{r.json()['id']}"
     assert client.delete(url, headers=auth_headers).status_code == 204
-    assert avisos == [told, told]
+    assert sorted(avisos, key=lambda a: a[2]) == sorted([told, *sellers] * 2, key=lambda a: a[2])
     assert client.delete(url, headers=auth_headers).status_code == 409
-    assert avisos == [told, told]
+    assert len(avisos) == 8
