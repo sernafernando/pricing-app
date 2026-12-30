@@ -28,9 +28,17 @@ def _user(name: str) -> sa.Column:
     return sa.Column(name, sa.Integer(), sa.ForeignKey("usuarios.id", ondelete="RESTRICT"), nullable=True)
 
 
-def upgrade() -> None:
+def _wait_little() -> None:
     op.execute("SELECT set_config('cancelled_parcels.lock_timeout_previous', current_setting('lock_timeout'), true)")
     op.execute("SELECT set_config('lock_timeout', '5s', true)")
+
+
+def _as_before() -> None:
+    op.execute("SELECT set_config('lock_timeout', current_setting('cancelled_parcels.lock_timeout_previous'), true)")
+
+
+def upgrade() -> None:
+    _wait_little()
     op.create_table(
         TABLE,
         sa.Column("id", sa.Integer(), primary_key=True),
@@ -74,8 +82,11 @@ def upgrade() -> None:
     )
     op.create_index("ix_cancelled_parcel_marks_shipping_id", TABLE, ["shipping_id"])
     op.create_index("ix_cancelled_parcel_marks_from_id", TABLE, ["from_id"])
-    op.execute("SELECT set_config('lock_timeout', current_setting('cancelled_parcels.lock_timeout_previous'), true)")
+    _as_before()
 
 
 def downgrade() -> None:
+    # Its foreign keys need `usuarios` too.
+    _wait_little()
     op.drop_table(TABLE)
+    _as_before()

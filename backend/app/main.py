@@ -66,6 +66,7 @@ from app.api.endpoints import (
     codigos_postales,
     logisticas,
     logisticas_zonas,
+    cancelled_in_transit,
     etiquetas_envio,
     config_operaciones,
     preparacion_etiquetas_ml,
@@ -481,6 +482,7 @@ app.include_router(equipos.router, prefix="/api", tags=["equipos"])
 app.include_router(codigos_postales.router, prefix="/api", tags=["codigos-postales"])
 app.include_router(logisticas.router, prefix="/api", tags=["logisticas"])
 app.include_router(logisticas_zonas.router, prefix="/api", tags=["logisticas"])
+app.include_router(cancelled_in_transit.router, prefix="/api", tags=["cancelled-in-transit"])
 app.include_router(etiquetas_envio.router, prefix="/api", tags=["etiquetas-envio"])
 app.include_router(config_operaciones.router, prefix="/api", tags=["config-operaciones"])
 app.include_router(preparacion_etiquetas_ml.router, prefix="/api", tags=["preparacion-etiquetas-ml"])

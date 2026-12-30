@@ -892,6 +892,13 @@ LECTURA.update(
             _FLEX,
             requiere=_PREPARACION,
         ),
+        # backend: seguimiento_envios.ver. screen: Seguimiento de envíos > Canceladas en viaje tab.
+        "logistica_canceladas_en_viaje": Entrada(
+            "/api/cancelled-in-transit",
+            "Logística",
+            "Cancelled parcels the messenger has to bring back: waiting, returned or lost, with their serials",
+            ("seguimiento_envios.ver",),
+        ),
         # backend: login only. screen: Pedidos pendientes (export) tab; the pedidos-simple filters have no screen (A1).
         "logistica_pedidos_local_estadisticas": Entrada(
             "/api/pedidos-local/estadisticas", "Logística", "Local order totals", _EXPORT, requiere=_PREPARACION

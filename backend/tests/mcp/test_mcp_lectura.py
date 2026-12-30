@@ -675,6 +675,7 @@ LOGISTICA_GATES = {
     "logistica_etiquetas_envio_estadisticas_por_dia": (("envios_flex.ver",), PREP),
     "logistica_etiquetas_envio_lotes": (("envios_flex.ver",), PREP),
     "logistica_etiquetas_envio_items": (("envios_flex.ver",), PREP),
+    "logistica_canceladas_en_viaje": (("seguimiento_envios.ver",), ()),
     "logistica_pedidos_local_estadisticas": (("pedidos.ver_pendientes",), PREP),
     "logistica_pedidos_local_provincias": (("pedidos.ver_pendientes",), PREP),
     "logistica_pedidos_local_vendedores": (("pedidos.ver_pendientes",), PREP),
