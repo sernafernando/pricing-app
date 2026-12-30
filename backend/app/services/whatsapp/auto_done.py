@@ -1,7 +1,7 @@
 """Marks a chat "Listo (no requiere respuesta)" by itself when the customer only closed the conversation (owner 30/12).
 
-After a message is stored: when we had answered, our last messages asked nothing and everything the customer wrote
-since is a closing (`closing.is_closing`), the chat takes the mark Mi día and the inbox share, set by the user
+After a message is stored: when we had answered, our last messages asked and promised nothing and everything the
+customer wrote since is a closing (`closing.is_closing`), the chat takes the mark Mi día and the inbox share, set by the user
 "sistema". Whatever they write later reopens the chat, by the inbox's own rule, and a message that is not a closing also
 removes the mark (it may have been written before it).
 
@@ -25,7 +25,7 @@ from app.models.crm_clasificacion import NO_CORRESPONDIA, WHATSAPP, CrmClasifica
 from app.models.whatsapp import WhatsappChat, WhatsappMessage
 from app.services import crm_actividad as actividad
 from app.services.crm_clasificaciones import _ahora_de_la_base, _tomar_chat, auditar_cierre, fila_del_chat
-from app.services.whatsapp.closing import asks, is_closing
+from app.services.whatsapp.closing import is_closing, leaves_pending
 from app.services.whatsapp.live import Changes
 from app.services.whatsapp_accesos import oculto_familiar
 from app.services.whatsapp_bandeja import _cierre_vigente, desde_chats
@@ -135,7 +135,8 @@ def _applied_at(db: Session, chat: WhatsappChat) -> datetime:
 
 
 def _only_closed(db: Session, chat: WhatsappChat) -> bool:
-    """Everything the customer wrote since our last message is a closing, and what we wrote before it asked nothing."""
+    """Everything the customer wrote since our last message is a closing, and what we wrote before asked and
+    promised nothing."""
     theirs = db.scalars(
         select(M)
         .where(M.chat_id == chat.id, M.from_me.is_(False), M.ts >= chat.last_outbound_at)
@@ -149,10 +150,12 @@ def _only_closed(db: Session, chat: WhatsappChat) -> bool:
         .order_by(M.ts.desc())
         .limit(1)
     )
-    ours = select(M.body).where(M.chat_id == chat.id, M.from_me.is_(True), M.ts <= chat.last_outbound_at)
+    ours = select(M.kind, M.body, M.media_mimetype).where(
+        M.chat_id == chat.id, M.from_me.is_(True), M.ts <= chat.last_outbound_at
+    )
     if before is not None:
         ours = ours.where(M.ts >= before)
-    return not any(asks(body) for body in db.scalars(ours.order_by(M.ts.desc()).limit(MAX_MESSAGES)))
+    return not any(leaves_pending(m) for m in db.execute(ours.order_by(M.ts.desc()).limit(MAX_MESSAGES)))
 
 
 def _markable(db: Session, chat_id: int) -> bool:

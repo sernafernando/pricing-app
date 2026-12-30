@@ -13,5 +13,5 @@
 ## Para tener en cuenta
 
 - Cuentan "gracias", "ok", "dale", "perfecto" y parecidos, un 👍 y los stickers, si el cliente no escribió nada más.
-- No se marca si lo último que le preguntaste espera una respuesta, si mandó una foto o un audio, ni si ese día ya clasificaste el chat en Mi día.
+- No se marca si lo último que le mandaste fue una pregunta, la promesa de una respuesta ("averiguo y te aviso"), un audio o un video sin texto, si el cliente mandó una foto o un audio, ni si ese día ya clasificaste el chat en Mi día.
 - Vale para los mensajes nuevos. Los chats anteriores quedan como están.

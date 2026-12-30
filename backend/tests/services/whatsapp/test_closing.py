@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.services.whatsapp.closing import asks, is_closing
+from app.services.whatsapp.closing import asks, is_closing, promises
 
 
 def _message(body: str | None = None, kind: str = "conversation", **extra) -> SimpleNamespace:
@@ -92,3 +92,80 @@ def test_a_deleted_message_is_not() -> None:
 def test_asks() -> None:
     assert asks("¿Te lo reservo?") and asks("te lo reservo?") and asks("¿Te lo reservo")
     assert not asks("Sale $10") and not asks(None)
+
+
+@pytest.mark.parametrize(
+    "ours",
+    [
+        "decime si te lo reservo",
+        "Decime si querés que lo separe.",
+        "Tengo dos, DECIME CUÁL preferís",
+        "decinos cuántos necesitás",
+        "Me decís si te sirve",
+        "dígame si lo factura a la empresa",
+        "Cuando puedas confirmame si lo pasás a buscar",
+        "avisame\nY decime  si te lo mando",
+    ],
+)
+def test_we_also_ask_without_a_question_sign(ours) -> None:
+    """Owner 30/12: "decime si..." is a question of ours."""
+    assert asks(ours)
+
+
+@pytest.mark.parametrize(
+    "ours", ["Sale $10", "Como me dijiste, si llueve no sale", "Cualquier duda decime", "te confirmo si hay"]
+)
+def test_what_only_resembles_it_asks_nothing(ours) -> None:
+    assert not asks(ours)
+
+
+@pytest.mark.parametrize(
+    "ours",
+    [
+        "Dejame averiguar y te aviso",
+        "Déjame consultarlo con el depósito",
+        "Ahí averiguo",
+        "Lo consulto y te digo",
+        "Te aviso apenas llegue",
+        "te confirmo a la tarde",
+        "Le confirmamos mañana",
+        "Me fijo y te escribo",
+        "Estoy chequeando el stock",
+        "Voy a preguntar",
+        "Tengo que verificarlo",
+        "En breve le respondemos",
+        "En un rato te paso el precio",
+        "Ya te mando la cotización",
+        "Te lo paso cuando lo tenga",
+        "Dame un minuto",
+        "Esperame que lo veo",
+        "A la brevedad te contactamos",
+    ],
+)
+def test_a_text_of_ours_that_promises_an_answer(ours) -> None:
+    assert promises(ours)
+
+
+@pytest.mark.parametrize(
+    "ours",
+    [
+        None,
+        "",
+        "Sale $10",
+        "Sí, hay stock",
+        "Sale mañana",
+        "Te paso el precio: $10",
+        "Te mando la factura",
+        "Cualquier cosa avisame",
+        "Cualquier duda podés consultar por acá",
+        "¡Gracias a vos! Que tengas buen día",
+        "El pedido ya fue despachado",
+        "Ya está confirmado",
+    ],
+)
+def test_an_answer_of_ours_promises_nothing(ours) -> None:
+    assert not promises(ours)
+
+
+def test_quoting_a_promise_of_ours_is_not_a_closing() -> None:
+    assert not is_closing(_message("dale", reply_to_body="Te averiguo y te aviso"))

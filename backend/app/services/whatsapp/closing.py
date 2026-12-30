@@ -10,6 +10,7 @@ from typing import Any, Optional
 
 TEXT_KINDS = frozenset({"conversation", "extendedTextMessage"})
 STICKER = "stickerMessage"
+_SPOKEN = frozenset({"audioMessage", "videoMessage", "ptvMessage"})
 # Not here on purpose: "listo" and "ya está" may say "I already paid", "sí" answers something.
 _WORDS = (
     "muchisimas gracias|muchas gracias|mil gracias|gracias|okey|okay|oka|ok|dale|perfecto|genial|buenisimo|"
@@ -22,9 +23,49 @@ _EMOJI_LOOK = re.compile("[\U0001f3fb-\U0001f3ff\ufe0f\u200d]")
 _SIGNS = re.compile(r"[\s.,;:!¡()*_~\"'-]+")  # not "?": a question never closes
 _STRETCHED = re.compile(r"([a-z])\1{2,}")  # "graciasss", "okkk"
 
+# What we wrote, over the plain text (`_words_of`). "decime si te lo reservo" asks without a sign (owner 30/12).
+ASKING = (
+    r"\b(decime|decinos|digame|diganos|me decis|nos decis|me dice|nos dice|contame|contanos|confirmame|confirmanos)"
+    r" (si|que|cual|cuales|cuando|cuanto|cuantos|cuanta|cuantas|como|donde|quien)\b"
+)
+# A promise of an answer: "dejame averiguar y te aviso". Wide on purpose: in doubt the chat stays pending.
+PROMISING = (
+    r"\b(dejame|dejanos|esperame|esperanos|aguardame|aguardanos|bancame|aguantame|dame un|danos un"
+    r"|averiguo|averiguamos|averiguando|consulto|consultamos|consultando|pregunto|preguntamos|preguntando"
+    r"|chequeo|chequeamos|chequeando|verifico|verificamos|verificando|reviso|revisamos|revisando"
+    r"|aviso|avisamos|avisare|confirmo|confirmamos|confirmare|respondo|respondemos|contesto|contestamos"
+    r"|me fijo|nos fijamos|en un rato|en un ratito|en breve|a la brevedad"
+    r"|(voy a|vamos a|tengo que|tenemos que|estamos por|estoy por) "
+    r"(averiguar|consultar|preguntar|chequear|verificar|revisar|avisar|confirmar|ver|fijar)"
+    r"(me|te|le|lo|la|los|las|nos)*"
+    r"|(ya|ahora|ahi|luego|despues) (te|le|les) ((lo|la|los|las) )?"
+    r"(paso|pasamos|mando|mandamos|envio|enviamos|digo|decimos|escribo|escribimos|llamo|llamamos|cotizo|cotizamos)"
+    r"|(te|le|les|se) ((lo|la|los|las) )?"
+    r"(paso|pasamos|mando|mandamos|envio|enviamos|digo|decimos|escribo|escribimos|llamo|llamamos|cotizo|cotizamos)"
+    r" (en cuanto|cuando|apenas|ni bien|luego|despues|mas tarde|en un))\b"
+)
+_ASKING, _PROMISING = re.compile(ASKING), re.compile(PROMISING)
+
+
+def _words_of(text: str) -> str:
+    return _SIGNS.sub(" ", _plain(text))
+
 
 def asks(text: Optional[str]) -> bool:
-    return bool(text) and ("?" in text or "¿" in text)
+    return bool(text) and ("?" in text or "¿" in text or _ASKING.search(_words_of(text)) is not None)
+
+
+def promises(text: Optional[str]) -> bool:
+    """Whether a text of ours says that an answer is still to come."""
+    return bool(text) and _PROMISING.search(_words_of(text)) is not None
+
+
+def leaves_pending(message: Any) -> bool:
+    """Whether after this message of ours a "gracias" closes nothing: it asks, it promises an answer, or nobody can
+    tell (an audio or a video without text)."""
+    if message.body:
+        return asks(message.body) or promises(message.body)
+    return message.kind in _SPOKEN or (message.media_mimetype or "").startswith(("audio/", "video/"))
 
 
 def _plain(text: str) -> str:
@@ -34,7 +75,7 @@ def _plain(text: str) -> str:
 
 def is_closing(message: Any) -> bool:
     """`message`: a stored message of the customer (or anything with its fields)."""
-    if message.revoked_at is not None or asks(message.reply_to_body):
+    if message.revoked_at is not None or asks(message.reply_to_body) or promises(message.reply_to_body):
         return False
     if message.kind == STICKER:
         return True

@@ -134,7 +134,7 @@ def test_ok_thanks_and_a_sticker_are_marked(db, chat, system):
 
 
 @pytest.mark.parametrize("closing", [("dale", "conversation"), (None, "stickerMessage")])
-@pytest.mark.parametrize("ours", [["¿Te lo reservo?"], ["¿Te lo reservo?", "Sale $10"]])
+@pytest.mark.parametrize("ours", [["¿Te lo reservo?"], ["¿Te lo reservo?", "Sale $10"], ["decime si te lo reservo"]])
 def test_an_answer_to_our_question_is_not_marked(db, chat, system, ours, closing):
     """ "¿te lo reservo?" -> "dale" confirms a purchase, also with one more message of ours right after the question."""
     _write(db, chat, "hola", 20)
@@ -142,6 +142,55 @@ def test_an_answer_to_our_question_is_not_marked(db, chat, system, ours, closing
         _write(db, chat, text, 10 - i, from_me=True)
     _review(db, _write(db, chat, closing[0], 5, kind=closing[1]))
     assert _mark(db, chat) is None
+
+
+@pytest.mark.parametrize("closing", [("dale, gracias", "conversation"), (None, "stickerMessage")])
+@pytest.mark.parametrize("ours", [["Dejame averiguar y te aviso"], ["Te confirmo en un rato", "Que tengas buen día"]])
+def test_after_a_promise_of_ours_it_stays_pending(db, chat, system, ours, closing):
+    """Owner 30/12: "dejalo en sin responder". We still owe the answer."""
+    _write(db, chat, "¿tenés stock?", 20)
+    for i, text in enumerate(ours):
+        _write(db, chat, text, 10 - i, from_me=True)
+    _review(db, _write(db, chat, closing[0], 5, kind=closing[1]))
+    assert _mark(db, chat) is None
+
+
+def test_a_promise_the_customer_already_answered_does_not_stop_the_next_closing(db, chat, system):
+    _write(db, chat, "Dejame averiguar y te aviso", 20, from_me=True)
+    _review(db, _write(db, chat, "dale", 15))
+    assert _mark(db, chat) is None
+    _write(db, chat, "Sí, hay stock: sale $10", 10, from_me=True)
+    _review(db, _write(db, chat, "gracias", 5))
+    assert _closed_by_system(db, chat, system)
+
+
+@pytest.mark.parametrize(
+    "ours",
+    [
+        {"kind": "audioMessage"},
+        {"kind": "videoMessage"},
+        {"kind": "ptvMessage"},
+        {"kind": "viewOnceMessage", "media_mimetype": "audio/ogg; codecs=opus"},
+    ],
+)
+@pytest.mark.parametrize("then", [[], ["Sale $10"]])
+def test_after_an_audio_or_a_video_of_ours_without_text_it_is_not_marked(db, chat, system, ours, then):
+    """Nobody can tell whether it asked something: in doubt the chat stays pending."""
+    _write(db, chat, "hola", 20)
+    _write(db, chat, None, 10, from_me=True, has_media=True, **ours)
+    for text in then:
+        _write(db, chat, text, 9, from_me=True)
+    _review(db, _write(db, chat, "dale", 5))
+    assert _mark(db, chat) is None
+
+
+@pytest.mark.parametrize(
+    "ours", [("videoMessage", "Así queda instalado"), ("imageMessage", None), ("documentMessage", None)]
+)
+def test_after_a_video_with_text_a_photo_or_a_file_of_ours_it_is_marked(db, chat, system, ours):
+    _write(db, chat, ours[1], 10, from_me=True, kind=ours[0], has_media=True)
+    _review(db, _write(db, chat, "gracias", 5))
+    assert _closed_by_system(db, chat, system)
 
 
 def test_a_question_the_customer_already_answered_does_not_stop_it(db, chat, system):
