@@ -1,0 +1,26 @@
+# A sale given back through a claim shows its real loss (Total Gauss and Métricas)
+Branch `fix/claims-in-total-gauss`, stacked on #2974 (`feat/flex-cancelled-shipping-tick`). One PR, `size:exception`. Tests: `../../handoffs/run_tests.sh backend|frontend <FILES>` (CT109); full suites in CI.
+Diagnosis and measures: `handoffs/ml-billing-flex-400.md`.
+
+## Specs
+- S1 Which sales: `cancelled`, refunded in full, not covered by ML and shipment `delivered`, in every mode. ML writes "cancelled" on a sale returned after a claim; it stops being 0. Not delivered stays as in #2974.
+- S2 «Ya debería restarse los claims del total gauss»: its Total Gauss is what ML kept, minus our Flex logistics, minus ML's return charge, minus the product when it is lost (S5). A Flex cost not known yet = provisional, never 0.
+- S3 ML's return charge: `ml_billing_charges` sub type `CDSD` less `BDSD`, by the sale it is linked to, without IVA (/1.21). Its own line. Also for a partial return («y las devoluciones parciales se tienen en cuenta o no?»). A charge or reversal that arrives later recomputes its sale. Only from the billing, so Mercado Pago's own movement never counts twice.
+- S4 "ML gave us the money" = a payment with `status_detail` `bpp_covered` (proven by gbs with Mercado Pago's report), never the claim's flag or text. That payment counts as not refunded: the net is `net_received_amount` with its fees whole, and the sale is an ordinary sale in every screen, Métricas included. The flag and the net go in TOGETHER.
+- S5 «1 Sí, a menos que ml nos haya dado el dinero, tal como dijiste o que lo cubra la mensajería si es flex.»: a product that did not come back is a loss at its frozen cost, unless it is on its way, S4, or the messenger covers it (hand mark of "Canceladas en viaje", not built yet). It needs PROOF that it did not come back: having no RMA is not proof.
+- S6 «2 y Sí.»: the loss also lowers the Total Gauss of Métricas, on the sale's day and product, with no units and no gross: it is not a sale, and sell in / sell out must not consume units for it. The average markup does not change.
+- S7 Every sale of the rule already stored is recomputed by a script: counts by default, `--apply` enqueues; it also writes the S4 flag of stored orders. Prod only with the owner's OK, asked apart.
+- S8 One rule: `situacion_de_venta`, with a test per case (#2974 S11). Help and novedad in this PR.
+
+## Tasks
+- [ ] T1 ML-covered payments count as not refunded (S4): flag (piconf's 7143b09bf) + net - inline
+- [ ] T2 Returned after delivery: the normal chain, not 0 (S1, S2, S8) - inline
+- [ ] T3 ML's return charge: line and triggers (S3) - inline
+- [ ] T4 Métricas: loss lines without units (S6) - inline
+- [ ] T5 Lost product, from the proof Pricing stores (S5) - inline
+- [ ] T6 Script (S7), help, novedad, label in the sale's panel (S8) - inline
+
+## Log
+- L1 (30/12) Orchestrator: "PR 2 queda sin pendientes: arrancalo, apilado sobre #2974 si hace falta." / "toma el commit de piconf 7143b09bf (...) y que entre JUNTO con el monto neto; la marca sola haria mostrar el costo entero como perdida. Revisa que mas lee covered_by_marketplace (Metricas incluida). Volver a marcar las ventas guardadas = script, se pide aparte."
+- Readers of `covered_by_marketplace`: Métricas `_is_a_sale` (sale lines, last sales, so sell in / sell out / ads too), Ventas ML status filter and badge (`cancelled_ml_covered`), `compute.py`, `flex_cancelado.py` and its trigger. All want the same answer: a covered sale IS a sale.
+- Risk: items 1, 3 and 4 (stored money, shared resolvers, triggers): independent verifier before the review.
