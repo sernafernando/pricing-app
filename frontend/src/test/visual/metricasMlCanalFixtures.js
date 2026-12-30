@@ -211,7 +211,7 @@ export const TODO_BOARD_RESPONSE = {
       total_gauss: 35587450.6,
       markup_pct: 21.2,
     },
-    cupones: { cupon_aportes: 410000, cupon_costo: 410000, a_cargo_nuestro: null, total_gauss: 35997450.6, markup_pct: 21.4 },
+    cupones: { cupon_aportes: 410000, cupon_costo: 410000, a_cargo_nuestro: null, total_gauss: 35997450.6, markup_pct: 21.4, total_gauss_delta_pct: 1.9, markup_delta_pp: -0.8 },
     venta_desconocida_lineas: 3,
     fuera: FUERA_EXTRAS,
     por_canal: {

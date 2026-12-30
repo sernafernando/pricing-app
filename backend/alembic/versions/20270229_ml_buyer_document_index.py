@@ -2,7 +2,7 @@
 without them each search reads every buyer and every sale.
 
 Revision ID: 20270229_ml_buyer_document_index
-Revises: 20270228_customer_phone_index
+Revises: 20270230_whatsapp_lend_chats
 
 - The two document fields of a buyer, and the buyer of a sale.
 - CONCURRENTLY, because the syncs keep writing both tables: hence `autocommit_block()` and a revision of its own.
@@ -22,7 +22,7 @@ from alembic import op
 
 # revision identifiers, used by Alembic.
 revision: str = "20270229_ml_buyer_document_index"
-down_revision: Union[str, None] = "20270228_customer_phone_index"
+down_revision: Union[str, None] = "20270230_whatsapp_lend_chats"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

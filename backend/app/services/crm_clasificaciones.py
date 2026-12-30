@@ -12,7 +12,7 @@ from __future__ import annotations
 from datetime import UTC, date, datetime, timedelta
 from typing import Any, Callable
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -28,16 +28,22 @@ from app.services import crm_whatsapp_conversaciones as whatsapp
 from app.services.crm_llamadas import LlamadaDelDia
 
 
-def fila_del_chat(db: Session, chat_id: int, fecha: date, *, cierre: bool) -> CrmClasificacion | None:
-    """The chat's closing mark of that day (`cierre`), or its class: it may have both, one row each."""
+def fila_del_chat(
+    db: Session, chat_id: int, fecha: date, *, cierre: bool, usuario_id: int | None = None
+) -> CrmClasificacion | None:
+    """The chat's closing mark of that day (`cierre`), or its class: it may have both, one row each. A chat lent that day
+    may have a class of each seller: `usuario_id` says whose; without it, the first one (whether there is any)."""
     es_cierre = CrmClasificacion.tipo.in_(CIERRES)
     return db.scalars(
-        select(CrmClasificacion).where(
+        select(CrmClasificacion)
+        .where(
             CrmClasificacion.whatsapp_chat_id == chat_id,
             CrmClasificacion.fecha == fecha,
             es_cierre if cierre else ~es_cierre,
+            *([CrmClasificacion.usuario_id == usuario_id] if usuario_id is not None else []),
         )
-    ).one_or_none()
+        .order_by(CrmClasificacion.id)
+    ).first()
 
 
 def _clase_de(clase: CrmClasificacion | None, cust_id: int | None = None) -> dict[str, Any]:
@@ -130,15 +136,26 @@ def items(db: Session, usuario_id: int, fecha: date) -> dict[str, Any]:
     # The seller's own class of each chat, and its mark whoever set it (it may come from the WhatsApp inbox).
     clases: dict[int, CrmClasificacion] = {}
     cierres: dict[int, CrmClasificacion] = {}
+    de = {c.whatsapp_chat_id: c for c in chats}
     if chats:
         for fila in db.scalars(
             select(CrmClasificacion).where(
                 CrmClasificacion.whatsapp_chat_id.in_([c.whatsapp_chat_id for c in chats]),
-                CrmClasificacion.fecha == fecha,
-                or_(CrmClasificacion.tipo.in_(CIERRES), CrmClasificacion.usuario_id == usuario_id),
+                or_(
+                    and_(CrmClasificacion.fecha == fecha, CrmClasificacion.usuario_id == usuario_id),
+                    and_(
+                        CrmClasificacion.tipo.in_(CIERRES),
+                        CrmClasificacion.fecha.in_({fecha} | {c.fecha_cierre for c in chats}),
+                    ),
+                ),
             )
         ):
-            (cierres if fila.tipo in CIERRES else clases)[fila.whatsapp_chat_id] = fila
+            if fila.tipo not in CIERRES:
+                clases[fila.whatsapp_chat_id] = fila
+            elif de[fila.whatsapp_chat_id].fecha_cierre == fila.fecha and de[fila.whatsapp_chat_id].vale_cierre(
+                fila.clasificado_at
+            ):
+                cierres[fila.whatsapp_chat_id] = fila
     sistema = _sistema(db) if chats else None
     hilos = mail.conversaciones(db, [usuario_id], fecha, fecha)
     por_hilo = {
@@ -251,6 +268,7 @@ def clasificar(
         raise actividad.ActividadError(422, "Solo un chat sin responder se cierra")
     if origen == MAIL:
         return _cerrar_mail(db, usuario_id, fecha, item_id, tipo, actor=actor)
+    dia = fecha  # the row's
     if origen == LLAMADA:
         llamada = next((x for x in _llamadas_del_dia(db, usuario_id, fecha) if x.id == item_id), None)
         if llamada is None:
@@ -271,6 +289,7 @@ def clasificar(
         )
         if conversacion is None:
             raise _no_esta()
+        dia = fecha if conversacion.tuvo_respuesta else conversacion.fecha_cierre
         if tipo in CIERRES and conversacion.tuvo_respuesta:
             raise actividad.ActividadError(422, "Solo un chat sin responder se cierra")
         if tipo is not None and tipo not in CIERRES and not conversacion.tuvo_respuesta:
@@ -278,39 +297,42 @@ def clasificar(
 
         def buscar() -> CrmClasificacion | None:
             # An unanswered chat takes the mark, an answered one the class: the other row is never touched.
-            return fila_del_chat(db, item_id, fecha, cierre=not conversacion.tuvo_respuesta)
+            if conversacion.tuvo_respuesta:
+                return fila_del_chat(db, item_id, fecha, cierre=False, usuario_id=usuario_id)
+            return fila_del_chat(db, item_id, dia, cierre=True)
 
         def item(clase: CrmClasificacion | None) -> dict[str, Any]:
             if clase is None and not conversacion.tuvo_respuesta:  # the mark is off: it shows its class, if any
-                clase = fila_del_chat(db, item_id, fecha, cierre=False)
-                clase = clase if clase is not None and clase.usuario_id == usuario_id else None
+                clase = fila_del_chat(db, item_id, fecha, cierre=False, usuario_id=usuario_id)
             return _item_chat(conversacion, clase, sistema)
 
         sistema = _sistema(db)
         cust_id = cust_id if cust_id is not None else conversacion.cust_id  # the chat's linked customer by default
         antes_de_tomarlo = _ultimo_del_cliente(db, item_id)
         _tomar_chat(db, item_id)
+        if conversacion.prestamo_terminado and not conversacion.tuvo_respuesta and buscar() is not None:
+            raise actividad.ActividadError(422, "El préstamo de este chat ya terminó: su cierre no se puede cambiar")
         if tipo in CIERRES:  # a message that was being stored at this very moment
             _rechazar_si_llego_otro(db, item_id, fecha, antes_de_tomarlo)
 
     if tipo is None:
         clase = buscar()
         if clase is not None:
-            _auditar(db, actor, usuario_id, origen, item_id, fecha, clase.tipo, None)
+            _auditar(db, actor, usuario_id, origen, item_id, dia, clase.tipo, None)
             db.delete(clase)
             db.commit()
         return item(None)
 
     def nueva() -> CrmClasificacion:
         referencia = {"anura_llamada_id": item_id} if origen == LLAMADA else {"whatsapp_chat_id": item_id}
-        return CrmClasificacion(usuario_id=usuario_id, fecha=fecha, origen=origen, tipo=tipo, **referencia)
+        return CrmClasificacion(usuario_id=usuario_id, fecha=dia, origen=origen, tipo=tipo, **referencia)
 
     previa = buscar()
     antes = previa.tipo if previa is not None else None
     clase = _guardar(db, buscar, nueva)
-    _auditar(db, actor, usuario_id, origen, item_id, fecha, antes, tipo)
+    _auditar(db, actor, usuario_id, origen, item_id, dia, antes, tipo)
     # The current owner of the item and its day; the audit keeps who classified it and when.
-    clase.usuario_id, clase.fecha, clase.tipo, clase.cust_id = usuario_id, fecha, tipo, cust_id
+    clase.usuario_id, clase.fecha, clase.tipo, clase.cust_id = usuario_id, dia, tipo, cust_id
     clase.clasificado_por, clase.clasificado_at = actor, _ahora_de_la_base(db)
     db.commit()
     return item(clase)

@@ -3,7 +3,7 @@
 Owner (corrected 2026-12-11): "hoy ya los restamos los cupones en cada operación, el problema es los cupones que nos
 pagan y esos hay que sumarlos". Total Gauss already has the seller-funded coupon taken off; "Total Gauss c/ SO y cupones" =
 Total Gauss + the coupon campaigns' aportes (income: they ADD), its markup from it. Profit figures: present
-only with `ml_metricas.ver_ganancia`, never for `tplink.solo`; "Costos TP" composes (a TP operation's profit is its
+only with `ml_metricas.ver_ganancia`; `tplink.solo` has its own, over Total TP; "Costos TP" composes (a TP operation's profit is its
 TP one, the aporte added to it).
 
 Real data end to end: a seller coupon campaign of 10 %, a sale whose seller-funded coupon it takes and a live 50 %
@@ -26,6 +26,7 @@ from app.models.ml_orders_ops import MlOrderItemOps
 from app.models.ml_order_metrics import MlOrderMetrics
 from app.models.ml_payments import MlPaymentCharge
 from app.models.ml_tienda_oficial import MlTiendaOficial
+from app.models.permiso import Permiso, RolPermisoBase
 from app.services.ml_ventas_desglose.iva import CONCEPTO_CUPON_VENDEDOR, descomponer_neto
 from tests.integration.test_ml_metricas_board_router import (  # noqa: F401 -- fixtures
     URL,
@@ -35,6 +36,7 @@ from tests.integration.test_ml_metricas_board_router import (  # noqa: F401 -- f
     _pub,
     bg_sessions,
 )
+from app.services.ml_daily_metrics import visibilidad
 from tests.integration import test_ml_metricas_board_sell_in_out_router as sell_seed
 from tests.integration.test_ml_metricas_board_tplink_solo_router import _all_keys
 from tests.services.ml_daily_metrics.seed import Line, seed_sale
@@ -45,11 +47,11 @@ CAMPAIGN = 1996251
 PERIOD = {"date_from": "2026-09-01", "date_to": "2026-09-30"}
 
 
-def _sale(db, product, mla, tg, costo, *, coupon=None, costo_tp=None, total_tp=None) -> int:
-    """One unit sold for 200, approved on DIA; `coupon`: its seller-funded coupon, the payment's `coupon_fee` charge
+def _sale(db, product, mla, tg, costo, *, coupon=None, costo_tp=None, total_tp=None, dia=DIA) -> int:
+    """One unit sold for 200, approved on `dia`; `coupon`: its seller-funded coupon, the payment's `coupon_fee` charge
     (what ML bills the seller) and its coupon line."""
     order_id = next(_ORDER_IDS)
-    accredited = datetime.combine(DIA, datetime.min.time(), tzinfo=timezone.utc) + timedelta(hours=15)
+    accredited = datetime.combine(dia, datetime.min.time(), tzinfo=timezone.utc) + timedelta(hours=15)
     seed_sale(db, order_id, accredited, [Line(product, mla, 1, Decimal("200"))], tg=tg, costo=costo)
     if costo_tp is not None:
         metrics = db.get(MlOrderMetrics, order_id)
@@ -169,7 +171,28 @@ class TestWithTheProfitView:
             "markup_pct": 37.5,
             "cupon_costo": 20.0,
             "a_cargo_nuestro": 10.0,
+            # Nothing sold in the comparison period.
+            "total_gauss_delta_pct": None,
+            "markup_delta_pp": None,
         }
+
+    def test_the_change_compares_the_same_figure(self, client, admin_auth_headers, db) -> None:
+        _sale(db, 12, "MLA2", "60", "100", dia=DIA - timedelta(days=30))
+        db.commit()
+
+        kpis = _get(client, admin_auth_headers)["kpis"]
+        # 75 against 60 and 37.5 % against 60 %; without coupons it is 65 against 60.
+        assert (kpis["cupones"]["total_gauss_delta_pct"], kpis["cupones"]["markup_delta_pp"]) == (25.0, -22.5)
+        assert kpis["total_gauss"]["delta_pct"] == 8.3
+
+    def test_total_tp_adds_the_aportes_of_its_own_sales(self, client, admin_auth_headers, db) -> None:
+        # The same coupon on a sale of the Gauss store: its aporte is not Total TP's.
+        _sale(db, 12, "MLA2", "35", "100", coupon="20")
+        db.commit()
+
+        kpis = _get(client, admin_auth_headers, costos_tp="true")["kpis"]
+        assert kpis["cupones"]["cupon_aportes"] == 20.0
+        assert (kpis["total_tp"]["value"], kpis["total_tp"]["con_cupones"]) == (70.0, 80.0)
 
     @pytest.mark.parametrize(
         ("aporte_pct", "aportes", "a_cargo"),
@@ -292,6 +315,15 @@ class TestWithTheProfitView:
         )
 
 
+def test_the_changes_go_with_the_figure_they_are_of() -> None:
+    kpis = {"cupones": {"total_gauss_delta_pct": 1.5, "markup_delta_pp": 2.5}}
+    for permiso, left in (
+        (visibilidad.PERMISO_GANANCIA, {"total_gauss_delta_pct": None, "markup_delta_pp": 2.5}),
+        (visibilidad.PERMISO_MARKUP, {"total_gauss_delta_pct": 1.5, "markup_delta_pp": None}),
+    ):
+        assert visibilidad.ocultar(kpis, visibilidad.claves([permiso])) == {"cupones": left}
+
+
 class TestWithoutTheProfitView:
     @pytest.fixture(autouse=True)
     def _ver(self, db, rol_admin, cupones):
@@ -309,16 +341,98 @@ class TestWithoutTheProfitView:
             assert client.get(URL, params={"sort": sort}, headers=admin_auth_headers).status_code == 403
 
 
-def test_tplink_solo_never_gets_them(client, admin_auth_headers, db, rol_admin, cupones) -> None:
-    _grant(db, rol_admin, "ml_metricas.ver", "ml_metricas.ver_ganancia", "tplink.solo")
-    db.commit()
+class TestTplinkSolo:
+    """Owner 30/12 on the TP-Link user's view: "s.o no aplica está correcto pero cupones sí". Its coupon figures are over
+    Total TP, need the coupons' permission, and never carry nor let work out a Gauss figure or the sell out."""
 
-    body = _get(client, admin_auth_headers)
-    assert body["rows"] and "cupones" not in _all_keys(body)
-    header, _ = _csv(client, admin_auth_headers)
-    assert not {"Total Gauss c/ SO y cupones", "Markup c/ SO y cupones %"} & set(header)
-    for sort in ("total_gauss_cupones", "markup_cupones"):
-        assert client.get(URL, params={"sort": sort}, headers=admin_auth_headers).status_code == 422
+    @pytest.fixture(autouse=True)
+    def _solo(self, db, rol_admin, admin_user, cupones):
+        # 11 (the TP store): Total Gauss 30, Total TP 70 over 50, aporte 10; and a sell out it must never see.
+        sell_seed._USUARIO[0] = admin_user.id
+        ref = db.query(MlOrderItemOps.id).filter(MlOrderItemOps.item_id == "MLA1").scalar()
+        sell_seed._consumos(db, ref, sell_out=[(sell_seed._campana(db, "ARS"), "5.77", None)])
+        # No `ver_ganancia`: `tplink.solo` sees its own TP figures without it (`_viewer`).
+        _grant(db, rol_admin, "ml_metricas.ver", "tplink.solo")
+        db.commit()
+
+    @pytest.fixture()
+    def con_permiso(self, db, rol_admin):
+        _grant(db, rol_admin, "ml_ads.ver_cupones")
+        db.commit()
+
+    def test_the_strip_carries_its_own_coupon_figures(self, client, admin_auth_headers, con_permiso) -> None:
+        kpis = _get(client, admin_auth_headers)["kpis"]
+
+        # 70 + 10, over its cost of 50. No sell out in any of them.
+        assert kpis["total_tp"] == {"value": 70.0, "incompletos": 0, "con_cupones": 80.0}
+        assert kpis["cupones_tp"] == {
+            "cupon_aportes": 10.0,
+            "a_cargo_nuestro": 10.0,
+            "markup_pct": 160.0,
+            "markup_delta_pp": None,
+        }
+
+    def test_the_change_of_the_markup_compares_the_one_with_coupons(
+        self, client, admin_auth_headers, db, con_permiso
+    ) -> None:
+        _sale(db, 11, "MLA1", "20", "100", costo_tp="50", total_tp="60", dia=DIA - timedelta(days=30))
+        db.commit()
+
+        kpis = _get(client, admin_auth_headers)["kpis"]
+        assert kpis["cupones_tp"]["markup_delta_pp"] == 40.0  # 160 % against 120 %
+        assert kpis["markup"]["delta_pp"] == 20.0  # 140 % against 120 %
+
+    def test_says_the_same_as_total_tp_of_the_normal_view(
+        self, client, admin_auth_headers, db, rol_admin, con_permiso
+    ) -> None:
+        solo = _get(client, admin_auth_headers)["kpis"]["total_tp"]
+        permiso = db.query(Permiso).filter(Permiso.codigo == "tplink.solo").one()
+        db.query(RolPermisoBase).filter_by(rol_id=rol_admin.id, permiso_id=permiso.id).delete()
+        # The normal view needs it for "Costos TP".
+        _grant(db, rol_admin, "ml_metricas.ver_ganancia")
+        db.commit()
+
+        assert _get(client, admin_auth_headers, costos_tp="true")["kpis"]["total_tp"] == solo
+
+    def test_without_the_coupons_permission_nothing_changes(self, client, admin_auth_headers) -> None:
+        kpis = _get(client, admin_auth_headers)["kpis"]
+
+        assert kpis["total_tp"] == {"value": 70.0, "incompletos": 0}
+        assert "cupones_tp" not in kpis
+
+    def test_no_gauss_nor_sell_out_figure_leaks(self, client, admin_auth_headers, con_permiso) -> None:
+        for params in ({}, {"group_by": "publication"}, {"group_by": "group", "dimension": "tienda"}):
+            body = _get(client, admin_auth_headers, **params)
+            assert body["rows"]
+            denied = {
+                "cupones",
+                "total_gauss",
+                "sell_in_out",
+                "sell_out",
+                "costo_si",
+                "total_gauss_delta_pct",
+                "cupon_costo",
+            }
+            assert not denied & _all_keys(body)
+            # Total Gauss, with the aporte, with the sell out, with both, the sell out alone, and the other store's sale.
+            numbers = _numbers(body["kpis"]) | {n for row in body["rows"] for n in _numbers(row)}
+            assert not {30.0, 40.0, 35.77, 45.77, 5.77, 75.77, 85.77, 35.0, 65.0} & numbers
+
+    def test_the_rows_and_the_file_carry_none_and_no_coupon_sort(self, client, admin_auth_headers, con_permiso) -> None:
+        body = _get(client, admin_auth_headers)
+        assert body["rows"] and not {"cupones", "cupones_tp"} & {key for row in body["rows"] for key in _all_keys(row)}
+        header, _ = _csv(client, admin_auth_headers)
+        assert not [name for name in header if "cupones" in name or "SO" in name]
+        for sort in ("total_gauss_cupones", "markup_cupones"):
+            assert client.get(URL, params={"sort": sort}, headers=admin_auth_headers).status_code == 422
+
+
+def _numbers(value) -> set:
+    if isinstance(value, dict):
+        return {n for item in value.values() for n in _numbers(item)}
+    if isinstance(value, list):
+        return {n for item in value for n in _numbers(item)}
+    return {float(value)} if isinstance(value, (int, float)) and not isinstance(value, bool) else set()
 
 
 def _real_sale(db, product, mla, *, coupon_fee: str) -> int:

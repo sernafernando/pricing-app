@@ -16,6 +16,7 @@ import CustomerHistory from './CustomerHistory';
 import ProductosMencionados from './ProductosMencionados';
 import { useHistorySources } from './customerHistory';
 import { ESTADOS, cuando, fechaHora, motivo, telefono, titulo } from './formato';
+import { LendSection } from './lend/LendChats';
 import styles from './WhatsappBandeja.module.css';
 
 // The customer's calls are the Métricas "Clientes" data (por fuera), behind its own permission (plan F7).
@@ -508,6 +509,7 @@ export default function ClientePanel({ id, detalle, abierto, onCerrar, onCambio,
   // Our products the chat names (WhatsApp <-> producto): whoever reads the chat sees them, no product permission needed
   // (owner 2026-12-11); the backend answers them with the chat's own visibility and never a cost.
   const productos = <ProductosMencionados chatId={chat.chat_id} ahora={ahora} version={chat.ultimo_mensaje} />;
+  const prestar = detalle.puede_prestar && !familiar && <LendSection key={`${chat.phone_id}-${chat.cust_id}`} chat={chat} />;
   const cerrar = (
     <button type="button" className={styles.panelCerrar} aria-label="Cerrar panel del cliente" onClick={onCerrar}>
       <X size={18} aria-hidden="true" />
@@ -562,12 +564,14 @@ export default function ClientePanel({ id, detalle, abierto, onCerrar, onCambio,
             <div role="tabpanel" id={`${ids}-tabpanel`} aria-labelledby={`${ids}-tab-${activa}`}>
               {activa === 'historial' && historial}
               {activa === 'contacto' && contacto}
+              {activa === 'contacto' && prestar}
               {activa === 'chats' && (detalle.otros_chats.length ? otros : <p className={`${styles.panelNota} ${styles.panelSeccion}`}>Sin otros chats de este cliente.</p>)}
             </div>
           </>
         ) : (
           <>
             {sinVincular}
+            {prestar}
             {otros}
           </>
         )}
@@ -584,6 +588,7 @@ export default function ClientePanel({ id, detalle, abierto, onCerrar, onCambio,
       {cerrar}
       {cabecera}
       {contacto}
+      {prestar}
       {historial}
       {sinVincular}
       {productos}

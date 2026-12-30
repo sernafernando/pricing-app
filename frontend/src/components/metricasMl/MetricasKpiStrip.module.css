@@ -307,26 +307,16 @@
   white-space: nowrap;
 }
 
-/* The Cupones card: one small line per figure, label left and amount right. */
-.sellFigures {
+/* The Cupones card: at most two figures, each one big under its label. */
+.couponFigures,
+.couponFigure {
   display: flex;
   flex-direction: column;
-  gap: var(--spacing-xs);
 }
 
-.sellFigure {
-  display: flex;
-  justify-content: space-between;
-  align-items: baseline;
-  flex-wrap: wrap;
-  column-gap: var(--spacing-xs);
-}
-
-.sellFigure strong {
-  font-family: var(--font-mono);
-  font-size: min(var(--font-sm), 9cqi);
-  font-variant-numeric: tabular-nums;
-  color: var(--cf-text-primary);
+.couponFigures {
+  flex: 1;
+  gap: var(--spacing-sm);
 }
 
 /* canal=todo (vpf-metricas-canal-fe, mockup 1): the card's figure per channel, label left and amount right. */

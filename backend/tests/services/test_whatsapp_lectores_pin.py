@@ -29,6 +29,7 @@ PERMITIDOS = {
     "routers/crm_oportunidades.py": "CRM opportunities: shows the origin chat id only when bandeja.legibles (visible) allows it",
     "models/crm_clasificacion.py": "CRM item classes: a foreign key to the chat, reads no chat data",
     "models/whatsapp.py": "the models themselves",
+    "models/text_variable.py": "values changed in a chat: a foreign key to the chat, reads no chat data",
     "models/whatsapp_unread.py": "unread marks: a foreign key to the chat, reads no chat data",
     "models/whatsapp_carpetas.py": "folders and flags: a foreign key to the chat, reads no chat data",
     "routers/whatsapp_bandeja.py": "the inbox's cierre: reads the chat only after chat_legible (familiar out)",
