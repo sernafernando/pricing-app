@@ -100,14 +100,9 @@ class MlOrdersOps(Base):
     # real column, not a JSONB reach-in).
     payment_status = Column(String(20), nullable=True, index=True)
 
-    # Whether ML's Buyer Protection Programme covered a cancelled order's
-    # refund out of its own pocket (money still came in, despite the
-    # cancellation). NULLABLE WITH NO RELIABLE WRITER YET: this ingestion
-    # slice could not verify where this fact appears in the order payload
-    # (see `mapper.py`'s `map_order`) -- every row is written NULL for now
-    # rather than guessed. NULL and False are treated the
-    # same (falls through to plain `cancelled`), so this is a safe default
-    # until a follow-up slice fills it in.
+    # Whether ML refunded the buyer with its own money, so we kept ours: a payment with `status_detail`
+    # `bpp_covered` (`mapper.py::map_order`). It can be true in a sale that is not cancelled. NULL = no payment to
+    # look at, or a row not ingested again since this is written; read as False.
     covered_by_marketplace = Column(Boolean, nullable=True)
 
     tags = Column(JSONB, nullable=True)

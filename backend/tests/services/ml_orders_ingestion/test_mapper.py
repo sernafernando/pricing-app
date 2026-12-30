@@ -17,6 +17,8 @@ from __future__ import annotations
 
 from datetime import timezone
 
+import pytest
+
 from app.services.ml_orders_ingestion.mapper import (
     MappingError,
     OrderItemOpsDTO,
@@ -343,8 +345,7 @@ class TestVariationIdCoercion:
 
 class TestPaymentStatusAndCoveredByMarketplace:
     """ml-ventas-listado: `payment_status` (`payments[0].status`) and
-    `covered_by_marketplace` (currently always `None`, undetermined --
-    see `map_order`'s inline comment)."""
+    `covered_by_marketplace` (a payment with `status_detail` `bpp_covered`)."""
 
     def test_payment_status_read_from_first_payment(self) -> None:
         payload = {**FULL_ORDER_PAYLOAD, "payments": [{"status": "in_mediation"}, {"status": "approved"}]}
@@ -376,14 +377,23 @@ class TestPaymentStatusAndCoveredByMarketplace:
         assert not isinstance(result, MappingError)
         assert result.payment_status is None
 
-    def test_covered_by_marketplace_is_always_none(self) -> None:
-        """No verified field/tag exists for this yet -- see `map_order`'s
-        inline comment. This test pins the honest current behaviour so a
-        future slice that fills it in has to deliberately change this."""
-        result = map_order(FULL_ORDER_PAYLOAD)
+    @pytest.mark.parametrize(
+        "payments, covered",
+        [
+            ([{"status": "refunded", "status_detail": "bpp_covered"}], True),
+            ([{"status": "rejected"}, {"status": "refunded", "status_detail": "bpp_covered"}], True),
+            ([{"status": "refunded", "status_detail": "bpp_refunded"}], False),
+            ([{"status": "approved", "status_detail": "accredited"}], False),
+            (["not-a-dict"], False),
+            ([], None),
+            ("not-a-list", None),
+        ],
+    )
+    def test_ml_covered_it_only_when_a_payment_says_so(self, payments, covered) -> None:
+        result = map_order({**FULL_ORDER_PAYLOAD, "payments": payments})
 
         assert not isinstance(result, MappingError)
-        assert result.covered_by_marketplace is None
+        assert result.covered_by_marketplace is covered
 
 
 class TestUnknownPaymentStatusIsDropped:
