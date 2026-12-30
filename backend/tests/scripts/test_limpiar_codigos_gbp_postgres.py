@@ -242,6 +242,7 @@ def test_the_dry_run_shows_the_plan_and_writes_nothing(engine: Engine, db: Sessi
     assert _valores(db) == antes
     assert "Valores a limpiar: 4" in datos and "ml_ventas_metricas" not in datos
     assert f"{SUCIO!r} -> {EAN!r}" in datos
+    assert "--ventas --aplicar --codigo" in ventas and "--ventas" not in datos
     assert "Valores a limpiar: 5" in ventas and "tb_item" not in ventas
 
 
@@ -288,12 +289,41 @@ def test_it_refuses_a_plan_that_is_not_the_one_shown(db: Session) -> None:
     assert _valores(db) == antes
 
 
-def test_it_refuses_while_the_products_still_have_the_spaces(db: Session) -> None:
+def test_a_value_that_changes_while_it_writes_leaves_everything_as_it_was(db: Session, monkeypatch) -> None:
+    _datos(db, SUCIO)
+    antes, escribir = _valores(db), limpiar._escribir
+    monkeypatch.setattr(limpiar, "_escribir", lambda db, tabla, *a: tabla == "tb_item" and escribir(db, tabla, *a))
+
+    with pytest.raises(limpiar.NoSePuede, match="no se guardó nada"):
+        _aplicar(db, limpiar.DATOS)
+
+    assert _valores(db) == antes
+    assert (
+        db.scalar(
+            text(
+                "SELECT count(*) FROM pg_tables WHERE tablename LIKE 'codigos_gbp_backup_%'"
+                " AND schemaname = current_schema()"
+            )
+        )
+        == 0
+    )
+
+
+def test_a_code_of_only_spaces_ends_empty_like_in_the_syncs(db: Session) -> None:
+    _alta(db, "rma_caso_items", id=1, ean="   ")
+    _aplicar(db, limpiar.DATOS)
+    assert db.scalar(text("SELECT ean FROM rma_caso_items")) == ""
+
+
+def test_it_refuses_while_the_products_still_have_the_spaces(engine: Engine, db: Session, capsys) -> None:
     """The entry fix is not deployed, or the product sync has not run since: GBP's copy would get dirty again."""
     _datos(db, SUCIO)
     _alta(db, "productos_erp", item_id=501, codigo=SUCIO)
     antes = _valores(db)
 
+    limpiar.main([], sessionmaker(bind=engine))
+    salida = capsys.readouterr().out
+    assert "productos_erp todavía tiene 1" in salida and "--codigo" not in salida
     with pytest.raises(limpiar.NoSePuede, match="productos_erp"):
         _aplicar(db, limpiar.DATOS)
     assert _valores(db) == antes
@@ -306,21 +336,29 @@ def test_it_refuses_when_two_products_would_end_with_the_same_code(engine: Engin
 
     limpiar.main([], sessionmaker(bind=engine))
     salida = capsys.readouterr().out
-    assert "NO SE PUEDE APLICAR" in salida and "--codigo" not in salida
+    assert "TODAVÍA NO SE PUEDE APLICAR" in salida and "--codigo" not in salida
     with pytest.raises(limpiar.NoSePuede, match="repetidos"):
         _aplicar(db, limpiar.DATOS)
     assert _valores(db) == antes
 
 
 @pytest.mark.parametrize(
-    "tabla", ["ml_ventas_metricas", "codigos_gbp_backup_1; DROP TABLE x", f"codigos_gbp_backup_{'1' * 14}"]
+    "tabla", ["", "ml_ventas_metricas", "codigos_gbp_backup_1; DROP TABLE x", f"codigos_gbp_backup_{'1' * 14}"]
 )
 def test_the_undo_only_takes_a_copy_of_this_script(db: Session, tabla: str) -> None:
     with pytest.raises(limpiar.NoSePuede, match="no es una copia"):
         limpiar.deshacer(db, tabla)
 
 
-@pytest.mark.parametrize("argv", [["--aplicar"], ["--codigo", "x"], ["--aplicar", "--codigo", "x", "--deshacer", "t"]])
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["--aplicar"],
+        ["--codigo", "x"],
+        ["--aplicar", "--codigo", "x", "--deshacer", "t"],
+        ["--ventas", "--deshacer", "t"],
+    ],
+)
 def test_applying_needs_the_code_of_the_dry_run(argv: list[str]) -> None:
     with pytest.raises(SystemExit):
         limpiar.parse_args(argv)

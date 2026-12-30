@@ -58,7 +58,6 @@ _CLAVES = {(tabla, columna): clave for tabla, columna, clave in DATOS + VENTAS}
 _BACKUP = re.compile(r"^codigos_gbp_backup_\d{14}$")
 # Anything but a visible ASCII character at an edge: a wide net for the database, `clean_code` decides.
 _SOSPECHOSO = "'^[^!-~]|[^!-~]$'"
-MUESTRA = 40
 
 
 class NoSePuede(Exception):
@@ -105,6 +104,18 @@ def choques(db: Session, plan: Sequence[Cambio]) -> list[tuple[str, int, int]]:
     ]
 
 
+def impedimento(db: Session, plan: Sequence[Cambio]) -> str | None:
+    """Why the plan cannot be written now, or None."""
+    if repetidos := choques(db, plan):
+        return f"Hay códigos que quedarían repetidos en dos productos (código, producto, otro): {repetidos}"
+    if sucios := planear(db, [("productos_erp", "codigo", ("item_id",))]):
+        return (
+            f"productos_erp todavía tiene {len(sucios)} códigos con espacios: primero va el arreglo de la entrada"
+            " y una sincronización de productos"
+        )
+    return None
+
+
 def codigo_del_plan(plan: Sequence[Cambio]) -> str:
     datos = json.dumps([[c.tabla, c.columna, c.clave, c.antes, c.despues] for c in plan])
     return hashlib.sha256(datos.encode()).hexdigest()[:10]
@@ -132,13 +143,8 @@ def aplicar(db: Session, tablas: Sequence[tuple[str, str, tuple[str, ...]]], cod
         raise NoSePuede("No hay nada para limpiar")
     if codigo != codigo_del_plan(plan):
         raise NoSePuede("Los datos cambiaron desde la prueba en seco: hay que correrla de nuevo y mirar el plan")
-    if repetidos := choques(db, plan):
-        raise NoSePuede(f"Hay códigos que quedarían repetidos en dos productos (código, producto, otro): {repetidos}")
-    if sucios := planear(db, [("productos_erp", "codigo", ("item_id",))]):
-        raise NoSePuede(
-            f"productos_erp todavía tiene {len(sucios)} códigos con espacios: primero va el arreglo de la entrada"
-            " y una sincronización de productos"
-        )
+    if motivo := impedimento(db, plan):
+        raise NoSePuede(motivo)
     backup = f"codigos_gbp_backup_{ahora:%Y%m%d%H%M%S}"
     db.execute(
         text(
@@ -183,11 +189,8 @@ def imprimir(plan: Sequence[Cambio], tablas: Sequence[tuple[str, str, tuple[str,
     for tabla, columna, _ in tablas:
         filas = [c for c in plan if c.tabla == tabla]
         print(f"{tabla}.{columna}: {len(filas)}")
-        distintos = sorted({(c.antes, c.despues) for c in filas})
-        for antes, despues in distintos[:MUESTRA]:
+        for antes, despues in sorted({(c.antes, c.despues) for c in filas}):
             print(f"    {antes!r} -> {despues!r}")
-        if len(distintos) > MUESTRA:
-            print(f"    ... y {len(distintos) - MUESTRA} códigos más")
     print(f"Valores a limpiar: {len(plan)}")
 
 
@@ -203,6 +206,8 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     args = parser.parse_args(argv)
     if args.aplicar != bool(args.codigo):
         parser.error("--aplicar and --codigo go together")
+    if args.ventas and args.deshacer is not None:
+        parser.error("--deshacer takes everything from the copy: without --ventas")
     return args
 
 
@@ -215,7 +220,7 @@ def main(argv: Sequence[str] | None = None, sesion: Callable[[], Session] | None
     db = sesion()
     tablas = VENTAS if args.ventas else DATOS
     try:
-        if args.deshacer:
+        if args.deshacer is not None:
             vueltos, quedan = deshacer(db, args.deshacer)
             print(f"Valores devueltos: {vueltos}. Se dejan, porque cambiaron después: {quedan}")
         elif args.aplicar:
@@ -227,10 +232,11 @@ def main(argv: Sequence[str] | None = None, sesion: Callable[[], Session] | None
             print("PRUEBA EN SECO (no escribe nada)")
             plan = planear(db, tablas)
             imprimir(plan, tablas)
-            if repetidos := choques(db, plan):
-                print(f"NO SE PUEDE APLICAR, quedarían repetidos (código, producto, otro): {repetidos}")
+            if motivo := impedimento(db, plan):
+                print(f"TODAVÍA NO SE PUEDE APLICAR. {motivo}")
             elif plan:
-                print(f"Para escribir este plan: --aplicar --codigo {codigo_del_plan(plan)}")
+                opcion = "--ventas " if args.ventas else ""
+                print(f"Para escribir este plan: {opcion}--aplicar --codigo {codigo_del_plan(plan)}")
     except NoSePuede as motivo:
         print(motivo)
         raise SystemExit(1) from motivo
