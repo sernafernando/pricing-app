@@ -14,11 +14,20 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.models.anura import AnuraCuenta, AnuraLlamada
+from app.models.auditoria import Auditoria
 from app.models.commercial_transaction import CommercialTransaction
 from app.models.crm_actividad import CrmActividadDiaria
 from app.models.crm_clasificacion import CrmClasificacion
 from app.models.venta_fuera_pdf import VentaFueraGbpRespaldo, VentaFueraOperacion, VentaFueraPdfCarga
-from app.models.whatsapp import WhatsappChat, WhatsappFamiliar, WhatsappMessage, WhatsappNumeroInterno, WhatsappPhone
+from app.models.whatsapp import (
+    WhatsappAccesoCliente,
+    WhatsappChat,
+    WhatsappEnvio,
+    WhatsappFamiliar,
+    WhatsappMessage,
+    WhatsappNumeroInterno,
+    WhatsappPhone,
+)
 from app.services import crm_mail_conversaciones as crm_mail
 from app.services import crm_actividad as actividad
 from app.services import crm_clasificaciones as clasificaciones
@@ -27,6 +36,7 @@ from tests.conftest import POSTGRES_TEST_URL, _postgres_reachable, _restore_pris
 pytestmark = pytest.mark.postgres
 
 _TABLES = [
+    Auditoria.__table__,
     AnuraLlamada.__table__,
     AnuraCuenta.__table__,
     WhatsappPhone.__table__,
@@ -34,6 +44,8 @@ _TABLES = [
     WhatsappMessage.__table__,
     WhatsappNumeroInterno.__table__,
     WhatsappFamiliar.__table__,
+    WhatsappAccesoCliente.__table__,
+    WhatsappEnvio.__table__,
     CrmActividadDiaria.__table__,
     CrmClasificacion.__table__,
     VentaFueraPdfCarga.__table__,
@@ -42,7 +54,7 @@ _TABLES = [
     VentaFueraGbpRespaldo.__table__,
     CommercialTransaction.__table__,
 ]
-ANA, CUENTA, SM_ANA = 1, 4343, 31
+ANA, BETO, CUENTA, SM_ANA = 1, 2, 4343, 31
 DIA = date(2026, 12, 9)
 _ids = count(1)
 
@@ -246,4 +258,90 @@ def test_a_prospecto_on_a_chat_now_familiar_converts_nothing(db) -> None:
 
     dia = actividad.leer_dia(db, ANA, DIA)
     assert (dia["nuevos_clientes"], dia["conversiones"]) == (1, 0)
+    assert db.query(CrmClasificacion).count() == 1
+
+
+def test_a_chat_lent_in_the_middle_of_a_day_takes_a_class_of_each_seller(db) -> None:
+    """Both had a conversation that day: neither class replaces the other."""
+    chat = _chat_con_mensajes(db, None)  # 11:00 the customer, 12:00 the answer
+    db.add(
+        WhatsappAccesoCliente(
+            usuario_id=BETO, phone_id=chat.phone_id, puede_responder=True, desde=datetime(2026, 12, 9, 16, tzinfo=UTC)
+        )
+    )
+    for hora, propio in ((17, False), (18, True)):
+        db.add(
+            WhatsappMessage(
+                waha_id=f"w-{next(_ids)}",
+                phone_id=chat.phone_id,
+                chat_id=chat.id,
+                from_me=propio,
+                ts=datetime(2026, 12, 9, hora, 0, tzinfo=UTC),
+                body="hola",
+            )
+        )
+    db.flush()
+    for quien, tipo in ((ANA, "cotizacion"), (BETO, "seguimiento")):
+        clasificaciones.clasificar(db, quien, DIA, "whatsapp", chat.id, tipo, None)
+
+    def clases(quien):
+        return [i["tipo"] for i in clasificaciones.items(db, quien, DIA)["items"] if i["origen"] == "whatsapp"]
+
+    assert (clases(ANA), clases(BETO)) == (["cotizacion"], ["seguimiento"])
+    assert [actividad.leer_dia(db, q, DIA)["sin_clasificar"] for q in (ANA, BETO)] == [0, 0]
+
+
+def test_what_came_back_from_a_loan_waits_in_the_sellers_day_and_is_closed_like_in_the_inbox(db) -> None:
+    chat = _chat_con_mensajes(db, None)
+    antes = datetime(2026, 12, 7, 15, tzinfo=UTC)
+    db.query(WhatsappMessage).delete()
+    db.add(
+        WhatsappMessage(
+            waha_id=f"w-{next(_ids)}", phone_id=chat.phone_id, chat_id=chat.id, from_me=False, ts=antes, body="hola"
+        )
+    )
+    chat.last_inbound_at = antes
+    db.add(
+        WhatsappAccesoCliente(
+            usuario_id=BETO,
+            phone_id=chat.phone_id,
+            puede_responder=True,
+            desde=datetime(2026, 12, 6, 12, tzinfo=UTC),
+            revocado_at=datetime(2026, 12, 9, 12, tzinfo=UTC),
+        )
+    )
+    db.flush()
+
+    def pendientes(quien, fecha=DIA):
+        dia = actividad.leer_dia(db, quien, fecha)
+        return dia["sin_responder"], dia["cerradas_sin_respuesta"], dia["sin_clasificar"]
+
+    assert pendientes(ANA) == (1, 0, 1)
+    assert pendientes(ANA, date(2026, 12, 7)) == pendientes(BETO, date(2026, 12, 7)) == (0, 0, 0)
+
+    item = clasificaciones.clasificar(db, ANA, DIA, "whatsapp", chat.id, "no_correspondia", None)
+    assert (item["pendiente"], item["tipo"]) == (False, "no_correspondia")
+    assert pendientes(ANA) == (0, 1, 0)
+    # The same mark the inbox reads: kept on the day of the customer's last message.
+    assert [m.fecha for m in db.query(CrmClasificacion)] == [date(2026, 12, 7)]
+    assert clasificaciones.clasificar(db, ANA, DIA, "whatsapp", chat.id, None, None)["pendiente"] is True
+
+
+def test_who_covered_no_longer_undoes_a_close_once_the_loan_ended(db) -> None:
+    chat = _chat_con_mensajes(db, None)
+    db.query(WhatsappMessage).filter_by(from_me=True).delete()
+    chat.last_inbound_at = datetime(2026, 12, 9, 14, tzinfo=UTC)
+    prestamo = WhatsappAccesoCliente(
+        usuario_id=BETO, phone_id=chat.phone_id, puede_responder=True, desde=datetime(2026, 12, 9, 12, tzinfo=UTC)
+    )
+    db.add(prestamo)
+    db.flush()
+    clasificaciones.clasificar(db, BETO, DIA, "whatsapp", chat.id, "no_correspondia", None)
+    # The test's clock is years behind: the mark is as old as the day it is about.
+    db.query(CrmClasificacion).update({"clasificado_at": datetime(2026, 12, 9, 15, tzinfo=UTC)})
+    prestamo.revocado_at = datetime(2026, 12, 9, 16, tzinfo=UTC)
+    db.flush()
+
+    with pytest.raises(actividad.ActividadError, match="ya terminó"):
+        clasificaciones.clasificar(db, BETO, DIA, "whatsapp", chat.id, None, None)
     assert db.query(CrmClasificacion).count() == 1

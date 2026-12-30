@@ -283,8 +283,7 @@ def _guardar_mensaje(
     existente = db.query(WhatsappMessage.id).filter(WhatsappMessage.waha_id == waha_id).scalar()
     if existente is not None:  # the reconcile got there first
         return existente
-    ts = answer.get("timestamp")
-    cuando = datetime.fromtimestamp(int(ts), UTC) if isinstance(ts, (int, float)) and ts > 0 else datetime.now(UTC)
+    cuando = _sent_at(answer)
     ack = answer.get("ack")
     kind = adjunto.kind if adjunto else "conversation"
     if contactos:
@@ -314,6 +313,20 @@ def _guardar_mensaje(
         if actual is None or actual.replace(tzinfo=actual.tzinfo or UTC) < cuando:
             setattr(chat, campo, cuando)
     return mensaje.id
+
+
+def answered(chat: WhatsappChat, cuando: datetime) -> None:
+    """Our last message to this chat: also a lent one's that left by another line (owner 30/12: it leaves "Sin responder"
+    by itself, and comes back when the customer writes there again)."""
+    actual = _aware(chat.last_outbound_at)
+    if actual is None or actual < cuando:
+        chat.last_outbound_at = cuando
+
+
+def _sent_at(answer: dict[str, Any]) -> datetime:
+    """WhatsApp's own time of a send, the one the customer's messages come with; now when it did not say."""
+    ts = answer.get("timestamp")
+    return datetime.fromtimestamp(int(ts), UTC) if isinstance(ts, (int, float)) and ts > 0 else datetime.now(UTC)
 
 
 def _no_salio(error: WahaError) -> bool:
@@ -615,6 +628,8 @@ def enviar_texto(
             envio.waha_id = _waha_id(answer)
             envio.cliente_ajeno_confirmado_por = usuario.id if ajeno else None
     envio.estado, envio.updated_at = "enviado", datetime.now(UTC)
+    if via_phone_id is not None:
+        answered(chat, _sent_at(answer))
     if al_enviar is not None:
         al_enviar(envio)
     db.add(

@@ -66,9 +66,10 @@ class ChatOut(BaseModel):
     # by the list.
     unread: int = 0
     marked_unread: bool = False
-    # I cover it for a colleague, until then (None = until it is taken away). Filled by the list.
+    # I cover it for `prestado_de`, until then (None = until it is taken away). Filled by the list.
     prestado: bool = False
     prestado_hasta: Optional[datetime] = None
+    prestado_de: Optional[str] = None
 
 
 class CarpetaConteoOut(BaseModel):
@@ -290,7 +291,8 @@ class ChatsDeClientesOut(BaseModel):
 class AccesoIn(BaseModel):
     """A loan: `usuario_id` reads and answers customer `cust_id`'s chats on line `phone_id` (`alcance` cliente), or
     the whole line (linea), from day `desde` (empty = now) to `hasta`, that day included (empty = until it is taken
-    away). `responder_phone_id`: the other line the answers leave by (empty = the lent one)."""
+    away). `responder_phone_id`: the other line the answers leave by (empty = the lent one). `reemplazar`: end
+    the read-only loan they already have of the same thing, if any (without it that is a 409)."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -302,6 +304,7 @@ class AccesoIn(BaseModel):
     motivo: Optional[str] = Field(None, max_length=200)
     desde: Optional[date] = None
     hasta: Optional[date] = None
+    reemplazar: bool = False
 
     @model_validator(mode="after")
     def _customer_and_scope(self) -> "AccesoIn":

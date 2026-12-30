@@ -629,6 +629,12 @@ def opciones_prestamo(
     return OpcionesPrestamoOut(lineas=[asdict(x) for x in lineas], personas=[asdict(x) for x in personas])
 
 
+def _avisar_prestamo(db: Session, quien: int, phone_id: int) -> None:
+    """Who covers and the line's seller: what waits for an answer moved from one to the other."""
+    for usuario_id in {quien, *accesos.sellers_of(db, phone_id)}:
+        live.publish_access_changed(usuario_id)
+
+
 @router.post("/accesos", response_model=AccesoOut, status_code=201)
 def otorgar_acceso(
     datos: AccesoIn,
@@ -642,7 +648,7 @@ def otorgar_acceso(
     except ContactoError as error:
         raise _rechazo(error) from error
     (creado,) = accesos.listar(db, usuario, acceso_id=acceso.id)
-    live.publish_access_changed(creado.usuario_id)
+    _avisar_prestamo(db, creado.usuario_id, creado.phone_id)
     return AccesoOut.model_validate(asdict(creado))
 
 
@@ -662,10 +668,10 @@ def quitar_acceso(
 ) -> Response:
     """End a loan now. Only the line's seller, `whatsapp.prestar` or `whatsapp.config`; audited."""
     try:
-        whose = accesos.revocar(db, usuario, acceso_id)
+        whose, phone_id = accesos.revocar(db, usuario, acceso_id)
     except ContactoError as error:
         raise _rechazo(error) from error
-    live.publish_access_changed(whose)
+    _avisar_prestamo(db, whose, phone_id)
     return Response(status_code=204)
 
 

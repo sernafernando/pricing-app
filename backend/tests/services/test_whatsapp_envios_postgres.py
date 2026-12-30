@@ -187,6 +187,8 @@ def test_an_answer_by_another_line_not_stored_at_once_is_linked_when_that_line_b
     db.commit()
     db.refresh(envio)
     assert (envio.estado, envio.chat_id) == ("enviado", chat.id)
+    db.refresh(chat)  # answered: it no longer waits, and its own last message stays as it was
+    assert chat.last_outbound_at is not None and chat.last_message_at is None
     assert lines_left_by(db, chat.id) == {envio.mensaje_id: "General"}
 
 

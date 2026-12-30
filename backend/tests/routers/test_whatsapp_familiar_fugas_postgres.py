@@ -139,7 +139,12 @@ def pg() -> Iterator[Session]:
     session = None
     try:
         with engine.begin() as conn:
-            conn.execute(text("CREATE TABLE usuarios (id INTEGER PRIMARY KEY, nombre VARCHAR, username VARCHAR)"))
+            conn.execute(
+                text(
+                    "CREATE TABLE usuarios (id INTEGER PRIMARY KEY, nombre VARCHAR, username VARCHAR, "
+                    "activo BOOLEAN NOT NULL DEFAULT true)"
+                )
+            )
             conn.execute(
                 text(
                     "INSERT INTO usuarios (id, nombre, username) SELECT g, 'u' || g, 'u' || g FROM generate_series(1, 8) g"

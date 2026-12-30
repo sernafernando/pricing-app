@@ -24,6 +24,18 @@ def _build(eng) -> None:
     with eng.begin() as conn:
         conn.execute(text("CREATE TABLE whatsapp_envios (id SERIAL PRIMARY KEY, chat_id BIGINT)"))
         conn.execute(text(_LOAN.format(100, "NULL")))
+        conn.execute(
+            text(
+                "CREATE TABLE crm_clasificaciones (id SERIAL PRIMARY KEY, whatsapp_chat_id BIGINT, fecha DATE, "
+                "usuario_id INTEGER, tipo TEXT, clasificado_at TIMESTAMPTZ DEFAULT clock_timestamp())"
+            )
+        )
+        conn.execute(
+            text(
+                "CREATE UNIQUE INDEX uq_crm_clasificaciones_chat_fecha_clase ON crm_clasificaciones "
+                "(whatsapp_chat_id, fecha) WHERE tipo NOT IN ('no_correspondia', 'contactado_mail')"
+            )
+        )
     run_migration(eng, "upgrade", _PATH)
 
 
@@ -56,3 +68,23 @@ def test_stored_loans_stay_read_only_a_line_is_lent_once_and_only_admin_may_lend
         with pytest.raises(exc.IntegrityError), eng.begin() as conn:
             conn.execute(text(_LOAN.format("NULL", "NULL")))
         run_migration(eng, "upgrade", _PATH)
+
+
+@pytest.mark.postgres
+def test_a_chats_day_takes_a_class_of_each_seller_and_going_back_keeps_the_newest() -> None:
+    clase = (
+        "INSERT INTO crm_clasificaciones (whatsapp_chat_id, fecha, usuario_id, tipo) VALUES (1, '2026-12-30', {}, '{}')"
+    )
+    with throwaway_schema(_build) as eng:
+        with eng.begin() as conn:
+            conn.execute(text(clase.format(1, "cotizacion")))
+            conn.execute(text(clase.format(2, "seguimiento")))
+            conn.execute(text(clase.format(1, "no_correspondia")))  # a closing mark is another row
+        with pytest.raises(exc.IntegrityError), eng.begin() as conn:
+            conn.execute(text(clase.format(1, "incidente")))
+        run_migration(eng, "downgrade", _PATH)
+        with eng.connect() as conn:
+            quedan = conn.execute(text("SELECT tipo FROM crm_clasificaciones ORDER BY id")).scalars().all()
+        assert quedan == ["seguimiento", "no_correspondia"]
+        with pytest.raises(exc.IntegrityError), eng.begin() as conn:
+            conn.execute(text(clase.format(3, "incidente")))

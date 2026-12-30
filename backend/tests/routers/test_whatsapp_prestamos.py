@@ -17,6 +17,8 @@ import pytest
 
 from app.models.auditoria import Auditoria, TipoAccion
 from app.models.tb_customer import TBCustomer
+from app.models.permiso import Permiso, UsuarioPermisoOverride
+from app.models.tb_salesman import TBSalesman
 from app.models.usuario import Usuario
 from app.models.whatsapp import (
     WhatsappAccesoCliente,
@@ -430,6 +432,7 @@ def test_the_customers_own_loan_wins_over_the_whole_lines(
 def test_the_chat_says_who_lent_it_until_when_and_from_which_number_it_answers(
     client, auth_headers, responder, lineas, ana, prestar, db, active_user
 ):
+    db.add(TBSalesman(comp_id=1, sm_id=ANA, sm_name="ANA VENTAS"))
     hasta = _ahora() + timedelta(days=3)
     acceso = prestar(hasta=hasta, otorgado_por=active_user.id, responder_phone_id=lineas["beto"].phone_id)
     detalle = client.get(f"{API}/chats/{ana.id}", headers=auth_headers).json()
@@ -443,6 +446,7 @@ def test_the_chat_says_who_lent_it_until_when_and_from_which_number_it_answers(
     assert (prestamo["responde"], prestamo["responde_linea"], prestamo["responde_numero"]) == (True, "Beto", PROPIO)
     assert prestamo["hasta"] is not None and prestamo["problema"] is None
     fila = _lista(client, auth_headers)
+    assert (fila[ana.id]["prestado_de"], fila[lineas["general"].id]["prestado_de"]) == ("ANA VENTAS", None)
     assert fila[ana.id]["prestado"] is True and fila[ana.id]["prestado_hasta"] is not None
     assert fila[lineas["general"].id]["prestado"] is False
     general = client.get(f"{API}/chats/{lineas['general'].id}", headers=auth_headers).json()
@@ -646,3 +650,236 @@ def test_marking_a_familiar_tells_the_open_screens_of_who_covers(
     db.commit()
     assert client.post(f"{API}/chats/{propia.id}/familiar", headers=auth_headers).status_code == 200
     assert avisos == [({"resync": True}, colega.id)]
+
+
+# --- Who it waits for (owner 30/12: "2 sí / 3 sí, y no debería computarse durante ese periodo") -----------------------
+
+
+@pytest.fixture()
+def esperando(db, ana):
+    """Ana's customer has waited for an answer for two hours."""
+    ana.last_message_at = ana.last_inbound_at = _ahora() - timedelta(hours=2)
+    ana.last_outbound_at = _ahora() - timedelta(hours=3)
+    db.commit()
+    return ana
+
+
+def _ve(db, usuario) -> dict:
+    """What a user's inbox counts, and since when each chat waits."""
+    from app.services import whatsapp_bandeja as bandeja
+    from app.services.whatsapp_accesos import lector_de
+
+    lector = lector_de(db, usuario)
+    datos = dict(phone_id=None, filtro=None, q=None, lector=lector, limit=50, offset=0)
+    items, _, conteos, _, carpetas = bandeja.listar_organizado(db, **datos)
+    filtrados, *_ = bandeja.listar_chats(db, **{**datos, "filtro": "sin_responder"})
+    return {
+        "desde": {c.chat_id: c.sin_responder_desde for c in items},
+        "filtro": {c.chat_id for c in filtrados},
+        "mis_pendientes": conteos["mios_sin_responder"],
+        "bandeja": sum(getattr(c, "sin_responder") for c in carpetas),
+    }
+
+
+@pytest.fixture()
+def vendedora(db, ana, active_user):
+    """Ana herself, the seller of the line."""
+    ella = db.query(Usuario).filter(Usuario.sm_id == ANA).first()
+    if ella is None:
+        ella = Usuario(
+            username="ana_prueba", nombre="Ana", rol_id=active_user.rol_id, sm_id=ANA, activo=True, password_hash="x"
+        )
+        db.add(ella)
+        db.commit()
+    return ella
+
+
+@pytest.mark.parametrize("linea_entera", [False, True])
+def test_a_lent_chat_waits_for_who_covers_and_not_for_the_seller(
+    db, responder, active_user, vendedora, esperando, prestar, linea_entera
+):
+    antes = _ve(db, vendedora)
+    assert esperando.id in antes["filtro"] and antes["desde"][esperando.id] is not None
+    pendientes = _ve(db, active_user)["mis_pendientes"] or 0
+
+    prestar(linea_entera)
+    ella, cubre = _ve(db, vendedora), _ve(db, active_user)
+    assert esperando.id in ella["desde"] and ella["desde"][esperando.id] is None  # she reads it; it does not count
+    assert esperando.id not in ella["filtro"]
+    assert (ella["mis_pendientes"], ella["bandeja"]) == (antes["mis_pendientes"] - 1, antes["bandeja"] - 1)
+    assert esperando.id in cubre["filtro"] and cubre["mis_pendientes"] == pendientes + 1
+
+
+@pytest.mark.parametrize(
+    "caso", ["read_only", "not_started", "deactivated", "lost_permission", "answering_line_off", "familiar"]
+)
+def test_a_loan_nobody_can_answer_leaves_it_waiting_for_the_seller(
+    db, responder, active_user, vendedora, esperando, prestar, lineas, caso
+):
+    """No pending chat is left with nobody."""
+    cambios = {
+        "read_only": {"puede_responder": False},
+        "not_started": {"desde": _ahora() + timedelta(days=1)},
+        "answering_line_off": {"responder_phone_id": lineas["general"].phone_id},
+    }
+    prestar(True, **cambios.get(caso, {}))
+    if caso == "deactivated":
+        active_user.activo = False
+    elif caso == "lost_permission":
+        permiso = db.query(Permiso).filter_by(codigo="whatsapp.responder").one()
+        db.add(UsuarioPermisoOverride(usuario_id=active_user.id, permiso_id=permiso.id, concedido=False))
+    elif caso == "answering_line_off":
+        db.get(WhatsappPhone, lineas["general"].phone_id).active = False
+    elif caso == "familiar":
+        linea = db.get(WhatsappPhone, esperando.phone_id)
+        linea.owner_usuario_id = vendedora.id
+        db.add(WhatsappFamiliar(phone_id=linea.id, numero=esperando.peer_phone, duenio_usuario_id=vendedora.id))
+    db.commit()
+    assert esperando.id in _ve(db, vendedora)["filtro"]
+
+
+@pytest.mark.parametrize("como", ["expired", "removed"])
+def test_when_the_loan_ends_it_waits_for_the_seller_from_that_moment(
+    db, responder, vendedora, esperando, prestar, como
+):
+    fin = _ahora() - timedelta(minutes=30)
+    prestar(True, **({"hasta": fin} if como == "expired" else {"revocado_at": fin, "hasta": _ahora()}))
+    ella = _ve(db, vendedora)
+    assert esperando.id in ella["filtro"]
+    desde = ella["desde"][esperando.id]
+    assert abs(desde.replace(tzinfo=timezone.utc) - fin) < timedelta(seconds=2)
+
+
+def test_the_sellers_top_bar_does_not_count_what_is_covered(db, responder, vendedora, esperando, prestar):
+    from app.services import whatsapp_bandeja as bandeja
+    from app.services.whatsapp_accesos import lector_de
+
+    lector = lector_de(db, vendedora)
+    bandeja.unread_chats(db, lector, limit=5)  # her count starts
+    db.add(
+        WhatsappMessage(
+            waha_id="false_NUEVO",
+            phone_id=esperando.phone_id,
+            chat_id=esperando.id,
+            from_me=False,
+            ts=_ahora() + timedelta(seconds=5),
+            kind="conversation",
+            body="¿Hola?",
+            has_media=False,
+        )
+    )
+    db.commit()
+    assert bandeja.unread_chats(db, lector, limit=5)[1] == 1
+    prestar(True)
+    assert bandeja.unread_chats(db, lector, limit=5)[1:3] == (0, 0)
+
+
+def test_answered_by_another_line_the_lent_chat_stops_waiting_until_the_customer_writes_there_again(
+    client, auth_headers, responder, db, active_user, esperando, prestar, waha, lineas
+):
+    prestar(True, responder_phone_id=lineas["general"].phone_id)
+    assert esperando.id in _ve(db, active_user)["filtro"]
+    r = _hacer("text", client, auth_headers, db, esperando)
+    assert r.status_code == 201, r.text
+    assert waha["salidas"][0][0] == "Ventas_Prueba"
+    assert esperando.id not in _ve(db, active_user)["filtro"]
+
+    db.refresh(esperando)
+    respondido = esperando.last_outbound_at.replace(tzinfo=timezone.utc)
+    esperando.last_inbound_at = respondido + timedelta(minutes=1)
+    db.commit()
+    from app.services import whatsapp_bandeja as bandeja
+    from app.services.whatsapp_accesos import lector_de
+
+    items, *_ = bandeja.listar_chats(
+        db,
+        phone_id=None,
+        filtro="sin_responder",
+        q=None,
+        lector=lector_de(db, active_user),
+        limit=50,
+        offset=0,
+        ahora=respondido + timedelta(hours=2),
+    )
+    assert esperando.id in {c.chat_id for c in items}
+
+
+def test_lending_and_taking_away_tells_the_seller_and_who_covers(
+    client,
+    auth_headers,
+    responder,
+    db,
+    active_user,
+    rol_admin,
+    grant_permiso,
+    admin_auth_headers,
+    vendedora,
+    ana,
+    monkeypatch,
+):
+    from app.services.whatsapp import live
+
+    for permiso in ("whatsapp.ver", "whatsapp.prestar"):
+        grant_permiso(rol_admin, permiso)
+    avisos = []
+    monkeypatch.setattr(live, "publish_access_changed", avisos.append)
+    cuerpo = {"usuario_id": active_user.id, "alcance": "linea", "phone_id": ana.phone_id}
+    r = client.post(ACCESOS, json=cuerpo, headers=admin_auth_headers)
+    assert r.status_code == 201, r.text
+    assert sorted(avisos) == sorted([active_user.id, vendedora.id])
+    avisos.clear()
+    assert client.delete(f"{ACCESOS}/{r.json()['id']}", headers=admin_auth_headers).status_code == 204
+    assert sorted(avisos) == sorted([active_user.id, vendedora.id])
+
+
+@pytest.fixture()
+def admin_presta(client, rol_admin, grant_permiso, admin_auth_headers, active_user, ana):
+    """An administrator lends to the user through the API."""
+    for permiso in ("whatsapp.ver", "whatsapp.prestar"):
+        grant_permiso(rol_admin, permiso)
+
+    def _presta(**cambios):
+        cuerpo = {"usuario_id": active_user.id, "phone_id": ana.phone_id, **cambios}
+        return client.post(ACCESOS, json=cuerpo, headers=admin_auth_headers)
+
+    return _presta
+
+
+def test_a_customers_loans_include_the_whole_line_he_writes_to(
+    client, auth_headers, responder, db, ana, prestar, lineas
+):
+    linea = prestar(True)
+
+    def de(cust_id):
+        r = client.get(ACCESOS, params={"cust_id": cust_id}, headers=auth_headers)
+        return [(a["id"], a["cust_id"]) for a in r.json()]
+
+    assert de(100) == [(linea.id, None)]
+    assert de(999) == []  # he has no chat on that line
+    db.add(WhatsappFamiliar(phone_id=ana.phone_id, numero=ana.peer_phone))
+    db.commit()
+    assert de(100) == []  # a familiar chat is not lent with the line
+
+
+@pytest.mark.parametrize("alcance", ["cliente", "linea"])
+def test_an_old_read_only_loan_is_replaced_only_when_asked(responder, db, prestar, admin_presta, alcance):
+    viejo = prestar(alcance == "linea", puede_responder=False)
+    cuerpo = {"alcance": alcance, **({"cust_id": 100} if alcance == "cliente" else {})}
+    r = admin_presta(**cuerpo)
+    assert r.status_code == 409 and "solo para leer" in r.text
+    db.refresh(viejo)
+    assert viejo.revocado_at is None
+
+    r = admin_presta(**cuerpo, reemplazar=True)
+    assert r.status_code == 201, r.text
+    assert r.json()["responde"] is True
+    db.refresh(viejo)
+    assert viejo.revocado_at is not None and viejo.revocado_por is not None
+    acciones = [a.tipo_accion for a in db.query(Auditoria).order_by(Auditoria.id)]
+    assert acciones[-2:] == [TipoAccion.WHATSAPP_ACCESO_REVOCADO, TipoAccion.WHATSAPP_ACCESO_OTORGADO]
+
+
+def test_a_loan_that_answers_is_never_replaced(responder, prestar, admin_presta):
+    prestar(True)
+    r = admin_presta(alcance="linea", reemplazar=True)
+    assert r.status_code == 409 and "quitalo primero" in r.text

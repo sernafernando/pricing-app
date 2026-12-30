@@ -6,6 +6,8 @@ whole line is lent; a person who is not a line's owner may lend anybody's.
 - `whatsapp_accesos_cliente`: `cust_id` empty = the whole line; `puede_responder` (false on the rows already there:
   they stay read-only); `responder_phone_id` = the line the answers leave by (empty = the lent one).
 - `whatsapp_envios.via_phone_id`: the line a send left by when it was not the chat's own.
+- `crm_clasificaciones`: one class per chat, day and seller (before: per chat and day): a chat lent in the middle of a
+  day has a conversation of the seller and one of whoever covers.
 - Permission `whatsapp.prestar`, for administrators only. Another person gets it by hand, after the deploy.
 
 The downgrade deletes the loans of a whole line (their table required a customer before); the other loans go back to
@@ -29,6 +31,7 @@ LOANS = "whatsapp_accesos_cliente"
 SENDS = "whatsapp_envios"
 WHOLE_LINE = "uq_whatsapp_accesos_linea_vigente"
 VIA = "ix_whatsapp_envios_via"
+CLASS_INDEX = "uq_crm_clasificaciones_chat_fecha_clase"
 
 PERMISSION = {
     "codigo": "whatsapp.prestar",
@@ -72,6 +75,17 @@ _DELETES = [
 ]
 
 
+def _class_index(columns: list[str]) -> None:
+    op.drop_index(CLASS_INDEX, table_name="crm_clasificaciones")
+    op.create_index(
+        CLASS_INDEX,
+        "crm_clasificaciones",
+        columns,
+        unique=True,
+        postgresql_where=sa.text("tipo NOT IN ('no_correspondia', 'contactado_mail')"),
+    )
+
+
 def upgrade() -> None:
     op.execute("SET LOCAL lock_timeout = '60s'")
     op.alter_column(LOANS, "cust_id", existing_type=sa.Integer(), nullable=True)
@@ -90,6 +104,8 @@ def upgrade() -> None:
     op.add_column(SENDS, sa.Column("via_phone_id", sa.Integer(), sa.ForeignKey("whatsapp_phones.id"), nullable=True))
     op.create_index(VIA, SENDS, ["chat_id"], postgresql_where=sa.text("via_phone_id IS NOT NULL"))
 
+    _class_index(["whatsapp_chat_id", "fecha", "usuario_id"])
+
     conn = op.get_bind()
     conn.execute(_INSERT_PERMISSION, PERMISSION)
     conn.execute(_INSERT_ROLE_PERMISSION, {"codigo": PERMISSION["codigo"]})
@@ -97,7 +113,19 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    op.execute("SET LOCAL lock_timeout = '60s'")
     conn = op.get_bind()
+    # The newest class of a chat's day stays, as when there was room for one.
+    conn.execute(
+        sa.text("""
+            DELETE FROM crm_clasificaciones vieja USING crm_clasificaciones nueva
+            WHERE vieja.whatsapp_chat_id = nueva.whatsapp_chat_id AND vieja.fecha = nueva.fecha
+              AND vieja.tipo NOT IN ('no_correspondia', 'contactado_mail')
+              AND nueva.tipo NOT IN ('no_correspondia', 'contactado_mail')
+              AND (vieja.clasificado_at, vieja.id) < (nueva.clasificado_at, nueva.id)
+        """)
+    )
+    _class_index(["whatsapp_chat_id", "fecha"])
     conn.execute(_DESCRIBE, {"descripcion": ANSWER_BEFORE})
     for statement in _DELETES:
         conn.execute(sa.text(statement), {"codigo": PERMISSION["codigo"]})

@@ -146,6 +146,98 @@ def con_acceso(lector: Lector, ahora: datetime):
     )
 
 
+def _contesta(ahora: datetime):
+    """The live loans that answer the chat `C`."""
+    return and_(
+        A.puede_responder.is_(True),
+        A.phone_id == C.phone_id,
+        or_(A.cust_id.is_(None), A.cust_id == C.cust_id),
+        _vigente(ahora),
+    )
+
+
+def lo_cubre(lector: Lector, ahora: datetime):
+    """SQL condition on `C`: the user answers this chat for a colleague now, so it counts for him."""
+    return exists().where(A.usuario_id == lector.usuario_id, _contesta(ahora))
+
+
+def cubierto_por_otro(db: Session, lector: Lector, ahora: datetime):
+    """SQL condition on `C` and `P`: a chat of the user's own line that somebody else answers now (owner 30/12: "no
+    debería computarse durante ese periodo"): it waits for whoever covers, not for him. Never NULL. No chat is left
+    waiting for nobody: a familiar one is never covered, and a loan whose person was deactivated, lost a permission or
+    has no good line to answer by takes nothing away from the seller."""
+    if not lector.sm_id:
+        return false()
+    loans = db.scalars(
+        select(A)
+        .join(P, P.id == A.phone_id)
+        .join(Usuario, Usuario.id == A.usuario_id)
+        .where(
+            P.sm_id == lector.sm_id,
+            A.usuario_id != lector.usuario_id,
+            A.puede_responder.is_(True),
+            Usuario.activo.is_(True),
+            _vigente(ahora),
+        )
+    ).all()
+    if not loans:  # nearly always
+        return false()
+    con_permiso = users_with_permissions(db, [VER, RESPONDER])
+    good = [
+        a.id
+        for a in loans
+        if a.usuario_id in con_permiso[VER]
+        and a.usuario_id in con_permiso[RESPONDER]
+        and _answers_by_a_good_line(db, a)
+    ]
+    return and_(exists().where(A.id.in_(good), _contesta(ahora)), not_(oculto_familiar(None)))
+
+
+def _answers_by_a_good_line(db: Session, loan: A) -> bool:
+    if loan.responder_phone_id is None:
+        return True
+    other, sm_id = db.get(P, loan.responder_phone_id), db.get(Usuario, loan.usuario_id).sm_id
+    return usable(other) and writes_on(other, sm_id)
+
+
+def returned_at(
+    db: Session, lector: Lector, chats: Sequence[tuple[int, int, Optional[int]]], ahora: datetime
+) -> Dict[int, datetime]:
+    """`{chat_id: when its last loan ended}` of these `(chat, line, customer)` on the user's own line: what is still
+    unanswered counts for him from then."""
+    if not lector.sm_id or not chats:
+        return {}
+    lent = db.scalars(
+        select(A)
+        .join(P, P.id == A.phone_id)
+        .where(
+            P.sm_id == lector.sm_id,
+            A.phone_id.in_({phone_id for _, phone_id, _ in chats}),
+            A.puede_responder.is_(True),
+            A.usuario_id != lector.usuario_id,
+            or_(A.revocado_at <= ahora, A.hasta <= ahora),
+        )
+    ).all()
+    ended: Dict[int, datetime] = {}
+    for a in lent:
+        fin = min(_aware(t) for t in (a.revocado_at, a.hasta) if t is not None)
+        if fin <= _aware(a.desde):
+            continue  # taken away before it started
+        for chat_id, phone_id, cust_id in chats:
+            if a.phone_id == phone_id and a.cust_id in (None, cust_id):
+                ended[chat_id] = max(fin, ended.get(chat_id, fin))
+    return ended
+
+
+def sellers_of(db: Session, phone_id: int) -> List[int]:
+    """The active users whose own line this is."""
+    return list(
+        db.scalars(
+            select(Usuario.id).join(P, P.sm_id == Usuario.sm_id).where(P.id == phone_id, Usuario.activo.is_(True))
+        )
+    )
+
+
 def linea_visible(lector: Lector, ahora: Optional[datetime] = None):
     """SQL condition on `P`: the lines to show as tabs (read whole, or with a live loan for this user)."""
     if lector.todas_lineas:
@@ -241,7 +333,7 @@ def listar(
     ahora: Optional[datetime] = None,
 ) -> List[Acceso]:
     """The loans this user may see, live and not started yet: all for who lends any line; else those on his own line
-    and the ones he covers."""
+    and the ones he covers. `cust_id`: the ones that open that customer's chats, whole lines included."""
     ahora = ahora or datetime.now(timezone.utc)
     Otorgado, Salida = Usuario.__table__.alias("otorgado"), P.__table__.alias("salida")
     consulta = (
@@ -257,7 +349,8 @@ def listar(
         propia = P.sm_id == usuario.sm_id if usuario.sm_id else false()
         consulta = consulta.where(or_(propia, A.usuario_id == usuario.id))
     if cust_id is not None:
-        consulta = consulta.where(A.cust_id == cust_id)
+        suyo = exists().where(C.phone_id == A.phone_id, C.cust_id == cust_id, not_(oculto_familiar(None)))
+        consulta = consulta.where(or_(A.cust_id == cust_id, and_(A.cust_id.is_(None), suyo)))
     if acceso_id is not None:
         consulta = consulta.where(A.id == acceso_id)
     filas = db.execute(consulta).all()
@@ -384,11 +477,13 @@ def otorgar(
     desde: Optional[date] = None,
     hasta: Optional[date] = None,
     responder_phone_id: Optional[int] = None,
+    reemplazar: bool = False,
     ahora: Optional[datetime] = None,
 ) -> WhatsappAccesoCliente:
     """Lend `usuario_id` the chats of customer `cust_id` on line `phone_id`, or the whole line (None), to read and
     answer, from day `desde` (today) to the end of day `hasta` (None = until taken away). They answer from the lent
-    line, or by `responder_phone_id`, a line they may already write on. Only who `may_lend`. Audited; commits."""
+    line, or by `responder_phone_id`, a line they may already write on. Only who `may_lend`. Audited; commits.
+    `reemplazar`: an old read-only loan of the same thing ends now and this one takes its place, in one go."""
     ahora = ahora or datetime.now(timezone.utc)
     phone = db.get(WhatsappPhone, phone_id)
     if phone is None:
@@ -418,13 +513,18 @@ def otorgar(
         raise ContactoError("Esa persona no puede responder con la línea elegida: elegí otra")
     inicio, fin = _period(desde, hasta, ahora)
     # The open rows for the same thing: an expired one is closed now, so the new one is the only open row (unique
-    # while not revoked); a live one, or one still to start, is never replaced.
+    # while not revoked); one that answers, live or still to start, is never replaced.
     mismo = A.cust_id.is_(None) if cust_id is None else A.cust_id == cust_id
     for previo in db.scalars(
         select(A).where(A.usuario_id == usuario_id, A.phone_id == phone_id, mismo, A.revocado_at.is_(None))
     ).all():
         if previo.hasta is None or _aware(previo.hasta) > ahora:
-            raise ContactoError(_YA_PRESTADO, status=409)
+            if previo.puede_responder:
+                raise ContactoError(_YA_PRESTADO, status=409)
+            if not reemplazar:
+                raise ContactoError(_YA_LEE, status=409)
+            previo.revocado_por = usuario.id
+            db.add(_revoked(usuario, previo))
         previo.revocado_at = ahora
     acceso = A(
         usuario_id=usuario_id,
@@ -465,11 +565,23 @@ def otorgar(
     return acceso
 
 
+_YA_LEE = "Esa persona ya tiene esos chats prestados, solo para leer: reemplazá ese préstamo por el nuevo"
 _YA_PRESTADO = "Esa persona ya tiene ese préstamo, activo o por empezar: quitalo primero para cambiarlo"
 
 
-def revocar(db: Session, usuario: Usuario, acceso_id: int, *, ahora: Optional[datetime] = None) -> int:
-    """End a loan now. Only who `may_lend` its line. Audited; commits. Answers whose loan it was."""
+def _revoked(usuario: Usuario, acceso: A) -> Auditoria:
+    """The audit row of a loan taken away."""
+    return Auditoria(
+        **_entity(TipoAccion.WHATSAPP_ACCESO_REVOCADO, acceso),
+        usuario_id=usuario.id,
+        tipo_accion=TipoAccion.WHATSAPP_ACCESO_REVOCADO,
+        valores_anteriores={"acceso_id": acceso.id, "usuario_id": acceso.usuario_id, "phone_id": acceso.phone_id},
+        valores_nuevos=None,
+    )
+
+
+def revocar(db: Session, usuario: Usuario, acceso_id: int, *, ahora: Optional[datetime] = None) -> tuple[int, int]:
+    """End a loan now. Only who `may_lend` its line. Audited; commits. Answers whose loan it was and of which line."""
     ahora = ahora or datetime.now(timezone.utc)
     acceso = db.get(A, acceso_id)
     if acceso is None:
@@ -482,15 +594,7 @@ def revocar(db: Session, usuario: Usuario, acceso_id: int, *, ahora: Optional[da
         raise ContactoError("El acceso ya estaba quitado", status=409)
     acceso.revocado_at = ahora
     acceso.revocado_por = usuario.id
-    db.add(
-        Auditoria(
-            **_entity(TipoAccion.WHATSAPP_ACCESO_REVOCADO, acceso),
-            usuario_id=usuario.id,
-            tipo_accion=TipoAccion.WHATSAPP_ACCESO_REVOCADO,
-            valores_anteriores={"acceso_id": acceso.id, "usuario_id": acceso.usuario_id, "phone_id": acceso.phone_id},
-            valores_nuevos=None,
-        )
-    )
-    usuario_id = acceso.usuario_id
+    db.add(_revoked(usuario, acceso))
+    usuario_id, phone_id = acceso.usuario_id, acceso.phone_id
     db.commit()
-    return usuario_id
+    return usuario_id, phone_id

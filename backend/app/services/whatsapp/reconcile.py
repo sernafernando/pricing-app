@@ -10,7 +10,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 from typing import Any, Callable, ContextManager, Optional, Protocol
 
-from sqlalchemy import and_, case, func, literal_column, or_, select
+from sqlalchemy import and_, case, func, literal_column, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session, aliased
 
@@ -177,6 +177,13 @@ def _vincular_envios(db: Session, chat_ids: dict[str, int], propios: list[Mapped
         changes.add(chat_ids[m.chat_key], ids[m.waha_id], new=False)  # it now says who sent it
         if envio.estado in ("pendiente", "incierto"):
             envio.estado = "enviado"
+        if envio.via_phone_id is not None:  # the lent chat it was written from is answered too
+            db.execute(
+                update(WhatsappChat)
+                .where(WhatsappChat.id == envio.chat_id)
+                .values(last_outbound_at=func.greatest(WhatsappChat.last_outbound_at, m.ts))
+                .execution_options(synchronize_session=False)
+            )
         envio.updated_at = func.now()
     db.flush()
 

@@ -15,8 +15,12 @@ import pytest
 from sqlalchemy import create_engine, text
 from sqlalchemy.orm import Session, sessionmaker
 
+from app.models.anura import AnuraLlamada
+from app.models.crm_clasificacion import CrmClasificacion
 from app.models.whatsapp import (
+    WhatsappAccesoCliente,
     WhatsappChat,
+    WhatsappEnvio,
     WhatsappFamiliar,
     WhatsappMessage,
     WhatsappNumeroInterno,
@@ -33,8 +37,12 @@ _TABLES = [
     WhatsappMessage.__table__,
     WhatsappNumeroInterno.__table__,
     WhatsappFamiliar.__table__,
+    WhatsappAccesoCliente.__table__,
+    WhatsappEnvio.__table__,
+    AnuraLlamada.__table__,
+    CrmClasificacion.__table__,
 ]
-ANA, BETO = 1, 2
+ANA, BETO, CARLA = 1, 2, 3
 DIA = date(2026, 12, 9)
 BA = ZoneInfo("America/Argentina/Buenos_Aires")
 # Noon in Buenos Aires (UTC-3) on DIA.
@@ -56,7 +64,8 @@ def db() -> Iterator[Session]:
     try:
         with engine.begin() as conn:
             conn.execute(text("CREATE TABLE usuarios (id INTEGER PRIMARY KEY)"))
-            conn.execute(text("INSERT INTO usuarios (id) VALUES (1), (2)"))
+            conn.execute(text("INSERT INTO usuarios (id) VALUES (1), (2), (3)"))
+            conn.execute(text("CREATE TABLE mail_mensajes (id BIGINT PRIMARY KEY)"))
             for table in _TABLES:
                 table.create(bind=conn)
         session = sessionmaker(bind=engine)()
@@ -107,6 +116,8 @@ def _mensaje(db, chat, ts, from_me=False):
             body="hola",
         )
     )
+    if not from_me:  # as the reconcile keeps it
+        chat.last_inbound_at = max(ts, chat.last_inbound_at or ts)
     db.flush()
 
 
@@ -278,5 +289,172 @@ def test_inactive_lines_and_the_test_session_never_count(db, lineas):
     db.flush()
     _mensaje(db, _chat(db, lineas.ana, "5491100000016"), MEDIODIA)
     _mensaje(db, _chat(db, prueba, "5491100000017"), MEDIODIA)
+
+    assert conversaciones(db, [ANA, BETO], DIA, DIA) == []
+
+
+# --- A lent chat counts for whoever covers it (owner 30/12: "no debería computarse durante ese periodo") -------------
+
+HORA = timedelta(hours=1)
+UN_DIA = timedelta(days=1)
+
+
+def _prestar(db, phone, quien, desde, hasta=None, cust_id=None, revocado_at=None, responde=True):
+    prestamo = WhatsappAccesoCliente(
+        usuario_id=quien,
+        phone_id=phone.id,
+        cust_id=cust_id,
+        puede_responder=responde,
+        desde=desde,
+        hasta=hasta,
+        revocado_at=revocado_at,
+    )
+    db.add(prestamo)
+    db.flush()
+    return prestamo
+
+
+def _dias(db, quien, desde=-1, hasta=5, ahora=MEDIODIA + 10 * UN_DIA):
+    """`(day from DIA, minutes to answer or None)` of the person's conversations."""
+    items = conversaciones(db, [quien], DIA + desde * UN_DIA, DIA + hasta * UN_DIA, ahora=ahora)
+    return [((c.fecha - DIA).days, c.minutos_respuesta) for c in items if c.primer_entrante is not None]
+
+
+@pytest.mark.parametrize("cust_id", [None, 501])
+def test_while_the_loan_lasts_the_chat_is_in_the_day_of_who_covers_not_of_the_seller(db, lineas, cust_id):
+    chat = _chat(db, lineas.ana, "5491100000001", cust_id=501)
+    otro = _chat(db, lineas.ana, "5491100000002", cust_id=502)
+    _prestar(db, lineas.ana, BETO, MEDIODIA, cust_id=cust_id)
+    _mensaje(db, chat, MEDIODIA - HORA)  # before the loan: the seller's
+    for c in (chat, otro):
+        _mensaje(db, c, MEDIODIA + HORA)
+
+    def de(quien):
+        return {
+            (c.whatsapp_chat_id, c.primer_entrante)
+            for c in conversaciones(db, [quien], DIA, DIA, ahora=MEDIODIA + HORA)
+        }
+
+    antes, durante, ajeno = (chat.id, MEDIODIA - HORA), (chat.id, MEDIODIA + HORA), (otro.id, MEDIODIA + HORA)
+    assert de(ANA) == ({antes, ajeno} if cust_id else {antes})
+    assert de(BETO) == ({durante} if cust_id else {durante, ajeno})
+
+
+def test_a_read_only_loan_moves_nothing(db, lineas):
+    _mensaje(db, _chat(db, lineas.ana, "5491100000001"), MEDIODIA)
+    _prestar(db, lineas.ana, BETO, MEDIODIA - UN_DIA, responde=False)
+
+    assert (_dias(db, ANA), _dias(db, BETO)) == ([(0, None)], [])
+
+
+def test_what_stays_unanswered_goes_back_to_the_seller_the_day_the_loan_ends(db, lineas):
+    """The days of the vacation never count for the seller; from the end, minutes run from that moment."""
+    chat = _chat(db, lineas.ana, "5491100000001")
+    respondido = _chat(db, lineas.ana, "5491100000002")
+    # «hasta» is stored as the last second of its day: DIA + 2 is still covered whole.
+    ultimo_segundo = datetime(2026, 12, 12, 2, 59, 59, tzinfo=UTC)
+    _prestar(db, lineas.ana, BETO, MEDIODIA - HORA, hasta=ultimo_segundo)
+    _mensaje(db, chat, MEDIODIA)
+    _mensaje(db, chat, MEDIODIA + UN_DIA)
+    _mensaje(db, respondido, MEDIODIA)
+    _mensaje(db, respondido, MEDIODIA + timedelta(minutes=7), from_me=True)
+
+    durante = MEDIODIA + 2 * UN_DIA
+    assert (_dias(db, ANA, ahora=durante), _dias(db, BETO, ahora=durante)) == ([], [(0, None), (0, 7), (1, None)])
+    assert (_dias(db, ANA), _dias(db, BETO)) == ([(3, None)], [(0, 7)])
+
+    _mensaje(db, chat, ultimo_segundo + timedelta(minutes=30, seconds=1), from_me=True)
+    assert (_dias(db, ANA), _dias(db, BETO)) == ([(3, 30)], [(0, 7)])
+    # Asked for on its own, each day says the same.
+    assert [_dias(db, ANA, d, d) for d in range(4)] == [[], [], [], [(3, 30)]]
+    assert _dias(db, BETO, 1, 1) == []
+
+
+def test_an_answer_by_another_line_answers_the_lent_chat(db, lineas):
+    chat = _chat(db, lineas.ana, "5491100000001")
+    en_la_general = _chat(db, lineas.general, "5491100000001")
+    _prestar(db, lineas.ana, BETO, MEDIODIA - HORA)
+    _mensaje(db, chat, MEDIODIA)
+    _mensaje(db, en_la_general, MEDIODIA + timedelta(minutes=12), from_me=True)
+    [mensaje_id] = db.query(WhatsappMessage.id).filter_by(chat_id=en_la_general.id).one()
+    db.add(
+        WhatsappEnvio(
+            client_id="c-1",
+            usuario_id=BETO,
+            chat_id=chat.id,
+            via_phone_id=lineas.general.id,
+            texto="hola",
+            estado="enviado",
+            mensaje_id=mensaje_id,
+        )
+    )
+    db.flush()
+
+    assert (_dias(db, ANA), _dias(db, BETO)) == ([], [(0, 12)])
+
+
+@pytest.mark.parametrize("a_quien", [BETO, CARLA])
+def test_a_loan_changed_that_same_day_passes_what_waits_to_the_new_one_not_to_the_seller(db, lineas, a_quien):
+    """Changing a loan is taking it away and giving it again."""
+    chat = _chat(db, lineas.ana, "5491100000001")
+    _prestar(db, lineas.ana, BETO, MEDIODIA - HORA, revocado_at=MEDIODIA + HORA)
+    _prestar(db, lineas.ana, a_quien, MEDIODIA + HORA + timedelta(minutes=2))
+    _mensaje(db, chat, MEDIODIA)
+
+    assert _dias(db, ANA) == []
+    assert _dias(db, a_quien) == [(0, None)]
+    assert a_quien == BETO or _dias(db, BETO) == []
+
+
+def test_what_waits_through_two_loans_reaches_the_seller_at_the_end_of_the_second(db, lineas):
+    chat = _chat(db, lineas.ana, "5491100000001")
+    _prestar(db, lineas.ana, BETO, MEDIODIA - HORA, revocado_at=MEDIODIA + HORA)
+    _prestar(db, lineas.ana, CARLA, MEDIODIA + 2 * HORA, revocado_at=MEDIODIA + 2 * UN_DIA)
+    _mensaje(db, chat, MEDIODIA)
+
+    assert (_dias(db, BETO), _dias(db, CARLA), _dias(db, ANA)) == ([], [], [(2, None)])
+
+
+def test_a_customers_loan_wins_over_the_whole_lines(db, lineas):
+    _prestar(db, lineas.ana, BETO, MEDIODIA - HORA)
+    _prestar(db, lineas.ana, CARLA, MEDIODIA - 2 * HORA, cust_id=501)
+    _mensaje(db, _chat(db, lineas.ana, "5491100000001", cust_id=501), MEDIODIA)
+    _mensaje(db, _chat(db, lineas.ana, "5491100000002"), MEDIODIA)
+
+    assert (len(_dias(db, BETO)), len(_dias(db, CARLA)), _dias(db, ANA)) == (1, 1, [])
+
+
+@pytest.mark.parametrize("cuando,vuelve", [(HORA, False), (3 * UN_DIA, True)], ids=["during", "after"])
+def test_a_chat_closed_during_the_loan_does_not_come_back(db, lineas, cuando, vuelve):
+    chat = _chat(db, lineas.ana, "5491100000001")
+    _prestar(db, lineas.ana, BETO, MEDIODIA - HORA, revocado_at=MEDIODIA + 2 * UN_DIA)
+    _mensaje(db, chat, MEDIODIA)
+    db.add(
+        CrmClasificacion(
+            usuario_id=BETO,
+            fecha=DIA,
+            origen="whatsapp",
+            whatsapp_chat_id=chat.id,
+            tipo="no_correspondia",
+            clasificado_at=MEDIODIA + cuando,
+        )
+    )
+    db.flush()
+
+    assert (_dias(db, ANA), _dias(db, BETO)) == (([(2, None)], []) if vuelve else ([], [(0, None)]))
+    if vuelve:  # and closing it from the inbox closes the seller's item
+        [item] = conversaciones(db, [ANA], DIA + 2 * UN_DIA, DIA + 2 * UN_DIA)
+        assert (item.fecha_cierre, item.vale_cierre(MEDIODIA + cuando), item.vale_cierre(MEDIODIA)) == (
+            DIA,
+            True,
+            False,
+        )
+
+
+def test_familiar_chats_never_count_for_who_covers_either(db, lineas):
+    familiar = _chat(db, lineas.ana, "5491100000008", "Mamá")
+    db.add(WhatsappFamiliar(phone_id=lineas.ana.id, numero="5491100000008", duenio_usuario_id=ANA))
+    _prestar(db, lineas.ana, BETO, MEDIODIA - HORA, revocado_at=MEDIODIA + HORA)
+    _mensaje(db, familiar, MEDIODIA)
 
     assert conversaciones(db, [ANA, BETO], DIA, DIA) == []
