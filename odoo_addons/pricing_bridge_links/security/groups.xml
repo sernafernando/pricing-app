@@ -12,4 +12,10 @@
         <field name="name">Pricing: new customers</field>
         <field name="category_id" ref="base.module_category_hidden"/>
     </record>
+    <!-- Who may change the name, email, phone and address of a customer: each person who edits them in Pricing, given by
+         Pricing. It brings no right to contacts. -->
+    <record id="group_edit_customers" model="res.groups">
+        <field name="name">Pricing: edit customers</field>
+        <field name="category_id" ref="base.module_category_hidden"/>
+    </record>
 </odoo>

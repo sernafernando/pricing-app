@@ -452,3 +452,64 @@ class TestNewCustomer(TransactionCase):
         )
         self.assertEqual((contact.comment, contact.pricing_block), (False, False))
         self.assertFalse(contact.user_ids | self.env["res.users"].search([("login", "=", "pbl_injected")]))
+
+
+@tagged("post_install", "-at_install", "pricing_bridge_links")
+class TestEditCustomer(TransactionCase):
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        groups = "base.group_user,pricing_bridge_links.group_edit_customers"
+        cls.person = new_test_user(cls.env, login="pbl_edit", groups=groups)
+        cls.outsider = new_test_user(
+            cls.env, login="pbl_edit_no", groups="base.group_user,pricing_bridge_links.group_new_customers"
+        )
+        cls.contact = cls.env["res.partner"].create(
+            {"name": "Demo", "pricing_cust_id": 900201, "email": "demo@example.com", "street": "Demo 1"}
+        )
+
+    def _edit(self, values, user=None, number=900201):
+        return self.env["res.partner"].with_user(user or self.person).pricing_edit_customer(number, values)
+
+    def test_a_person_without_rights_over_contacts_changes_it_in_their_name(self):
+        with self.assertRaises(AccessError):
+            self.contact.with_user(self.person).write({"name": "Other"})
+        history, mails = self.contact.message_ids, self.env["mail.mail"].search_count([])
+        self.assertTrue(self._edit({"name": "Demo <b>two</b>", "email": False, "street": "Demo 1"}))
+        self.assertEqual(
+            (self.contact.name, self.contact.email, self.contact.street), ("Demo <b>two</b>", False, "Demo 1")
+        )
+        self.assertEqual(self.contact.write_uid, self.person)
+        note = self.contact.message_ids - history
+        self.assertEqual((len(note), note.author_id), (1, self.person.partner_id))
+        self.assertIn("Demo → Demo &lt;b&gt;two&lt;/b&gt;", note.body)
+        self.assertIn("demo@example.com → -", note.body)
+        self.assertNotIn("Demo 1", note.body)
+        self.assertFalse(note.notification_ids)
+        self.assertEqual(self.env["mail.mail"].search_count([]), mails)
+        # Repeated, and archived: nothing changes and there is no second note.
+        self.contact.active = False
+        history = self.contact.message_ids
+        self.assertFalse(self._edit({"name": "Demo <b>two</b>", "email": ""}))
+        self.assertEqual(self.contact.message_ids, history)
+
+    def test_only_its_group(self):
+        with self.assertRaisesRegex(AccessError, "editar clientes"):
+            self._edit({"name": "Other"}, self.outsider)
+        self.assertEqual(self.contact.name, "Demo")
+
+    def test_only_those_fields_of_a_customer_that_is_there(self):
+        for wrong in (
+            {"pricing_block": "x"},
+            {"vat": "1"},
+            {"ref": "1"},
+            {"active": False},
+            {"user_ids": []},
+            ["name"],
+        ):
+            with self.subTest(wrong=wrong), self.assertRaises(UserError):
+                self._edit(wrong)
+        for number in (900202, 0, False, "900201"):
+            with self.subTest(number=number), self.assertRaises(UserError):
+                self._edit({"name": "Other"}, number=number)
+        self.assertEqual(self.contact.name, "Demo")
