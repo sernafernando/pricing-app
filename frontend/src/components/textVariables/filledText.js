@@ -68,6 +68,27 @@ export function put(draft, start, end, body, data, valueOf, options) {
   return { draft: splice(draft, start, end, piece), caret: start + piece.text.length };
 }
 
+/**
+ * What is known of the variables changed after they were put: each place still as it was filled in takes its value now.
+ * The same `draft` when nothing changes; the cursor moves with the text.
+ */
+export function refilled(draft, data, valueOf, caret) {
+  let next = draft;
+  let at = caret;
+  for (const slot of [...draft.slots].reverse()) {
+    const datum = data.find((d) => d.key === slot.datum.key) ?? slot.datum;
+    const piece = slotPiece(datum, slot.field, valueOf(datum));
+    if (slot.datum.asked || (piece.text === draft.text.slice(slot.start, slot.end) && datum.original === slot.datum.original)) continue;
+    next = splice(next, slot.start, slot.end, piece);
+    if (at >= slot.end) at += piece.text.length - (slot.end - slot.start);
+    else if (at > slot.start) at = slot.start + piece.text.length;
+  }
+  return { draft: next, caret: at };
+}
+
+/** The text without what the variables put. */
+export const ownText = ({ text, slots }) => [...slots].reverse().reduce((t, s) => t.slice(0, s.start) + t.slice(s.end), text);
+
 /** The variable has another value: only its places in the text change. */
 export const changed = (draft, key, value) =>
   [...draft.slots].reverse().reduce((d, s) => (s.datum.key === key ? splice(d, s.start, s.end, slotPiece(s.datum, s.field, value)) : d), draft);

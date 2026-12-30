@@ -82,6 +82,13 @@ def _mine(call, headers) -> list[dict]:
     return call("GET", headers, VARIABLES)["variables"]
 
 
+def _answer(call, headers, reply: dict, share: bool = True, expected: int = 204) -> None:
+    """The owner answers the only question of this reply: whether its receivers get what their variable puts."""
+    [asked] = reply["own_variables"]
+    to = {"user_ids": asked["user_ids"], "role_ids": asked["role_ids"]}
+    call("PUT", headers, f"{REPLIES}/{reply['id']}/variables/{asked['id']}", {"share": share, **to}, expected)
+
+
 def _values(chat) -> str:
     return f"/api/whatsapp/chats/{chat.id}/text-values"
 
@@ -99,6 +106,7 @@ class TestQuickReplies:
             "user_ids": [],
             "role_ids": [],
             "variables": [],
+            "own_variables": [],
         }
         assert call("GET", colleague, REPLIES) == []
         call("PUT", colleague, f"{REPLIES}/{made['id']}", _reply(), 404)
@@ -145,7 +153,8 @@ class TestQuickReplies:
         def author(i: int) -> None:
             headers = _headers(_user(db, f"Autor {i}", rol_admin))
             call("POST", headers, VARIABLES, _variable("alias", f"alias {i}"), 201)
-            call("POST", headers, REPLIES, _reply(f"r{i}", "{alias}", **to), 201)
+            made = call("POST", headers, REPLIES, _reply(f"r{i}", "{alias}", **to), 201)
+            _answer(call, headers, made)
 
         author(1)
         with _reads() as one:
@@ -224,17 +233,6 @@ class TestQuickReplies:
         call("PUT", colleague, f"{REPLIES}/{made['id']}", _reply("Envío", **to), 409)
         changed = call("PUT", colleague, f"{REPLIES}/{made['id']}", _reply("costo", "Otro", **to))
         assert (changed["shortcut"], changed["mine"], changed["shared_by"]) == ("costo", False, "Admin User")
-
-    def test_changing_anothers_never_brings_out_their_private_variables(self, call, db, boss, rol_admin, active_user):
-        to = {"user_ids": [active_user.id]}
-        call("POST", boss, VARIABLES, _variable("clave", "valor-1234"), 201)
-        call("POST", boss, VARIABLES, _variable("alias", "demo.alias"), 201)
-        made = call("POST", boss, REPLIES, _reply("pago", "A {alias}", **to), 201)
-        colleague = _headers(_user(db, "Colega", rol_admin))
-        refused = call("PUT", colleague, f"{REPLIES}/{made['id']}", _reply("pago", "A {alias} {CLAVE}", **to), 422)
-        assert "{clave}" in str(refused) and "valor-1234" not in str(refused)
-        kept = call("PUT", colleague, f"{REPLIES}/{made['id']}", _reply("pago", "Pagá a {alias}, {otra}", **to))
-        assert [v["value"] for v in kept["variables"]] == ["demo.alias"]  # it was already in the reply
 
     def test_who_only_receives_it_learns_nothing_by_trying(self, call, boss, seller, active_user):
         to = {"user_ids": [active_user.id]}
@@ -326,7 +324,8 @@ class TestVariables:
     def test_a_shared_reply_carries_its_authors_variables(self, call, seller, boss, active_user):
         theirs = call("POST", boss, VARIABLES, _variable(value="Del jefe"), 201)
         call("POST", seller, VARIABLES, _variable("Direccion", "La mía"), 201)
-        call("POST", boss, REPLIES, _reply("local", "En {DIRECCION}, {otra}", user_ids=[active_user.id]), 201)
+        made = call("POST", boss, REPLIES, _reply("local", "En {DIRECCION}, {otra}", user_ids=[active_user.id]), 201)
+        _answer(call, boss, made)
         call("POST", seller, REPLIES, _reply("propia", "En {direccion}"), 201)
         shared, own = call("GET", seller, REPLIES)
         assert shared["variables"] == [
@@ -336,6 +335,163 @@ class TestVariables:
         assert [v["value"] for v in _mine(call, seller)] == ["La mía"]  # only used inside the reply
         call("DELETE", boss, f"{VARIABLES}/{theirs['id']}", expected=204)
         assert call("GET", seller, REPLIES)[0]["variables"] == []
+
+
+class TestAPrivateVariableInASharedReply:
+    """Its value never reaches somebody else until its owner says so; meanwhile it is asked for."""
+
+    SECRET = "valor-1234"
+
+    @pytest.fixture()
+    def to(self, active_user) -> dict:
+        return {"user_ids": [active_user.id]}
+
+    @pytest.fixture()
+    def manager(self, db, boss, rol_admin) -> dict:
+        """Another one who can share, and so change every shared reply."""
+        return _headers(_user(db, "Colega", rol_admin))
+
+    @pytest.fixture()
+    def reply(self, call, boss):
+        return lambda: next(r for r in call("GET", boss, REPLIES) if r["mine"])
+
+    @pytest.fixture()
+    def private(self, call, boss):
+        return lambda: call("POST", boss, VARIABLES, _variable("clave", self.SECRET), 201)["id"]
+
+    @pytest.fixture()
+    def nobody_else_has_it(self, client, seller, manager):
+        def check() -> None:
+            for who in (seller, manager):
+                for url in (REPLIES, VARIABLES):
+                    got = client.get(url, headers=who)
+                    assert got.status_code == 200 and self.SECRET not in got.text
+
+        return check
+
+    def test_created_before_the_reply(self, call, boss, private, to, nobody_else_has_it):
+        v = private()
+        made = call("POST", boss, REPLIES, _reply("pago", "A {clave}", **to), 201)
+        [asked] = made["own_variables"]
+        assert (asked["id"], asked["name"], asked["shared"], asked["to"]) == (v, "clave", None, ["Test User"])
+        nobody_else_has_it()
+
+    def test_created_after_the_reply(self, call, boss, private, to, reply, nobody_else_has_it):
+        made = call("POST", boss, REPLIES, _reply("pago", "A {clave}", **to), 201)
+        assert made["own_variables"] == []
+        private()
+        assert [a["shared"] for a in reply()["own_variables"]] == [None]
+        nobody_else_has_it()
+
+    def test_pasting_many_over_a_shared_one(self, call, boss, private, to, reply, nobody_else_has_it):
+        private()
+        call("POST", boss, REPLIES, _reply("pago", **to), 201)
+        call("POST", boss, f"{REPLIES}/many", [_reply("pago", "A {clave}", replace=True)], 204)
+        assert [a["shared"] for a in reply()["own_variables"]] == [None]
+        nobody_else_has_it()
+
+    @pytest.mark.parametrize("before", [True, False])
+    def test_added_to_the_reply_by_somebody_else(
+        self, call, boss, private, to, reply, manager, nobody_else_has_it, before
+    ):
+        if before:
+            private()
+        made = call("POST", boss, REPLIES, _reply("pago", **to), 201)
+        changed = call("PUT", manager, f"{REPLIES}/{made['id']}", _reply("pago", "A {CLAVE}", **to))
+        assert (changed["variables"], changed["own_variables"]) == ([], [])  # nor that its author has one
+        if not before:
+            private()
+        assert [a["shared"] for a in reply()["own_variables"]] == [None]
+        nobody_else_has_it()
+
+    def test_mine_takes_the_place_of_a_shared_one(self, call, boss, private, to, reply, manager, admin_user, seller):
+        everybody = {"user_ids": [admin_user.id, *to["user_ids"]]}
+        call("POST", manager, VARIABLES, _variable("clave", "de todos", **everybody), 201)
+        call("POST", boss, REPLIES, _reply("pago", "A {clave}", **to), 201)
+        assert [v["value"] for v in call("GET", seller, REPLIES)[0]["variables"]] == ["de todos"]
+        private()
+        assert call("GET", seller, REPLIES)[0]["variables"] == []
+        assert [a["shared"] for a in reply()["own_variables"]] == [None]
+
+    def test_one_shared_with_the_author_goes_only_to_who_has_it_too(self, call, boss, to, manager, admin_user, seller):
+        call("POST", manager, VARIABLES, _variable("clave", self.SECRET, user_ids=[admin_user.id]), 201)
+        made = call("POST", boss, REPLIES, _reply("pago", "A {clave}", **to), 201)
+        assert [v["value"] for v in made["variables"]] == [self.SECRET]
+        assert made["own_variables"] == []  # it is not theirs to give
+        assert call("GET", seller, REPLIES)[0]["variables"] == []
+
+    def test_yes_gives_it_and_no_takes_it_back(self, call, boss, private, to, reply, seller, nobody_else_has_it):
+        private()
+        made = call("POST", boss, REPLIES, _reply("pago", "A {clave}", **to), 201)
+        _answer(call, boss, made)
+        assert [v["value"] for v in call("GET", seller, REPLIES)[0]["variables"]] == [self.SECRET]
+        assert _mine(call, seller) == []
+        assert reply()["own_variables"][0]["shared"] is True
+        _answer(call, boss, made, share=False)
+        assert reply()["own_variables"][0]["shared"] is False  # answered: not asked again
+        nobody_else_has_it()
+
+    def test_only_its_owner_answers(self, call, boss, private, to, manager, seller, nobody_else_has_it):
+        private()
+        made = call("POST", boss, REPLIES, _reply("pago", "A {clave}", **to), 201)
+        for who in (manager, seller):
+            _answer(call, who, made, expected=404)
+        nobody_else_has_it()
+
+    def test_who_only_manages_the_reply_does_not_get_it(self, client, call, boss, private, to, manager):
+        private()
+        _answer(call, boss, call("POST", boss, REPLIES, _reply("pago", "A {clave}", **to), 201))
+        assert self.SECRET not in client.get(REPLIES, headers=manager).text
+
+    def test_more_receivers_is_another_question(self, db, client, call, boss, private, to, reply, manager, seller):
+        private()
+        made = call("POST", boss, REPLIES, _reply("pago", "A {clave}", **to), 201)
+        _answer(call, boss, made)
+        new = _user(db, "Nueva", db.query(Rol).filter_by(codigo="VENTAS").one())
+        db.commit()
+        body = _reply("pago", "Va {clave}", **to)
+        call("PUT", manager, f"{REPLIES}/{made['id']}", body)
+        assert reply()["own_variables"][0]["shared"] is True  # the same people: the same answer
+        call("PUT", manager, f"{REPLIES}/{made['id']}", {**body, "user_ids": [*to["user_ids"], new.id]})
+        assert reply()["own_variables"][0]["shared"] is None
+        for who in (_headers(new), seller, manager):
+            assert self.SECRET not in client.get(REPLIES, headers=who).text
+        _answer(call, boss, made, expected=409)  # to those they saw, who are not all of them now
+        _answer(call, boss, reply())
+        assert self.SECRET in client.get(REPLIES, headers=_headers(new)).text
+
+    def test_private_and_shared_again_is_another_question(self, call, boss, private, to, seller):
+        private()
+        made = call("POST", boss, REPLIES, _reply("pago", "A {clave}", **to), 201)
+        _answer(call, boss, made)
+        assert call("PUT", boss, f"{REPLIES}/{made['id']}", _reply("pago", "A {clave}"))["own_variables"] == []
+        call("PUT", boss, f"{REPLIES}/{made['id']}", _reply("pago", "A {clave}", **to))
+        assert call("GET", seller, REPLIES)[0]["variables"] == []
+
+    def test_deleted_and_made_again_is_another_question(self, call, boss, private, to, seller, reply):
+        v = private()
+        _answer(call, boss, call("POST", boss, REPLIES, _reply("pago", "A {clave}", **to), 201))
+        call("DELETE", boss, f"{VARIABLES}/{v}", expected=204)
+        private()
+        assert reply()["own_variables"][0]["shared"] is None
+        assert call("GET", seller, REPLIES)[0]["variables"] == []
+
+    def test_one_already_shared_with_them_is_not_asked(self, call, boss, to, seller):
+        call("POST", boss, VARIABLES, _variable("clave", "a la vista", **to), 201)
+        made = call("POST", boss, REPLIES, _reply("pago", "A {clave}", **to), 201)
+        assert made["own_variables"] == []
+        assert [v["value"] for v in call("GET", seller, REPLIES)[0]["variables"]] == ["a la vista"]
+
+    def test_what_was_changed_in_a_chat_does_not_tell_it_either(
+        self, call, boss, private, to, seller, bandeja, grant_permiso, rol_admin
+    ):
+        grant_permiso(rol_admin, "whatsapp.administrar")
+        v = private()
+        call("POST", boss, REPLIES, _reply("pago", "A {clave}", **to), 201)
+        chat = bandeja["gbp"]
+        call("PUT", boss, _values(chat), {"variable_id": v, "value": self.SECRET}, 204)
+        assert call("GET", seller, _values(chat))["variables"] == {}
+        call("PUT", seller, _values(chat), {"variable_id": v, "value": "x"}, 404)
 
 
 class TestChangedValues:
@@ -357,7 +513,7 @@ class TestChangedValues:
         chat, other = bandeja["gbp"], bandeja["suelto"]
         private = call("POST", seller, VARIABLES, _variable(), 201)["id"]
         in_reply = call("POST", boss, VARIABLES, _variable("alias", "demo.alias"), 201)["id"]
-        call("POST", boss, REPLIES, _reply("pago", "{alias}", user_ids=[active_user.id]), 201)
+        _answer(call, boss, call("POST", boss, REPLIES, _reply("pago", "{alias}", user_ids=[active_user.id]), 201))
         for variable_id, value in ((private, "En la otra sucursal"), (in_reply, "otro.alias")):
             call("PUT", seller, _values(chat), {"variable_id": variable_id, "value": value}, 204)
         got = {"nombre": None, "variables": {str(private): "En la otra sucursal", str(in_reply): "otro.alias"}}

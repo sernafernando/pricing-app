@@ -43,3 +43,6 @@ export function readPasted(text) {
 }
 
 export const sameShortcut = (a, b) => plain(a) === plain(b);
+
+/** My private variables in a reply I share, that nobody gets until I say so. */
+export const unanswered = (reply) => (reply.own_variables ?? []).filter((v) => v.shared === null);

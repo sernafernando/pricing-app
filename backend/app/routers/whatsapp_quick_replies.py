@@ -14,10 +14,11 @@ from app.api.deps import get_current_user, require_permiso
 from app.core.database import get_db
 from app.models.usuario import Usuario
 from app.routers.text_variables import ERRORS, PERMISSION, ValueIn, can_share, http_error
-from app.schemas.shared_texts import SharedIn, SharedOut, shared_fields
-from app.services import text_variables
+from app.schemas.shared_texts import Ids, SharedIn, SharedOut, shared_fields
+from app.services import shared_variables, text_variables
 from app.services.cliente_contacto import ContactoError
 from app.services.shared_texts import View
+from app.services.shared_variables import ReceiversChanged
 from app.services.whatsapp import envios, quick_replies
 from app.services.whatsapp.quick_replies import REPLIES
 from app.services.whatsapp_accesos import lector_de
@@ -60,10 +61,32 @@ class CarriedVariable(BaseModel):
     shared_by: Optional[str]
 
 
+class Answer(BaseModel):
+    """Whether who receives the reply gets what my variable puts. The receivers: the ones I was shown."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    share: bool
+    user_ids: Ids
+    role_ids: Ids
+
+
+class OwnVariable(BaseModel):
+    """A private variable of mine in a reply I share. `shared` null: not answered, and its value is given to nobody."""
+
+    id: int
+    name: str
+    shared: Optional[bool]
+    user_ids: List[int]
+    role_ids: List[int]
+    to: List[str]  # their names
+
+
 class ReplyOut(SharedOut):
     shortcut: str
     body: str
-    variables: List[CarriedVariable]  # the author's, which fill it in for everybody
+    variables: List[CarriedVariable]  # the author's, those this user gets with the reply
+    own_variables: List[OwnVariable]
 
 
 class ChatValuesOut(BaseModel):
@@ -79,9 +102,9 @@ def _http(error: Exception) -> HTTPException:
     return http_error(error, "Respuesta no encontrada")
 
 
-def _out(db: Session, user: Usuario, views: List[View]) -> List[ReplyOut]:
-    carried = quick_replies.variables_of(db, views)
-    authors = {v.created_by for found in carried.values() for v in found if v.created_by not in (None, user.id)}
+def _out(db: Session, user: Usuario, sharing: bool, views: List[View]) -> List[ReplyOut]:
+    carried = quick_replies.carried(db, user, sharing, views)
+    authors = {v.created_by for c in carried.values() for v in c.variables if v.created_by not in (None, user.id)}
     names = dict(db.query(Usuario.id, Usuario.nombre).filter(Usuario.id.in_(authors)).all()) if authors else {}
     return [
         ReplyOut(
@@ -95,7 +118,18 @@ def _out(db: Session, user: Usuario, views: List[View]) -> List[ReplyOut]:
                     mine=v.created_by == user.id,
                     shared_by=names.get(v.created_by),
                 )
-                for v in carried[view.text.id]
+                for v in carried[view.text.id].variables
+            ],
+            own_variables=[
+                OwnVariable(
+                    id=o.variable.id,
+                    name=o.variable.name,
+                    shared=o.shared,
+                    user_ids=o.user_ids,
+                    role_ids=o.role_ids,
+                    to=o.to,
+                )
+                for o in carried[view.text.id].own
             ],
             **shared_fields(view),
         )
@@ -108,7 +142,7 @@ def list_replies(
     db: Session = Depends(get_db), user: Usuario = Depends(get_current_user), sharing: bool = Depends(can_share)
 ) -> List[ReplyOut]:
     """Mine, the ones shared with me and, for who can share, every shared one (`for_me` false: only to manage it)."""
-    return _out(db, user, REPLIES.visible(db, user, sharing))
+    return _out(db, user, sharing, REPLIES.visible(db, user, sharing))
 
 
 @router.post("/quick-replies", response_model=ReplyOut, status_code=201)
@@ -120,7 +154,7 @@ def create_reply(
 ) -> ReplyOut:
     """409: this user already has that shortcut (capitals and accents don't count)."""
     try:
-        return _out(db, user, [quick_replies.save(db, user, sharing, **data.model_dump())])[0]
+        return _out(db, user, sharing, [quick_replies.save(db, user, sharing, **data.model_dump())])[0]
     except ERRORS as error:
         raise _http(error) from error
 
@@ -149,7 +183,9 @@ def change_reply(
     sharing: bool = Depends(can_share),
 ) -> ReplyOut:
     try:
-        return _out(db, user, [quick_replies.save(db, user, sharing, reply_id=reply_id, **data.model_dump())])[0]
+        return _out(db, user, sharing, [quick_replies.save(db, user, sharing, reply_id=reply_id, **data.model_dump())])[
+            0
+        ]
     except ERRORS as error:
         raise _http(error) from error
 
@@ -163,6 +199,27 @@ def delete_reply(
 ) -> Response:
     try:
         REPLIES.delete(db, user, sharing, reply_id)
+    except ERRORS as error:
+        raise _http(error) from error
+    return Response(status_code=204)
+
+
+@router.put("/quick-replies/{reply_id}/variables/{variable_id}", status_code=204)
+def answer(
+    data: Answer,
+    reply_id: int = Path(..., ge=1, le=2**31 - 1),
+    variable_id: int = Path(..., ge=1, le=2**31 - 1),
+    db: Session = Depends(get_db),
+    user: Usuario = Depends(get_current_user),
+) -> Response:
+    """Whether who receives my reply gets what my variable puts; until I say so they are asked for it. 409: it goes to
+    others now."""
+    try:
+        shared_variables.answer(db, user, REPLIES, reply_id, variable_id, **data.model_dump())
+    except ReceiversChanged as error:
+        raise HTTPException(
+            status_code=409, detail="Cambió quiénes reciben la respuesta: recargá y contestá de nuevo"
+        ) from error
     except ERRORS as error:
         raise _http(error) from error
     return Response(status_code=204)

@@ -84,17 +84,21 @@ const REPLIES = [
   reply(5, 'horario', 'Atendemos de lunes a viernes de 9 a 18.', theirs),
   reply(6, 'transferencia', 'Alias para transferir: {alias}. Cuando la hagas, mandame el comprobante por acá.', { ...theirs, variables: [ALIAS] }),
 ];
+const ASKED = { id: 1, name: 'direccion', user_ids: [], role_ids: [2], to: ['rol Ventas'] };
 const PEOPLE = { users: ['Carla Demo', 'Lorena Demo', 'Martín Demo'].map((name, i) => ({ id: i + 1, name })), roles: [{ id: 1, name: 'Administración' }, { id: 2, name: 'Ventas' }] };
 let replies;
 let values;
+let broken;
 beforeEach(() => {
   localStorage.clear();
   replies = REPLIES;
   values = { nombre: null, variables: {} };
+  broken = null;
   useAuthStore.setState({ user: { id: 1, nombre: 'Carla Demo' } });
   vi.spyOn(api, 'put').mockImplementation((url, data) => Promise.resolve({ data }));
   vi.spyOn(api, 'post').mockResolvedValue({ data: {} });
   vi.spyOn(api, 'get').mockImplementation((url) => {
+    if (url === broken) return Promise.reject(new Error('500'));
     if (url === LAYOUT) return Promise.resolve({ data: { columns: null, preset_activo_id: null } });
     if (url === '/whatsapp/chats') return Promise.resolve({ data: LISTA });
     if (url === '/whatsapp/chats/1') return Promise.resolve({ data: { chat: CHATS[0], cliente: null, otros_chats: [], puede_responder: true } });
@@ -240,8 +244,29 @@ const SCREENS = [
     await userEvent.fill(page.getByLabelText('Mensaje', { exact: true }), 'Estamos en {direccion}. ');
     await userEvent.click(page.getByText('Rol Ventas'));
     await press('Crear una variable');
-    await expect.element(page.getByText(/Se comparte también lo que pone {direccion}/)).toBeInTheDocument();
+    await expect.element(page.getByText(/Al guardar te preguntamos si compartís lo que pone {direccion}/)).toBeInTheDocument();
     page.getByLabelText('Nombre de la variable').element().scrollIntoView({ block: 'center' });
+  }],
+  ['22-pregunta-al-duenio', async () => {
+    await mine();
+    await expect.element(page.getByRole('group', { name: '¿Compartir {direccion}?' })).toBeVisible();
+  }],
+  ['23-aviso-en-la-lista', async () => { await type('/'); await expect.element(page.getByText('1 dato tuyo por confirmar')).toBeVisible(); }],
+  ['24-ya-contestada', async () => {
+    await mine();
+    page.getByText('Quienes la reciben ven lo que pone {direccion}.').element().scrollIntoView({ block: 'center' });
+  }],
+  ['25-variables-sin-leer', async () => {
+    await type('Estamos en {direccion}');
+    await press('Enviar');
+    await expect.element(page.getByRole('button', { name: 'Enviar igual' })).toBeVisible();
+    expect(api.post).not.toHaveBeenCalled();
+  }],
+  ['26-nombre-sin-leer', async () => {
+    await type('/precio');
+    await seesList();
+    await userEvent.keyboard('{Enter}');
+    await expect.element(page.getByText(/No se pudo leer si alguien corrigió {nombre} en este chat/)).toBeVisible();
   }],
   ['14-fecha-o-enlace-no-abre', async () => {
     await type('Te espero el 10/12, es https://ejemplo.com/');
@@ -255,6 +280,9 @@ for (const [name, act] of SCREENS) {
     for (const theme of ['light', 'dark']) {
       it(`${name} ${width} ${theme}`, async () => {
         if (name.startsWith('13')) replies = [];
+        if (/^2[234]/.test(name)) replies = REPLIES.map((r) => (r.id === 3 ? { ...r, role_ids: [2], own_variables: [{ ...ASKED, shared: name.startsWith('24') ? true : null }] } : r));
+        if (name.startsWith('25')) broken = '/text-variables';
+        if (name.startsWith('26')) broken = '/whatsapp/chats/1/text-values';
         await page.viewport(width, { 1920: 1080, 1440: 900, 1366: 768, 390: 844 }[width]);
         setTheme(theme);
         await render(

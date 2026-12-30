@@ -3,6 +3,7 @@ import { Check, X } from 'lucide-react';
 import api from '../../services/api';
 import { useAuthStore } from '../../store/authStore';
 import MissingData from '../textVariables/MissingData';
+import NotRead from '../textVariables/NotRead';
 import WithVariables from '../textVariables/WithVariables';
 import useFilledText from '../textVariables/useFilledText';
 import useVariables from '../textVariables/useVariables';
@@ -29,10 +30,12 @@ export default function EditarMensaje({ chatId, nombre, cliente, mensaje, esTele
   const [vendedor, setVendedor] = useState(null); // the other seller's name while asking
   const caja = useRef(null);
   const [asking, setAsking] = useState(false);
+  const [held, setHeld] = useState(false); // saving with something that was not read
   const me = useAuthStore((st) => st.user?.nombre);
   const filled = useFilledText(useVariables(chatId, { contact: nombre, customer: cliente, me }), caja, {
     initial: mensaje.texto,
-    onPanelChange: () => setAviso(null),
+    onPanelChange: () => { setAviso(null); setHeld(false); },
+    paused: guardando,
   });
   const texto = filled.text;
   const enCurso = useRef(false); // set synchronously: a second Enter before the re-render saves nothing
@@ -44,8 +47,13 @@ export default function EditarMensaje({ chatId, nombre, cliente, mensaje, esTele
     caja.current.setSelectionRange(caja.current.value.length, caja.current.value.length);
   }, []);
 
-  const guardar = (confirmar = false) => {
+  const guardar = (confirmar = false, unsure = confirmar) => {
     if (!listo || enCurso.current) return;
+    if (filled.isUnsure && !unsure) {
+      setHeld(true);
+      return;
+    }
+    setHeld(false);
     if (filled.missing.length > 0) {
       setAsking(true);
       return;
@@ -109,6 +117,7 @@ export default function EditarMensaje({ chatId, nombre, cliente, mensaje, esTele
             onChange={(e) => {
               setAviso(null);
               setAsking(false);
+              setHeld(false);
               filled.onChange(e);
             }}
             onSelect={filled.onSelect}
@@ -120,6 +129,7 @@ export default function EditarMensaje({ chatId, nombre, cliente, mensaje, esTele
           </button>
         </div>
       </WithVariables>
+      <NotRead box={filled} held={held} sendLabel="Guardar igual" onSend={() => guardar(false, true)} />
       {asking && <MissingData box={filled} onFill={() => setAsking(false)} />}
       {aviso ? (
         <div className={styles.redactorError} role="alert">

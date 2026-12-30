@@ -1,5 +1,6 @@
 """WhatsApp quick replies and the users' own variables, who each one is shared with, the values changed in a chat, each
-user's own name, and the permission to share.
+user's own name, what the owner of a private variable answered about giving it with a shared reply, and the permission
+to share.
 
 New tables and one permission, granted to ADMIN (SUPERADMIN has every one); the owner gives it to others from the
 screen. No existing data changes. Runs with `lock_timeout = '5s'` (as 20270187): the foreign keys lock `usuarios`,
@@ -91,6 +92,21 @@ def upgrade() -> None:
         sa.Column("value", sa.Text(), nullable=False),
     )
     op.create_table(
+        "whatsapp_quick_reply_variables",
+        sa.Column(
+            "reply_id",
+            sa.Integer(),
+            sa.ForeignKey("whatsapp_quick_replies.id", ondelete="CASCADE"),
+            primary_key=True,
+        ),
+        sa.Column(
+            "variable_id", sa.Integer(), sa.ForeignKey("text_variables.id", ondelete="CASCADE"), primary_key=True
+        ),
+        sa.Column("shared", sa.Boolean(), nullable=False),
+        _now("answered_at"),
+    )
+    op.create_index("ix_whatsapp_quick_reply_variables_variable_id", "whatsapp_quick_reply_variables", ["variable_id"])
+    op.create_table(
         "text_variable_chat_values",
         sa.Column("id", sa.Integer(), primary_key=True),
         _ref("chat_id", "whatsapp_chats", "CASCADE", nullable=False, kind=sa.BigInteger),
@@ -155,6 +171,7 @@ def downgrade() -> None:
     op.get_bind().execute(sa.text("DELETE FROM permisos WHERE codigo = :codigo"), {"codigo": PERMISSION})
     for table in (
         "text_user_names",
+        "whatsapp_quick_reply_variables",
         "text_variable_chat_values",
         "text_variable_assignments",
         "text_variables",

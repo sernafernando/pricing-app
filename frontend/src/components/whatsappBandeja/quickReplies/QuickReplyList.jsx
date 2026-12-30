@@ -4,7 +4,7 @@ import { activeOption } from '../../textVariables/variables';
 import styles from './QuickReplies.module.css';
 
 /** The list over the reply box. The box (or its search, opened from the button) keeps the focus; the arrows move `active`. */
-export default function QuickReplyList({ id, replies, query, onQuery, active, onActive, onPick, onNew, onManage, onPaste, onKeyDown, focusSearch, onRetry }) {
+export default function QuickReplyList({ id, replies, query, onQuery, active, onActive, onPick, onNew, onManage, onPaste, onKeyDown, focusSearch, onRetry, pending = 0 }) {
   const list = useRef(null);
   useEffect(() => {
     list.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' });
@@ -51,6 +51,11 @@ export default function QuickReplyList({ id, replies, query, onQuery, active, on
             </li>
           ))}
         </ul>
+      )}
+      {pending > 0 && (
+        <p className={styles.pending}>
+          <button type="button" className={styles.link} onClick={onManage}>{pending === 1 ? '1 dato tuyo por confirmar' : `${pending} datos tuyos por confirmar`}</button>
+        </p>
       )}
       <div className={styles.foot}>
         <button type="button" className={styles.link} onClick={onNew}><Plus size={14} aria-hidden="true" /> Nueva</button>

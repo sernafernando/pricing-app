@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from app.models.text_variable import TextUserName, TextVariable, TextVariableAssignment, TextVariableChatValue
 from app.models.usuario import Usuario
-from app.models.whatsapp_quick_reply import WhatsappQuickReply, WhatsappQuickReplyAssignment
+from app.models.whatsapp_quick_reply import WhatsappQuickReply, WhatsappQuickReplyAssignment, WhatsappQuickReplyVariable
 from app.services import text_variables
 from tests.migrations import test_migration_20270187_mail_templates_postgres as base
 from tests.migrations.test_migration_20270187_mail_templates_postgres import engine  # noqa: F401 - the fixture
@@ -17,6 +17,7 @@ from tests.migrations.test_migration_20270187_mail_templates_postgres import eng
 MODELS = (
     WhatsappQuickReply,
     WhatsappQuickReplyAssignment,
+    WhatsappQuickReplyVariable,
     TextVariable,
     TextVariableAssignment,
     TextVariableChatValue,

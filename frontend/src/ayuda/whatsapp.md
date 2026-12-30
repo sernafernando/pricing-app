@@ -160,6 +160,8 @@ Son textos guardados con un atajo. **Nunca se envían solos**: el texto queda en
 - **{fecha}** y los datos que te pide valen solo para ese mensaje.
 - **Volver al original** deshace el cambio.
 
+**Si no se pudieron leer las variables**, o el nombre corregido en ese chat, avisa al lado de la caja. **Reintentar** los lee de nuevo y los pone en el texto. **Enviar igual** lo manda como está escrito.
+
 Si falta un dato, al enviar avisa **Falta completar**. **Completar** te lleva al dato. **Enviar igual** aparece solo si lo que falta es un dato que pide la respuesta.
 
 **Crear, cambiar o borrar**: en la lista, **Nueva** o **Mis respuestas**.
@@ -172,7 +174,14 @@ Si falta un dato, al enviar avisa **Falta completar**. **Completar** te lleva al
 
 **Pestaña Variables** (en **Mis respuestas**): tus variables y las compartidas. Si cambiás lo que pone una, cambia en todas las respuestas que la usan. Al borrarla avisa en cuáles está; ahí te va a pedir el dato.
 
-**Compartir**: cada uno ve solo las suyas. Con el permiso **Compartir respuestas rápidas de WhatsApp** (de entrada lo tienen los administradores) se comparten respuestas y variables con usuarios o roles. Quien las recibe las usa, pero no las cambia. Si la respuesta usa una variable tuya, va con lo que pone la tuya.
+**Compartir**: cada uno ve solo las suyas. Con el permiso **Compartir respuestas rápidas de WhatsApp** (de entrada lo tienen los administradores) se comparten respuestas y variables con usuarios o roles. Quien las recibe las usa, pero no las cambia.
+
+**Tus variables en una respuesta compartida**: lo que pone una variable tuya no lo ve nadie más hasta que vos digas que sí. Vale también si creaste la variable después, si pegaste el texto o si otra persona la agregó a tu respuesta.
+
+- En la lista aparece **1 dato tuyo por confirmar**, y en **Mis respuestas** la pregunta, con quiénes reciben la respuesta. Elegir **Sí, compartir** o **No**.
+- Mientras no digas que sí, a los demás se les pide que lo completen.
+- La respuesta se cambia cuando quieras, en la misma lista: **Compartir** o **Dejar de compartir**.
+- Si alguien suma otra persona u otro rol a la respuesta, se deja de compartir y te vuelve a preguntar. Quien entra a un rol que ya la recibe la usa igual que los demás.
 
 ## Pasar a mi WhatsApp
 

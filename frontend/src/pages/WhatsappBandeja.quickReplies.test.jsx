@@ -389,14 +389,14 @@ describe('the window of replies and variables', () => {
     expect(api.delete).toHaveBeenCalledWith('/text-variables/1');
   });
 
-  it('who can share is told that a variable goes with the reply', async () => {
+  it('who can share is told that they will be asked about their variable', async () => {
     perms.share = true;
     const { user, box } = await open();
     await manage(user, box);
     await user.click(screen.getByRole('button', { name: 'Editar retiro' }));
-    expect(screen.queryByText(/Se comparte también/)).toBeNull();
+    expect(screen.queryByText(/Al guardar te preguntamos/)).toBeNull();
     await user.click(await screen.findByRole('checkbox', { name: 'Lucía' }));
-    expect(screen.getByText(/Se comparte también lo que pone \{direccion\}/)).toBeInTheDocument();
+    expect(screen.getByText(/Al guardar te preguntamos si compartís lo que pone \{direccion\}/)).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Guardar' }));
     expect(saves()).toEqual([['/whatsapp/quick-replies/4', { shortcut: 'retiro', body: 'Retirás en {direccion}', user_ids: [8], role_ids: [] }]]);
   });
@@ -477,5 +477,175 @@ describe('the window of replies and variables', () => {
     await user.click(screen.getByRole('button', { name: 'Borrar retiro' }));
     await user.click(screen.getByRole('button', { name: 'Sí, borrar' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('No se pudo borrar. Probá de nuevo.');
+  });
+
+  describe('a private variable of mine in a reply I share', () => {
+    const CLAVE = { id: 6, name: 'clave', shared: null, user_ids: [8], role_ids: [], to: ['Lucía'] };
+    const ANSWER = '/whatsapp/quick-replies/1/variables/6';
+    beforeEach(() => {
+      server.replies[0] = { ...server.replies[0], user_ids: [8], own_variables: [CLAVE] };
+      const put = api.put.getMockImplementation();
+      api.put.mockImplementation(async (url, body) => {
+        if (url !== ANSWER) return put(url, body);
+        server.replies[0].own_variables = [{ ...CLAVE, shared: body.share }];
+        return { data: null };
+      });
+    });
+    const manage = async (user, box) => {
+      await user.type(box, '/');
+      await user.click(await screen.findByRole('button', { name: '1 dato tuyo por confirmar' }));
+      return screen.findByRole('group', { name: '¿Compartir {clave}?' });
+    };
+
+    it('asks me, says who gets it, and the answer can be changed later', async () => {
+      const { user, box } = await open();
+      const question = await manage(user, box);
+      expect(question).toHaveTextContent('/precio es para Lucía');
+      await user.click(within(question).getByRole('button', { name: 'Sí, compartir' }));
+      expect(api.put).toHaveBeenCalledWith(ANSWER, { share: true, user_ids: [8], role_ids: [] });
+      await waitFor(() => expect(screen.queryByRole('group', { name: '¿Compartir {clave}?' })).toBeNull());
+      await user.click(await screen.findByRole('button', { name: 'Dejar de compartir {clave} en /precio' }));
+      expect(api.put).toHaveBeenLastCalledWith(ANSWER, { share: false, user_ids: [8], role_ids: [] });
+      expect(await screen.findByRole('button', { name: 'Compartir {clave} en /precio' })).toBeInTheDocument();
+    });
+
+    it('no is an answer too', async () => {
+      const { user, box } = await open();
+      await user.click(within(await manage(user, box)).getByRole('button', { name: 'No' }));
+      expect(api.put).toHaveBeenCalledWith(ANSWER, { share: false, user_ids: [8], role_ids: [] });
+      await waitFor(() => expect(screen.queryByRole('group', { name: '¿Compartir {clave}?' })).toBeNull());
+    });
+
+    it('when others receive it now, it says so and asks again', async () => {
+      const { user, box } = await open();
+      const question = await manage(user, box);
+      server.replies[0].own_variables = [{ ...CLAVE, user_ids: [8, 9], to: ['Lucía', 'Nora'] }];
+      api.put.mockRejectedValueOnce({ response: { status: 409, data: { detail: 'Cambió quiénes reciben la respuesta: recargá y contestá de nuevo' } } });
+      await user.click(within(question).getByRole('button', { name: 'Sí, compartir' }));
+      expect(await screen.findByRole('alert')).toHaveTextContent('Cambió quiénes reciben la respuesta');
+      expect(await screen.findByText(/Lucía, Nora/)).toBeInTheDocument();
+    });
+
+    it('asks after making the variable, in the tab where it is made', async () => {
+      server.replies[0].own_variables = [];
+      api.post.mockImplementation(async () => {
+        server.replies[0].own_variables = [CLAVE];
+        return { data: { id: 6, name: 'clave', value: 'x', ...own } };
+      });
+      const { user, box } = await open();
+      await user.type(box, '/');
+      await user.click(await screen.findByRole('button', { name: 'Mis respuestas' }));
+      await user.click(screen.getByRole('tab', { name: 'Variables' }));
+      await user.click(screen.getByRole('button', { name: 'Nueva variable' }));
+      await user.type(screen.getByLabelText('Nombre de la variable'), 'clave');
+      await user.type(screen.getByLabelText('Qué pone'), 'x');
+      await user.click(screen.getByRole('button', { name: 'Guardar variable' }));
+      expect(await screen.findByRole('group', { name: '¿Compartir {clave}?' })).toBeInTheDocument();
+    });
+  });
+
+  describe('what could not be read', () => {
+    /** `url` answers when `release` is called. */
+    const hold = (url) => {
+      const get = api.get.getMockImplementation();
+      let release;
+      const wait = new Promise((resolve) => { release = resolve; });
+      api.get.mockImplementation(async (asked, ...more) => {
+        if (asked === url) await wait;
+        return get(asked, ...more);
+      });
+      return release;
+    };
+    const fail = (url) => {
+      const get = api.get.getMockImplementation();
+      let broken = true;
+      api.get.mockImplementation(async (asked, ...more) => {
+        if (asked === url && broken) throw new Error('500');
+        return get(asked, ...more);
+      });
+      return () => { broken = false; };
+    };
+
+    it('without my variables {direccion} is not sent with its braces: it says so by the box, and reads them again', async () => {
+      const repair = fail('/text-variables');
+      const { user, box } = await open();
+      await user.type(box, 'Estamos en {{direccion}');
+      const notice = await screen.findByRole('alert');
+      expect(notice).toHaveTextContent('No se pudieron leer tus variables');
+      await user.keyboard('{Enter}');
+      expect(sent()).toEqual([]);
+      repair();
+      await user.click(within(notice).getByRole('button', { name: 'Reintentar' }));
+      await waitFor(() => expect(box).toHaveValue('Estamos en La mía'));
+      expect(screen.queryByRole('alert')).toBeNull();
+      await user.type(box, '{Enter}');
+      expect(sent()).toEqual(['Estamos en La mía']);
+    });
+
+    it('any other braces can go as they are, asked once', async () => {
+      fail('/text-variables');
+      const { user, box } = await open();
+      await user.type(box, 'Código {{ABC}{Enter}');
+      expect(sent()).toEqual([]);
+      await user.click(await screen.findByRole('button', { name: 'Enviar igual' }));
+      expect(sent()).toEqual(['Código {ABC}']);
+    });
+
+    it('a text without braces goes at once, whatever could not be read', async () => {
+      fail('/text-variables');
+      fail(VALUES);
+      const { user, box } = await open();
+      await user.type(box, 'Hola{Enter}');
+      expect(sent()).toEqual(['Hola']);
+      expect(screen.queryByRole('alert')).toBeNull();
+    });
+
+    it('the name corrected in this chat that arrives late takes its place, not what was written by hand', async () => {
+      server.values.nombre = 'Martina';
+      const release = hold(VALUES);
+      const { user, box } = await open();
+      await pick(user, box, 'precio');
+      await user.type(box, ' Saludos{Enter}');
+      expect(sent()).toEqual([]);
+      expect(await screen.findByRole('alert')).toHaveTextContent('Todavía se está leyendo');
+      await act(async () => release());
+      await waitFor(() => expect(box).toHaveValue('Hola Martina, es con IVA. Saludos'));
+      expect(within(panel()).getByText('Cambiado a mano')).toBeInTheDocument();
+      expect(screen.queryByRole('alert')).toBeNull();
+    });
+
+    it('one changed before the late answer stays', async () => {
+      server.values.nombre = 'Martina';
+      const release = hold(VALUES);
+      const { user, box } = await open();
+      await pick(user, box, 'precio');
+      await change(user, 'Nombre', 'Tino');
+      await act(async () => release());
+      expect(box).toHaveValue('Hola Tino, es con IVA.');
+      await user.click(screen.getByRole('button', { name: 'Enviar' }));
+      expect(sent()).toEqual(['Hola Tino, es con IVA.']);
+    });
+
+    it('when the corrected name could not be read it says so, and it goes only if I say so', async () => {
+      fail(VALUES);
+      const { user, box } = await open();
+      await pick(user, box, 'precio');
+      expect(await screen.findByRole('alert')).toHaveTextContent('No se pudo leer si alguien corrigió {nombre} en este chat');
+      await user.click(screen.getByRole('button', { name: 'Enviar' }));
+      expect(sent()).toEqual([]);
+      await user.click(screen.getByRole('button', { name: 'Enviar igual' }));
+      expect(sent()).toEqual(['Hola Martín, es con IVA.']);
+    });
+
+    it('editing a sent message asks too', async () => {
+      fail('/text-variables');
+      const { user } = await open();
+      await user.click(screen.getByRole('button', { name: 'Editar este mensaje' }));
+      const edit = screen.getByRole('textbox', { name: 'Editar mensaje' });
+      await user.type(edit, ' En {{direccion}{Enter}');
+      expect(api.put).not.toHaveBeenCalledWith('/whatsapp/mensajes/11', expect.anything());
+      await user.click(await screen.findByRole('button', { name: 'Guardar igual' }));
+      expect(api.put).toHaveBeenCalledWith('/whatsapp/mensajes/11', { texto: 'Sí, hay. En {direccion}' });
+    });
   });
 });

@@ -10,6 +10,7 @@ import SharePicker from '../../textVariables/SharePicker';
 import VariableManager from '../../textVariables/VariableManager';
 import { allData, findDatum, toggle } from '../../textVariables/variables';
 import { motivo } from '../formato';
+import { OwnVariableAnswers, OwnVariableQuestions } from './OwnVariables';
 import { cleanShortcut, readPasted, sameShortcut } from './quickReplies';
 import variables from '../../textVariables/TextVariables.module.css';
 import styles from './QuickReplies.module.css';
@@ -25,7 +26,7 @@ function Form({ initial, people, vars, onSave, onCancel, onCreated, error, savin
   const own = !initial.id || initial.mine;
   const data = own ? vars.data : allData(vars.system, initial.variables);
   const shared = form.user_ids.length + form.role_ids.length > 0;
-  const going = extractFields(form.body).map((name) => findDatum(data, name)).filter((d) => d?.id);
+  const going = extractFields(form.body).map((name) => findDatum(data, name)).filter((d) => d?.mine && !(initial.own_variables ?? []).some((v) => v.id === d.id && v.shared !== null));
   return (
     <form className={mail.form} onSubmit={(e) => { e.preventDefault(); onSave({ ...form, shortcut: cleanShortcut(form.shortcut) }); }}>
       <label className={mail.field}>
@@ -41,9 +42,9 @@ function Form({ initial, people, vars, onSave, onCancel, onCreated, error, savin
       </label>
       <DataHelp box={text} text={form.body} onText={(body) => set({ body })} data={data} system={vars.system} valueOf={vars.valueOf} onCreated={own ? onCreated : null} />
       {people && <SharePicker people={people} value={form} onChange={set} />}
-      {shared && going.length > 0 && (
+      {own && shared && going.length > 0 && (
         <p className={mail.hint} role="status">
-          Se comparte también lo que {going.length === 1 ? 'pone' : 'ponen'} {going.map((d) => `{${d.name}}`).join(', ')}: quienes reciban la respuesta la usan así, sin poder cambiarla en Variables.
+          Al guardar te preguntamos si compartís lo que {going.length === 1 ? 'pone' : 'ponen'} {going.map((d) => `{${d.name}}`).join(', ')}. Mientras no digas que sí, a quienes reciban la respuesta se les pide el dato.
         </p>
       )}
       {error && <p className={styles.problem} role="alert">{error}</p>}
@@ -131,6 +132,13 @@ export default function QuickReplyManager({ replies, start, vars, onChange }) {
     return send(view.id ? api.put(`/whatsapp/quick-replies/${view.id}`, data) : api.post('/whatsapp/quick-replies', data));
   };
 
+  const answer = (reply, variable, share) => {
+    const { user_ids, role_ids } = variable;
+    // Refused because others receive it now: read again, to be asked about them.
+    return send(api.put(`/whatsapp/quick-replies/${reply.id}/variables/${variable.id}`, { share, user_ids, role_ids }).catch((e) => { onChange(); throw e; }));
+  };
+  const questions = <OwnVariableQuestions replies={replies} disabled={saving} onAnswer={answer} />;
+
   if (view === 'paste') return <Paste replies={replies} vars={vars} error={error} saving={saving} onSave={(rows) => send(api.post('/whatsapp/quick-replies/many', rows))} onCancel={() => go(null)} />;
   const notice = noPeople && <p className={styles.problem} role="status">No se pudo leer con quién se puede compartir. Lo ya compartido queda igual: cerrá y abrí de nuevo para cambiarlo.</p>;
   if (view) return <>{notice}<Form initial={view} people={people} vars={vars} error={error} saving={saving} onSave={save} onCreated={onChange} onCancel={() => go(null)} /></>;
@@ -143,13 +151,14 @@ export default function QuickReplyManager({ replies, start, vars, onChange }) {
   );
   if (tab === 'variables') {
     const usesOf = (v) => replies.filter((r) => r.variables.some((x) => x.id === v.id)).map((r) => `/${r.shortcut}`);
-    return <div className={mail.manager}>{tabs}{notice}<VariableManager vars={vars} people={people} usesOf={usesOf} onChange={onChange} /></div>;
+    return <div className={mail.manager}>{tabs}{notice}{questions}{error && <p className={styles.problem} role="alert">{error}</p>}<VariableManager vars={vars} people={people} usesOf={usesOf} onChange={onChange} /></div>;
   }
   const groups = [['Mías', replies.filter((r) => r.mine)], ['Compartidas', replies.filter((r) => !r.mine)]];
   return (
     <div className={mail.manager}>
       {tabs}
       {notice}
+      {questions}
       <div className={mail.actions}>
         <button type="button" className={mail.primaryButton} onClick={() => go(EMPTY)}><Plus size={14} aria-hidden="true" /> Nueva</button>
         <button type="button" className={mail.button} onClick={() => go('paste')}><ClipboardPaste size={14} aria-hidden="true" /> Pegar varias</button>
@@ -166,6 +175,7 @@ export default function QuickReplyManager({ replies, start, vars, onChange }) {
                   <span className={styles.preview}>{r.body}</span>
                   {!r.mine && <span className={mail.hint}>Compartida por {r.shared_by}</span>}
                   <Audience text={r} people={people} />
+                  <OwnVariableAnswers reply={r} disabled={saving} onAnswer={answer} />
                 </div>
                 {r.can_edit && deleting !== r.id && (
                   <>

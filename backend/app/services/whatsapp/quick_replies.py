@@ -8,14 +8,20 @@ from typing import Optional, Sequence
 
 from sqlalchemy.orm import Session
 
-from app.models.text_variable import TextVariable
 from app.models.usuario import Usuario
-from app.models.whatsapp_quick_reply import WhatsappQuickReply, WhatsappQuickReplyAssignment
-from app.services import text_variables
-from app.services.shared_texts import NotAllowed, SharedTexts, View, WrongRecipients
+from app.models.whatsapp_quick_reply import WhatsappQuickReply, WhatsappQuickReplyAssignment, WhatsappQuickReplyVariable
+from app.services import shared_variables, text_variables
+from app.services.shared_texts import NotAllowed, SharedTexts, View
+from app.services.shared_variables import Carried
 from app.services.text_variables import Repeated, key_of
 
-REPLIES = SharedTexts(WhatsappQuickReply, WhatsappQuickReplyAssignment, parent="reply_id", order="shortcut")
+REPLIES = SharedTexts(
+    WhatsappQuickReply,
+    WhatsappQuickReplyAssignment,
+    parent="reply_id",
+    order="shortcut",
+    answers=WhatsappQuickReplyVariable,
+)
 
 
 @dataclass(frozen=True)
@@ -33,17 +39,6 @@ def _repeated(shortcut: str) -> Repeated:
     return Repeated(f"Ya hay una respuesta con el atajo /{shortcut}")
 
 
-def _keep_private(db: Session, user: Usuario, can_share: bool, reply: WhatsappQuickReply, body: str) -> None:
-    """Somebody else's reply is filled in with its author's variables: who changes it can't add one they don't see."""
-    carried = text_variables.in_texts(db, [(0, reply.created_by, reply.body), (1, reply.created_by, body)])
-    known = {v.id for v in carried[0]} | {v.text.id for v in text_variables.VARIABLES.visible(db, user, can_share)}
-    added = [f"{{{v.name}}}" for v in carried[1] if v.id not in known]
-    if added:
-        raise WrongRecipients(
-            f"No podés agregar {', '.join(added)}: es una variable privada de quien creó la respuesta"
-        )
-
-
 def save(db: Session, user: Usuario, can_share: bool, *, shortcut: str, reply_id: Optional[int] = None, **data) -> View:
     # The shortcut is once per author, also when somebody else who can share changes it.
     old = None
@@ -53,8 +48,6 @@ def save(db: Session, user: Usuario, can_share: bool, *, shortcut: str, reply_id
             raise NotAllowed()  # before the checks below, which tell what else its author has
         old = view.text
     author = old.created_by if old else user.id
-    if old and author != user.id:
-        _keep_private(db, user, can_share, old, data["body"])
     other = _owned(db, author, shortcut) if author else None
     if other is not None and other.id != reply_id:
         raise _repeated(shortcut)
@@ -78,13 +71,13 @@ def save_many(db: Session, user: Usuario, can_share: bool, rows: Sequence[Pasted
     db.commit()
 
 
-def variables_of(db: Session, views: Sequence[View]) -> dict[int, list[TextVariable]]:
-    """The variables each reply carries, by reply id."""
-    return text_variables.in_texts(db, [(v.text.id, v.text.created_by, v.text.body) for v in views])
+def carried(db: Session, user: Usuario, can_share: bool, views: Sequence[View]) -> dict[int, Carried]:
+    """The variables of each reply, by its id."""
+    return shared_variables.carried(db, user, can_share, REPLIES, views)
 
 
 def usable_variables(db: Session, user: Usuario) -> set[int]:
-    """The ids of the variables this user can put in a message: mine, the shared ones and those of the replies I use."""
+    """The ids of the variables this user can put in a message: mine, the shared ones and those I get with a reply."""
     direct = {v.text.id for v in text_variables.VARIABLES.visible(db, user, can_share=False)}
-    carried = variables_of(db, REPLIES.visible(db, user, can_share=False))
-    return direct | {v.id for found in carried.values() for v in found}
+    replies = carried(db, user, False, REPLIES.visible(db, user, can_share=False))
+    return direct | {v.id for found in replies.values() for v in found.variables}

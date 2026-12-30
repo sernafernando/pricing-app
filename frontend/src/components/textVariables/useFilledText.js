@@ -1,5 +1,6 @@
-import { useId, useLayoutEffect, useRef, useState } from 'react';
-import { changed, dataIn, draftOf, edited, filled, missingIn, put } from './filledText';
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { extractFields } from '../mail/knownFields';
+import { changed, dataIn, draftOf, edited, filled, missingIn, ownText, put, refilled } from './filledText';
 import { activeOption, openBrace, searchData } from './variables';
 
 /** The panel's first one without a value, else the text. */
@@ -8,9 +9,9 @@ const firstMissing = (panel, box) => panel?.querySelector('textarea:placeholder-
 /**
  * A text box where variables work: typing "{" offers them, a whole {nombre} (typed or pasted) is replaced in sight, and
  * `rows` is what the panel shows. `vars`: from `useVariables`. `box`: the textarea's ref. `onPanelChange`: the text changed
- * from the panel, not from the box.
+ * from the panel, or with what was read late, not from the box. `paused`: it is being sent, and doesn't change.
  */
-export default function useFilledText(vars, box, { initial = '', onPanelChange } = {}) {
+export default function useFilledText(vars, box, { initial = '', onPanelChange, paused = false } = {}) {
   const [draft, setDraft] = useState(() => draftOf(initial));
   const [typed, setTyped] = useState({}); // {key: value} being changed, or only for this message
   const [caret, setCaret] = useState(0);
@@ -36,6 +37,32 @@ export default function useFilledText(vars, box, { initial = '', onPanelChange }
     setCaret(at);
     setActive(0);
     setPlace({ at, focus, missing });
+  };
+
+  // What is read late, or again, takes its place in what is already written.
+  const known = JSON.stringify([vars.data.map((d) => [d.key, d.name, d.original]), vars.saved]);
+  useEffect(() => {
+    if (paused) return;
+    const values = refilled(draft, vars.data, valueOf, caret);
+    const next = draft.text === initial ? values : filled(values.draft, vars.data, valueOf, values);
+    if (next.draft === draft) return;
+    if (next.draft.text === draft.text) setDraft(next.draft);
+    else {
+      show(next, { focus: false });
+      onPanelChange?.();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only when what is known changes
+  }, [known, paused]);
+
+  // What could go out wrong because it was not read (yet): braces that may be a variable, a value somebody corrected.
+  const { read } = vars;
+  const own = ownText(draft);
+  const doubts = dataIn(draft).filter((d) => d.saves && typed[d.key] === undefined && read[d.key === 'mi_nombre' ? 'variables' : 'values'] !== true);
+  const unsure = {
+    fields: read.variables === true ? [] : extractFields(own),
+    braces: read.variables === false && own.includes('{'),
+    values: doubts.map((d) => d.name),
+    failed: (read.variables === false && (own.includes('{') || doubts.some((d) => d.key === 'mi_nombre'))) || (read.values === false && doubts.some((d) => d.key !== 'mi_nombre')),
   };
 
   const brace = openBrace(draft.text, caret);
@@ -86,6 +113,10 @@ export default function useFilledText(vars, box, { initial = '', onPanelChange }
     }),
     missing: missingIn(draft),
     notSaved,
+    unsure,
+    /** Something in the text may be wrong for not having been read: it is not sent without asking. */
+    isUnsure: unsure.fields.length + unsure.values.length > 0,
+    readAgain: vars.reload,
     valueOf,
     panel,
     listId,

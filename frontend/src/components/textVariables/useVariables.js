@@ -4,30 +4,32 @@ import { allData, systemData } from './variables';
 
 /**
  * The user's variables and the values already changed for a chat ({nombre}, an own one) or for the user ({mi_nombre}).
- * `chat`: see `systemData`. Without the server's answer the system's still work.
+ * `chat`: see `systemData`. Without the server's answer the system's still work, and `read` says what is not known.
  */
 export default function useVariables(chatId, chat) {
   const [variables, setVariables] = useState([]);
   const [myName, setMyName] = useState(null);
   const [saved, setSaved] = useState({}); // {key: value} of this chat
-  const [unread, setUnread] = useState(false); // the variables could not be read
+  const [read, setRead] = useState({ variables: null, values: null }); // null: being read; false: it could not be
   const changes = useRef(0); // a read that started before a change is old when it arrives
   const reload = useCallback(
     () => {
       const before = changes.current;
       const old = () => changes.current !== before;
+      const known = (what, ok) => setRead((r) => ({ ...r, [what]: ok }));
       return Promise.all([
         api.get('/text-variables').then(({ data }) => {
           setVariables(data?.variables ?? []);
-          setUnread(false);
+          known('variables', true);
           if (!old()) setMyName(data?.my_name ?? null);
-        }).catch(() => setUnread(true)),
+        }).catch(() => known('variables', false)),
         api.get(`/whatsapp/chats/${chatId}/text-values`).then(({ data }) => {
+          known('values', true);
           if (old()) return;
           const values = Object.fromEntries(Object.entries(data?.variables ?? {}).map(([id, value]) => [`v${id}`, value]));
           setSaved(data?.nombre ? { ...values, nombre: data.nombre } : values);
-        }),
-      ]).catch(() => {});
+        }).catch(() => known('values', false)),
+      ]);
     },
     [chatId],
   );
@@ -52,5 +54,5 @@ export default function useVariables(chatId, chat) {
   };
   const system = systemData(chat);
   const values = myName ? { ...saved, mi_nombre: myName } : saved;
-  return { variables, unread, system, data: allData(system, variables), saved: values, valueOf: ({ key, original }) => values[key] ?? original, save, reload };
+  return { variables, read, unread: read.variables === false, system, data: allData(system, variables), saved: values, valueOf: ({ key, original }) => values[key] ?? original, save, reload };
 }

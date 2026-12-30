@@ -15,5 +15,6 @@
 ## Para tener en cuenta
 
 - Nada se envía solo.
+- Si compartís una respuesta que usa una variable tuya, te pregunta antes de mostrarles a los demás lo que pone. Mientras no digas que sí, se les pide el dato.
 - Las respuestas rápidas del celular no se pueden leer desde Pricing: por eso se pegan una vez.
 - Compartir con otros usuarios o roles pide el permiso **Compartir respuestas rápidas de WhatsApp**. De entrada lo tienen los administradores.

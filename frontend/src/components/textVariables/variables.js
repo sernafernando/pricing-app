@@ -32,6 +32,7 @@ export function systemData({ contact, customer, me } = {}) {
 export const variableDatum = ({ id, name, value, mine, shared_by: by }) => ({
   key: `v${id}`,
   id,
+  mine,
   name,
   help: mine ? 'Tuya' : `De ${by || 'otra persona'}`,
   original: value,

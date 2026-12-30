@@ -47,12 +47,14 @@ class View:
 @dataclass(frozen=True)
 class SharedTexts:
     """The rules over one pair of tables. `text`: with `created_by` and `updated_by`. `assignment`: one user or role per
-    row, and `parent`, the name of its column with the text's id. `order`: how they are listed."""
+    row, and `parent`, the name of its column with the text's id. `order`: how they are listed. `answers`: what the owners
+    of the private variables in these texts said about giving them (`services/shared_variables`)."""
 
     text: Any
     assignment: Any
     parent: str
     order: str
+    answers: Any = None
 
     @property
     def _parent(self):
@@ -175,6 +177,7 @@ class SharedTexts:
         row.updated_by = user.id
         db.add(row)
         db.flush()
+        self._ask_again(db, row.id, users, roles)
         self._unassign(db, row.id)
         db.add_all(self.assignment(**{self.parent: row.id}, user_id=u) for u in sorted(users))
         db.add_all(self.assignment(**{self.parent: row.id}, role_id=r) for r in sorted(roles))
@@ -186,6 +189,23 @@ class SharedTexts:
         self._unassign(db, row.id)
         db.delete(row)
         db.commit()
+
+    def receivers(self, db: Session, text_ids: Collection[int]) -> dict[int, tuple[set[int], set[int]]]:
+        """The users and roles each text is shared with."""
+        found: dict[int, tuple[set[int], set[int]]] = {t: (set(), set()) for t in text_ids}
+        a = self.assignment
+        for text_id, user_id, role_id in db.query(self._parent, a.user_id, a.role_id).filter(self._parent.in_(found)):
+            found[text_id][0 if user_id is not None else 1].add(user_id or role_id)
+        return found
+
+    def _ask_again(self, db: Session, text_id: int, users: set[int], roles: set[int]) -> None:
+        """A yes was to who received it then: with somebody new it is no answer. In the same transaction as the change."""
+        if self.answers is None:
+            return
+        old_users, old_roles = self.receivers(db, [text_id])[text_id]
+        if users - old_users or roles - old_roles:
+            of_text = getattr(self.answers, self.parent) == text_id
+            db.query(self.answers).filter(of_text, self.answers.shared.is_(True)).delete()
 
     def _unassign(self, db: Session, text_id: int) -> None:
         db.query(self.assignment).filter(self._parent == text_id).delete()

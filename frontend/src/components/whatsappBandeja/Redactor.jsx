@@ -5,9 +5,10 @@ import ModalTesla from '../ModalTesla';
 import { useAuthStore } from '../../store/authStore';
 import QuickReplyList from './quickReplies/QuickReplyList';
 import QuickReplyManager from './quickReplies/QuickReplyManager';
-import { search, slashQuery } from './quickReplies/quickReplies';
+import { search, slashQuery, unanswered } from './quickReplies/quickReplies';
 import quick from './quickReplies/QuickReplies.module.css';
 import MissingData from '../textVariables/MissingData';
+import NotRead from '../textVariables/NotRead';
 import WithVariables from '../textVariables/WithVariables';
 import useFilledText from '../textVariables/useFilledText';
 import useVariables from '../textVariables/useVariables';
@@ -63,11 +64,13 @@ export default function Redactor({ chatId, cita, esTelefono, vendedorAjeno, onQu
   const [managing, setManaging] = useState(null); // null | 'new' | 'list' | 'paste'
   const [asking, setAsking] = useState(false); // "Enviar" with something still to fill in
   const [incomplete, setIncomplete] = useState(false); // "Enviar igual": this text goes without it
+  const [held, setHeld] = useState(false); // "Enviar" with something that was not read
+  const [asItReads, setAsItReads] = useState(false); // "Enviar igual" to that
   const box = useRef(null);
   const listId = useId();
   const myName = useAuthStore((st) => st.user?.nombre);
   const vars = useVariables(chatId, { contact: nombre, customer: cliente, me: myName });
-  const filled = useFilledText(vars, box, { onPanelChange: () => otroIntento() }); // another text, another attempt
+  const filled = useFilledText(vars, box, { onPanelChange: () => otroIntento(), paused: estado === 'enviando' }); // another text, another attempt
   const texto = filled.text;
   const loadReplies = () => api.get('/whatsapp/quick-replies').then(({ data }) => { setReplies(Array.isArray(data) ? data : []); setUnread(false); }).catch(() => setUnread(true));
   useEffect(() => { loadReplies(); }, []);
@@ -110,6 +113,8 @@ export default function Redactor({ chatId, cita, esTelefono, vendedorAjeno, onQu
   const otroIntento = () => {
     intento.current = null;
     setIncomplete(false);
+    setHeld(false);
+    setAsItReads(false);
     if (estado !== 'enviando') {
       setEstado(null);
       setAviso(null);
@@ -129,8 +134,12 @@ export default function Redactor({ chatId, cita, esTelefono, vendedorAjeno, onQu
     setArchivo(elegido);
   };
 
-  const enviar = (confirmar = confirmado, asItIs = incomplete) => {
+  const enviar = (confirmar = confirmado, asItIs = incomplete, unsure = asItReads) => {
     if (!listo || enCurso.current) return;
+    if (filled.isUnsure && !unsure) {
+      setHeld(true);
+      return;
+    }
     if (filled.missing.some((d) => !d.asked || !asItIs)) {
       setAsking(true);
       return;
@@ -302,6 +311,7 @@ export default function Redactor({ chatId, cita, esTelefono, vendedorAjeno, onQu
           onPick={pick}
           onNew={() => setManaging('new')}
           onManage={() => setManaging('list')}
+          pending={replies.reduce((n, r) => n + unanswered(r).length, 0)}
           onPaste={replies.length === 0 && !unread ? () => setManaging('paste') : null}
           onKeyDown={listKeys}
           onRetry={unread && replies.length === 0 ? loadReplies : null}
@@ -360,6 +370,7 @@ export default function Redactor({ chatId, cita, esTelefono, vendedorAjeno, onQu
           </button>
         </div>
       </WithVariables>
+      <NotRead box={filled} held={held} onSend={() => { setHeld(false); setAsItReads(true); enviar(confirmado, incomplete, true); }} />
       {asking && <MissingData box={filled} onFill={() => setAsking(false)} onSend={() => { setIncomplete(true); enviar(confirmado, true); }} />}
       {estado === 'error' ? (
         <div className={styles.redactorError} role="alert">
