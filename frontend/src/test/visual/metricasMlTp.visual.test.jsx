@@ -76,6 +76,10 @@ const wrappedMoney = () =>
     .filter((el) => el.getClientRects().length > 1 || el.scrollWidth > el.clientWidth + 1)
     .map((el) => el.textContent.trim());
 
+/** How many cards each row of the strip has. */
+const rowSizes = (kpis) =>
+  Object.values(Object.groupBy([...kpis.children], (card) => Math.round(card.getBoundingClientRect().top))).map((row) => row.length);
+
 const renderPage = async (theme) => {
   await page.viewport(1366, 900);
   setTheme(theme);
@@ -96,22 +100,24 @@ describe.each(['light', 'dark'])('Métricas ML Costos TP (%s)', (theme) => {
     expect(document.body.textContent).not.toContain('Total TP');
   });
 
-  it('on: the Total TP card and column read whole, the KPI row stays one row', async () => {
+  it('on: the Total TP card and column read whole, the eight KPI cards go in two rows of four', async () => {
     const screen = await renderPage(theme);
     await userEvent.click(screen.getByRole('switch', { name: 'Costos TP' }));
     await expect.element(screen.getByRole('columnheader', { name: 'Total TP' })).toBeVisible();
     await expect.element(screen.getByText('$ 3.125.400,50')).toBeVisible();
     await expect.element(screen.getByText('incompleto').first()).toBeVisible();
     expect(wrappedMoney()).toEqual([]);
-    // Eight cards on one row at this width: Total TP and the sell out card join it (Costo SI T3 D1: sell out only,
-    // no sell in). The fixture carries sell out figures: without the card the row would be seven.
+    // Eight cards: Total TP and Cupones join them. One row would leave them too narrow for a month's amounts
+    // (`metricasKpiAmounts`), so two even rows. The sell out has no card of its own (owner
+    // 30/12): its amount is a badge of Total Gauss, whole even in the narrowest card.
     const kpis = document.querySelector('section[aria-label="Indicadores del período"]');
     expect(kpis.textContent).toContain('Total TP');
-    expect(kpis.textContent).toContain('Sell out');
+    expect(kpis.textContent).not.toContain('Sell out');
+    const badge = kpis.querySelector('[data-testid="kpi-sell-out"]');
+    expect(badge.textContent).toBe('$ 1.180.000,50');
+    expect(badge.getBoundingClientRect().right).toBeLessThanOrEqual(badge.closest('div[class*="card"]').getBoundingClientRect().right);
     expect(kpis.textContent).not.toMatch(/sell in/i);
-    const tops = [...kpis.children].map((card) => card.getBoundingClientRect().top);
-    expect(tops).toHaveLength(8);
-    expect(new Set(tops).size).toBe(1);
+    expect(rowSizes(kpis)).toEqual([4, 4]);
     expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(document.documentElement.clientWidth);
     await shot(`costos-tp-${theme}`);
   });
@@ -126,7 +132,7 @@ describe.each(['light', 'dark'])('Métricas ML Costos TP (%s)', (theme) => {
     await expect.element(screen.getByRole('button', { name: /^Sin costo/ })).toHaveAttribute('aria-pressed', 'true');
     expect(wrappedMoney()).toEqual([]);
     const kpis = document.querySelector('section[aria-label="Indicadores del período"]');
-    expect(new Set([...kpis.children].map((card) => card.getBoundingClientRect().top)).size).toBe(1);
+    expect(rowSizes(kpis)).toEqual([4, 4]);
     expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(document.documentElement.clientWidth);
     if (SHOTS_DIR) await page.screenshot({ path: `${SHOTS_DIR}/sin-costo-${theme}.png` });
   });

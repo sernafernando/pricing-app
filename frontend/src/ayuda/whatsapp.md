@@ -200,6 +200,7 @@ Cuando cada uno trabaja en Odoo a su nombre, para vincular un chat, para **Desha
 
 **Si el chat no está vinculado** (con el permiso para vincular chats):
 
+- **Puede ser este cliente**, arriba del buscador: los clientes que ya existen y coinciden con el teléfono del chat, o con un CUIT o DNI que la persona escribió en los últimos 200 mensajes. Dice por cuál dato coincide y, si son varios, aparecen todos. Es solo una sugerencia: nada se vincula hasta tocar **Elegir**.
 - **Buscar cliente** por DNI, CUIT, nombre, dirección o código, y tocar **Elegir** para vincularlo. El número se agrega a los teléfonos del cliente. Justo después aparece **Deshacer**.
 - **Crear cliente** (además con el permiso para crear clientes): si el cliente no existe, lo crea desde el chat, en Pricing, GBP y Odoo, y el chat queda vinculado solo. Abre la ventana **Nuevo cliente** de **Clientes** con los datos del chat:
   - ya vienen puestos el teléfono, el nombre de WhatsApp (revisalo: si ARCA tiene el nombre, lo reemplaza, salvo que lo hayas cambiado a mano) y el vendedor del chat, si podés elegir vendedor;

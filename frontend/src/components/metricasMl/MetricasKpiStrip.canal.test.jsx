@@ -26,7 +26,7 @@ describe('MetricasKpiStrip with canal=todo', () => {
     expect(splitLine(gross, 'Por fuera')).toHaveTextContent('$ 148.520.300,50');
     const tg = cardOf('Total Gauss');
     expect(splitLine(tg, 'ML')).toHaveTextContent('$ 14.120.900,10');
-    expect(splitLine(tg, 'Por fuera')).toHaveTextContent('$ 24.310.000,00');
+    expect(splitLine(tg, 'Por fuera')).toHaveTextContent('$ 20.286.550,00');
     expect(within(tg).getByText('ML neto de comisión y envío')).toBeInTheDocument();
     const markup = cardOf('Markup promedio');
     expect(splitLine(markup, 'ML')).toHaveTextContent('21,6%');
@@ -38,7 +38,7 @@ describe('MetricasKpiStrip with canal=todo', () => {
 
     expect(splitLine(cardOf('Unidades vendidas'), 'Por fuera')).toHaveTextContent('1.240');
     expect(within(cardOf('Total Gauss')).getByText('Sin permiso para ver ganancia')).toBeInTheDocument();
-    expect(within(cardOf('Total Gauss')).queryByText('$ 24.310.000,00')).not.toBeInTheDocument();
+    expect(within(cardOf('Total Gauss')).queryByText('$ 20.286.550,00')).not.toBeInTheDocument();
   });
 });
 
@@ -74,12 +74,12 @@ describe('MetricasKpiStrip with canal=fuera', () => {
     strip(FUERA_BOARD_RESPONSE.kpis, { canal: 'fuera' });
 
     const tg = within(cardOf('Total Gauss'));
-    expect(tg.getByText('$ 24.310.000,00')).toBeInTheDocument();
+    expect(tg.getByText('$ 20.286.550,00')).toBeInTheDocument();
     expect(tg.getByText('venta − Costo D')).toBeInTheDocument();
-    expect(tg.getByText('con Costo:').parentElement).toHaveTextContent('con Costo: $ 31.850.000,00');
+    expect(tg.getByText('con Costo:').parentElement).toHaveTextContent('con Costo: $ 26.539.824,65');
     const markup = within(cardOf('Markup promedio'));
     expect(markup.getByText('con Costo D')).toBeInTheDocument();
-    expect(markup.getByText('con Costo:').parentElement).toHaveTextContent('con Costo: 27,4%');
+    expect(markup.getByText('con Costo:').parentElement).toHaveTextContent('con Costo: 27,6%');
   });
 
   it('with costo=costo the alternate is Costo D', () => {

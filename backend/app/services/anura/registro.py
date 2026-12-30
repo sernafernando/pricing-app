@@ -22,13 +22,13 @@ from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time, timedelta
 from typing import Any, Callable, Iterable, Optional
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import Text, and_, func, literal_column, or_, select, text
 from sqlalchemy.orm import Session
 
 from app.models.anura import AnuraControlDiario, AnuraCuenta, AnuraLlamada, AnuraSyncEstado
 from app.models.cliente_contacto import ClienteContacto
 from app.models.rrhh_empleado import RRHHEmpleado, RRHHEmpleadoInterno
-from app.models.tb_customer import TBCustomer
+from app.models.tb_customer import CELLPHONE_LAST_6, PHONE1_LAST_6, SEVERAL_PHONES, TBCustomer
 from app.services import telefonos
 from app.services.anura import tramos
 from app.services.anura.tramos import MARGEN
@@ -124,6 +124,20 @@ def _patron(numero: str) -> str:
     return r"[^0-9]*".join(numero[-6:])
 
 
+def _gbp_con(db: Session, buscados: set[str], patron: str) -> Any:
+    """The GBP customers that may hold one of the numbers. On PostgreSQL through the indexes of `TBCustomer`, never a
+    scan of its 415,000 rows; the unit tests' SQLite has no `regexp_replace`."""
+    con_patron = or_(TBCustomer.cust_phone1.regexp_match(patron), TBCustomer.cust_cellphone.regexp_match(patron))
+    if db.get_bind().dialect.name != "postgresql":
+        return con_patron
+    finales = sorted({n[-6:] for n in buscados})
+    return or_(
+        literal_column(PHONE1_LAST_6, Text).in_(finales),
+        literal_column(CELLPHONE_LAST_6, Text).in_(finales),
+        and_(text(SEVERAL_PHONES), con_patron),
+    )
+
+
 def _telefonos(db: Session, condicion_gbp: Any = None, condicion_propia: Any = None) -> Iterable[tuple[int, str]]:
     """(customer, normalized number) of GBP's phones and ours, narrowed by the conditions."""
     gbp = select(TBCustomer.cust_id, TBCustomer.cust_phone1, TBCustomer.cust_cellphone).where(
@@ -150,10 +164,7 @@ def clientes_de(db: Session, numeros: Iterable[Optional[str]]) -> dict[str, list
     condiciones: tuple[Any, Any] = (None, None)
     if len(buscados) <= MAX_NUMEROS_REGEX:
         patron = "|".join(sorted({_patron(n) for n in buscados}))
-        condiciones = (
-            or_(TBCustomer.cust_phone1.regexp_match(patron), TBCustomer.cust_cellphone.regexp_match(patron)),
-            ClienteContacto.valor.regexp_match(patron),
-        )
+        condiciones = (_gbp_con(db, buscados, patron), ClienteContacto.valor.regexp_match(patron))
     duenos: dict[str, set[int]] = {}
     for cust_id, numero in _telefonos(db, *condiciones):
         if numero in buscados:

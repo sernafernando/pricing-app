@@ -60,6 +60,8 @@ CLAVES = {
             "total_tp",
             "margin",
             "cupon_aportes",
+            "cupon_costo",
+            "a_cargo_nuestro",
         }
     ),
     PERMISO_MARKUP: frozenset(
