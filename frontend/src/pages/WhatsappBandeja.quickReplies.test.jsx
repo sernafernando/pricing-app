@@ -423,6 +423,25 @@ describe('the window of replies and variables', () => {
     expect(screen.getByRole('button', { name: 'Guardar' })).toBeDisabled();
   });
 
+  it('deleting a variable twice in a row sends one', async () => {
+    const { user, box } = await open();
+    await manage(user, box);
+    await user.click(screen.getByRole('tab', { name: 'Variables' }));
+    await user.click(screen.getByRole('button', { name: 'Borrar {direccion}' }));
+    api.delete.mockImplementation(() => new Promise(() => {}));
+    await user.dblClick(screen.getByRole('button', { name: 'Sí, borrar' }));
+    expect(api.delete).toHaveBeenCalledTimes(1);
+  });
+
+  it('says when the people to share with could not be read', async () => {
+    perms.share = true;
+    const answer = api.get.getMockImplementation();
+    api.get.mockImplementation((url) => (url === '/text-variables/recipients' ? Promise.reject(new Error('red')) : answer(url)));
+    const { user, box } = await open();
+    await manage(user, box);
+    expect(await screen.findByText(/No se pudo leer con quién se puede compartir/)).toBeInTheDocument();
+  });
+
   it('a reply that could not be deleted says so', async () => {
     const { user, box } = await open();
     await manage(user, box);

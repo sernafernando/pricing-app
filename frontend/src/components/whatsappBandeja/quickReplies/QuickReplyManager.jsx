@@ -111,13 +111,14 @@ export default function QuickReplyManager({ replies, start, vars, onChange }) {
   const { tienePermiso } = usePermisos();
   const canShare = tienePermiso('whatsapp.share_quick_replies');
   const [people, setPeople] = useState(null);
+  const [noPeople, setNoPeople] = useState(false); // they could not be read
   const [tab, setTab] = useState('replies');
   const [view, setView] = useState(start === 'new' ? EMPTY : start === 'paste' ? 'paste' : null); // null: the list; 'paste'; or the one being edited
   const [deleting, setDeleting] = useState(null);
   const [error, setError] = useState(null);
   const [saving, setSaving] = useState(false);
   useEffect(() => {
-    if (canShare) api.get('/text-variables/recipients').then(({ data }) => setPeople(data)).catch(() => {});
+    if (canShare) api.get('/text-variables/recipients').then(({ data }) => setPeople(data)).catch(() => setNoPeople(true));
   }, [canShare]);
   const go = (next) => { setView(next); setDeleting(null); setError(null); };
   const done = () => { go(null); onChange(); };
@@ -131,7 +132,8 @@ export default function QuickReplyManager({ replies, start, vars, onChange }) {
   };
 
   if (view === 'paste') return <Paste replies={replies} vars={vars} error={error} saving={saving} onSave={(rows) => send(api.post('/whatsapp/quick-replies/many', rows))} onCancel={() => go(null)} />;
-  if (view) return <Form initial={view} people={people} vars={vars} error={error} saving={saving} onSave={save} onCreated={onChange} onCancel={() => go(null)} />;
+  const notice = noPeople && <p className={styles.problem} role="status">No se pudo leer con quién se puede compartir. Lo ya compartido queda igual: cerrá y abrí de nuevo para cambiarlo.</p>;
+  if (view) return <>{notice}<Form initial={view} people={people} vars={vars} error={error} saving={saving} onSave={save} onCreated={onChange} onCancel={() => go(null)} /></>;
   const tabs = (
     <div className={styles.tabs} role="tablist" aria-label="Respuestas rápidas y variables">
       {TABS.map(([key, label]) => (
@@ -141,12 +143,13 @@ export default function QuickReplyManager({ replies, start, vars, onChange }) {
   );
   if (tab === 'variables') {
     const usesOf = (v) => replies.filter((r) => r.variables.some((x) => x.id === v.id)).map((r) => `/${r.shortcut}`);
-    return <div className={mail.manager}>{tabs}<VariableManager vars={vars} people={people} usesOf={usesOf} onChange={onChange} /></div>;
+    return <div className={mail.manager}>{tabs}{notice}<VariableManager vars={vars} people={people} usesOf={usesOf} onChange={onChange} /></div>;
   }
   const groups = [['Mías', replies.filter((r) => r.mine)], ['Compartidas', replies.filter((r) => !r.mine)]];
   return (
     <div className={mail.manager}>
       {tabs}
+      {notice}
       <div className={mail.actions}>
         <button type="button" className={mail.primaryButton} onClick={() => go(EMPTY)}><Plus size={14} aria-hidden="true" /> Nueva</button>
         <button type="button" className={mail.button} onClick={() => go('paste')}><ClipboardPaste size={14} aria-hidden="true" /> Pegar varias</button>

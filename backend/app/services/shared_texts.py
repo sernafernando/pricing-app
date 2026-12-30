@@ -114,7 +114,7 @@ class SharedTexts:
         }
         used: dict[int, list[Any]] = {u: [] for u in user_ids}
         for user_id, text_id in sorted(tuple(pair) for pair in shared):
-            if rows[text_id].created_by != user_id:
+            if text_id in rows and rows[text_id].created_by != user_id:  # one deleted meanwhile is not there
                 used[user_id].append(rows[text_id])
         for row in rows.values():
             if row.created_by in used:

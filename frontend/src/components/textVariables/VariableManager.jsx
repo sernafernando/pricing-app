@@ -11,10 +11,14 @@ export default function VariableManager({ vars, people, usesOf, onChange }) {
   const [view, setView] = useState(null); // null: the list; 'new'; or the one being edited
   const [deleting, setDeleting] = useState(null);
   const [error, setError] = useState(false);
+  const [removing, setRemoving] = useState(false);
   const done = () => { setView(null); setDeleting(null); onChange(); };
   if (view) return <VariableForm initial={view === 'new' ? null : view} people={people} system={vars.system} onSaved={done} onCancel={() => setView(null)} />;
   const groups = [['Mías', vars.variables.filter((v) => v.mine)], ['Compartidas', vars.variables.filter((v) => !v.mine)]];
-  const remove = (v) => api.delete(`/text-variables/${v.id}`).then(done).catch(() => setError(true));
+  const remove = (v) => {
+    setRemoving(true);
+    api.delete(`/text-variables/${v.id}`).then(done).catch(() => setError(true)).finally(() => setRemoving(false));
+  };
   return (
     <div className={mail.manager}>
       <div className={mail.actions}>
@@ -51,7 +55,7 @@ export default function VariableManager({ vars, people, usesOf, onChange }) {
                   )}
                   {deleting === v.id && (
                     <span className={mail.confirm}>
-                      <button type="button" className={mail.button} onClick={() => remove(v)}>Sí, borrar</button>
+                      <button type="button" className={mail.button} disabled={removing} onClick={() => remove(v)}>Sí, borrar</button>
                       <button type="button" className={mail.quietButton} onClick={() => setDeleting(null)}>No</button>
                     </span>
                   )}
