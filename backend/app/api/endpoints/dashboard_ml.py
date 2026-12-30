@@ -485,9 +485,10 @@ def get_top_productos(
     Parámetro 'orden': 'unidades' ordena por cantidad vendida, 'facturacion' por monto total.
     Si el usuario no es admin/gerente, solo ve sus marcas asignadas.
     """
+    codigo = func.trim(MLVentaMetrica.codigo)  # old sales keep the spaces GBP had: same product, one row
     query = db.query(
         MLVentaMetrica.item_id,
-        MLVentaMetrica.codigo,
+        codigo.label("codigo"),
         MLVentaMetrica.descripcion,
         MLVentaMetrica.marca,
         func.sum(MLVentaMetrica.monto_total).label("total_ventas"),
@@ -504,7 +505,7 @@ def get_top_productos(
 
     order_column = "total_ventas" if orden == "facturacion" else "cantidad_unidades"
     resultados = (
-        query.group_by(MLVentaMetrica.item_id, MLVentaMetrica.codigo, MLVentaMetrica.descripcion, MLVentaMetrica.marca)
+        query.group_by(MLVentaMetrica.item_id, codigo, MLVentaMetrica.descripcion, MLVentaMetrica.marca)
         .order_by(desc(order_column))
         .limit(limit)
         .all()

@@ -2,6 +2,7 @@ import httpx
 from sqlalchemy.orm import Session
 from app.models.publicacion_ml import PublicacionML
 from app.models.producto import ProductoERP
+from app.utils.text import clean_code
 from typing import Dict, List
 
 ENDPOINT_ML = "http://localhost:8002/api/gbp-parser?intExpgr_id=77"
@@ -45,7 +46,7 @@ async def sincronizar_publicaciones_ml(db: Session) -> Dict:
                 if pub:
                     # Actualizar
                     pub.item_id = int(item_id)
-                    pub.codigo = row.get("Código")
+                    pub.codigo = clean_code(row.get("Código"))
                     pub.item_title = row.get("itemTitle")
                     pub.pricelist_id = int(row.get("IDLista")) if row.get("IDLista") else None
                     pub.lista_nombre = row.get("Lista")
@@ -55,7 +56,7 @@ async def sincronizar_publicaciones_ml(db: Session) -> Dict:
                     pub = PublicacionML(
                         mla=mla,
                         item_id=int(item_id),
-                        codigo=row.get("Código"),
+                        codigo=clean_code(row.get("Código")),
                         item_title=row.get("itemTitle"),
                         pricelist_id=int(row.get("IDLista")) if row.get("IDLista") else None,
                         lista_nombre=row.get("Lista"),

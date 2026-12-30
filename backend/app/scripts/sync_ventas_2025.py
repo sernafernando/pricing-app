@@ -22,6 +22,7 @@ from datetime import datetime, timedelta
 from sqlalchemy.orm import Session
 from app.core.database import SessionLocal
 from app.models.venta_ml import VentaML
+from app.utils.text import clean_code
 
 
 async def sync_ventas_mes(db: Session, from_date: str, to_date: str):
@@ -81,7 +82,7 @@ async def sync_ventas_mes(db: Session, from_date: str, to_date: str):
                     categoria=venta_json.get("Categoría"),
                     subcategoria=venta_json.get("SubCategoría"),
                     subcat_id=venta_json.get("subcat_id"),
-                    codigo_item=venta_json.get("Código_Item"),
+                    codigo_item=clean_code(venta_json.get("Código_Item")),
                     descripcion=venta_json.get("Descripción"),
                     cantidad=venta_json.get("Cantidad"),
                     monto_unitario=venta_json.get("Monto_Unitario"),

@@ -949,7 +949,7 @@ def get_top_productos_tienda_nube(
     query = f"""
     SELECT
         item_id,
-        codigo,
+        TRIM(codigo) AS codigo,
         descripcion,
         marca,
         COALESCE(SUM(cantidad * signo), 0) as unidades_vendidas,
@@ -958,7 +958,7 @@ def get_top_productos_tienda_nube(
     FROM ventas_tienda_nube_metricas
     {where_clause}
     AND {metrica_presente("ventas_tienda_nube_metricas")}
-    GROUP BY item_id, codigo, descripcion, marca
+    GROUP BY item_id, TRIM(codigo), descripcion, marca
     ORDER BY {order_column} DESC
     LIMIT :limit
     """

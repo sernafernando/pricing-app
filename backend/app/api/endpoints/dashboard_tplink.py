@@ -417,9 +417,10 @@ def get_top_productos_tplink(
     Top-selling products for the TP-Link brand.
     Store locked to the `tplink` clave stores. Margin fields gated by .ver_ganancia_productos.
     """
+    codigo = func.trim(TplinkVentaMetrica.codigo)  # old sales keep the spaces GBP had: same product, one row
     query = db.query(
         TplinkVentaMetrica.item_id,
-        TplinkVentaMetrica.codigo,
+        codigo.label("codigo"),
         TplinkVentaMetrica.descripcion,
         TplinkVentaMetrica.marca,
         func.sum(TplinkVentaMetrica.monto_total).label("total_ventas"),
@@ -435,7 +436,7 @@ def get_top_productos_tplink(
     resultados = (
         query.group_by(
             TplinkVentaMetrica.item_id,
-            TplinkVentaMetrica.codigo,
+            codigo,
             TplinkVentaMetrica.descripcion,
             TplinkVentaMetrica.marca,
         )

@@ -11,7 +11,7 @@ from app.models.producto import ProductoERP
 from app.models.usuario import Usuario
 from app.api.deps import get_current_user, require_permiso
 from app.api.endpoints._permisos_barrido import PERMISO_SINCRONIZAR
-from app.utils.text import decode_html_entities
+from app.utils.text import clean_code, decode_html_entities
 
 router = APIRouter()
 
@@ -50,7 +50,7 @@ async def force_sync_producto(
         producto = db.query(ProductoERP).filter(ProductoERP.item_id == item_id).first()
 
         # 4. Extraer datos
-        codigo = str(producto_data.get("Código", "")).replace('"', "")
+        codigo = clean_code(str(producto_data.get("Código", "")).replace('"', ""))
         descripcion = decode_html_entities(producto_data.get("Descripción"))
         marca = producto_data.get("Marca")
         categoria = producto_data.get("Categoría")

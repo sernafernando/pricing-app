@@ -36,6 +36,7 @@ logger = logging.getLogger(__name__)
 # Importar todos los modelos para evitar problemas de dependencias circulares
 import app.models  # noqa
 from app.models.pedido_preparacion_cache import PedidoPreparacionCache
+from app.utils.text import clean_code
 
 
 GBP_PARSER_URL = os.getenv("GBP_PARSER_URL", "http://localhost:8002/api/gbp-parser")
@@ -69,7 +70,7 @@ def replace_cache(data: list) -> int:
             try:
                 cache_item = PedidoPreparacionCache(
                     item_id=int(row.get("item_id")) if row.get("item_id") else None,
-                    item_code=str(row.get("item_code", ""))[:100] if row.get("item_code") else None,
+                    item_code=clean_code(str(row.get("item_code", "")))[:100] if row.get("item_code") else None,
                     item_desc=str(row.get("item_desc", ""))[:500] if row.get("item_desc") else None,
                     cantidad=Decimal(str(row.get("cantidad", 0))) if row.get("cantidad") else Decimal(0),
                     ml_logistic_type=str(row.get("ML_logistic_type", ""))[:50] if row.get("ML_logistic_type") else None,
