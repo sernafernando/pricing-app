@@ -34,7 +34,6 @@ from app.models.mercadolibre_user_data import MercadoLibreUserData
 from app.models.ml_orders_ops import MlOrdersOps, MlShipmentOps
 from app.models.producto import ProductoERP
 from app.models.rma_caso import RmaCaso
-from app.models.rma_caso_item import RmaCasoItem
 from app.models.sale_order_detail import SaleOrderDetail
 from app.models.sale_order_header import SaleOrderHeader, presente_en_gbp
 from app.models.tb_customer import TBCustomer
@@ -100,6 +99,7 @@ class Page:
     total: Decimal
     purchases: int
     last_purchase: Optional[date]
+    doubtful: int
 
 
 @dataclass(frozen=True)
@@ -142,13 +142,13 @@ def access(db: Session, user: Usuario) -> Access:
 def read(
     db: Session, user: Usuario, allowed: Access, source: Source, cust_id: int, *, recent: bool, limit: int, offset: int
 ) -> Page:
-    """A page of one source, newest first, with the figures of all of it. `recent`: only the last 12 months. The caller
-    checked that `source` is one of `allowed` and that the customer is not generic."""
+    """A page of one source, newest first and the doubtful ones after all the certain ones, so many of them never keep
+    a certain one off the page; with the figures of all of it. `recent`: only the last 12 months. The caller checked that `source` is one of `allowed` and that the customer is not generic."""
     rows = _READERS[source](db, user, allowed, cust_id)
     if recent:
         since = board.today_business() - timedelta(days=RECENT_DAYS)
         rows = [r for r in rows if r.day and r.day >= since]
-    rows.sort(key=lambda r: (r.day or date.min, r.key), reverse=True)
+    rows.sort(key=lambda r: (r.doubt is None, r.day or date.min, r.key), reverse=True)
     added = [r for r in rows if r.sums and not r.doubt]
     bought = [r for r in added if not r.refund]
     return Page(
@@ -157,6 +157,7 @@ def read(
         total=sum((r.amount or Decimal(0) for r in added), Decimal(0)),
         purchases=len(bought),
         last_purchase=max((r.day for r in bought if r.day), default=None),
+        doubtful=sum(r.doubt is not None for r in rows),
     )
 
 
@@ -353,7 +354,12 @@ def _ml_row(sale: _MlSale, customer: Optional[tuple[str, str]], status: Optional
 
 _TN_CERTAIN = ("doc", "doc_cuit_dni")
 _TN_DOUBTS = {"email": "Coincide solo el email", "phone": "Coincide solo el teléfono"}
-_TN_PAYMENT = {"refunded": Tag("Devuelto", "peligro"), "voided": Tag("Anulado", "peligro")}
+_TN_VOID = {"refunded": Tag("Devuelto", "peligro"), "voided": Tag("Anulado", "peligro")}
+# Part of the money came in or went back: how much is not kept apart, so they are not added either.
+_TN_PAYMENT = _TN_VOID | {
+    "partially_paid": Tag("Pagado en parte", "aviso"),
+    "partially_refunded": Tag("Devuelto en parte", "aviso"),
+}
 _TN_SHIPPING = {"shipped": Tag("Enviado", "ok"), "delivered": Tag("Entregado", "ok")}
 
 
@@ -391,7 +397,7 @@ def _tn(db: Session, user: Usuario, allowed: Access, cust_id: int) -> list[Row]:
                 if certain
                 else _TN_DOUBTS.get(o.cliente_match_source, "No quedó guardado qué dato coincide"),
                 sums=paid and not cancelled,
-                void=cancelled or o.payment_status in _TN_PAYMENT,
+                void=cancelled or o.payment_status in _TN_VOID,
             )
         )
     return rows
@@ -489,19 +495,27 @@ def _guarantees(db: Session, user: Usuario, allowed: Access, cust_id: int) -> li
     if document:
         same = and_(RmaCaso.cust_id.is_(None), RmaCaso.cliente_dni.in_(taxnumber_forms(document)))
         belongs = or_(belongs, same)
+    rmas = db.execute(
+        select(TbRMAHeader.bra_id, TbRMAHeader.rmah_id, TbRMAHeader.rmah_cd).where(
+            TbRMAHeader.comp_id == COMP_ID, TbRMAHeader.cust_id == cust_id
+        )
+    ).all()
+    of_customer = {r.rmah_id for r in rmas}
     cases = db.scalars(
         select(RmaCaso)
         .where(RmaCaso.activo.is_(True), belongs)
         .options(selectinload(RmaCaso.items), selectinload(RmaCaso.estado_caso))
     )
-    rows = []
+    rows, followed = [], set()
     for c in cases:
         doubt = None
         if c.cust_id is None:
             match = same_person(doc_key(c.cliente_dni), document)
             if not match:  # another taxpayer with the same DNI inside its CUIT
                 continue
-            doubt = f"Coincide el {match['dato']}, sin número de cliente"
+            if not of_customer.intersection(i.rmah_id for i in c.items):  # else GBP's RMA has the number
+                doubt = f"Coincide el {match['dato']}, sin número de cliente"
+        followed.update(i.rmah_id for i in c.items)
         product = next((i.producto_desc for i in c.items if i.producto_desc), None)
         state = c.estado_caso.valor if c.estado_caso else c.estado
         rows.append(
@@ -514,14 +528,10 @@ def _guarantees(db: Session, user: Usuario, allowed: Access, cust_id: int) -> li
             )
         )
     # A GBP RMA that a case already follows is that case.
-    followed = select(RmaCasoItem.rmah_id).join(RmaCaso, RmaCaso.id == RmaCasoItem.caso_id)
-    followed = followed.where(RmaCasoItem.rmah_id.is_not(None), RmaCaso.activo.is_(True), RmaCaso.cust_id == cust_id)
-    rmas = select(TbRMAHeader.bra_id, TbRMAHeader.rmah_id, TbRMAHeader.rmah_cd).where(
-        TbRMAHeader.comp_id == COMP_ID, TbRMAHeader.cust_id == cust_id, TbRMAHeader.rmah_id.not_in(followed)
-    )
     rows += [
         Row(key=f"rma:{r.bra_id}-{r.rmah_id}", day=_day(r.rmah_cd), title=f"RMA de GBP N° {r.rmah_id}")
-        for r in db.execute(rmas)
+        for r in rmas
+        if r.rmah_id not in followed
     ]
     return rows
 

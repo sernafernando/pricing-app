@@ -84,12 +84,16 @@ export const hasMore = (page) => Boolean(page) && page.read < page.count;
 /**
  * The rows of `sources` together, newest first. While a source has more pages, only the days it already covers are
  * shown: an older row of another one would leave a gap in the middle. `next` are the sources to read for more.
- * What may not be the customer's goes apart, in `doubtful`.
+ * What may not be the customer's goes apart, in `doubtful`: each source gives those after all its certain ones, so a
+ * page that ends in one holds nothing back.
  */
 export function merge(pages, sources) {
   const read = sources.map((s) => ({ source: s, page: pages[s] })).filter(({ page }) => page);
   const rows = read.flatMap(({ page }) => page.rows);
-  const open = read.filter(({ page }) => hasMore(page)).map(({ source, page }) => ({ source, day: page.rows.at(-1)?.day ?? '' }));
+  const open = read.filter(({ page }) => hasMore(page)).map(({ source, page }) => {
+    const last = page.rows.at(-1);
+    return { source, day: last?.doubt ? '' : (last?.day ?? '') };
+  });
   const from = open.reduce((day, o) => (o.day > day ? o.day : day), '');
   return {
     rows: rows.filter((r) => !r.doubt && (r.day ?? '') >= from).sort(byDay),

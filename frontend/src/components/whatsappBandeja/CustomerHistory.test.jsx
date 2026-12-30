@@ -12,7 +12,7 @@ vi.mock('../../services/api', () => ({ default: { get: vi.fn() } }));
 
 const NOW = new Date('2026-12-03T15:00:00Z');
 const row = (key, day, title, extra) => ({ key, day, title, amount: 100, detail: [], tags: [], doubt: null, void: false, ...extra });
-const page = (rows, extra) => ({ rows, count: rows.length, total: 0, purchases: 0, last_purchase: null, ...extra });
+const page = (rows, extra) => ({ rows, count: rows.length, total: 0, purchases: 0, last_purchase: null, doubtful: rows.filter((r) => r.doubt).length, ...extra });
 const FUERA = page([row('fuera:1', '2026-11-24', 'Factura A 0004-00018734', { amount: 742180, detail: ['5 productos'] })], {
   total: 742180,
   purchases: 1,
@@ -53,7 +53,7 @@ describe('CustomerHistory', () => {
     expect(shown.map((t) => /Teclado|Factura|SSD/.exec(t)?.[0])).toEqual(['Teclado', 'Factura', 'SSD']);
     expect(shown[0]).toContain('Sin factura vinculada');
     expect(screen.getByText(/Hay operaciones que pueden ser de este cliente/)).toBeInTheDocument();
-    expect(api.get).toHaveBeenCalledWith('/whatsapp/chats/1/history/ml', { params: { recent: true, limit: 20, offset: 0 } });
+    expect(api.get).toHaveBeenCalledWith('/whatsapp/chats/1/history/ml', { params: { recent: true, limit: 5, offset: 0 } });
   });
 
   it('says which source failed, gives no incomplete total and asks only that one again', async () => {
@@ -68,6 +68,17 @@ describe('CustomerHistory', () => {
     await waitFor(() => expect(figure('Total con IVA')).toHaveTextContent('$ 743.180'));
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     expect(api.get).toHaveBeenCalledTimes(1);
+  });
+
+  it('a page that ends in doubtful ones hides no older operation of another source', async () => {
+    mount({
+      fuera: page([row('fuera:1', '2026-02-01', 'Factura vieja')]),
+      ml: { ...page([row('ml:1', '2026-11-20', 'Dudosa', { doubt: 'falta el documento' })]), count: 9, doubtful: 9 },
+    });
+    expect(await screen.findByText('Factura vieja')).toBeInTheDocument();
+    expect(screen.queryByText('Dudosa')).not.toBeInTheDocument();
+    expect(await screen.findByText(/Hay operaciones que pueden ser de este cliente/)).toBeInTheDocument();
+    expect(screen.queryByText(/Sin operaciones/)).not.toBeInTheDocument();
   });
 
   it('shows no figures of sources that sell nothing', async () => {

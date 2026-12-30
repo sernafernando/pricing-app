@@ -47,3 +47,4 @@ class HistoryPageOut(BaseModel):
     total: float
     purchases: int
     last_purchase: Optional[date] = None
+    doubtful: int

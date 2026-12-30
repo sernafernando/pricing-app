@@ -223,13 +223,20 @@ class TestPermissions:
         assert client.get(url, headers=auth_headers).status_code == 404
         assert client.get(f"{url}/tn", headers=auth_headers).status_code == 404
 
-    def test_a_chat_without_a_customer_or_familiar_has_none(self, client, auth_headers, db, bandeja, ver, grant):
+    def test_a_chat_without_a_customer_has_none(self, client, auth_headers, db, bandeja, ver, grant):
         grant(*PERMISSIONS)
         chat = bandeja["suelto"]
         assert client.get(f"{URL.format(chat.id)}/tn", headers=auth_headers).status_code == 404
+        assert client.get(URL.format(chat.id), headers=auth_headers).status_code == 404
+
+    def test_a_familiar_chat_tells_nothing_even_with_a_customer(self, client, auth_headers, db, chat, ask, grant):
+        grant(*PERMISSIONS)
+        ask("tn")
         db.add(WhatsappFamiliar(phone_id=chat.phone_id, numero=chat.peer_phone))
         db.flush()
         assert client.get(URL.format(chat.id), headers=auth_headers).status_code == 404
+        for source in PERMISSIONS:
+            ask(source, 404)
 
     def test_tplink_solo_gets_neither_fuera_nor_ml(self, client, auth_headers, chat, ask, grant):
         grant(*PERMISSIONS, "tplink.solo")
@@ -354,6 +361,9 @@ def test_tienda_nube_adds_the_paid_ones_joined_by_document(db, ask, grant):
     _tn(db, 4472, "doc_cuit_dni", shipping_status="unpacked")
     _tn(db, 4473, payment_status="pending")
     _tn(db, 4474, status="cancelled")
+    _tn(db, 4475, payment_status="partially_paid")
+    _tn(db, 4476, payment_status="partially_refunded")
+    _tn(db, 4477, payment_status="refunded")
     _tn(db, 3920, "phone")
     _tn(db, 3921, "email")
     _tn(db, 9999, cliente_id=200)
@@ -363,6 +373,9 @@ def test_tienda_nube_adds_the_paid_ones_joined_by_document(db, ask, grant):
         "Pedido 4472": (["Pagado"], None),
         "Pedido 4473": (["Sin pagar"], None),
         "Pedido 4474": (["Cancelado"], None),
+        "Pedido 4475": (["Pagado en parte"], None),
+        "Pedido 4476": (["Devuelto en parte"], None),
+        "Pedido 4477": (["Devuelto"], None),
         "Pedido 3920": (["Enviado"], "Coincide solo el teléfono"),
         "Pedido 3921": (["Enviado"], "Coincide solo el email"),
     }
@@ -440,3 +453,21 @@ def test_pages_keep_the_order_and_the_figures_of_all(db, ask, grant):
     assert [r["title"][-1] for r in first["rows"] + second["rows"]] == ["5", "4", "3", "2", "1"]
     assert first["count"] == second["count"] == 5
     assert _summary(first) == _summary(second) == (500.0, 5, "2026-11-05")
+
+
+def test_a_case_without_number_whose_gbp_rma_is_the_customers_is_one_certain_row(db, ask, grant):
+    grant("guarantees")
+    _case(db, "RMA-2026-0200", cliente_dni="12345678").items[0].rmah_id = 80
+    db.add(TbRMAHeader(comp_id=1, rmah_id=80, bra_id=1, cust_id=CUSTOMER, rmah_cd=datetime(2026, 1, 5)))
+    db.flush()
+    assert [(r["title"], r["doubt"]) for r in ask("guarantees")["rows"]] == [("RMA-2026-0200 · Fuente 650 W", None)]
+
+
+def test_the_doubtful_never_keep_a_certain_one_off_the_page(db, ask, grant):
+    grant("tn")
+    _tn(db, 1, tn_created_at=datetime(2026, 1, 5, tzinfo=UTC))
+    for n in range(2, 5):
+        _tn(db, n, "phone")
+    page = ask("tn", limit=2)
+    assert [r["title"] for r in page["rows"]] == ["Pedido 1", "Pedido 4"]
+    assert (page["count"], page["doubtful"]) == (4, 3)

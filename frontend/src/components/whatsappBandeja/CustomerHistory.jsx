@@ -6,8 +6,7 @@ import bandeja from './WhatsappBandeja.module.css';
 import styles from './CustomerHistory.module.css';
 
 const LATEST = 5;
-// Enough for the latest ones although some are doubtful, which the panel leaves for "Ver todo".
-const PANEL_PAGE = 20;
+const PANEL_PAGE = 5;
 const PAGE = 50;
 // The ones that sell: an order not invoiced yet or a guarantee adds nothing to the total.
 const SELLING = ['fuera', 'ml', 'tn'];
@@ -158,7 +157,8 @@ export default function CustomerHistory({ chatId, custId, customer, sources, now
   const id = useId();
   const [open, setOpen] = useState(false);
   const { pages, load } = useHistoryPages(chatId, sources, { recent: true, limit: PANEL_PAGE });
-  const { rows, doubtful } = merge(pages, sources);
+  const { rows } = merge(pages, sources);
+  const doubtful = sources.some((s) => pages[s]?.doubtful > 0);
   const loading = sources.some((s) => !pages[s] || pages[s].loading);
   const failed = sources.some((s) => pages[s]?.error);
   const sells = sources.some((s) => SELLING.includes(s));
@@ -185,7 +185,7 @@ export default function CustomerHistory({ chatId, custId, customer, sources, now
         </p>
       )}
       {!loading && !failed && !rows.length && <p className={bandeja.panelNota}>Sin operaciones en los últimos 12 meses.</p>}
-      {!loading && doubtful.length > 0 && (
+      {!loading && doubtful && (
         <p className={bandeja.panelNota}>Hay operaciones que pueden ser de este cliente y no son seguras: están en «Ver todo».</p>
       )}
       {sells && (
