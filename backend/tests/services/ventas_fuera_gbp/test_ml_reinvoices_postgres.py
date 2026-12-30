@@ -321,6 +321,40 @@ def test_credited_again_in_por_fuera_the_two_sides_still_add_one_sale(engine: En
     assert not _adds(db, new)
 
 
+def test_a_purchase_long_after_the_note_replaces_nothing(engine: Engine, db: Session, case) -> None:
+    _, _, new = case()
+    _doc(engine, [{"item": MOUSE, "precio": "1000"}], df=DF_NC_A, sd=3, dia=CREDITED)
+    _doc(engine, [{"item": MOUSE, "precio": "1000"}], dia=CREDITED + timedelta(days=31))
+    until = date(2026, 11, 30)
+    vivo.aplicar(db, vivo.planificar(db, DESDE, until), DESDE, until)
+    db.commit()
+    assert _state(db, new) == (False, None, [str(ORDER)])
+    assert _figures(db) == (2, 1)  # the later purchase; the first one and its note cancel out
+
+
+@pytest.mark.parametrize(
+    "later,figures",
+    [
+        ("IN", (1, 1)),  # another purchase, and the note is of that one
+        ("NIN", (2, 2)),  # credited, invoiced again and credited: nothing replaces it any more
+        ("INN", (2, 2)),  # both credited
+        ("INNI", (2, 2)),  # both credited, and only one of them invoiced again
+    ],
+)
+def test_each_note_closes_one_invoice(engine: Engine, db: Session, case, later, figures) -> None:
+    """Invoices (I) and notes (N) of por fuera after the new one, of the same customer and total, a month
+    later: near the first note they would be candidates of it, so doubtful."""
+    case()
+    for kind in later:
+        line = [{"item": MOUSE, "precio": "1000"}]
+        _doc(engine, line, dia=CREDITED + timedelta(days=31), **({"df": DF_NC_A, "sd": 3} if kind == "N" else {}))
+        # Loaded one by one, as they are issued.
+        until = date(2026, 11, 30)
+        vivo.aplicar(db, vivo.planificar(db, DESDE, until), DESDE, until)
+        db.commit()
+    assert _figures(db) == figures
+
+
 def test_a_failure_marking_them_never_stops_the_load(engine: Engine, db: Session, case, monkeypatch) -> None:
     _, _, new = case()
 

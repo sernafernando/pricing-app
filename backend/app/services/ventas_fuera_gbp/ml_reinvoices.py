@@ -263,29 +263,48 @@ def orders_that_count(db: Session, orders: Iterable[str]) -> set[str]:
     return {str(o) for o in rows}
 
 
+def credited_for_good(documents: Iterable[Any]) -> set[int]:
+    """Of the por fuera invoices and notes of one customer and total, the invoices (`ct_transaction`) that end credited
+    with nothing that replaces them. In the order they were issued, each note closes the last invoice still open, and
+    each new invoice, up to `MAX_DAYS` after the last note, replaces the one that note closed: a document is used once.
+    The repetition of a Mercado Libre sale (`ml_reinvoice`) replaces none."""
+    still_open: list[int] = []
+    closed: dict[int, date] = {}  # in the order they were closed
+    for doc in sorted(documents, key=lambda d: d.ct_transaction):
+        if doc.tipo == "Nc":
+            if still_open:
+                closed[still_open.pop()] = doc.fecha
+            continue
+        last = next(reversed(closed), None)
+        if last is not None and doc.ml_reinvoice is None and doc.fecha <= closed[last] + MAX_DAYS:
+            del closed[last]
+            still_open.append(last)
+        else:
+            still_open.append(doc.ct_transaction)
+    return set(closed)
+
+
 def _credited_again(db: Session, invoices: list[VentaFueraOperacion]) -> set[int]:
-    """The ids of the invoices por fuera has a full note of, without a later invoice there that replaces them."""
+    """The ids of the invoices whose own note in por fuera cancels them out there (`credited_for_good`)."""
     OP = VentaFueraOperacion
-    later: dict[str, list[tuple[int, str, Decimal]]] = defaultdict(list)
-    for code, ct, kind, total in db.execute(
-        select(OP.cliente_codigo, OP.ct_transaction, OP.tipo, OP.importe).where(
+    of_customer: dict[str, list[Any]] = defaultdict(list)
+    for row in db.execute(
+        select(OP.cliente_codigo, OP.ct_transaction, OP.tipo, OP.importe, OP.fecha, OP.ml_reinvoice).where(
             OP.cliente_codigo.in_({op.cliente_codigo for op in invoices}),
             OP.origen == ORIGEN_GBP,
             OP.tipo.in_(("Fc", "Nc")),
             OP.ct_transaction.is_not(None),
         )
     ):
-        later[code].append((ct, kind, abs(total)))
-    found = set()
-    for op in invoices:
-        kinds = [
-            kind
-            for ct, kind, total in later[op.cliente_codigo]
-            if ct > op.ct_transaction and abs(total - abs(op.importe)) <= SAME_TOTAL
-        ]
-        if kinds.count("Nc") > kinds.count("Fc"):
-            found.add(op.id)
-    return found
+        of_customer[row.cliente_codigo].append(row)
+    return {
+        op.id
+        for op in invoices
+        if op.ct_transaction
+        in credited_for_good(
+            r for r in of_customer[op.cliente_codigo] if abs(abs(r.importe) - abs(op.importe)) <= SAME_TOTAL
+        )
+    }
 
 
 def sync(db: Session, since: date, until: date) -> list[int]:
