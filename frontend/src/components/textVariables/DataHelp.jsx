@@ -12,9 +12,9 @@ import styles from './TextVariables.module.css';
 export default function DataHelp({ box, text, onText, data, system, valueOf, onCreated = null, short = false }) {
   const [creating, setCreating] = useState(false);
   const insert = (name) => {
-    const { selectionStart: start, selectionEnd: end } = box.current;
+    const { selectionStart: start, selectionEnd: end, value } = box.current; // as it is now: a new variable takes a while to save
     const piece = `{${name}}`;
-    onText(`${text.slice(0, start)}${piece}${text.slice(end)}`);
+    onText(`${value.slice(0, start)}${piece}${value.slice(end)}`);
     requestAnimationFrame(() => {
       box.current?.focus();
       box.current?.setSelectionRange(start + piece.length, start + piece.length);

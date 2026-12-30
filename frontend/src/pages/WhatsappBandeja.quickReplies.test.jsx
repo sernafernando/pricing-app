@@ -442,6 +442,34 @@ describe('the window of replies and variables', () => {
     expect(await screen.findByText(/No se pudo leer con quién se puede compartir/)).toBeInTheDocument();
   });
 
+  it('what is written while a new variable is being saved stays', async () => {
+    const { user, box } = await open();
+    await manage(user, box);
+    await user.click(screen.getByRole('button', { name: 'Nueva' }));
+    await user.click(screen.getByRole('button', { name: 'Crear una variable' }));
+    await user.type(screen.getByLabelText('Nombre de la variable'), 'horario');
+    await user.type(screen.getByLabelText('Qué pone'), 'De 9 a 18');
+    let answer;
+    api.post.mockImplementationOnce(() => new Promise((r) => { answer = r; }));
+    await user.click(screen.getByRole('button', { name: 'Guardar variable' }));
+    await user.type(screen.getByLabelText('Mensaje'), 'Abrimos ');
+    await act(async () => answer({ data: { id: 3, name: 'horario', value: 'De 9 a 18', ...own } }));
+    expect(screen.getByLabelText('Mensaje')).toHaveValue('Abrimos {horario}');
+  });
+
+  it('says when the variables could not be read, and reads them again', async () => {
+    const answer = api.get.getMockImplementation();
+    api.get.mockImplementation((url) => (url === '/text-variables' ? Promise.reject(new Error('red')) : answer(url)));
+    const { user, box } = await open();
+    await manage(user, box);
+    await user.click(screen.getByRole('tab', { name: 'Variables' }));
+    expect(await screen.findByText(/No se pudieron leer tus variables/)).toBeInTheDocument();
+    expect(screen.queryByText('Todavía no creaste ninguna.')).toBeNull();
+    api.get.mockImplementation(answer);
+    await user.click(screen.getByRole('button', { name: 'Reintentar' }));
+    expect(await screen.findByText('{direccion}')).toBeInTheDocument();
+  });
+
   it('a reply that could not be deleted says so', async () => {
     const { user, box } = await open();
     await manage(user, box);

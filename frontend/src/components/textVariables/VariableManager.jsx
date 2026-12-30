@@ -26,7 +26,12 @@ export default function VariableManager({ vars, people, usesOf, onChange }) {
       </div>
       <p className={mail.hint}>Un nombre y un texto fijo. Escribí {'{'} en el chat, o ponela en una respuesta, y entra su texto. Si lo cambiás acá, cambia en todas.</p>
       {error && <p className={styles.warn} role="alert">No se pudo borrar. Probá de nuevo.</p>}
-      {vars.variables.length === 0 && <p className={mail.hint}>Todavía no creaste ninguna.</p>}
+      {vars.unread && (
+        <p className={styles.warn} role="alert">
+          No se pudieron leer tus variables. <button type="button" className={styles.link} onClick={vars.reload}>Reintentar</button>
+        </p>
+      )}
+      {vars.variables.length === 0 && !vars.unread && <p className={mail.hint}>Todavía no creaste ninguna.</p>}
       {groups.filter(([, list]) => list.length > 0).map(([label, list]) => (
         <section key={label}>
           <h3 className={styles.group}>{label}</h3>
