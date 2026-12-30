@@ -188,6 +188,9 @@ def test_a_message_the_screen_had_not_shown_refuses_the_mark(client, db, auth_he
     db.delete(unseen)  # only our own message is newer
     db.flush()
     assert ours.id > seen.id
+    # Old history loaded later has a higher id too, on a page the screen may never load: it is not new.
+    old = _message(db, gbp, gbp.last_inbound_at - timedelta(days=30), now)
+    assert old.id > seen.id
     r = client.put(CIERRE.format(gbp.id), json={**body, "ultimo_visto": seen.id}, headers=auth_headers)
     assert r.status_code == 200
 

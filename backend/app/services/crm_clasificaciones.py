@@ -377,6 +377,7 @@ def marcar_cierre(
             WhatsappMessage.chat_id == chat.id,
             WhatsappMessage.id > ultimo_visto,
             WhatsappMessage.from_me.is_(False),
+            WhatsappMessage.ts >= actividad.limites(fecha, fecha)[0],  # not old history loaded later
         )
         .limit(1)
     ):
