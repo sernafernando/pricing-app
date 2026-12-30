@@ -1,0 +1,263 @@
+"""WhatsApp quick replies and the users' own variables (owner 30/12): each user has theirs, who has the permission
+shares them, and a value changed in a chat stays for that chat. Invented data."""
+
+# ruff: noqa: F811 -- the inbox fixtures are imported and re-named by the tests that use them
+from __future__ import annotations
+
+import pytest
+
+from app.models.whatsapp_quick_reply import WhatsappQuickReply
+from tests.routers.test_mail_templates import _headers, _user
+from tests.routers.test_whatsapp_bandeja import BETO, bandeja  # noqa: F401 -- shared fixture
+
+REPLIES = "/api/whatsapp/quick-replies"
+VARIABLES = "/api/text-variables"
+SHARE = "whatsapp.share_quick_replies"
+
+
+@pytest.fixture()
+def call(client):
+    def call(method: str, headers: dict, url: str, body=None, expected: int = 200):
+        r = client.request(method, url, headers=headers, json=body)
+        assert r.status_code == expected, r.text
+        return r.json() if r.content else None
+
+    return call
+
+
+@pytest.fixture()
+def seller(active_user, rol_ventas, grant_permiso) -> dict:
+    grant_permiso(rol_ventas, "whatsapp.ver")
+    grant_permiso(rol_ventas, "whatsapp.responder")
+    return _headers(active_user)
+
+
+@pytest.fixture()
+def boss(admin_user, rol_admin, grant_permiso) -> dict:
+    for code in ("whatsapp.ver", "whatsapp.responder", SHARE):
+        grant_permiso(rol_admin, code)
+    return _headers(admin_user)
+
+
+@pytest.fixture()
+def colleague(db, seller, rol_ventas) -> dict:
+    return _headers(_user(db, "Colega", rol_ventas))
+
+
+def _reply(shortcut: str = "precio", body: str = "Hola {nombre}", **more) -> dict:
+    return {"shortcut": shortcut, "body": body, **more}
+
+
+def _variable(name: str = "dirección", value: str = "Av. Siempreviva 742", **more) -> dict:
+    return {"name": name, "value": value, **more}
+
+
+def _mine(call, headers) -> list[dict]:
+    return call("GET", headers, VARIABLES)["variables"]
+
+
+def _values(chat) -> str:
+    return f"/api/whatsapp/chats/{chat.id}/text-values"
+
+
+class TestQuickReplies:
+    def test_everybody_who_replies_has_their_own(self, call, seller, colleague):
+        made = call("POST", seller, REPLIES, _reply(), 201)
+        assert made == {
+            **_reply(),
+            "id": made["id"],
+            "mine": True,
+            "for_me": True,
+            "can_edit": True,
+            "shared_by": None,
+            "user_ids": [],
+            "role_ids": [],
+            "variables": [],
+        }
+        assert call("GET", colleague, REPLIES) == []
+        call("PUT", colleague, f"{REPLIES}/{made['id']}", _reply(), 404)
+        changed = call("PUT", seller, f"{REPLIES}/{made['id']}", _reply("costo", "Otro"))
+        assert (changed["shortcut"], changed["body"]) == ("costo", "Otro")
+        call("DELETE", colleague, f"{REPLIES}/{made['id']}", expected=404)
+        call("DELETE", seller, f"{REPLIES}/{made['id']}", expected=204)
+        assert call("GET", seller, REPLIES) == []
+
+    def test_a_shortcut_is_once_per_person_whatever_its_capitals_and_accents(self, call, seller, colleague):
+        call("POST", seller, REPLIES, _reply("garantia"), 201)
+        other = call("POST", seller, REPLIES, _reply("envio"), 201)
+        refused = call("POST", seller, REPLIES, _reply("Garantía"), 409)
+        assert "/Garantía" in str(refused)
+        call("PUT", seller, f"{REPLIES}/{other['id']}", _reply("GARANTIA"), 409)
+        call("PUT", seller, f"{REPLIES}/{other['id']}", _reply("Envío"))  # its own one
+        call("POST", colleague, REPLIES, _reply("garantia"), 201)
+
+    def test_shared_ones_are_used_and_not_changed(self, call, seller, colleague, boss, active_user):
+        call("POST", seller, REPLIES, _reply(user_ids=[active_user.id]), 403)
+        made = call("POST", boss, REPLIES, _reply(user_ids=[active_user.id]), 201)
+        [got] = call("GET", seller, REPLIES)
+        assert (got["mine"], got["for_me"], got["can_edit"], got["shared_by"]) == (False, True, False, "Admin User")
+        assert (got["user_ids"], call("GET", colleague, REPLIES)) == ([], [])
+        call("PUT", seller, f"{REPLIES}/{made['id']}", _reply(), 403)
+        call("DELETE", seller, f"{REPLIES}/{made['id']}", expected=403)
+
+    @pytest.mark.parametrize(
+        "bad",
+        [
+            {"shortcut": ""},
+            {"shortcut": "dos palabras"},
+            {"shortcut": "/precio"},
+            {"shortcut": "x" * 51},
+            {"body": " \n"},
+            {"body": "x" * 4097},
+            {"body": "a\x00b"},
+            {"user_ids": [999_999]},
+            {"owner": 1},
+        ],
+    )
+    def test_wrong_data_is_refused(self, call, boss, bad):
+        call("POST", boss, REPLIES, {**_reply(), **bad}, 422)
+        assert call("GET", boss, REPLIES) == []
+
+    def test_many_at_once_all_or_none(self, call, seller, db):
+        old = call("POST", seller, REPLIES, _reply("precio", "Viejo"), 201)
+        rows = [_reply("horario", "De 9 a 18"), _reply("Precio", "Nuevo")]
+        call("POST", seller, f"{REPLIES}/many", rows, 409)
+        call("POST", seller, f"{REPLIES}/many", [_reply("a"), _reply("Á")], 409)
+        assert [r["body"] for r in call("GET", seller, REPLIES)] == ["Viejo"]
+        call("POST", seller, f"{REPLIES}/many", [rows[0], {**rows[1], "replace": True}], 204)
+        got = call("GET", seller, REPLIES)
+        assert [(r["shortcut"], r["body"]) for r in got] == [("horario", "De 9 a 18"), ("precio", "Nuevo")]
+        assert got[1]["id"] == old["id"]
+        call("POST", seller, f"{REPLIES}/many", [], 422)
+        assert db.query(WhatsappQuickReply).count() == 2
+
+    def test_needs_the_permission_to_reply(self, call, client, active_user, rol_ventas, grant_permiso):
+        grant_permiso(rol_ventas, "whatsapp.ver")
+        reader = _headers(active_user)
+        assert client.get(REPLIES).status_code in (401, 403)
+        for url in (REPLIES, VARIABLES, f"{VARIABLES}/recipients"):
+            call("GET", reader, url, expected=403)
+        call("POST", reader, REPLIES, _reply(), 403)
+        call("POST", reader, VARIABLES, _variable(), 403)
+        call("PUT", reader, f"{VARIABLES}/my-name", {"value": "Caro"}, 403)
+
+
+class TestVariables:
+    def test_everybody_has_their_own_and_changes_only_the_value(self, call, seller, colleague):
+        made = call("POST", seller, VARIABLES, _variable(), 201)
+        assert (made["name"], made["value"], made["mine"], made["can_edit"]) == (*_variable().values(), True, True)
+        call("POST", seller, VARIABLES, _variable("DIRECCION"), 409)
+        call("POST", colleague, VARIABLES, _variable("direccion", "Otra"), 201)
+        changed = call("PUT", seller, f"{VARIABLES}/{made['id']}", {"value": "Nueva 1"})
+        assert (changed["name"], changed["value"]) == ("dirección", "Nueva 1")
+        assert [v["value"] for v in _mine(call, colleague)] == ["Otra"]
+        call("PUT", colleague, f"{VARIABLES}/{made['id']}", {"value": "x"}, 404)
+        call("DELETE", seller, f"{VARIABLES}/{made['id']}", expected=204)
+        assert _mine(call, seller) == []
+
+    @pytest.mark.parametrize(
+        "bad",
+        [
+            {"name": "nombre"},
+            {"name": "Mi_Nombre"},
+            {"name": "FECHA"},
+            {"name": " "},
+            {"name": "a{b"},
+            {"name": "a\nb"},
+            {"name": "x" * 51},
+            {"value": "  "},
+            {"value": "Hola {nombre}"},
+            {"value": "a\x00b"},
+            {"value": "x" * 501},
+        ],
+    )
+    def test_reserved_names_and_wrong_data_are_refused(self, call, seller, bad):
+        call("POST", seller, VARIABLES, {**_variable(), **bad}, 422)
+        assert _mine(call, seller) == []
+
+    def test_sharing_needs_the_permission_and_who_gets_it_only_uses_it(self, call, seller, boss, active_user):
+        call("POST", seller, VARIABLES, _variable(user_ids=[active_user.id]), 403)
+        call("GET", seller, f"{VARIABLES}/recipients", expected=403)
+        assert "Test User" in [u["name"] for u in call("GET", boss, f"{VARIABLES}/recipients")["users"]]
+        made = call("POST", boss, VARIABLES, _variable(user_ids=[active_user.id]), 201)
+        [got] = _mine(call, seller)
+        assert (got["value"], got["mine"], got["can_edit"], got["shared_by"]) == (
+            made["value"],
+            False,
+            False,
+            "Admin User",
+        )
+        call("PUT", seller, f"{VARIABLES}/{made['id']}", {"value": "x"}, 403)
+
+    def test_a_shared_reply_carries_its_authors_variables(self, call, seller, boss, active_user):
+        theirs = call("POST", boss, VARIABLES, _variable(value="Del jefe"), 201)
+        call("POST", seller, VARIABLES, _variable("Direccion", "La mía"), 201)
+        call("POST", boss, REPLIES, _reply("local", "En {DIRECCION}, {otra}", user_ids=[active_user.id]), 201)
+        call("POST", seller, REPLIES, _reply("propia", "En {direccion}"), 201)
+        shared, own = call("GET", seller, REPLIES)
+        assert shared["variables"] == [
+            {"id": theirs["id"], "name": "dirección", "value": "Del jefe", "mine": False, "shared_by": "Admin User"}
+        ]
+        assert [(v["value"], v["mine"]) for v in own["variables"]] == [("La mía", True)]
+        assert [v["value"] for v in _mine(call, seller)] == ["La mía"]  # only used inside the reply
+        call("DELETE", boss, f"{VARIABLES}/{theirs['id']}", expected=204)
+        assert call("GET", seller, REPLIES)[0]["variables"] == []
+
+
+class TestChangedValues:
+    def test_the_name_stays_for_the_chat_and_whoever_replies_there(self, call, db, seller, colleague, bandeja):
+        chat, other = bandeja["gbp"], bandeja["suelto"]
+        empty = {"nombre": None, "variables": {}}
+        assert call("GET", seller, _values(chat)) == empty
+        call("PUT", seller, _values(chat), {"variable_id": None, "value": " Martina "}, 204)
+        assert call("GET", colleague, _values(chat)) == {"nombre": "Martina", "variables": {}}
+        call("PUT", colleague, _values(chat), {"variable_id": None, "value": "Tina"}, 204)
+        assert call("GET", seller, _values(chat))["nombre"] == "Tina"
+        assert call("GET", seller, _values(other)) == empty
+        db.refresh(chat)
+        assert chat.contact_name == "Martín"
+        call("PUT", seller, _values(chat), {"variable_id": None, "value": None}, 204)
+        assert call("GET", colleague, _values(chat)) == empty
+
+    def test_a_variable_changed_in_a_chat(self, call, seller, colleague, boss, bandeja, active_user):
+        chat, other = bandeja["gbp"], bandeja["suelto"]
+        private = call("POST", seller, VARIABLES, _variable(), 201)["id"]
+        in_reply = call("POST", boss, VARIABLES, _variable("alias", "demo.alias"), 201)["id"]
+        call("POST", boss, REPLIES, _reply("pago", "{alias}", user_ids=[active_user.id]), 201)
+        for variable_id, value in ((private, "En la otra sucursal"), (in_reply, "otro.alias")):
+            call("PUT", seller, _values(chat), {"variable_id": variable_id, "value": value}, 204)
+        got = {"nombre": None, "variables": {str(private): "En la otra sucursal", str(in_reply): "otro.alias"}}
+        assert call("GET", seller, _values(chat)) == got
+        assert call("GET", seller, _values(other))["variables"] == {}
+        # Somebody else's private variable: neither seen nor changed.
+        assert call("GET", colleague, _values(chat))["variables"] == {}
+        call("PUT", colleague, _values(chat), {"variable_id": private, "value": "x"}, 404)
+        assert [v["value"] for v in _mine(call, seller)] == ["Av. Siempreviva 742"]
+        call("DELETE", seller, f"{VARIABLES}/{private}", expected=204)
+        assert call("GET", seller, _values(chat))["variables"] == {str(in_reply): "otro.alias"}
+
+    def test_only_who_can_write_in_the_chat(self, call, db, seller, bandeja, active_user, rol_ventas, grant_permiso):
+        chat = bandeja["de_beto"]
+        body = {"variable_id": None, "value": "x"}
+        call("GET", seller, _values(chat), expected=404)
+        call("PUT", seller, _values(chat), body, 404)
+        grant_permiso(rol_ventas, "whatsapp.ver_todas_lineas")  # reads it, still can't write there
+        call("GET", seller, _values(chat), expected=403)
+        call("PUT", seller, _values(chat), body, 403)
+        active_user.sm_id = BETO
+        db.flush()
+        call("PUT", seller, _values(chat), body, 204)
+
+    def test_my_name_stays_for_me(self, call, seller, colleague):
+        assert call("GET", seller, VARIABLES)["my_name"] is None
+        call("PUT", seller, f"{VARIABLES}/my-name", {"value": "Caro"}, 204)
+        call("PUT", seller, f"{VARIABLES}/my-name", {"value": "Caro de Ventas"}, 204)
+        assert call("GET", seller, VARIABLES)["my_name"] == "Caro de Ventas"
+        assert call("GET", colleague, VARIABLES)["my_name"] is None
+        call("PUT", seller, f"{VARIABLES}/my-name", {"value": None}, 204)
+        assert call("GET", seller, VARIABLES)["my_name"] is None
+
+    @pytest.mark.parametrize("value", ["", " ", "a\x00b", "x" * 501])
+    def test_wrong_values_are_refused(self, call, seller, bandeja, value):
+        call("PUT", seller, _values(bandeja["gbp"]), {"variable_id": None, "value": value}, 422)
+        call("PUT", seller, f"{VARIABLES}/my-name", {"value": value}, 422)

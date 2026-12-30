@@ -266,6 +266,8 @@ from app.models.whatsapp_carpetas import (
     WhatsappEtiqueta,
 )
 from app.models.whatsapp_unread import WhatsappChatRead, WhatsappUnreadStart
+from app.models.whatsapp_quick_reply import WhatsappQuickReply, WhatsappQuickReplyAssignment
+from app.models.text_variable import TextUserName, TextVariable, TextVariableAssignment, TextVariableChatValue
 from app.models.sell_in import (
     SellInBonoConsumo,
     SellInBonoDirty,
@@ -754,6 +756,12 @@ __all__ = [
     "WhatsappChatCarpeta",
     "WhatsappChatEtiqueta",
     "WhatsappChatRead",
+    "WhatsappQuickReply",
+    "WhatsappQuickReplyAssignment",
+    "TextUserName",
+    "TextVariable",
+    "TextVariableAssignment",
+    "TextVariableChatValue",
     "WhatsappUnreadStart",
     "WhatsappEtiqueta",
     "NubimetricsCache",
