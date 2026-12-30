@@ -655,8 +655,8 @@ def cerrar_chat(
 ) -> CierreOut:
     """Close a chat without a WhatsApp reply ("Contactado por mail" / "Listo (no requiere respuesta)"),
     or reopen it (null, "Deshacer"). The same mark as CRM Mi día, shared, audited. Only a chat the user may read (a
-    familiar chat is never his to read: 404), whoever wrote last; a customer message the screen had not shown, or a
-    day the seller already classified, is a 409. A write: `whatsapp.responder` and a line the user may send on (403/409)."""
+    familiar chat is never his to read: 404), whoever wrote last and whatever class Mi día has for it; a customer
+    message the screen had not shown is a 409. A write: `whatsapp.responder` and a line the user may send on (403/409)."""
     if not servicio.chat_legible(db, chat_id, _lector(db, usuario)):
         raise HTTPException(status_code=404, detail="Chat no encontrado")
     # A write: a line the user may write on (the send's own check), so a read-only grant never closes a chat.

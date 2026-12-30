@@ -25,6 +25,7 @@ from app.workers.handlers.compras_factura_cargada import (
 )
 from app.workers.handlers.mercadopago_informes import informes as _mercadopago_informes
 from app.workers.handlers.mercadopago_releases import releases as _mercadopago_releases
+from app.workers.handlers.ml_claims import reader as _ml_claims_reader
 from app.workers.handlers.ml_orders_quarantine import quarantine_retry as _ml_orders_quarantine_retry
 from app.workers.handlers.ml_shipments_refresh import refresh_open as _ml_shipments_refresh_open
 from app.workers.handlers.odoo_sync import reconcile as _odoo_reconcile
@@ -132,6 +133,7 @@ class JobHandler(Protocol):
 # mcp-mercadopago appends `mercadopago.informes` (own thread, every minute; the reports of transfers users ask for).
 # abm-variantes appends `producto_specs.nuevos` (every 10 min; the specs of notebooks just created in the ERP).
 # mcp-mercadopago appends `mercadopago.releases` (own thread, every 5 min; the copy of what Mercado Pago will release).
+# rma-claims-reader appends `ml_claims.read` (own thread, every minute; every ML claim read whole into RMA's table).
 REGISTRY: List[JobHandler] = [
     _order_metrics_drain,
     _order_metrics_reconcile,
@@ -177,6 +179,7 @@ REGISTRY: List[JobHandler] = [
     _producto_specs_nuevos,
     _odoo_on_choice,
     _mercadopago_releases,
+    _ml_claims_reader,
 ]
 
 # The ML publications store runs in its OWN process (`pricing-worker-ml.service`,
