@@ -12,7 +12,7 @@ from typing import Any, Optional
 import httpx
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, ConfigDict, computed_field
-from sqlalchemy import text
+from sqlalchemy import func, text
 from sqlalchemy.orm import Session
 
 from app.core.database import get_background_db, get_db, get_mlwebhook_engine
@@ -30,6 +30,7 @@ from app.routers.seriales_shared import (
     _HTTPX_TIMEOUT,
 )
 from app.services.adjuntos_firmados import url_adjunto_reclamo
+from app.services.ml_claims.pending import TO_BE_READ, goes_on
 
 logger = logging.getLogger(__name__)
 
@@ -235,6 +236,38 @@ def _reason_category(reason_id: Optional[str]) -> Optional[str]:
     return next((name for prefix, name in names.items() if (reason_id or "").startswith(prefix)), reason_id)
 
 
+def _build_return(return_data: Optional[dict]) -> Optional[ClaimReturn]:
+    """The return as `/v2/claims/{id}/returns` gives it, or None when there is none."""
+    if not return_data or not return_data.get("id"):
+        return None
+    shipments = [
+        ClaimReturnShipment(
+            shipment_id=s.get("shipment_id") or s.get("id"),
+            status=s.get("status"),
+            tracking_number=s.get("tracking_number"),
+            destination_name=s.get("destination", {}).get("name")
+            if isinstance(s.get("destination"), dict)
+            else s.get("destination_name"),
+            shipment_type=s.get("type"),
+        )
+        for s in (return_data.get("shipments") or [])
+    ]
+    return ClaimReturn(
+        return_id=return_data.get("id"),
+        status=return_data.get("status"),
+        subtype=return_data.get("subtype"),
+        status_money=return_data.get("status_money"),
+        refund_at=return_data.get("refund_at"),
+        shipments=shipments,
+        date_created=return_data.get("date_created"),
+        date_closed=return_data.get("date_closed"),
+        last_updated=return_data.get("last_updated"),
+        orders=return_data.get("orders"),
+        intermediate_check=return_data.get("intermediate_check"),
+        reviews=return_data.get("reviews"),
+    )
+
+
 def _build_claim_from_ml_api(
     claim_data: dict,
     detail_data: Optional[dict] = None,
@@ -313,35 +346,7 @@ def _build_claim_from_ml_api(
             for r in expected_res_data
         ]
 
-    # Return (from /v2/claims/{id}/returns endpoint)
-    claim_return: Optional[ClaimReturn] = None
-    if return_data and return_data.get("id"):
-        shipments = [
-            ClaimReturnShipment(
-                shipment_id=s.get("shipment_id") or s.get("id"),
-                status=s.get("status"),
-                tracking_number=s.get("tracking_number"),
-                destination_name=s.get("destination", {}).get("name")
-                if isinstance(s.get("destination"), dict)
-                else s.get("destination_name"),
-                shipment_type=s.get("type"),
-            )
-            for s in (return_data.get("shipments") or [])
-        ]
-        claim_return = ClaimReturn(
-            return_id=return_data.get("id"),
-            status=return_data.get("status"),
-            subtype=return_data.get("subtype"),
-            status_money=return_data.get("status_money"),
-            refund_at=return_data.get("refund_at"),
-            shipments=shipments,
-            date_created=return_data.get("date_created"),
-            date_closed=return_data.get("date_closed"),
-            last_updated=return_data.get("last_updated"),
-            orders=return_data.get("orders"),
-            intermediate_check=return_data.get("intermediate_check"),
-            reviews=return_data.get("reviews"),
-        )
+    claim_return = _build_return(return_data)
 
     # Change (from /v1/claims/{id}/changes endpoint)
     claim_change: Optional[ClaimChange] = None
@@ -423,15 +428,35 @@ def _build_claim_from_ml_api(
     )
 
 
+_slow_down_at: Optional[datetime] = None  # when ML last said "too many requests", in this process
+
+
+def ml_asked_to_slow_down(since: datetime) -> bool:
+    return _slow_down_at is not None and _slow_down_at >= since
+
+
+def _body(response: httpx.Response) -> Any:
+    """What came in a 200, ML's errors included: the proxy hands them over in the body. It remembers a 429."""
+    global _slow_down_at
+    data = response.json() if response.status_code == 200 else None
+    code = data.get("code") or data.get("status") if isinstance(data, dict) and "error" in data else None
+    if 429 in (response.status_code, code):
+        _slow_down_at = datetime.now(timezone.utc)
+    return data
+
+
 def _ml_json(response: httpx.Response) -> Any:
     """ML's answer, or None when it did not give one. The proxy answers 200 with ML's error in the body, so the status
     alone does not tell a failure."""
-    if response.status_code != 200:
-        return None
-    data = response.json()
+    data = _body(response)
     if isinstance(data, dict) and "error" in data and "message" in data:
         return None
     return data
+
+
+def _says_there_is_none(answer: Any) -> bool:
+    """ML's 404, which the proxy hands over in the body of a 200. An expired token says "not_found" too, with a 401."""
+    return isinstance(answer, dict) and "error" in answer and 404 in (answer.get("code"), answer.get("status"))
 
 
 def _names_entity(owner: dict, name: str) -> bool:
@@ -439,17 +464,41 @@ def _names_entity(owner: dict, name: str) -> bool:
     return any((e if isinstance(e, str) else e.get("entity_type")) == name for e in owner.get("related_entities") or [])
 
 
+def _fetch_return(client: httpx.Client, claim_id: str) -> Optional[dict]:
+    """The return of a claim with its review; {} when ML says there is none; None when it was not answered."""
+    data = None
+    try:
+        r = client.get(
+            ML_WEBHOOK_RENDER_URL,
+            params={"resource": f"/post-purchase/v2/claims/{claim_id}/returns", "format": "json"},
+        )
+        data = _body(r)
+    except (httpx.HTTPError, ValueError):
+        pass
+    if isinstance(data, dict):
+        if _says_there_is_none(data):
+            return {}
+        if data.get("id") and data.get("status"):
+            if not _names_entity(data, "reviews"):
+                return data
+            return {**data, "reviews": _fetch_return_reviews(client, claim_id, data["id"])}
+    logger.warning("[claims] The return of claim %s was not answered", claim_id)
+    return None
+
+
 def _fetch_return_reviews(client: httpx.Client, claim_id: str, return_id: int) -> Optional[list]:
-    """ML's review of a return, or None when it was not answered."""
+    """ML's review of a return, [] when ML says there is none, or None when it was not answered."""
     answer = None
     try:
         r = client.get(
             ML_WEBHOOK_RENDER_URL,
             params={"resource": f"/post-purchase/v1/returns/{return_id}/reviews", "format": "json"},
         )
-        answer = _ml_json(r)
+        answer = _body(r)
     except (httpx.HTTPError, ValueError):
         pass
+    if _says_there_is_none(answer):
+        return []
     reviews = answer.get("reviews") if isinstance(answer, dict) else None
     if reviews is None:
         logger.warning("[claims] The review of the return of claim %s was not answered", claim_id)
@@ -516,21 +565,8 @@ def _fetch_all_ml_endpoints(
     except Exception:
         pass
 
-    # 4. /v2/claims/{id}/returns (only if related_entities indicates return)
-    if _names_entity(claim_data, "return"):
-        try:
-            r = client.get(
-                ML_WEBHOOK_RENDER_URL,
-                params={"resource": f"/post-purchase/v2/claims/{claim_id}/returns", "format": "json"},
-            )
-            return_data = _ml_json(r)
-        except Exception:
-            pass
-        if return_data is None:
-            logger.warning("[claims] The return of claim %s was not answered", claim_id)
-        elif return_data.get("id") and _names_entity(return_data, "reviews"):
-            reviews = _fetch_return_reviews(client, claim_id, return_data["id"])
-            return_data = {**return_data, "reviews": reviews}
+    # 4. /v2/claims/{id}/returns, of every claim: neither `related_entities` nor how it ended tells whether there is one
+    return_data = _fetch_return(client, claim_id)
 
     # 5. /v1/claims/{id}/changes (only if related_entities indicates change)
     if _names_entity(claim_data, "change"):
@@ -607,10 +643,48 @@ def _keep_stored(claim: ClaimML, row: RmaClaimML, unanswered: set[str]) -> None:
         if getattr(claim, field) is None:
             setattr(claim, field, getattr(stored, field))
     new, old = claim.claim_return, stored.claim_return
-    if new and old and new.return_id == old.return_id and new.reviews is None:
+    if new and old and new.return_id == old.return_id and not new.reviews:
         new.reviews = old.reviews
     if "reason" in unanswered:  # without the reason, the claim comes with a poorer text in its place
         claim.reason_detail = stored.reason_detail or claim.reason_detail
+
+
+def _return_columns(claim_return: Optional[ClaimReturn]) -> dict:
+    """What `rma_claims_ml` keeps of a return: all of it, and apart what the screens filter by."""
+    parcels = claim_return.shipments if claim_return else None
+    first = parcels[0] if parcels else None
+    return {
+        "return_data": claim_return.model_dump() if claim_return else None,
+        "return_status": claim_return.status if claim_return else None,
+        "return_shipment_status": first.status if first else None,
+        "return_destination": first.destination_name if first else None,
+        "return_tracking": first.tracking_number if first else None,
+        "return_shipment_type": first.shipment_type if first else None,
+    }
+
+
+def complete_missing_return(claim_id: int) -> Optional[bool]:
+    """Asks ML only for the return of a stored claim that has none, and writes nothing else of it.
+
+    True: it is stored now. False: ML says there is none. None: ML did not answer it, or its review."""
+    with httpx.Client(timeout=_HTTPX_TIMEOUT) as client:
+        answer = _fetch_return(client, str(claim_id))
+    claim_return = _build_return(answer)
+    if claim_return is None:
+        return None if answer is None else False
+    if _names_entity(answer, "reviews") and claim_return.reviews is None:
+        return None
+    R = RmaClaimML
+    with get_background_db() as session:
+        # This is no reading of the claim, so `read_at` does not move forward. `updated_at` stays:
+        # the screens compare it with ml-webhook's to know whether the rest of the claim is behind.
+        values = {**_return_columns(claim_return), "updated_at": R.updated_at}
+        if goes_on(claim_return.status, values["return_data"]):
+            values["read_at"] = func.coalesce(R.read_at, TO_BE_READ)  # to be followed until it ends
+        session.query(R).filter(R.claim_id == claim_id, R.return_status.is_(None)).update(
+            values, synchronize_session=False
+        )
+    return True
 
 
 def _save_claim_to_cache(
@@ -624,10 +698,12 @@ def _save_claim_to_cache(
     messages_data: Optional[dict] = None,
     affects_rep_data: Optional[dict] = None,
     read_at: Optional[datetime] = None,
+    half_read: bool = False,
 ) -> None:
     """
     Upsert a ClaimML + raw data into the rma_claims_ml local cache table.
     `read_at`: when the reading started, only if it was whole; without it the row keeps the one it has.
+    `half_read`: the return came without its review, so a row never read whole is left to be read again.
     What ML did not answer (None) never erases what is stored: `claim` is completed with it, so the screen shows it too.
     Uses a separate session so it doesn't interfere with the request's session.
     """
@@ -655,33 +731,8 @@ def _save_claim_to_cache(
                 if existing.reason_id == claim.reason_id:
                     raw_reason = raw_reason or existing.raw_reason
 
-            # Build return_data JSONB for storage
-            return_jsonb = None
-            if claim.claim_return:
-                cr = claim.claim_return
-                return_jsonb = {
-                    "return_id": cr.return_id,
-                    "status": cr.status,
-                    "subtype": cr.subtype,
-                    "status_money": cr.status_money,
-                    "refund_at": cr.refund_at,
-                    "shipments": [
-                        {
-                            "shipment_id": s.shipment_id,
-                            "status": s.status,
-                            "tracking_number": s.tracking_number,
-                            "destination_name": s.destination_name,
-                            "shipment_type": s.shipment_type,
-                        }
-                        for s in (cr.shipments or [])
-                    ],
-                    "date_created": cr.date_created,
-                    "date_closed": cr.date_closed,
-                    "last_updated": cr.last_updated,
-                    "orders": cr.orders,
-                    "intermediate_check": cr.intermediate_check,
-                    "reviews": cr.reviews,
-                }
+            if half_read:
+                read_at = read_at or TO_BE_READ
 
             # Build change_data JSONB
             change_jsonb = None
@@ -711,22 +762,6 @@ def _save_claim_to_cache(
                     for r in claim.expected_resolutions_detail
                 ]
 
-            # Denormalize return fields for efficient filtering
-            return_status = None
-            return_shipment_status = None
-            return_destination = None
-            return_tracking = None
-            return_shipment_type = None
-            if claim.claim_return:
-                cr = claim.claim_return
-                return_status = cr.status
-                if cr.shipments:
-                    first_ship = cr.shipments[0]
-                    return_shipment_status = first_ship.status
-                    return_destination = first_ship.destination_name
-                    return_tracking = first_ship.tracking_number
-                    return_shipment_type = first_ship.shipment_type
-
             values = {
                 "resource_id": int(claim.resource_id) if claim.resource_id and claim.resource_id.isdigit() else None,
                 "claim_type": claim.claim_type,
@@ -753,7 +788,6 @@ def _save_claim_to_cache(
                 "resolution_coverage": claim.resolution_coverage,
                 "related_entities": claim.related_entities,
                 "expected_resolutions_detail": exp_res_jsonb,
-                "return_data": return_jsonb,
                 "change_data": change_jsonb,
                 "messages_total": claim.messages_total,
                 "affects_reputation": claim.affects_reputation,
@@ -765,12 +799,7 @@ def _save_claim_to_cache(
                 "raw_claim": raw_claim,
                 "raw_detail": raw_detail,
                 "raw_reason": raw_reason,
-                # Denormalized return fields
-                "return_status": return_status,
-                "return_shipment_status": return_shipment_status,
-                "return_destination": return_destination,
-                "return_tracking": return_tracking,
-                "return_shipment_type": return_shipment_type,
+                **_return_columns(claim.claim_return),
             }
 
             if existing:
@@ -914,9 +943,7 @@ def _enrich_claim_via_http_attempt(claim_id: str) -> Optional[ClaimML]:
             logger.info("[claims] Built ClaimML %s OK", claim_id)
 
             has_reviews = return_data is not None and _names_entity(return_data, "reviews")
-            whole = (return_data is not None or not _names_entity(claim_data, "return")) and (
-                not has_reviews or return_data.get("reviews") is not None
-            )
+            whole = return_data is not None and (not has_reviews or return_data.get("reviews") is not None)
 
             # Save to local cache (fire-and-forget: uses its own session)
             _save_claim_to_cache(
@@ -930,6 +957,7 @@ def _enrich_claim_via_http_attempt(claim_id: str) -> Optional[ClaimML]:
                 messages_data=messages_data,
                 affects_rep_data=affects_rep_data,
                 read_at=started if whole else None,
+                half_read=bool(return_data) and not whole,
             )
             claim.return_unanswered = not whole
 
