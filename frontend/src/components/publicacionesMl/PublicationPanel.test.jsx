@@ -861,10 +861,10 @@ describe('hay_mejores chooser outside MODO', () => {
     expect(screen.queryByLabelText('Nuevo precio')).not.toBeInTheDocument();
   });
 
-  it('stays over the costo SI with "Costos TP" on, and says so', async () => {
+  it('follows "Costos TP", and says the automatic flag and the limits do not', async () => {
     const user = userEvent.setup();
     publicacionesMlAPI.detail.mockResolvedValue({ data: flaggedDetail() });
-    promocionesAPI.getPromocionesItem.mockResolvedValueOnce({
+    promocionesAPI.getPromocionesItem.mockResolvedValue({
       data: {
         promotions: [
           {
@@ -886,13 +886,13 @@ describe('hay_mejores chooser outside MODO', () => {
         <PublicationPanel itemId="MLA1100000001" tab="resumen" onTabChange={vi.fn()} onClose={vi.fn()} />
       </CostosTpContext.Provider>,
     );
-    expect(await screen.findByText(/«Hay mejores» se elige y se muestra con el markup s\/ Costo SI/)).toBeInTheDocument();
+    expect(await screen.findByText(/El aviso automático «hay mejores» y los límites/)).toBeInTheDocument();
     promocionesAPI.getMarkupParaPrecio.mockClear();
     await user.click(await screen.findByRole('button', { name: 'Aplicar sugerencia' }));
     const price = screen.getByLabelText(/precio/i);
     await user.clear(price);
     await user.type(price, '70000');
-    await waitFor(() => expect(promocionesAPI.getMarkupParaPrecio).toHaveBeenCalledWith('MLA1100000001', 70000));
+    await waitFor(() => expect(promocionesAPI.getMarkupParaPrecio).toHaveBeenCalledWith('MLA1100000001', 70000, { costos_tp: true }));
   });
 
   it('hides the chooser after Descartar and keeps tabs', async () => {

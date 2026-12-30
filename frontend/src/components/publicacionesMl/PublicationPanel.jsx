@@ -12,7 +12,7 @@ import PanelShell from './panel/PanelShell';
 import PanelTabs from './panel/PanelTabs';
 import { PANEL_TABS, visibleTabs } from './panel/panelTabs';
 import { canViewProductPrices } from '../pricing/productPricePermissions';
-import { CostosTpContext, useCostosTp } from './costosTp';
+import { markupSobre, useCostosTp } from './costosTp';
 import { usePublicationDetail } from './panel/usePublicationDetail';
 import PanelFigures from './panel/PanelFigures';
 import MejoresCandidatasBlock from './panel/MejoresCandidatasBlock';
@@ -168,10 +168,12 @@ export default function PublicationPanel({
       )}
 
       {status === 'ready' && showMejoresBlock && (
-        // The automatic process picks these over the costo SI, with "Costos TP" on too: so do the figures here.
-        <CostosTpContext.Provider value={false}>
+        <>
           {costosTp && (
-            <p className={styles.note}>«Hay mejores» se elige y se muestra con el markup s/ Costo SI, también con «Costos TP» tildado.</p>
+            <p className={styles.note}>
+              Estos markups son {markupSobre(costosTp, row?.costo_tp)}. El aviso automático «hay mejores» y los límites de «Criterios de
+              aplicación» siguen comparando con el markup s/ Costo SI.
+            </p>
           )}
           <MejoresCandidatasBlock
             key={`mejores-${itemId}`}
@@ -181,7 +183,7 @@ export default function PublicationPanel({
             onDismissed={closeMejoresBlock}
             onSuggested={setSuggestedIds}
           />
-        </CostosTpContext.Provider>
+        </>
       )}
 
       {status === 'ready' && active && (

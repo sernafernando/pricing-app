@@ -67,9 +67,9 @@ describe('PromoApplyControl — apply at the price the operator saw', () => {
   });
 
   it.each([
-    [false, /-7[.,]5\d*\s?%(?! s\/ Costo SI)/],
-    [true, /-7[.,]5\d*\s?% s\/ Costo SI/],
-  ])('the markup of a changed price names the costo SI only with "Costos TP" on (%s)', async (on, text) => {
+    [false, []],
+    [true, [{ costos_tp: true }]],
+  ])('applying asks its markups over the cost on show ("Costos TP" %s)', async (on, args) => {
     const user = userEvent.setup();
     promocionesAPI.postPromocionItem.mockRejectedValue(priceChanged409());
     const { container } = render(
@@ -78,7 +78,9 @@ describe('PromoApplyControl — apply at the price the operator saw', () => {
       </CostosTpContext.Provider>,
     );
     await clickApplyAndConfirm(user);
-    await waitFor(() => expect(container.textContent).toMatch(text));
+    await waitFor(() => expect(container.textContent).toMatch(/-7[.,]5\d*\s?%/));
+    expect(container.textContent).not.toContain('s/ Costo SI');
+    expect(promocionesAPI.postPromocionItem.mock.calls[0].slice(2)).toEqual(args);
   });
 
   it.each(['SMART', 'PRE_NEGOTIATED', 'PRICE_MATCHING'])(

@@ -950,6 +950,7 @@ def inscribir_item_en_promocion(
     response: Response,
     current_user: Usuario = Depends(require_promos_write()),
     db=Depends(get_db),
+    costos_tp: Optional[CostosTp] = Depends(costos_tp_ask),
 ) -> EnrollResult:
     """
     Inscribe un item en una promoción (SELLER_CAMPAIGN, DEAL, SMART o PRE_NEGOTIATED) vía el proxy
@@ -972,6 +973,9 @@ def inscribir_item_en_promocion(
 
     LIGHTNING (oferta relámpago): `deal_price` dentro de [min, max] y `stock`
     (obligatorio) dentro del rango live `stock: {min, max}`; si no -> 422.
+
+    `costos_tp`: los markups que devuelve van sobre el Costo TP si la
+    publicación es de la tienda TP; no cambia qué se envía a ML.
 
     Requiere permiso: promos.escribir
     """
@@ -996,9 +1000,10 @@ def inscribir_item_en_promocion(
 
     # The raw live entry is internal: used only to price it here.
     live_promo = outcome.pop("live_promo", None)
+    sobre = {} if costos_tp is None else {"tp": costos_tp}
 
     if outcome["status"] == "rejected_price_changed":
-        markup_actual = markup_de_oferta_live(db, mla_id, body.promotion_type, live_promo or {})
+        markup_actual = markup_de_oferta_live(db, mla_id, body.promotion_type, live_promo or {}, **sobre)
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail={
@@ -1016,7 +1021,7 @@ def inscribir_item_en_promocion(
         response.status_code = status.HTTP_202_ACCEPTED
     if outcome.get("precio_difiere") is True:
         outcome["markup_aplicado"] = markup_de_oferta_live(
-            db, mla_id, body.promotion_type, live_promo or {}, price=outcome.get("precio_aplicado")
+            db, mla_id, body.promotion_type, live_promo or {}, price=outcome.get("precio_aplicado"), **sobre
         )
     return EnrollResult(**outcome)
 

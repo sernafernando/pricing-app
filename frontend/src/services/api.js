@@ -328,7 +328,8 @@ export const promocionesAPI = {
   //   precio_visto, markup_visto? } — backend derives offer_id and refuses
   //   (409 {status: 'rejected_price_changed', precio_actual, markup_actual})
   //   if ML's live offer is no longer at precio_visto.
-  postPromocionItem: (mlaId, body) => api.post(`/promociones/item/${mlaId}`, body),
+  // `params`: { costos_tp } -- which cost the markups it answers are over; what is sent to ML does not change.
+  postPromocionItem: (mlaId, body, params) => api.post(`/promociones/item/${mlaId}`, body, ...(params ? [{ params }] : [])),
   // Clear hay_mejores_ofertas for this MLA (promos.escribir). Fingerprint blocks instant re-flag.
   descartarHayMejores: (mlaId) => api.post(`/promociones/item/${mlaId}/descartar-hay-mejores`),
   // Permanent opt-out / re-include for hay_mejores (promos.escribir). Default participates.

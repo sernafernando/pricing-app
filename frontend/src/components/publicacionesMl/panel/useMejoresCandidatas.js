@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { errorText } from '../../pricing/priceWrites';
 import { promocionesAPI } from '../../../services/api';
 import { promoDisplayPrice } from '../../promociones/promoDisplayPrice';
+import { useCostosTpArgs } from '../costosTp';
 import { c2DesdeSnapshot, catalogSnapshotIsFresh } from './catalogSnapshot';
 import {
   baselinePromo,
@@ -10,7 +11,13 @@ import {
   slotEntries,
 } from './pickPonerPreciosPromos';
 
-/** Load / discard state for the hay_mejores candidatas block. */
+const promosDe = (res) => res?.data?.promotions ?? res?.data?.promociones ?? [];
+
+/**
+ * Load / discard state for the hay_mejores candidatas block. With "Costos TP" on the figures are over the Costo TP and
+ * the pick is still made over the costo SI, as the automatic flag and the C1 / C2 limits are: the same net over another
+ * cost of the same product keeps every order (`(1 + si) * costo_si / costo_tp`), so only the limits could differ.
+ */
 export function useMejoresCandidatas({
   itemId,
   baselinePrice,
@@ -19,6 +26,7 @@ export function useMejoresCandidatas({
   onUnavailable,
   onSuggested,
 }) {
+  const tpArgs = useCostosTpArgs();
   const [loading, setLoading] = useState(true);
   const [slots, setSlots] = useState(null);
   const [baselineMarkup, setBaselineMarkup] = useState(null);
@@ -46,11 +54,13 @@ export function useMejoresCandidatas({
       try {
         let promoRes;
         let criteriosRes;
+        let shownRes = null;
         try {
-          [promoRes, criteriosRes] = await Promise.all([
+          [promoRes, criteriosRes, shownRes] = await Promise.all([
             promocionesAPI.getPromocionesItem(itemId),
             // Promise.resolve: unit mocks may be bare vi.fn() without .then.
             Promise.resolve(promocionesAPI.getHayMejoresCriterios(itemId)),
+            tpArgs.length > 0 ? promocionesAPI.getPromocionesItem(itemId, ...tpArgs) : null,
           ]);
         } catch (err) {
           // Fail closed: never treat a failed criterios GET as "C1 off".
@@ -67,7 +77,14 @@ export function useMejoresCandidatas({
         if (cancelled) return;
         const failText = promoRes?.data?.auto_fail_message;
         setAutoFailMessage(typeof failText === 'string' && failText.trim() ? failText.trim() : null);
-        const promotions = promoRes?.data?.promotions ?? promoRes?.data?.promociones ?? [];
+        const promotions = promosDe(promoRes);
+        const clave = (promo) => `${promo.promotion_type}:${promo.promotion_id}`;
+        const shown = new Map(promosDe(shownRes).map((promo) => [clave(promo), promo]));
+        // The same promo with the figures on show; without one of them there is no figure, never the other cost's.
+        const mostrada = (promo) =>
+          shownRes && promo
+            ? { ...promo, nuestro_markup: null, markup_sell_in_out: null, sell_out_estado: null, ...shown.get(clave(promo)) }
+            : promo;
         const criterios = criteriosRes?.data ?? {};
         // Activa ahora = ML-applied started (lowest price / application_status active).
         const statusQuoPromo = baselinePromo(promotions);
@@ -91,12 +108,20 @@ export function useMejoresCandidatas({
           onUnavailableRef.current?.();
           return;
         }
-        setBaselineMarkup(markup);
-        setBaselineSellInOut(sellInOut);
+        let shownBaseline = { nuestro_markup: markup, markup_sell_in_out: sellInOut };
+        if (shownRes) {
+          shownBaseline =
+            statusQuoPromo?.nuestro_markup != null
+              ? mostrada(statusQuoPromo)
+              : ((await promocionesAPI.getMarkupParaPrecio(itemId, Number(baselinePrice), ...tpArgs).catch(() => null))?.data ?? {});
+          if (cancelled) return;
+        }
+        setBaselineMarkup(shownBaseline.nuestro_markup ?? null);
+        setBaselineSellInOut(shownBaseline.markup_sell_in_out ?? null);
         // Same gate as baselinePromo: only a started + active row is "Promo aplicada".
         setApplied(
-          promotions.find(
-            (promo) => promo?.status === 'started' && promo?.application_status === 'active',
+          mostrada(
+            promotions.find((promo) => promo?.status === 'started' && promo?.application_status === 'active'),
           ) ?? null,
         );
         const comparePrice =
@@ -141,7 +166,11 @@ export function useMejoresCandidatas({
           minRivalPrice,
           c2Inclusive,
         });
-        setSlots(hasPickedSlot(picked) ? picked : null);
+        setSlots(
+          hasPickedSlot(picked)
+            ? Object.fromEntries(Object.entries(picked).map(([slot, promo]) => [slot, mostrada(promo)]))
+            : null,
+        );
         onSuggestedRef.current?.(slotEntries(picked).map(([, promo]) => promo.promotion_id));
       } catch (err) {
         if (!cancelled) {
@@ -157,7 +186,7 @@ export function useMejoresCandidatas({
     return () => {
       cancelled = true;
     };
-  }, [itemId, baselinePrice, reloadToken]);
+  }, [itemId, baselinePrice, reloadToken, tpArgs]);
 
   const discard = async () => {
     if (descartando) return;
