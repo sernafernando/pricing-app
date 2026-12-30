@@ -16,8 +16,10 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.core.constants import SYSTEM_USERNAME
 from app.models.auditoria import Auditoria, TipoAccion, de_entidad
 from app.models.crm_clasificacion import CIERRES, LLAMADA, MAIL, NO_CORRESPONDIA, WHATSAPP, CrmClasificacion
+from app.models.usuario import Usuario
 from app.models.whatsapp import WhatsappChat, WhatsappMessage
 from app.services import crm_actividad as actividad
 from app.services import crm_llamadas
@@ -80,10 +82,14 @@ def _item_mail(conversacion: whatsapp.Conversacion, clase: CrmClasificacion | No
     }
 
 
-def _item_chat(conversacion: whatsapp.Conversacion, clase: CrmClasificacion | None) -> dict[str, Any]:
+def _item_chat(
+    conversacion: whatsapp.Conversacion, clase: CrmClasificacion | None, sistema: int | None
+) -> dict[str, Any]:
     """A conversation: `hora` is the customer's first message of the day, `atendida` says whether it got a reply (or
-    only the seller wrote); only then it takes a class. The chat's linked customer is the default."""
+    only the seller wrote); only then it takes a class. The chat's linked customer is the default. `sistema`: the
+    system user's id."""
     estado = actividad.estado_chat(conversacion, clase.tipo if clase else None)
+    cerrado = clase is not None and estado.tipo in CIERRES
     return {
         "origen": WHATSAPP,
         "id": conversacion.whatsapp_chat_id,
@@ -98,10 +104,15 @@ def _item_chat(conversacion: whatsapp.Conversacion, clase: CrmClasificacion | No
         "minutos_respuesta": estado.minutos_respuesta,
         "tipo": estado.tipo,
         "cust_id": clase.cust_id if clase else conversacion.cust_id,
-        # Who closed it and when (a mark is shared with the WhatsApp inbox: it may be someone else's).
-        "marcado_por": clase.clasificado_por if clase and estado.tipo in CIERRES else None,
-        "marcado_at": clase.clasificado_at if clase and estado.tipo in CIERRES else None,
+        # Who closed it and when (a mark is shared with the WhatsApp inbox: it may be someone else's, or the system's).
+        "marcado_por": clase.clasificado_por if cerrado else None,
+        "marcado_at": clase.clasificado_at if cerrado else None,
+        "closed_by_system": cerrado and sistema is not None and clase.clasificado_por == sistema,
     }
+
+
+def _sistema(db: Session) -> int | None:
+    return db.scalar(select(Usuario.id).where(Usuario.username == SYSTEM_USERNAME))
 
 
 def _llamadas_del_dia(db: Session, usuario_id: int, fecha: date) -> list[LlamadaDelDia]:
@@ -128,6 +139,7 @@ def items(db: Session, usuario_id: int, fecha: date) -> dict[str, Any]:
             )
         ):
             (cierres if fila.tipo in CIERRES else clases)[fila.whatsapp_chat_id] = fila
+    sistema = _sistema(db) if chats else None
     hilos = mail.conversaciones(db, [usuario_id], fecha, fecha)
     por_hilo = {
         c.mail_mensaje_id: c
@@ -146,7 +158,9 @@ def items(db: Session, usuario_id: int, fecha: date) -> dict[str, Any]:
         "editable": actividad.editable(fecha),
         "items": [_item_llamada(x, x.clase) for x in llamadas]
         + [
-            _item_chat(c, actividad.la_que_vale(c, clases.get(c.whatsapp_chat_id), cierres.get(c.whatsapp_chat_id)))
+            _item_chat(
+                c, actividad.la_que_vale(c, clases.get(c.whatsapp_chat_id), cierres.get(c.whatsapp_chat_id)), sistema
+            )
             for c in chats
         ]
         + [_item_mail(c, por_hilo.get(c.mail_id)) for c in hilos],
@@ -270,8 +284,9 @@ def clasificar(
             if clase is None and not conversacion.tuvo_respuesta:  # the mark is off: it shows its class, if any
                 clase = fila_del_chat(db, item_id, fecha, cierre=False)
                 clase = clase if clase is not None and clase.usuario_id == usuario_id else None
-            return _item_chat(conversacion, clase)
+            return _item_chat(conversacion, clase, sistema)
 
+        sistema = _sistema(db)
         cust_id = cust_id if cust_id is not None else conversacion.cust_id  # the chat's linked customer by default
         antes_de_tomarlo = _ultimo_del_cliente(db, item_id)
         _tomar_chat(db, item_id)

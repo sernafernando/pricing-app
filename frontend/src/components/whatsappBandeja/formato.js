@@ -192,3 +192,6 @@ export const CIERRES = {
   contactado_mail: 'Contactado por mail',
   no_correspondia: 'Listo (no requiere respuesta)',
 };
+const LISTO_DEL_SISTEMA = 'Listo · lo marcó el sistema';
+/** The closing mark as shown on a chat (inbox) or an item (Mi día): the system's own ("gracias", "ok", a sticker) says so. */
+export const etiquetaCierre = (tipo, delSistema) => (delSistema ? LISTO_DEL_SISTEMA : CIERRES[tipo]);

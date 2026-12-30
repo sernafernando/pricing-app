@@ -189,6 +189,16 @@ describe('CrmMiDia', () => {
     await waitFor(() => expect(api.put).toHaveBeenCalledWith('/crm/actividad/2026-12-10/items/whatsapp/88', { tipo: null }));
   });
 
+  it('says that the system closed a chat, and pressing the mark undoes it', async () => {
+    const user = userEvent.setup();
+    items = [{ ...sinResponder, tipo: 'no_correspondia', pendiente: false, closed_by_system: true }];
+    render(<CrmMiDia />, { wrapper: MemoryRouter });
+    await screen.findByText('Cliente Inventado');
+    expect(filas()[0]).toHaveTextContent('Listo · lo marcó el sistema');
+    await user.click(within(filas()[0]).getByRole('button', { name: /Listo/ }));
+    await waitFor(() => expect(api.put).toHaveBeenCalledWith('/crm/actividad/2026-12-10/items/whatsapp/88', { tipo: null }));
+  });
+
   it('moves with the arrows and clears a class with Supr', async () => {
     const user = userEvent.setup();
     items = [llamada({ tipo: 'seguimiento', pendiente: false }), chat()];

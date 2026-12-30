@@ -40,6 +40,7 @@ PERMITIDOS = {
     "services/whatsapp_alta.py": "create the customer of a chat: its messages only after the inbox's `chat` (visible); "
     "links through whatsapp_vinculos (familiar refused)",
     "services/whatsapp_bandeja.py": "inbox reads, all through `visible` (plan #1-#12)",
+    "services/whatsapp/auto_done.py": "the automatic Listo: writes a mark, no user reads it; familiar chats never take one",
     "services/whatsapp/derivar.py": "hand-off (W4): chat checked through `visible`, a familiar chat is a 409 es_familiar",
     "services/whatsapp/edicion.py": "edit of a sent text: message checked through `visible`; and the webhook ingest",
     "services/whatsapp/envios.py": "send: chat checked through `visible` (plan #13)",
@@ -69,6 +70,7 @@ AUDITORIA_PERMITIDOS = {
     "two specs actions write",
     "services/tienda_filtros.py": "product filters: `es_de_producto` only",
     "services/tn_vinculaciones/consultas.py": "a TN variant link history: entidad_tipo `tn_vinculo` rows only",
+    "services/whatsapp/auto_done.py": "whether a person undid a chat's mark, never shown; after `oculto_familiar`",
     "services/whatsapp_vinculos.py": "a chat's last link row, read for a chat already through `oculto_familiar`",
 }
 # Readers in open PRs, allowed before they land: remove from here once on main (they then sit in PERMITIDOS).

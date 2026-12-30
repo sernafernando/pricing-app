@@ -75,7 +75,7 @@ def db() -> Iterator[Session]:
     session = None
     try:
         with engine.begin() as conn:
-            conn.execute(text("CREATE TABLE usuarios (id INTEGER PRIMARY KEY)"))
+            conn.execute(text("CREATE TABLE usuarios (id INTEGER PRIMARY KEY, username TEXT)"))
             # The target of crm_clasificaciones.mail_mensaje_id (mail-imap E6).
             conn.execute(text("CREATE TABLE mail_mensajes (id BIGINT PRIMARY KEY)"))
             for table in _TABLES:

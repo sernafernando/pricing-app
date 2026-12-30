@@ -145,6 +145,8 @@ class Item(BaseModel):
     # A closing mark (no_correspondia / contactado_mail): who set it and when; it may come from the WhatsApp inbox.
     marcado_por: Optional[int] = None
     marcado_at: Optional[datetime] = None
+    # WhatsApp only: the system set it, because the customer only wrote "gracias", "ok" or a sticker.
+    closed_by_system: bool = False
 
 
 class ItemsDia(BaseModel):

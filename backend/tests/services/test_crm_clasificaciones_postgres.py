@@ -63,7 +63,9 @@ def db(monkeypatch) -> Iterator[Session]:
     session = None
     try:
         with engine.begin() as conn:
-            conn.execute(text("CREATE TABLE usuarios (id INTEGER PRIMARY KEY, sm_id INTEGER, activo BOOLEAN)"))
+            conn.execute(
+                text("CREATE TABLE usuarios (id INTEGER PRIMARY KEY, username TEXT, sm_id INTEGER, activo BOOLEAN)")
+            )
             conn.execute(text(f"INSERT INTO usuarios (id, sm_id, activo) VALUES (1, {SM_ANA}, true), (2, NULL, true)"))
             conn.execute(
                 text(

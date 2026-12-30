@@ -16,7 +16,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any, Callable, Mapping, Optional
 
 from app.models.whatsapp import WhatsappChat, WhatsappMessage, WhatsappPhone
-from app.services.whatsapp import edicion
+from app.services.whatsapp import auto_done, edicion
 from app.services.whatsapp.live import Changes, publish_changes
 from app.services.whatsapp.messages import chat_jid, map_message
 from app.services.whatsapp.numero import numero_de, rechazo
@@ -190,5 +190,7 @@ def procesar_evento(
         if not _de_familiar(db, phone.id, waha_id):
             phone.webhook_last_at = ahora
         db.commit()
+        if tipo != EVENTO_ACK:  # before telling the open inboxes, so they read the chat already closed
+            auto_done.review(db, changes, edited=tipo == EVENTO_EDICION, now=ahora)
         publish_changes(db, changes)
         return resultado

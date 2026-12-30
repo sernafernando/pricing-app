@@ -42,6 +42,13 @@ describe('CierreChat', () => {
     expect(api.put).toHaveBeenCalledWith('/whatsapp/chats/7/cierre', { tipo: null, ultimo_visto: null });
   });
 
+  it('says that the system marked it, and undoes it the same way', async () => {
+    render(<CierreChat chat={{ chat_id: 7, sin_responder_desde: null, cierre: 'no_correspondia', closed_by_system: true }} onCambio={vi.fn()} />);
+    expect(screen.getByText('Listo · lo marcó el sistema')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Deshacer' }));
+    expect(api.put).toHaveBeenCalledWith('/whatsapp/chats/7/cierre', { tipo: null, ultimo_visto: null });
+  });
+
   it('says why when the mark is refused', async () => {
     api.put.mockRejectedValue({ response: { data: { detail: 'Llegó un mensaje nuevo del cliente: miralo antes de marcar el chat' } } });
     render(<CierreChat chat={SIN_RESPONDER} onCambio={vi.fn()} />);
