@@ -267,7 +267,7 @@ export const BOARD_RESPONSE = {
       markup_pct: 23.4,
     },
     // The total c/ SO plus the aportes, over the same cost.
-    cupones: { cupon_aportes: 410000, total_gauss: 15710900.6, markup_pct: 24 },
+    cupones: { cupon_aportes: 410000, cupon_costo: 410000, a_cargo_nuestro: null, total_gauss: 15710900.6, markup_pct: 24 },
   },
   facets: {
     stores: { 57997: 391, 2645: 38, 144: 12, 191942: 22, sin_tienda: 8 },

@@ -72,7 +72,7 @@ def board_pg_engine():
         MlShipmentOps,
     )
     from app.models.rma_claim_ml import RmaClaimML
-    from app.models.ml_payments import MlPaymentOps
+    from app.models.ml_payments import MlPaymentCharge, MlPaymentOps
     from app.models.ml_sale_line import MlSaleLine
     from app.models.ml_publications import MlItem, MlItemVariation
     from app.models.ml_tienda_oficial import MlTiendaOficial
@@ -97,6 +97,7 @@ def board_pg_engine():
         MlOpsSyncCursor.__table__,
         # Ventas ML's KPI aggregate (the parity checks) reads these too.
         MlPaymentOps.__table__,
+        MlPaymentCharge.__table__,
         MlVentaDeduccion.__table__,
         # Ventas ML's scope (status, claims) reads these for the product option lists.
         MlShipmentOps.__table__,

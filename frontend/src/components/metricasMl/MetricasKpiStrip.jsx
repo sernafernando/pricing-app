@@ -210,9 +210,11 @@ function SellFigure({ label, value, testId }) {
 }
 
 /** The period's coupon campaign figures (ml-coupon-campaigns S5b): the big Total Gauss with sell out (already net
- * of the seller-funded coupon) plus the campaigns' aportes, its markup, and how much the aportes add. Never a line with
- * the coupons we paid: it would read as taking them off twice (owner 30/12). */
+ * of the seller-funded coupon) plus the campaigns' aportes, its markup, how much the aportes add and what no aporte
+ * covers (owner 30/12: "si es negativo no aporta..."). That last one is told, never taken off again: Total Gauss already
+ * has it. Each line only with an amount, never a "$ 0". */
 function CuponesCard({ cupones }) {
+  const { cupon_aportes: aportes, a_cargo_nuestro: aCargo } = cupones;
   return (
     <Card label="Cupones" icon={Coins}>
       <div className={styles.sellFigures}>
@@ -223,7 +225,14 @@ function CuponesCard({ cupones }) {
             <strong>{formatPct(cupones.markup_pct)}</strong>
           </span>
         </div>
-        <SellFigure label="Aportes de cupón" value={cupones.cupon_aportes} testId="kpi-aportes-cupones" />
+        {aportes > 0 && <SellFigure label="Aportes de cupón" value={aportes} testId="kpi-aportes-cupones" />}
+        {aCargo > 0 && (
+          <SellFigure
+            label={aportes > 0 ? 'A cargo nuestro' : 'Cupones a cargo nuestro'}
+            value={-aCargo}
+            testId="kpi-a-cargo-cupones"
+          />
+        )}
       </div>
     </Card>
   );

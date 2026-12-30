@@ -17,13 +17,21 @@ Reuses the sell out catalog (`test_board_sell_in_out_postgres.catalog`): 31 (MLA
 from __future__ import annotations
 
 import dataclasses
+from datetime import timedelta
 from decimal import Decimal
 
 import pytest
+from sqlalchemy import insert, select, text
 
+from app.core.config import settings
+from app.models.ml_sale_line import MlSaleLine
 from app.services.ml_daily_metrics import board
 from app.services.ml_daily_metrics.kpi_strip import CuponesFigures, cupones_of
+from app.services.ml_daily_metrics.sales import sale_lines
+from app.services.order_metrics.sale_lines_store import STORED_COLUMNS
+from tests.services.ml_daily_metrics.test_board_postgres import _group, _order
 from tests.services.ml_daily_metrics.test_board_sell_in_out_postgres import (  # noqa: F401 -- fixtures
+    NOW,
     OFF,
     ON,
     TP_STORES,
@@ -201,3 +209,80 @@ def test_the_aportes_are_read_once_per_request_for_every_page(catalog, aportes) 
     _rows(catalog, CUP)
     _rows(catalog, CUP)
     assert len(aportes) == 1
+
+
+@pytest.fixture()
+def no_remanente(monkeypatch) -> None:
+    """A filtered board asks which monto total campaigns reach its products: those tables are not in this catalog."""
+    monkeypatch.setattr(board.Board, "remanente", lambda self: None)
+
+
+def _pay_coupon(db, order_id: int, payment_id: int, fee: int) -> None:
+    db.execute(
+        text(
+            "INSERT INTO ml_payments_ops (payment_id, order_id, status) VALUES (:p, :o, 'approved');"
+            "INSERT INTO ml_payment_charges (payment_id, name, type, amount, refunded) "
+            "VALUES (:p, 'coupon_fee', 'coupon', :fee, 0)"
+        ),
+        {"p": payment_id, "o": order_id, "fee": fee},
+    )
+
+
+@pytest.fixture()
+def paid_coupons(catalog):
+    """Seller coupons: 5 on the sale of 31 with an aporte, 7 on the one of 32 without any, 9 on 35's, whose Total
+    Gauss is not known yet."""
+    for n, fee in ((1, 5), (4, 7), (7, 9)):
+        _pay_coupon(catalog, ORDER + n, 880000 + n, fee)
+    catalog.flush()
+    return catalog
+
+
+def _kpis(db, f):
+    with board.Board(db, f, scope_pairs=None) as b:
+        return b.kpis()
+
+
+@pytest.mark.postgres
+class TestCouponCost:
+    def test_sums_the_coupons_of_the_sales_total_gauss_counts(self, paid_coupons, aportes) -> None:
+        k = _kpis(paid_coupons, CUP)
+
+        # 35's coupon is out, like its profit.
+        assert k.cupon_costo == _d("12.00")
+        assert k.total_gauss_cupones == k.total_gauss_so + k.cupon_aportes
+
+    def test_follows_the_filters(self, paid_coupons, aportes, no_remanente) -> None:
+        assert _kpis(paid_coupons, dataclasses.replace(CUP, stores=("57997",))).cupon_costo == _d("5.00")
+        assert _kpis(paid_coupons, dataclasses.replace(CUP, stores=("2645",))).cupon_costo == _d("7.00")
+
+    def test_costos_tp_leaves_out_what_its_total_leaves_out(self, paid_coupons, aportes) -> None:
+        f = dataclasses.replace(CUP, costos_tp=True, tp_store_ids=TP_STORES)
+
+        # 32 has no TP cost: its profit is not in the total, so its coupon is not either.
+        assert _kpis(paid_coupons, f).cupon_costo == _d("5.00")
+
+    def test_without_the_coupon_figures_it_is_not_read(self, paid_coupons, aportes) -> None:
+        assert _kpis(paid_coupons, ON).cupon_costo is None
+
+    def test_no_coupon_is_zero(self, catalog, aportes) -> None:
+        assert _kpis(catalog, CUP).cupon_costo == _d("0")
+
+    @pytest.mark.parametrize(("tg", "logi"), [("40", "2.00"), ("0", "4.00")])
+    def test_a_sale_of_two_brands_splits_its_coupon_as_its_total_gauss(
+        self, catalog, aportes, no_remanente, tg, logi
+    ) -> None:
+        # Costs 30 and 10: the second line has a quarter of the Total Gauss, so of the coupon of 8. With a Total Gauss
+        # of 0 there is no part to read: by units.
+        order_id = ORDER + 20
+        _order(catalog, order_id, [(31, "MLA931", 1, _d("30")), (33, "MLA933", 1, _d("10"))], tg=tg, costo="40")
+        _group(catalog, f"o:{order_id}", [order_id], NOW - timedelta(hours=3))
+        _pay_coupon(catalog, order_id, 880020, 8)
+        if settings.METRICAS_SALE_LINES_ENABLED:
+            lines = sale_lines(sqlite=False, queue=False, keyed=True, tp=True)
+            stored = select(*(lines.c[n] for n in STORED_COLUMNS)).where(lines.c.order_id == order_id)
+            catalog.execute(insert(MlSaleLine.__table__).from_select(list(STORED_COLUMNS), stored))
+        catalog.flush()
+
+        assert _kpis(catalog, dataclasses.replace(CUP, marcas=("Logi",))).cupon_costo == _d(logi)
+        assert _kpis(catalog, CUP).cupon_costo == _d("8.00")

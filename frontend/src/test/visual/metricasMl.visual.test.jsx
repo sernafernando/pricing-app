@@ -863,3 +863,30 @@ describe('Métricas ML panels and Ranking de marcas (visual)', () => {
     });
   }
 });
+
+// Owner (30/12): "si es negativo no aporta...": the card says what no aporte covers, and its total is the same sum.
+describe('Métricas ML Cupones card (visual)', () => {
+  const CASES = {
+    'sin-aportes': [{ cupon_aportes: 0, cupon_costo: 500000, a_cargo_nuestro: 500000, total_gauss: 15300900.6, markup_pct: 23.4 }, 3],
+    'aportes-parciales': [{ cupon_aportes: 410000, cupon_costo: 500000, a_cargo_nuestro: 90000, total_gauss: 15710900.6, markup_pct: 24 }, 4],
+    'aportes-cubren-todo': [{ cupon_aportes: 410000, cupon_costo: 410000, a_cargo_nuestro: null, total_gauss: 15710900.6, markup_pct: 24 }, 3],
+  };
+
+  for (const [name, [cupones, lines]] of Object.entries(CASES)) {
+    it(`1366x768 light, ${name}: every line whole and inside the card`, async () => {
+      api.get.mockReset();
+      api.get.mockImplementation((url) =>
+        Promise.resolve(
+          url === '/ml-metricas/board' ? { data: { ...BOARD_RESPONSE, kpis: { ...BOARD_RESPONSE.kpis, cupones } } } : routeGet(url),
+        ),
+      );
+      const size = { width: 1366, height: 768 };
+      const screen = await renderPage({ ...size, theme: 'light', sidebar: 'open' });
+      const card = screen.getByTestId('kpi-ganancia-cupones').element().closest('div[class*="card"]');
+      expect(card.querySelectorAll('[data-testid^="kpi-"]')).toHaveLength(lines);
+      expect(outOfCard(card.parentElement)).toEqual([]);
+      await shot(`cupones-${name}-1366`, size);
+      screen.unmount();
+    });
+  }
+});
